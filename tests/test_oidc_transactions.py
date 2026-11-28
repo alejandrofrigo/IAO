@@ -83,14 +83,18 @@ def test_only_one_concurrent_callback_can_consume_a_transaction(tmp_path):
     binding = "browser-binding-" + "g" * 32
     transaction = store.create(binding)
 
-    def consume_once():
+    independent_stores = [
+        make_store(tmp_path) for _index in range(8)
+    ]
+
+    def consume_with_store(index):
         try:
-            return store.consume(transaction["state"], binding)
+            return independent_stores[index].consume(transaction["state"], binding)
         except OIDCAuthorizationError as exc:
             return exc.code
 
     with ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(lambda _index: consume_once(), range(8)))
+        results = list(pool.map(consume_with_store, range(8)))
     successes = [item for item in results if isinstance(item, dict)]
     failures = [item for item in results if isinstance(item, str)]
     assert len(successes) == 1
