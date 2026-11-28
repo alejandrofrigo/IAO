@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -100,6 +101,7 @@ _cognitive_worker_stop = threading.Event()
 _cognitive_worker_thread = None
 _cognitive_worker_status = {
     "enabled": False, "running": False, "provider": "not_configured",
+    "last_heartbeat_epoch": None,
 }
 
 def _start_cognitive_worker(service):
@@ -147,15 +149,19 @@ def _start_cognitive_worker(service):
             poll_seconds = 2.0
         poll_seconds = max(1.0, min(30.0, poll_seconds))
         queue = CognitiveQueue(service.store)
+        def report_heartbeat(_timestamp=None):
+            _cognitive_worker_status["last_heartbeat_epoch"] = time.time()
+
         worker = CognitiveWorker(
             queue, model, worker_id="cognitive-api-" + str(os.getpid()),
-            lease_seconds=lease_seconds,
+            lease_seconds=lease_seconds, heartbeat_callback=report_heartbeat,
         )
         _cognitive_worker_stop.clear()
 
         def run() -> None:
             while not _cognitive_worker_stop.is_set():
                 try:
+                    report_heartbeat()
                     if not worker.run_once():
                         _cognitive_worker_stop.wait(poll_seconds)
                 except Exception as exc:
@@ -529,9 +535,14 @@ def _federation_worker_health():
 
 def _cognitive_worker_health():
     thread = _cognitive_worker_thread
+    last = _cognitive_worker_status.get("last_heartbeat_epoch")
+    age = max(0.0, time.time() - last) if isinstance(last, (int, float)) else None
+    running = bool(thread is not None and thread.is_alive())
     return {
         **_cognitive_worker_status,
-        "running": bool(thread is not None and thread.is_alive()),
+        "running": running,
+        "heartbeat_age_seconds": round(age, 3) if age is not None else None,
+        "heartbeat_healthy": bool(running and age is not None and age <= 30),
     }
 
 
