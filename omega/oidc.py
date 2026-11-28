@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hmac
 import json
+import math
 import re
 import time
 from typing import Any
@@ -40,8 +41,13 @@ def _json_object(raw: bytes, code: str) -> dict[str, Any]:
             result[key] = value
         return result
 
+    def reject_constant(_value: str):
+        raise OIDCVerificationError(code)
+
     try:
-        value = json.loads(raw, object_pairs_hook=no_duplicates)
+        value = json.loads(
+            raw, object_pairs_hook=no_duplicates, parse_constant=reject_constant,
+        )
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise OIDCVerificationError(code) from None
     if not isinstance(value, dict):
@@ -66,6 +72,8 @@ def _b64url_decode(value: Any, code: str, *, max_bytes: int = MAX_JWK_INTEGER_BY
 
 
 def _load_rsa_key(jwk: dict[str, Any]):
+    if any(name in jwk for name in ("d", "p", "q", "dp", "dq", "qi", "oth")):
+        raise OIDCVerificationError("OIDC_JWKS_PRIVATE_MATERIAL_REJECTED")
     if jwk.get("kty") != "RSA" or jwk.get("use", "sig") != "sig":
         raise OIDCVerificationError("OIDC_JWKS_KEY_TYPE_REJECTED")
     if "key_ops" in jwk and (
@@ -131,8 +139,11 @@ def verify_id_token(
         _b64url_decode(parts[1], "OIDC_TOKEN_CLAIMS_INVALID", max_bytes=12_288),
         "OIDC_TOKEN_CLAIMS_INVALID",
     )
-    if header.get("alg") != "RS256" or (
-        "typ" in header and header["typ"] != "JWT"
+    if (
+        header.get("alg") != "RS256"
+        or ("typ" in header and header["typ"] != "JWT")
+        or "crit" in header
+        or header.get("b64") is False
     ):
         raise OIDCVerificationError("OIDC_TOKEN_ALGORITHM_REJECTED")
     kid = header.get("kid")
@@ -154,7 +165,10 @@ def verify_id_token(
         raise OIDCVerificationError("OIDC_TOKEN_SIGNATURE_INVALID") from None
 
     clock = time.time() if now is None else now
-    if isinstance(clock, bool) or not isinstance(clock, (int, float)):
+    if (
+        isinstance(clock, bool) or not isinstance(clock, (int, float))
+        or not math.isfinite(clock)
+    ):
         raise OIDCVerificationError("OIDC_VERIFIER_CLOCK_INVALID")
     if claims.get("iss") != issuer:
         raise OIDCVerificationError("OIDC_ISSUER_MISMATCH")
@@ -183,7 +197,10 @@ def verify_id_token(
 
     for claim_name in ("exp", "iat"):
         value = claims.get(claim_name)
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
+        if (
+            isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
             raise OIDCVerificationError("OIDC_REQUIRED_TIME_CLAIM_INVALID")
     exp, issued_at = claims["exp"], claims["iat"]
     if exp <= clock - leeway_seconds:
@@ -192,7 +209,10 @@ def verify_id_token(
         raise OIDCVerificationError("OIDC_TOKEN_TIME_INVALID")
     if "nbf" in claims:
         not_before = claims["nbf"]
-        if isinstance(not_before, bool) or not isinstance(not_before, (int, float)):
+        if (
+            isinstance(not_before, bool) or not isinstance(not_before, (int, float))
+            or not math.isfinite(not_before)
+        ):
             raise OIDCVerificationError("OIDC_NOT_BEFORE_INVALID")
         if not_before > clock + leeway_seconds:
             raise OIDCVerificationError("OIDC_TOKEN_NOT_YET_VALID")
