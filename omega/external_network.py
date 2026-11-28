@@ -605,7 +605,7 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
     state = Path(state_dir) if state_dir is not None else _state_dir()
     registry_path = state / "registry.json"
     if registry_path.is_symlink():
-        return {"status": "restricted", "reason": "REGISTRY_SYMLINK_REFUSED"}
+        return {"status": "restricted", "reason": "REGISTRY_SYMLINK_REFUSED", "worker_running": worker_running}
     try:
         registry = json.loads(registry_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -614,14 +614,15 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
             "protocol_peer_count": 0, "last_updated": None,
             "last_cycle": None, "external_connectivity_confirmed": False,
             "cryptographic_trust_confirmed": False,
+            "worker_running": worker_running,
         }
     except (OSError, ValueError, UnicodeError):
-        return {"status": "degraded", "reason": "REGISTRY_UNREADABLE"}
+        return {"status": "degraded", "reason": "REGISTRY_UNREADABLE", "worker_running": worker_running}
     if (not isinstance(registry, dict) or registry.get("schema") != 1
             or not isinstance(registry.get("candidates"), dict)
             or not isinstance(registry.get("p2p_peers", {}), dict)
             or not isinstance(registry.get("protocol_peers", {}), dict)):
-        return {"status": "degraded", "reason": "REGISTRY_INVALID"}
+        return {"status": "degraded", "reason": "REGISTRY_INVALID", "worker_running": worker_running}
 
     last_cycle = None
     audit_path = state / "events.jsonl"
@@ -660,6 +661,7 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
         "last_cycle": last_cycle,
         "external_connectivity_confirmed": False,
         "cryptographic_trust_confirmed": False,
+        "worker_running": worker_running,
     }
 
 
