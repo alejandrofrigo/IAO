@@ -88,7 +88,6 @@ class CognitiveQueue:
         now = datetime.now(timezone.utc)
         now_s = now.isoformat()
         until = (now + timedelta(seconds=lease_seconds)).isoformat()
-        reclaimed = False
         with self.store.lock:
             db = self.store.db
             db.execute("BEGIN IMMEDIATE")
