@@ -1,10 +1,17 @@
 """End-to-end API adapter tests against a real temporary SQLite store."""
+import json
+import threading
+import time
+from datetime import datetime, timezone
+
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from pathlib import Path
 
 from apps.api import main
+from omega.cognitive_runtime import CognitiveQueue
+from omega.store import Store
 
 
 def configured_client(monkeypatch, tmp_path):
@@ -31,6 +38,61 @@ def configured_client(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "_ensure_federation", lambda service: None)
     return TestClient(main.app)
 
+
+
+
+def test_fastapi_lifespan_cognitive_worker_processes_durable_queue(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    called = threading.Event()
+
+    class FakeModel:
+        provider = "test-model"
+
+        def chat(self, messages):
+            packet = json.loads(messages[-1]["content"])
+            called.set()
+            return json.dumps({
+                "protocol": "iao-cognitive/1",
+                "proposal_id": "proposal-fastapi-lifecycle",
+                "task_id": packet["task_id"],
+                "correlation_id": "correlation-fastapi-lifecycle",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "engine": "test-model",
+                "summary": "Resultado de integración",
+                "assumptions": [],
+                "steps": ["Verificar el ciclo FastAPI"],
+                "uncertainties": [],
+                "expected_evidence": ["Propuesta persistida"],
+                "provenance": {
+                    "origin": "model_provider",
+                    "trust": "untrusted",
+                    "actor_id": "test-model",
+                },
+            })
+
+    monkeypatch.setenv("IAO_COGNITIVE_WORKER_ENABLED", "true")
+    monkeypatch.setenv("IAO_COGNITIVE_POLL_SECONDS", "1")
+    monkeypatch.setenv("IAO_COGNITIVE_LEASE_SECONDS", "10")
+    store = Store(tmp_path / "omega.db", audit_key=b"c" * 32)
+    queue = CognitiveQueue(store)
+    task_id = queue.submit("operator:integration", "Probar worker FastAPI")
+    service = SimpleNamespace(store=store, model=FakeModel())
+    main._stop_cognitive_worker(timeout=1)
+    try:
+        assert main._start_cognitive_worker(service) is True
+        assert called.wait(3)
+        deadline = time.monotonic() + 3
+        result = queue.get(task_id, "operator:integration")
+        while result["state"] == "RUNNING" and time.monotonic() < deadline:
+            time.sleep(0.01)
+            result = queue.get(task_id, "operator:integration")
+        assert result["state"] == "PROPOSED"
+        assert result["proposal"]["provenance"]["trust"] == "untrusted"
+        assert main._cognitive_worker_status["running"] is True
+    finally:
+        assert main._stop_cognitive_worker(timeout=3) is True
+        store.close()
 
 def test_liveness_does_not_require_database_or_model() -> None:
     response = TestClient(main.app).get("/health/live")
