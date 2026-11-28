@@ -37,11 +37,14 @@ def main() -> int:
         }])
         if not isinstance(reply, str) or not reply.strip():
             raise RuntimeError("EMPTY_PROVIDER_REPLY")
+        if "IAO_OPENAI_RUNTIME_OK" not in reply:
+            raise RuntimeError("OPENAI_RESPONSE_VALIDATION_FAILED")
         print(json.dumps({
             "status": "ok",
             "provider": "openai",
             "model_id": model_id,
             "response_received": True,
+            "response_verified": True,
             "response_content_logged": False,
         }, sort_keys=True))
         return 0
