@@ -57,8 +57,11 @@ routes are:
 The mobile browser's `IAODeviceAuthority.submitCognitiveTask()` helper
 obtains a one-time device challenge, signs the exact method, route, timestamp,
 nonce and SHA-256 body digest, and sends the proof in
-`X-IAO-Device-Proof`. The device command panel exposes this as an objective
-submission control. A successful submission returns HTTP 202 and
+`X-IAO-Device-Proof`. Each submission includes an idempotency key inside the
+signed request body. The browser keeps that key for a retry of the same
+objective; the SQLite queue returns the original task for an identical retry
+and rejects reuse of the key with a different body. The device command panel
+exposes this as an objective submission control. A successful submission returns HTTP 202 and
 `authority: PROPOSAL_ONLY`. Model output is validated and stored as an untrusted proposal. It is not
 dispatched to tools, shell commands, code changes, deployment, or policy
 updates.
