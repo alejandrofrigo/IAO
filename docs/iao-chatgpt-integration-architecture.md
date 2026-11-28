@@ -148,3 +148,16 @@ The first executable slice is now present on the integration branch:
 - `tests/test_cognitive_protocol.py` adds positive, negative, adversarial, canonicalization, and non-mutation contract tests.
 
 This is a protocol/validation layer only. It is not yet wired to the durable task store, public API, ChatGPT tool bridge, signature verification, or executor. Those remain separate integration gates. Tests have been committed but have not been run in this environment; no CI success is claimed.
+
+## Implementation checkpoint — authenticated cognitive bridge v1
+
+The feature branch now contains a first, deliberately narrow implementation of the ChatGPT-session bridge:
+
+- `GET /v1/cognitive/node` returns the logical node descriptor only to a bearer session granted `cognitive.read`.
+- `GET /v1/cognitive/tools` publishes a fixed read-only tool allowlist.
+- `POST /v1/cognitive/tools/call` dispatches only the allowlisted operations: `iao.status`, owner-scoped `iao.task.get`, and separately scoped `iao.memory.list`.
+- Every tool call is audited by tool name and decision; raw arguments and memory contents are not copied into the audit details.
+- Guest sessions have no cognitive scope by default. Memory access additionally requires `memory.read`. Task reads are constrained to the authenticated subject.
+- The bridge grants no execution, enrollment, key, network, or administrative authority.
+
+This is an authenticated IAO API bridge, not yet a standards-complete MCP Streamable HTTP server and not a native Tor/libp2p peer. The node identifier `chatgpt-session-bridge` is a logical adapter identifier, not a cryptographic identity issued by OpenAI. Availability is session-bound; it is not a persistent ChatGPT daemon. A live ChatGPT-to-IAO round trip, token provisioning for a dedicated connector, transport-level signature binding, and production deployment remain unverified. The bridge tests have been added but must pass CI before this checkpoint is accepted.
