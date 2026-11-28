@@ -42,10 +42,10 @@ class _DurableState:
         }
         target = self.directory / "status.json"
         temporary = self.directory / ("status.json.tmp-" + str(os.getpid()))
-        temporary.write_text(json.dumps(record, sort_keys=True) + "\\n", encoding="utf-8")
+        temporary.write_text(json.dumps(record, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(temporary, target)
         with (self.directory / "events.jsonl").open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(record, sort_keys=True) + "\\n")
+            stream.write(json.dumps(record, sort_keys=True) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
 
@@ -82,7 +82,7 @@ def supervise(
 
     def terminate_child(force: bool = False) -> None:
         p = child["p"]
-        if p is None or p.poll() is not None:
+        if p is None:
             return
         try:
             os.killpg(p.pid, signal.SIGKILL if force else signal.SIGTERM)
@@ -127,11 +127,11 @@ def supervise(
             restarts = [t for t in restarts if now - t < window] + [now]
             record("CHILD_EXITED", exit_code=code, child_pid=p.pid)
             sys.stderr.write(
-                f'{{"event":"runtime_exit","code":{code},"restarts_in_window":{len(restarts)}}}\\n'
+                f'{{"event":"runtime_exit","code":{code},"restarts_in_window":{len(restarts)}}}\n'
             )
             if max_restarts is not None and len(restarts) > max_restarts:
                 record("HALTED", reason="restart_limit", exit_code=code)
-                sys.stderr.write('{"event":"HALT","reason":"restart_limit"}\\n')
+                sys.stderr.write('{"event":"HALT","reason":"restart_limit"}\n')
                 return 1
             delay = min(0.25 * 2 ** len(restarts), 5)
             record("RESTART_BACKOFF", delay_seconds=delay, exit_code=code)
