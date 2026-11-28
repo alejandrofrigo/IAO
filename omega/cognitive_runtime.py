@@ -362,12 +362,67 @@ class CognitiveQueue:
                 db.execute("ROLLBACK")
                 raise
 
+    def stats(self) -> dict[str, Any]:
+        """Return bounded operational counters without exposing task content or owners."""
+        now = datetime.now(timezone.utc)
+        now_s = now.isoformat()
+        with self.store.lock:
+            rows = self.store.db.execute(
+                "SELECT state,COUNT(*) AS count FROM cognitive_task GROUP BY state"
+            ).fetchall()
+            counts = {row["state"]: int(row["count"]) for row in rows}
+            ready = self.store.db.execute(
+                "SELECT COUNT(*) AS count FROM cognitive_task "
+                "WHERE state='QUEUED' AND (next_attempt_at IS NULL OR next_attempt_at<=?)",
+                (now_s,),
+            ).fetchone()["count"]
+            delayed = self.store.db.execute(
+                "SELECT COUNT(*) AS count FROM cognitive_task "
+                "WHERE state='QUEUED' AND next_attempt_at>?", (now_s,),
+            ).fetchone()["count"]
+            expired = self.store.db.execute(
+                "SELECT COUNT(*) AS count FROM cognitive_task "
+                "WHERE state='RUNNING' AND lease_until IS NOT NULL AND lease_until<=?",
+                (now_s,),
+            ).fetchone()["count"]
+            attempts = self.store.db.execute(
+                "SELECT COALESCE(SUM(attempt_count),0) AS total FROM cognitive_task"
+            ).fetchone()["total"]
+            oldest = self.store.db.execute(
+                "SELECT MIN(created_at) AS oldest FROM cognitive_task WHERE state='QUEUED'"
+            ).fetchone()["oldest"]
+        oldest_age = None
+        if oldest:
+            try:
+                oldest_dt = datetime.fromisoformat(oldest)
+                if oldest_dt.tzinfo is not None:
+                    oldest_age = max(0.0, (now - oldest_dt).total_seconds())
+            except (TypeError, ValueError):
+                oldest_age = None
+        total = sum(counts.values())
+        return {
+            "total_tasks": total,
+            "states": counts,
+            "queued_ready": int(ready),
+            "queued_delayed": int(delayed),
+            "running": counts.get("RUNNING", 0),
+            "expired_leases": int(expired),
+            "proposed": counts.get("PROPOSED", 0),
+            "failed": counts.get("FAILED", 0),
+            "attempts_total": int(attempts),
+            "oldest_queued_age_seconds": (
+                round(oldest_age, 3) if oldest_age is not None else None
+            ),
+            "sampled_at": now_s,
+        }
+
     def get(self, task_id: str, owner: str) -> dict[str, Any] | None:
         with self.store.lock:
             row = self.store.db.execute(
                 "SELECT id,correlation_id,owner,state,proposal_json,error_code,"
                 "attempt_count,max_attempts,next_attempt_at,last_error_code,created_at,updated_at "
-                "FROM cognitive_task WHERE id=? AND owner=?
+                "FROM cognitive_task WHERE id=? AND owner=?"
+                , (task_id, owner),
             ).fetchone()
         if row is None:
             return None
