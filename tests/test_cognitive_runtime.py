@@ -302,3 +302,28 @@ def test_cognitive_queue_dead_letters_crash_loop_after_attempt_limit(tmp_path):
         for event in store._all_events()
     )
     store.close()
+
+
+
+def test_cognitive_queue_stats_report_states_without_task_payloads(tmp_path):
+    store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    queue = CognitiveQueue(store)
+    queued_id = queue.submit("operator:test", "Métrica de cola")
+    running_id = queue.submit("operator:test", "Métrica de tarea activa")
+    assert queue.claim("worker-a", lease_seconds=30)["id"] == queued_id
+    snapshot = queue.stats()
+    assert snapshot["total_tasks"] == 2
+    assert snapshot["states"] == {"RUNNING": 1, "QUEUED": 1}
+    assert snapshot["running"] == 1
+    assert snapshot["queued_ready"] == 1
+    assert snapshot["queued_delayed"] == 0
+    assert snapshot["expired_leases"] == 0
+    assert snapshot["attempts_total"] == 1
+    assert "objective" not in snapshot
+    assert "owner" not in snapshot
+    assert running_id != queued_id
+    # Owner-scoped retrieval remains syntactically valid and exposes retry metadata.
+    task = queue.get(queued_id, "operator:test")
+    assert task["attempt_count"] == 1
+    assert task["max_attempts"] == 3
+    store.close()
