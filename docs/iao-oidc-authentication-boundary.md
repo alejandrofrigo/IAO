@@ -44,14 +44,14 @@ HTTP response. Do not persist provider access or refresh tokens in this store.
 2. Fetch the issuer's OIDC discovery document and JWKS only over HTTPS with
    hostname and certificate validation, bounded response sizes/timeouts, no
    redirects, and an issuer value that exactly matches configuration.
-3. Implement Authorization Code flow with PKCE S256, cryptographically random
-   state and nonce, short-lived one-use server-side transaction storage, and
-   exact redirect URI validation. Bind the transaction to the initiating
-   browser session; never put provider access tokens in browser storage.
-4. Exchange the code server-side. Verify the ID token using verify_id_token,
-   then validate any required provider-specific policy such as email/tenant
-   verification only if explicitly configured. Never treat an access token
-   as an ID token.
+3. Wire the implemented Authorization Code + PKCE S256 client to HTTP start
+   and callback routes. Issue the browser-binding secret in a Secure, HttpOnly,
+   SameSite cookie with a narrow Path and bounded lifetime. Reject duplicate,
+   missing, or unexpected callback parameters and provider error responses.
+4. Use the implemented server-side code exchange and verify the ID token using
+   verify_id_token. Validate provider-specific policy such as email/tenant
+   verification only if explicitly configured. Never treat an access token as
+   an ID token.
 5. Map the validated provider identity to the existing IAO operator identity.
    A provider subject alone must not create an operator root, replace a root,
    bind a primary device, or grant privileged access. The existing IAO root-key
@@ -157,8 +157,9 @@ provider-neutral server-side exchange layer:
 - The client selects the signing key by `kid` from the trusted JWKS cache and
   verifies the ID token signature, issuer, audience, time claims, and original
   transaction nonce. Access and refresh tokens are neither persisted nor
-  returned. The result is explicitly marked `OIDC_IDENTITY_ONLY`; it grants
-  no IAO role, scope, root identity, or device authority.
+  returned. The result is explicitly marked `OIDC_IDENTITY_ONLY` and contains only the
+  configured issuer and provider subject; it grants no IAO role, scope, root
+  identity, or device authority.
 - This integration currently uses a public PKCE client and does not accept or
   store a client secret.
 
@@ -171,7 +172,8 @@ pinned form transport behavior.
 
 The HTTP adapter must still issue and validate the browser-binding cookie with
 Secure, HttpOnly, SameSite and narrow Path attributes; expose authorization
-start/callback routes; map provider subject to an already bootstrapped IAO root;
+start/callback routes with strict callback query/error handling; map provider
+subject to an already bootstrapped IAO root;
 require the existing primary-device cryptographic proof; and only then mint a
 short-lived IAO session. The callback must reject provider error parameters,
 duplicate or missing query parameters, and unexpected methods/content types.
