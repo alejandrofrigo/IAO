@@ -62,9 +62,13 @@ updates.
 ## Worker lifecycle and restart recovery
 
 When a model adapter is configured and
-`IAO_COGNITIVE_WORKER_ENABLED` is not false, the API process starts a bounded
-cognitive worker loop. The existing `omega.supervisor` supervises that API
-process; stopping or restarting it also stops the in-process worker. The worker
+`IAO_COGNITIVE_WORKER_ENABLED` is not false, both supported API entrypoints
+start a bounded cognitive worker loop: the stdlib server and the FastAPI
+lifespan used by the root production Dockerfile. The existing
+`omega.supervisor` supervises the API process; stopping or restarting it
+signals the in-process worker to stop. A model request already in flight may
+finish during the bounded shutdown window; lease fencing protects later
+recovery. The worker
 polls the durable SQLite queue, uses a 90-second lease by default, and audits
 start, completion, provider failure, and expired-lease recovery.
 
@@ -82,3 +86,16 @@ The current `omega.server.main` deliberately refuses `APP_ENV=production`
 until OIDC replaces development token authentication. Therefore a real
 production activation still requires the controlled Linux host, OIDC
 configuration, the secret above, and a successful live check on that host.
+
+
+## Production authentication gate
+
+The FastAPI production entrypoint now fails closed when `APP_ENV=production`
+because the current API authentication implementation is local HMAC bearer
+tokens, not OIDC. A dedicated signing secret does not make that an OIDC
+identity provider. The API remains live for container diagnostics, but
+`/health/ready` reports blocked/not-ready and protected routes are not
+considered production-ready. Do not remove this gate until a real OIDC
+issuer/JWKS/audience validator is implemented and connected to operator
+identity and device-bound authorization. The stdlib server has the same
+production refusal.
