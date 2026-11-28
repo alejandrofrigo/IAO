@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from omega.cognitive_protocol import (
-    PROTOCOL_VERSION, ProtocolError, validate_proposal,
+    PROTOCOL_VERSION, ProtocolError, validate_proposal, validate_task_packet,
 )
 
 MAX_OBJECTIVE_CHARS = 12000
@@ -57,10 +57,33 @@ class CognitiveQueue:
             raise ValueError("INVALID_COGNITIVE_OBJECTIVE")
         if context is None:
             context = []
-        if not isinstance(context, list) or len(json.dumps(context, ensure_ascii=False)) > MAX_CONTEXT_CHARS:
+        if not isinstance(context, list):
             raise ValueError("INVALID_COGNITIVE_CONTEXT")
         task_id = uuid.uuid4().hex
         now = _now()
+        try:
+            packet = validate_task_packet({
+                "protocol": PROTOCOL_VERSION,
+                "task_id": task_id,
+                "correlation_id": uuid.uuid4().hex,
+                "created_at": now,
+                "objective": objective.strip(),
+                "context": context,
+                "constraints": [],
+                "acceptance": ["Produce an advisory proposal only"],
+                "allowed_tools": [],
+                "provenance": {
+                    "origin": "operator", "trust": "untrusted",
+                    "actor_id": "operator",
+                },
+            })
+            context_json = json.dumps(
+                packet["context"], ensure_ascii=False, allow_nan=False,
+            )
+        except (ProtocolError, TypeError, ValueError):
+            raise ValueError("INVALID_COGNITIVE_CONTEXT") from None
+        if len(context_json) > MAX_CONTEXT_CHARS:
+            raise ValueError("INVALID_COGNITIVE_CONTEXT")
         with self.store.lock:
             db = self.store.db
             db.execute("BEGIN IMMEDIATE")
@@ -68,7 +91,7 @@ class CognitiveQueue:
                 db.execute(
                     "INSERT INTO cognitive_task(id,owner,objective,context_json,state,created_at,updated_at) "
                     "VALUES(?,?,?,?, 'QUEUED',?,?)",
-                    (task_id, owner, objective.strip(), json.dumps(context, ensure_ascii=False), now, now),
+                    (task_id, owner, objective.strip(), context_json, now, now),
                 )
                 self.store._append_audit_event_in_transaction(
                     owner, "COGNITIVE_TASK_QUEUED", task_id,
