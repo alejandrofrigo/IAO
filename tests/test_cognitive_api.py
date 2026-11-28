@@ -128,6 +128,14 @@ def test_authenticated_cognitive_submit_and_owner_scoped_read(tmp_path):
         )
         assert worker.run_once() is True
 
+        status, completed_duplicate = svc.handle(
+            "POST", "/v1/cognitive/tasks",
+            headers("operator:alice", [], proof=True), same_request,
+        )
+        assert status == 202
+        assert completed_duplicate["task_id"] == submitted["task_id"]
+        assert completed_duplicate["state"] == "PROPOSED"
+
         status, result = svc.handle(
             "GET", submitted["status_url"],
             headers("operator:alice", []), b"",
