@@ -159,3 +159,41 @@ def validate_provider_metadata(
     result["issuer"] = issuer
     result["client_id"] = client_id
     return result
+
+
+
+def discover_provider(
+    issuer: str,
+    *,
+    client_id: str,
+    allowed_endpoint_hosts: Iterable[str] = (),
+    timeout: float = 8.0,
+    max_bytes: int = 65_536,
+) -> dict[str, object]:
+    """Fetch and validate discovery using IAO's pinned, no-redirect HTTPS GET."""
+    if (
+        isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+        or not 0 < timeout <= 15
+        or isinstance(max_bytes, bool) or not isinstance(max_bytes, int)
+        or not 1 <= max_bytes <= 262_144
+    ):
+        raise OIDCProviderError("OIDC_DISCOVERY_TRANSPORT_LIMIT_INVALID")
+    url = discovery_url_for_issuer(issuer)
+    try:
+        # Import lazily so metadata validation remains independently testable.
+        from omega.federation_transport import (
+            FederationTransportError,
+            fetch_public_json,
+        )
+
+        metadata = fetch_public_json(url, timeout=float(timeout), max_bytes=max_bytes)
+    except FederationTransportError as exc:
+        raise OIDCProviderError("OIDC_DISCOVERY_TRANSPORT_FAILED") from exc
+    except (OSError, TimeoutError):
+        raise OIDCProviderError("OIDC_DISCOVERY_TRANSPORT_FAILED") from None
+    return validate_provider_metadata(
+        metadata,
+        issuer=issuer,
+        client_id=client_id,
+        allowed_endpoint_hosts=allowed_endpoint_hosts,
+    )
