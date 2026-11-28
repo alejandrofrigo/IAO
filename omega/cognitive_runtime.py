@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import json
 import re
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -222,6 +223,26 @@ class CognitiveQueue:
                 raise
         return claimed
 
+    def renew_lease(self, task_id: str, worker_id: str, lease_seconds: int) -> bool:
+        """Extend only a live lease still owned by this worker; never revive an expired lease."""
+        if type(lease_seconds) is not int or not 10 <= lease_seconds <= 600:
+            raise ValueError("INVALID_COGNITIVE_LEASE")
+        now = datetime.now(timezone.utc)
+        now_s = now.isoformat()
+        until = (now + timedelta(seconds=lease_seconds)).isoformat()
+        with self.store.lock:
+            changed = self.store.db.execute(
+                "UPDATE cognitive_task SET lease_until=?,updated_at=? "
+                "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_until>?",
+                (until, now_s, task_id, worker_id, now_s),
+            ).rowcount
+            if changed == 1:
+                self.store._append_audit_event(
+                    "cognitive-worker", "COGNITIVE_TASK_LEASE_RENEWED",
+                    task_id, worker_id=worker_id,
+                )
+            return changed == 1
+
     def finish(self, task_id: str, worker_id: str, *, proposal: dict[str, Any] | None = None,
                error_code: str | None = None) -> bool:
         if (proposal is None) == (error_code is None):
@@ -284,6 +305,29 @@ class CognitiveWorker:
         task = self.queue.claim(self.worker_id, self.lease_seconds)
         if task is None:
             return False
+        stop_heartbeat = threading.Event()
+        lease_lost = threading.Event()
+
+        def maintain_lease() -> None:
+            interval = max(0.25, min(5.0, self.lease_seconds / 3))
+            while not stop_heartbeat.wait(interval):
+                try:
+                    if not self.queue.renew_lease(
+                        task["id"], self.worker_id, self.lease_seconds,
+                    ):
+                        lease_lost.set()
+                        return
+                except Exception:
+                    # Fail closed: a worker that cannot prove its lease must not
+                    # assume it still owns the task.
+                    lease_lost.set()
+                    return
+
+        heartbeat_thread = threading.Thread(
+            target=maintain_lease, name="iao-cognitive-lease-heartbeat", daemon=True,
+        )
+        heartbeat_thread.start()
+        outcome: tuple[str, Any] | None = None
         try:
             prompt = {
                 "protocol": PROTOCOL_VERSION,
@@ -315,11 +359,28 @@ class CognitiveWorker:
                 raise ProtocolError("PROPOSAL_CORRELATION_MISMATCH")
             if clean["provenance"]["trust"] not in {"untrusted"}:
                 raise ProtocolError("MODEL_PROVENANCE_MUST_BE_UNTRUSTED")
-            self.queue.finish(task["id"], self.worker_id, proposal=clean)
+            outcome = ("proposal", clean)
         except ProtocolError:
-            self.queue.finish(task["id"], self.worker_id, error_code="INVALID_MODEL_PROPOSAL")
+            outcome = ("error", "INVALID_MODEL_PROPOSAL")
         except (ValueError, TypeError, json.JSONDecodeError):
-            self.queue.finish(task["id"], self.worker_id, error_code="INVALID_MODEL_OUTPUT")
+            outcome = ("error", "INVALID_MODEL_OUTPUT")
         except Exception:
-            self.queue.finish(task["id"], self.worker_id, error_code="MODEL_PROVIDER_FAILURE")
+            outcome = ("error", "MODEL_PROVIDER_FAILURE")
+        finally:
+            stop_heartbeat.set()
+            heartbeat_thread.join(timeout=2.0)
+
+        if lease_lost.is_set():
+            self.queue.finish(
+                task["id"], self.worker_id, error_code="LEASE_LOST",
+            )
+            return True
+        if outcome is None:
+            self.queue.finish(
+                task["id"], self.worker_id, error_code="MODEL_PROVIDER_FAILURE",
+            )
+        elif outcome[0] == "proposal":
+            self.queue.finish(task["id"], self.worker_id, proposal=outcome[1])
+        else:
+            self.queue.finish(task["id"], self.worker_id, error_code=outcome[1])
         return True
