@@ -19,6 +19,7 @@ from omega.federation_autonomous import _write_registry, run_discovered_cycle
 
 _INTERVAL = max(300, int(os.environ.get("IAO_FED_DISCOVERY_INTERVAL", "1800")))
 _THREAD = None
+_STOP_EVENT = None
 _LOCK = threading.Lock()
 
 QUERIES = (
@@ -305,7 +306,7 @@ def discover_once(state_dir):
     return totals
 
 
-def run_forever(state_dir):
+def run_forever(state_dir, stop_event=None):
     state = Path(state_dir)
     absolute = state.absolute()
     if any(component.is_symlink() for component in (absolute, *absolute.parents)):
@@ -332,30 +333,60 @@ def run_forever(state_dir):
         return
     print("IAO_FEDERATION_DISCOVERY_STARTED", flush=True)
     try:
-        while True:
+        while stop_event is None or not stop_event.is_set():
             try:
                 result = discover_once(state)
                 print("DISCOVERY_CYCLE", json.dumps(result), flush=True)
             except Exception as exc:
                 print("DISCOVERY_ERROR", type(exc).__name__, flush=True)
-            time.sleep(_INTERVAL)
+            if stop_event is None:
+                time.sleep(_INTERVAL)
+            elif stop_event.wait(_INTERVAL):
+                break
     finally:
         lock_file.close()
 
 
 def start_federation_discovery(state_dir):
-    global _THREAD
+    global _THREAD, _STOP_EVENT
     with _LOCK:
         if _THREAD is not None and _THREAD.is_alive():
-            return True
+            return False
+        stop_event = threading.Event()
+        _STOP_EVENT = stop_event
         _THREAD = threading.Thread(
             target=run_forever,
-            args=(state_dir,),
+            args=(state_dir, stop_event),
             name="iao-federation-discovery",
             daemon=True,
         )
         _THREAD.start()
     return True
+
+
+def stop_federation_discovery(timeout=10.0):
+    """Request graceful discovery shutdown and wait for a bounded duration."""
+    global _THREAD, _STOP_EVENT
+    try:
+        bounded_timeout = max(0.0, min(30.0, float(timeout)))
+    except (TypeError, ValueError):
+        bounded_timeout = 10.0
+    with _LOCK:
+        thread = _THREAD
+        stop_event = _STOP_EVENT
+        if thread is None:
+            return True
+        if stop_event is not None:
+            stop_event.set()
+    if thread is not threading.current_thread():
+        thread.join(timeout=bounded_timeout)
+    stopped = not thread.is_alive()
+    if stopped:
+        with _LOCK:
+            if _THREAD is thread:
+                _THREAD = None
+                _STOP_EVENT = None
+    return stopped
 
 
 if __name__ == "__main__" and "--run" in sys.argv:
