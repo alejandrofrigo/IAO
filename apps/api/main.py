@@ -19,7 +19,6 @@ from fastapi.middleware.cors import CORSMiddleware
 def _runtime_token_key() -> str:
     """Use a dedicated signing secret in production; keep the dev key dev-only."""
     app_env = os.environ.get("APP_ENV", "development").strip().lower()
-    production_key = os.environ.get("OMEGA_TOKEN_SIGNING_KEY", "")
     if app_env == "production":
         # This FastAPI entrypoint must enforce the same production boundary as
         # omega.server. A local HMAC bearer token is not an OIDC identity provider.
