@@ -185,3 +185,16 @@ A source review confirmed that `build_service()` constructs the configured model
 The adapter now exposes a non-secret `chat_with_metadata()` result containing the configured provider and model identifier. The service already accepts this metadata contract and returns it with the chat response. A mocked contract test verifies the metadata and checks that the credential is not returned. This makes the selected backend observable; it does not prove that a live provider call has succeeded.
 
 Next engineering gate: build a separate durable cognitive-job lifecycle (claim/lease, bounded prompt assembly, proposal-only model invocation, validated proposal persistence, retry/dead-letter policy, and restart recovery). It must not reuse the tool worker's execution authority or turn model proposals into executable tasks. That lifecycle needs independent tests and a real persistent host before it can be described as continuous operation.
+
+
+## Implementation checkpoint — cognitive worker lease supervision
+
+The durable proposal worker now renews its SQLite lease while a model request is in flight:
+
+- `CognitiveQueue.renew_lease()` atomically extends a lease only while the same worker still owns a `RUNNING` task and the previous lease has not expired. An expired lease cannot be resurrected by a late worker.
+- Lease renewal and its hash-chained audit event commit in one SQLite transaction.
+- `CognitiveWorker` runs a bounded heartbeat thread during model invocation. If renewal fails or ownership is lost, it refuses to persist the model result; the task can be reclaimed after lease expiry.
+- The FastAPI runtime exposes worker heartbeat age and a health boolean through its cognitive-worker health payload. The callback is observational only and does not grant execution authority.
+- Regression tests cover live-owner renewal, wrong-owner rejection, expired-lease rejection, migration of the correlation field, and heartbeat callback reporting.
+
+The latest commits are `536c090`, `d8344fd`, `aa1c4db`, `5436ae9`, `31e2fcd`, `3ab1b9e`, `ada84e3`, `d0e8800`, and `55123d4` (the current branch head at this checkpoint). CI has been triggered but remains queued; these changes have not been executed locally or on a production host. This does not establish multi-process deployment readiness, live provider availability, or 24/7 uptime. A production host, external process supervision, and end-to-end recovery evidence are still required.
