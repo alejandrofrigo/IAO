@@ -12,6 +12,7 @@ from contextlib import closing
 import hashlib
 import math
 import os
+import re
 import secrets
 import sqlite3
 import stat
@@ -49,6 +50,8 @@ class OIDCAuthorizationTransactions:
         ):
             raise OIDCAuthorizationError("OIDC_TRANSACTION_CONFIG_INVALID", 500)
         self.database = Path(database)
+        if not self.database.is_absolute():
+            raise OIDCAuthorizationError("OIDC_TRANSACTION_PATH_MUST_BE_ABSOLUTE", 500)
         parent = self.database.parent
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if parent.is_symlink() or self.database.is_symlink():
@@ -105,7 +108,7 @@ class OIDCAuthorizationTransactions:
     def _validate_secret(value: Any, code: str) -> str:
         if (
             not isinstance(value, str) or not 32 <= len(value) <= 512
-            or not value.isascii()
+            or not re.fullmatch(r"[A-Za-z0-9_-]{32,512}", value)
         ):
             raise OIDCAuthorizationError(code)
         return value
