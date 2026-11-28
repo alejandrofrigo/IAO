@@ -376,7 +376,11 @@
     return b64url(rawEcdsaToDer(raw));
   }
 
-  async function signedTaskHeaders(payload) {
+  async function signedRequestHeaders(path, payload) {
+    if (typeof path !== "string" || !path.startsWith("/v1/") ||
+        path.includes("?") || path.includes("#")) {
+      throw new Error("INVALID_SIGNED_REQUEST_PATH");
+    }
     const identity = await dbGet();
     if (!identity || !identity.privateKey || !identity.deviceId) {
       throw new Error("DEVICE_NOT_ENROLLED");
@@ -393,7 +397,7 @@
       digest, b => b.toString(16).padStart(2, "0")
     ).join("");
     const signedText = [
-      "POST", "/v1/tasks", String(timestamp), challenge.nonce, hexDigest
+      "POST", path, String(timestamp), challenge.nonce, hexDigest
     ].join("\n");
     const rawSignature = new Uint8Array(
       await crypto.subtle.sign(
@@ -413,6 +417,10 @@
     };
   }
 
+  async function signedTaskHeaders(payload) {
+    return signedRequestHeaders("/v1/tasks", payload);
+  }
+
   async function submitQueuedTask(payload) {
     const identity = await dbGet();
     if (!identity) throw new Error("DEVICE_NOT_ENROLLED");
@@ -425,6 +433,28 @@
     const response = await fetch(apiUrl("/v1/tasks"), {
       method: "POST", mode: "cors", credentials: "omit", cache: "no-store",
       headers, body: JSON.stringify(payload)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "HTTP_" + response.status);
+    return data;
+  }
+
+  async function submitCognitiveTask(payload) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new Error("INVALID_COGNITIVE_REQUEST");
+    }
+    const bodyText = JSON.stringify(payload);
+    const proofHeaders = await signedRequestHeaders(
+      "/v1/cognitive/tasks", payload
+    );
+    const headers = { "Content-Type": "application/json", ...proofHeaders };
+    if (typeof window.iaoGetSessionToken === "function") {
+      const token = window.iaoGetSessionToken();
+      if (token) headers.Authorization = "Bearer " + token;
+    }
+    const response = await fetch(apiUrl("/v1/cognitive/tasks"), {
+      method: "POST", mode: "cors", credentials: "omit", cache: "no-store",
+      headers, body: bodyText
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "HTTP_" + response.status);
@@ -613,7 +643,8 @@
     signOperatorLoginPayload,
     signedStatus,
     signedTaskHeaders,
-    submitQueuedTask
+    submitQueuedTask,
+    submitCognitiveTask
   });
 
   if (document.readyState === "loading") {
