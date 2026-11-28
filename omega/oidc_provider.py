@@ -252,7 +252,7 @@ class OIDCJWKSetCache:
                 jwks_uri, timeout=self._timeout, max_bytes=self._max_bytes,
             )
             return validate_jwks_document(raw)
-        except (FederationTransportError, OIDCVerificationError, OSError, TimeoutError):
+        except (FederationTransportError, OIDCVerificationError, OSError, TimeoutError, ValueError):
             raise OIDCJWKSError("OIDC_JWKS_FETCH_OR_VALIDATION_FAILED") from None
 
     def get(
