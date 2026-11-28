@@ -224,7 +224,6 @@ class OIDCAuthorizationCodeClient:
         return {
             "issuer": self.issuer,
             "subject": claims["sub"],
-            "claims": claims,
             "authenticated": True,
             "authority": "OIDC_IDENTITY_ONLY",
         }
