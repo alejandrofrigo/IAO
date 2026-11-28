@@ -21,9 +21,10 @@ def _runtime_token_key() -> str:
     app_env = os.environ.get("APP_ENV", "development").strip().lower()
     production_key = os.environ.get("OMEGA_TOKEN_SIGNING_KEY", "")
     if app_env == "production":
-        if len(production_key) < 32:
-            raise RuntimeError("PRODUCTION_TOKEN_SIGNING_KEY_REQUIRED")
-        return production_key
+        # This FastAPI entrypoint must enforce the same production boundary as
+        # omega.server. A local HMAC bearer token is not an OIDC identity provider.
+        # Do not let a production Compose deployment bypass operator identity gates.
+        raise RuntimeError("PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED")
     return production_key or os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
 
 
