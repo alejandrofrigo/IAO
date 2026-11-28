@@ -1,0 +1,194 @@
+"""Durable, proposal-only cognitive work queue for IAO.
+
+This queue is deliberately separate from executable tool tasks. Model output is
+stored as an untrusted proposal and never dispatched to the tool executor.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from omega.cognitive_protocol import (
+    PROTOCOL_VERSION, ProtocolError, validate_proposal,
+)
+
+MAX_OBJECTIVE_CHARS = 12000
+MAX_CONTEXT_CHARS = 24000
+MAX_REPLY_CHARS = 32000
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class CognitiveQueue:
+    """SQLite-backed durable queue sharing the runtime Store connection."""
+
+    def __init__(self, store: Any) -> None:
+        self.store = store
+        with store.lock:
+            store.db.execute("""
+                CREATE TABLE IF NOT EXISTS cognitive_task (
+                    id TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL,
+                    objective TEXT NOT NULL,
+                    context_json TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN
+                        ('QUEUED','RUNNING','PROPOSED','FAILED')),
+                    proposal_json TEXT,
+                    error_code TEXT,
+                    lease_owner TEXT,
+                    lease_until TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            store.db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_cognitive_queue "
+                "ON cognitive_task(state, created_at, id)"
+            )
+
+    def submit(self, owner: str, objective: str, context: list[Any] | None = None) -> str:
+        if not isinstance(owner, str) or not owner or len(owner) > 256:
+            raise ValueError("INVALID_COGNITIVE_OWNER")
+        if not isinstance(objective, str) or not objective.strip() or len(objective) > MAX_OBJECTIVE_CHARS:
+            raise ValueError("INVALID_COGNITIVE_OBJECTIVE")
+        if context is None:
+            context = []
+        if not isinstance(context, list) or len(json.dumps(context, ensure_ascii=False)) > MAX_CONTEXT_CHARS:
+            raise ValueError("INVALID_COGNITIVE_CONTEXT")
+        task_id = uuid.uuid4().hex
+        now = _now()
+        with self.store.lock:
+            self.store.db.execute(
+                "INSERT INTO cognitive_task(id,owner,objective,context_json,state,created_at,updated_at) "
+                "VALUES(?,?,?,?, 'QUEUED',?,?)",
+                (task_id, owner, objective.strip(), json.dumps(context, ensure_ascii=False), now, now),
+            )
+            self.store.audit(owner, "COGNITIVE_TASK_QUEUED", task_id, authority="PROPOSAL_ONLY")
+        return task_id
+
+    def claim(self, worker_id: str, lease_seconds: int = 90) -> dict[str, Any] | None:
+        if not isinstance(worker_id, str) or not worker_id or len(worker_id) > 128:
+            raise ValueError("INVALID_COGNITIVE_WORKER_ID")
+        if type(lease_seconds) is not int or not 10 <= lease_seconds <= 600:
+            raise ValueError("INVALID_COGNITIVE_LEASE")
+        now = datetime.now(timezone.utc)
+        now_s = now.isoformat()
+        until = (now + timedelta(seconds=lease_seconds)).isoformat()
+        with self.store.lock:
+            db = self.store.db
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute(
+                    "SELECT * FROM cognitive_task WHERE state='QUEUED' "
+                    "ORDER BY created_at,id LIMIT 1"
+                ).fetchone()
+                if row is None:
+                    db.execute("COMMIT")
+                    return None
+                changed = db.execute(
+                    "UPDATE cognitive_task SET state='RUNNING',lease_owner=?,lease_until=?,updated_at=? "
+                    "WHERE id=? AND state='QUEUED'",
+                    (worker_id, until, now_s, row["id"]),
+                ).rowcount
+                if changed != 1:
+                    db.execute("ROLLBACK")
+                    return None
+                claimed = dict(db.execute(
+                    "SELECT * FROM cognitive_task WHERE id=?", (row["id"],)
+                ).fetchone())
+                db.execute("COMMIT")
+                claimed["context"] = json.loads(claimed.pop("context_json"))
+                return claimed
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+
+    def finish(self, task_id: str, worker_id: str, *, proposal: dict[str, Any] | None = None,
+               error_code: str | None = None) -> bool:
+        if (proposal is None) == (error_code is None):
+            raise ValueError("EXACTLY_ONE_COGNITIVE_OUTCOME_REQUIRED")
+        state = "PROPOSED" if proposal is not None else "FAILED"
+        proposal_json = json.dumps(proposal, sort_keys=True, ensure_ascii=False) if proposal is not None else None
+        with self.store.lock:
+            now = _now()
+            changed = self.store.db.execute(
+                "UPDATE cognitive_task SET state=?,proposal_json=?,error_code=?,"
+                "lease_owner=NULL,lease_until=NULL,updated_at=? "
+                "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_until>?",
+                (state, proposal_json, error_code, now, task_id, worker_id, now),
+            ).rowcount
+            if changed == 1:
+                self.store.audit("cognitive-worker", "COGNITIVE_TASK_FINISHED", task_id,
+                                 state=state, authority="PROPOSAL_ONLY")
+            else:
+                self.store.audit("cognitive-worker", "COGNITIVE_STALE_COMPLETION_REJECTED",
+                                 task_id, decision="REJECT")
+            return changed == 1
+
+    def get(self, task_id: str, owner: str) -> dict[str, Any] | None:
+        with self.store.lock:
+            row = self.store.db.execute(
+                "SELECT id,owner,state,proposal_json,error_code,created_at,updated_at "
+                "FROM cognitive_task WHERE id=? AND owner=?", (task_id, owner)
+            ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        result["proposal"] = json.loads(result.pop("proposal_json")) if result["proposal_json"] else None
+        return result
+
+
+class CognitiveWorker:
+    """Calls a configured model and persists a validated advisory proposal only."""
+
+    def __init__(self, queue: CognitiveQueue, model: Any, worker_id: str | None = None,
+                 lease_seconds: int = 90) -> None:
+        if model is None or not callable(getattr(model, "chat", None)):
+            raise ValueError("COGNITIVE_MODEL_ADAPTER_REQUIRED")
+        self.queue = queue
+        self.model = model
+        self.worker_id = worker_id or "cognitive-" + uuid.uuid4().hex
+        self.lease_seconds = lease_seconds
+
+    def run_once(self) -> bool:
+        task = self.queue.claim(self.worker_id, self.lease_seconds)
+        if task is None:
+            return False
+        try:
+            prompt = {
+                "protocol": PROTOCOL_VERSION,
+                "task_id": task["id"],
+                "objective": task["objective"],
+                "context": task["context"],
+                "instruction": (
+                    "Return only one JSON object with keys proposal_id, task_id, "
+                    "correlation_id, created_at, engine, summary, assumptions, steps, "
+                    "uncertainties, expected_evidence, provenance. Do not request or "
+                    "perform tools, code changes, deployment, credential access, or "
+                    "policy changes. This is an advisory proposal only."
+                ),
+            }
+            raw = self.model.chat([
+                {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)}
+            ])
+            if not isinstance(raw, str) or len(raw) > MAX_REPLY_CHARS:
+                raise ValueError("MODEL_OUTPUT_INVALID")
+            proposal = json.loads(raw)
+            clean = validate_proposal(proposal)
+            if clean["task_id"] != task["id"]:
+                raise ProtocolError("PROPOSAL_TASK_MISMATCH")
+            if clean["provenance"]["trust"] not in {"UNTRUSTED", "MODEL_OUTPUT"}:
+                raise ProtocolError("MODEL_PROVENANCE_MUST_BE_UNTRUSTED")
+            self.queue.finish(task["id"], self.worker_id, proposal=clean)
+        except ProtocolError:
+            self.queue.finish(task["id"], self.worker_id, error_code="INVALID_MODEL_PROPOSAL")
+        except (ValueError, TypeError, json.JSONDecodeError):
+            self.queue.finish(task["id"], self.worker_id, error_code="INVALID_MODEL_OUTPUT")
+        except Exception:
+            self.queue.finish(task["id"], self.worker_id, error_code="MODEL_PROVIDER_FAILURE")
+        return True
