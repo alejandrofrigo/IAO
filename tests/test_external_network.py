@@ -365,3 +365,46 @@ def test_network_status_reports_stopped_worker_even_with_old_inventory(tmp_path,
     assert status["candidate_count"] == 1
     assert status["status"] == "observed"
     assert status["external_connectivity_confirmed"] is False
+
+
+
+def test_external_network_worker_stops_and_restarts_cleanly(tmp_path, monkeypatch):
+    from omega import external_network
+
+    monkeypatch.setenv("IAO_EXTERNAL_NETWORK_INTERVAL", "300")
+    monkeypatch.setattr(
+        external_network, "build_network",
+        lambda state_dir=None: ExternalNetwork(tmp_path, [Source([])]),
+    )
+    external_network._THREAD = None
+    external_network._STOP_EVENT = None
+
+    assert external_network.start_external_network(tmp_path) is True
+    assert external_network.stop_external_network(timeout=2) is True
+    assert external_network._THREAD is None
+    assert external_network._STOP_EVENT is None
+
+    assert external_network.start_external_network(tmp_path) is True
+    assert external_network.stop_external_network(timeout=2) is True
+    assert external_network._THREAD is None
+
+
+def test_external_network_stop_timeout_is_bounded(tmp_path, monkeypatch):
+    from omega import external_network
+
+    class SlowWorker:
+        def __init__(self):
+            self.join_timeout = None
+        def is_alive(self):
+            return True
+        def join(self, timeout):
+            self.join_timeout = timeout
+
+    worker = SlowWorker()
+    event = __import__("threading").Event()
+    monkeypatch.setattr(external_network, "_THREAD", worker)
+    monkeypatch.setattr(external_network, "_STOP_EVENT", event)
+
+    assert external_network.stop_external_network(timeout=999) is False
+    assert event.is_set()
+    assert worker.join_timeout == 30.0
