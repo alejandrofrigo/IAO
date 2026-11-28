@@ -231,17 +231,24 @@ class CognitiveQueue:
         now_s = now.isoformat()
         until = (now + timedelta(seconds=lease_seconds)).isoformat()
         with self.store.lock:
-            changed = self.store.db.execute(
-                "UPDATE cognitive_task SET lease_until=?,updated_at=? "
-                "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_until>?",
-                (until, now_s, task_id, worker_id, now_s),
-            ).rowcount
-            if changed == 1:
-                self.store._append_audit_event(
-                    "cognitive-worker", "COGNITIVE_TASK_LEASE_RENEWED",
-                    task_id, worker_id=worker_id,
-                )
-            return changed == 1
+            db = self.store.db
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                changed = db.execute(
+                    "UPDATE cognitive_task SET lease_until=?,updated_at=? "
+                    "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_until>?",
+                    (until, now_s, task_id, worker_id, now_s),
+                ).rowcount
+                if changed == 1:
+                    self.store._append_audit_event_in_transaction(
+                        "cognitive-worker", "COGNITIVE_TASK_LEASE_RENEWED",
+                        task_id, worker_id=worker_id,
+                    )
+                db.execute("COMMIT")
+                return changed == 1
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
 
     def finish(self, task_id: str, worker_id: str, *, proposal: dict[str, Any] | None = None,
                error_code: str | None = None) -> bool:
