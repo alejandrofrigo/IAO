@@ -9,13 +9,13 @@ from types import FrameType
 
 def supervise(
     cmd: list[str],
-    max_restarts: int = 5,
+    max_restarts: int | None = 5,
     window: float = 60.0,
     shutdown_grace: float = 5.0,
 ) -> int:
     if not cmd or not all(isinstance(part, str) and part for part in cmd):
         raise ValueError("INVALID_SUPERVISOR_COMMAND")
-    if type(max_restarts) is not int or max_restarts < 0:
+    if max_restarts is not None and (type(max_restarts) is not int or max_restarts < 0):
         raise ValueError("INVALID_SUPERVISOR_RESTART_LIMIT")
     if not isinstance(window, (int, float)) or isinstance(window, bool) or not 0 < window <= 86400:
         raise ValueError("INVALID_SUPERVISOR_RESTART_WINDOW")
@@ -75,4 +75,12 @@ if __name__ == "__main__":
         command = command[1:]
     if not command:
         command = [sys.executable, "-m", "omega.server"]
-    raise SystemExit(supervise(command))
+    restart_limit = os.environ.get("IAO_SUPERVISOR_MAX_RESTARTS", "5").strip().lower()
+    if restart_limit in {"unlimited", "none", "infinite"}:
+        max_restarts = None
+    else:
+        try:
+            max_restarts = int(restart_limit)
+        except ValueError:
+            raise SystemExit("IAO_SUPERVISOR_MAX_RESTARTS must be a non-negative integer or 'unlimited'")
+    raise SystemExit(supervise(command, max_restarts=max_restarts))
