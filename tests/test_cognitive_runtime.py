@@ -43,6 +43,25 @@ def test_cognitive_queue_persists_and_owner_scopes_reads(tmp_path):
     reopened.close()
 
 
+def test_cognitive_queue_rejects_unbounded_or_non_json_context(tmp_path):
+    store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    queue = CognitiveQueue(store)
+    deeply_nested = []
+    cursor = deeply_nested
+    for _ in range(14):
+        child = []
+        cursor.append(child)
+        cursor = child
+    for invalid in (deeply_nested, [float("nan")], [object()]):
+        try:
+            queue.submit("operator:test", "Validar contexto", invalid)
+        except ValueError as exc:
+            assert str(exc) == "INVALID_COGNITIVE_CONTEXT"
+        else:
+            raise AssertionError("invalid context must be rejected")
+    store.close()
+
+
 def test_cognitive_worker_stores_proposal_not_execution(tmp_path):
     store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
     queue = CognitiveQueue(store)
