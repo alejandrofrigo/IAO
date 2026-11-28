@@ -19,7 +19,7 @@ supervisor using the same state directory fails closed with
 The supervisor atomically replaces `status.json` and appends fsynced JSON Lines
 records to `events.jsonl`. Records include state, supervisor PID, timestamp,
 restart count, and relevant child PID/exit code. They intentionally omit command
-arguments from the event stream after startup state is written only to status;
+records include state, supervisor PID, timestamp, restart count, and relevant child PID/exit code. They omit command arguments;
 operators should treat the state directory as operational metadata.
 
 ## Restart and shutdown policy
