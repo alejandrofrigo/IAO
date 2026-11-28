@@ -95,7 +95,6 @@ class CognitiveBridge:
             result = {
                 "database": bool(self.store.ping()),
                 "audit": self.store.audit_status(),
-                "tools": [],
             }
             # This bridge intentionally reports only the core store status.
             self.store.audit(
