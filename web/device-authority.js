@@ -553,7 +553,20 @@
     revokeButton.type = "button";
     revokeButton.textContent = "Eliminar clave local";
 
-    for (const button of [enrollButton, statusButton, revokeButton]) {
+    const objectiveInput = document.createElement("textarea");
+    objectiveInput.id = "iao-cognitive-objective";
+    objectiveInput.rows = 3;
+    objectiveInput.maxLength = 12000;
+    objectiveInput.placeholder = "Escribe un objetivo para el motor cognitivo de IAO";
+    objectiveInput.setAttribute("aria-label", "Objetivo cognitivo de IAO");
+    objectiveInput.style.cssText =
+      "display:block;width:100%;box-sizing:border-box;padding:12px;margin:12px 0;";
+
+    const submitObjectiveButton = document.createElement("button");
+    submitObjectiveButton.type = "button";
+    submitObjectiveButton.textContent = "Enviar objetivo a IAO";
+
+    for (const button of [enrollButton, statusButton, revokeButton, submitObjectiveButton]) {
       button.style.cssText = "padding:10px 14px;margin:5px;cursor:pointer;";
     }
 
@@ -597,6 +610,26 @@
       }
     });
 
+    submitObjectiveButton.addEventListener("click", async () => {
+      submitObjectiveButton.disabled = true;
+      try {
+        const objective = objectiveInput.value.trim();
+        if (!objective) throw new Error("COGNITIVE_OBJECTIVE_REQUIRED");
+        const result = await submitCognitiveTask({ objective, context: [] });
+        showResult(
+          "OBJETIVO RECIBIDO POR LA COLA COGNITIVA\n" +
+          "ID: " + result.task_id +
+          "\nEstado: " + result.state +
+          "\nAutoridad: " + result.authority
+        );
+        objectiveInput.value = "";
+      } catch (error) {
+        showResult("ERROR: " + error.message, true);
+      } finally {
+        submitObjectiveButton.disabled = false;
+      }
+    });
+
     revokeButton.addEventListener("click", async () => {
       if (!window.confirm(
         "Esto elimina la clave local de este navegador. " +
@@ -616,7 +649,8 @@
 
     panel.append(
       heading, explanation, input,
-      enrollButton, statusButton, revokeButton, output
+      enrollButton, statusButton, revokeButton,
+      objectiveInput, submitObjectiveButton, output
     );
     document.body.appendChild(panel);
 
