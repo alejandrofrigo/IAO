@@ -118,3 +118,12 @@ def test_configuration_and_clock_fail_closed(tmp_path):
     )
     with pytest.raises(OIDCAuthorizationError, match="OIDC_TRANSACTION_CLOCK_INVALID"):
         store.create("browser-binding-" + "i" * 32)
+
+
+
+def test_relative_storage_path_is_rejected(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(
+        OIDCAuthorizationError, match="OIDC_TRANSACTION_PATH_MUST_BE_ABSOLUTE",
+    ):
+        OIDCAuthorizationTransactions("relative-oidc.db")
