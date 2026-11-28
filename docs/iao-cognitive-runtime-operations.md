@@ -1,0 +1,79 @@
+# IAO cognitive runtime operations
+
+This runbook configures the advisory cognitive queue and verifies a real OpenAI
+Responses API round trip. It does not grant model output execution authority.
+
+## Runtime configuration
+
+Set these values in the runtime secret manager, or in
+`~/.iao-runtime.env` on the Linux runtime host (owner-readable only; mode
+`0600`). Never commit the API key or paste it into GitHub issues, logs, or
+ChatGPT.
+
+```dotenv
+MODEL_ADAPTER=openai
+MODEL_PROVIDER=openai
+MODEL_ID=<model-enabled-for-this-api-key>
+MODEL_API_KEY=<secret-from-runtime-secret-manager>
+MODEL_TIMEOUT_SECONDS=30
+MODEL_MAX_OUTPUT_TOKENS=1024
+IAO_COGNITIVE_WORKER_ENABLED=1
+IAO_COGNITIVE_POLL_SECONDS=2
+IAO_COGNITIVE_LEASE_SECONDS=90
+```
+
+The server loads the project `.env` and then `~/.iao-runtime.env`; already
+exported environment variables take precedence. The OpenAI adapter uses HTTPS
+to the fixed `api.openai.com/v1/responses` endpoint, bearer authentication,
+bounded timeouts/output, and refuses redirects.
+
+## Verify OpenAI before accepting cognitive work
+
+From the deployed IAO checkout, run:
+
+```sh
+python scripts/verify_openai_runtime.py
+```
+
+A successful check prints only provider, configured model ID, and
+`response_received: true`; it deliberately does not print the response or
+credential. A nonzero exit means the provider check failed. Resolve the
+reported error code in the runtime logs without exposing the key.
+
+## Cognitive API
+
+The authenticated operator session needs the separate `cognitive.submit`
+scope to publish an objective. Reading its result requires `cognitive.read`.
+Guest subjects cannot publish objectives. The routes are:
+
+- `POST /v1/cognitive/tasks` with `{"objective":"...","context":[]}`
+- `GET /v1/cognitive/tasks/{32-character-task-id}`
+
+A successful submission returns HTTP 202 and `authority: PROPOSAL_ONLY`.
+Model output is validated and stored as an untrusted proposal. It is not
+dispatched to tools, shell commands, code changes, deployment, or policy
+updates.
+
+## Worker lifecycle and restart recovery
+
+When a model adapter is configured and
+`IAO_COGNITIVE_WORKER_ENABLED` is not false, the API process starts a bounded
+cognitive worker loop. The existing `omega.supervisor` supervises that API
+process; stopping or restarting it also stops the in-process worker. The worker
+polls the durable SQLite queue, uses a 90-second lease by default, and audits
+start, completion, provider failure, and expired-lease recovery.
+
+On restart, an expired `RUNNING` cognitive lease can be claimed by the new
+worker. Claiming replaces the lease owner; an older worker's late completion
+is rejected by the fencing check. This recovery applies only to advisory
+cognitive tasks. The separate executable task queue keeps its fail-closed
+interrupted-task behavior.
+
+## Deployment boundary
+
+This repository change wires the runtime, but does not provision a host, a
+secret, an OpenAI account/API entitlement, or a production identity issuer.
+The current `omega.server.main` deliberately refuses `APP_ENV=production`
+until OIDC replaces development token authentication. Therefore a real
+production activation still requires the controlled Linux host, OIDC
+configuration, the secret above, and a successful live check on that host.
