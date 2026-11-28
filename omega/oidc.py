@@ -44,9 +44,21 @@ def _json_object(raw: bytes, code: str) -> dict[str, Any]:
     def reject_constant(_value: str):
         raise OIDCVerificationError(code)
 
+    def bounded_integer(value: str) -> int:
+        if len(value.lstrip("-")) > 20:
+            raise OIDCVerificationError(code)
+        return int(value)
+
+    def finite_float(value: str) -> float:
+        number = float(value)
+        if not math.isfinite(number):
+            raise OIDCVerificationError(code)
+        return number
+
     try:
         value = json.loads(
             raw, object_pairs_hook=no_duplicates, parse_constant=reject_constant,
+            parse_int=bounded_integer, parse_float=finite_float,
         )
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise OIDCVerificationError(code) from None
