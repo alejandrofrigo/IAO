@@ -78,3 +78,61 @@ Initial adapter scope: text generation / responses only. No privileged tools, re
 - Extracting hidden system prompts, private memories, or internal reasoning traces.
 - Treating this assistant's current chat session as a persistent daemon or guaranteed 24/7 worker.
 - Giving a remote LLM autonomous root authority over IAO.
+
+
+## Fusion cognitiva bidireccional (objetivo ampliado)
+
+This section extends the initial provider-adapter baseline. The target is a coordinated cognitive system, not a single model call or a claim that proprietary model internals have been merged.
+
+### Shared cognitive substrate
+
+IAO owns a durable, append-only-by-policy event ledger and a versioned workspace containing:
+- goals, plans, task states, checkpoints, and verified outcomes;
+- user-approved context and memory records with provenance and retention rules;
+- hypotheses, evidence, confidence, contradictions, and unresolved questions;
+- model/tool invocations, policy decisions, test results, and rollback references.
+
+Every record carries an origin (IAO, ChatGPT session bridge, provider, tool, or operator), timestamp, correlation ID, trust classification, and integrity metadata. Imported model output is an untrusted proposal until validated. Private ChatGPT account memory, hidden prompts, weights, and internal runtime state are not available for export and are not represented as shared data.
+
+### Two-way integration planes
+
+1. **ChatGPT-to-IAO control plane:** expose a narrowly scoped IAO tool interface (preferably MCP where the ChatGPT product and deployment support it). Initial tools are read-only status, search authorized IAO memory, inspect task, propose plan, and retrieve audit evidence. Mutating tools require explicit per-action authorization; privileged device, key, deployment, peer-enrollment, and destructive operations require the existing device-bound approval flow.
+2. **IAO-to-reasoning plane:** IAO's orchestration runtime can request analysis from configured model backends through provider adapters. It may request independent drafts, critiques, or structured evaluations from multiple approved engines. Provider outputs are proposals, never authority.
+3. **Continuity plane:** a durable task coordinator stores the shared objective, current checkpoint, pending decisions, and next safe action. A ChatGPT session can resume from this authorized snapshot; IAO workers can continue only while a real, provisioned host and supervised runtime are available.
+4. **Evidence plane:** tools return signed or integrity-protected receipts where feasible. IAO checks postconditions independently rather than accepting a model's statement that an action succeeded.
+
+### Joint reasoning protocol
+
+For each substantial objective:
+1. IAO publishes a bounded task packet: objective, relevant approved context, constraints, allowed tools, and acceptance tests.
+2. One or more reasoning engines return structured proposals with assumptions, uncertainty, and expected evidence.
+3. IAO reconciles conflicts, requests critique where useful, and records the selected plan with provenance.
+4. The policy gateway authorizes only the specific permitted operation; human/device approval remains mandatory for privileged actions.
+5. A sandbox or controlled executor performs the action and emits raw results.
+6. Independent validators check tests, security invariants, and postconditions.
+7. IAO commits the verified result and checkpoint; failures are recorded and trigger bounded recovery or a safe blocked state.
+
+### What makes this more than a conventional API integration
+
+- The model is not treated as a stateless text endpoint: it participates in a persistent, auditable task protocol.
+- ChatGPT can act as an authorized interactive control surface for IAO, while IAO can preserve task continuity beyond an individual chat session.
+- Multiple reasoning engines can challenge and evaluate one another against the same evidence and acceptance criteria.
+- The durable memory belongs to IAO and is shared only through explicit, scoped context exchange.
+- Execution truth comes from independent system evidence, not model self-report.
+- Provider replacement does not erase IAO's memory, authority, task history, or operational identity.
+
+### Delivery gates
+
+**Gate 1 — Shared protocol:** define versioned task, event, memory-reference, proposal, approval, and execution-receipt schemas; add contract tests and provenance validation.
+
+**Gate 2 — IAO tool bridge:** implement scoped read-only tools first, with authenticated sessions, authorization checks, audit receipts, rate limits, and revocation. Verify whether the target ChatGPT environment supports the required MCP/custom connector mode before claiming availability.
+
+**Gate 3 — Persistent coordinator:** connect the protocol to IAO's existing durable queue and checkpoint/recovery lifecycle. A worker is healthy only when its actual process, heartbeat, storage, and recovery path are verified.
+
+**Gate 4 — Joint reasoning:** add provider-neutral structured proposals, critique, disagreement resolution, and evidence-based scoring. Do not expose secrets or unrestricted tools to reasoning engines.
+
+**Gate 5 — Controlled execution:** route approved proposals through the existing policy gateway and isolated executor; test replay resistance, duplicate delivery, worker restarts, rollback, and audit integrity.
+
+**Gate 6 — Operational proof:** demonstrate a complete round trip: ChatGPT reads authorized IAO state, proposes a task, IAO validates and executes an approved bounded action, and ChatGPT retrieves the independently verified receipt. Repeat after session termination and worker restart.
+
+No gate is considered complete from documentation or mocked tests alone. The live ChatGPT tool bridge, persistent host, credentials, and end-to-end round trip must each be demonstrated separately.
