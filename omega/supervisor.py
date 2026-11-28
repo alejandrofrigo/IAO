@@ -60,7 +60,7 @@ def supervise(
         sys.stderr.write(
             f'{{"event":"runtime_exit","code":{code},"restarts_in_window":{len(restarts)}}}\n'
         )
-        if len(restarts) > max_restarts:
+        if max_restarts is not None and len(restarts) > max_restarts:
             sys.stderr.write('{"event":"HALT","reason":"restart_limit"}\n')
             return 1
         delay = min(0.25 * 2 ** len(restarts), 5)
