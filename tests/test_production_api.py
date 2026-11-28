@@ -342,6 +342,35 @@ def test_autonomous_core_worker_starts_and_recovers_persisted_tasks(monkeypatch,
         })
 
 
+def test_existing_autonomous_core_worker_restarts_after_api_lifespan_restart(monkeypatch, tmp_path):
+    from omega.autonomous_core import AutonomousCore
+
+    monkeypatch.setenv("IAO_AUTONOMY_WORKER_ENABLED", "true")
+    monkeypatch.setenv("IAO_AUTONOMY_INTERVAL_SECONDS", "10")
+    monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path / "state"))
+    core = AutonomousCore(tmp_path / "state" / "autonomous-core")
+    assert core.start_worker(interval=10) is True
+    assert core.stop_worker(timeout=2) is True
+    assert core.worker is not None and not core.worker.is_alive()
+
+    monkeypatch.setattr(main, "_autonomous_core", core)
+    monkeypatch.setattr(main, "_autonomous_core_status", {
+        "enabled": True, "running": False, "recovered_tasks": 2,
+    })
+    try:
+        assert main._ensure_autonomous_core() is core
+        assert core.worker is not None and core.worker.is_alive()
+        assert main._autonomous_core_status == {
+            "enabled": True, "running": True, "recovered_tasks": 2,
+        }
+    finally:
+        assert core.stop_worker(timeout=2) is True
+        main._autonomous_core = None
+        main._autonomous_core_status.update({
+            "enabled": False, "running": False, "recovered_tasks": 0,
+        })
+
+
 def test_autonomous_core_can_be_disabled_explicitly(monkeypatch, tmp_path):
     monkeypatch.setenv("IAO_AUTONOMY_WORKER_ENABLED", "false")
     monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path / "state"))
