@@ -38,11 +38,6 @@ class SupervisorTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "first-run"
-            child = (
-                "from pathlib import Path;import sys;"
-                "p=Path(sys.argv[1]);"
-                "sys.exit(3) if not p.exists() else sys.exit(0) if False else None"
-            )
             # First launch creates the marker and fails; the next launch succeeds.
             child = (
                 "from pathlib import Path;import sys;"
