@@ -41,8 +41,9 @@ async def _runtime_lifespan(_app):
     if (len(token_key) >= 32
             and len(os.environ.get("AUDIT_HMAC_KEY", "")) >= 32):
         try:
-            _get_service()
+            service = _get_service()
             _ensure_autonomous_core()
+            _start_cognitive_worker(service)
             _runtime_startup_status = {"status": "started", "reason": None}
         except Exception as exc:
             # Keep liveness available, but make startup failure observable without
@@ -60,6 +61,7 @@ async def _runtime_lifespan(_app):
         yield
     finally:
         # Stop managed workers before the API process exits.
+        _stop_cognitive_worker(timeout=5)
         if _autonomous_core is not None:
             try:
                 _autonomous_core.stop_worker(timeout=5)
@@ -93,6 +95,108 @@ _autonomous_core_lock = threading.Lock()
 _federation_lock = threading.Lock()
 _federation_worker_status = {"autojoin": False, "discovery": False, "external_network": False}
 _service_lock = threading.Lock()
+_cognitive_worker_lock = threading.Lock()
+_cognitive_worker_stop = threading.Event()
+_cognitive_worker_thread = None
+_cognitive_worker_status = {
+    "enabled": False, "running": False, "provider": "not_configured",
+}
+
+def _start_cognitive_worker(service):
+    """Start one durable-queue proposal worker in the FastAPI runtime process."""
+    global _cognitive_worker_thread, _cognitive_worker_status
+    enabled = os.environ.get("IAO_COGNITIVE_WORKER_ENABLED", "true").strip().lower()
+    if enabled not in {"1", "true", "yes", "on"}:
+        _cognitive_worker_status = {
+            "enabled": False, "running": False, "provider": "disabled",
+        }
+        return False
+    model = getattr(service, "model", None)
+    if model is None or not callable(getattr(model, "chat", None)):
+        _cognitive_worker_status = {
+            "enabled": True, "running": False, "provider": "not_configured",
+        }
+        try:
+            service.store.audit(
+                "system", "COGNITIVE_WORKER_NOT_STARTED", "cognitive_queue",
+                reason="MODEL_ADAPTER_UNAVAILABLE",
+            )
+        except Exception:
+            pass
+        return False
+    with _cognitive_worker_lock:
+        if _cognitive_worker_thread is not None and _cognitive_worker_thread.is_alive():
+            # A prior lifespan may have requested shutdown while a bounded model
+            # request was in flight. Resume that same worker; never spawn a twin.
+            _cognitive_worker_stop.clear()
+            _cognitive_worker_status = {
+                "enabled": True, "running": True,
+                "provider": getattr(model, "provider", "configured_adapter"),
+            }
+            return True
+        from omega.cognitive_runtime import CognitiveQueue, CognitiveWorker
+
+        lease_seconds = max(10, min(
+            600, int(os.environ.get("IAO_COGNITIVE_LEASE_SECONDS", "90"))
+        ))
+        poll_seconds = max(1.0, min(
+            30.0, float(os.environ.get("IAO_COGNITIVE_POLL_SECONDS", "2"))
+        ))
+        queue = CognitiveQueue(service.store)
+        worker = CognitiveWorker(
+            queue, model, worker_id="cognitive-api-" + str(os.getpid()),
+            lease_seconds=lease_seconds,
+        )
+        _cognitive_worker_stop.clear()
+
+        def run() -> None:
+            while not _cognitive_worker_stop.is_set():
+                try:
+                    if not worker.run_once():
+                        _cognitive_worker_stop.wait(poll_seconds)
+                except Exception as exc:
+                    try:
+                        service.store.audit(
+                            "cognitive-worker", "COGNITIVE_WORKER_LOOP_ERROR",
+                            "cognitive_queue", error_type=type(exc).__name__,
+                        )
+                    except Exception:
+                        pass
+                    _cognitive_worker_stop.wait(5.0)
+
+        _cognitive_worker_thread = threading.Thread(
+            target=run, name="iao-cognitive-worker", daemon=True,
+        )
+        _cognitive_worker_thread.start()
+        _cognitive_worker_status = {
+            "enabled": True, "running": _cognitive_worker_thread.is_alive(),
+            "provider": getattr(model, "provider", "configured_adapter"),
+        }
+        service.store.audit(
+            "system", "COGNITIVE_WORKER_STARTED", "cognitive_queue",
+            worker_id="cognitive-api-" + str(os.getpid()),
+            provider=_cognitive_worker_status["provider"],
+            lifecycle="fastapi_lifespan",
+        )
+        return _cognitive_worker_status["running"]
+
+
+def _stop_cognitive_worker(timeout: float = 5.0):
+    global _cognitive_worker_thread, _cognitive_worker_status
+    with _cognitive_worker_lock:
+        thread = _cognitive_worker_thread
+        _cognitive_worker_stop.set()
+    if thread is not None:
+        thread.join(timeout=max(0.0, timeout))
+    with _cognitive_worker_lock:
+        running = bool(thread is not None and thread.is_alive())
+        if not running:
+            _cognitive_worker_thread = None
+        _cognitive_worker_status = {
+            **_cognitive_worker_status, "running": running,
+        }
+    return not running
+
 
 _allowed_origins = [
     item.strip().rstrip("/")
@@ -467,6 +571,7 @@ def ready():
             if _get_service().model is not None
             else "not_configured"
         ),
+        "cognitive_worker": dict(_cognitive_worker_status),
         "autonomous_core": _autonomous_core_health(),
         "network_discovery": _network_discovery_health(),
     }
