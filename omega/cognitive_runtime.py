@@ -421,8 +421,8 @@ class CognitiveQueue:
             row = self.store.db.execute(
                 "SELECT id,correlation_id,owner,state,proposal_json,error_code,"
                 "attempt_count,max_attempts,next_attempt_at,last_error_code,created_at,updated_at "
-                "FROM cognitive_task WHERE id=? AND owner=?"
-                , (task_id, owner),
+                "FROM cognitive_task WHERE id=? AND owner=?",
+                (task_id, owner),
             ).fetchone()
         if row is None:
             return None
