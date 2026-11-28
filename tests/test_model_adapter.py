@@ -18,11 +18,32 @@ def fake(status: int, payload: object, seen: list | None = None):  # type: ignor
 
 
 A_OK = {"content": [{"type": "text", "text": "hola"}]}
+O_OK = {"status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": "hola"}]}]}
 G_OK = {"candidates": [{"content": {"parts": [{"text": "hola"}]}}]}
 MSG = [{"role": "user", "content": "hi"}]
 
 
 class AdapterTests(unittest.TestCase):
+    def test_openai_responses_api_request_and_output(self) -> None:
+        seen: list = []  # type: ignore[type-arg]
+        a = HttpsModelAdapter("openai", "gpt-6", SECRET, AdapterLimits(max_output_tokens=77), fake(200, O_OK, seen))
+        self.assertEqual(a.chat(MSG), "hola")
+        url, headers, body, _ = seen[0]
+        self.assertEqual(url, "https://api.openai.com/v1/responses")
+        self.assertEqual(headers["Authorization"], "Bearer " + SECRET)
+        self.assertEqual(body["model"], "gpt-6")
+        self.assertEqual(body["max_output_tokens"], 77)
+        self.assertEqual(body["input"], MSG)
+        self.assertIn("instructions", body)
+
+    def test_openai_incomplete_or_malformed_response_is_rejected(self) -> None:
+        for payload in (
+            {"status": "incomplete", "output": []},
+            {"status": "completed", "output": [{"type": "message", "content": []}]},
+        ):
+            with self.assertRaises(ModelError):
+                HttpsModelAdapter("openai", "gpt-6", SECRET, None, fake(200, payload)).chat(MSG)
+
     def test_anthropic_request_shape_fixed_host_and_limits(self) -> None:
         seen: list = []  # type: ignore[type-arg]
         a = HttpsModelAdapter("anthropic", "some-model", SECRET, AdapterLimits(timeout_seconds=7, max_output_tokens=99), fake(200, A_OK, seen))
