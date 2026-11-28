@@ -145,3 +145,30 @@ def test_boolean_numeric_claims_and_malformed_tokens_are_rejected(signing_materi
         verify(token, jwks)
     with pytest.raises(OIDCVerificationError, match="OIDC_TOKEN_INVALID"):
         verify("not-a-jwt", jwks)
+
+
+
+def test_nonstandard_critical_headers_and_nonfinite_claims_are_rejected(signing_material):
+    private_key, jwks = signing_material
+    claims = valid_claims(2_000_000_000)
+    claims["iat"] = float("nan")
+    token = make_token(private_key, claims)
+    with pytest.raises(OIDCVerificationError, match="OIDC_TOKEN_CLAIMS_INVALID"):
+        verify(token, jwks)
+
+    header = {"alg": "RS256", "typ": "JWT", "kid": "test-key-1", "crit": ["b64"]}
+    encoded_header = b64url(json.dumps(header, separators=(",", ":")).encode())
+    encoded_claims = b64url(json.dumps(valid_claims(2_000_000_000)).encode())
+    signing_input = (encoded_header + "." + encoded_claims).encode("ascii")
+    signature = private_key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
+    token = encoded_header + "." + encoded_claims + "." + b64url(signature)
+    with pytest.raises(OIDCVerificationError, match="OIDC_TOKEN_ALGORITHM_REJECTED"):
+        verify(token, jwks)
+
+
+def test_jwks_private_rsa_material_is_rejected(signing_material):
+    private_key, jwks = signing_material
+    token = make_token(private_key, valid_claims(2_000_000_000))
+    leaked_private = {"keys": [{**jwks["keys"][0], "d": b64url(bytes([1]) * 256)}]}
+    with pytest.raises(OIDCVerificationError, match="OIDC_JWKS_PRIVATE_MATERIAL_REJECTED"):
+        verify(token, leaked_private)
