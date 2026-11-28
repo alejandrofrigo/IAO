@@ -15,6 +15,27 @@ not exchange authorization codes, does not mint IAO bearer tokens, and does
 not grant IAO scopes. Its input JWKS must not be accepted from an untrusted
 token header or caller-controlled URL.
 
+## Authorization transaction primitive now implemented
+
+The module omega.oidc_transactions.OIDCAuthorizationTransactions now creates
+short-lived server-side Authorization Code + PKCE transactions. It generates
+independent cryptographically random state, nonce and verifier values; derives
+the S256 challenge; binds the transaction to a server-issued browser secret;
+and atomically consumes the state exactly once. State and browser-binding
+values are persisted only as SHA-256 digests. The PKCE verifier and nonce are
+retained server-side for the callback exchange, with a bounded lifetime and
+active-transaction cap. SQLite storage is restricted to mode 0600, refuses
+symlink paths, and uses serialized write transactions. Expired records are
+purged during creation and rejected on callback. A browser-binding mismatch
+does not consume a legitimate pending transaction.
+
+This primitive does not create or set the browser cookie, construct an
+authorization URL, exchange an authorization code, fetch discovery/JWKS, or
+mint an IAO session. The caller must keep the browser-binding secret in a
+Secure, HttpOnly, SameSite cookie with an appropriate path and lifetime; it
+must never expose the PKCE verifier to browser JavaScript or return it in an
+HTTP response. Do not persist provider access or refresh tokens in this store.
+
 ## Required integration before production
 
 1. Configure one exact HTTPS issuer, client ID/audience, and exact callback URI
@@ -52,3 +73,12 @@ on the open IAO pull request. The authorization flow, trusted discovery/JWKS
 transport, operator-root association, and production API integration are not
 implemented yet. The existing FastAPI and stdlib production gates must remain
 in force. No production authentication or deployment is claimed.
+
+
+## Current implementation boundary
+
+The token verifier and one-use PKCE transaction store are implemented as
+isolated security primitives with regression tests. They are not yet wired
+into FastAPI or the framework-agnostic service. No OIDC endpoints are exposed,
+no provider network request is made, and no OIDC session can be issued. The
+production HMAC-authentication gate remains closed.
