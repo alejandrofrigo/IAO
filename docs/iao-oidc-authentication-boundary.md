@@ -103,3 +103,35 @@ bounded to a 15-second timeout and 262144 response bytes maximum (defaults:
 download/validate/rotate JWKS, exchange an authorization code, or authenticate
 an operator. The configured client ID and issuer still need deployment
 configuration. Production remains fail-closed.
+
+
+## Trusted JWKS retrieval, validation, cache, and rotation
+
+The current implementation adds `validate_jwks_document` and
+`OIDCJWKSetCache`.
+
+- JWKS is fetched only from the discovery metadata's HTTPS `jwks_uri`, using
+  IAO's pinned public HTTPS GET transport, with no redirects, bounded timeout,
+  and bounded response size.
+- The cache boundary revalidates the exact HTTPS issuer and endpoint host.
+  The issuer host is allowed by default; a different host must be supplied
+  explicitly through the deployment's exact `allowed_endpoint_hosts`
+  configuration. No wildcard host matching is supported.
+- A JWKS document is validated in full before caching: bounded non-empty key
+  set, unique bounded `kid` values, RSA signing keys only, RS256, verify
+  operation, RSA modulus strength, and no private RSA parameters. Unknown or
+  malformed key material prevents the entire document from entering cache.
+- Cache entries are process-local, keyed by the exact issuer and JWKS URI,
+  returned as detached copies, and expire after a bounded TTL (default 300
+  seconds, maximum 900). They contain public signing keys only.
+- If a token references an unknown `kid`, the cache performs one immediate
+  forced fetch for that issuer/JWKS URI. If the key remains unknown, lookup
+  fails closed. This supports ordinary provider key rotation without trusting
+  token-supplied URLs or algorithms.
+- `invalidate(issuer, jwks_uri)` provides an explicit cache invalidation hook.
+
+This is not yet a full provider session flow. There is no scheduled background
+refresh, provider-specific revocation feed, authorization-code exchange,
+FastAPI callback, root-key binding, or IAO session issuance. Cache expiry and
+explicit invalidation limit stale-key exposure; they do not substitute for a
+provider revocation protocol. Production remains fail-closed.
