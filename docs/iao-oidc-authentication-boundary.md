@@ -131,7 +131,51 @@ The current implementation adds `validate_jwks_document` and
 - `invalidate(issuer, jwks_uri)` provides an explicit cache invalidation hook.
 
 This is not yet a full provider session flow. There is no scheduled background
-refresh, provider-specific revocation feed, authorization-code exchange,
-FastAPI callback, root-key binding, or IAO session issuance. Cache expiry and
-explicit invalidation limit stale-key exposure; they do not substitute for a
-provider revocation protocol. Production remains fail-closed.
+refresh, provider-specific revocation feed, FastAPI callback, root-key binding,
+or IAO session issuance. Cache expiry and explicit invalidation limit stale-key
+exposure; they do not substitute for a provider revocation protocol.
+Production remains fail-closed.
+
+
+## Authorization Code + PKCE exchange client
+
+The module `omega.oidc_client.OIDCAuthorizationCodeClient` now implements the
+provider-neutral server-side exchange layer:
+
+- It accepts only a fixed configured HTTPS issuer, client ID, and exact HTTPS
+  redirect URI. Discovery metadata is revalidated against the configured
+  issuer and exact endpoint-host allowlist at both authorization and callback.
+- `authorization_request` creates a browser-bound one-use transaction and
+  builds an Authorization Code request with `response_type=code`,
+  `scope=openid`, independent state and nonce, and PKCE S256 challenge.
+- `exchange` validates the authorization code, consumes the state and browser
+  binding atomically before network I/O, and sends the code, exact redirect URI,
+  client ID, and server-held PKCE verifier to the configured token endpoint.
+- The token request uses `post_public_form`, a pinned public HTTPS transport
+  that sends URL-encoded form data, verifies TLS, rejects non-public DNS,
+  redirects and oversized responses, and requires a JSON response.
+- The client selects the signing key by `kid` from the trusted JWKS cache and
+  verifies the ID token signature, issuer, audience, time claims, and original
+  transaction nonce. Access and refresh tokens are neither persisted nor
+  returned. The result is explicitly marked `OIDC_IDENTITY_ONLY`; it grants
+  no IAO role, scope, root identity, or device authority.
+- This integration currently uses a public PKCE client and does not accept or
+  store a client secret.
+
+Regression tests cover authorization URL construction, PKCE form exchange,
+identity-only output, browser-binding mismatch, callback replay, provider
+issuer substitution, redirect URI rejection, token endpoint failure, and
+pinned form transport behavior.
+
+## Remaining production integration boundary
+
+The HTTP adapter must still issue and validate the browser-binding cookie with
+Secure, HttpOnly, SameSite and narrow Path attributes; expose authorization
+start/callback routes; map provider subject to an already bootstrapped IAO root;
+require the existing primary-device cryptographic proof; and only then mint a
+short-lived IAO session. The callback must reject provider error parameters,
+duplicate or missing query parameters, and unexpected methods/content types.
+Provider-specific tenant/email policy must be explicit and must not replace
+root-key proof. The existing production guard stays closed until this complete
+chain and its integration tests are in place. No provider issuer/client has
+been configured, and no live provider login has been performed.
