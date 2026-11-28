@@ -105,7 +105,7 @@ _cognitive_worker_status = {
 }
 
 def _start_cognitive_worker(service):
-    """Start one durable-queue proposal worker in the FastAPI runtime process."""
+    """Start one worker guardian; it restarts a dead worker thread within a bounded budget."""
     global _cognitive_worker_thread, _cognitive_worker_status
     enabled = os.environ.get("IAO_COGNITIVE_WORKER_ENABLED", "true").strip().lower()
     if enabled not in {"1", "true", "yes", "on"}:
@@ -117,6 +117,7 @@ def _start_cognitive_worker(service):
     if model is None or not callable(getattr(model, "chat", None)):
         _cognitive_worker_status = {
             "enabled": True, "running": False, "provider": "not_configured",
+            "guardian_running": False, "worker_running": False,
         }
         try:
             service.store.audit(
@@ -128,17 +129,14 @@ def _start_cognitive_worker(service):
         return False
     with _cognitive_worker_lock:
         if _cognitive_worker_thread is not None and _cognitive_worker_thread.is_alive():
-            # A prior lifespan may have requested shutdown while a bounded model
-            # request was in flight. Resume that same worker; never spawn a twin.
             _cognitive_worker_stop.clear()
-            _cognitive_worker_status = {
-                "enabled": True, "running": True,
+            _cognitive_worker_status.update({
+                "enabled": True, "running": True, "guardian_running": True,
                 "provider": getattr(model, "provider", "configured_adapter"),
-                "last_heartbeat_epoch": _cognitive_worker_status.get("last_heartbeat_epoch"),
-            }
+            })
             return True
-        from omega.cognitive_runtime import CognitiveQueue, CognitiveWorker
 
+        from omega.cognitive_runtime import CognitiveQueue, CognitiveWorker
         try:
             lease_seconds = int(os.environ.get("IAO_COGNITIVE_LEASE_SECONDS", "90"))
         except ValueError:
@@ -149,7 +147,18 @@ def _start_cognitive_worker(service):
         except ValueError:
             poll_seconds = 2.0
         poll_seconds = max(1.0, min(30.0, poll_seconds))
+        try:
+            restart_limit = int(os.environ.get("IAO_COGNITIVE_GUARDIAN_MAX_RESTARTS", "3"))
+        except ValueError:
+            restart_limit = 3
+        restart_limit = max(0, min(10, restart_limit))
+        try:
+            restart_window = float(os.environ.get("IAO_COGNITIVE_GUARDIAN_WINDOW_SECONDS", "300"))
+        except ValueError:
+            restart_window = 300.0
+        restart_window = max(30.0, min(3600.0, restart_window))
         queue = CognitiveQueue(service.store)
+
         def report_heartbeat(_timestamp=None):
             _cognitive_worker_status["last_heartbeat_epoch"] = time.time()
 
@@ -159,35 +168,87 @@ def _start_cognitive_worker(service):
         )
         _cognitive_worker_stop.clear()
 
-        def run() -> None:
+        def run_worker() -> None:
             while not _cognitive_worker_stop.is_set():
+                report_heartbeat()
+                if not worker.run_once():
+                    _cognitive_worker_stop.wait(poll_seconds)
+
+        def supervise_worker() -> None:
+            restarts = []
+            restart_count = 0
+            while not _cognitive_worker_stop.is_set():
+                child = threading.Thread(
+                    target=run_worker, name="iao-cognitive-worker-child", daemon=True,
+                )
+                _cognitive_worker_status.update({
+                    "worker_running": True,
+                    "guardian_running": True,
+                    "restart_count": restart_count,
+                })
+                child.start()
+                while child.is_alive() and not _cognitive_worker_stop.wait(0.5):
+                    pass
+                if _cognitive_worker_stop.is_set():
+                    break
+                now = time.monotonic()
+                restarts = [stamp for stamp in restarts if now - stamp < restart_window]
+                restarts.append(now)
+                restart_count += 1
                 try:
-                    report_heartbeat()
-                    if not worker.run_once():
-                        _cognitive_worker_stop.wait(poll_seconds)
-                except Exception as exc:
+                    service.store.audit(
+                        "cognitive-guardian", "COGNITIVE_WORKER_THREAD_EXITED",
+                        "cognitive_queue", decision="RESTART",
+                        restart_count=restart_count,
+                    )
+                except Exception:
+                    pass
+                _cognitive_worker_status.update({
+                    "worker_running": False,
+                    "last_worker_exit_epoch": time.time(),
+                    "restart_count": restart_count,
+                })
+                if len(restarts) > restart_limit:
+                    _cognitive_worker_status.update({
+                        "guardian_state": "HALTED_RESTART_BUDGET",
+                        "running": False,
+                    })
                     try:
                         service.store.audit(
-                            "cognitive-worker", "COGNITIVE_WORKER_LOOP_ERROR",
-                            "cognitive_queue", error_type=type(exc).__name__,
+                            "cognitive-guardian", "COGNITIVE_WORKER_RESTART_BUDGET_EXHAUSTED",
+                            "cognitive_queue", decision="HALT",
+                            restarts_in_window=len(restarts),
                         )
                     except Exception:
                         pass
-                    _cognitive_worker_stop.wait(5.0)
+                    return
+                delay = min(30.0, 1.0 * (2 ** max(0, len(restarts) - 1)))
+                _cognitive_worker_status["guardian_state"] = "RESTART_BACKOFF"
+                if _cognitive_worker_stop.wait(delay):
+                    break
+            _cognitive_worker_status.update({
+                "worker_running": False, "guardian_running": False,
+            })
 
         _cognitive_worker_thread = threading.Thread(
-            target=run, name="iao-cognitive-worker", daemon=True,
+            target=supervise_worker, name="iao-cognitive-guardian", daemon=True,
         )
         _cognitive_worker_thread.start()
         _cognitive_worker_status = {
             "enabled": True, "running": _cognitive_worker_thread.is_alive(),
+            "guardian_running": _cognitive_worker_thread.is_alive(),
+            "worker_running": False,
             "provider": getattr(model, "provider", "configured_adapter"),
             "last_heartbeat_epoch": time.time(),
+            "restart_count": 0,
+            "guardian_state": "STARTING",
         }
         service.store.audit(
-            "system", "COGNITIVE_WORKER_STARTED", "cognitive_queue",
+            "system", "COGNITIVE_WORKER_GUARDIAN_STARTED", "cognitive_queue",
             worker_id="cognitive-api-" + str(os.getpid()),
             provider=_cognitive_worker_status["provider"],
+            restart_limit=restart_limit,
+            restart_window_seconds=restart_window,
             lifecycle="fastapi_lifespan",
         )
         return _cognitive_worker_status["running"]
