@@ -182,6 +182,32 @@ def test_cognitive_queue_reclaims_expired_lease_after_worker_restart(tmp_path):
     reopened.close()
 
 
+def test_cognitive_queue_renews_only_current_unexpired_lease(tmp_path):
+    store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    queue = CognitiveQueue(store)
+    task_id = queue.submit("operator:test", "Renovar lease")
+    claimed = queue.claim("worker-a", lease_seconds=10)
+    assert claimed["id"] == task_id
+    assert queue.renew_lease(task_id, "worker-a", 30) is True
+    with store.lock:
+        lease = store.db.execute(
+            "SELECT lease_until FROM cognitive_task WHERE id=?", (task_id,)
+        ).fetchone()["lease_until"]
+    assert datetime.fromisoformat(lease) > datetime.now(timezone.utc)
+    assert queue.renew_lease(task_id, "worker-b", 30) is False
+    with store.lock:
+        store.db.execute(
+            "UPDATE cognitive_task SET lease_until=? WHERE id=?",
+            ("2000-01-01T00:00:00+00:00", task_id),
+        )
+    assert queue.renew_lease(task_id, "worker-a", 30) is False
+    assert any(
+        event["event_type"] == "COGNITIVE_TASK_LEASE_RENEWED"
+        for event in store._all_events()
+    )
+    store.close()
+
+
 def test_cognitive_queue_rejects_stale_worker_completion(tmp_path):
     store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
     queue = CognitiveQueue(store)
