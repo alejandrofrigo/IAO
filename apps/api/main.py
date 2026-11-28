@@ -386,6 +386,35 @@ def _autonomous_core_health():
         }
 
 
+
+def _federation_worker_health():
+    """Report actual thread liveness; startup flags are not proof of a live worker."""
+    workers = {}
+    modules = (
+        ("autojoin", "omega.federation_autojoin"),
+        ("discovery", "omega.federation_discovery"),
+        ("external_network", "omega.external_network"),
+    )
+    for key, module_name in modules:
+        try:
+            module = __import__(module_name, fromlist=["_THREAD"])
+            thread = getattr(module, "_THREAD", None)
+            running = bool(thread is not None and thread.is_alive())
+        except Exception:
+            running = False
+        workers[key] = {
+            "start_requested": bool(_federation_worker_status.get(key, False)),
+            "worker_running": running,
+        }
+    return {
+        "status": "running_unverified" if any(
+            item["worker_running"] for item in workers.values()
+        ) else "not_running",
+        "workers": workers,
+        "peer_connectivity_confirmed": False,
+        "peer_trust_confirmed": False,
+    }
+
 def _network_discovery_health():
     state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
     try:
@@ -428,11 +457,7 @@ def ready():
         "operator_root_bootstrap": "out_of_band_configurable_not_verified",
         "privileged_device_commands": "disabled",
         "identity_provider": "hmac_token_auth_oidc_unconfigured",
-        "independent_federation": (
-            "discovery_workers_started_unverified"
-            if any(_federation_worker_status.values())
-            else "not_started_or_unavailable"
-        ),
+        "independent_federation": _federation_worker_health(),
         "model_provider": (
             "configured_unverified"
             if _get_service().model is not None
