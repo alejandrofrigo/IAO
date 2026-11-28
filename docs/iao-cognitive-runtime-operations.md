@@ -42,11 +42,14 @@ reported error code in the runtime logs without exposing the key.
 
 ## Cognitive API
 
-The authenticated operator session needs the separate `cognitive.submit`
-scope to publish an objective. Reading its result requires `cognitive.read`.
-Guest subjects cannot publish objectives. The routes are:
+Publishing requires an authenticated operator session plus a fresh primary-device
+signature in the `X-IAO-Device-Proof` header, bound to the exact POST body and
+`/v1/cognitive/tasks` path. This avoids broadening the operator's existing
+read-only bearer-token scopes. Reading a result requires an authenticated
+operator session and is owner-scoped; guest subjects cannot submit or read. The
+routes are:
 
-- `POST /v1/cognitive/tasks` with `{"objective":"...","context":[]}`
+- `POST /v1/cognitive/tasks` with `{"objective":"...","context":[]}` and the signed `X-IAO-Device-Proof` header
 - `GET /v1/cognitive/tasks/{32-character-task-id}`
 
 A successful submission returns HTTP 202 and `authority: PROPOSAL_ONLY`.
