@@ -36,6 +36,7 @@ class CognitiveQueue:
             store.db.execute("""
                 CREATE TABLE IF NOT EXISTS cognitive_task (
                     id TEXT PRIMARY KEY,
+                    correlation_id TEXT,
                     owner TEXT NOT NULL,
                     objective TEXT NOT NULL,
                     context_json TEXT NOT NULL,
@@ -56,6 +57,10 @@ class CognitiveQueue:
                     "PRAGMA table_info(cognitive_task)"
                 )
             }
+            if "correlation_id" not in columns:
+                store.db.execute(
+                    "ALTER TABLE cognitive_task ADD COLUMN correlation_id TEXT"
+                )
             if "idempotency_key" not in columns:
                 store.db.execute(
                     "ALTER TABLE cognitive_task ADD COLUMN idempotency_key TEXT"
@@ -63,6 +68,16 @@ class CognitiveQueue:
             if "request_digest" not in columns:
                 store.db.execute(
                     "ALTER TABLE cognitive_task ADD COLUMN request_digest TEXT"
+                )
+            # Older queued rows predate correlation binding. Give each one a
+            # stable migration-time ID so their eventual proposal can be fenced.
+            legacy_rows = store.db.execute(
+                "SELECT id FROM cognitive_task WHERE correlation_id IS NULL OR correlation_id=''"
+            ).fetchall()
+            for legacy in legacy_rows:
+                store.db.execute(
+                    "UPDATE cognitive_task SET correlation_id=? WHERE id=?",
+                    (uuid.uuid4().hex, legacy["id"]),
                 )
             store.db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_cognitive_queue "
@@ -142,10 +157,11 @@ class CognitiveQueue:
                         return existing["id"]
                 db.execute(
                     "INSERT INTO cognitive_task("
-                    "id,owner,objective,context_json,state,idempotency_key,request_digest,"
-                    "created_at,updated_at) VALUES(?,?,?,?, 'QUEUED',?,?,?,?)",
+                    "id,correlation_id,owner,objective,context_json,state,idempotency_key,request_digest,"
+                    "created_at,updated_at) VALUES(?,?,?,?,?, 'QUEUED',?,?,?,?)",
                     (
-                        task_id, owner, objective.strip(), context_json,
+                        task_id, packet["correlation_id"], owner,
+                        objective.strip(), context_json,
                         idempotency_key, request_digest, now, now,
                     ),
                 )
@@ -242,7 +258,7 @@ class CognitiveQueue:
     def get(self, task_id: str, owner: str) -> dict[str, Any] | None:
         with self.store.lock:
             row = self.store.db.execute(
-                "SELECT id,owner,state,proposal_json,error_code,created_at,updated_at "
+                "SELECT id,correlation_id,owner,state,proposal_json,error_code,created_at,updated_at "
                 "FROM cognitive_task WHERE id=? AND owner=?", (task_id, owner)
             ).fetchone()
         if row is None:
@@ -272,6 +288,7 @@ class CognitiveWorker:
             prompt = {
                 "protocol": PROTOCOL_VERSION,
                 "task_id": task["id"],
+                "correlation_id": task["correlation_id"],
                 "objective": task["objective"],
                 "context": task["context"],
                 "instruction": (
@@ -294,6 +311,8 @@ class CognitiveWorker:
             clean = validate_proposal(proposal)
             if clean["task_id"] != task["id"]:
                 raise ProtocolError("PROPOSAL_TASK_MISMATCH")
+            if clean["correlation_id"] != task["correlation_id"]:
+                raise ProtocolError("PROPOSAL_CORRELATION_MISMATCH")
             if clean["provenance"]["trust"] not in {"untrusted"}:
                 raise ProtocolError("MODEL_PROVENANCE_MUST_BE_UNTRUSTED")
             self.queue.finish(task["id"], self.worker_id, proposal=clean)
