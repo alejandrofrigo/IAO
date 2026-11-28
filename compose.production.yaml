@@ -21,7 +21,8 @@ services:
       IAO_CORS_ORIGINS: ${IAO_CORS_ORIGINS:?Set IAO_CORS_ORIGINS to the public chat origin}
       IAO_AUTONOMY_WORKER_ENABLED: "true"
       # Keep retrying after repeated API crashes; Docker still supervises the container.
-      IAO_SUPERVISOR_MAX_RESTARTS: "unlimited"\n      IAO_SUPERVISOR_STATE_DIR: /var/lib/iao/supervisor
+      IAO_SUPERVISOR_MAX_RESTARTS: "unlimited"
+      IAO_SUPERVISOR_STATE_DIR: /var/lib/iao/supervisor
     volumes:
       - iao-state:/var/lib/iao
     read_only: true
