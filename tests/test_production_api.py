@@ -439,3 +439,28 @@ def test_production_environment_template_fails_closed_without_generated_secrets(
     assert values["OMEGA_TOKEN_SIGNING_KEY"] == ""
     assert values["AUDIT_HMAC_KEY"] == ""
     assert values["IAO_CORS_ORIGINS"] == ""
+
+
+def test_federation_health_reports_live_threads_not_stale_start_flags(monkeypatch):
+    from omega import federation_autojoin, federation_discovery, external_network
+
+    class Worker:
+        def __init__(self, alive):
+            self.alive = alive
+        def is_alive(self):
+            return self.alive
+
+    monkeypatch.setattr(main, "_federation_worker_status", {
+        "autojoin": True, "discovery": True, "external_network": True,
+    })
+    monkeypatch.setattr(federation_autojoin, "_THREAD", Worker(True))
+    monkeypatch.setattr(federation_discovery, "_THREAD", Worker(False))
+    monkeypatch.setattr(external_network, "_THREAD", None)
+
+    health = main._federation_worker_health()
+    assert health["status"] == "running_unverified"
+    assert health["workers"]["autojoin"]["worker_running"] is True
+    assert health["workers"]["discovery"]["worker_running"] is False
+    assert health["workers"]["external_network"]["worker_running"] is False
+    assert health["peer_connectivity_confirmed"] is False
+    assert health["peer_trust_confirmed"] is False
