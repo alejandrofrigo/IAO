@@ -197,3 +197,109 @@ def discover_provider(
         client_id=client_id,
         allowed_endpoint_hosts=allowed_endpoint_hosts,
     )
+
+
+class OIDCJWKSError(OIDCProviderError):
+    """Trusted-provider JWKS retrieval or validation failure."""
+
+
+class OIDCJWKSetCache:
+    """Bounded in-memory JWKS cache with one forced refresh for unknown kids.
+
+    Cache keys are the exact validated (issuer, jwks_uri) pair. The cache is
+    process-local and intentionally does not persist provider keys or tokens.
+    """
+
+    def __init__(
+        self,
+        *,
+        ttl_seconds: float = 300.0,
+        timeout: float = 8.0,
+        max_bytes: int = 65_536,
+        clock=None,
+    ) -> None:
+        import threading
+        import time
+
+        if (
+            isinstance(ttl_seconds, bool)
+            or not isinstance(ttl_seconds, (int, float))
+            or not 1 <= ttl_seconds <= 900
+            or isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not 0 < timeout <= 15
+            or isinstance(max_bytes, bool)
+            or not isinstance(max_bytes, int)
+            or not 1 <= max_bytes <= 262_144
+        ):
+            raise OIDCProviderError("OIDC_JWKS_CACHE_CONFIGURATION_INVALID")
+        self._ttl = float(ttl_seconds)
+        self._timeout = float(timeout)
+        self._max_bytes = max_bytes
+        self._clock = clock or time.monotonic
+        self._lock = threading.RLock()
+        self._entries: dict[tuple[str, str], tuple[float, dict[str, object]]] = {}
+
+    def _fetch(self, issuer: str, jwks_uri: str) -> dict[str, object]:
+        try:
+            from omega.federation_transport import (
+                FederationTransportError,
+                fetch_public_json,
+            )
+            from omega.oidc import OIDCVerificationError, validate_jwks_document
+
+            raw = fetch_public_json(
+                jwks_uri, timeout=self._timeout, max_bytes=self._max_bytes,
+            )
+            return validate_jwks_document(raw)
+        except (FederationTransportError, OIDCVerificationError, OSError, TimeoutError):
+            raise OIDCJWKSError("OIDC_JWKS_FETCH_OR_VALIDATION_FAILED") from None
+
+    def get(
+        self,
+        metadata: dict[str, object],
+        *,
+        kid: str | None = None,
+    ) -> dict[str, object]:
+        issuer = metadata.get("issuer")
+        jwks_uri = metadata.get("jwks_uri")
+        if (
+            not isinstance(issuer, str)
+            or not isinstance(jwks_uri, str)
+            or not isinstance(metadata.get("client_id"), str)
+        ):
+            raise OIDCJWKSError("OIDC_JWKS_PROVIDER_METADATA_INVALID")
+        # Revalidate the endpoint shape and issuer binding at the cache boundary.
+        validate_configured_issuer(issuer)
+        host, canonical = _https_url(jwks_uri, "OIDC_JWKS_PROVIDER_METADATA_INVALID")
+        if canonical != jwks_uri:
+            raise OIDCJWKSError("OIDC_JWKS_PROVIDER_METADATA_INVALID")
+        key = (issuer, jwks_uri)
+        now = self._clock()
+        if isinstance(now, bool) or not isinstance(now, (int, float)) or not 0 <= now < float("inf"):
+            raise OIDCJWKSError("OIDC_JWKS_CACHE_CLOCK_INVALID")
+        with self._lock:
+            cached = self._entries.get(key)
+            fresh = cached is not None and now < cached[0]
+            if fresh and kid is not None:
+                known = any(item.get("kid") == kid for item in cached[1]["keys"])
+                if not known:
+                    fresh = False
+            if not fresh:
+                document = self._fetch(issuer, jwks_uri)
+                self._entries[key] = (now + self._ttl, document)
+                cached = self._entries[key]
+            document = cached[1]
+            if kid is not None and not any(
+                item.get("kid") == kid for item in document["keys"]
+            ):
+                raise OIDCJWKSError("OIDC_SIGNING_KEY_NOT_FOUND")
+            # Return a detached copy so callers cannot mutate trusted cache data.
+            import copy
+            return copy.deepcopy(document)
+
+    def invalidate(self, *, issuer: str, jwks_uri: str) -> None:
+        """Remove one exact issuer/JWKS cache entry."""
+        with self._lock:
+            self._entries.pop((issuer, jwks_uri), None)
+
