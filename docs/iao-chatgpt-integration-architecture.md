@@ -224,3 +224,27 @@ dead-letter database or an operator replay endpoint.
 This is source-level implementation only until CI and a persistent-host runtime
 exercise it. It does not establish a live model provider, 24/7 process
 supervision, or production deployment.
+
+
+### Checkpoint: cognitive queue health telemetry
+
+The cognitive queue now exposes a bounded operational snapshot with task totals,
+counts by state, ready and delayed queued work, running tasks, expired leases,
+total attempts, and oldest queued-task age. The snapshot deliberately excludes
+task objectives, context, owner identifiers, proposals, and credentials.
+
+The API's cognitive-worker health payload now combines actual worker-thread
+liveness, heartbeat age, queue availability, and expired-lease count. It reports
+an explicit healthy/degraded operational status; a live thread alone is not
+treated as proof of a healthy queue. Queue metrics are sampled from the durable
+SQLite store and do not mutate task state.
+
+A malformed SQL string in the previous retry checkpoint was corrected in the
+same delivery sequence. The owner-scoped task read now returns the retry
+metadata and remains covered by tests. New tests cover aggregate queue metrics
+and ensure that task content and owner data are not exposed in the snapshot.
+
+This is API-level observability, not an external process supervisor. It cannot
+restart a dead host or API process. A production deployment still needs a
+separate host-level supervisor, alert delivery, persistent-host tests, and CI
+evidence. No 24/7 availability claim is made.
