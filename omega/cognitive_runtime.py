@@ -22,6 +22,12 @@ from omega.cognitive_protocol import (
 MAX_OBJECTIVE_CHARS = 12000
 MAX_CONTEXT_CHARS = 24000
 MAX_REPLY_CHARS = 32000
+DEFAULT_MAX_ATTEMPTS = 3
+RETRYABLE_COGNITIVE_ERRORS = {
+    "MODEL_PROVIDER_FAILURE", "MODEL_TIMEOUT", "MODEL_RATE_LIMITED",
+    "MODEL_UPSTREAM_5XX", "LEASE_LOST",
+}
+MAX_RETRY_DELAY_SECONDS = 300
 
 
 def _now() -> str:
@@ -49,6 +55,10 @@ class CognitiveQueue:
                     lease_until TEXT,
                     idempotency_key TEXT,
                     request_digest TEXT,
+                    attempt_count INTEGER NOT NULL DEFAULT 0,
+                    max_attempts INTEGER NOT NULL DEFAULT 3,
+                    next_attempt_at TEXT,
+                    last_error_code TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
@@ -80,6 +90,16 @@ class CognitiveQueue:
                     "UPDATE cognitive_task SET correlation_id=? WHERE id=?",
                     (uuid.uuid4().hex, legacy["id"]),
                 )
+            for column, declaration in (
+                ("attempt_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("max_attempts", "INTEGER NOT NULL DEFAULT 3"),
+                ("next_attempt_at", "TEXT"),
+                ("last_error_code", "TEXT"),
+            ):
+                if column not in columns:
+                    store.db.execute(
+                        f"ALTER TABLE cognitive_task ADD COLUMN {column} {declaration}"
+                    )
             store.db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_cognitive_queue "
                 "ON cognitive_task(state, created_at, id)"
@@ -189,20 +209,35 @@ class CognitiveQueue:
             db.execute("BEGIN IMMEDIATE")
             try:
                 row = db.execute(
-                    "SELECT * FROM cognitive_task WHERE state='QUEUED' "
+                    "SELECT * FROM cognitive_task WHERE "
+                    "(state='QUEUED' AND (next_attempt_at IS NULL OR next_attempt_at<=?)) "
                     "OR (state='RUNNING' AND lease_until IS NOT NULL AND lease_until<=?) "
                     "ORDER BY created_at,id LIMIT 1",
-                    (now_s,),
+                    (now_s, now_s),
                 ).fetchone()
                 if row is None:
                     db.execute("COMMIT")
                     return None
                 was_expired = row["state"] == "RUNNING"
+                if was_expired and row["attempt_count"] >= row["max_attempts"]:
+                    db.execute(
+                        "UPDATE cognitive_task SET state='FAILED',lease_owner=NULL,lease_until=NULL,"
+                        "error_code='RETRY_EXHAUSTED',last_error_code=COALESCE(last_error_code,'WORKER_INTERRUPTED'),"
+                        "next_attempt_at=NULL,updated_at=? WHERE id=? AND state='RUNNING' "
+                        "AND lease_until<=?", (now_s, row["id"], now_s),
+                    )
+                    self.store._append_audit_event_in_transaction(
+                        "cognitive-worker", "COGNITIVE_TASK_RETRY_EXHAUSTED",
+                        row["id"], decision="FAIL", attempts=row["attempt_count"],
+                    )
+                    db.execute("COMMIT")
+                    return None
                 changed = db.execute(
-                    "UPDATE cognitive_task SET state='RUNNING',lease_owner=?,lease_until=?,updated_at=? "
-                    "WHERE id=? AND (state='QUEUED' OR "
-                    "(state='RUNNING' AND lease_until IS NOT NULL AND lease_until<=?))",
-                    (worker_id, until, now_s, row["id"], now_s),
+                    "UPDATE cognitive_task SET state='RUNNING',lease_owner=?,lease_until=?,"
+                    "attempt_count=attempt_count+1,next_attempt_at=NULL,updated_at=? "
+                    "WHERE id=? AND ((state='QUEUED' AND (next_attempt_at IS NULL OR next_attempt_at<=?)) "
+                    "OR (state='RUNNING' AND lease_until IS NOT NULL AND lease_until<=?))",
+                    (worker_id, until, now_s, row["id"], now_s, now_s),
                 ).rowcount
                 if changed != 1:
                     db.execute("ROLLBACK")
@@ -214,7 +249,12 @@ class CognitiveQueue:
                     self.store._append_audit_event_in_transaction(
                         "cognitive-worker", "COGNITIVE_TASK_LEASE_RECLAIMED",
                         claimed["id"], decision="ALLOW",
-                        previous_worker=row["lease_owner"],
+                        previous_worker=row["lease_owner"], attempt=claimed["attempt_count"],
+                    )
+                else:
+                    self.store._append_audit_event_in_transaction(
+                        "cognitive-worker", "COGNITIVE_TASK_ATTEMPT_STARTED",
+                        claimed["id"], attempt=claimed["attempt_count"],
                     )
                 db.execute("COMMIT")
                 claimed["context"] = json.loads(claimed.pop("context_json"))
@@ -254,23 +294,62 @@ class CognitiveQueue:
                error_code: str | None = None) -> bool:
         if (proposal is None) == (error_code is None):
             raise ValueError("EXACTLY_ONE_COGNITIVE_OUTCOME_REQUIRED")
-        state = "PROPOSED" if proposal is not None else "FAILED"
         proposal_json = json.dumps(proposal, sort_keys=True, ensure_ascii=False) if proposal is not None else None
         with self.store.lock:
             db = self.store.db
             now = _now()
             db.execute("BEGIN IMMEDIATE")
             try:
-                changed = db.execute(
-                    "UPDATE cognitive_task SET state=?,proposal_json=?,error_code=?,"
-                    "lease_owner=NULL,lease_until=NULL,updated_at=? "
+                changed = 0
+                row = db.execute(
+                    "SELECT attempt_count,max_attempts FROM cognitive_task "
                     "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_until>?",
-                    (state, proposal_json, error_code, now, task_id, worker_id, now),
-                ).rowcount
-                if changed == 1:
+                    (task_id, worker_id, now),
+                ).fetchone()
+                if row is not None:
+                    if proposal is not None:
+                        state = "PROPOSED"
+                        changed = db.execute(
+                            "UPDATE cognitive_task SET state='PROPOSED',proposal_json=?,error_code=NULL,"
+                            "last_error_code=NULL,next_attempt_at=NULL,lease_owner=NULL,lease_until=NULL,updated_at=? "
+                            "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_until>?",
+                            (proposal_json, now, task_id, worker_id, now),
+                        ).rowcount
+                    else:
+                        retryable = error_code in RETRYABLE_COGNITIVE_ERRORS
+                        exhausted = row["attempt_count"] >= row["max_attempts"]
+                        if retryable and not exhausted:
+                            delay = min(MAX_RETRY_DELAY_SECONDS, 5 * (2 ** max(0, row["attempt_count"] - 1)))
+                            retry_at = (datetime.now(timezone.utc) + timedelta(seconds=delay)).isoformat()
+                            state = "QUEUED"
+                            terminal_error = None
+                        else:
+                            retry_at = None
+                            state = "FAILED"
+                            terminal_error = "RETRY_EXHAUSTED" if retryable else error_code
+                        changed = db.execute(
+                            "UPDATE cognitive_task SET state=?,proposal_json=NULL,error_code=?,"
+                            "last_error_code=?,next_attempt_at=?,lease_owner=NULL,lease_until=NULL,updated_at=? "
+                            "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_until>?",
+                            (state, terminal_error, error_code, retry_at, now, task_id, worker_id, now),
+                        ).rowcount
+                        if changed == 1 and retry_at is not None:
+                            self.store._append_audit_event_in_transaction(
+                                "cognitive-worker", "COGNITIVE_TASK_RETRY_SCHEDULED",
+                                task_id, decision="RETRY", error_code=error_code,
+                                attempt=row["attempt_count"], delay_seconds=delay,
+                                next_attempt_at=retry_at,
+                            )
+                        elif changed == 1:
+                            self.store._append_audit_event_in_transaction(
+                                "cognitive-worker", "COGNITIVE_TASK_RETRY_EXHAUSTED" if retryable else "COGNITIVE_TASK_FAILED",
+                                task_id, decision="FAIL", error_code=terminal_error,
+                                last_error_code=error_code, attempts=row["attempt_count"],
+                            )
+                if changed == 1 and proposal is not None:
                     self.store._append_audit_event_in_transaction(
                         "cognitive-worker", "COGNITIVE_TASK_FINISHED", task_id,
-                        state=state, authority="PROPOSAL_ONLY",
+                        state="PROPOSED", authority="PROPOSAL_ONLY",
                     )
                 else:
                     self.store._append_audit_event_in_transaction(
@@ -286,8 +365,9 @@ class CognitiveQueue:
     def get(self, task_id: str, owner: str) -> dict[str, Any] | None:
         with self.store.lock:
             row = self.store.db.execute(
-                "SELECT id,correlation_id,owner,state,proposal_json,error_code,created_at,updated_at "
-                "FROM cognitive_task WHERE id=? AND owner=?", (task_id, owner)
+                "SELECT id,correlation_id,owner,state,proposal_json,error_code,"
+                "attempt_count,max_attempts,next_attempt_at,last_error_code,created_at,updated_at "
+                "FROM cognitive_task WHERE id=? AND owner=?
             ).fetchone()
         if row is None:
             return None
