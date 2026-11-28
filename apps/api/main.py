@@ -65,12 +65,21 @@ async def _runtime_lifespan(_app):
                 _autonomous_core.stop_worker(timeout=5)
             except Exception:
                 pass
-        try:
-            from omega.external_network import stop_external_network
-            stop_external_network(timeout=10)
-        except Exception:
-            # Shutdown must remain bounded even if an optional worker is broken.
-            pass
+        # Stop every federation worker, not only the external inventory worker.
+        for module_name, stop_name in (
+            ("omega.federation_autojoin", "stop_federation_autojoin"),
+            ("omega.federation_discovery", "stop_federation_discovery"),
+            ("omega.external_network", "stop_external_network"),
+        ):
+            try:
+                module = __import__(module_name, fromlist=[stop_name])
+                getattr(module, stop_name)(timeout=10)
+            except Exception:
+                # Keep shutdown bounded and continue stopping the remaining workers.
+                pass
+        _federation_worker_status.update({
+            "autojoin": False, "discovery": False, "external_network": False,
+        })
 
 
 app = FastAPI(title="IAO API", version="11.2.0", lifespan=_runtime_lifespan)
