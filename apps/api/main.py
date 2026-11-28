@@ -540,11 +540,39 @@ def _cognitive_worker_health():
     last = _cognitive_worker_status.get("last_heartbeat_epoch")
     age = max(0.0, time.time() - last) if isinstance(last, (int, float)) else None
     running = bool(thread is not None and thread.is_alive())
+    queue_health = {
+        "available": False,
+        "reason": "SERVICE_NOT_INITIALIZED",
+    }
+    service = _service
+    if service is not None:
+        try:
+            from omega.cognitive_runtime import CognitiveQueue
+            queue_health = {
+                "available": True,
+                **CognitiveQueue(service.store).stats(),
+            }
+        except Exception as exc:
+            queue_health = {
+                "available": False,
+                "reason": type(exc).__name__,
+            }
+    heartbeat_healthy = bool(running and age is not None and age <= 60)
+    queue_healthy = bool(
+        queue_health.get("available")
+        and queue_health.get("expired_leases", 0) == 0
+    )
     return {
         **_cognitive_worker_status,
         "running": running,
         "heartbeat_age_seconds": round(age, 3) if age is not None else None,
-        "heartbeat_healthy": bool(running and age is not None and age <= 60),
+        "heartbeat_healthy": heartbeat_healthy,
+        "queue": queue_health,
+        "queue_healthy": queue_healthy,
+        "operational_status": (
+            "healthy" if heartbeat_healthy and queue_healthy
+            else "degraded"
+        ),
     }
 
 
