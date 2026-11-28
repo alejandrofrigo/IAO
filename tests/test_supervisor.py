@@ -109,3 +109,52 @@ class SupervisorTests(unittest.TestCase):
                 )
                 child_env = popen.call_args.kwargs["env"]
                 self.assertEqual(child_env["IAO_LLM_ROUTER"], "0")
+
+
+    def test_durable_supervisor_state_and_event_log(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            result = supervise(
+                [sys.executable, "-c", "raise SystemExit(0)"],
+                state_dir=directory,
+            )
+            self.assertEqual(result, 0)
+            status = json.loads((Path(directory) / "status.json").read_text())
+            events = [
+                json.loads(line)
+                for line in (Path(directory) / "events.jsonl").read_text().splitlines()
+            ]
+            self.assertEqual(status["state"], "STOPPED")
+            self.assertTrue(any(event["state"] == "CHILD_STARTED" for event in events))
+            self.assertTrue(any(event["state"] == "STOPPED" for event in events))
+
+    def test_supervisor_rejects_second_instance_for_same_state_dir(self) -> None:
+        import tempfile
+        from omega.supervisor import _DurableState, SupervisorAlreadyRunning
+
+        with tempfile.TemporaryDirectory() as directory:
+            first = _DurableState(directory)
+            try:
+                with self.assertRaises(SupervisorAlreadyRunning):
+                    _DurableState(directory)
+            finally:
+                first.close()
+            second = _DurableState(directory)
+            second.close()
+
+    def test_supervisor_records_restart_budget_exhaustion(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            result = supervise(
+                [sys.executable, "-c", "raise SystemExit(4)"],
+                max_restarts=0,
+                state_dir=directory,
+            )
+            self.assertEqual(result, 1)
+            status = json.loads((Path(directory) / "status.json").read_text())
+            self.assertEqual(status["state"], "HALTED")
+            self.assertEqual(status["reason"], "restart_limit")
