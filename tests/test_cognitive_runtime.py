@@ -126,8 +126,13 @@ def test_cognitive_worker_stores_proposal_not_execution(tmp_path):
     store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
     queue = CognitiveQueue(store)
     task_id = queue.submit("operator:test", "Diseñar una mejora")
-    worker = CognitiveWorker(queue, ProposalModel(), worker_id="worker-test")
+    heartbeats = []
+    worker = CognitiveWorker(
+        queue, ProposalModel(), worker_id="worker-test",
+        heartbeat_callback=heartbeats.append,
+    )
     assert worker.run_once() is True
+    assert heartbeats and isinstance(heartbeats[0], str)
     result = queue.get(task_id, "operator:test")
     assert result["state"] == "PROPOSED"
     assert result["proposal"]["authority"] == "proposal_only"
