@@ -173,31 +173,31 @@ def _ensure_federation(service):
     """Create the local federation identity and start bounded discovery workers once."""
     global _federation_node
     with _federation_lock:
-        if _federation_node is not None:
-            return _federation_node
-        state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
-        from omega.federation import Node
-        from omega.federation_identity import load_or_create_key
-        from omega.federation_ledger import FederationLedger
-
-        key = load_or_create_key(state_dir / "federation-node-ed25519.key")
-        ledger = FederationLedger(
-            state_dir / "federation-audit.jsonl",
-            state_dir / "federation-audit.key",
-        )
-        node = Node(
-            service.store,
-            service.registry,
-            key=key,
-            peer_store_path=state_dir / "federation-peers.json",
-            audit_fn=ledger.append,
-        )
-        ledger.append(
-            "system", "FEDERATION_NODE_READY", node.node_id,
-            capabilities=sorted(node.served),
-        )
-        _federation_node = node
-
+        node = _federation_node
+        if node is None:
+            state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+            from omega.federation import Node
+            from omega.federation_identity import load_or_create_key
+            from omega.federation_ledger import FederationLedger
+    
+            key = load_or_create_key(state_dir / "federation-node-ed25519.key")
+            ledger = FederationLedger(
+                state_dir / "federation-audit.jsonl",
+                state_dir / "federation-audit.key",
+            )
+            node = Node(
+                service.store,
+                service.registry,
+                key=key,
+                peer_store_path=state_dir / "federation-peers.json",
+                audit_fn=ledger.append,
+            )
+            ledger.append(
+                "system", "FEDERATION_NODE_READY", node.node_id,
+                capabilities=sorted(node.served),
+            )
+            _federation_node = node
+    
         starters = (
             ("autojoin", "omega.federation_autojoin", "start_federation_autojoin"),
             ("discovery", "omega.federation_discovery", "start_federation_discovery"),
