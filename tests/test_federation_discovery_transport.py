@@ -175,3 +175,42 @@ if __name__ == "__main__":
             discovery._valid_manifest(manifest),
             (True, "MANIFEST_UNVERIFIED"),
         )
+
+
+def test_federation_discovery_worker_stops_and_restarts(monkeypatch, tmp_path):
+    import threading
+
+    completed = threading.Event()
+    monkeypatch.setattr(discovery, "_INTERVAL", 3600)
+    monkeypatch.setattr(
+        discovery, "discover_once",
+        lambda state: (completed.set() or {"queries": 0, "repositories": 0, "errors": 0}),
+    )
+    assert discovery.start_federation_discovery(tmp_path) is True
+    assert completed.wait(2)
+    assert discovery.stop_federation_discovery(timeout=2) is True
+    assert discovery._THREAD is None
+    assert discovery._STOP_EVENT is None
+
+    completed.clear()
+    assert discovery.start_federation_discovery(tmp_path) is True
+    assert completed.wait(2)
+    assert discovery.stop_federation_discovery(timeout=2) is True
+
+
+def test_federation_discovery_stop_timeout_is_bounded(monkeypatch):
+    import threading
+
+    class SlowWorker:
+        def is_alive(self):
+            return True
+        def join(self, timeout):
+            self.timeout = timeout
+
+    worker = SlowWorker()
+    event = threading.Event()
+    monkeypatch.setattr(discovery, "_THREAD", worker)
+    monkeypatch.setattr(discovery, "_STOP_EVENT", event)
+    assert discovery.stop_federation_discovery(timeout=999) is False
+    assert event.is_set()
+    assert worker.timeout == 30.0
