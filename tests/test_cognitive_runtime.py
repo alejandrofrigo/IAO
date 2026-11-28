@@ -69,7 +69,7 @@ def test_cognitive_queue_additively_migrates_existing_table(tmp_path):
             "PRAGMA table_info(cognitive_task)"
         )
     }
-    assert {"idempotency_key", "request_digest"} <= columns
+    assert {"correlation_id", "idempotency_key", "request_digest"} <= columns
     store.close()
 
 
