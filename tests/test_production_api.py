@@ -497,4 +497,5 @@ def test_existing_federation_identity_restarts_workers_after_api_restart(monkeyp
     assert [item[0] for item in calls] == [
         "autojoin", "discovery", "external_network",
     ]
-    assert all(item[-1] is node for item in (calls[0], calls[2]))
+    assert calls[0][1] is node
+    assert calls[2][2] is node
