@@ -198,3 +198,29 @@ The durable proposal worker now renews its SQLite lease while a model request is
 - Regression tests cover live-owner renewal, wrong-owner rejection, expired-lease rejection, migration of the correlation field, and heartbeat callback reporting.
 
 The latest commits are `536c090`, `d8344fd`, `aa1c4db`, `5436ae9`, `31e2fcd`, `3ab1b9e`, `ada84e3`, `d0e8800`, and `55123d4` (the current branch head at this checkpoint). CI has been triggered but remains queued; these changes have not been executed locally or on a production host. This does not establish multi-process deployment readiness, live provider availability, or 24/7 uptime. A production host, external process supervision, and end-to-end recovery evidence are still required.
+
+
+### Checkpoint: bounded cognitive-task recovery
+
+The proposal-only cognitive queue now records additive attempt metadata:
+`attempt_count`, `max_attempts`, `next_attempt_at`, and `last_error_code`.
+Existing SQLite databases receive these columns through additive migrations; the
+existing task-state constraint remains compatible.
+
+A task starts with a maximum of three attempts. Transient provider failures,
+timeouts, rate-limit/upstream failures, and lease-loss outcomes are eligible for
+retry using deterministic exponential backoff (5s, 10s, then capped at 300s).
+Permanent invalid-model-output/proposal errors fail immediately. A worker crash
+is recovered only after its lease expires; if the attempt budget is already
+exhausted, the task is terminally failed with `RETRY_EXHAUSTED`. No worker can
+revive an expired lease or write a stale completion.
+
+Retry scheduling, attempt starts, lease reclamation, and exhausted retries are
+written to the hash-chained audit log. Idempotency keys and task/correlation
+binding are preserved. Terminal failures are retained in the same durable task
+table as the dead-letter record; this checkpoint does not introduce a separate
+dead-letter database or an operator replay endpoint.
+
+This is source-level implementation only until CI and a persistent-host runtime
+exercise it. It does not establish a live model provider, 24/7 process
+supervision, or production deployment.
