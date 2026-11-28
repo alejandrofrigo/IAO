@@ -182,7 +182,7 @@ class CognitiveWorker:
             clean = validate_proposal(proposal)
             if clean["task_id"] != task["id"]:
                 raise ProtocolError("PROPOSAL_TASK_MISMATCH")
-            if clean["provenance"]["trust"] not in {"UNTRUSTED", "MODEL_OUTPUT"}:
+            if clean["provenance"]["trust"] not in {"untrusted"}:
                 raise ProtocolError("MODEL_PROVENANCE_MUST_BE_UNTRUSTED")
             self.queue.finish(task["id"], self.worker_id, proposal=clean)
         except ProtocolError:
