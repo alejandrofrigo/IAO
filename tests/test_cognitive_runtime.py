@@ -1,0 +1,67 @@
+import json
+from datetime import datetime, timezone
+
+from omega.cognitive_runtime import CognitiveQueue, CognitiveWorker
+from omega.store import Store
+
+
+class ProposalModel:
+    def chat(self, messages):
+        packet = json.loads(messages[-1]["content"])
+        now = datetime.now(timezone.utc).isoformat()
+        return json.dumps({
+            "protocol": "iao-cognitive/1",
+            "proposal_id": "proposal-test-1",
+            "task_id": packet["task_id"],
+            "correlation_id": "correlation-test-1",
+            "created_at": now,
+            "engine": "test-model",
+            "summary": "Propuesta de análisis",
+            "assumptions": [],
+            "steps": ["Analizar el objetivo"],
+            "uncertainties": [],
+            "expected_evidence": ["Informe verificable"],
+            "provenance": {
+                "origin": "model_provider",
+                "trust": "untrusted",
+                "actor_id": "test-model"
+            }
+        })
+
+
+def test_cognitive_queue_persists_and_owner_scopes_reads(tmp_path):
+    store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    queue = CognitiveQueue(store)
+    task_id = queue.submit("operator:test", "Analizar continuidad")
+    assert queue.get(task_id, "operator:test")["state"] == "QUEUED"
+    assert queue.get(task_id, "operator:other") is None
+    store.close()
+
+    reopened = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    queue2 = CognitiveQueue(reopened)
+    assert queue2.get(task_id, "operator:test")["state"] == "QUEUED"
+    reopened.close()
+
+
+def test_cognitive_worker_stores_proposal_not_execution(tmp_path):
+    store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    queue = CognitiveQueue(store)
+    task_id = queue.submit("operator:test", "Diseñar una mejora")
+    worker = CognitiveWorker(queue, ProposalModel(), worker_id="worker-test")
+    assert worker.run_once() is True
+    result = queue.get(task_id, "operator:test")
+    assert result["state"] == "PROPOSED"
+    assert result["proposal"]["authority"] == "proposal_only"
+    assert result["proposal"]["provenance"]["trust"] == "untrusted"
+    store.close()
+
+
+def test_cognitive_queue_rejects_stale_worker_completion(tmp_path):
+    store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    queue = CognitiveQueue(store)
+    task_id = queue.submit("operator:test", "Objetivo")
+    claimed = queue.claim("worker-a", lease_seconds=10)
+    assert claimed["id"] == task_id
+    assert queue.finish(task_id, "worker-b", error_code="SHOULD_NOT_WRITE") is False
+    assert queue.get(task_id, "operator:test")["state"] == "RUNNING"
+    store.close()
