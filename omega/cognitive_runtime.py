@@ -325,7 +325,7 @@ class CognitiveWorker:
         lease_lost = threading.Event()
 
         def maintain_lease() -> None:
-            interval = max(0.25, min(5.0, self.lease_seconds / 3))
+            interval = max(1.0, min(30.0, self.lease_seconds / 3))
             while not stop_heartbeat.wait(interval):
                 try:
                     if not self.queue.renew_lease(
