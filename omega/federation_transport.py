@@ -432,7 +432,7 @@ class _TorOnionHTTPConnection(http.client.HTTPConnection):
 
     def connect(self) -> None:
         try:
-            import socks
+            __import__("socks")
         except ImportError as exc:
             raise FederationTransportError("TOR_SOCKS_DEPENDENCY_MISSING") from exc
         # PySocks SOCKS5 remote DNS: the .onion name is sent through Tor,
