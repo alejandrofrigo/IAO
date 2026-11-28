@@ -6,7 +6,6 @@ stored as an untrusted proposal and never dispatched to the tool executor.
 from __future__ import annotations
 
 import json
-import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -79,21 +78,26 @@ class CognitiveQueue:
         now = datetime.now(timezone.utc)
         now_s = now.isoformat()
         until = (now + timedelta(seconds=lease_seconds)).isoformat()
+        reclaimed = False
         with self.store.lock:
             db = self.store.db
             db.execute("BEGIN IMMEDIATE")
             try:
                 row = db.execute(
                     "SELECT * FROM cognitive_task WHERE state='QUEUED' "
-                    "ORDER BY created_at,id LIMIT 1"
+                    "OR (state='RUNNING' AND lease_until IS NOT NULL AND lease_until<=?) "
+                    "ORDER BY created_at,id LIMIT 1",
+                    (now_s,),
                 ).fetchone()
                 if row is None:
                     db.execute("COMMIT")
                     return None
+                was_expired = row["state"] == "RUNNING"
                 changed = db.execute(
                     "UPDATE cognitive_task SET state='RUNNING',lease_owner=?,lease_until=?,updated_at=? "
-                    "WHERE id=? AND state='QUEUED'",
-                    (worker_id, until, now_s, row["id"]),
+                    "WHERE id=? AND (state='QUEUED' OR "
+                    "(state='RUNNING' AND lease_until IS NOT NULL AND lease_until<=?))",
+                    (worker_id, until, now_s, row["id"], now_s),
                 ).rowcount
                 if changed != 1:
                     db.execute("ROLLBACK")
@@ -102,11 +106,17 @@ class CognitiveQueue:
                     "SELECT * FROM cognitive_task WHERE id=?", (row["id"],)
                 ).fetchone())
                 db.execute("COMMIT")
+                reclaimed = was_expired
                 claimed["context"] = json.loads(claimed.pop("context_json"))
-                return claimed
             except BaseException:
                 db.execute("ROLLBACK")
                 raise
+        if reclaimed:
+            self.store.audit(
+                "cognitive-worker", "COGNITIVE_TASK_LEASE_RECLAIMED",
+                claimed["id"], decision="ALLOW", previous_worker=row["lease_owner"],
+            )
+        return claimed
 
     def finish(self, task_id: str, worker_id: str, *, proposal: dict[str, Any] | None = None,
                error_code: str | None = None) -> bool:
