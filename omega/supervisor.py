@@ -98,7 +98,7 @@ def supervise(
         previous_handlers[sig] = signal.signal(sig, stop)
 
     try:
-        record("STARTING", command=cmd)
+        record("STARTING")
         while True:
             if stopping["v"]:
                 record("STOPPED")
