@@ -22,11 +22,28 @@ def test_authenticated_cognitive_submit_and_owner_scoped_read(tmp_path):
         )
     svc.operator_identity_authority = SimpleNamespace(
         verify_authenticated_session=lambda subject, token: True,
+        verify_primary_device_for_session=lambda subject, token, device_id: (
+            True if device_id == "primary-device" else (_ for _ in ()).throw(ValueError("wrong device"))
+        ),
+    )
+    svc.device_authority = SimpleNamespace(
+        verify_request=lambda proof, **expected: (
+            True if proof.get("device_id") == "primary-device"
+            and expected["method"] == "POST"
+            and expected["path"] == "/v1/cognitive/tasks"
+            else (_ for _ in ()).throw(ValueError("invalid device proof"))
+        ),
     )
 
-    def headers(subject, scopes):
+    def headers(subject, scopes, *, proof=False):
         token = issue_token(KEY, subject, scopes)
-        return {"authorization": "Bearer " + token}
+        result = {"authorization": "Bearer " + token}
+        if proof:
+            result["x-iao-device-proof"] = json.dumps({
+                "device_id": "primary-device",
+                "signature": "test-signature",
+            })
+        return result
 
     try:
         status, _ = svc.handle(
@@ -44,14 +61,14 @@ def test_authenticated_cognitive_submit_and_owner_scoped_read(tmp_path):
 
         status, _ = svc.handle(
             "POST", "/v1/cognitive/tasks",
-            headers("operator:alice", ["cognitive.read"]),
+            headers("operator:alice", []),
             json.dumps({"objective": "Planificar una prueba"}).encode(),
         )
-        assert status == 403
+        assert status == 401
 
         status, submitted = svc.handle(
             "POST", "/v1/cognitive/tasks",
-            headers("operator:alice", ["cognitive.submit", "cognitive.read"]),
+            headers("operator:alice", [], proof=True),
             json.dumps({
                 "objective": "Planificar una prueba",
                 "context": [{"source": "test", "text": "contexto"}],
@@ -63,7 +80,7 @@ def test_authenticated_cognitive_submit_and_owner_scoped_read(tmp_path):
 
         status, result = svc.handle(
             "GET", submitted["status_url"],
-            headers("operator:alice", ["cognitive.read"]), b"",
+            headers("operator:alice", []), b"",
         )
         assert status == 200
         assert result["state"] == "QUEUED"
@@ -71,7 +88,7 @@ def test_authenticated_cognitive_submit_and_owner_scoped_read(tmp_path):
 
         status, _ = svc.handle(
             "GET", submitted["status_url"],
-            headers("operator:bob", ["cognitive.read"]), b"",
+            headers("operator:bob", []), b"",
         )
         assert status == 404
     finally:
