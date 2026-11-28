@@ -13,6 +13,7 @@ ChatGPT.
 ```dotenv
 MODEL_ADAPTER=openai
 MODEL_PROVIDER=openai
+IAO_LLM_ROUTER=0
 MODEL_ID=<model-enabled-for-this-api-key>
 MODEL_API_KEY=<secret-from-runtime-secret-manager>
 MODEL_TIMEOUT_SECONDS=30
@@ -23,7 +24,8 @@ IAO_COGNITIVE_LEASE_SECONDS=90
 ```
 
 The server loads the project `.env` and then `~/.iao-runtime.env`; already
-exported environment variables take precedence. The OpenAI adapter uses HTTPS
+exported environment variables take precedence. Set `IAO_LLM_ROUTER=0` so the
+runtime selects the direct OpenAI adapter instead of an alternate model router. The OpenAI adapter uses HTTPS
 to the fixed `api.openai.com/v1/responses` endpoint, bearer authentication,
 bounded timeouts/output, and refuses redirects.
 
@@ -36,7 +38,7 @@ python -m scripts.verify_openai_runtime
 ```
 
 A successful check prints only provider, configured model ID, and
-`response_received: true`; it deliberately does not print the response or
+`response_received: true` and `response_verified: true`; it deliberately does not print the response or
 credential. A nonzero exit means the provider check failed. Resolve the
 reported error code in the runtime logs without exposing the key.
 
