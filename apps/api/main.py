@@ -190,6 +190,9 @@ def _start_cognitive_worker(service):
                 while child.is_alive() and not _cognitive_worker_stop.wait(0.5):
                     pass
                 if _cognitive_worker_stop.is_set():
+                    # Do not orphan a live child and start a duplicate on the next
+                    # lifespan. The outer guardian remains joinable until it exits.
+                    child.join()
                     break
                 now = time.monotonic()
                 restarts = [stamp for stamp in restarts if now - stamp < restart_window]
@@ -230,19 +233,21 @@ def _start_cognitive_worker(service):
                 "worker_running": False, "guardian_running": False,
             })
 
+        _cognitive_worker_status = {
+            "enabled": True, "running": False,
+            "guardian_running": False, "worker_running": False,
+            "provider": getattr(model, "provider", "configured_adapter"),
+            "last_heartbeat_epoch": time.time(),
+            "restart_count": 0, "guardian_state": "STARTING",
+        }
         _cognitive_worker_thread = threading.Thread(
             target=supervise_worker, name="iao-cognitive-guardian", daemon=True,
         )
         _cognitive_worker_thread.start()
-        _cognitive_worker_status = {
-            "enabled": True, "running": _cognitive_worker_thread.is_alive(),
+        _cognitive_worker_status.update({
+            "running": _cognitive_worker_thread.is_alive(),
             "guardian_running": _cognitive_worker_thread.is_alive(),
-            "worker_running": False,
-            "provider": getattr(model, "provider", "configured_adapter"),
-            "last_heartbeat_epoch": time.time(),
-            "restart_count": 0,
-            "guardian_state": "STARTING",
-        }
+        })
         service.store.audit(
             "system", "COGNITIVE_WORKER_GUARDIAN_STARTED", "cognitive_queue",
             worker_id="cognitive-api-" + str(os.getpid()),
@@ -618,14 +623,22 @@ def _cognitive_worker_health():
                 "available": False,
                 "reason": type(exc).__name__,
             }
-    heartbeat_healthy = bool(running and age is not None and age <= 60)
+    guardian_running = bool(
+        running and _cognitive_worker_status.get("guardian_running", running)
+    )
+    worker_running = bool(_cognitive_worker_status.get("worker_running", False))
+    heartbeat_healthy = bool(
+        guardian_running and worker_running and age is not None and age <= 60
+    )
     queue_healthy = bool(
         queue_health.get("available")
         and queue_health.get("expired_leases", 0) == 0
     )
     return {
         **_cognitive_worker_status,
-        "running": running,
+        "running": guardian_running,
+        "guardian_running": guardian_running,
+        "worker_running": worker_running,
         "heartbeat_age_seconds": round(age, 3) if age is not None else None,
         "heartbeat_healthy": heartbeat_healthy,
         "queue": queue_health,
