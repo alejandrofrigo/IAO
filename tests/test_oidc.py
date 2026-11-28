@@ -6,7 +6,7 @@ import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from omega.oidc import OIDCVerificationError, verify_id_token
+from omega.oidc import OIDCVerificationError, validate_jwks_document, verify_id_token
 
 
 def b64url(raw: bytes) -> str:
@@ -175,3 +175,30 @@ def test_jwks_private_rsa_material_is_rejected(signing_material):
     leaked_private = {"keys": [{**jwks["keys"][0], "d": b64url(bytes([1]) * 256)}]}
     with pytest.raises(OIDCVerificationError, match="OIDC_JWKS_PRIVATE_MATERIAL_REJECTED"):
         verify(token, leaked_private)
+
+
+
+def test_complete_jwks_validation_rejects_duplicate_kids_and_private_material(signing_material):
+    _private, jwks = signing_material
+    assert validate_jwks_document(jwks) == jwks
+    duplicate = {"keys": [jwks["keys"][0], dict(jwks["keys"][0])]}
+    with pytest.raises(OIDCVerificationError, match="OIDC_JWKS_KEY_ID_INVALID"):
+        validate_jwks_document(duplicate)
+    private = {"keys": [{**jwks["keys"][0], "d": b64url(bytes([1]) * 256)}]}
+    with pytest.raises(OIDCVerificationError, match="OIDC_JWKS_PRIVATE_MATERIAL_REJECTED"):
+        validate_jwks_document(private)
+
+
+def test_complete_jwks_validation_rejects_unsupported_or_malformed_keys():
+    with pytest.raises(OIDCVerificationError, match="OIDC_JWKS_INVALID"):
+        validate_jwks_document({"keys": []})
+    with pytest.raises(OIDCVerificationError, match="OIDC_JWKS_INVALID"):
+        validate_jwks_document({"keys": [{"kid": "only"}]})
+    with pytest.raises(OIDCVerificationError, match="OIDC_JWKS_KEY_ID_INVALID"):
+        validate_jwks_document({"keys": [{"kty": "RSA"}]})
+
+
+def test_complete_jwks_validation_rejects_extra_top_level_material(signing_material):
+    _private, jwks = signing_material
+    with pytest.raises(OIDCVerificationError, match="OIDC_JWKS_INVALID"):
+        validate_jwks_document({**jwks, "private": "not-allowed"})
