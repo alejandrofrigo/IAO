@@ -454,3 +454,71 @@ def test_tls_peer_certificate_node_id_requires_single_valid_uri_san():
         "subjectAltName": (("DNS", f"urn:iao:node:{node_id}"),)
     }) is None
     assert transport._certificate_node_id(None) is None
+
+
+def test_post_public_form_uses_pinned_https_and_form_content_type(monkeypatch):
+    from urllib.parse import parse_qs
+
+    created = []
+
+    def factory(hostname, address, *, port=443, timeout, context, expected_peer_id=None):
+        conn = FakeConnection(
+            hostname, address, port=port, timeout=timeout, context=context,
+            expected_peer_id=expected_peer_id,
+        )
+        created.append(conn)
+        return conn
+
+    monkeypatch.setattr(transport, "resolve_public_addresses", lambda *_: ["8.8.4.4"])
+    monkeypatch.setattr(transport, "_PinnedHTTPSConnection", factory)
+    FakeConnection.response = FakeResponse(body=b'{"id_token":"signed.jwt.token"}')
+    status, result = transport.post_public_form(
+        "https://login.example.org/token",
+        {"grant_type": "authorization_code", "code": "one-time-code"},
+    )
+    assert status == 200
+    assert result == {"id_token": "signed.jwt.token"}
+    method, target, headers, body = created[0].request_args
+    assert (method, target) == ("POST", "/token")
+    assert headers["Content-Type"] == "application/x-www-form-urlencoded"
+    assert headers["Host"] == "login.example.org"
+    assert parse_qs(body.decode("ascii")) == {
+        "grant_type": ["authorization_code"], "code": ["one-time-code"],
+    }
+    assert created[0].address == "8.8.4.4"
+    assert created[0].closed
+
+
+def test_post_public_form_rejects_redirects_and_non_json(monkeypatch):
+    monkeypatch.setattr(transport, "resolve_public_addresses", lambda *_: ["8.8.8.8"])
+    monkeypatch.setattr(
+        transport,
+        "_PinnedHTTPSConnection",
+        lambda *args, **kwargs: FakeConnection(*args, **kwargs),
+    )
+    FakeConnection.response = FakeResponse(
+        status=302, headers={"Location": "https://attacker.example/token"},
+    )
+    with pytest.raises(transport.FederationTransportError, match="REDIRECT_REFUSED"):
+        transport.post_public_form("https://login.example.org/token", {"code": "x"})
+    FakeConnection.response = FakeResponse(
+        headers={"Content-Type": "text/html"},
+    )
+    with pytest.raises(
+        transport.FederationTransportError, match="JSON_CONTENT_TYPE_REQUIRED",
+    ):
+        transport.post_public_form("https://login.example.org/token", {"code": "x"})
+
+
+def test_post_public_form_bounds_and_validates_request(monkeypatch):
+    with pytest.raises(
+        transport.FederationTransportError, match="INVALID_FORM_PAYLOAD",
+    ):
+        transport.post_public_form("https://login.example.org/token", {"code": 7})
+    with pytest.raises(
+        transport.FederationTransportError, match="REQUEST_TOO_LARGE",
+    ):
+        transport.post_public_form(
+            "https://login.example.org/token", {"code": "x" * 100},
+            max_bytes=10,
+        )
