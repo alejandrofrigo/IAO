@@ -602,3 +602,83 @@ def post_onion_federation_json(
         raise FederationTransportError("TOR_ONION_REQUEST_FAILED") from exc
     finally:
         connection.close()
+
+
+def post_public_form(
+    url: str,
+    payload: dict[str, str],
+    *,
+    timeout: float = 8.0,
+    max_bytes: int = 65_536,
+) -> tuple[int, object]:
+    """POST URL-encoded form data over pinned public HTTPS without redirects.
+
+    This is intended for OAuth/OIDC token endpoints. It never follows redirects,
+    uses ambient proxies, or accepts non-public DNS answers.
+    """
+    from urllib.parse import urlencode
+
+    if not 0 < timeout <= 30 or not 1 <= max_bytes <= MAX_DISCOVERY_BYTES:
+        raise FederationTransportError("INVALID_TRANSPORT_LIMIT")
+    if (
+        not isinstance(payload, dict) or len(payload) > 32
+        or any(
+            not isinstance(key, str) or not key or len(key) > 128
+            or not isinstance(value, str) or len(value) > 16_384
+            for key, value in payload.items()
+        )
+    ):
+        raise FederationTransportError("INVALID_FORM_PAYLOAD")
+    tls_host, host, port, target = _parse_https_url(url)
+    body = urlencode(payload).encode("ascii")
+    if len(body) > max_bytes:
+        raise FederationTransportError("REQUEST_TOO_LARGE")
+    addresses = resolve_public_addresses(host, port)
+    context = _client_tls_context()
+    last_error: Exception | None = None
+    for address in addresses:
+        connection = _PinnedHTTPSConnection(
+            tls_host, address, port=port, timeout=timeout, context=context,
+        )
+        try:
+            headers = {
+                "Host": host,
+                "Accept": "application/json",
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Content-Length": str(len(body)),
+                "Connection": "close",
+                "User-Agent": "IAO-oidc-transport/1",
+            }
+            connection.request("POST", target, body=body, headers=headers)
+            response = connection.getresponse()
+            if 300 <= response.status < 400:
+                raise FederationTransportError("REDIRECT_REFUSED")
+            content_type = (
+                response.getheader("Content-Type") or ""
+            ).split(";", 1)[0].strip().lower()
+            if content_type != "application/json" and not content_type.endswith("+json"):
+                raise FederationTransportError("JSON_CONTENT_TYPE_REQUIRED")
+            length = response.getheader("Content-Length")
+            if length is not None:
+                try:
+                    if int(length) < 0 or int(length) > max_bytes:
+                        raise FederationTransportError("RESPONSE_TOO_LARGE")
+                except ValueError as exc:
+                    raise FederationTransportError("INVALID_CONTENT_LENGTH") from exc
+            raw = response.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                raise FederationTransportError("RESPONSE_TOO_LARGE")
+            try:
+                decoded = _json_without_duplicate_keys(raw)
+            except (UnicodeDecodeError, ValueError) as exc:
+                raise FederationTransportError("INVALID_JSON_RESPONSE") from exc
+            return response.status, decoded
+        except FederationTransportError:
+            raise
+        except ssl.SSLError as exc:
+            raise FederationTransportError("TLS_HANDSHAKE_FAILED") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            last_error = exc
+        finally:
+            connection.close()
+    raise FederationTransportError("HTTPS_REQUEST_FAILED") from last_error
