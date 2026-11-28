@@ -36,6 +36,18 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(body["input"], MSG)
         self.assertIn("instructions", body)
 
+    def test_chat_with_metadata_reports_configured_non_secret_identity(self) -> None:
+        adapter = HttpsModelAdapter("openai", "gpt-6", SECRET, None, fake(200, O_OK))
+        result = adapter.chat_with_metadata(MSG)
+        self.assertEqual(result["reply"], "hola")
+        self.assertEqual(result["model_identity"], {
+            "identity_status": "configured_adapter",
+            "provider": "openai",
+            "model_id": "gpt-6",
+            "adapter": "bounded_https",
+        })
+        self.assertNotIn(SECRET, json.dumps(result))
+
     def test_openai_incomplete_or_malformed_response_is_rejected(self) -> None:
         for payload in (
             {"status": "incomplete", "output": []},
