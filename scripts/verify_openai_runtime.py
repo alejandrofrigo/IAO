@@ -9,10 +9,9 @@ import os
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-
 from omega.env_loader import load_env_files
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def main() -> int:
