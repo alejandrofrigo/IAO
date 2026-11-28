@@ -332,3 +332,36 @@ def test_network_status_fails_closed_on_registry_symlink(tmp_path):
     status = network_status(tmp_path)
     assert status["status"] == "restricted"
     assert status["reason"] == "REGISTRY_SYMLINK_REFUSED"
+
+
+
+def test_network_status_reports_live_worker_without_claiming_connectivity(tmp_path, monkeypatch):
+    from omega import external_network
+
+    class AliveWorker:
+        def is_alive(self):
+            return True
+
+    monkeypatch.setattr(external_network, "_THREAD", AliveWorker())
+    status = external_network.network_status(tmp_path)
+    assert status["worker_running"] is True
+    assert status["status"] == "unknown"
+    assert status["external_connectivity_confirmed"] is False
+    assert status["cryptographic_trust_confirmed"] is False
+
+
+def test_network_status_reports_stopped_worker_even_with_old_inventory(tmp_path, monkeypatch):
+    from omega import external_network
+
+    class StoppedWorker:
+        def is_alive(self):
+            return False
+
+    monkeypatch.setattr(external_network, "_THREAD", StoppedWorker())
+    network = external_network.ExternalNetwork(tmp_path, [Source([record()])])
+    network.run_cycle()
+    status = external_network.network_status(tmp_path)
+    assert status["worker_running"] is False
+    assert status["candidate_count"] == 1
+    assert status["status"] == "observed"
+    assert status["external_connectivity_confirmed"] is False
