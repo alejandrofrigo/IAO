@@ -197,9 +197,12 @@ class CognitiveWorker:
                 "objective": task["objective"],
                 "context": task["context"],
                 "instruction": (
-                    "Return only one JSON object with keys proposal_id, task_id, "
+                    "Return only one JSON object with keys protocol, proposal_id, task_id, "
                     "correlation_id, created_at, engine, summary, assumptions, steps, "
-                    "uncertainties, expected_evidence, provenance. Do not request or "
+                    "uncertainties, expected_evidence, provenance. Set protocol exactly to "
+                    "'iao-cognitive/1'. Set provenance.origin to 'model_provider', "
+                    "provenance.trust to 'untrusted', and provenance.actor_id to your "
+                    "engine identifier. Do not request or "
                     "perform tools, code changes, deployment, credential access, or "
                     "policy changes. This is an advisory proposal only."
                 ),
