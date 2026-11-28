@@ -121,7 +121,14 @@ def _ensure_autonomous_core():
         }
         return None
     with _autonomous_core_lock:
+        interval = max(10, min(
+            3600, int(os.environ.get("IAO_AUTONOMY_INTERVAL_SECONDS", "30"))
+        ))
         if _autonomous_core is not None:
+            # A FastAPI lifespan restart may stop the worker while preserving
+            # this in-process core object. Always reconcile the actual worker,
+            # rather than trusting the cached object or its previous status.
+            _autonomous_core.start_worker(interval=interval)
             _autonomous_core_status = {
                 "enabled": True,
                 "running": bool(_autonomous_core.worker and _autonomous_core.worker.is_alive()),
@@ -133,9 +140,6 @@ def _ensure_autonomous_core():
         state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
         core = AutonomousCore(state_dir / "autonomous-core")
         recovered = core.recover_interrupted_tasks()
-        interval = max(10, min(
-            3600, int(os.environ.get("IAO_AUTONOMY_INTERVAL_SECONDS", "30"))
-        ))
         core.start_worker(interval=interval)
         _autonomous_core = core
         _autonomous_core_status = {
