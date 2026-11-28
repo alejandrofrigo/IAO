@@ -24,6 +24,9 @@ STALE_AFTER_SECONDS = 7 * 24 * 60 * 60
 PRUNE_AFTER_SECONDS = 30 * 24 * 60 * 60
 _LOCK = threading.Lock()
 _THREAD: threading.Thread | None = None
+_STOP_EVENT: threading.Event | None = None
+_LAST_HEARTBEAT: str | None = None
+_LAST_WORKER_ERROR: str | None = None
 
 
 def _utc() -> str:
@@ -601,8 +604,9 @@ def build_network(state_dir: str | Path | None = None) -> ExternalNetwork:
 
 
 def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
-    """Return privacy-safe inventory metrics; never expose peer identifiers or endpoints."""
+    """Return privacy-safe inventory and live worker metrics."""
     state = Path(state_dir) if state_dir is not None else _state_dir()
+    worker_running = bool(_THREAD is not None and _THREAD.is_alive())
     registry_path = state / "registry.json"
     if registry_path.is_symlink():
         return {"status": "restricted", "reason": "REGISTRY_SYMLINK_REFUSED", "worker_running": worker_running}
@@ -662,47 +666,87 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
         "external_connectivity_confirmed": False,
         "cryptographic_trust_confirmed": False,
         "worker_running": worker_running,
+        "worker_last_heartbeat": _LAST_HEARTBEAT,
+        "worker_last_error": _LAST_WORKER_ERROR,
     }
 
 
 def start_external_network(state_dir: str | Path | None = None, fed_node=None) -> bool:
-    """Start one bounded discovery worker inside the IAO server process."""
-    global _THREAD
+    """Start one stoppable discovery worker inside the IAO server process."""
+    global _THREAD, _STOP_EVENT, _LAST_HEARTBEAT, _LAST_WORKER_ERROR
     with _LOCK:
         if _THREAD is not None and _THREAD.is_alive():
             return False
         network = build_network(state_dir)
         interval = max(300, int(os.environ.get("IAO_EXTERNAL_NETWORK_INTERVAL", DEFAULT_INTERVAL)))
+        stop_event = threading.Event()
+        _STOP_EVENT = stop_event
+        _LAST_WORKER_ERROR = None
 
         def worker() -> None:
+            global _LAST_HEARTBEAT, _LAST_WORKER_ERROR
             network.state_dir.mkdir(parents=True, exist_ok=True)
             with (network.state_dir / "worker.lock").open("a") as lock:
                 try:
                     fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
+                    _LAST_WORKER_ERROR = "WORKER_LOCK_HELD"
                     return
-                while True:
-                    try:
-                        result = network.run_cycle()
-                        if fed_node is not None:
-                            try:
-                                from omega.federation_autonomous import run_discovered_cycle
-                                result["federation"] = run_discovered_cycle(
-                                    fed_node, network.state_dir,
-                                    network.registry_path,
-                                )
-                            except Exception as federation_error:
-                                network._audit(
-                                    "FEDERATION_AUTOJOIN_CYCLE_FAILED",
-                                    error_type=type(federation_error).__name__,
-                                )
-                                result["federation"] = {"status": "DEGRADED"}
-                        print("IAO_EXTERNAL_NETWORK " + json.dumps(result, sort_keys=True), flush=True)
-                    except Exception as exc:
-                        network._audit("EXTERNAL_NETWORK_WORKER_FAILED",
-                                       error_type=type(exc).__name__)
-                    time.sleep(interval)
-
+                network._audit("EXTERNAL_NETWORK_WORKER_STARTED")
+                try:
+                    while not stop_event.is_set():
+                        _LAST_HEARTBEAT = _utc()
+                        try:
+                            result = network.run_cycle()
+                            if fed_node is not None:
+                                try:
+                                    from omega.federation_autonomous import run_discovered_cycle
+                                    result["federation"] = run_discovered_cycle(
+                                        fed_node, network.state_dir,
+                                        network.registry_path,
+                                    )
+                                except Exception as federation_error:
+                                    network._audit(
+                                        "FEDERATION_AUTOJOIN_CYCLE_FAILED",
+                                        error_type=type(federation_error).__name__,
+                                    )
+                                    result["federation"] = {"status": "DEGRADED"}
+                            _LAST_HEARTBEAT = _utc()
+                            _LAST_WORKER_ERROR = None
+                            print("IAO_EXTERNAL_NETWORK " + json.dumps(result, sort_keys=True), flush=True)
+                        except Exception as exc:
+                            _LAST_WORKER_ERROR = type(exc).__name__
+                            network._audit("EXTERNAL_NETWORK_WORKER_FAILED",
+                                           error_type=type(exc).__name__)
+                        if stop_event.wait(interval):
+                            break
+                finally:
+                    network._audit("EXTERNAL_NETWORK_WORKER_STOPPED")
         _THREAD = threading.Thread(target=worker, name="iao-external-network", daemon=True)
         _THREAD.start()
         return True
+
+
+def stop_external_network(timeout: float = 10.0) -> bool:
+    """Request a graceful stop and wait at most timeout seconds for the worker."""
+    global _THREAD, _STOP_EVENT
+    try:
+        bounded_timeout = max(0.0, min(30.0, float(timeout)))
+    except (TypeError, ValueError):
+        bounded_timeout = 10.0
+    with _LOCK:
+        thread = _THREAD
+        stop_event = _STOP_EVENT
+        if thread is None:
+            return True
+        if stop_event is not None:
+            stop_event.set()
+    if thread is not threading.current_thread():
+        thread.join(timeout=bounded_timeout)
+    stopped = not thread.is_alive()
+    if stopped:
+        with _LOCK:
+            if _THREAD is thread:
+                _THREAD = None
+                _STOP_EVENT = None
+    return stopped
