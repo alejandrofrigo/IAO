@@ -619,6 +619,34 @@ class OmegaService:
                 "device_revoked": bool(revoked_device),
             }
 
+        if method == "GET" and p == "/v1/cognitive/node":
+            from omega.cognitive_bridge import CognitiveBridge, CognitiveBridgeError
+            pr = self._auth(headers)
+            try:
+                return 200, CognitiveBridge(self.store, clock=self.clock).descriptor(pr)
+            except CognitiveBridgeError as exc:
+                raise ApiError(exc.status, exc.code) from None
+
+        if method == "GET" and p == "/v1/cognitive/tools":
+            from omega.cognitive_bridge import CognitiveBridge, CognitiveBridgeError
+            pr = self._auth(headers)
+            try:
+                return 200, CognitiveBridge(self.store, clock=self.clock).tools(pr)
+            except CognitiveBridgeError as exc:
+                raise ApiError(exc.status, exc.code) from None
+
+        if method == "POST" and p == "/v1/cognitive/tools/call":
+            from omega.cognitive_bridge import CognitiveBridge, CognitiveBridgeError
+            pr = self._auth(headers)
+            data = self._json(body)
+            try:
+                result = CognitiveBridge(self.store, clock=self.clock).call(
+                    pr, data.get("name"), data.get("arguments", {}),
+                )
+            except CognitiveBridgeError as exc:
+                raise ApiError(exc.status, exc.code) from None
+            return 200, {"result": result, "authority": "READ_ONLY_TOOL_RESULT"}
+
         if method == "GET" and p == "/v1/federation/status":
             # No afirmar que existe una red federada operativa: el servicio
             # API todavía no consume un registro de peers verificados.
