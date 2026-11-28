@@ -1,7 +1,6 @@
 """Security regression tests for the provider-neutral OIDC ID-token verifier."""
 import base64
 import json
-import time
 
 import pytest
 from cryptography.hazmat.primitives import hashes
@@ -132,7 +131,7 @@ def test_jwks_key_must_be_signing_key_and_have_sufficient_strength(signing_mater
     wrong_use = {"keys": [{**jwks["keys"][0], "use": "enc"}]}
     with pytest.raises(OIDCVerificationError, match="OIDC_JWKS_KEY_TYPE_REJECTED"):
         verify(token, wrong_use)
-    weak_key = {"keys": [{**jwks["keys"][0], "n": b64url(b"\\x01" * 128)}]}
+    weak_key = {"keys": [{**jwks["keys"][0], "n": b64url(bytes([1]) * 128)}]}
     with pytest.raises(OIDCVerificationError, match="OIDC_JWKS_RSA_SIZE_REJECTED"):
         verify(token, weak_key)
 
