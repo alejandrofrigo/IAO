@@ -45,6 +45,36 @@ def test_cognitive_queue_persists_and_owner_scopes_reads(tmp_path):
     reopened.close()
 
 
+def test_cognitive_queue_idempotency_suppresses_duplicates_and_rejects_key_reuse(tmp_path):
+    store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    queue = CognitiveQueue(store)
+    key = "cognitive-idempotency-key-0001"
+    first = queue.submit(
+        "operator:test", "Persistir una sola tarea",
+        [{"source": "test"}], idempotency_key=key,
+    )
+    duplicate = queue.submit(
+        "operator:test", "Persistir una sola tarea",
+        [{"source": "test"}], idempotency_key=key,
+    )
+    assert duplicate == first
+    try:
+        queue.submit(
+            "operator:test", "Otro objetivo",
+            [{"source": "test"}], idempotency_key=key,
+        )
+    except ValueError as exc:
+        assert str(exc) == "IDEMPOTENCY_KEY_CONFLICT"
+    else:
+        raise AssertionError("reusing an idempotency key with a new body must fail")
+    other_owner = queue.submit(
+        "operator:other", "Otro objetivo",
+        [{"source": "test"}], idempotency_key=key,
+    )
+    assert other_owner != first
+    store.close()
+
+
 def test_cognitive_queue_rejects_unbounded_or_non_json_context(tmp_path):
     store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
     queue = CognitiveQueue(store)
