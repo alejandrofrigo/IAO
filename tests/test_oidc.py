@@ -120,7 +120,10 @@ def test_algorithm_confusion_and_bad_signature_are_rejected(signing_material):
         verify(token, jwks)
 
     valid = make_token(private_key, claims)
-    altered = valid[:-1] + ("A" if valid[-1] != "A" else "B")
+    token_parts = valid.split(".")
+    signature = token_parts[2]
+    token_parts[2] = ("A" if signature[0] != "A" else "B") + signature[1:]
+    altered = ".".join(token_parts)
     with pytest.raises(OIDCVerificationError, match="OIDC_TOKEN_SIGNATURE_INVALID"):
         verify(altered, jwks)
 
