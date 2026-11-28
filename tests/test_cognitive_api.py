@@ -1,9 +1,11 @@
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from omega.auth import issue_token
+from omega.cognitive_runtime import CognitiveQueue, CognitiveWorker
 from omega.server import build_service
 
 KEY = "cognitive-api-test-key-0123456789"
@@ -12,7 +14,25 @@ CORPUS = Path(__file__).resolve().parent.parent / "docs" / "corpus"
 
 class FakeModel:
     def chat(self, messages):
-        raise AssertionError("API submission must not synchronously call the model")
+        packet = json.loads(messages[-1]["content"])
+        return json.dumps({
+            "protocol": "iao-cognitive/1",
+            "proposal_id": "proposal-api-test",
+            "task_id": packet["task_id"],
+            "correlation_id": "correlation-api-test",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "engine": "fake-model",
+            "summary": "Propuesta de prueba",
+            "assumptions": [],
+            "steps": ["Validar el resultado"],
+            "uncertainties": [],
+            "expected_evidence": ["Propuesta persistida"],
+            "provenance": {
+                "origin": "model_provider",
+                "trust": "untrusted",
+                "actor_id": "fake-model",
+            },
+        })
 
 
 def test_authenticated_cognitive_submit_and_owner_scoped_read(tmp_path):
@@ -78,12 +98,19 @@ def test_authenticated_cognitive_submit_and_owner_scoped_read(tmp_path):
         assert submitted["state"] == "QUEUED"
         assert submitted["authority"] == "PROPOSAL_ONLY"
 
+        worker = CognitiveWorker(
+            CognitiveQueue(svc.store), svc.model, worker_id="api-test-worker",
+        )
+        assert worker.run_once() is True
+
         status, result = svc.handle(
             "GET", submitted["status_url"],
             headers("operator:alice", []), b"",
         )
         assert status == 200
-        assert result["state"] == "QUEUED"
+        assert result["state"] == "PROPOSED"
+        assert result["proposal"]["authority"] == "proposal_only"
+        assert result["proposal"]["provenance"]["trust"] == "untrusted"
         assert "owner" not in result
 
         status, _ = svc.handle(
