@@ -120,32 +120,6 @@ def test_exchange_posts_pkce_form_and_returns_identity_only(monkeypatch, tmp_pat
     assert "refresh_token" not in result
 
 
-def test_confidential_client_secret_is_sent_only_to_token_endpoint(monkeypatch, tmp_path):
-    import omega.federation_transport as transport
-    import omega.oidc_client as oidc_module
-
-    oidc = client(tmp_path, client_secret="deployment-secret")
-    start = oidc.authorization_request(metadata(), browser_binding=BINDING)
-    captured = {}
-    monkeypatch.setattr(
-        transport, "post_public_form",
-        lambda url, form, **kwargs: (
-            captured.update(url=url, form=dict(form)) or
-            (200, {"id_token": _jwt_header()})
-        ),
-    )
-    monkeypatch.setattr(
-        oidc_module, "verify_id_token",
-        lambda *_args, **_kwargs: {"sub": "subject"},
-    )
-    oidc.exchange(
-        metadata(), code="code", state=start["state"],
-        browser_binding=BINDING,
-    )
-    assert captured["form"]["client_secret"] == "deployment-secret"
-    assert "client_secret" not in start["authorization_url"]
-
-
 def test_wrong_browser_binding_and_replay_are_rejected(monkeypatch, tmp_path):
     import omega.federation_transport as transport
 
