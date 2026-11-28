@@ -15,7 +15,7 @@ class ProposalModel:
             "protocol": "iao-cognitive/1",
             "proposal_id": "proposal-test-1",
             "task_id": packet["task_id"],
-            "correlation_id": "correlation-test-1",
+            "correlation_id": packet["correlation_id"],
             "created_at": now,
             "engine": "test-model",
             "summary": "Propuesta de análisis",
@@ -132,6 +132,24 @@ def test_cognitive_worker_stores_proposal_not_execution(tmp_path):
     assert result["state"] == "PROPOSED"
     assert result["proposal"]["authority"] == "proposal_only"
     assert result["proposal"]["provenance"]["trust"] == "untrusted"
+    store.close()
+
+
+def test_cognitive_worker_rejects_proposal_with_wrong_correlation_id(tmp_path):
+    class WrongCorrelationModel(ProposalModel):
+        def chat(self, messages):
+            result = json.loads(super().chat(messages))
+            result["correlation_id"] = "wrong-correlation-id"
+            return json.dumps(result)
+
+    store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    queue = CognitiveQueue(store)
+    task_id = queue.submit("operator:test", "Vincular propuesta a tarea")
+    worker = CognitiveWorker(queue, WrongCorrelationModel(), worker_id="worker-test")
+    assert worker.run_once() is True
+    result = queue.get(task_id, "operator:test")
+    assert result["state"] == "FAILED"
+    assert result["error_code"] == "INVALID_MODEL_PROPOSAL"
     store.close()
 
 
