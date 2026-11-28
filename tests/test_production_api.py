@@ -47,7 +47,14 @@ def test_readiness_never_claims_full_production_before_security_gates(monkeypatc
     assert body["production_gates"]["device_identity_verification"] == "integrated_read_only"
     assert body["production_gates"]["privileged_device_commands"] == "disabled"
     assert body["production_gates"]["identity_provider"] == "hmac_token_auth_oidc_unconfigured"
-    assert body["production_gates"]["independent_federation"] == "not_started_or_unavailable"
+    federation = body["production_gates"]["independent_federation"]
+    assert federation["status"] == "not_running"
+    assert federation["peer_connectivity_confirmed"] is False
+    assert federation["peer_trust_confirmed"] is False
+    assert all(
+        item["worker_running"] is False
+        for item in federation["workers"].values()
+    )
     assert body["production_gates"]["model_provider"] == "not_configured"
     assert body["production_gates"]["network_discovery"]["status"] == "unknown"
     assert body["production_gates"]["network_discovery"]["external_connectivity_confirmed"] is False
