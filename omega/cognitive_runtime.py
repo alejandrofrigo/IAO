@@ -5,13 +5,17 @@ stored as an untrusted proposal and never dispatched to the tool executor.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from omega.cognitive_protocol import (
-    PROTOCOL_VERSION, ProtocolError, validate_proposal, validate_task_packet,
+    PROTOCOL_VERSION, ProtocolError, canonical_bytes, validate_proposal,
+    validate_task_packet,
 )
 
 MAX_OBJECTIVE_CHARS = 12000
@@ -41,16 +45,39 @@ class CognitiveQueue:
                     error_code TEXT,
                     lease_owner TEXT,
                     lease_until TEXT,
+                    idempotency_key TEXT,
+                    request_digest TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
             """)
+            columns = {
+                row["name"] for row in store.db.execute(
+                    "PRAGMA table_info(cognitive_task)"
+                )
+            }
+            if "idempotency_key" not in columns:
+                store.db.execute(
+                    "ALTER TABLE cognitive_task ADD COLUMN idempotency_key TEXT"
+                )
+            if "request_digest" not in columns:
+                store.db.execute(
+                    "ALTER TABLE cognitive_task ADD COLUMN request_digest TEXT"
+                )
             store.db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_cognitive_queue "
                 "ON cognitive_task(state, created_at, id)"
             )
+            store.db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_cognitive_owner_idempotency "
+                "ON cognitive_task(owner,idempotency_key) "
+                "WHERE idempotency_key IS NOT NULL"
+            )
 
-    def submit(self, owner: str, objective: str, context: list[Any] | None = None) -> str:
+    def submit(
+        self, owner: str, objective: str, context: list[Any] | None = None,
+        *, idempotency_key: str | None = None,
+    ) -> str:
         if not isinstance(owner, str) or not owner or len(owner) > 256:
             raise ValueError("INVALID_COGNITIVE_OWNER")
         if not isinstance(objective, str) or not objective.strip() or len(objective) > MAX_OBJECTIVE_CHARS:
@@ -59,6 +86,11 @@ class CognitiveQueue:
             context = []
         if not isinstance(context, list):
             raise ValueError("INVALID_COGNITIVE_CONTEXT")
+        if idempotency_key is not None and (
+            not isinstance(idempotency_key, str)
+            or not re.fullmatch(r"[A-Za-z0-9._:-]{16,128}", idempotency_key)
+        ):
+            raise ValueError("INVALID_IDEMPOTENCY_KEY")
         task_id = uuid.uuid4().hex
         now = _now()
         try:
@@ -84,14 +116,38 @@ class CognitiveQueue:
             raise ValueError("INVALID_COGNITIVE_CONTEXT") from None
         if len(context_json) > MAX_CONTEXT_CHARS:
             raise ValueError("INVALID_COGNITIVE_CONTEXT")
+        request_digest = hashlib.sha256(canonical_bytes({
+            "objective": objective.strip(), "context": packet["context"],
+        })).hexdigest()
         with self.store.lock:
             db = self.store.db
             db.execute("BEGIN IMMEDIATE")
             try:
+                if idempotency_key is not None:
+                    existing = db.execute(
+                        "SELECT id,request_digest FROM cognitive_task "
+                        "WHERE owner=? AND idempotency_key=?",
+                        (owner, idempotency_key),
+                    ).fetchone()
+                    if existing is not None:
+                        if not hmac.compare_digest(
+                            existing["request_digest"] or "", request_digest,
+                        ):
+                            raise ValueError("IDEMPOTENCY_KEY_CONFLICT")
+                        self.store._append_audit_event_in_transaction(
+                            owner, "COGNITIVE_TASK_DUPLICATE_SUPPRESSED",
+                            existing["id"], decision="ALLOW",
+                        )
+                        db.execute("COMMIT")
+                        return existing["id"]
                 db.execute(
-                    "INSERT INTO cognitive_task(id,owner,objective,context_json,state,created_at,updated_at) "
-                    "VALUES(?,?,?,?, 'QUEUED',?,?)",
-                    (task_id, owner, objective.strip(), context_json, now, now),
+                    "INSERT INTO cognitive_task("
+                    "id,owner,objective,context_json,state,idempotency_key,request_digest,"
+                    "created_at,updated_at) VALUES(?,?,?,?, 'QUEUED',?,?,?,?)",
+                    (
+                        task_id, owner, objective.strip(), context_json,
+                        idempotency_key, request_digest, now, now,
+                    ),
                 )
                 self.store._append_audit_event_in_transaction(
                     owner, "COGNITIVE_TASK_QUEUED", task_id,
