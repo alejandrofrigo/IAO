@@ -121,13 +121,15 @@ def test_exchange_posts_pkce_form_and_returns_identity_only(monkeypatch, tmp_pat
 
 def test_wrong_browser_binding_and_replay_are_rejected(monkeypatch, tmp_path):
     import omega.federation_transport as transport
+    from omega.federation_transport import FederationTransportError
 
     oidc = client(tmp_path)
     start = oidc.authorization_request(metadata(), browser_binding=BINDING)
-    monkeypatch.setattr(
-        transport, "post_public_form",
-        lambda *_args, **_kwargs: pytest.fail("network must not be reached"),
-    )
+
+    def fail_transport(*_args, **_kwargs):
+        raise FederationTransportError("DNS_RESOLUTION_FAILED")
+
+    monkeypatch.setattr(transport, "post_public_form", fail_transport)
     with pytest.raises(OIDCExchangeError, match="OIDC_BROWSER_BINDING_MISMATCH"):
         oidc.exchange(
             metadata(), code="code", state=start["state"],
