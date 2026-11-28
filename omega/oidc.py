@@ -232,3 +232,27 @@ def verify_id_token(
     if not isinstance(token_nonce, str) or not hmac.compare_digest(token_nonce, nonce):
         raise OIDCVerificationError("OIDC_NONCE_MISMATCH")
     return claims
+
+
+def validate_jwks_document(jwks: object) -> dict[str, Any]:
+    """Validate a complete provider JWKS before it enters a trusted cache."""
+    if (
+        not isinstance(jwks, dict)
+        or set(jwks) - {"keys"}
+        or not isinstance(jwks.get("keys"), list)
+        or not 1 <= len(jwks["keys"]) <= MAX_JWKS_KEYS
+    ):
+        raise OIDCVerificationError("OIDC_JWKS_INVALID")
+    seen: set[str] = set()
+    validated: list[dict[str, Any]] = []
+    for item in jwks["keys"]:
+        if not isinstance(item, dict):
+            raise OIDCVerificationError("OIDC_JWKS_INVALID")
+        kid = item.get("kid")
+        if not isinstance(kid, str) or not kid or len(kid) > 256 or kid in seen:
+            raise OIDCVerificationError("OIDC_JWKS_KEY_ID_INVALID")
+        seen.add(kid)
+        # Validate every published key, not only the key selected by a token.
+        _load_rsa_key(item)
+        validated.append(dict(item))
+    return {"keys": validated}
