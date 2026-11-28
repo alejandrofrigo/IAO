@@ -69,7 +69,7 @@ def test_cognitive_queue_additively_migrates_existing_table(tmp_path):
             "PRAGMA table_info(cognitive_task)"
         )
     }
-    assert {"correlation_id", "idempotency_key", "request_digest"} <= columns
+    assert {"correlation_id", "idempotency_key", "request_digest", "attempt_count", "max_attempts", "next_attempt_at", "last_error_code"} <= columns
     store.close()
 
 
@@ -221,4 +221,84 @@ def test_cognitive_queue_rejects_stale_worker_completion(tmp_path):
     assert claimed["id"] == task_id
     assert queue.finish(task_id, "worker-b", error_code="SHOULD_NOT_WRITE") is False
     assert queue.get(task_id, "operator:test")["state"] == "RUNNING"
+    store.close()
+
+
+
+def test_cognitive_queue_retries_transient_failures_with_bounded_backoff(tmp_path):
+    store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    queue = CognitiveQueue(store)
+    task_id = queue.submit("operator:test", "Reintentar fallo transitorio")
+
+    first = queue.claim("worker-a", lease_seconds=30)
+    assert first["attempt_count"] == 1
+    assert queue.finish(task_id, "worker-a", error_code="MODEL_PROVIDER_FAILURE") is True
+    scheduled = queue.get(task_id, "operator:test")
+    assert scheduled["state"] == "QUEUED"
+    assert scheduled["attempt_count"] == 1
+    assert scheduled["last_error_code"] == "MODEL_PROVIDER_FAILURE"
+    assert scheduled["next_attempt_at"] is not None
+
+    assert queue.claim("worker-b", lease_seconds=30) is None
+    with store.lock:
+        store.db.execute(
+            "UPDATE cognitive_task SET next_attempt_at=? WHERE id=?",
+            ("2000-01-01T00:00:00+00:00", task_id),
+        )
+    second = queue.claim("worker-b", lease_seconds=30)
+    assert second["attempt_count"] == 2
+    assert queue.finish(task_id, "worker-b", error_code="MODEL_TIMEOUT") is True
+
+    with store.lock:
+        store.db.execute(
+            "UPDATE cognitive_task SET next_attempt_at=? WHERE id=?",
+            ("2000-01-01T00:00:00+00:00", task_id),
+        )
+    third = queue.claim("worker-c", lease_seconds=30)
+    assert third["attempt_count"] == 3
+    assert queue.finish(task_id, "worker-c", error_code="MODEL_PROVIDER_FAILURE") is True
+    failed = queue.get(task_id, "operator:test")
+    assert failed["state"] == "FAILED"
+    assert failed["error_code"] == "RETRY_EXHAUSTED"
+    assert failed["last_error_code"] == "MODEL_PROVIDER_FAILURE"
+    assert failed["next_attempt_at"] is None
+    store.close()
+
+
+def test_cognitive_queue_does_not_retry_invalid_model_proposals(tmp_path):
+    store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    queue = CognitiveQueue(store)
+    task_id = queue.submit("operator:test", "No reintentar propuesta inválida")
+    claimed = queue.claim("worker-a", lease_seconds=30)
+    assert claimed["id"] == task_id
+    assert queue.finish(task_id, "worker-a", error_code="INVALID_MODEL_PROPOSAL") is True
+    result = queue.get(task_id, "operator:test")
+    assert result["state"] == "FAILED"
+    assert result["error_code"] == "INVALID_MODEL_PROPOSAL"
+    assert result["attempt_count"] == 1
+    assert result["next_attempt_at"] is None
+    store.close()
+
+
+def test_cognitive_queue_dead_letters_crash_loop_after_attempt_limit(tmp_path):
+    store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    queue = CognitiveQueue(store)
+    task_id = queue.submit("operator:test", "Limitar reinicios sin completar")
+    for worker_id in ("worker-a", "worker-b", "worker-c"):
+        claimed = queue.claim(worker_id, lease_seconds=30)
+        assert claimed["id"] == task_id
+        with store.lock:
+            store.db.execute(
+                "UPDATE cognitive_task SET lease_until=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", task_id),
+            )
+    assert queue.claim("worker-d", lease_seconds=30) is None
+    result = queue.get(task_id, "operator:test")
+    assert result["state"] == "FAILED"
+    assert result["error_code"] == "RETRY_EXHAUSTED"
+    assert result["attempt_count"] == 3
+    assert any(
+        event["event_type"] == "COGNITIVE_TASK_RETRY_EXHAUSTED"
+        for event in store._all_events()
+    )
     store.close()
