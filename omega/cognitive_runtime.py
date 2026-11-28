@@ -351,7 +351,7 @@ class CognitiveQueue:
                         "cognitive-worker", "COGNITIVE_TASK_FINISHED", task_id,
                         state="PROPOSED", authority="PROPOSAL_ONLY",
                     )
-                else:
+                elif changed != 1:
                     self.store._append_audit_event_in_transaction(
                         "cognitive-worker", "COGNITIVE_STALE_COMPLETION_REJECTED",
                         task_id, decision="REJECT",
