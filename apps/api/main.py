@@ -136,12 +136,16 @@ def _start_cognitive_worker(service):
             return True
         from omega.cognitive_runtime import CognitiveQueue, CognitiveWorker
 
-        lease_seconds = max(10, min(
-            600, int(os.environ.get("IAO_COGNITIVE_LEASE_SECONDS", "90"))
-        ))
-        poll_seconds = max(1.0, min(
-            30.0, float(os.environ.get("IAO_COGNITIVE_POLL_SECONDS", "2"))
-        ))
+        try:
+            lease_seconds = int(os.environ.get("IAO_COGNITIVE_LEASE_SECONDS", "90"))
+        except ValueError:
+            lease_seconds = 90
+        lease_seconds = max(10, min(600, lease_seconds))
+        try:
+            poll_seconds = float(os.environ.get("IAO_COGNITIVE_POLL_SECONDS", "2"))
+        except ValueError:
+            poll_seconds = 2.0
+        poll_seconds = max(1.0, min(30.0, poll_seconds))
         queue = CognitiveQueue(service.store)
         worker = CognitiveWorker(
             queue, model, worker_id="cognitive-api-" + str(os.getpid()),
@@ -523,6 +527,14 @@ def _federation_worker_health():
         "peer_trust_confirmed": False,
     }
 
+def _cognitive_worker_health():
+    thread = _cognitive_worker_thread
+    return {
+        **_cognitive_worker_status,
+        "running": bool(thread is not None and thread.is_alive()),
+    }
+
+
 def _network_discovery_health():
     state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
     try:
@@ -571,7 +583,7 @@ def ready():
             if _get_service().model is not None
             else "not_configured"
         ),
-        "cognitive_worker": dict(_cognitive_worker_status),
+        "cognitive_worker": _cognitive_worker_health(),
         "autonomous_core": _autonomous_core_health(),
         "network_discovery": _network_discovery_health(),
     }
