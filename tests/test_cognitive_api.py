@@ -92,6 +92,7 @@ def test_authenticated_cognitive_submit_and_owner_scoped_read(tmp_path):
             json.dumps({
                 "objective": "Planificar una prueba",
                 "context": [{"source": "test", "text": "contexto"}],
+                "idempotency_key": "cognitive-api-test-key-0001",
             }).encode(),
         )
         assert status == 202
