@@ -85,17 +85,12 @@ class OIDCAuthorizationCodeClient:
         transactions: OIDCAuthorizationTransactions,
         jwks_cache: OIDCJWKSetCache,
         allowed_endpoint_hosts: Iterable[str] = (),
-        client_secret: str | None = None,
         timeout: float = 8.0,
         max_response_bytes: int = 65_536,
     ) -> None:
         validate_configured_issuer(issuer)
         if not isinstance(client_id, str) or not client_id or len(client_id) > 512:
             raise OIDCExchangeError("OIDC_CLIENT_ID_CONFIGURATION_INVALID", 500)
-        if client_secret is not None and (
-            not isinstance(client_secret, str) or not 1 <= len(client_secret) <= 4096
-        ):
-            raise OIDCExchangeError("OIDC_CLIENT_SECRET_CONFIGURATION_INVALID", 500)
         if (
             isinstance(timeout, bool) or not isinstance(timeout, (int, float))
             or not 0 < timeout <= 15
@@ -110,7 +105,6 @@ class OIDCAuthorizationCodeClient:
         self.transactions = transactions
         self.jwks_cache = jwks_cache
         self.allowed_endpoint_hosts = tuple(allowed_endpoint_hosts)
-        self.client_secret = client_secret
         self.timeout = float(timeout)
         self.max_response_bytes = max_response_bytes
 
@@ -192,10 +186,6 @@ class OIDCAuthorizationCodeClient:
             "client_id": self.client_id,
             "code_verifier": transaction["code_verifier"],
         }
-        if self.client_secret is not None:
-            # OIDC client_secret_post; deployments should prefer a public PKCE
-            # client where possible and load this secret from a secret manager.
-            form["client_secret"] = self.client_secret
         try:
             from omega.federation_transport import (
                 FederationTransportError,
