@@ -279,3 +279,44 @@ def test_cycle_audit_rejects_symlinked_parent_before_creating_outside(tmp_path):
     with pytest.raises(RuntimeError, match="FEDERATION_AUDIT_DIRECTORY_REFUSED"):
         _append_cycle_audit(link / "nested", {"checked": 1})
     assert list(outside.iterdir()) == []
+
+
+def test_federation_autojoin_worker_stops_and_restarts(monkeypatch, tmp_path):
+    import threading
+    from omega import federation_autojoin
+
+    called = threading.Event()
+    monkeypatch.setattr(federation_autojoin, "INTERVAL_SECONDS", 3600)
+    monkeypatch.setattr(
+        federation_autojoin, "run_cycle",
+        lambda node, state: (called.set() or {"status": "TEST"}),
+    )
+    assert federation_autojoin.start_federation_autojoin(object(), tmp_path) is True
+    assert called.wait(2)
+    assert federation_autojoin.stop_federation_autojoin(timeout=2) is True
+    assert federation_autojoin._THREAD is None
+    assert federation_autojoin._STOP_EVENT is None
+
+    called.clear()
+    assert federation_autojoin.start_federation_autojoin(object(), tmp_path) is True
+    assert called.wait(2)
+    assert federation_autojoin.stop_federation_autojoin(timeout=2) is True
+
+
+def test_federation_autojoin_stop_timeout_is_bounded(monkeypatch):
+    import threading
+    from omega import federation_autojoin
+
+    class SlowWorker:
+        def is_alive(self):
+            return True
+        def join(self, timeout):
+            self.timeout = timeout
+
+    worker = SlowWorker()
+    event = threading.Event()
+    monkeypatch.setattr(federation_autojoin, "_THREAD", worker)
+    monkeypatch.setattr(federation_autojoin, "_STOP_EVENT", event)
+    assert federation_autojoin.stop_federation_autojoin(timeout=999) is False
+    assert event.is_set()
+    assert worker.timeout == 30.0
