@@ -1,0 +1,161 @@
+"""Strict validation of configured OpenID Provider discovery metadata.
+
+Network retrieval is deliberately separate: callers must derive the discovery
+URL from deployment configuration and fetch it with the pinned public HTTPS
+transport. No URL or issuer supplied by a browser is trusted here.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from urllib.parse import urlsplit, urlunsplit
+
+
+class OIDCProviderError(ValueError):
+    """Stable, non-sensitive provider-configuration failure."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+_HOST_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_REQUIRED_ALGORITHMS = ("RS256",)
+
+
+def _https_url(value: object, code: str) -> tuple[str, str]:
+    if not isinstance(value, str) or not 1 <= len(value) <= 2048:
+        raise OIDCProviderError(code)
+    try:
+        parsed = urlsplit(value)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        raise OIDCProviderError(code) from None
+    if (
+        parsed.scheme != "https"
+        or not host
+        or parsed.username is not None
+        or parsed.password is not None
+        or port not in (None, 443)
+        or parsed.query
+        or parsed.fragment
+        or any(ord(char) < 33 or ord(char) == 127 for char in value)
+    ):
+        raise OIDCProviderError(code)
+    try:
+        normalized_host = host.encode("idna").decode("ascii").lower().rstrip(".")
+    except UnicodeError:
+        raise OIDCProviderError(code) from None
+    if (
+        not normalized_host
+        or len(normalized_host) > 253
+        or any(not _HOST_LABEL.fullmatch(label) for label in normalized_host.split("."))
+    ):
+        raise OIDCProviderError(code)
+    path = parsed.path or "/"
+    return normalized_host, urlunsplit(("https", normalized_host, path, "", ""))
+
+
+def validate_configured_issuer(issuer: str) -> str:
+    """Validate and return the canonical configured HTTPS issuer."""
+    _host, canonical = _https_url(issuer, "OIDC_ISSUER_CONFIGURATION_INVALID")
+    # OIDC issuer identifiers are exact strings; do not silently normalize
+    # path, case, or trailing slash because token iss must match byte-for-byte.
+    if canonical != issuer:
+        raise OIDCProviderError("OIDC_ISSUER_CONFIGURATION_INVALID")
+    return issuer
+
+
+def discovery_url_for_issuer(issuer: str) -> str:
+    """Derive the discovery URL solely from a configured issuer."""
+    validate_configured_issuer(issuer)
+    parsed = urlsplit(issuer)
+    path = parsed.path.rstrip("/") + "/.well-known/openid-configuration"
+    return urlunsplit(("https", parsed.netloc, path, "", ""))
+
+
+def _host_allowlist(issuer: str, allowed_endpoint_hosts: Iterable[str]) -> set[str]:
+    issuer_host, _canonical = _https_url(
+        issuer, "OIDC_ISSUER_CONFIGURATION_INVALID",
+    )
+    hosts = {issuer_host}
+    for item in allowed_endpoint_hosts:
+        if not isinstance(item, str) or not item:
+            raise OIDCProviderError("OIDC_ENDPOINT_ALLOWLIST_INVALID")
+        try:
+            parsed = urlsplit("//" + item)
+            host = parsed.hostname
+            port = parsed.port
+        except ValueError:
+            raise OIDCProviderError("OIDC_ENDPOINT_ALLOWLIST_INVALID") from None
+        if (
+            not host or parsed.username is not None or parsed.password is not None
+            or port is not None or parsed.path or parsed.query or parsed.fragment
+        ):
+            raise OIDCProviderError("OIDC_ENDPOINT_ALLOWLIST_INVALID")
+        try:
+            normalized = host.encode("idna").decode("ascii").lower().rstrip(".")
+        except UnicodeError:
+            raise OIDCProviderError("OIDC_ENDPOINT_ALLOWLIST_INVALID") from None
+        if (
+            not normalized or len(normalized) > 253
+            or any(not _HOST_LABEL.fullmatch(label) for label in normalized.split("."))
+        ):
+            raise OIDCProviderError("OIDC_ENDPOINT_ALLOWLIST_INVALID")
+        hosts.add(normalized)
+    return hosts
+
+
+def validate_provider_metadata(
+    metadata: object,
+    *,
+    issuer: str,
+    client_id: str,
+    allowed_endpoint_hosts: Iterable[str] = (),
+) -> dict[str, object]:
+    """Validate discovery metadata against fixed deployment configuration.
+
+    Endpoint hosts must be the issuer host or explicitly allowlisted. The
+    returned object is a shallow copy; callers should use only these validated
+    endpoint values and must never re-read URLs from an untrusted source.
+    """
+    validate_configured_issuer(issuer)
+    if not isinstance(client_id, str) or not client_id or len(client_id) > 512:
+        raise OIDCProviderError("OIDC_CLIENT_ID_CONFIGURATION_INVALID")
+    if not isinstance(metadata, dict) or len(metadata) > 128:
+        raise OIDCProviderError("OIDC_DISCOVERY_DOCUMENT_INVALID")
+    if metadata.get("issuer") != issuer:
+        raise OIDCProviderError("OIDC_DISCOVERY_ISSUER_MISMATCH")
+
+    allowed_hosts = _host_allowlist(issuer, allowed_endpoint_hosts)
+    endpoints: dict[str, str] = {}
+    for field in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
+        host, canonical = _https_url(
+            metadata.get(field), "OIDC_DISCOVERY_ENDPOINT_INVALID",
+        )
+        if host not in allowed_hosts:
+            raise OIDCProviderError("OIDC_DISCOVERY_ENDPOINT_HOST_NOT_ALLOWED")
+        endpoints[field] = canonical
+
+    response_types = metadata.get("response_types_supported")
+    subject_types = metadata.get("subject_types_supported")
+    signing_algs = metadata.get("id_token_signing_alg_values_supported")
+    challenge_methods = metadata.get("code_challenge_methods_supported")
+    if (
+        not isinstance(response_types, list)
+        or "code" not in response_types
+        or not isinstance(subject_types, list)
+        or "public" not in subject_types
+        or not isinstance(signing_algs, list)
+        or not any(item in signing_algs for item in _REQUIRED_ALGORITHMS)
+        or not isinstance(challenge_methods, list)
+        or "S256" not in challenge_methods
+    ):
+        raise OIDCProviderError("OIDC_DISCOVERY_CAPABILITIES_INSUFFICIENT")
+
+    result = dict(metadata)
+    result.update(endpoints)
+    result["issuer"] = issuer
+    result["client_id"] = client_id
+    return result
