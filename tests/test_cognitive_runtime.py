@@ -67,15 +67,22 @@ def test_cognitive_queue_reclaims_expired_lease_after_worker_restart(tmp_path):
             "UPDATE cognitive_task SET lease_until=? WHERE id=?",
             ("2000-01-01T00:00:00+00:00", task_id),
         )
+    store.close()
 
-    recovered = queue.claim("worker-after-restart", lease_seconds=30)
+    reopened = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    recovered_queue = CognitiveQueue(reopened)
+    recovered = recovered_queue.claim("worker-after-restart", lease_seconds=30)
     assert recovered["id"] == task_id
     assert recovered["lease_owner"] == "worker-after-restart"
-    assert queue.finish(
+    assert recovered_queue.finish(
         task_id, "worker-before-restart", error_code="STALE",
     ) is False
-    assert queue.get(task_id, "operator:test")["state"] == "RUNNING"
-    store.close()
+    assert recovered_queue.get(task_id, "operator:test")["state"] == "RUNNING"
+    assert any(
+        event["event_type"] == "COGNITIVE_TASK_LEASE_RECLAIMED"
+        for event in reopened._all_events()
+    )
+    reopened.close()
 
 
 def test_cognitive_queue_rejects_stale_worker_completion(tmp_path):
