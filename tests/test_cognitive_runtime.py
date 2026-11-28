@@ -45,6 +45,34 @@ def test_cognitive_queue_persists_and_owner_scopes_reads(tmp_path):
     reopened.close()
 
 
+def test_cognitive_queue_additively_migrates_existing_table(tmp_path):
+    store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    with store.lock:
+        store.db.execute("""
+            CREATE TABLE cognitive_task (
+                id TEXT PRIMARY KEY,
+                owner TEXT NOT NULL,
+                objective TEXT NOT NULL,
+                context_json TEXT NOT NULL,
+                state TEXT NOT NULL,
+                proposal_json TEXT,
+                error_code TEXT,
+                lease_owner TEXT,
+                lease_until TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+    CognitiveQueue(store)
+    columns = {
+        row["name"] for row in store.db.execute(
+            "PRAGMA table_info(cognitive_task)"
+        )
+    }
+    assert {"idempotency_key", "request_digest"} <= columns
+    store.close()
+
+
 def test_cognitive_queue_idempotency_suppresses_duplicates_and_rejects_key_reuse(tmp_path):
     store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
     queue = CognitiveQueue(store)
