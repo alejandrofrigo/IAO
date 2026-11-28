@@ -62,12 +62,22 @@ class CognitiveQueue:
         task_id = uuid.uuid4().hex
         now = _now()
         with self.store.lock:
-            self.store.db.execute(
-                "INSERT INTO cognitive_task(id,owner,objective,context_json,state,created_at,updated_at) "
-                "VALUES(?,?,?,?, 'QUEUED',?,?)",
-                (task_id, owner, objective.strip(), json.dumps(context, ensure_ascii=False), now, now),
-            )
-            self.store.audit(owner, "COGNITIVE_TASK_QUEUED", task_id, authority="PROPOSAL_ONLY")
+            db = self.store.db
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute(
+                    "INSERT INTO cognitive_task(id,owner,objective,context_json,state,created_at,updated_at) "
+                    "VALUES(?,?,?,?, 'QUEUED',?,?)",
+                    (task_id, owner, objective.strip(), json.dumps(context, ensure_ascii=False), now, now),
+                )
+                self.store._append_audit_event_in_transaction(
+                    owner, "COGNITIVE_TASK_QUEUED", task_id,
+                    authority="PROPOSAL_ONLY",
+                )
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
         return task_id
 
     def claim(self, worker_id: str, lease_seconds: int = 90) -> dict[str, Any] | None:
@@ -105,17 +115,17 @@ class CognitiveQueue:
                 claimed = dict(db.execute(
                     "SELECT * FROM cognitive_task WHERE id=?", (row["id"],)
                 ).fetchone())
+                if was_expired:
+                    self.store._append_audit_event_in_transaction(
+                        "cognitive-worker", "COGNITIVE_TASK_LEASE_RECLAIMED",
+                        claimed["id"], decision="ALLOW",
+                        previous_worker=row["lease_owner"],
+                    )
                 db.execute("COMMIT")
-                reclaimed = was_expired
                 claimed["context"] = json.loads(claimed.pop("context_json"))
             except BaseException:
                 db.execute("ROLLBACK")
                 raise
-        if reclaimed:
-            self.store.audit(
-                "cognitive-worker", "COGNITIVE_TASK_LEASE_RECLAIMED",
-                claimed["id"], decision="ALLOW", previous_worker=row["lease_owner"],
-            )
         return claimed
 
     def finish(self, task_id: str, worker_id: str, *, proposal: dict[str, Any] | None = None,
@@ -125,20 +135,31 @@ class CognitiveQueue:
         state = "PROPOSED" if proposal is not None else "FAILED"
         proposal_json = json.dumps(proposal, sort_keys=True, ensure_ascii=False) if proposal is not None else None
         with self.store.lock:
+            db = self.store.db
             now = _now()
-            changed = self.store.db.execute(
-                "UPDATE cognitive_task SET state=?,proposal_json=?,error_code=?,"
-                "lease_owner=NULL,lease_until=NULL,updated_at=? "
-                "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_until>?",
-                (state, proposal_json, error_code, now, task_id, worker_id, now),
-            ).rowcount
-            if changed == 1:
-                self.store.audit("cognitive-worker", "COGNITIVE_TASK_FINISHED", task_id,
-                                 state=state, authority="PROPOSAL_ONLY")
-            else:
-                self.store.audit("cognitive-worker", "COGNITIVE_STALE_COMPLETION_REJECTED",
-                                 task_id, decision="REJECT")
-            return changed == 1
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                changed = db.execute(
+                    "UPDATE cognitive_task SET state=?,proposal_json=?,error_code=?,"
+                    "lease_owner=NULL,lease_until=NULL,updated_at=? "
+                    "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_until>?",
+                    (state, proposal_json, error_code, now, task_id, worker_id, now),
+                ).rowcount
+                if changed == 1:
+                    self.store._append_audit_event_in_transaction(
+                        "cognitive-worker", "COGNITIVE_TASK_FINISHED", task_id,
+                        state=state, authority="PROPOSAL_ONLY",
+                    )
+                else:
+                    self.store._append_audit_event_in_transaction(
+                        "cognitive-worker", "COGNITIVE_STALE_COMPLETION_REJECTED",
+                        task_id, decision="REJECT",
+                    )
+                db.execute("COMMIT")
+                return changed == 1
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
 
     def get(self, task_id: str, owner: str) -> dict[str, Any] | None:
         with self.store.lock:
