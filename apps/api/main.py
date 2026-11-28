@@ -134,6 +134,7 @@ def _start_cognitive_worker(service):
             _cognitive_worker_status = {
                 "enabled": True, "running": True,
                 "provider": getattr(model, "provider", "configured_adapter"),
+                "last_heartbeat_epoch": _cognitive_worker_status.get("last_heartbeat_epoch"),
             }
             return True
         from omega.cognitive_runtime import CognitiveQueue, CognitiveWorker
@@ -181,6 +182,7 @@ def _start_cognitive_worker(service):
         _cognitive_worker_status = {
             "enabled": True, "running": _cognitive_worker_thread.is_alive(),
             "provider": getattr(model, "provider", "configured_adapter"),
+            "last_heartbeat_epoch": time.time(),
         }
         service.store.audit(
             "system", "COGNITIVE_WORKER_STARTED", "cognitive_queue",
@@ -542,7 +544,7 @@ def _cognitive_worker_health():
         **_cognitive_worker_status,
         "running": running,
         "heartbeat_age_seconds": round(age, 3) if age is not None else None,
-        "heartbeat_healthy": bool(running and age is not None and age <= 30),
+        "heartbeat_healthy": bool(running and age is not None and age <= 60),
     }
 
 
