@@ -18,7 +18,7 @@ import stat
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 class OIDCAuthorizationError(ValueError):
@@ -39,7 +39,7 @@ class OIDCAuthorizationTransactions:
         *,
         ttl_seconds: int = 300,
         max_active: int = 1000,
-        clock=time.time,
+        clock: Callable[[], float] = time.time,
     ) -> None:
         if (
             isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int)
