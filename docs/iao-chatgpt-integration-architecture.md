@@ -177,3 +177,11 @@ The integration branch now includes an explicit OpenAI provider in the existing 
 This is a persistent-runtime-compatible reasoning provider, not a fusion of model weights or a background ChatGPT session. For session-independent operation, IAO must run its own supervised coordinator/worker on a provisioned persistent host, invoke the OpenAI API using an operator-owned project credential, store checkpoints in IAO, and independently validate every action. OpenAI background Responses can run individual long tasks asynchronously, but their documented completion windows are bounded; they do not replace IAO's 24/7 scheduler, durable queue, or host supervision. The ChatGPT consumer session remains an optional interactive control surface, not the production daemon.
 
 The production deployment is still blocked until a persistent host, secret provisioning, production identity/rollback anchor, worker lifecycle, network policy, and end-to-end recovery are independently verified.
+
+### Runtime wiring audit — 2026-11-28
+
+A source review confirmed that `build_service()` constructs the configured model adapter and `POST /v1/chat` uses it, but the independent `omega.task_worker` currently executes only the reviewed read-only tool queue; it does **not** consume cognitive task packets or call the model adapter. Therefore, the OpenAI adapter enables the interactive IAO chat path only. It does not yet provide session-independent autonomous reasoning or 24/7 cognitive work.
+
+The adapter now exposes a non-secret `chat_with_metadata()` result containing the configured provider and model identifier. The service already accepts this metadata contract and returns it with the chat response. A mocked contract test verifies the metadata and checks that the credential is not returned. This makes the selected backend observable; it does not prove that a live provider call has succeeded.
+
+Next engineering gate: build a separate durable cognitive-job lifecycle (claim/lease, bounded prompt assembly, proposal-only model invocation, validated proposal persistence, retry/dead-letter policy, and restart recovery). It must not reuse the tool worker's execution authority or turn model proposals into executable tasks. That lifecycle needs independent tests and a real persistent host before it can be described as continuous operation.
