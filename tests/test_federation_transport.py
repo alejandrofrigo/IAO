@@ -361,7 +361,7 @@ def test_validate_message_endpoint_accepts_only_v3_onion_federation_path():
     for url in (
         f"http://{host}/admin",
         f"http://{host}:8080/fed/v1/message",
-        f"http://short.onion/fed/v1/message",
+        "http://short.onion/fed/v1/message",
         f"https://{host}/fed/v1/message",
         f"http://{host}/fed/v1/message?x=1",
     ):
