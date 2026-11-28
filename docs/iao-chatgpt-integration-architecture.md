@@ -161,3 +161,19 @@ The feature branch now contains a first, deliberately narrow implementation of t
 - The bridge grants no execution, enrollment, key, network, or administrative authority.
 
 This is an authenticated IAO API bridge, not yet a standards-complete MCP Streamable HTTP server and not a native Tor/libp2p peer. The node identifier `chatgpt-session-bridge` is a logical adapter identifier, not a cryptographic identity issued by OpenAI. Availability is session-bound; it is not a persistent ChatGPT daemon. A live ChatGPT-to-IAO round trip, token provisioning for a dedicated connector, transport-level signature binding, and production deployment remain unverified. The bridge tests have been added but must pass CI before this checkpoint is accepted.
+
+
+## Implementation checkpoint — OpenAI Responses API provider
+
+The integration branch now includes an explicit OpenAI provider in the existing bounded HTTPS model adapter:
+
+- Uses the fixed host `api.openai.com` and the documented `POST /v1/responses` endpoint; no model-controlled URL.
+- Sends the IAO system instructions separately from the bounded conversation input and caps output tokens.
+- Parses only completed Responses API message text; incomplete, malformed, empty, oversized, timed-out, unauthorized, and rate-limited responses remain typed failures.
+- API credentials are read from the configured secret environment variable and are not included in repr, audit, or response metadata.
+- Provider selection remains disabled unless explicitly configured; no live API call or billable request is made by these contract tests.
+- Added mocked request-shape, output parsing, and incomplete-response tests; these tests still require CI execution.
+
+This is a persistent-runtime-compatible reasoning provider, not a fusion of model weights or a background ChatGPT session. For session-independent operation, IAO must run its own supervised coordinator/worker on a provisioned persistent host, invoke the OpenAI API using an operator-owned project credential, store checkpoints in IAO, and independently validate every action. OpenAI background Responses can run individual long tasks asynchronously, but their documented completion windows are bounded; they do not replace IAO's 24/7 scheduler, durable queue, or host supervision. The ChatGPT consumer session remains an optional interactive control surface, not the production daemon.
+
+The production deployment is still blocked until a persistent host, secret provisioning, production identity/rollback anchor, worker lifecycle, network policy, and end-to-end recovery are independently verified.
