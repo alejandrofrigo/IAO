@@ -440,7 +440,8 @@
   }
 
   async function submitCognitiveTask(payload) {
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+        typeof payload.idempotency_key !== "string") {
       throw new Error("INVALID_COGNITIVE_REQUEST");
     }
     const bodyText = JSON.stringify(payload);
@@ -570,6 +571,9 @@
       button.style.cssText = "padding:10px 14px;margin:5px;cursor:pointer;";
     }
 
+    let pendingCognitiveKey = null;
+    let pendingCognitiveObjective = null;
+
     const output = document.createElement("pre");
     output.id = "iao-device-result";
     output.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;";
@@ -615,7 +619,18 @@
       try {
         const objective = objectiveInput.value.trim();
         if (!objective) throw new Error("COGNITIVE_OBJECTIVE_REQUIRED");
-        const result = await submitCognitiveTask({ objective, context: [] });
+        if (pendingCognitiveObjective !== objective) {
+          pendingCognitiveObjective = objective;
+          pendingCognitiveKey = Array.from(
+            crypto.getRandomValues(new Uint8Array(16)),
+            byte => byte.toString(16).padStart(2, "0")
+          ).join("");
+        }
+        const result = await submitCognitiveTask({
+          objective, context: [], idempotency_key: pendingCognitiveKey
+        });
+        pendingCognitiveKey = null;
+        pendingCognitiveObjective = null;
         showResult(
           "OBJETIVO RECIBIDO POR LA COLA COGNITIVA\n" +
           "ID: " + result.task_id +
