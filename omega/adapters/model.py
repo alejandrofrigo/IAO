@@ -192,6 +192,19 @@ class HttpsModelAdapter:
             raise ModelError("PROVIDER_EMPTY_OUTPUT")
         return self._redact(text)[: self.limits.max_prompt_chars]
 
+    def chat_with_metadata(self, messages: list[dict[str, str]]) -> dict[str, Any]:
+        """Return a reply with non-secret provider identity for IAO's audit/UI layer."""
+        reply = self.chat(messages)
+        return {
+            "reply": reply,
+            "model_identity": {
+                "identity_status": "configured_adapter",
+                "provider": self.provider,
+                "model_id": self.model_id,
+                "adapter": "bounded_https",
+            },
+        }
+
 
 def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
     """Build the explicitly selected model adapter; never expose credentials."""
