@@ -300,13 +300,22 @@ class CognitiveWorker:
     """Calls a configured model and persists a validated advisory proposal only."""
 
     def __init__(self, queue: CognitiveQueue, model: Any, worker_id: str | None = None,
-                 lease_seconds: int = 90) -> None:
+                 lease_seconds: int = 90, heartbeat_callback: Any | None = None) -> None:
         if model is None or not callable(getattr(model, "chat", None)):
             raise ValueError("COGNITIVE_MODEL_ADAPTER_REQUIRED")
         self.queue = queue
         self.model = model
         self.worker_id = worker_id or "cognitive-" + uuid.uuid4().hex
         self.lease_seconds = lease_seconds
+        self.heartbeat_callback = heartbeat_callback
+
+    def _report_heartbeat(self) -> None:
+        if callable(self.heartbeat_callback):
+            try:
+                self.heartbeat_callback(_now())
+            except Exception:
+                # Observability must not grant or extend execution authority.
+                pass
 
     def run_once(self) -> bool:
         task = self.queue.claim(self.worker_id, self.lease_seconds)
@@ -324,6 +333,7 @@ class CognitiveWorker:
                     ):
                         lease_lost.set()
                         return
+                    self._report_heartbeat()
                 except Exception:
                     # Fail closed: a worker that cannot prove its lease must not
                     # assume it still owns the task.
@@ -333,6 +343,7 @@ class CognitiveWorker:
         heartbeat_thread = threading.Thread(
             target=maintain_lease, name="iao-cognitive-lease-heartbeat", daemon=True,
         )
+        self._report_heartbeat()
         heartbeat_thread.start()
         outcome: tuple[str, Any] | None = None
         try:
