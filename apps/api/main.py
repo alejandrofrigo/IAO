@@ -56,7 +56,16 @@ async def _runtime_lifespan(_app):
             "status": "blocked",
             "reason": "PERSISTENT_KEYS_NOT_CONFIGURED",
         }
-    yield
+    try:
+        yield
+    finally:
+        # Stop the network discovery thread during graceful API shutdown.
+        try:
+            from omega.external_network import stop_external_network
+            stop_external_network(timeout=10)
+        except Exception:
+            # Shutdown must remain bounded even if an optional worker is broken.
+            pass
 
 
 app = FastAPI(title="IAO API", version="11.2.0", lifespan=_runtime_lifespan)
