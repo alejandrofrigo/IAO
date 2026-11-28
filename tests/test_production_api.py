@@ -473,24 +473,16 @@ def test_runtime_startup_reports_missing_keys_as_blocked(monkeypatch):
 
 
 
-def test_production_runtime_rejects_development_token_key(monkeypatch):
+def test_production_runtime_rejects_hmac_auth_until_oidc_is_implemented(monkeypatch):
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("OMEGA_DEV_TOKEN_KEY", "d" * 64)
-    monkeypatch.delenv("OMEGA_TOKEN_SIGNING_KEY", raising=False)
+    monkeypatch.setenv("OMEGA_TOKEN_SIGNING_KEY", "production-signing-key-" + "p" * 48)
     try:
         main._runtime_token_key()
     except RuntimeError as exc:
-        assert str(exc) == "PRODUCTION_TOKEN_SIGNING_KEY_REQUIRED"
+        assert str(exc) == "PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED"
     else:
-        raise AssertionError("production must not accept the development token key")
-
-
-def test_production_runtime_uses_dedicated_token_signing_key(monkeypatch):
-    dedicated = "production-signing-key-" + "p" * 48
-    monkeypatch.setenv("APP_ENV", "production")
-    monkeypatch.setenv("OMEGA_DEV_TOKEN_KEY", "d" * 64)
-    monkeypatch.setenv("OMEGA_TOKEN_SIGNING_KEY", dedicated)
-    assert main._runtime_token_key() == dedicated
+        raise AssertionError("production must not start with local HMAC bearer auth")
 
 
 def test_nonproduction_runtime_keeps_development_key_compatibility(monkeypatch):
@@ -512,7 +504,7 @@ def test_production_readiness_blocks_development_secret_even_with_audit_key(monk
         response = client.get("/health/ready")
     assert response.status_code == 503
     assert response.json()["runtime_startup"] == {
-        "status": "blocked", "reason": "PRODUCTION_TOKEN_SIGNING_KEY_REQUIRED",
+        "status": "blocked", "reason": "PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED",
     }
 
 
