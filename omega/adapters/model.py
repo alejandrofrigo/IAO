@@ -36,6 +36,7 @@ except Exception as _iao_policy_error:
 
 # provider -> (host, path template, auth header name)
 _PROVIDERS: dict[str, tuple[str, str, str]] = {
+    "openai": ("api.openai.com", "/v1/responses", "Authorization"),
     "anthropic": ("api.anthropic.com", "/v1/messages", "x-api-key"),
     "gemini": ("generativelanguage.googleapis.com", "/v1beta/models/{model}:generateContent", "x-goog-api-key"),
     "groq": ("api.groq.com", "/openai/v1/chat/completions", "Authorization"),
@@ -114,12 +115,19 @@ class HttpsModelAdapter:
         if not msgs or msgs[-1]["role"] != "user" or sum(len(m["content"]) for m in msgs) > self.limits.max_prompt_chars:
             raise ModelError("INVALID_PROMPT", 400)
         headers = {"content-type": "application/json"}
-        if self.provider == "groq":
+        if self.provider in {"groq", "openai"}:
             headers[auth] = f"Bearer {self._key}"
         else:
             headers[auth] = self._key
 
-        if self.provider == "anthropic":
+        if self.provider == "openai":
+            payload: dict[str, Any] = {
+                "model": self.model_id,
+                "instructions": SYSTEM_PROMPT,
+                "input": msgs,
+                "max_output_tokens": self.limits.max_output_tokens,
+            }
+        elif self.provider == "anthropic":
             headers["anthropic-version"] = "2023-06-01"
             payload: dict[str, Any] = {"model": self.model_id, "max_tokens": self.limits.max_output_tokens,
                                        "system": SYSTEM_PROMPT, "messages": msgs}
@@ -163,7 +171,16 @@ class HttpsModelAdapter:
             raise ModelError("PROVIDER_ERROR")
         try:
             data = json.loads(raw)
-            if self.provider == "anthropic":
+            if self.provider == "openai":
+                if data.get("status") not in (None, "completed"):
+                    raise ValueError("response not completed")
+                text = "".join(
+                    part["text"]
+                    for item in data["output"] if item.get("type") == "message"
+                    for part in item.get("content", [])
+                    if part.get("type") == "output_text"
+                )
+            elif self.provider == "anthropic":
                 text = "".join(b["text"] for b in data["content"] if b.get("type") == "text")
             elif self.provider == "groq":
                 text = data["choices"][0]["message"]["content"]
@@ -185,7 +202,7 @@ def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
         return None
     if mode:
         if mode not in _PROVIDERS:
-            raise ValueError("MODEL_ADAPTER must be disabled, anthropic, gemini, or groq")
+            raise ValueError("MODEL_ADAPTER must be disabled, openai, anthropic, gemini, or groq")
         if legacy_provider and legacy_provider != mode:
             raise ValueError("MODEL_ADAPTER and MODEL_PROVIDER must match")
         provider = mode
