@@ -8,7 +8,6 @@ binding are stored as SHA-256 digests.
 from __future__ import annotations
 
 import base64
-from contextlib import closing
 import hashlib
 import math
 import os
@@ -18,6 +17,7 @@ import sqlite3
 import stat
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Callable
 
