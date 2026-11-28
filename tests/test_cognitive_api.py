@@ -99,6 +99,30 @@ def test_authenticated_cognitive_submit_and_owner_scoped_read(tmp_path):
         assert submitted["state"] == "QUEUED"
         assert submitted["authority"] == "PROPOSAL_ONLY"
 
+        same_request = json.dumps({
+            "objective": "Planificar una prueba",
+            "context": [{"source": "test", "text": "contexto"}],
+            "idempotency_key": "cognitive-api-test-key-0001",
+        }).encode()
+        status, duplicate = svc.handle(
+            "POST", "/v1/cognitive/tasks",
+            headers("operator:alice", [], proof=True), same_request,
+        )
+        assert status == 202
+        assert duplicate["task_id"] == submitted["task_id"]
+
+        conflicting_request = json.dumps({
+            "objective": "Objetivo diferente",
+            "context": [{"source": "test", "text": "contexto"}],
+            "idempotency_key": "cognitive-api-test-key-0001",
+        }).encode()
+        status, conflict = svc.handle(
+            "POST", "/v1/cognitive/tasks",
+            headers("operator:alice", [], proof=True), conflicting_request,
+        )
+        assert status == 409
+        assert conflict["error"] == "IDEMPOTENCY_KEY_CONFLICT"
+
         worker = CognitiveWorker(
             CognitiveQueue(svc.store), svc.model, worker_id="api-test-worker",
         )
