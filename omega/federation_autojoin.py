@@ -16,7 +16,8 @@ from omega.federation_transport import fetch_public_json
 INTERVAL_SECONDS = 300
 MAX_CONTRACT_BYTES = 65536
 _LOCK = threading.Lock()
-_STARTED = False
+_THREAD: threading.Thread | None = None
+_STOP_EVENT: threading.Event | None = None
 
 
 def _record(state_dir: Path, event: str, **details: object) -> None:
@@ -188,32 +189,62 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
 
 
 def start_federation_autojoin(fed_node, state_dir: Path) -> bool:
-    """Start one background worker in the existing server process."""
-    global _STARTED
+    """Start one stoppable federation enrollment worker in this server process."""
+    global _THREAD, _STOP_EVENT
     with _LOCK:
-        if _STARTED:
+        if _THREAD is not None and _THREAD.is_alive():
             return False
-        _STARTED = True
+        stop_event = threading.Event()
+        _STOP_EVENT = stop_event
 
-    def worker():
-        _record(state_dir, "AUTOJOIN_WORKER_STARTED",
-                interval_seconds=INTERVAL_SECONDS)
-        while True:
+        def worker():
+            _record(state_dir, "AUTOJOIN_WORKER_STARTED",
+                    interval_seconds=INTERVAL_SECONDS)
             try:
-                result = run_cycle(fed_node, state_dir)
-                print("IAO_FEDERATION_AUTOJOIN " +
-                      json.dumps(result, sort_keys=True), flush=True)
-            except Exception as exc:
-                _record(state_dir, "AUTOJOIN_CYCLE_ERROR",
-                        reason=str(exc)[:180])
-                print("IAO_FEDERATION_AUTOJOIN_ERROR " +
-                      type(exc).__name__, flush=True)
-            time.sleep(INTERVAL_SECONDS)
+                while not stop_event.is_set():
+                    try:
+                        result = run_cycle(fed_node, state_dir)
+                        print("IAO_FEDERATION_AUTOJOIN " +
+                              json.dumps(result, sort_keys=True), flush=True)
+                    except Exception as exc:
+                        _record(state_dir, "AUTOJOIN_CYCLE_ERROR",
+                                error_type=type(exc).__name__)
+                        print("IAO_FEDERATION_AUTOJOIN_ERROR " +
+                              type(exc).__name__, flush=True)
+                    if stop_event.wait(INTERVAL_SECONDS):
+                        break
+            finally:
+                _record(state_dir, "AUTOJOIN_WORKER_STOPPED")
 
-    thread = threading.Thread(
-        target=worker,
-        name="iao-federation-autojoin",
-        daemon=True,
-    )
-    thread.start()
-    return True
+        _THREAD = threading.Thread(
+            target=worker,
+            name="iao-federation-autojoin",
+            daemon=True,
+        )
+        _THREAD.start()
+        return True
+
+
+def stop_federation_autojoin(timeout: float = 10.0) -> bool:
+    """Request graceful autojoin shutdown and wait for a bounded duration."""
+    global _THREAD, _STOP_EVENT
+    try:
+        bounded_timeout = max(0.0, min(30.0, float(timeout)))
+    except (TypeError, ValueError):
+        bounded_timeout = 10.0
+    with _LOCK:
+        thread = _THREAD
+        event = _STOP_EVENT
+        if thread is None:
+            return True
+        if event is not None:
+            event.set()
+    if thread is not threading.current_thread():
+        thread.join(timeout=bounded_timeout)
+    stopped = not thread.is_alive()
+    if stopped:
+        with _LOCK:
+            if _THREAD is thread:
+                _THREAD = None
+                _STOP_EVENT = None
+    return stopped
