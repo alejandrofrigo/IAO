@@ -260,6 +260,7 @@ class OIDCJWKSetCache:
         metadata: dict[str, object],
         *,
         kid: str | None = None,
+        allowed_endpoint_hosts: Iterable[str] = (),
     ) -> dict[str, object]:
         issuer = metadata.get("issuer")
         jwks_uri = metadata.get("jwks_uri")
@@ -272,7 +273,13 @@ class OIDCJWKSetCache:
         # Revalidate the endpoint shape and issuer binding at the cache boundary.
         validate_configured_issuer(issuer)
         host, canonical = _https_url(jwks_uri, "OIDC_JWKS_PROVIDER_METADATA_INVALID")
-        if canonical != jwks_uri:
+        if (
+            canonical != jwks_uri
+            or host not in _host_allowlist(issuer, allowed_endpoint_hosts)
+            or (kid is not None and (
+                not isinstance(kid, str) or not kid or len(kid) > 256
+            ))
+        ):
             raise OIDCJWKSError("OIDC_JWKS_PROVIDER_METADATA_INVALID")
         key = (issuer, jwks_uri)
         now = self._clock()
