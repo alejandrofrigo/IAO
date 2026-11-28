@@ -170,12 +170,12 @@ async def _device_json(request: Request):
 
 
 def _ensure_federation(service):
-    """Create the local federation identity and start bounded discovery workers once."""
+    """Create the local federation identity and ensure its workers are running."""
     global _federation_node
     with _federation_lock:
+        state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
         node = _federation_node
         if node is None:
-            state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
             from omega.federation import Node
             from omega.federation_identity import load_or_create_key
             from omega.federation_ledger import FederationLedger
