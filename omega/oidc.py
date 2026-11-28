@@ -12,7 +12,7 @@ import json
 import math
 import re
 import time
-from typing import Any
+from typing import Any, NoReturn
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
@@ -41,7 +41,7 @@ def _json_object(raw: bytes, code: str) -> dict[str, Any]:
             result[key] = value
         return result
 
-    def reject_constant(_value: str):
+    def reject_constant(_value: str) -> NoReturn:
         raise OIDCVerificationError(code)
 
     def bounded_integer(value: str) -> int:
@@ -83,7 +83,7 @@ def _b64url_decode(value: Any, code: str, *, max_bytes: int = MAX_JWK_INTEGER_BY
     return decoded
 
 
-def _load_rsa_key(jwk: dict[str, Any]):
+def _load_rsa_key(jwk: dict[str, Any]) -> rsa.RSAPublicKey:
     if any(name in jwk for name in ("d", "p", "q", "dp", "dq", "qi", "oth")):
         raise OIDCVerificationError("OIDC_JWKS_PRIVATE_MATERIAL_REJECTED")
     if jwk.get("kty") != "RSA" or jwk.get("use", "sig") != "sig":
