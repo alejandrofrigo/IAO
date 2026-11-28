@@ -361,6 +361,60 @@ def main() -> None:
         rate_limit_per_min=int(os.environ.get("OMEGA_RATE_LIMIT", "120")),
         identity_rollback_anchor_enabled=True,
     )
+
+    # The supervisor owns this API process; this bounded worker loop shares its
+    # lifecycle and durable SQLite queue. It never executes tools or code.
+    cognitive_stop = threading.Event()
+    cognitive_thread = None
+    worker_enabled = os.environ.get(
+        "IAO_COGNITIVE_WORKER_ENABLED", "1"
+    ).strip().lower() not in {"0", "false", "no", "off"}
+    if worker_enabled and svc.model is not None:
+        from omega.cognitive_runtime import CognitiveQueue, CognitiveWorker
+
+        cognitive_queue = CognitiveQueue(svc.store)
+        cognitive_worker = CognitiveWorker(
+            cognitive_queue, svc.model,
+            worker_id="cognitive-" + str(os.getpid()),
+            lease_seconds=int(os.environ.get("IAO_COGNITIVE_LEASE_SECONDS", "90")),
+        )
+        poll_seconds = max(
+            1.0, min(30.0, float(os.environ.get("IAO_COGNITIVE_POLL_SECONDS", "2"))),
+        )
+
+        def cognitive_worker_loop() -> None:
+            while not cognitive_stop.is_set():
+                try:
+                    if not cognitive_worker.run_once():
+                        cognitive_stop.wait(poll_seconds)
+                except Exception as exc:
+                    try:
+                        svc.store.audit(
+                            "cognitive-worker", "COGNITIVE_WORKER_LOOP_ERROR",
+                            "cognitive_queue", error_type=type(exc).__name__,
+                        )
+                    except Exception:
+                        pass
+                    cognitive_stop.wait(5.0)
+
+        cognitive_thread = threading.Thread(
+            target=cognitive_worker_loop,
+            name="iao-cognitive-worker",
+            daemon=True,
+        )
+        cognitive_thread.start()
+        svc.store.audit(
+            "system", "COGNITIVE_WORKER_STARTED", "cognitive_queue",
+            worker_id="cognitive-" + str(os.getpid()),
+            model_provider=getattr(svc.model, "provider", "configured_adapter"),
+            lifecycle="supervised_api_process",
+        )
+    else:
+        svc.store.audit(
+            "system", "COGNITIVE_WORKER_NOT_STARTED", "cognitive_queue",
+            reason="DISABLED" if not worker_enabled else "MODEL_ADAPTER_UNAVAILABLE",
+        )
+
     fed_key = load_or_create_key(state / "federation-node-ed25519.key")
     fed_ledger = FederationLedger(
         state / "federation-audit.jsonl",
@@ -386,6 +440,9 @@ def main() -> None:
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown).start())
     sys.stderr.write(json.dumps({"event": "listening", "host": s.host, "port": s.port}) + "\n")
     httpd.serve_forever()
+    cognitive_stop.set()
+    if cognitive_thread is not None:
+        cognitive_thread.join(timeout=5.0)
     svc.store.audit("system", "RUNTIME_STOP", "omega")
     svc.store.close()
 
