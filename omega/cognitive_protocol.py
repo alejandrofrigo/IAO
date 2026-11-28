@@ -107,7 +107,7 @@ def validate_provenance(value: Any) -> dict[str, str]:
         raise ProtocolError("INVALID_PROVENANCE")
     origin = value.get("origin")
     trust = value.get("trust")
-    if origin not in _ORIGINS or trust not in _TRUST:
+    if not isinstance(origin, str) or not isinstance(trust, str) or origin not in _ORIGINS or trust not in _TRUST:
         raise ProtocolError("INVALID_PROVENANCE_CLASSIFICATION")
     return {
         "origin": origin,
@@ -182,7 +182,7 @@ def validate_event(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict) or value.get("protocol") != PROTOCOL_VERSION:
         raise ProtocolError("UNSUPPORTED_PROTOCOL")
     event_type = value.get("event_type")
-    if event_type not in _EVENT_TYPES:
+    if not isinstance(event_type, str) or event_type not in _EVENT_TYPES:
         raise ProtocolError("UNKNOWN_EVENT_TYPE")
     payload = _bounded_json(value.get("payload"))
     if not isinstance(payload, dict):
@@ -208,7 +208,7 @@ def validate_execution_receipt(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict) or value.get("protocol") != PROTOCOL_VERSION:
         raise ProtocolError("UNSUPPORTED_PROTOCOL")
     outcome = value.get("outcome")
-    if outcome not in {"succeeded", "failed", "blocked"}:
+    if not isinstance(outcome, str) or outcome not in {"succeeded", "failed", "blocked"}:
         raise ProtocolError("INVALID_EXECUTION_OUTCOME")
     evidence = _bounded_json(value.get("evidence", []))
     if not isinstance(evidence, list) or len(evidence) > MAX_CONTEXT_ITEMS:
