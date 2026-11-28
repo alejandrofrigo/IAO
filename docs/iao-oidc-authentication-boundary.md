@@ -82,3 +82,24 @@ isolated security primitives with regression tests. They are not yet wired
 into FastAPI or the framework-agnostic service. No OIDC endpoints are exposed,
 no provider network request is made, and no OIDC session can be issued. The
 production HMAC-authentication gate remains closed.
+
+
+## Configured provider discovery validation
+
+The module `omega.oidc_provider` now derives the discovery URL only from an
+exact deployment-configured HTTPS issuer. It retrieves discovery JSON through
+the existing pinned public HTTPS transport (public DNS validation, TLS
+hostname/certificate verification, bounded response, no ambient proxy, and
+redirect rejection), then validates the exact issuer and the authorization,
+token, and JWKS endpoint origins. Endpoints must use HTTPS on port 443 and
+their host must be the issuer host or an explicitly configured exact host
+allowlist entry. Wildcards and browser-provided issuer/endpoint URLs are not
+accepted.
+
+The provider must advertise Authorization Code response type, public subject
+identifiers, RS256 ID-token signing, and PKCE S256. Discovery retrieval is
+bounded to a 15-second timeout and 262144 response bytes maximum (defaults:
+8 seconds and 65536 bytes). This validates metadata only; it does not yet
+download/validate/rotate JWKS, exchange an authorization code, or authenticate
+an operator. The configured client ID and issuer still need deployment
+configuration. Production remains fail-closed.
