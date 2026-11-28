@@ -92,6 +92,8 @@ class CognitiveBridge:
             raise CognitiveBridgeError("INVALID_TOOL_ARGUMENTS")
         if name == "iao.status":
             self._require(principal, "cognitive.read")
+            if arguments:
+                raise CognitiveBridgeError("INVALID_TOOL_ARGUMENTS")
             result = {
                 "database": bool(self.store.ping()),
                 "audit": self.store.audit_status(),
