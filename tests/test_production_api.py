@@ -84,7 +84,7 @@ def test_fastapi_lifespan_cognitive_worker_processes_durable_queue(monkeypatch, 
         assert called.wait(3)
         deadline = time.monotonic() + 3
         result = queue.get(task_id, "operator:integration")
-        while result["state"] == "RUNNING" and time.monotonic() < deadline:
+        while result["state"] != "PROPOSED" and time.monotonic() < deadline:
             time.sleep(0.01)
             result = queue.get(task_id, "operator:integration")
         assert result["state"] == "PROPOSED"
