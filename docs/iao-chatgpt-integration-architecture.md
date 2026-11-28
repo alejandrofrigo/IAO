@@ -136,3 +136,15 @@ For each substantial objective:
 **Gate 6 — Operational proof:** demonstrate a complete round trip: ChatGPT reads authorized IAO state, proposes a task, IAO validates and executes an approved bounded action, and ChatGPT retrieves the independently verified receipt. Repeat after session termination and worker restart.
 
 No gate is considered complete from documentation or mocked tests alone. The live ChatGPT tool bridge, persistent host, credentials, and end-to-end round trip must each be demonstrated separately.
+
+
+## Implementation checkpoint — cognitive protocol v1
+
+The first executable slice is now present on the integration branch:
+- `omega/cognitive_protocol.py` defines bounded, versioned task packets, non-authoritative proposals, event envelopes, and execution receipts.
+- Documents carry correlation IDs, timezone-aware timestamps, provenance origin/trust classifications, and deterministic SHA-256 digests.
+- The validator caps document size, nesting, collection lengths, and text sizes; rejects non-finite numbers, invalid identifiers, unknown event types, and boolean event sequences.
+- Proposal validation forces `authority=proposal_only`. A receipt is evidence, not permission to execute or proof that evidence is truthful.
+- `tests/test_cognitive_protocol.py` adds positive, negative, adversarial, canonicalization, and non-mutation contract tests.
+
+This is a protocol/validation layer only. It is not yet wired to the durable task store, public API, ChatGPT tool bridge, signature verification, or executor. Those remain separate integration gates. Tests have been committed but have not been run in this environment; no CI success is claimed.
