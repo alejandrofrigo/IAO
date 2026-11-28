@@ -464,3 +464,37 @@ def test_federation_health_reports_live_threads_not_stale_start_flags(monkeypatc
     assert health["workers"]["external_network"]["worker_running"] is False
     assert health["peer_connectivity_confirmed"] is False
     assert health["peer_trust_confirmed"] is False
+
+
+def test_existing_federation_identity_restarts_workers_after_api_restart(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from omega import federation_autojoin, federation_discovery, external_network
+
+    node = object()
+    calls = []
+    monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(main, "_federation_node", node)
+    monkeypatch.setattr(
+        federation_autojoin, "start_federation_autojoin",
+        lambda received_node, state: (calls.append(("autojoin", received_node, state)) or True),
+    )
+    monkeypatch.setattr(
+        federation_discovery, "start_federation_discovery",
+        lambda state: (calls.append(("discovery", state)) or True),
+    )
+    monkeypatch.setattr(
+        external_network, "start_external_network",
+        lambda state, fed_node=None: (
+            calls.append(("external_network", state, fed_node)) or True
+        ),
+    )
+    main._federation_worker_status.update({
+        "autojoin": False, "discovery": False, "external_network": False,
+    })
+
+    service = SimpleNamespace(store=SimpleNamespace(audit=lambda *args, **kwargs: None))
+    assert main._ensure_federation(service) is node
+    assert [item[0] for item in calls] == [
+        "autojoin", "discovery", "external_network",
+    ]
+    assert all(item[-1] is node for item in (calls[0], calls[2]))
