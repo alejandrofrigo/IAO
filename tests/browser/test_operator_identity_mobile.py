@@ -219,7 +219,8 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                       try {
                         await window.IAODeviceAuthority.submitCognitiveTask({
                           objective: 'browser signature contract check',
-                          context: []
+                          context: [],
+                          idempotency_key: 'browser-cognitive-key-00000001'
                         });
                         return {error: null};
                       } catch (error) {
