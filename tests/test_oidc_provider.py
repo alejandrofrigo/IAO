@@ -164,3 +164,147 @@ def test_discovery_transport_limits_are_bounded():
         OIDCProviderError, match="OIDC_DISCOVERY_TRANSPORT_LIMIT_INVALID",
     ):
         discover_provider(ISSUER, client_id=CLIENT, timeout=30)
+
+
+def _jwks_for_test(kid):
+    import base64
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    numbers = key.public_key().public_numbers()
+
+    def enc(number):
+        raw = number.to_bytes((number.bit_length() + 7) // 8, "big")
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    return {
+        "keys": [{
+            "kty": "RSA", "use": "sig", "alg": "RS256", "kid": kid,
+            "n": enc(numbers.n), "e": enc(numbers.e),
+        }]
+    }
+
+
+def test_jwks_cache_fetches_only_validated_discovery_endpoint(monkeypatch):
+    import omega.federation_transport as transport
+    from omega.oidc_provider import OIDCJWKSetCache
+
+    seen = []
+    document = _jwks_for_test("key-a")
+
+    def fake_fetch(url, *, timeout, max_bytes):
+        seen.append((url, timeout, max_bytes))
+        return document
+
+    monkeypatch.setattr(transport, "fetch_public_json", fake_fetch)
+    cache = OIDCJWKSetCache()
+    result = cache.get(
+        validate_provider_metadata(valid_metadata(), issuer=ISSUER, client_id=CLIENT),
+        kid="key-a",
+    )
+    assert result["keys"][0]["kid"] == "key-a"
+    assert seen == [("https://login.example.test/tenant/keys", 8.0, 65_536)]
+
+
+def test_jwks_cache_returns_detached_copy(monkeypatch):
+    import omega.federation_transport as transport
+    from omega.oidc_provider import OIDCJWKSetCache
+
+    monkeypatch.setattr(
+        transport, "fetch_public_json", lambda *_args, **_kwargs: _jwks_for_test("key-a"),
+    )
+    cache = OIDCJWKSetCache()
+    metadata = validate_provider_metadata(valid_metadata(), issuer=ISSUER, client_id=CLIENT)
+    first = cache.get(metadata)
+    first["keys"][0]["kid"] = "tampered"
+    assert cache.get(metadata)["keys"][0]["kid"] == "key-a"
+
+
+def test_unknown_kid_forces_one_refresh_for_key_rotation(monkeypatch):
+    import omega.federation_transport as transport
+    from omega.oidc_provider import OIDCJWKSetCache
+
+    responses = [_jwks_for_test("old-key"), _jwks_for_test("new-key")]
+    calls = []
+
+    def fake_fetch(*_args, **_kwargs):
+        calls.append(True)
+        return responses.pop(0)
+
+    monkeypatch.setattr(transport, "fetch_public_json", fake_fetch)
+    cache = OIDCJWKSetCache()
+    metadata = validate_provider_metadata(valid_metadata(), issuer=ISSUER, client_id=CLIENT)
+    assert cache.get(metadata, kid="old-key")["keys"][0]["kid"] == "old-key"
+    assert cache.get(metadata, kid="new-key")["keys"][0]["kid"] == "new-key"
+    assert len(calls) == 2
+
+
+def test_unknown_kid_after_refresh_fails_closed(monkeypatch):
+    import omega.federation_transport as transport
+    from omega.oidc_provider import OIDCJWKSError, OIDCJWKSetCache
+
+    calls = []
+    document = _jwks_for_test("known-key")
+
+    def fake_fetch(*_args, **_kwargs):
+        calls.append(True)
+        return document
+
+    monkeypatch.setattr(transport, "fetch_public_json", fake_fetch)
+    cache = OIDCJWKSetCache()
+    metadata = validate_provider_metadata(valid_metadata(), issuer=ISSUER, client_id=CLIENT)
+    with pytest.raises(OIDCJWKSError, match="OIDC_SIGNING_KEY_NOT_FOUND"):
+        cache.get(metadata, kid="unknown-key")
+    assert len(calls) == 2
+
+
+def test_jwks_cache_expiry_refetches_and_clock_is_bounded(monkeypatch):
+    import omega.federation_transport as transport
+    from omega.oidc_provider import OIDCJWKSetCache, OIDCProviderError
+
+    clock = [100.0]
+    calls = []
+    document = _jwks_for_test("key-a")
+
+    def fake_fetch(*_args, **_kwargs):
+        calls.append(True)
+        return document
+
+    monkeypatch.setattr(transport, "fetch_public_json", fake_fetch)
+    cache = OIDCJWKSetCache(ttl_seconds=10, clock=lambda: clock[0])
+    metadata = validate_provider_metadata(valid_metadata(), issuer=ISSUER, client_id=CLIENT)
+    cache.get(metadata)
+    cache.get(metadata)
+    assert len(calls) == 1
+    clock[0] = 111.0
+    cache.get(metadata)
+    assert len(calls) == 2
+
+    broken = OIDCJWKSetCache(clock=lambda: float("nan"))
+    with pytest.raises(OIDCProviderError, match="OIDC_JWKS_CACHE_CLOCK_INVALID"):
+        broken.get(metadata)
+
+
+def test_invalid_or_private_jwks_never_enters_cache(monkeypatch):
+    import omega.federation_transport as transport
+    from omega.oidc_provider import OIDCJWKSError, OIDCJWKSetCache
+
+    invalid = _jwks_for_test("key-a")
+    invalid["keys"][0]["d"] = "private"
+    monkeypatch.setattr(
+        transport, "fetch_public_json", lambda *_args, **_kwargs: invalid,
+    )
+    cache = OIDCJWKSetCache()
+    metadata = validate_provider_metadata(valid_metadata(), issuer=ISSUER, client_id=CLIENT)
+    with pytest.raises(OIDCJWKSError, match="OIDC_JWKS_FETCH_OR_VALIDATION_FAILED"):
+        cache.get(metadata)
+    assert not cache._entries
+
+
+def test_jwks_cache_rejects_untrusted_or_noncanonical_endpoint():
+    from omega.oidc_provider import OIDCJWKSError, OIDCJWKSetCache
+
+    metadata = validate_provider_metadata(valid_metadata(), issuer=ISSUER, client_id=CLIENT)
+    metadata["jwks_uri"] = "https://attacker.example/keys"
+    with pytest.raises(OIDCJWKSError, match="OIDC_JWKS_PROVIDER_METADATA_INVALID"):
+        OIDCJWKSetCache().get(metadata)
