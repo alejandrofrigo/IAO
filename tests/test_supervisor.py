@@ -31,6 +31,29 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(supervise([sys.executable, "-c", "raise SystemExit(3)"], max_restarts=2, window=60), 1)
         self.assertLess(time.time() - t0, 10)
 
+
+    def test_unlimited_restart_policy_recovers_after_transient_exit(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "first-run"
+            child = (
+                "from pathlib import Path;import sys;"
+                "p=Path(sys.argv[1]);"
+                "sys.exit(3) if not p.exists() else sys.exit(0) if False else None"
+            )
+            # First launch creates the marker and fails; the next launch succeeds.
+            child = (
+                "from pathlib import Path;import sys;"
+                "p=Path(sys.argv[1]);"
+                "sys.exit(0) if p.exists() else (p.touch(),sys.exit(3))"
+            )
+            self.assertEqual(
+                supervise([sys.executable, "-c", child, str(marker)], max_restarts=None),
+                0,
+            )
+
     def test_sigterm_stops_child_no_orphans(self) -> None:
         child_code = "import os,time;print(os.getpid(),flush=True);time.sleep(60)"
         p = _launch_supervisor(child_code)
