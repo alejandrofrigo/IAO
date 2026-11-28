@@ -8,6 +8,8 @@ from omega.store import Store
 class ProposalModel:
     def chat(self, messages):
         packet = json.loads(messages[-1]["content"])
+        assert "protocol" in packet["instruction"]
+        assert "'iao-cognitive/1'" in packet["instruction"]
         now = datetime.now(timezone.utc).isoformat()
         return json.dumps({
             "protocol": "iao-cognitive/1",
