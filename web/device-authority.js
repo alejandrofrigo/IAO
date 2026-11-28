@@ -533,7 +533,8 @@
     const explanation = document.createElement("p");
     explanation.textContent =
       "Registra este navegador con un código de un solo uso. " +
-      "La autorización disponible actualmente es únicamente de consulta.";
+      "La clave permite firmar solicitudes del operador. Los objetivos cognitivos " +
+      "solo generan propuestas no ejecutables; no autorizan comandos ni cambios.";
 
     const input = document.createElement("input");
     input.id = "iao-device-enrollment-code";
