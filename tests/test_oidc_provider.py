@@ -122,3 +122,45 @@ def test_invalid_document_and_client_configuration_fail_closed():
             valid_metadata(), issuer=ISSUER, client_id=CLIENT,
             allowed_endpoint_hosts=("https://attacker.example",),
         )
+
+
+def test_discover_provider_uses_derived_url_and_pinned_transport(monkeypatch):
+    import omega.federation_transport as transport
+    from omega.oidc_provider import discover_provider
+
+    seen = {}
+
+    def fake_fetch(url, *, timeout, max_bytes):
+        seen.update(url=url, timeout=timeout, max_bytes=max_bytes)
+        return valid_metadata()
+
+    monkeypatch.setattr(transport, "fetch_public_json", fake_fetch)
+    result = discover_provider(ISSUER, client_id=CLIENT)
+    assert seen == {
+        "url": "https://login.example.test/tenant/.well-known/openid-configuration",
+        "timeout": 8.0,
+        "max_bytes": 65_536,
+    }
+    assert result["issuer"] == ISSUER
+
+
+def test_discovery_transport_failure_is_fail_closed(monkeypatch):
+    import omega.federation_transport as transport
+    from omega.federation_transport import FederationTransportError
+    from omega.oidc_provider import discover_provider
+
+    def fail_fetch(*_args, **_kwargs):
+        raise FederationTransportError("DNS_RESOLUTION_FAILED")
+
+    monkeypatch.setattr(transport, "fetch_public_json", fail_fetch)
+    with pytest.raises(OIDCProviderError, match="OIDC_DISCOVERY_TRANSPORT_FAILED"):
+        discover_provider(ISSUER, client_id=CLIENT)
+
+
+def test_discovery_transport_limits_are_bounded():
+    from omega.oidc_provider import discover_provider
+
+    with pytest.raises(
+        OIDCProviderError, match="OIDC_DISCOVERY_TRANSPORT_LIMIT_INVALID",
+    ):
+        discover_provider(ISSUER, client_id=CLIENT, timeout=30)
