@@ -32,7 +32,7 @@ bounded timeouts/output, and refuses redirects.
 From the deployed IAO checkout, run:
 
 ```sh
-python scripts/verify_openai_runtime.py
+python -m scripts.verify_openai_runtime
 ```
 
 A successful check prints only provider, configured model ID, and
