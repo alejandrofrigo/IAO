@@ -8,7 +8,6 @@ from omega.oidc_client import (
     OIDCAuthorizationCodeClient,
     OIDCExchangeError,
 )
-from omega.oidc_provider import OIDCJWKSetCache
 from omega.oidc_transactions import OIDCAuthorizationTransactions
 
 
