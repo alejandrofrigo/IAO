@@ -24,7 +24,7 @@ def _runtime_token_key() -> str:
         # omega.server. A local HMAC bearer token is not an OIDC identity provider.
         # Do not let a production Compose deployment bypass operator identity gates.
         raise RuntimeError("PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED")
-    return production_key or os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
+    return os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
 
 
 @asynccontextmanager
