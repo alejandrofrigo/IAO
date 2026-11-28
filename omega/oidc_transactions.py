@@ -8,6 +8,7 @@ binding are stored as SHA-256 digests.
 from __future__ import annotations
 
 import base64
+from contextlib import closing
 import hashlib
 import math
 import os
@@ -71,7 +72,7 @@ class OIDCAuthorizationTransactions:
         self.clock = clock
         self.lock = threading.RLock()
         try:
-            with self._connect() as db:
+            with closing(self._connect()) as db:
                 db.executescript(
                     """
                     CREATE TABLE IF NOT EXISTS oidc_authorization_transactions (
@@ -131,7 +132,7 @@ class OIDCAuthorizationTransactions:
         state_digest = self._digest(state)
         binding_digest = self._digest(browser_binding)
         try:
-            with self.lock, self._connect() as db:
+            with self.lock, closing(self._connect()) as db:
                 db.execute("BEGIN IMMEDIATE")
                 try:
                     db.execute(
