@@ -248,3 +248,32 @@ This is API-level observability, not an external process supervisor. It cannot
 restart a dead host or API process. A production deployment still needs a
 separate host-level supervisor, alert delivery, persistent-host tests, and CI
 evidence. No 24/7 availability claim is made.
+
+
+### Checkpoint: bounded cognitive worker guardian
+
+The API lifecycle now separates the cognitive worker loop from a guardian thread.
+The guardian monitors the worker thread, records unexpected exits, and restarts it
+with exponential backoff while enforcing a configurable restart budget and
+time window. Defaults are three restarts within five minutes; settings are
+bounded to prevent accidental unbounded restart storms. Exhausting the budget
+halts the guardian and records an audit event rather than spinning forever.
+
+Shutdown is fenced: the guardian does not intentionally spawn a replacement
+while a prior child is still alive. If a model call outlives the API shutdown
+grace period, the guardian remains joinable and a subsequent lifespan start
+reconciles that same guardian instead of immediately creating a duplicate.
+Health output distinguishes guardian liveness from child-worker liveness;
+a live guardian with a dead child is not reported as healthy.
+
+The API process remains supervised separately by `omega.supervisor`, which
+provides bounded process restart and graceful termination. The new cognitive
+guardian is an in-process thread supervisor, not a separate OS process or
+host-level service. It cannot recover a dead API process by itself; that remains
+the responsibility of the outer process supervisor. Production operation still
+requires the host to run that supervisor, CI proof, and persistent-host
+fault-injection tests.
+
+A new test simulates a worker-thread crash and checks that the guardian starts
+a replacement within its restart budget. This source change is not considered
+verified until CI executes the test successfully.
