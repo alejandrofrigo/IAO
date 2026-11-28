@@ -647,6 +647,61 @@ class OmegaService:
                 raise ApiError(exc.status, exc.code) from None
             return 200, {"result": result, "authority": "READ_ONLY_TOOL_RESULT"}
 
+        if p == "/v1/cognitive/tasks" and method == "POST":
+            pr = self._auth(headers)
+            if not pr.subject.startswith("operator:"):
+                raise ApiError(403, "OPERATOR_SESSION_REQUIRED")
+            decision = authorize(
+                "cognitive.submit", authenticated=True,
+                approved_capabilities=set(pr.scopes),
+            )
+            if not decision.allowed:
+                self.store.audit(
+                    pr.subject, "COGNITIVE_TASK_SUBMISSION_DENIED",
+                    "cognitive_queue", decision="DENY", reason=decision.reason,
+                )
+                raise ApiError(403, decision.reason)
+            if self.model is None or not callable(getattr(self.model, "chat", None)):
+                raise ApiError(503, "COGNITIVE_MODEL_UNAVAILABLE")
+            data = self._json(body)
+            if set(data) - {"objective", "context"}:
+                raise ApiError(400, "INVALID_COGNITIVE_REQUEST")
+            objective = data.get("objective")
+            context = data.get("context", [])
+            from omega.cognitive_runtime import CognitiveQueue
+            try:
+                task_id = CognitiveQueue(self.store).submit(
+                    pr.subject, objective, context,
+                )
+            except (TypeError, ValueError):
+                raise ApiError(400, "INVALID_COGNITIVE_REQUEST") from None
+            return 202, {
+                "task_id": task_id,
+                "state": "QUEUED",
+                "status_url": f"/v1/cognitive/tasks/{task_id}",
+                "authority": "PROPOSAL_ONLY",
+            }
+
+        cognitive_task_match = re.fullmatch(
+            r"/v1/cognitive/tasks/([0-9a-f]{32})", p,
+        )
+        if method == "GET" and cognitive_task_match:
+            pr = self._auth(headers)
+            decision = authorize(
+                "cognitive.read", authenticated=True,
+                approved_capabilities=set(pr.scopes),
+            )
+            if not decision.allowed:
+                raise ApiError(403, decision.reason)
+            from omega.cognitive_runtime import CognitiveQueue
+            task = CognitiveQueue(self.store).get(
+                cognitive_task_match.group(1), pr.subject,
+            )
+            if task is None:
+                raise ApiError(404, "NOT_FOUND")
+            task.pop("owner", None)
+            return 200, {**task, "authority": "PROPOSAL_ONLY"}
+
         if method == "GET" and p == "/v1/federation/status":
             # No afirmar que existe una red federada operativa: el servicio
             # API todavía no consume un registro de peers verificados.
