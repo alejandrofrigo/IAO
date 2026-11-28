@@ -158,3 +158,38 @@ def test_validation_does_not_mutate_caller_document():
     original = copy.deepcopy(packet)
     validate_task_packet(packet)
     assert packet == original
+
+
+def test_unhashable_enum_values_are_rejected_as_protocol_errors():
+    event = {
+        "protocol": PROTOCOL_VERSION,
+        "event_id": "event-1",
+        "correlation_id": "corr-001",
+        "sequence": 1,
+        "occurred_at": "2026-11-28T10:00:00Z",
+        "event_type": [],
+        "provenance": provenance("iao", "system_evidence"),
+        "payload": {},
+    }
+    with pytest.raises(ProtocolError, match="UNKNOWN_EVENT_TYPE"):
+        validate_event(event)
+    packet = task_packet()
+    packet["provenance"]["origin"] = []
+    with pytest.raises(ProtocolError, match="PROVENANCE"):
+        validate_task_packet(packet)
+
+
+def test_receipt_rejects_unrecognized_outcome_without_exception_leak():
+    receipt = {
+        "protocol": PROTOCOL_VERSION,
+        "receipt_id": "receipt-1",
+        "task_id": "task-001",
+        "correlation_id": "corr-001",
+        "occurred_at": "2026-11-28T10:00:00Z",
+        "executor_id": "iao-sandbox",
+        "outcome": [],
+        "evidence": [],
+        "provenance": provenance("tool", "system_evidence"),
+    }
+    with pytest.raises(ProtocolError, match="INVALID_EXECUTION_OUTCOME"):
+        validate_execution_receipt(receipt)
