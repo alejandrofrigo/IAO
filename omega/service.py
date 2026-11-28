@@ -695,8 +695,9 @@ class OmegaService:
             if not isinstance(idempotency_key, str):
                 raise ApiError(400, "IDEMPOTENCY_KEY_REQUIRED")
             from omega.cognitive_runtime import CognitiveQueue
+            cognitive_queue = CognitiveQueue(self.store)
             try:
-                task_id = CognitiveQueue(self.store).submit(
+                task_id = cognitive_queue.submit(
                     pr.subject, objective, context,
                     idempotency_key=idempotency_key,
                 )
@@ -710,9 +711,10 @@ class OmegaService:
                 pr.subject, "COGNITIVE_DEVICE_REQUEST_VERIFIED",
                 task_id, decision="ALLOW",
             )
+            current_task = cognitive_queue.get(task_id, pr.subject)
             return 202, {
                 "task_id": task_id,
-                "state": "QUEUED",
+                "state": current_task["state"] if current_task else "QUEUED",
                 "status_url": f"/v1/cognitive/tasks/{task_id}",
                 "authority": "PROPOSAL_ONLY",
             }
