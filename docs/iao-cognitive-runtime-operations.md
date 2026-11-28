@@ -54,8 +54,12 @@ routes are:
 - `POST /v1/cognitive/tasks` with `{"objective":"...","context":[]}` and the signed `X-IAO-Device-Proof` header
 - `GET /v1/cognitive/tasks/{32-character-task-id}`
 
-A successful submission returns HTTP 202 and `authority: PROPOSAL_ONLY`.
-Model output is validated and stored as an untrusted proposal. It is not
+The mobile browser's `IAODeviceAuthority.submitCognitiveTask()` helper
+obtains a one-time device challenge, signs the exact method, route, timestamp,
+nonce and SHA-256 body digest, and sends the proof in
+`X-IAO-Device-Proof`. The device command panel exposes this as an objective
+submission control. A successful submission returns HTTP 202 and
+`authority: PROPOSAL_ONLY`. Model output is validated and stored as an untrusted proposal. It is not
 dispatched to tools, shell commands, code changes, deployment, or policy
 updates.
 
