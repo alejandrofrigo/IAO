@@ -59,7 +59,12 @@ async def _runtime_lifespan(_app):
     try:
         yield
     finally:
-        # Stop the network discovery thread during graceful API shutdown.
+        # Stop managed workers before the API process exits.
+        if _autonomous_core is not None:
+            try:
+                _autonomous_core.stop_worker(timeout=5)
+            except Exception:
+                pass
         try:
             from omega.external_network import stop_external_network
             stop_external_network(timeout=10)
