@@ -687,16 +687,24 @@ class OmegaService:
             if self.model is None or not callable(getattr(self.model, "chat", None)):
                 raise ApiError(503, "COGNITIVE_MODEL_UNAVAILABLE")
             data = self._json(body)
-            if set(data) - {"objective", "context"}:
+            if set(data) - {"objective", "context", "idempotency_key"}:
                 raise ApiError(400, "INVALID_COGNITIVE_REQUEST")
             objective = data.get("objective")
             context = data.get("context", [])
+            idempotency_key = data.get("idempotency_key")
+            if not isinstance(idempotency_key, str):
+                raise ApiError(400, "IDEMPOTENCY_KEY_REQUIRED")
             from omega.cognitive_runtime import CognitiveQueue
             try:
                 task_id = CognitiveQueue(self.store).submit(
                     pr.subject, objective, context,
+                    idempotency_key=idempotency_key,
                 )
-            except (TypeError, ValueError):
+            except ValueError as exc:
+                if str(exc) == "IDEMPOTENCY_KEY_CONFLICT":
+                    raise ApiError(409, "IDEMPOTENCY_KEY_CONFLICT") from None
+                raise ApiError(400, "INVALID_COGNITIVE_REQUEST") from None
+            except TypeError:
                 raise ApiError(400, "INVALID_COGNITIVE_REQUEST") from None
             self.store.audit(
                 pr.subject, "COGNITIVE_DEVICE_REQUEST_VERIFIED",
