@@ -373,13 +373,20 @@ def main() -> None:
         from omega.cognitive_runtime import CognitiveQueue, CognitiveWorker
 
         cognitive_queue = CognitiveQueue(svc.store)
+        try:
+            lease_seconds = int(os.environ.get("IAO_COGNITIVE_LEASE_SECONDS", "90"))
+        except ValueError:
+            lease_seconds = 90
+        lease_seconds = max(10, min(600, lease_seconds))
+        try:
+            poll_seconds = float(os.environ.get("IAO_COGNITIVE_POLL_SECONDS", "2"))
+        except ValueError:
+            poll_seconds = 2.0
+        poll_seconds = max(1.0, min(30.0, poll_seconds))
         cognitive_worker = CognitiveWorker(
             cognitive_queue, svc.model,
             worker_id="cognitive-" + str(os.getpid()),
-            lease_seconds=int(os.environ.get("IAO_COGNITIVE_LEASE_SECONDS", "90")),
-        )
-        poll_seconds = max(
-            1.0, min(30.0, float(os.environ.get("IAO_COGNITIVE_POLL_SECONDS", "2"))),
+            lease_seconds=lease_seconds,
         )
 
         def cognitive_worker_loop() -> None:
