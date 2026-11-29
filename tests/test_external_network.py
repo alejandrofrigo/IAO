@@ -324,6 +324,7 @@ def test_network_status_exposes_counts_without_peer_identifiers_or_endpoints(tmp
 
 
 def test_network_status_reports_onion_identity_without_claiming_peer_trust(tmp_path):
+    import time
     from omega.external_network import network_status
 
     (tmp_path / "registry.json").write_text(json.dumps({
@@ -334,6 +335,8 @@ def test_network_status_reports_onion_identity_without_claiming_peer_trust(tmp_p
                 "identity_verified": True,
                 "status": "IDENTITY_VERIFIED_UNENROLLED",
                 "enrolled": False,
+                "verified_at": time.time(),
+                "identity_publication": {"lease_expires_at": time.time() + 3600},
             }
         },
         "p2p_peers": {},
