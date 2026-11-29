@@ -55,6 +55,16 @@ http://<the-56-character-v3-hostname>.onion/.well-known/iao-federation.json
 
 Do not publish the SOCKS port 9050, IPFS API port 5001, or gateway port 8181. The Compose stack deliberately does not map them to the host.
 
+## Run the live acceptance probe
+
+After the containers are running, execute the probe inside the API container:
+
+```sh
+docker compose -f compose.production.yaml exec iao python scripts/iao_network_acceptance.py
+```
+
+It checks the live SOCKS listener, local signed onion publication, private Kubo API and swarm peer count, and every configured remote onion feed. For each independent feed it fetches the signed publication through Tor, sends a fresh nonce challenge, and verifies the remote Ed25519 signature. Exit code 0 means at least one independent IAO onion peer passed; exit code 2 means the network is still only partially demonstrated. The report deliberately distinguishes IPFS transport peers from IAO federation peers.
+
 ## Discover other IAO onion nodes
 
 Add known, independently operated IAO v3 onion publication URLs to
