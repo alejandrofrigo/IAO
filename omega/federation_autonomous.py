@@ -280,6 +280,7 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
             isinstance(verified_at, (int, float))
             and not isinstance(verified_at, bool)
             and math.isfinite(float(verified_at))
+            and float(verified_at) <= now + 60
             and now - float(verified_at) <= ONION_VERIFICATION_TTL_SECONDS
             and isinstance(lease, (int, float))
             and not isinstance(lease, bool)
