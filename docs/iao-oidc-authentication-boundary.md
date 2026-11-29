@@ -213,3 +213,53 @@ or enable privileged commands. The existing root-key and primary-device
 cryptographic login remains independently mandatory. The API production
 HMAC-token guard is not removed by this HTTP integration. Production
 authentication is therefore not yet complete and must not be marked ready.
+
+
+## Dual-key operator association and OIDC session issuance
+
+The FastAPI flow now continues after the provider callback:
+
+1. The callback verifies the OIDC authorization response and ID token, then
+   checks that the existing primary-device public key is still active.
+2. It creates a short-lived, one-use association challenge containing keyed
+   digests of the exact issuer and subject, the active root-key version, and
+   fingerprints of the already enrolled root and primary-device keys. The raw
+   issuer subject is never returned to the browser.
+3. The client must sign the canonical challenge payload with both the current
+   P-256 root key and the current primary-device key. The signatures use
+   separate domain prefixes.
+4. \`POST /v1/oidc/complete\` atomically verifies and consumes the challenge,
+   prevents a provider identity from being rebound to another root, binds the
+   device owner in DeviceAuthority, records only keyed identity digests, and
+   issues a 15-minute IAO bearer session with no scopes.
+5. The normal API authentication path verifies the exact issued session against
+   the active root version and stored session digest. Root rotation, revocation,
+   or a different bearer token invalidates the association.
+6. The legacy non-OIDC operator login challenge/completion endpoints are
+   explicitly blocked when \`APP_ENV=production\`. Production sessions require
+   \`IAO_SESSION_SIGNING_KEY\` (at least 32 characters); the development token
+   key is never used as a production fallback.
+
+New persistent tables hold keyed issuer/subject digests and short-lived
+dual-signature challenges. They do not store raw provider subjects, access
+tokens, or refresh tokens. The OIDC subject association is unique and bound to
+the active root key version. The resulting operator session is read-only:
+scopes are empty and privileged device commands remain disabled.
+
+## Deployment and acceptance requirements still outstanding
+
+Set \`APP_ENV=production\`, \`IAO_SESSION_SIGNING_KEY\` (32+ random characters),
+\`IAO_OIDC_ISSUER\`, \`IAO_OIDC_CLIENT_ID\`, \`IAO_OIDC_REDIRECT_URI\`,
+\`AUDIT_HMAC_KEY\`, and persistent \`IAO_STATE_DIR\`. Register the exact
+HTTPS callback URI with the selected OIDC provider. Configure the existing
+one-time operator-root bootstrap and device-enrollment process out of band
+before attempting login. Never put private keys or bootstrap codes in GitHub
+source files or public Pages.
+
+The implementation remains fail-closed if the provider, signing key, root,
+device, or audit configuration is missing. A successful local test is not a
+live provider acceptance test. Production acceptance still requires running
+the full test suite and GitHub Actions, configuring the real issuer/client,
+performing an actual browser login on the authorized phone, verifying session
+revocation/root rotation and audit events, and confirming the deployed
+readiness report. No production deployment or live IdP login is claimed.
