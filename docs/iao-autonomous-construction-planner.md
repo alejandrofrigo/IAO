@@ -5,12 +5,13 @@ repository gap scanner and IAO's durable cognitive proposal queue.
 
 ## Runtime behavior
 
-When the API has a configured model adapter and the cognitive worker is enabled,
-the API lifespan starts the planner. It reads the deterministic repository gap
-report and submits at most one proposal task per UTC day. The queue's owner-scoped
-idempotency key prevents duplicate daily tasks after process restarts.
-
-The cognitive worker may turn that task into a validated proposal. The proposal
+The dedicated `iao-construction-worker` process starts the deterministic planner
+independently of the public API. It reads the repository gap report and submits
+at most one proposal task per UTC day, even when no model credentials are
+configured. The queue's owner-scoped idempotency key prevents duplicate daily
+tasks after process restarts. Without a model adapter, tasks remain durably
+queued; when an adapter is configured, the cognitive worker may turn a task
+into a validated proposal. The proposal
 is advisory and untrusted. It cannot write repository files, run shell commands,
 invoke tools, alter policy, merge pull requests, or deploy. A human-reviewed
 engineering workflow remains mandatory for source changes and privileged
@@ -26,7 +27,10 @@ operations.
 - `IAO_COGNITIVE_WORKER_ENABLED=true` and
   `IAO_CONSTRUCTION_PLANNER_ENABLED=true`.
 
-The planner is not active merely because its code is present in GitHub. The
+The worker has its own Docker restart policy, supervisor state, and heartbeat
+healthcheck; it does not depend on the API container starting. The API and worker
+share the durable state volume and therefore must run as one coordinated
+single-host deployment. The planner is not active merely because its code is present in GitHub. The
 current production API intentionally refuses startup of protected services
 until OIDC authentication is implemented and configured. GitHub Actions runners
 and static Pages are not persistent worker hosts.
