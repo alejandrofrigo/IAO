@@ -60,9 +60,9 @@ def _https_url(value: object, code: str) -> tuple[str, str]:
 def validate_configured_issuer(issuer: str) -> str:
     """Validate and return the canonical configured HTTPS issuer."""
     _host, canonical = _https_url(issuer, "OIDC_ISSUER_CONFIGURATION_INVALID")
-    # OIDC issuer identifiers are exact strings; do not silently normalize
-    # path, case, or trailing slash because token iss must match byte-for-byte.
-    if canonical != issuer:
+    # The root slash is not interchangeable with the configured issuer ID.
+    # Preserve exact issuer matching instead of silently canonicalizing it.
+    if urlsplit(issuer).path == "/" or canonical != issuer:
         raise OIDCProviderError("OIDC_ISSUER_CONFIGURATION_INVALID")
     return issuer
 
@@ -287,6 +287,7 @@ class OIDCJWKSetCache:
             raise OIDCJWKSError("OIDC_JWKS_CACHE_CLOCK_INVALID")
         with self._lock:
             cached = self._entries.get(key)
+            had_cached_entry = cached is not None
             fresh = cached is not None and now < cached[0]
             if fresh and kid is not None:
                 known = any(item.get("kid") == kid for item in cached[1]["keys"])
@@ -297,6 +298,13 @@ class OIDCJWKSetCache:
                 self._entries[key] = (now + self._ttl, document)
                 cached = self._entries[key]
             document = cached[1]
+            if kid is not None and not any(
+                item.get("kid") == kid for item in document["keys"]
+            ) and not had_cached_entry:
+                # A cold-cache miss may coincide with provider key rotation;
+                # make one bounded refresh before rejecting the unknown kid.
+                document = self._fetch(issuer, jwks_uri)
+                self._entries[key] = (now + self._ttl, document)
             if kid is not None and not any(
                 item.get("kid") == kid for item in document["keys"]
             ):
