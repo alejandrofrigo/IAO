@@ -1,0 +1,31 @@
+name: persistent-worker-qualification
+on:
+  pull_request:
+    paths:
+      - "omega/persistent_build_worker.py"
+      - "tests/test_persistent_build_worker.py"
+      - "Dockerfile.worker"
+      - "docs/DEPLOY_PERSISTENT_WORKER.md"
+  push:
+    branches: ["automation/**"]
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip pytest
+      - run: python -m py_compile omega/persistent_build_worker.py
+      - run: pytest -q tests/test_persistent_build_worker.py
+      - run: git diff --check
+  container-build:
+    runs-on: ubuntu-latest
+    needs: unit
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --pull=false -f Dockerfile.worker -t iao-persistent-worker:ci .
+      - run: docker run --rm iao-persistent-worker:ci
