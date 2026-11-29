@@ -647,7 +647,8 @@ class ExternalNetwork:
                     if (not isinstance(peer, dict)
                             or peer.get("source") != "libp2p_kad_dht"
                             or peer.get("status") not in {
-                                "DISCOVERED_UNVERIFIED", "P2P_CONNECT_FAILED"
+                                "DISCOVERED_UNVERIFIED", "P2P_CONNECT_FAILED",
+                                "P2P_CONNECTED_UNVERIFIED"
                             }):
                         continue
                     addrs = peer.get("multiaddrs", [])
