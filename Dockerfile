@@ -14,6 +14,7 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY apps ./apps
 COPY omega ./omega
+COPY scripts ./scripts
 COPY docs/corpus ./knowledge
 COPY config/network-discovery.production.json /app/config/network-discovery.production.json
 
