@@ -320,3 +320,136 @@ def test_federation_autojoin_stop_timeout_is_bounded(monkeypatch):
     assert federation_autojoin.stop_federation_autojoin(timeout=999) is False
     assert event.is_set()
     assert worker.timeout == 30.0
+
+
+
+def _signed_onion_publication(remote_key, *, consent=True):
+    import hashlib
+
+    onion_key = bytes(range(32))
+    version = b"\\x03"
+    checksum = hashlib.sha3_256(
+        b".onion checksum" + onion_key + version
+    ).digest()[:2]
+    onion = base64.b32encode(
+        onion_key + checksum + version
+    ).decode().lower() + ".onion"
+    pub = remote_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+    now = time.time()
+    body = {
+        "protocol": "iao-federation-publication",
+        "version": 1,
+        "node_id": node_id_of(pub),
+        "public_key": pub.hex(),
+        "endpoint": "http://" + onion + "/fed/v1/message",
+        "capabilities": ["knowledge.search"],
+        "consent": consent,
+        "lease_expires_at": now + 3600,
+        "issued_at": now,
+    }
+    publication = {
+        **body,
+        "sig": base64.b64encode(remote_key.sign(canonical_json(body))).decode(),
+    }
+    return onion, publication
+
+
+def test_tor_onion_peer_identity_is_verified_without_auto_enrollment(monkeypatch, tmp_path):
+    remote_key = Ed25519PrivateKey.generate()
+    onion, publication = _signed_onion_publication(remote_key)
+    peer_id = publication["node_id"]
+    node = FakeFederationNode()
+    candidate = {
+        "candidate_id": "b" * 64,
+        "node_id": peer_id,
+        "origin": "http://" + onion,
+        "source": "tor_onion_directories",
+        "identity_publication": publication,
+        "status": "DISCOVERED_UNVERIFIED",
+        "identity_verified": False,
+        "enrolled": False,
+        "granted_capabilities": [],
+    }
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({
+        "schema": 1, "candidates": {candidate["candidate_id"]: candidate},
+        "p2p_peers": {},
+    }))
+
+    def challenge(url, payload, *, timeout, max_bytes):
+        assert url == "http://" + onion + "/fed/v1/handshake"
+        proof = {
+            "v": 1,
+            "protocol": "iao-federation",
+            "from": peer_id,
+            "to": payload["from"],
+            "nonce": payload["nonce"],
+            "request_ts": float(payload["ts"]),
+            "ts": time.time(),
+        }
+        return 200, _sign(remote_key, proof)
+
+    from omega import federation_transport
+    monkeypatch.setattr(
+        federation_transport, "post_onion_federation_json", challenge
+    )
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
+    assert result["verified"] == 1
+    assert result["enrolled"] == 0
+    assert result["blocked"] == 0
+    assert saved["status"] == "IDENTITY_VERIFIED_UNENROLLED"
+    assert saved["identity_verified"] is True
+    assert saved["enrollment_status"] == "AWAITING_LOCAL_OPERATOR_APPROVAL"
+    assert saved["enrolled"] is False
+    assert saved["granted_capabilities"] == []
+    assert saved["remote_code_execution"] is False
+    assert peer_id not in node.peers
+
+
+def test_tor_onion_peer_bad_challenge_signature_is_not_verified(monkeypatch, tmp_path):
+    remote_key = Ed25519PrivateKey.generate()
+    attacker_key = Ed25519PrivateKey.generate()
+    onion, publication = _signed_onion_publication(remote_key)
+    peer_id = publication["node_id"]
+    node = FakeFederationNode()
+    candidate = {
+        "candidate_id": "c" * 64,
+        "node_id": peer_id,
+        "origin": "http://" + onion,
+        "source": "tor_onion_directories",
+        "identity_publication": publication,
+        "status": "DISCOVERED_UNVERIFIED",
+        "identity_verified": False,
+        "enrolled": False,
+        "granted_capabilities": [],
+    }
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({
+        "schema": 1, "candidates": {candidate["candidate_id"]: candidate},
+        "p2p_peers": {},
+    }))
+
+    def forged_challenge(url, payload, *, timeout, max_bytes):
+        proof = {
+            "v": 1, "protocol": "iao-federation",
+            "from": peer_id, "to": payload["from"],
+            "nonce": payload["nonce"],
+            "request_ts": float(payload["ts"]), "ts": time.time(),
+        }
+        return 200, _sign(attacker_key, proof)
+
+    from omega import federation_transport
+    monkeypatch.setattr(
+        federation_transport, "post_onion_federation_json", forged_challenge
+    )
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
+    assert result["verified"] == 0
+    assert result["failed"] == 1
+    assert saved["identity_verified"] is False
+    assert saved["enrollment_status"] == "IDENTITY_VERIFICATION_FAILED"
+    assert saved["granted_capabilities"] == []
+    assert peer_id not in node.peers
