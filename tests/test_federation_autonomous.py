@@ -453,3 +453,51 @@ def test_tor_onion_peer_bad_challenge_signature_is_not_verified(monkeypatch, tmp
     assert saved["enrollment_status"] == "IDENTITY_VERIFICATION_FAILED"
     assert saved["granted_capabilities"] == []
     assert peer_id not in node.peers
+
+
+
+def test_expired_onion_identity_is_rechallenged(monkeypatch, tmp_path):
+    remote_key = Ed25519PrivateKey.generate()
+    onion, publication = _signed_onion_publication(remote_key)
+    peer_id = publication["node_id"]
+    node = FakeFederationNode()
+    candidate = {
+        "candidate_id": "d" * 64,
+        "node_id": peer_id,
+        "origin": "http://" + onion,
+        "source": "tor_onion_directories",
+        "identity_publication": publication,
+        "status": "IDENTITY_VERIFIED_UNENROLLED",
+        "identity_verified": True,
+        "verified_at": time.time() - autonomous.ONION_VERIFICATION_TTL_SECONDS - 1,
+        "enrolled": False,
+        "granted_capabilities": [],
+    }
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({
+        "schema": 1, "candidates": {candidate["candidate_id"]: candidate},
+        "p2p_peers": {},
+    }))
+    calls = []
+
+    def challenge(url, payload, *, timeout, max_bytes):
+        calls.append(url)
+        proof = {
+            "v": 1, "protocol": "iao-federation",
+            "from": peer_id, "to": payload["from"],
+            "nonce": payload["nonce"],
+            "request_ts": float(payload["ts"]), "ts": time.time(),
+        }
+        return 200, _sign(remote_key, proof)
+
+    from omega import federation_transport
+    monkeypatch.setattr(
+        federation_transport, "post_onion_federation_json", challenge
+    )
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
+    assert calls == ["http://" + onion + "/fed/v1/handshake"]
+    assert result["verified"] == 1
+    assert saved["identity_verified"] is True
+    assert saved["status"] == "IDENTITY_VERIFIED_UNENROLLED"
+    assert saved["enrolled"] is False
