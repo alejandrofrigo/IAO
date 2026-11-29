@@ -547,3 +547,48 @@ def test_tor_onion_directory_rejects_unsigned_or_expired_publication(monkeypatch
     assert _candidate(publication, "tor_onion_directories") is None
     tampered = {**publication, "consent": False}
     assert _candidate(tampered, "tor_onion_directories") is None
+
+
+def test_connected_unverified_p2p_peers_are_retried_each_cycle(tmp_path, monkeypatch):
+    from omega import external_network
+
+    peer_id = "12D3KooWJ5xExamplePeerIdentifier"
+    (tmp_path / "registry.json").write_text(json.dumps({
+        "schema": 1, "candidates": {},
+        "p2p_peers": {
+            peer_id: {
+                "peer_id": peer_id,
+                "multiaddrs": ["/ip4/8.8.8.8/tcp/4001/p2p/" + peer_id],
+                "source": "libp2p_kad_dht",
+                "status": "P2P_CONNECTED_UNVERIFIED",
+                "identity_verified": False, "enrolled": False,
+                "granted_capabilities": [],
+            }
+        },
+        "protocol_peers": {},
+    }))
+    calls = []
+    monkeypatch.setattr(
+        external_network, "_safe_p2p_multiaddr",
+        lambda address, expected: address if expected == peer_id else None,
+    )
+    monkeypatch.setattr(
+        external_network, "_connect_ipfs_peer",
+        lambda api, peer, address: calls.append((api, peer, address)) or True,
+    )
+    network = external_network.ExternalNetwork(
+        tmp_path, [], ipfs_api="http://127.0.0.1:5001",
+    )
+
+    result = network.run_cycle()
+
+    assert result["p2p_connect_attempted"] == 1
+    assert result["p2p_connected"] == 1
+    assert calls == [(
+        "http://127.0.0.1:5001", peer_id,
+        "/ip4/8.8.8.8/tcp/4001/p2p/" + peer_id,
+    )]
+    saved = json.loads((tmp_path / "registry.json").read_text())
+    assert saved["p2p_peers"][peer_id]["status"] == "P2P_CONNECTED_UNVERIFIED"
+    assert saved["p2p_peers"][peer_id]["identity_verified"] is False
+    assert saved["p2p_peers"][peer_id]["granted_capabilities"] == []
