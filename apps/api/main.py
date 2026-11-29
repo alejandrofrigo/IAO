@@ -45,6 +45,7 @@ async def _runtime_lifespan(_app):
             service = _get_service()
             _ensure_autonomous_core()
             _start_cognitive_worker(service)
+            _start_construction_planner(service)
             _runtime_startup_status = {"status": "started", "reason": None}
         except Exception as exc:
             # Keep liveness available, but make startup failure observable without
@@ -62,6 +63,7 @@ async def _runtime_lifespan(_app):
         yield
     finally:
         # Stop managed workers before the API process exits.
+        _stop_construction_planner(timeout=5)
         _stop_cognitive_worker(timeout=5)
         if _autonomous_core is not None:
             try:
@@ -102,6 +104,13 @@ _cognitive_worker_thread = None
 _cognitive_worker_status = {
     "enabled": False, "running": False, "provider": "not_configured",
     "last_heartbeat_epoch": None,
+}
+_construction_planner_lock = threading.Lock()
+_construction_planner_stop = threading.Event()
+_construction_planner_thread = None
+_construction_planner_status = {
+    "enabled": False, "running": False, "last_submission": None,
+    "last_error": None, "authority": "PROPOSAL_ONLY",
 }
 
 def _start_cognitive_worker(service):
@@ -257,6 +266,120 @@ def _start_cognitive_worker(service):
             lifecycle="fastapi_lifespan",
         )
         return _cognitive_worker_status["running"]
+
+
+
+def _start_construction_planner(service):
+    """Bridge read-only repository diagnostics into the durable proposal queue."""
+    global _construction_planner_thread, _construction_planner_status
+    enabled = os.environ.get("IAO_CONSTRUCTION_PLANNER_ENABLED", "true").strip().lower()
+    model = getattr(service, "model", None)
+    if enabled not in {"1", "true", "yes", "on"}:
+        _construction_planner_status = {
+            "enabled": False, "running": False, "authority": "PROPOSAL_ONLY",
+            "reason": "DISABLED",
+        }
+        return False
+    if model is None or not callable(getattr(model, "chat", None)):
+        _construction_planner_status = {
+            "enabled": True, "running": False, "authority": "PROPOSAL_ONLY",
+            "reason": "MODEL_ADAPTER_UNAVAILABLE",
+        }
+        return False
+    core = _ensure_autonomous_core()
+    if core is None:
+        _construction_planner_status = {
+            "enabled": True, "running": False, "authority": "PROPOSAL_ONLY",
+            "reason": "AUTONOMOUS_CORE_UNAVAILABLE",
+        }
+        return False
+    with _construction_planner_lock:
+        if _construction_planner_thread is not None and _construction_planner_thread.is_alive():
+            _construction_planner_stop.clear()
+            _construction_planner_status.update({"running": True})
+            return True
+        from omega.cognitive_runtime import CognitiveQueue
+        from omega.construction_runtime import ConstructionPlanner
+
+        planner = ConstructionPlanner(core, CognitiveQueue(service.store))
+        try:
+            interval = float(os.environ.get("IAO_CONSTRUCTION_PLANNER_INTERVAL_SECONDS", "3600"))
+        except ValueError:
+            interval = 3600.0
+        interval = max(300.0, min(86400.0, interval))
+        _construction_planner_stop.clear()
+
+        def serve():
+            while not _construction_planner_stop.is_set():
+                try:
+                    result = planner.run_once()
+                    _construction_planner_status.update({
+                        "last_submission": result,
+                        "last_error": None,
+                    })
+                    try:
+                        service.store.audit(
+                            "construction-planner", "CONSTRUCTION_PROPOSAL_QUEUED",
+                            result["task_id"], authority="PROPOSAL_ONLY",
+                            source_report=result["source_report"],
+                        )
+                    except Exception:
+                        pass
+                except Exception as exc:
+                    _construction_planner_status.update({
+                        "last_error": type(exc).__name__,
+                    })
+                    try:
+                        service.store.audit(
+                            "construction-planner", "CONSTRUCTION_PLANNER_CYCLE_FAILED",
+                            "daily-plan", decision="DEGRADED",
+                            error_type=type(exc).__name__,
+                        )
+                    except Exception:
+                        pass
+                _construction_planner_stop.wait(interval)
+
+        _construction_planner_status = {
+            "enabled": True, "running": False, "last_submission": None,
+            "last_error": None, "authority": "PROPOSAL_ONLY",
+            "interval_seconds": interval,
+        }
+        _construction_planner_thread = threading.Thread(
+            target=serve, name="iao-autonomous-construction-planner", daemon=True,
+        )
+        _construction_planner_thread.start()
+        _construction_planner_status["running"] = _construction_planner_thread.is_alive()
+        return _construction_planner_status["running"]
+
+
+def _stop_construction_planner(timeout: float = 5.0):
+    global _construction_planner_thread, _construction_planner_status
+    with _construction_planner_lock:
+        thread = _construction_planner_thread
+        _construction_planner_stop.set()
+    if thread is not None:
+        thread.join(timeout=max(0.0, timeout))
+    with _construction_planner_lock:
+        running = bool(thread is not None and thread.is_alive())
+        if not running:
+            _construction_planner_thread = None
+        _construction_planner_status = {
+            **_construction_planner_status, "running": running,
+        }
+    return not running
+
+
+def _construction_planner_health():
+    thread = _construction_planner_thread
+    running = bool(thread is not None and thread.is_alive())
+    return {
+        **_construction_planner_status,
+        "running": running,
+        "authority": "PROPOSAL_ONLY",
+        "source_code_writes": False,
+        "tool_execution": False,
+        "deployment": False,
+    }
 
 
 def _stop_cognitive_worker(timeout: float = 5.0):
@@ -699,6 +822,7 @@ def ready():
             else "not_configured"
         ),
         "cognitive_worker": _cognitive_worker_health(),
+        "construction_planner": _construction_planner_health(),
         "autonomous_core": _autonomous_core_health(),
         "network_discovery": _network_discovery_health(),
     }
