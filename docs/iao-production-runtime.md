@@ -93,3 +93,15 @@ is not evidence of 24/7 uptime or connected federation peers.
   tasks with unknown execution outcomes.
 - Keep OIDC, model, audit, and device secrets outside source control and redact
   them from logs.
+
+### Cognitive lease fencing
+
+Every cognitive task claim receives a fresh, cryptographically random per-attempt
+lease token. Renewal and completion must present both the worker identity and
+that exact token, and must occur before the lease expires. Reclaiming an expired
+task rotates the token, so a delayed model response from an earlier attempt is
+rejected even if the same worker process identifier is reused. The token is
+internal queue authority: it is not returned by owner-scoped task-read APIs or
+exposed in public status snapshots. Existing SQLite databases add the nullable
+column through an additive migration; active pre-migration leases cannot be
+completed after upgrade and must expire/recover under the new fencing contract.
