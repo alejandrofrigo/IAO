@@ -19,7 +19,9 @@ untrusted data and must pass the cognitive proposal validator.
 ## Required operator configuration
 
 The host must provide these values through a protected environment/secret
-manager, never commit them to Git:
+manager before enabling production inference; never commit them to Git. Compose
+defaults the model adapter to disabled so CI and offline image builds remain
+possible, but the cognitive worker and planner will not run until a provider is configured:
 
 - `OMEGA_TOKEN_SIGNING_KEY`: legacy runtime secret placeholder; production API
   authentication is separately fail-closed until OIDC integration is complete.
