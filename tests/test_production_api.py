@@ -345,6 +345,16 @@ def test_federation_publication_is_exposed_only_with_explicit_opt_in(monkeypatch
     assert offered.json()["consent"] is True
     assert offered.json()["endpoint"] == "https://node.example.org/fed/v1/message"
 
+    monkeypatch.delenv("IAO_FEDERATION_PUBLIC_ORIGIN")
+    hostname_file = tmp_path / "tor" / "hostname"
+    hostname_file.parent.mkdir()
+    hostname_file.write_text("b" * 56 + ".onion\\n", encoding="ascii")
+    monkeypatch.setenv("IAO_TOR_HIDDEN_SERVICE_HOSTNAME_FILE", str(hostname_file))
+    onion = client.get("/.well-known/iao-federation.json")
+    assert onion.status_code == 200
+    assert onion.json()["consent"] is True
+    assert onion.json()["endpoint"] == "http://" + "b" * 56 + ".onion/fed/v1/message"
+
 
 def test_federation_handshake_enforces_bounded_content_length(monkeypatch, tmp_path):
     class StubNode:
