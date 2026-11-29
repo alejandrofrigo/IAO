@@ -1,5 +1,6 @@
 import json
 import os
+import stat
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -35,7 +36,7 @@ class AutonomousCore:
             flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
             fd = os.open(filename, flags, dir_fd=directory_fd)
             metadata = os.fstat(fd)
-            if not __import__("stat").S_ISREG(metadata.st_mode):
+            if not stat.S_ISREG(metadata.st_mode):
                 raise AutonomousCoreError("INVALID_STATE_FILE_TYPE")
             if metadata.st_size > max_bytes:
                 raise AutonomousCoreError("STATE_FILE_TOO_LARGE")
