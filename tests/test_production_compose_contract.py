@@ -83,7 +83,7 @@ def test_production_compose_has_private_tor_and_open_ipfs_swarm():
     assert 'cap_add:' in compose and '      - SETUID' in compose and '      - SETGID' in compose
     assert '      - DAC_READ_SEARCH' in compose
     assert '"enabled": true' in discovery
-    assert '"api_url": "http://127.0.0.1:5001"' in discovery
+    assert '"api": "http://127.0.0.1:5001"' in discovery
     assert '"libp2p"' in discovery
 
 
