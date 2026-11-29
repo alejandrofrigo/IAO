@@ -103,7 +103,10 @@ services:
   # Kubo runs in the same private namespace. Its API is loopback-only from the
   # host's perspective (port 5001 is never published); only the swarm is open.
   ipfs:
-    image: ipfs/kubo:v0.42.0
+    build:
+      context: .
+      dockerfile: deploy/ipfs/Dockerfile
+    image: iao-ipfs:production
     network_mode: "service:iao"
     depends_on:
       iao:
@@ -114,9 +117,6 @@ services:
     environment:
       IPFS_PATH: /data/ipfs
       IPFS_PROFILE: server
-      IPFS_SWARM_PORT: "4001"
-      IPFS_API_PORT: "5001"
-      IPFS_GATEWAY_PORT: "8181"
     command: ["daemon", "--migrate=true", "--enable-gc", "--routing=dhtclient"]
     volumes:
       - ipfs-data:/data/ipfs
