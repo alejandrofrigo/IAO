@@ -631,6 +631,12 @@ def test_public_federation_plane_starts_without_production_chat_auth(monkeypatch
             "http://" + "c" * 56 + ".onion/fed/v1/message"
         )
         assert client.get("/fed/v1/identity").status_code == 200
+        status = client.get("/fed/v1/status")
+        assert status.status_code == 200
+        assert status.json()["onion_service_published"] is True
+        assert status.json()["private_chat_authentication"] == "BLOCKED_UNTIL_OIDC_ACCEPTED"
+        assert status.json()["peer_trust_confirmed"] is False
+        assert status.json()["auto_enrollment_enabled"] is False
 
     # Public federation has its own read-only store/registry path; it does not
     # silently enable the operator-authenticated chat service.
