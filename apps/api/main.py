@@ -749,6 +749,50 @@ def federation_identity():
         return _federation_json(503, {"error": "FEDERATION_UNAVAILABLE"})
 
 
+@app.get("/fed/v1/status")
+def federation_status():
+    """Expose aggregate P2P health without peer addresses, secrets or trust grants."""
+    try:
+        node = _get_federation_node()
+        from omega.external_network import network_status
+        state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+        discovery = network_status(state_dir / "external-network")
+        workers = _federation_worker_health()
+        verified_onion_peers = int(discovery.get("verified_onion_peer_count", 0))
+        return _federation_json(200, {
+            "protocol": "iao-federation-status",
+            "version": 1,
+            "node_id": node.node_id,
+            "status": (
+                "ONION_IDENTITY_VERIFIED_UNENROLLED"
+                if verified_onion_peers else "DISCOVERING_OR_UNVERIFIED"
+            ),
+            "onion_service_published": bool(_federation_public_origin()),
+            "candidate_count": int(discovery.get("candidate_count", 0)),
+            "p2p_peer_count": int(discovery.get("p2p_peer_count", 0)),
+            "protocol_peer_count": int(discovery.get("protocol_peer_count", 0)),
+            "verified_onion_peer_count": verified_onion_peers,
+            "external_connectivity_confirmed": (
+                discovery.get("external_connectivity_confirmed") is True
+            ),
+            "peer_trust_confirmed": False,
+            "auto_enrollment_enabled": False,
+            "remote_code_execution": False,
+            "private_data_access": False,
+            "workers": {
+                key: bool(value.get("worker_running"))
+                for key, value in workers.get("workers", {}).items()
+            },
+            "private_chat_authentication": (
+                "BLOCKED_UNTIL_OIDC_ACCEPTED"
+                if os.environ.get("APP_ENV", "").strip().lower() == "production"
+                else "NON_PRODUCTION"
+            ),
+        })
+    except Exception:
+        return _federation_json(503, {"error": "FEDERATION_STATUS_UNAVAILABLE"})
+
+
 @app.post("/fed/v1/handshake")
 async def federation_handshake(request: Request):
     try:
