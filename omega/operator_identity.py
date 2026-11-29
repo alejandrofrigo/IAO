@@ -139,6 +139,26 @@ class OperatorIdentityAuthority:
                 );
                 CREATE INDEX IF NOT EXISTS operator_session_challenge_expiry
                     ON operator_session_challenges(expires_at);
+                CREATE TABLE IF NOT EXISTS operator_oidc_subject_bindings (
+                    issuer_digest TEXT NOT NULL,
+                    subject_digest TEXT NOT NULL UNIQUE,
+                    identity_id TEXT NOT NULL REFERENCES operator_identities(identity_id),
+                    key_version INTEGER NOT NULL CHECK(key_version >= 1),
+                    bound_at REAL NOT NULL,
+                    PRIMARY KEY(issuer_digest, subject_digest)
+                );
+                CREATE TABLE IF NOT EXISTS operator_oidc_challenges (
+                    challenge_digest TEXT PRIMARY KEY,
+                    identity_id TEXT NOT NULL REFERENCES operator_identities(identity_id),
+                    issuer_digest TEXT NOT NULL,
+                    subject_digest TEXT NOT NULL,
+                    signing_payload BLOB NOT NULL,
+                    key_version INTEGER NOT NULL CHECK(key_version >= 1),
+                    expires_at REAL NOT NULL,
+                    consumed_at REAL
+                );
+                CREATE INDEX IF NOT EXISTS operator_oidc_challenge_expiry
+                    ON operator_oidc_challenges(expires_at);
                 CREATE TABLE IF NOT EXISTS operator_session_bindings (
                     identity_id TEXT PRIMARY KEY REFERENCES operator_identities(identity_id),
                     subject_digest TEXT NOT NULL UNIQUE,
@@ -1039,6 +1059,218 @@ class OperatorIdentityAuthority:
             "authority": "OPERATOR_AUTHENTICATED_READ_ONLY",
             "scopes": [],
             "key_version": row["key_version"],
+        }
+
+    def _oidc_digest(self, value: str) -> str:
+        if not isinstance(self.subject_digest_key, bytes) or len(self.subject_digest_key) < 32:
+            raise OperatorIdentityError("OPERATOR_OIDC_BINDING_UNAVAILABLE", 503)
+        return hmac.new(
+            self.subject_digest_key,
+            b"IAO-OIDC-IDENTITY-DIGEST-V1\x00" + value.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+
+    def create_oidc_association_challenge(
+        self, issuer: Any, subject: Any, *, ttl_seconds: int = 90,
+    ) -> dict[str, Any]:
+        """Create a one-time dual-key proof to bind a verified IdP identity to the existing root."""
+        if (
+            not isinstance(issuer, str) or not issuer.startswith("https://")
+            or len(issuer) > 2048 or not isinstance(subject, str)
+            or not subject or len(subject) > 512
+        ):
+            raise OperatorIdentityError("INVALID_OIDC_IDENTITY", 400)
+        if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 30 <= ttl_seconds <= 90:
+            raise OperatorIdentityError("INVALID_OIDC_BINDING_TTL")
+        issuer_digest = self._oidc_digest("issuer:" + issuer)
+        subject_digest = self._oidc_digest("subject:" + issuer + "\x00" + subject)
+        now = time.time()
+        expires_at = now + ttl_seconds
+        handle = secrets.token_urlsafe(32)
+        with self.lock, self._database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute(
+                    "DELETE FROM operator_oidc_challenges WHERE expires_at<=?",
+                    (now,),
+                )
+                row = db.execute(
+                    """SELECT i.identity_id,i.key_version,i.root_public_key_pem,
+                    b.device_id,b.device_public_key_pem,b.key_version AS device_key_version
+                    FROM operator_identities i
+                    JOIN primary_device_bindings b ON b.identity_id=i.identity_id
+                    WHERE i.status='ACTIVE'"""
+                ).fetchone()
+                if row is None or row["key_version"] != row["device_key_version"]:
+                    raise OperatorIdentityError("PRIMARY_DEVICE_NOT_AUTHORIZED", 403)
+                existing = db.execute(
+                    """SELECT identity_id,key_version FROM operator_oidc_subject_bindings
+                    WHERE issuer_digest=? AND subject_digest=?""",
+                    (issuer_digest, subject_digest),
+                ).fetchone()
+                if existing is not None and (
+                    existing["identity_id"] != row["identity_id"]
+                    or existing["key_version"] != row["key_version"]
+                ):
+                    raise OperatorIdentityError("OIDC_IDENTITY_ALREADY_BOUND", 409)
+                root_key = serialization.load_pem_public_key(row["root_public_key_pem"].encode("ascii"))
+                root_der = root_key.public_bytes(
+                    serialization.Encoding.DER,
+                    serialization.PublicFormat.SubjectPublicKeyInfo,
+                )
+                device_key = serialization.load_pem_public_key(row["device_public_key_pem"].encode("ascii"))
+                device_der = device_key.public_bytes(
+                    serialization.Encoding.DER,
+                    serialization.PublicFormat.SubjectPublicKeyInfo,
+                )
+                nonce = secrets.token_hex(32)
+                payload = json.dumps({
+                    "device_key_digest": hashlib.sha256(device_der).hexdigest(),
+                    "expires_at": int(expires_at),
+                    "identity_digest": hashlib.sha256(row["identity_id"].encode("ascii")).hexdigest(),
+                    "issuer_digest": issuer_digest,
+                    "key_version": row["key_version"],
+                    "nonce": nonce,
+                    "protocol": "IAO-OIDC-ROOT-DEVICE-BINDING-V1",
+                    "root_key_digest": hashlib.sha256(root_der).hexdigest(),
+                    "subject_digest": subject_digest,
+                }, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+                db.execute(
+                    """INSERT INTO operator_oidc_challenges
+                    (challenge_digest,identity_id,issuer_digest,subject_digest,
+                     signing_payload,key_version,expires_at)
+                    VALUES(?,?,?,?,?,?,?)""",
+                    (self._digest(handle), row["identity_id"], issuer_digest,
+                     subject_digest, payload, row["key_version"], expires_at),
+                )
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        return {
+            "challenge": handle,
+            "signing_payload": base64.urlsafe_b64encode(payload).decode("ascii").rstrip("="),
+            "expires_at": int(expires_at),
+            "protocol": "IAO-OIDC-ROOT-DEVICE-BINDING-V1",
+        }
+
+    def complete_oidc_association(
+        self, challenge: Any, root_signature: bytes, device_signature: bytes,
+        token_key: str, *, ttl_seconds: int = 900, device_owner_binding=None,
+    ) -> dict[str, Any]:
+        """Bind the verified issuer subject only after both existing authority keys sign."""
+        if not isinstance(challenge, str) or not 32 <= len(challenge) <= 128:
+            raise OperatorIdentityError("INVALID_OIDC_BINDING_CHALLENGE")
+        if (
+            not isinstance(root_signature, bytes) or not 64 <= len(root_signature) <= 80
+            or not isinstance(device_signature, bytes) or not 64 <= len(device_signature) <= 80
+        ):
+            raise OperatorIdentityError("INVALID_OIDC_BINDING_SIGNATURE", 401)
+        if not isinstance(token_key, str) or not token_key:
+            raise OperatorIdentityError("OPERATOR_LOGIN_UNAVAILABLE", 503)
+        if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 60 <= ttl_seconds <= 900:
+            raise OperatorIdentityError("INVALID_OPERATOR_LOGIN_TTL")
+        now = time.time()
+        with self.lock, self._database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute(
+                    """SELECT c.*,i.root_public_key_pem,i.key_version AS active_key_version,
+                    i.status,b.device_public_key_pem,b.device_id,b.key_version AS device_key_version
+                    FROM operator_oidc_challenges c
+                    JOIN operator_identities i ON i.identity_id=c.identity_id
+                    JOIN primary_device_bindings b ON b.identity_id=i.identity_id
+                    WHERE c.challenge_digest=?""",
+                    (self._digest(challenge),),
+                ).fetchone()
+                if row is None:
+                    raise OperatorIdentityError("INVALID_OIDC_BINDING_CHALLENGE", 404)
+                if row["consumed_at"] is not None:
+                    raise OperatorIdentityError("OIDC_BINDING_REPLAYED", 409)
+                if row["expires_at"] <= now:
+                    raise OperatorIdentityError("OIDC_BINDING_EXPIRED", 401)
+                if (
+                    row["status"] != "ACTIVE"
+                    or row["key_version"] != row["active_key_version"]
+                    or row["key_version"] != row["device_key_version"]
+                ):
+                    raise OperatorIdentityError("OPERATOR_AUTHORITY_CHANGED", 409)
+                try:
+                    root_key = serialization.load_pem_public_key(row["root_public_key_pem"].encode("ascii"))
+                    device_key = serialization.load_pem_public_key(row["device_public_key_pem"].encode("ascii"))
+                    root_key.verify(
+                        root_signature, ROOT_SIGNATURE_DOMAIN + row["signing_payload"],
+                        ec.ECDSA(hashes.SHA256()),
+                    )
+                    device_key.verify(
+                        device_signature,
+                        b"IAO-OIDC-DEVICE-BINDING-V1\x00" + row["signing_payload"],
+                        ec.ECDSA(hashes.SHA256()),
+                    )
+                except (InvalidSignature, ValueError, TypeError):
+                    raise OperatorIdentityError("INVALID_OIDC_BINDING_SIGNATURE", 401) from None
+                prior = db.execute(
+                    """SELECT identity_id,key_version FROM operator_oidc_subject_bindings
+                    WHERE subject_digest=?""",
+                    (row["subject_digest"],),
+                ).fetchone()
+                if prior is not None and (
+                    prior["identity_id"] != row["identity_id"]
+                    or prior["key_version"] != row["key_version"]
+                ):
+                    raise OperatorIdentityError("OIDC_IDENTITY_ALREADY_BOUND", 409)
+                owner_context = (
+                    device_owner_binding("operator:" + row["identity_id"], row["device_public_key_pem"])
+                    if device_owner_binding is not None else nullcontext()
+                )
+                with owner_context:
+                    changed = db.execute(
+                        """UPDATE operator_oidc_challenges SET consumed_at=?
+                        WHERE challenge_digest=? AND consumed_at IS NULL AND expires_at>?""",
+                        (now, self._digest(challenge), now),
+                    ).rowcount
+                    if changed != 1:
+                        raise OperatorIdentityError("OIDC_BINDING_REPLAYED", 409)
+                    db.execute(
+                        """INSERT INTO operator_oidc_subject_bindings
+                        (issuer_digest,subject_digest,identity_id,key_version,bound_at)
+                        VALUES(?,?,?,?,?)
+                        ON CONFLICT(issuer_digest,subject_digest) DO UPDATE SET
+                        key_version=excluded.key_version,bound_at=excluded.bound_at""",
+                        (row["issuer_digest"], row["subject_digest"], row["identity_id"],
+                         row["key_version"], now),
+                    )
+                    subject = "operator:" + row["identity_id"]
+                    token = __import__("omega.auth", fromlist=["issue_token"]).issue_token(
+                        token_key, subject, [], ttl=ttl_seconds, now=now,
+                    )
+                    subject_digest = self._session_subject_digest(subject)
+                    session_digest = self._session_credential_digest(token)
+                    db.execute(
+                        """INSERT INTO operator_session_bindings
+                        (identity_id,subject_digest,session_digest,key_version,bound_at)
+                        VALUES(?,?,?,?,?)
+                        ON CONFLICT(identity_id) DO UPDATE SET
+                        subject_digest=excluded.subject_digest,
+                        session_digest=excluded.session_digest,
+                        key_version=excluded.key_version,bound_at=excluded.bound_at""",
+                        (row["identity_id"], subject_digest, session_digest,
+                         row["key_version"], now),
+                    )
+                    db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        return {
+            "access_token": token,
+            "token_type": "Bearer",
+            "expires_in": ttl_seconds,
+            "authority": "OPERATOR_AUTHENTICATED_READ_ONLY",
+            "scopes": [],
+            "key_version": row["key_version"],
+            "oidc_associated": True,
         }
 
     def _session_subject_digest(self, subject: Any) -> str:
