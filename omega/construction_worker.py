@@ -110,9 +110,13 @@ class ConstructionWorkerRuntime:
         except Exception as exc:
             model = None
             self.last_error = type(exc).__name__
+        queue = CognitiveQueue(self.store)
+        # Deterministic planning must continue even when no model credentials
+        # are configured. The durable proposal waits in QUEUED state until a
+        # cognitive adapter becomes available; no source changes are made.
+        self.planner = ConstructionPlanner(self.core, queue)
         if model is not None:
             self.model_provider = getattr(model, "provider", "configured_adapter")
-            queue = CognitiveQueue(self.store)
             try:
                 lease_seconds = int(os.environ.get("IAO_COGNITIVE_LEASE_SECONDS", "90"))
             except ValueError:
@@ -124,7 +128,6 @@ class ConstructionWorkerRuntime:
                 lease_seconds=lease_seconds,
                 heartbeat_callback=self._heartbeat,
             )
-            self.planner = ConstructionPlanner(self.core, queue)
             self.store.audit(
                 "construction-worker", "COGNITIVE_PROPOSAL_WORKER_ENABLED",
                 "cognitive-queue", provider=self.model_provider,
