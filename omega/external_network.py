@@ -23,6 +23,7 @@ MAX_ITEMS = 1000
 DEFAULT_INTERVAL = 1800
 STALE_AFTER_SECONDS = 7 * 24 * 60 * 60
 PRUNE_AFTER_SECONDS = 30 * 24 * 60 * 60
+ONION_VERIFICATION_TTL_SECONDS = 600
 _LOCK = threading.Lock()
 _THREAD: threading.Thread | None = None
 _STOP_EVENT: threading.Event | None = None
@@ -703,11 +704,21 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
     candidates = registry["candidates"]
     p2p = registry.get("p2p_peers", {})
     protocol = registry.get("protocol_peers", {})
+    now_epoch = time.time()
     verified_onion_peers = sum(
         1 for item in candidates.values()
         if isinstance(item, dict)
         and item.get("source") == "tor_onion_directories"
         and item.get("identity_verified") is True
+        and isinstance(item.get("verified_at"), (int, float))
+        and not isinstance(item.get("verified_at"), bool)
+        and math.isfinite(float(item["verified_at"]))
+        and now_epoch - float(item["verified_at"]) <= ONION_VERIFICATION_TTL_SECONDS
+        and isinstance(item.get("identity_publication"), dict)
+        and isinstance(item["identity_publication"].get("lease_expires_at"), (int, float))
+        and not isinstance(item["identity_publication"].get("lease_expires_at"), bool)
+        and math.isfinite(float(item["identity_publication"]["lease_expires_at"]))
+        and float(item["identity_publication"]["lease_expires_at"]) > now_epoch
     )
     status = "degraded" if last_cycle and last_cycle.get("source_errors", 0) else (
         "observed" if last_cycle else "unknown"
