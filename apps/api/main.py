@@ -303,7 +303,7 @@ def _start_construction_planner(service):
 
         planner = ConstructionPlanner(core, CognitiveQueue(service.store))
         try:
-            interval = float(os.environ.get("IAO_CONSTRUCTION_PLANNER_INTERVAL_SECONDS", "3600"))
+            interval = float(os.environ.get("IAO_CONSTRUCTION_PLANNER_INTERVAL_SECONDS", "86400"))
         except ValueError:
             interval = 3600.0
         interval = max(300.0, min(86400.0, interval))
