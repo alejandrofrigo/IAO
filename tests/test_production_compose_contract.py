@@ -43,3 +43,40 @@ def test_construction_worker_is_independent_and_has_heartbeat_healthcheck():
     assert "heartbeat_epoch" in worker
     assert "restart: unless-stopped" in worker
     assert "iao-state:/var/lib/iao" in worker
+
+
+
+def test_production_compose_has_private_tor_and_open_ipfs_swarm():
+    compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
+    tor_dockerfile = (ROOT / "deploy" / "tor" / "Dockerfile").read_text(encoding="utf-8")
+    torrc = (ROOT / "deploy" / "tor" / "torrc").read_text(encoding="utf-8")
+    discovery = (ROOT / "config" / "network-discovery.production.json").read_text(
+        encoding="utf-8"
+    )
+    assert 'IAO_TOR_SOCKS_HOST: 127.0.0.1' in compose
+    assert 'IAO_TOR_SOCKS_PORT: "9050"' in compose
+    assert 'IAO_FEDERATION_PUBLIC_PEERING: "true"' in compose
+    assert 'IAO_TOR_HIDDEN_SERVICE_HOSTNAME_FILE: /run/iao-onion/hostname' in compose
+    assert 'network_mode: "service:iao"' in compose
+    assert 'image: ipfs/kubo:v0.42.0' in compose
+    assert '"4001:4001/tcp"' in compose
+    assert '"4001:4001/udp"' in compose
+    assert '"127.0.0.1:5001:5001"' not in compose
+    assert 'tor-state:/var/lib/tor' in compose
+    assert 'ipfs-data:/data/ipfs' in compose
+    assert 'onion-published:/run/iao-onion:ro' in compose
+    assert 'HiddenServiceVersion 3' in torrc
+    assert 'HiddenServicePort 80 127.0.0.1:8080' in torrc
+    assert 'SocksPort 127.0.0.1:9050' in torrc
+    assert 'ExitPolicy reject *:*' in torrc
+    assert 'USER debian-tor' in tor_dockerfile
+    assert '"enabled": true' in discovery
+    assert '"api": "http://127.0.0.1:5001"' in discovery
+    assert '"libp2p"' in discovery
+
+
+def test_production_compose_does_not_publish_tor_socks_or_ipfs_api():
+    compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
+    assert '"9050:9050' not in compose
+    assert '"5001:5001' not in compose
+    assert '"8181:8181' not in compose
