@@ -3,6 +3,8 @@ import os
 import stat
 import threading
 import uuid
+import fcntl
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -21,7 +23,50 @@ class AutonomousCore:
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.worker = None
+        self._worker_lock_fd = None
         self._load()
+
+    @contextmanager
+    def _process_lock(self):
+        """Serialize state transactions across threads and independent processes."""
+        directory_fd = self._state_directory_fd()
+        lock_fd = None
+        try:
+            flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+            lock_fd = os.open(".autonomous-core.lock", flags, 0o600, dir_fd=directory_fd)
+            os.fchmod(lock_fd, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            if lock_fd is not None:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                os.close(lock_fd)
+            os.close(directory_fd)
+
+    def _acquire_worker_lease(self):
+        """Acquire the single-worker lease without waiting behind another process."""
+        directory_fd = self._state_directory_fd()
+        try:
+            flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(".autonomous-worker.lock", flags, 0o600, dir_fd=directory_fd)
+            os.fchmod(fd, 0o600)
+        finally:
+            os.close(directory_fd)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            return False
+        self._worker_lock_fd = fd
+        return True
+
+    def _release_worker_lease(self):
+        fd, self._worker_lock_fd = self._worker_lock_fd, None
+        if fd is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
 
     def _now(self):
         return datetime.now(timezone.utc).isoformat()
