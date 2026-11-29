@@ -636,3 +636,20 @@ def test_public_federation_plane_starts_without_production_chat_auth(monkeypatch
     # silently enable the operator-authenticated chat service.
     assert main._service is None
     assert main._runtime_startup_status["reason"] == "PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED"
+
+
+
+def test_federation_health_distinguishes_verified_onion_identity_from_peer_trust(monkeypatch):
+    from omega import external_network
+
+    monkeypatch.setattr(external_network, "network_status", lambda *_: {
+        "status": "observed",
+        "verified_onion_peer_count": 1,
+        "external_connectivity_confirmed": True,
+        "cryptographic_trust_confirmed": False,
+    })
+    health = main._federation_worker_health()
+    assert health["status"] == "onion_identity_verified_unenrolled"
+    assert health["verified_onion_peer_count"] == 1
+    assert health["peer_connectivity_confirmed"] is True
+    assert health["peer_trust_confirmed"] is False
