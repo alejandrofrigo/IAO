@@ -53,3 +53,14 @@ def test_worker_starts_read_only_core_without_model_and_stops_cleanly(tmp_path, 
     assert not thread.is_alive()
     assert result["code"] == 0
     assert runtime.store is not None
+
+
+def test_worker_reports_stopped_when_required_audit_key_is_missing(tmp_path, monkeypatch):
+    monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path))
+    monkeypatch.delenv("AUDIT_HMAC_KEY", raising=False)
+    runtime = ConstructionWorkerRuntime()
+
+    assert runtime.run() == 78
+    payload = json.loads(runtime.status_path.read_text(encoding="utf-8"))
+    assert payload["running"] is False
+    assert payload["last_error"] == "AUDIT_HMAC_KEY_NOT_CONFIGURED"
