@@ -13,7 +13,7 @@ import os
 import re
 import secrets
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -40,6 +40,17 @@ def _configuration():
     )
     return issuer, client_id, redirect_uri, allowed
 
+
+
+def _return_uri():
+    value = os.environ.get("IAO_OIDC_RETURN_URI", "").strip()
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme != "https" or not parsed.hostname
+        or parsed.username or parsed.password or parsed.query or parsed.fragment
+    ):
+        raise ValueError("OIDC_RETURN_URI_CONFIGURATION_INVALID")
+    return value
 
 def _client():
     from omega.oidc_client import OIDCAuthorizationCodeClient
@@ -162,15 +173,19 @@ def oidc_callback(request: Request):
         if status < 400 or status > 599:
             status = 503
         return _failure(code, status)
-    response = JSONResponse(
-        status_code=202,
-        content={
-            "status": "identity_verified_operator_proof_required",
-            "authority": identity["authority"],
-            "operator_proof": challenge,
-            "iao_session_issued": False,
-        },
-        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    try:
+        return_uri = _return_uri()
+    except ValueError:
+        return _failure("OIDC_RETURN_URI_CONFIGURATION_INVALID", 503)
+    fragment = urlencode({
+        "iao_oidc_challenge": challenge["challenge"],
+        "iao_oidc_payload": challenge["signing_payload"],
+    })
+    response = RedirectResponse(
+        return_uri + "#" + fragment,
+        status_code=303,
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache",
+                 "Referrer-Policy": "no-referrer"},
     )
     response.delete_cookie(
         _COOKIE, path="/v1/oidc", secure=True, httponly=True, samesite="lax",
