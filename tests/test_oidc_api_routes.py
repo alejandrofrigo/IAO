@@ -48,6 +48,7 @@ def test_start_redirects_to_discovered_provider_and_sets_secure_cookie(monkeypat
     monkeypatch.setenv("IAO_OIDC_ISSUER", "https://issuer.test")
     monkeypatch.setenv("IAO_OIDC_CLIENT_ID", "iao")
     monkeypatch.setenv("IAO_OIDC_REDIRECT_URI", "https://iao.test/v1/oidc/callback")
+    monkeypatch.setenv("IAO_OIDC_RETURN_URI", "https://public.example/IAO/")
     monkeypatch.setattr(
         "omega.oidc_provider.discover_provider",
         lambda *args, **kwargs: {"issuer": "https://issuer.test"},
@@ -110,14 +111,13 @@ def test_callback_returns_dual_key_operator_proof_without_exposing_subject(monke
         query=b"code=auth-code&state=state-value",
         cookie="__Secure-iao_oidc_binding=" + "b" * 48,
     ))
-    payload = json.loads(response.body)
-    assert response.status_code == 202
-    assert payload["status"] == "identity_verified_operator_proof_required"
-    assert payload["authority"] == "OIDC_IDENTITY_ONLY"
-    assert payload["operator_proof"]["protocol"] == "IAO-OIDC-ROOT-DEVICE-BINDING-V1"
-    assert payload["iao_session_issued"] is False
-    assert "private-subject" not in response.body.decode()
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("https://public.example/IAO/#")
+    assert "iao_oidc_challenge=" in response.headers["location"]
+    assert "iao_oidc_payload=" in response.headers["location"]
+    assert "private-subject" not in response.headers["location"]
     assert "set-cookie" in response.headers
+    assert "max-age=0" in response.headers["set-cookie"]
 
 
 def test_callback_rejects_duplicate_or_unexpected_parameters():
