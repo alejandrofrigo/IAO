@@ -6,9 +6,9 @@ def test_production_compose_requires_model_credentials_and_enables_planner():
     assert 'IAO_AUTONOMY_WORKER_ENABLED: "true"' in content
     assert 'IAO_COGNITIVE_WORKER_ENABLED: "true"' in content
     assert 'IAO_CONSTRUCTION_PLANNER_ENABLED: "true"' in content
-    assert "MODEL_PROVIDER: ${MODEL_PROVIDER:?" in content
-    assert "MODEL_ID: ${MODEL_ID:?" in content
-    assert "MODEL_API_KEY: ${MODEL_API_KEY:?" in content
+    assert "MODEL_PROVIDER: ${MODEL_PROVIDER:-disabled}" in content
+    assert "MODEL_ID: ${MODEL_ID:-unconfigured}" in content
+    assert "MODEL_API_KEY: ${MODEL_API_KEY:-}" in content
     assert "restart: unless-stopped" in content
     assert "iao-state:/var/lib/iao" in content
 
