@@ -69,7 +69,7 @@ def test_cognitive_queue_additively_migrates_existing_table(tmp_path):
             "PRAGMA table_info(cognitive_task)"
         )
     }
-    assert {"correlation_id", "idempotency_key", "request_digest", "attempt_count", "max_attempts", "next_attempt_at", "last_error_code"} <= columns
+    assert {"correlation_id", "idempotency_key", "request_digest", "attempt_count", "max_attempts", "next_attempt_at", "last_error_code", "lease_token"} <= columns
     store.close()
 
 
@@ -177,7 +177,7 @@ def test_cognitive_queue_reclaims_expired_lease_after_worker_restart(tmp_path):
     assert recovered["id"] == task_id
     assert recovered["lease_owner"] == "worker-after-restart"
     assert recovered_queue.finish(
-        task_id, "worker-before-restart", error_code="STALE",
+        task_id, "worker-before-restart", first["lease_token"], error_code="STALE",
     ) is False
     assert recovered_queue.get(task_id, "operator:test")["state"] == "RUNNING"
     assert any(
@@ -193,19 +193,19 @@ def test_cognitive_queue_renews_only_current_unexpired_lease(tmp_path):
     task_id = queue.submit("operator:test", "Renovar lease")
     claimed = queue.claim("worker-a", lease_seconds=10)
     assert claimed["id"] == task_id
-    assert queue.renew_lease(task_id, "worker-a", 30) is True
+    assert queue.renew_lease(task_id, "worker-a", claimed["lease_token"], 30) is True
     with store.lock:
         lease = store.db.execute(
             "SELECT lease_until FROM cognitive_task WHERE id=?", (task_id,)
         ).fetchone()["lease_until"]
     assert datetime.fromisoformat(lease) > datetime.now(timezone.utc)
-    assert queue.renew_lease(task_id, "worker-b", 30) is False
+    assert queue.renew_lease(task_id, "worker-b", claimed["lease_token"], 30) is False
     with store.lock:
         store.db.execute(
             "UPDATE cognitive_task SET lease_until=? WHERE id=?",
             ("2000-01-01T00:00:00+00:00", task_id),
         )
-    assert queue.renew_lease(task_id, "worker-a", 30) is False
+    assert queue.renew_lease(task_id, "worker-a", claimed["lease_token"], 30) is False
     assert any(
         event["event_type"] == "COGNITIVE_TASK_LEASE_RENEWED"
         for event in store._all_events()
@@ -219,7 +219,7 @@ def test_cognitive_queue_rejects_stale_worker_completion(tmp_path):
     task_id = queue.submit("operator:test", "Objetivo")
     claimed = queue.claim("worker-a", lease_seconds=10)
     assert claimed["id"] == task_id
-    assert queue.finish(task_id, "worker-b", error_code="SHOULD_NOT_WRITE") is False
+    assert queue.finish(task_id, "worker-b", claimed["lease_token"], error_code="SHOULD_NOT_WRITE") is False
     assert queue.get(task_id, "operator:test")["state"] == "RUNNING"
     store.close()
 
@@ -232,7 +232,7 @@ def test_cognitive_queue_retries_transient_failures_with_bounded_backoff(tmp_pat
 
     first = queue.claim("worker-a", lease_seconds=30)
     assert first["attempt_count"] == 1
-    assert queue.finish(task_id, "worker-a", error_code="MODEL_PROVIDER_FAILURE") is True
+    assert queue.finish(task_id, "worker-a", first["lease_token"], error_code="MODEL_PROVIDER_FAILURE") is True
     scheduled = queue.get(task_id, "operator:test")
     assert scheduled["state"] == "QUEUED"
     assert scheduled["attempt_count"] == 1
@@ -247,7 +247,7 @@ def test_cognitive_queue_retries_transient_failures_with_bounded_backoff(tmp_pat
         )
     second = queue.claim("worker-b", lease_seconds=30)
     assert second["attempt_count"] == 2
-    assert queue.finish(task_id, "worker-b", error_code="MODEL_TIMEOUT") is True
+    assert queue.finish(task_id, "worker-b", second["lease_token"], error_code="MODEL_TIMEOUT") is True
 
     with store.lock:
         store.db.execute(
@@ -256,7 +256,7 @@ def test_cognitive_queue_retries_transient_failures_with_bounded_backoff(tmp_pat
         )
     third = queue.claim("worker-c", lease_seconds=30)
     assert third["attempt_count"] == 3
-    assert queue.finish(task_id, "worker-c", error_code="MODEL_PROVIDER_FAILURE") is True
+    assert queue.finish(task_id, "worker-c", third["lease_token"], error_code="MODEL_PROVIDER_FAILURE") is True
     failed = queue.get(task_id, "operator:test")
     assert failed["state"] == "FAILED"
     assert failed["error_code"] == "RETRY_EXHAUSTED"
@@ -271,7 +271,7 @@ def test_cognitive_queue_does_not_retry_invalid_model_proposals(tmp_path):
     task_id = queue.submit("operator:test", "No reintentar propuesta inválida")
     claimed = queue.claim("worker-a", lease_seconds=30)
     assert claimed["id"] == task_id
-    assert queue.finish(task_id, "worker-a", error_code="INVALID_MODEL_PROPOSAL") is True
+    assert queue.finish(task_id, "worker-a", claimed["lease_token"], error_code="INVALID_MODEL_PROPOSAL") is True
     result = queue.get(task_id, "operator:test")
     assert result["state"] == "FAILED"
     assert result["error_code"] == "INVALID_MODEL_PROPOSAL"
@@ -376,3 +376,29 @@ def test_sqlite_cognitive_claim_is_exclusive_across_processes(tmp_path):
     assert current["state"] == "RUNNING"
     assert current["lease_owner"] == winners[0][0]
     reopened.close()
+
+
+def test_cognitive_queue_rejects_stale_attempt_from_same_worker_id(tmp_path):
+    store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    queue = CognitiveQueue(store)
+    task_id = queue.submit("operator:test", "Fencing por intento")
+    old_claim = queue.claim("reused-worker", lease_seconds=10)
+    with store.lock:
+        store.db.execute(
+            "UPDATE cognitive_task SET lease_until=? WHERE id=?",
+            ("2000-01-01T00:00:00+00:00", task_id),
+        )
+    new_claim = queue.claim("reused-worker", lease_seconds=30)
+    assert new_claim["lease_token"] != old_claim["lease_token"]
+    assert queue.finish(
+        task_id, "reused-worker", old_claim["lease_token"],
+        error_code="STALE_OLD_ATTEMPT",
+    ) is False
+    assert queue.renew_lease(
+        task_id, "reused-worker", old_claim["lease_token"], 30,
+    ) is False
+    assert queue.finish(
+        task_id, "reused-worker", new_claim["lease_token"],
+        error_code="MODEL_PROVIDER_FAILURE",
+    ) is True
+    store.close()
