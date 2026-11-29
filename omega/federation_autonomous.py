@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 MAX_PEERS_PER_CYCLE = 20
+ONION_VERIFICATION_TTL_SECONDS = 600
 
 
 def _write_registry(path: Path, data: dict[str, Any]) -> None:
@@ -265,6 +266,31 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
     if (not isinstance(data, dict) or data.get("schema") != 1
             or not isinstance(data.get("candidates"), dict)):
         raise RuntimeError("EXTERNAL_NETWORK_REGISTRY_INVALID")
+    now = time.time()
+    for item in data["candidates"].values():
+        if (not isinstance(item, dict)
+                or item.get("source") != "tor_onion_directories"
+                or item.get("identity_verified") is not True
+                or item.get("enrolled") is True):
+            continue
+        publication = item.get("identity_publication")
+        verified_at = item.get("verified_at")
+        lease = publication.get("lease_expires_at") if isinstance(publication, dict) else None
+        fresh = (
+            isinstance(verified_at, (int, float))
+            and not isinstance(verified_at, bool)
+            and math.isfinite(float(verified_at))
+            and now - float(verified_at) <= ONION_VERIFICATION_TTL_SECONDS
+            and isinstance(lease, (int, float))
+            and not isinstance(lease, bool)
+            and math.isfinite(float(lease))
+            and float(lease) > now
+        )
+        if not fresh:
+            item["status"] = "STALE_UNVERIFIED"
+            item["identity_verified"] = False
+            item["identity_verification"] = "REVERIFICATION_REQUIRED"
+            item["enrollment_status"] = "REVERIFICATION_REQUIRED"
     candidates = [
         item for item in data["candidates"].values()
         if isinstance(item, dict)
