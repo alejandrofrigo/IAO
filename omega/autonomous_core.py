@@ -100,13 +100,15 @@ class AutonomousCore:
             os.close(directory_fd)
 
     def _load(self):
-        try:
-            data = self._read_json(self.tasks_path.name)
-        except FileNotFoundError:
-            self._save({"version": 1, "tasks": []})
-            data = self._read_json(self.tasks_path.name)
-        if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
-            raise AutonomousCoreError("INVALID_TASK_DATABASE")
+        # Protect first-run initialization from racing constructors in other processes.
+        with self._process_lock():
+            try:
+                data = self._read_json(self.tasks_path.name)
+            except FileNotFoundError:
+                self._save({"version": 1, "tasks": []})
+                data = self._read_json(self.tasks_path.name)
+            if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
+                raise AutonomousCoreError("INVALID_TASK_DATABASE")
 
     def recover_interrupted_tasks(self):
         """Requeue RUNNING tasks after this process owns the worker lock."""
@@ -195,8 +197,13 @@ class AutonomousCore:
                   "details": details, "policy": POLICY}
         payload = (json.dumps(record, sort_keys=True) + "\n").encode("utf-8")
         directory_fd = self._state_directory_fd()
+        lock_fd = None
         fd = None
         try:
+            lock_flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+            lock_fd = os.open(".events.lock", lock_flags, 0o600, dir_fd=directory_fd)
+            os.fchmod(lock_fd, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
             flags = os.O_CREAT | os.O_APPEND | os.O_WRONLY
             flags |= getattr(os, "O_NOFOLLOW", 0)
             fd = os.open(self.events_path.name, flags, 0o600, dir_fd=directory_fd)
@@ -206,6 +213,9 @@ class AutonomousCore:
         finally:
             if fd is not None:
                 os.close(fd)
+            if lock_fd is not None:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                os.close(lock_fd)
             os.close(directory_fd)
 
     def submit(self, kind, payload=None, source="IAO", created_at=None):
