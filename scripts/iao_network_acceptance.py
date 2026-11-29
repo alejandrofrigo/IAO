@@ -2,8 +2,8 @@
 """Live acceptance probe for the deployed IAO Tor/IPFS network.
 
 Run inside the IAO API container. A successful self-check proves the local
-Tor onion publication and IPFS API are reachable. A successful independent
-peer check additionally requires a separately operated IAO onion seed.
+Tor onion publication and IPFS API are reachable. Full acceptance additionally
+requires live IPFS swarm peers and a separately operated IAO onion peer.
 """
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ import argparse
 import json
 import os
 import socket
-import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -64,17 +63,16 @@ def main() -> int:
     except Exception as exc:
         result["checks"]["tor_socks"] = type(exc).__name__
 
-    local_publication = None
     local_identity = None
     try:
-        local_publication = _get_json(
+        publication = _get_json(
             args.api.rstrip("/") + "/.well-known/iao-federation.json"
         )
         local_identity = _get_json(args.api.rstrip("/") + "/fed/v1/identity")
         from omega.federation import Node
-        if (not Node.verify_publication(local_publication)
-                or local_publication.get("consent") is not True
-                or local_publication.get("node_id") != local_identity.get("node_id")):
+        if (not Node.verify_publication(publication)
+                or publication.get("consent") is not True
+                or publication.get("node_id") != local_identity.get("node_id")):
             raise RuntimeError("LOCAL_PUBLICATION_INVALID")
         result["checks"]["local_onion_publication"] = "PASS"
     except Exception as exc:
@@ -89,15 +87,15 @@ def main() -> int:
         result["ipfs_swarm_peers"] = len(peer_list)
         result["checks"]["ipfs_api"] = "PASS"
         result["checks"]["ipfs_swarm"] = (
-            "CONNECTED" if peer_list else "NO_CONNECTED_SWARM_PEERS"
+            "PASS" if peer_list else "NO_CONNECTED_SWARM_PEERS"
         )
     except Exception as exc:
         result["checks"]["ipfs_api"] = type(exc).__name__
+        result["checks"]["ipfs_swarm"] = "UNAVAILABLE"
 
     feeds = []
     try:
-        config_path = Path(args.config)
-        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config = json.loads(Path(args.config).read_text(encoding="utf-8"))
         feeds = config.get("tor_onion_feeds", [])
         if not isinstance(feeds, list):
             raise RuntimeError("TOR_FEED_LIST_INVALID")
@@ -192,6 +190,7 @@ def main() -> int:
         if result["checks"].get("tor_socks") == "PASS"
         and result["checks"].get("local_onion_publication") == "PASS"
         and result["checks"].get("ipfs_api") == "PASS"
+        and result["checks"].get("ipfs_swarm") == "PASS"
         and remote_verified > 0
         else "TRANSPORT_OR_REMOTE_PEER_STILL_UNVERIFIED"
     )
