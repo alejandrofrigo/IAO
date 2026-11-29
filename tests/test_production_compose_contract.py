@@ -45,10 +45,8 @@ def test_construction_worker_is_independent_and_has_heartbeat_healthcheck():
     assert "iao-state:/var/lib/iao" in worker
 
 
-
 def test_production_compose_has_private_tor_and_open_ipfs_swarm():
     compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
-    tor_dockerfile = (ROOT / "deploy" / "tor" / "Dockerfile").read_text(encoding="utf-8")
     torrc = (ROOT / "deploy" / "tor" / "torrc").read_text(encoding="utf-8")
     ipfs_dockerfile = (ROOT / "deploy" / "ipfs" / "Dockerfile").read_text(
         encoding="utf-8"
@@ -93,3 +91,14 @@ def test_production_compose_does_not_publish_tor_socks_or_ipfs_api():
     assert '"9050:9050' not in compose
     assert '"5001:5001' not in compose
     assert '"8181:8181' not in compose
+
+
+def test_live_network_acceptance_probe_is_in_production_image():
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    probe = (ROOT / "scripts" / "iao_network_acceptance.py").read_text(
+        encoding="utf-8"
+    )
+    assert "COPY scripts ./scripts" in dockerfile
+    assert "independent_iao_peers_verified" in probe
+    assert "NO_CONNECTED_SWARM_PEERS" in probe
+    assert "INDEPENDENT_P2P_CONFIRMED" in probe
