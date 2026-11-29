@@ -31,8 +31,8 @@ def test_production_docs_state_single_instance_and_unverified_infrastructure():
     docs = (ROOT / "docs" / "production-host.md").read_text(encoding="utf-8")
     assert "single API instance" in docs
     assert "do not scale replicas" in docs.lower()
-    assert "does not establish global P2P connectivity" in docs
-    assert "does not" in docs and "24/7 service" in docs
+    assert "independent remote IAO node" in docs
+    assert "24/7 service are not claimed" in docs
 
 
 def test_construction_worker_is_independent_and_has_heartbeat_healthcheck():
