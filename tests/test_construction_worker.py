@@ -85,3 +85,25 @@ def test_worker_cleans_up_core_when_planner_initialization_fails(tmp_path, monke
     assert payload["last_error"] == "RuntimeError"
     assert runtime.core is not None
     assert runtime.core.worker is None or not runtime.core.worker.is_alive()
+
+
+def test_atomic_status_completes_short_writes_and_syncs_directory(tmp_path, monkeypatch):
+    import omega.construction_worker as worker_module
+
+    path = tmp_path / "status" / "worker-status.json"
+    original_write = worker_module.os.write
+    calls = []
+
+    def short_write(fd, data):
+        calls.append(len(data))
+        return original_write(fd, data[:max(1, len(data) // 2)])
+
+    monkeypatch.setattr(worker_module.os, "write", short_write)
+    worker_module.ConstructionWorkerRuntime._atomic_status(
+        path, {"running": False, "authority": "PROPOSAL_ONLY"}
+    )
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload == {"running": False, "authority": "PROPOSAL_ONLY"}
+    assert len(calls) > 1
+    assert os.stat(path).st_mode & 0o777 == 0o600
