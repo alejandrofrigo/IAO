@@ -28,6 +28,7 @@ class ConstructionWorkerRuntime:
         self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.status_path = self.state_dir / "autonomous-core" / "worker-status.json"
         self.stop_event = threading.Event()
+        self._runtime_started = False
         self.store: Store | None = None
         self.core: AutonomousCore | None = None
         self.cognitive: CognitiveWorker | None = None
@@ -64,7 +65,7 @@ class ConstructionWorkerRuntime:
             "updated_at": now,
             "heartbeat_epoch": time.time(),
             "process_id": os.getpid(),
-            "running": not self.stop_event.is_set(),
+            "running": self._runtime_started and not self.stop_event.is_set(),
             "model_provider": self.model_provider,
             "cognitive_worker_enabled": self.cognitive is not None,
             "construction_planner_enabled": self.planner is not None,
@@ -147,6 +148,7 @@ class ConstructionWorkerRuntime:
         except ValueError:
             planner_interval = 86400
         next_plan = 0.0
+        self._runtime_started = True
         self.write_status(force=True)
 
         while not self.stop_event.is_set():
@@ -175,6 +177,7 @@ class ConstructionWorkerRuntime:
             self.write_status()
             self.stop_event.wait(2.0)
 
+        self._runtime_started = False
         if self.core is not None:
             self.core.stop_worker(timeout=10)
         if self.store is not None:
