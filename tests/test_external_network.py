@@ -412,19 +412,41 @@ def test_external_network_stop_timeout_is_bounded(tmp_path, monkeypatch):
 
 
 def test_tor_onion_directory_accepts_single_signed_node_publication(monkeypatch):
+    import base64
+    import hashlib
+    import time
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    from omega.audit import canonical_json
+    from omega.federation import node_id_of
     from omega import federation_transport
     from omega.external_network import TorOnionDirectories
 
-    host = "e" * 56 + ".onion"
-    publication = {
+    onion_key = bytes(range(32))
+    version = b"\\x03"
+    checksum = hashlib.sha3_256(
+        b".onion checksum" + onion_key + version
+    ).digest()[:2]
+    host = base64.b32encode(onion_key + checksum + version).decode().lower() + ".onion"
+    remote_key = Ed25519PrivateKey.generate()
+    public_key = remote_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+    now = time.time()
+    body = {
         "protocol": "iao-federation-publication",
         "version": 1,
-        "node_id": "0123456789abcdef",
-        "public_key": "a" * 64,
+        "node_id": node_id_of(public_key),
+        "public_key": public_key.hex(),
         "endpoint": "http://" + host + "/fed/v1/message",
         "capabilities": ["knowledge.search"],
         "consent": True,
-        "sig": "signature-is-verified-during-the-federation-handshake",
+        "lease_expires_at": now + 3600,
+        "issued_at": now,
+    }
+    publication = {
+        **body,
+        "sig": base64.b64encode(remote_key.sign(canonical_json(body))).decode(),
     }
     monkeypatch.setattr(
         federation_transport, "fetch_onion_json",
@@ -437,6 +459,42 @@ def test_tor_onion_directory_accepts_single_signed_node_publication(monkeypatch)
     candidate = _candidate(found[0], "tor_onion_directories")
     assert candidate is not None
     assert candidate["origin"] == "http://" + host
+    assert candidate["identity_publication"] == publication
     assert candidate["status"] == "DISCOVERED_UNVERIFIED"
     assert candidate["identity_verified"] is False
     assert candidate["granted_capabilities"] == []
+
+
+def test_tor_onion_directory_rejects_unsigned_or_expired_publication(monkeypatch):
+    import base64
+    import hashlib
+    import time
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    from omega.audit import canonical_json
+    from omega.federation import node_id_of
+
+    onion_key = bytes(range(32))
+    version = b"\\x03"
+    checksum = hashlib.sha3_256(
+        b".onion checksum" + onion_key + version
+    ).digest()[:2]
+    host = base64.b32encode(onion_key + checksum + version).decode().lower() + ".onion"
+    key = Ed25519PrivateKey.generate()
+    public_key = key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+    now = time.time()
+    body = {
+        "protocol": "iao-federation-publication", "version": 1,
+        "node_id": node_id_of(public_key), "public_key": public_key.hex(),
+        "endpoint": "http://" + host + "/fed/v1/message",
+        "capabilities": ["knowledge.search"], "consent": True,
+        "lease_expires_at": now - 1, "issued_at": now - 3600,
+    }
+    publication = {
+        **body, "sig": base64.b64encode(key.sign(canonical_json(body))).decode()
+    }
+    assert _candidate(publication, "tor_onion_directories") is None
+    tampered = {**publication, "consent": False}
+    assert _candidate(tampered, "tor_onion_directories") is None
