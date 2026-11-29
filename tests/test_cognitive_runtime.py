@@ -327,3 +327,52 @@ def test_cognitive_queue_stats_report_states_without_task_payloads(tmp_path):
     assert task["attempt_count"] == 1
     assert task["max_attempts"] == 3
     store.close()
+
+
+def _claim_cognitive_task_from_process(db_path, worker_id, barrier, result_queue):
+    store = Store(db_path, audit_key=b"cognitive-multiprocess-test-key-0001")
+    try:
+        queue = CognitiveQueue(store)
+        barrier.wait(timeout=10)
+        claimed = queue.claim(worker_id, lease_seconds=30)
+        result_queue.put((worker_id, claimed["id"] if claimed else None))
+    finally:
+        store.close()
+
+
+def test_sqlite_cognitive_claim_is_exclusive_across_processes(tmp_path):
+    import multiprocessing
+
+    db_path = str(tmp_path / "cognitive-multiprocess.db")
+    store = Store(db_path, audit_key=b"cognitive-multiprocess-test-key-0001")
+    queue = CognitiveQueue(store)
+    task_id = queue.submit("operator:test", "Un solo proceso debe reclamar")
+    store.close()
+
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    result_queue = context.Queue()
+    workers = [
+        context.Process(
+            target=_claim_cognitive_task_from_process,
+            args=(db_path, f"worker-{index}", barrier, result_queue),
+        )
+        for index in range(2)
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=20)
+
+    assert all(not worker.is_alive() for worker in workers)
+    assert all(worker.exitcode == 0 for worker in workers)
+    results = [result_queue.get(timeout=2) for _ in workers]
+    winners = [(worker_id, claimed_id) for worker_id, claimed_id in results if claimed_id]
+    assert len(winners) == 1
+    assert winners[0][1] == task_id
+
+    reopened = Store(db_path, audit_key=b"cognitive-multiprocess-test-key-0001")
+    current = CognitiveQueue(reopened).get(task_id, "operator:test")
+    assert current["state"] == "RUNNING"
+    assert current["lease_owner"] == winners[0][0]
+    reopened.close()
