@@ -33,3 +33,13 @@ def test_production_docs_state_single_instance_and_unverified_infrastructure():
     assert "do not scale replicas" in docs.lower()
     assert "does not establish global P2P connectivity" in docs
     assert "does not" in docs and "24/7 service" in docs
+
+
+def test_construction_worker_is_independent_and_has_heartbeat_healthcheck():
+    compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
+    worker = compose.split("  iao-construction-worker:", 1)[1].split("\\nvolumes:", 1)[0]
+    assert "depends_on:" not in worker
+    assert "worker-status.json" in worker
+    assert "heartbeat_epoch" in worker
+    assert "restart: unless-stopped" in worker
+    assert "iao-state:/var/lib/iao" in worker
