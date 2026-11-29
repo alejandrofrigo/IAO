@@ -37,7 +37,7 @@ def test_production_docs_state_single_instance_and_unverified_infrastructure():
 
 def test_construction_worker_is_independent_and_has_heartbeat_healthcheck():
     compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
-    worker = compose.split("  iao-construction-worker:", 1)[1].split("\\nvolumes:", 1)[0]
+    worker = compose.split("  iao-construction-worker:", 1)[1].split("\nvolumes:", 1)[0]
     assert "depends_on:" not in worker
     assert "worker-status.json" in worker
     assert "heartbeat_epoch" in worker
