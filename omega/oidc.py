@@ -252,6 +252,10 @@ def validate_jwks_document(jwks: object) -> dict[str, Any]:
         if not isinstance(kid, str) or not kid or len(kid) > 256 or kid in seen:
             raise OIDCVerificationError("OIDC_JWKS_KEY_ID_INVALID")
         seen.add(kid)
+        # A JWK without its key type is structurally malformed; preserve a
+        # stable document-level error rather than exposing a key parser detail.
+        if "kty" not in item:
+            raise OIDCVerificationError("OIDC_JWKS_INVALID")
         # Validate every published key, not only the key selected by a token.
         _load_rsa_key(item)
         validated.append(dict(item))
