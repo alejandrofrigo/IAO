@@ -145,15 +145,23 @@ def test_autonomous_core_state_writes_handle_short_writes_and_sync_directory(
 
     core._save({"version": 1, "tasks": [{"id": "durable", "status": "QUEUED"}]})
     core._event("SHORT_WRITE_TEST", {"id": "durable"})
+    from datetime import datetime, timezone
+    scheduled = core.schedule_maintenance(
+        datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+    )
 
     saved = json.loads(core.tasks_path.read_text("utf-8"))
     records = [json.loads(line) for line in core.events_path.read_text("utf-8").splitlines()]
+    scheduler = json.loads((tmp_path / "scheduler.json").read_text("utf-8"))
     assert saved["tasks"][0]["id"] == "durable"
-    assert records[-1]["event"] == "SHORT_WRITE_TEST"
+    assert records[0]["event"] == "SHORT_WRITE_TEST"
+    assert len(scheduled) == 3
+    assert set(scheduler) == {"self_check", "capability_scan", "improvement_plan"}
     assert stat.S_IMODE(core.tasks_path.stat().st_mode) == 0o600
     assert stat.S_IMODE(core.events_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE((tmp_path / "scheduler.json").stat().st_mode) == 0o600
     assert synced_directory
-    assert not list(tmp_path.glob(".tasks.json.*.tmp"))
+    assert not list(tmp_path.glob(".*.tmp"))
 
 
 def test_autonomous_core_state_directory_symlink_is_rejected(tmp_path):
