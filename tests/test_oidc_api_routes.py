@@ -1,6 +1,5 @@
 """HTTP integration tests for the fail-closed OIDC routes."""
 import json
-from urllib.parse import urlsplit
 
 from starlette.requests import Request
 
@@ -49,7 +48,7 @@ def test_start_redirects_to_discovered_provider_and_sets_secure_cookie(monkeypat
     assert "path=/v1/oidc" in cookie
 
 
-def test_callback_verifies_identity_but_never_issues_iao_session(monkeypatch):
+def test_callback_returns_dual_key_operator_proof_without_exposing_subject(monkeypatch):
     class FakeClient:
         def exchange(self, metadata, **kwargs):
             assert kwargs["code"] == "auth-code"
@@ -67,7 +66,30 @@ def test_callback_verifies_identity_but_never_issues_iao_session(monkeypatch):
         "omega.oidc_provider.discover_provider",
         lambda *args, **kwargs: {"issuer": "https://issuer.test"},
     )
+    class FakeAuthority:
+        def primary_device_public_key(self):
+            return "device-public-key"
+
+        def create_oidc_association_challenge(self, issuer, subject):
+            assert issuer == "https://issuer.test"
+            assert subject == "private-subject"
+            return {
+                "challenge": "c" * 43,
+                "signing_payload": "c2lnbmluZy1wYXlsb2Fk",
+                "expires_at": 123456,
+                "protocol": "IAO-OIDC-ROOT-DEVICE-BINDING-V1",
+            }
+
+    class FakeDeviceAuthority:
+        def verify_active_public_key(self, public_key):
+            assert public_key == "device-public-key"
+
+    class FakeService:
+        operator_identity_authority = FakeAuthority()
+        device_authority = FakeDeviceAuthority()
+
     monkeypatch.setattr(oidc_routes, "_client", lambda: FakeClient())
+    monkeypatch.setattr("apps.api.main._get_service", lambda: FakeService())
     response = oidc_routes.oidc_callback(request(
         "/v1/oidc/callback",
         query=b"code=auth-code&state=state-value",
@@ -75,13 +97,10 @@ def test_callback_verifies_identity_but_never_issues_iao_session(monkeypatch):
     ))
     payload = json.loads(response.body)
     assert response.status_code == 202
-    assert payload == {
-        "status": "identity_verified",
-        "authority": "OIDC_IDENTITY_ONLY",
-        "operator_association": "required",
-        "device_proof": "required",
-        "iao_session_issued": False,
-    }
+    assert payload["status"] == "identity_verified_operator_proof_required"
+    assert payload["authority"] == "OIDC_IDENTITY_ONLY"
+    assert payload["operator_proof"]["protocol"] == "IAO-OIDC-ROOT-DEVICE-BINDING-V1"
+    assert payload["iao_session_issued"] is False
     assert "private-subject" not in response.body.decode()
     assert "set-cookie" in response.headers
 
