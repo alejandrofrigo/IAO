@@ -109,14 +109,12 @@ class ConstructionWorkerRuntime:
             return 78
 
         exit_code = 0
-        core_started = False
         try:
             self.store = Store(self.state_dir / "omega.db", audit_key=audit_key)
             self.core = AutonomousCore(self.state_dir / "autonomous-core")
             recovered = self.core.recover_interrupted_tasks()
             interval = max(10, min(3600, int(os.environ.get("IAO_AUTONOMY_INTERVAL_SECONDS", "30"))))
             self.core.start_worker(interval=interval)
-            core_started = True
             self.store.audit(
                 "construction-worker", "AUTONOMOUS_CORE_STARTED",
                 "autonomous-core", recovered_tasks=len(recovered),
@@ -204,9 +202,12 @@ class ConstructionWorkerRuntime:
                     pass
         finally:
             self._runtime_started = False
-            if core_started and self.core is not None:
+            if self.core is not None:
                 try:
-                    self.core.stop_worker(timeout=10)
+                    stopped = self.core.stop_worker(timeout=10)
+                    if not stopped and exit_code == 0:
+                        self.last_error = "AUTONOMOUS_CORE_STOP_TIMEOUT"
+                        exit_code = 1
                 except Exception:
                     if exit_code == 0:
                         self.last_error = "AUTONOMOUS_CORE_STOP_FAILED"
