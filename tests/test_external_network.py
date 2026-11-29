@@ -348,6 +348,30 @@ def test_network_status_reports_onion_identity_without_claiming_peer_trust(tmp_p
     assert status["cryptographic_trust_confirmed"] is False
 
 
+def test_network_status_expires_old_onion_challenge(tmp_path):
+    import time
+    from omega.external_network import network_status, ONION_VERIFICATION_TTL_SECONDS
+
+    (tmp_path / "registry.json").write_text(json.dumps({
+        "schema": 1,
+        "candidates": {
+            "candidate": {
+                "source": "tor_onion_directories",
+                "identity_verified": True,
+                "status": "IDENTITY_VERIFIED_UNENROLLED",
+                "enrolled": False,
+                "verified_at": time.time() - ONION_VERIFICATION_TTL_SECONDS - 1,
+                "identity_publication": {"lease_expires_at": time.time() + 3600},
+            }
+        },
+        "p2p_peers": {},
+        "protocol_peers": {},
+    }))
+    status = network_status(tmp_path)
+    assert status["verified_onion_peer_count"] == 0
+    assert status["external_connectivity_confirmed"] is False
+
+
 def test_network_status_fails_closed_on_registry_symlink(tmp_path):
     from omega.external_network import network_status
 
