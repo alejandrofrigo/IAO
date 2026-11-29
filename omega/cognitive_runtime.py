@@ -53,6 +53,7 @@ class CognitiveQueue:
                     error_code TEXT,
                     lease_owner TEXT,
                     lease_until TEXT,
+                    lease_token TEXT,
                     idempotency_key TEXT,
                     request_digest TEXT,
                     attempt_count INTEGER NOT NULL DEFAULT 0,
@@ -68,6 +69,10 @@ class CognitiveQueue:
                     "PRAGMA table_info(cognitive_task)"
                 )
             }
+            if "lease_token" not in columns:
+                store.db.execute(
+                    "ALTER TABLE cognitive_task ADD COLUMN lease_token TEXT"
+                )
             if "correlation_id" not in columns:
                 store.db.execute(
                     "ALTER TABLE cognitive_task ADD COLUMN correlation_id TEXT"
@@ -221,7 +226,7 @@ class CognitiveQueue:
                 was_expired = row["state"] == "RUNNING"
                 if was_expired and row["attempt_count"] >= row["max_attempts"]:
                     db.execute(
-                        "UPDATE cognitive_task SET state='FAILED',lease_owner=NULL,lease_until=NULL,"
+                        "UPDATE cognitive_task SET state='FAILED',lease_owner=NULL,lease_until=NULL,lease_token=NULL,"
                         "error_code='RETRY_EXHAUSTED',last_error_code=COALESCE(last_error_code,'WORKER_INTERRUPTED'),"
                         "next_attempt_at=NULL,updated_at=? WHERE id=? AND state='RUNNING' "
                         "AND lease_until<=?", (now_s, row["id"], now_s),
@@ -232,12 +237,13 @@ class CognitiveQueue:
                     )
                     db.execute("COMMIT")
                     return None
+                lease_token = uuid.uuid4().hex
                 changed = db.execute(
-                    "UPDATE cognitive_task SET state='RUNNING',lease_owner=?,lease_until=?,"
+                    "UPDATE cognitive_task SET state='RUNNING',lease_owner=?,lease_until=?,lease_token=?,"
                     "attempt_count=attempt_count+1,next_attempt_at=NULL,updated_at=? "
                     "WHERE id=? AND ((state='QUEUED' AND (next_attempt_at IS NULL OR next_attempt_at<=?)) "
                     "OR (state='RUNNING' AND lease_until IS NOT NULL AND lease_until<=?))",
-                    (worker_id, until, now_s, row["id"], now_s, now_s),
+                    (worker_id, until, lease_token, now_s, row["id"], now_s, now_s),
                 ).rowcount
                 if changed != 1:
                     db.execute("ROLLBACK")
@@ -263,7 +269,7 @@ class CognitiveQueue:
                 raise
         return claimed
 
-    def renew_lease(self, task_id: str, worker_id: str, lease_seconds: int) -> bool:
+    def renew_lease(self, task_id: str, worker_id: str, lease_token: str, lease_seconds: int) -> bool:
         """Extend only a live lease still owned by this worker; never revive an expired lease."""
         if type(lease_seconds) is not int or not 10 <= lease_seconds <= 600:
             raise ValueError("INVALID_COGNITIVE_LEASE")
@@ -276,8 +282,8 @@ class CognitiveQueue:
             try:
                 changed = db.execute(
                     "UPDATE cognitive_task SET lease_until=?,updated_at=? "
-                    "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_until>?",
-                    (until, now_s, task_id, worker_id, now_s),
+                    "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_token=? AND lease_until>?",
+                    (until, now_s, task_id, worker_id, lease_token, now_s),
                 ).rowcount
                 if changed == 1:
                     self.store._append_audit_event_in_transaction(
@@ -290,7 +296,7 @@ class CognitiveQueue:
                 db.execute("ROLLBACK")
                 raise
 
-    def finish(self, task_id: str, worker_id: str, *, proposal: dict[str, Any] | None = None,
+    def finish(self, task_id: str, worker_id: str, lease_token: str, *, proposal: dict[str, Any] | None = None,
                error_code: str | None = None) -> bool:
         if (proposal is None) == (error_code is None):
             raise ValueError("EXACTLY_ONE_COGNITIVE_OUTCOME_REQUIRED")
@@ -303,17 +309,17 @@ class CognitiveQueue:
                 changed = 0
                 row = db.execute(
                     "SELECT attempt_count,max_attempts FROM cognitive_task "
-                    "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_until>?",
-                    (task_id, worker_id, now),
+                    "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_token=? AND lease_until>?",
+                    (task_id, worker_id, lease_token, now),
                 ).fetchone()
                 if row is not None:
                     if proposal is not None:
                         state = "PROPOSED"
                         changed = db.execute(
                             "UPDATE cognitive_task SET state='PROPOSED',proposal_json=?,error_code=NULL,"
-                            "last_error_code=NULL,next_attempt_at=NULL,lease_owner=NULL,lease_until=NULL,updated_at=? "
-                            "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_until>?",
-                            (proposal_json, now, task_id, worker_id, now),
+                            "last_error_code=NULL,next_attempt_at=NULL,lease_owner=NULL,lease_until=NULL,lease_token=NULL,updated_at=? "
+                            "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_token=? AND lease_until>?",
+                            (proposal_json, now, task_id, worker_id, lease_token, now),
                         ).rowcount
                     else:
                         retryable = error_code in RETRYABLE_COGNITIVE_ERRORS
@@ -329,9 +335,9 @@ class CognitiveQueue:
                             terminal_error = "RETRY_EXHAUSTED" if retryable else error_code
                         changed = db.execute(
                             "UPDATE cognitive_task SET state=?,proposal_json=NULL,error_code=?,"
-                            "last_error_code=?,next_attempt_at=?,lease_owner=NULL,lease_until=NULL,updated_at=? "
-                            "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_until>?",
-                            (state, terminal_error, error_code, retry_at, now, task_id, worker_id, now),
+                            "last_error_code=?,next_attempt_at=?,lease_owner=NULL,lease_until=NULL,lease_token=NULL,updated_at=? "
+                            "WHERE id=? AND state='RUNNING' AND lease_owner=? AND lease_token=? AND lease_until>?",
+                            (state, terminal_error, error_code, retry_at, now, task_id, worker_id, lease_token, now),
                         ).rowcount
                         if changed == 1 and retry_at is not None:
                             self.store._append_audit_event_in_transaction(
@@ -464,7 +470,7 @@ class CognitiveWorker:
             while not stop_heartbeat.wait(interval):
                 try:
                     if not self.queue.renew_lease(
-                        task["id"], self.worker_id, self.lease_seconds,
+                        task["id"], self.worker_id, task["lease_token"], self.lease_seconds,
                     ):
                         lease_lost.set()
                         return
@@ -525,15 +531,15 @@ class CognitiveWorker:
 
         if lease_lost.is_set():
             self.queue.finish(
-                task["id"], self.worker_id, error_code="LEASE_LOST",
+                task["id"], self.worker_id, task["lease_token"], error_code="LEASE_LOST",
             )
             return True
         if outcome is None:
             self.queue.finish(
-                task["id"], self.worker_id, error_code="MODEL_PROVIDER_FAILURE",
+                task["id"], self.worker_id, task["lease_token"], error_code="MODEL_PROVIDER_FAILURE",
             )
         elif outcome[0] == "proposal":
-            self.queue.finish(task["id"], self.worker_id, proposal=outcome[1])
+            self.queue.finish(task["id"], self.worker_id, task["lease_token"], proposal=outcome[1])
         else:
-            self.queue.finish(task["id"], self.worker_id, error_code=outcome[1])
+            self.queue.finish(task["id"], self.worker_id, task["lease_token"], error_code=outcome[1])
         return True
