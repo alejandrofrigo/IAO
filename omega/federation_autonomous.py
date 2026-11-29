@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import ipaddress
+import math
 import time
 import tempfile
 from pathlib import Path
@@ -203,7 +204,9 @@ def _verify_tor_onion_candidate(fed_node, candidate: dict[str, Any]) -> dict[str
     now = time.time()
     if (isinstance(lease, bool) or not isinstance(lease, (int, float))
             or isinstance(issued, bool) or not isinstance(issued, (int, float))
-            or not lease > now or issued > now + 60):
+            or not math.isfinite(float(lease)) or not math.isfinite(float(issued))
+            or not lease > now or issued > now + 60
+            or lease > now + 86_400 or lease <= issued):
         raise ValueError("ONION_PUBLICATION_EXPIRED_OR_INVALID")
 
     nonce = os.urandom(32).hex()
