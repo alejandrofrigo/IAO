@@ -45,7 +45,7 @@ def test_worker_starts_read_only_core_without_model_and_stops_cleanly(tmp_path, 
     assert payload["cognitive_worker_enabled"] is False
     assert payload["construction_planner_enabled"] is True
     assert payload["last_proposal"]["status"] == "COGNITIVE_PROPOSAL_QUEUED"
-    assert payload["queue"]["QUEUED"] >= 1
+    assert payload["queue"]["states"]["QUEUED"] >= 1
     assert payload["last_error"] == "MODEL_ADAPTER_UNAVAILABLE"
 
     runtime.stop_event.set()
