@@ -63,8 +63,10 @@ is not evidence of 24/7 uptime or connected federation peers.
 
 ## Recovery and operations
 
-- Docker's restart policy restarts a failed container; the in-process workers
-  are recreated by the API lifespan.
+- Docker's restart policy restarts both API and worker containers. The dedicated
+  worker's process supervisor restarts a failed child, and the worker rewrites
+  its heartbeat after recovery. The API reads that heartbeat from the shared
+  persistent volume; a stale heartbeat is reported as stopped/degraded.
 - SQLite and task state live under `/var/lib/iao`; back up the volume before
   upgrades and verify the audit chain after restore.
 - A stale or failed cognitive lease must be visible in readiness. Do not replay
