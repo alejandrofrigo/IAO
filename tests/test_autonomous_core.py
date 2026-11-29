@@ -118,3 +118,55 @@ def test_improvement_plan_reports_repository_gaps_without_mutating_code():
         assert report["candidate_code_executed"] is False
         assert "Heuristic filename mapping" in report["coverage_interpretation"]
         assert before == after
+
+
+def test_autonomous_core_state_writes_handle_short_writes_and_sync_directory(
+    tmp_path, monkeypatch,
+):
+    import json
+    import os
+    import stat
+
+    core = AutonomousCore(tmp_path)
+    original_write = os.write
+    original_fsync = os.fsync
+    synced_directory = []
+
+    def short_write(fd, payload):
+        return original_write(fd, payload[:5])
+
+    def tracked_fsync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            synced_directory.append(True)
+        return original_fsync(fd)
+
+    monkeypatch.setattr(os, "write", short_write)
+    monkeypatch.setattr(os, "fsync", tracked_fsync)
+
+    core._save({"version": 1, "tasks": [{"id": "durable", "status": "QUEUED"}]})
+    core._event("SHORT_WRITE_TEST", {"id": "durable"})
+
+    saved = json.loads(core.tasks_path.read_text("utf-8"))
+    records = [json.loads(line) for line in core.events_path.read_text("utf-8").splitlines()]
+    assert saved["tasks"][0]["id"] == "durable"
+    assert records[-1]["event"] == "SHORT_WRITE_TEST"
+    assert stat.S_IMODE(core.tasks_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(core.events_path.stat().st_mode) == 0o600
+    assert synced_directory
+    assert not list(tmp_path.glob(".tasks.json.*.tmp"))
+
+
+def test_autonomous_core_state_directory_symlink_is_rejected(tmp_path):
+    import os
+    import pytest
+
+    real = tmp_path / "real-state"
+    real.mkdir()
+    link = tmp_path / "linked-state"
+    try:
+        os.symlink(real, link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks are unavailable on this platform")
+
+    with pytest.raises(OSError):
+        AutonomousCore(link)
