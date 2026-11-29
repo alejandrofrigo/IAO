@@ -178,3 +178,34 @@ def test_autonomous_core_state_directory_symlink_is_rejected(tmp_path):
 
     with pytest.raises(OSError):
         AutonomousCore(link)
+
+
+def test_autonomous_core_refuses_symlinked_state_files(tmp_path):
+    import json
+    import os
+    import pytest
+    from omega.autonomous_core import AutonomousCoreError
+
+    root = tmp_path / "state"
+    root.mkdir()
+    external = tmp_path / "outside.json"
+    external.write_text(json.dumps({"version": 1, "tasks": []}), "utf-8")
+    tasks_link = root / "tasks.json"
+    try:
+        os.symlink(external, tasks_link)
+    except (OSError, NotImplementedError):
+        pytest.skip("file symlinks are unavailable on this platform")
+
+    with pytest.raises(OSError):
+        AutonomousCore(root)
+    assert json.loads(external.read_text("utf-8")) == {"version": 1, "tasks": []}
+
+    tasks_link.unlink()
+    core = AutonomousCore(root)
+    scheduler_target = tmp_path / "outside-scheduler.json"
+    scheduler_target.write_text("{}", "utf-8")
+    os.symlink(scheduler_target, root / "scheduler.json")
+
+    with pytest.raises(AutonomousCoreError, match="INVALID_SCHEDULER_STATE"):
+        core.schedule_maintenance()
+    assert scheduler_target.read_text("utf-8") == "{}"
