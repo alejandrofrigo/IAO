@@ -402,3 +402,39 @@ def test_cognitive_queue_rejects_stale_attempt_from_same_worker_id(tmp_path):
         error_code="MODEL_PROVIDER_FAILURE",
     ) is True
     store.close()
+
+
+def test_cognitive_worker_discards_model_reply_after_lease_reclaimed(tmp_path):
+    store = Store(tmp_path / "iao.db", audit_key=b"x" * 32)
+    queue = CognitiveQueue(store)
+    task_id = queue.submit("operator:test", "Descartar respuesta tardía")
+
+    class LateProposalModel(ProposalModel):
+        def chat(self, messages):
+            with store.lock:
+                store.db.execute(
+                    "UPDATE cognitive_task SET lease_until=? WHERE id=?",
+                    ("2000-01-01T00:00:00+00:00", task_id),
+                )
+            replacement = queue.claim("worker-test", lease_seconds=30)
+            assert replacement is not None
+            assert replacement["id"] == task_id
+            assert replacement["lease_token"] != active_token[0]
+            return super().chat(messages)
+
+    active_token = []
+    original_claim = queue.claim
+
+    def capture_claim(worker_id, lease_seconds=90):
+        claimed = original_claim(worker_id, lease_seconds)
+        if claimed is not None:
+            active_token.append(claimed["lease_token"])
+        return claimed
+
+    queue.claim = capture_claim
+    worker = CognitiveWorker(queue, LateProposalModel(), worker_id="worker-test")
+    assert worker.run_once() is True
+    current = queue.get(task_id, "operator:test")
+    assert current["state"] == "RUNNING"
+    assert current["proposal"] is None
+    store.close()
