@@ -226,6 +226,7 @@ class Node:
         self.peers: dict[str, dict[str, Any]] = {}
         self._seen: dict[tuple[str, str], float] = {}
         self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._challenge_hits: deque[float] = deque()
         self._lock = threading.RLock()
         if self.peer_store_path is not None:
             self._load_persistent_peers()
@@ -451,8 +452,16 @@ class Node:
                 or not isinstance(ts, (int, float))
                 or not math.isfinite(float(ts))):
             return 400, {"error": "INVALID_CHALLENGE"}
-        if abs(self.clock() - float(ts)) > self.skew:
+        now = self.clock()
+        if abs(now - float(ts)) > self.skew:
             return 400, {"error": "CHALLENGE_CLOCK_SKEW"}
+        with self._lock:
+            while self._challenge_hits and self._challenge_hits[0] < now - 60:
+                self._challenge_hits.popleft()
+            limit = max(1, min(int(self.rate), 120))
+            if len(self._challenge_hits) >= limit:
+                return 429, {"error": "RATE_LIMITED"}
+            self._challenge_hits.append(now)
 
         proof = {
             "v": 1,
@@ -461,7 +470,7 @@ class Node:
             "to": requester,
             "nonce": nonce,
             "request_ts": float(ts),
-            "ts": self.clock(),
+            "ts": now,
         }
         return 200, _sign(self.key, proof)
 
