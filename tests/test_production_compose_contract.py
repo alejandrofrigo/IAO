@@ -50,6 +50,12 @@ def test_production_compose_has_private_tor_and_open_ipfs_swarm():
     compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
     tor_dockerfile = (ROOT / "deploy" / "tor" / "Dockerfile").read_text(encoding="utf-8")
     torrc = (ROOT / "deploy" / "tor" / "torrc").read_text(encoding="utf-8")
+    ipfs_dockerfile = (ROOT / "deploy" / "ipfs" / "Dockerfile").read_text(
+        encoding="utf-8"
+    )
+    ipfs_init = (ROOT / "deploy" / "ipfs" / "001-network.sh").read_text(
+        encoding="utf-8"
+    )
     discovery = (ROOT / "config" / "network-discovery.production.json").read_text(
         encoding="utf-8"
     )
@@ -58,7 +64,11 @@ def test_production_compose_has_private_tor_and_open_ipfs_swarm():
     assert 'IAO_FEDERATION_PUBLIC_PEERING: "true"' in compose
     assert 'IAO_TOR_HIDDEN_SERVICE_HOSTNAME_FILE: /run/iao-onion/hostname' in compose
     assert 'network_mode: "service:iao"' in compose
-    assert 'image: ipfs/kubo:v0.42.0' in compose
+    assert 'dockerfile: deploy/ipfs/Dockerfile' in compose
+    assert 'FROM ipfs/kubo:v0.42.0' in ipfs_dockerfile
+    assert 'ipfs config Addresses.API /ip4/127.0.0.1/tcp/5001' in ipfs_init
+    assert 'ipfs config Addresses.Gateway /ip4/127.0.0.1/tcp/8181' in ipfs_init
+    assert 'Gateway.NoFetch true' in ipfs_init
     assert '"4001:4001/tcp"' in compose
     assert '"4001:4001/udp"' in compose
     assert '"127.0.0.1:5001:5001"' not in compose
