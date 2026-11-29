@@ -22,6 +22,12 @@ services:
       IAO_AUTONOMY_WORKER_ENABLED: "true"
       IAO_COGNITIVE_WORKER_ENABLED: "true"
       IAO_CONSTRUCTION_PLANNER_ENABLED: "true"
+      MODEL_ADAPTER: ${MODEL_PROVIDER:?Set MODEL_PROVIDER to openai, anthropic, gemini, or groq}
+      MODEL_PROVIDER: ${MODEL_PROVIDER:?Set MODEL_PROVIDER to openai, anthropic, gemini, or groq}
+      MODEL_ID: ${MODEL_ID:?Set MODEL_ID to a supported model identifier}
+      MODEL_API_KEY: ${MODEL_API_KEY:?Set MODEL_API_KEY in the host secret environment}
+      MODEL_TIMEOUT_SECONDS: ${MODEL_TIMEOUT_SECONDS:-30}
+      MODEL_MAX_OUTPUT_TOKENS: ${MODEL_MAX_OUTPUT_TOKENS:-2048}
       # Keep retrying after repeated API crashes; Docker still supervises the container.
       IAO_SUPERVISOR_MAX_RESTARTS: "unlimited"
       IAO_SUPERVISOR_STATE_DIR: /var/lib/iao/supervisor
