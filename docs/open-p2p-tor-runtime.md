@@ -40,9 +40,14 @@ Check the signed IAO publication through the local API:
 
 ```sh
 curl --fail http://127.0.0.1:8080/.well-known/iao-federation.json
+curl --fail http://127.0.0.1:8080/fed/v1/status
 ```
 
-The onion service serves the same path at:
+The aggregate `/fed/v1/status` endpoint reports only counts, worker liveness,
+onion publication state, and the separation between verified identity and
+operator-approved trust. It does not reveal peer addresses or secrets.
+
+The onion service serves the same publication path at:
 
 ```text
 http://<the-56-character-v3-hostname>.onion/.well-known/iao-federation.json
