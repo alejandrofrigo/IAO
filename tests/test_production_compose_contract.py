@@ -79,7 +79,8 @@ def test_production_compose_has_private_tor_and_open_ipfs_swarm():
     assert 'HiddenServicePort 80 127.0.0.1:8080' in torrc
     assert 'SocksPort 127.0.0.1:9050' in torrc
     assert 'ExitPolicy reject *:*' in torrc
-    assert 'USER debian-tor' in tor_dockerfile
+    assert 'User debian-tor' in torrc
+    assert 'cap_add:' in compose and '      - SETUID' in compose and '      - SETGID' in compose
     assert '"enabled": true' in discovery
     assert '"api": "http://127.0.0.1:5001"' in discovery
     assert '"libp2p"' in discovery
