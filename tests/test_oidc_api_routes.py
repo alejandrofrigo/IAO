@@ -1,6 +1,8 @@
 """HTTP integration tests for the fail-closed OIDC routes."""
 import json
 
+import pytest
+
 from starlette.requests import Request
 
 from apps.api import oidc_routes
@@ -185,3 +187,15 @@ def test_oidc_complete_issues_session_only_after_dual_signature_verification(mon
     assert payload["authority"] == "OPERATOR_AUTHENTICATED_READ_ONLY"
     assert payload["scopes"] == []
     assert response.headers["cache-control"] == "no-store"
+
+
+
+def test_production_api_requires_dedicated_session_signing_key(monkeypatch):
+    from apps.api.main import _runtime_token_key
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("IAO_SESSION_SIGNING_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="PRODUCTION_SESSION_SIGNING_KEY_NOT_CONFIGURED"):
+        _runtime_token_key()
+    monkeypatch.setenv("IAO_SESSION_SIGNING_KEY", "s" * 48)
+    assert _runtime_token_key() == "s" * 48
