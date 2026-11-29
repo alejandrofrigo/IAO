@@ -42,15 +42,28 @@ class ConstructionWorkerRuntime:
     def _atomic_status(path: Path, payload: dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         temporary = path.with_suffix(".tmp")
-        fd = os.open(str(temporary), os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+        flags = os.O_CREAT | os.O_TRUNC | os.O_WRONLY
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(str(temporary), flags, 0o600)
         try:
-            data = (json.dumps(payload, sort_keys=True, ensure_ascii=False) + "\n").encode()
-            os.write(fd, data)
+            data = memoryview(
+                (json.dumps(payload, sort_keys=True, ensure_ascii=False) + "\n").encode()
+            )
+            while data:
+                written = os.write(fd, data)
+                if written <= 0:
+                    raise OSError("SHORT_STATUS_WRITE")
+                data = data[written:]
             os.fsync(fd)
         finally:
             os.close(fd)
         os.replace(temporary, path)
         os.chmod(path, 0o600)
+        directory_fd = os.open(str(path.parent), os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
 
     def snapshot(self) -> dict[str, Any]:
         now = datetime.now(timezone.utc).isoformat()
