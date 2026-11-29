@@ -707,7 +707,6 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
         if isinstance(item, dict)
         and item.get("source") == "tor_onion_directories"
         and item.get("identity_verified") is True
-        and item.get("enrolled") is not True
     )
     status = "degraded" if last_cycle and last_cycle.get("source_errors", 0) else (
         "observed" if last_cycle else "unknown"
