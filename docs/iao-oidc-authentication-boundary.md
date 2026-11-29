@@ -181,3 +181,35 @@ Provider-specific tenant/email policy must be explicit and must not replace
 root-key proof. The existing production guard stays closed until this complete
 chain and its integration tests are in place. No provider issuer/client has
 been configured, and no live provider login has been performed.
+
+
+## FastAPI browser-flow integration
+
+The API now mounts \`apps.api.oidc_routes\` and exposes:
+
+- \`GET /v1/oidc/start\`: loads the issuer/client/callback only from deployment
+  environment, fetches validated discovery metadata, creates a one-use
+  Authorization Code + PKCE S256 transaction, and redirects to the trusted
+  authorization endpoint.
+- \`GET /v1/oidc/callback\`: rejects duplicate and unexpected query parameters,
+  provider error responses, missing browser binding, and invalid/replayed
+  transactions; then exchanges the code and verifies the ID token using the
+  configured issuer and trusted JWKS cache.
+- The browser binding is a random server-issued \`__Secure-\` cookie with
+  Secure, HttpOnly, SameSite=Lax, a narrow \`/v1/oidc\` path, and a 300-second
+  lifetime. The callback clears it. Responses are no-store and the provider
+  subject is not returned to the browser.
+
+Required deployment variables are \`IAO_OIDC_ISSUER\`,
+\`IAO_OIDC_CLIENT_ID\`, \`IAO_OIDC_REDIRECT_URI\`, and optionally the exact
+comma-separated \`IAO_OIDC_ALLOWED_ENDPOINT_HOSTS\`. The redirect URI must be
+HTTPS and must exactly match the identity-provider registration. Transaction
+storage is under the persistent \`IAO_STATE_DIR/identity\` directory.
+
+**Authority boundary remains deliberately closed:** a successful callback
+returns HTTP 202 with \`OIDC_IDENTITY_ONLY\`; it does not issue an IAO bearer
+session, map the provider subject to an operator root, enroll/bind a device,
+or enable privileged commands. The existing root-key and primary-device
+cryptographic login remains independently mandatory. The API production
+HMAC-token guard is not removed by this HTTP integration. Production
+authentication is therefore not yet complete and must not be marked ready.
