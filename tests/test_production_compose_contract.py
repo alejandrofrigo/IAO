@@ -62,6 +62,7 @@ def test_production_compose_has_private_tor_and_open_ipfs_swarm():
     assert 'IAO_TOR_SOCKS_HOST: 127.0.0.1' in compose
     assert 'IAO_TOR_SOCKS_PORT: "9050"' in compose
     assert 'IAO_FEDERATION_PUBLIC_PEERING: "true"' in compose
+    assert 'IAO_EXTERNAL_NETWORK_INTERVAL: "300"' in compose
     assert 'IAO_TOR_HIDDEN_SERVICE_HOSTNAME_FILE: /run/iao-onion/hostname' in compose
     assert 'network_mode: "service:iao"' in compose
     assert 'dockerfile: deploy/ipfs/Dockerfile' in compose
