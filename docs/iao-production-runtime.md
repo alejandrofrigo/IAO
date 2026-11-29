@@ -4,13 +4,17 @@
 
 `compose.production.yaml` runs the API under the process supervisor inside a
 container with `restart: unless-stopped` and a durable `iao-state` volume.
-The API lifespan starts three managed components when its dependencies are
-available:
+The API serves the public control plane. A separate Compose service,
+`iao-construction-worker`, runs under its own process supervisor and shares
+the persistent state volume. It is independent of the API/OIDC lifespan, so a
+production authentication outage does not stop autonomous diagnostics or
+proposal generation. The API's in-process worker flags are disabled in Compose
+to prevent duplicate consumers. The dedicated worker starts:
 
 1. The read-only autonomous core and its maintenance scheduler.
-2. The cognitive worker, which consumes the durable proposal queue.
-3. The construction planner, which submits one idempotent repository-analysis
-   objective per UTC day.
+2. The cognitive worker, when a valid model adapter is configured.
+3. The construction planner, when a model adapter is configured; it submits
+   one idempotent repository-analysis objective per UTC day.
 
 The planner is advisory. It cannot edit source files, execute shell commands,
 grant itself permissions, merge pull requests, or deploy. A model response is
@@ -21,7 +25,8 @@ untrusted data and must pass the cognitive proposal validator.
 The host must provide these values through a protected environment/secret
 manager before enabling production inference; never commit them to Git. Compose
 defaults the model adapter to disabled so CI and offline image builds remain
-possible, but the cognitive worker and planner will not run until a provider is configured:
+possible. The dedicated worker still runs the read-only maintenance core, but
+proposal generation stays disabled until a provider is configured:
 
 - `OMEGA_TOKEN_SIGNING_KEY`: legacy runtime secret placeholder; production API
   authentication is separately fail-closed until OIDC integration is complete.
