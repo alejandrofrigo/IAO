@@ -24,7 +24,7 @@ untrusted data and must pass the cognitive proposal validator.
 ## Autonomous core concurrency boundary
 
 The JSON-backed autonomous core uses POSIX flock files in its state
- directory to serialize task submissions, claims, scheduler updates, recovery,
+directory to serialize task submissions, claims, scheduler updates, recovery,
  and audit appends across local processes. A separate lifetime worker lease
  prevents a second core worker from starting and prevents recovery from
  re-queuing tasks while a live worker owns the state. These locks are released
