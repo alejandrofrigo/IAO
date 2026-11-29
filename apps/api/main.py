@@ -780,7 +780,10 @@ def federation_status():
                 "ONION_IDENTITY_VERIFIED_UNENROLLED"
                 if verified_onion_peers else "DISCOVERING_OR_UNVERIFIED"
             ),
-            "onion_service_published": bool(_federation_public_origin()),
+            "onion_service_published": (
+                os.environ.get("IAO_FEDERATION_PUBLIC_PEERING", "").lower() == "true"
+                and bool(_federation_public_origin())
+            ),
             "candidate_count": int(discovery.get("candidate_count", 0)),
             "p2p_peer_count": int(discovery.get("p2p_peer_count", 0)),
             "protocol_peer_count": int(discovery.get("protocol_peer_count", 0)),
