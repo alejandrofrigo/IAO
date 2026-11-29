@@ -136,7 +136,8 @@ def _candidate(raw: Any, source: str) -> dict[str, Any] | None:
         ):
             return None
         now = time.time()
-        if (float(issued_at) > now + 60 or float(lease_expires_at) <= now
+        if (float(issued_at) < now - 86_400 or float(issued_at) > now + 60
+                or float(lease_expires_at) <= now
                 or float(lease_expires_at) > now + 86_400
                 or float(lease_expires_at) <= float(issued_at)):
             return None
