@@ -547,8 +547,8 @@ async def _device_json(request: Request):
     return payload if isinstance(payload, dict) else None
 
 
-def _ensure_federation(service):
-    """Create the local federation identity and ensure its workers are running."""
+def _ensure_federation(service=None):
+    """Create the public read-only federation plane independently of chat auth."""
     global _federation_node
     with _federation_lock:
         state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
@@ -557,15 +557,37 @@ def _ensure_federation(service):
             from omega.federation import Node
             from omega.federation_identity import load_or_create_key
             from omega.federation_ledger import FederationLedger
-    
+
+            if service is not None:
+                federation_store = service.store
+                federation_registry = service.registry
+            else:
+                audit_key = os.environ.get("AUDIT_HMAC_KEY", "")
+                if len(audit_key) < 32:
+                    raise RuntimeError("FEDERATION_AUDIT_KEY_NOT_CONFIGURED")
+                from omega.store import Store
+                from omega.tools.knowledge_search import KnowledgeCorpus
+                from omega.tools.registry import ToolRegistry, ToolSpec
+
+                corpus_dir = Path(os.environ.get("IAO_CORPUS_DIR", "/app/knowledge"))
+                corpus = KnowledgeCorpus(corpus_dir)
+                federation_store = Store(
+                    state_dir / "omega.db", audit_key=audit_key.encode("utf-8")
+                )
+                federation_registry = ToolRegistry()
+                federation_registry.register(ToolSpec(
+                    "knowledge.search", "1.0.0", "knowledge.search", "READ_ONLY", 5.0,
+                    corpus.validate_input, corpus.run, corpus.verify,
+                ))
+
             key = load_or_create_key(state_dir / "federation-node-ed25519.key")
             ledger = FederationLedger(
                 state_dir / "federation-audit.jsonl",
                 state_dir / "federation-audit.key",
             )
             node = Node(
-                service.store,
-                service.registry,
+                federation_store,
+                federation_registry,
                 key=key,
                 peer_store_path=state_dir / "federation-peers.json",
                 audit_fn=ledger.append,
@@ -575,7 +597,7 @@ def _ensure_federation(service):
                 capabilities=sorted(node.served),
             )
             _federation_node = node
-    
+
         starters = (
             ("autojoin", "omega.federation_autojoin", "start_federation_autojoin"),
             ("discovery", "omega.federation_discovery", "start_federation_discovery"),
@@ -595,18 +617,18 @@ def _ensure_federation(service):
             except Exception as exc:
                 _federation_worker_status[status_key] = False
                 try:
-                    service.store.audit(
-                        "system", "FEDERATION_WORKER_START_FAILED",
-                        status_key, error_type=type(exc).__name__,
-                    )
+                    if service is not None:
+                        service.store.audit(
+                            "system", "FEDERATION_WORKER_START_FAILED",
+                            status_key, error_type=type(exc).__name__,
+                        )
                 except Exception:
                     pass
         return node
 
 
 def _get_federation_node():
-    service = _get_service()
-    return _ensure_federation(service)
+    return _ensure_federation(None)
 
 
 def _get_service():
