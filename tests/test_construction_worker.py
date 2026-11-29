@@ -107,3 +107,26 @@ def test_atomic_status_completes_short_writes_and_syncs_directory(tmp_path, monk
     assert payload == {"running": False, "authority": "PROPOSAL_ONLY"}
     assert len(calls) > 1
     assert os.stat(path).st_mode & 0o777 == 0o600
+
+
+def test_worker_stops_core_if_startup_raises_after_thread_launch(tmp_path, monkeypatch):
+    import omega.construction_worker as worker_module
+
+    monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("AUDIT_HMAC_KEY", "c" * 64)
+    original_start = worker_module.AutonomousCore.start_worker
+
+    def start_then_fail(core, interval=30):
+        original_start(core, interval=interval)
+        raise RuntimeError("post-launch startup failure")
+
+    monkeypatch.setattr(worker_module.AutonomousCore, "start_worker", start_then_fail)
+    runtime = ConstructionWorkerRuntime()
+
+    assert runtime.run() == 1
+    assert runtime.core is not None
+    assert runtime.core.worker is not None
+    assert not runtime.core.worker.is_alive()
+    payload = json.loads(runtime.status_path.read_text(encoding="utf-8"))
+    assert payload["running"] is False
+    assert payload["last_error"] == "RuntimeError"
