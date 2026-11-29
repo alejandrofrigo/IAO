@@ -7,7 +7,7 @@
   "tor_onion_feeds": [],
   "ipfs": {
     "enabled": true,
-    "api_url": "http://127.0.0.1:5001"
+    "api": "http://127.0.0.1:5001"
   },
   "libp2p": {
     "enabled": true
