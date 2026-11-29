@@ -206,13 +206,15 @@ comma-separated \`IAO_OIDC_ALLOWED_ENDPOINT_HOSTS\`. The redirect URI must be
 HTTPS and must exactly match the identity-provider registration. Transaction
 storage is under the persistent \`IAO_STATE_DIR/identity\` directory.
 
-**Authority boundary remains deliberately closed:** a successful callback
-returns HTTP 202 with \`OIDC_IDENTITY_ONLY\`; it does not issue an IAO bearer
-session, map the provider subject to an operator root, enroll/bind a device,
-or enable privileged commands. The existing root-key and primary-device
-cryptographic login remains independently mandatory. The API production
-HMAC-token guard is not removed by this HTTP integration. Production
-authentication is therefore not yet complete and must not be marked ready.
+**Authority boundary:** the callback itself grants no IAO authority. It
+creates a short-lived, one-use challenge only after validating the provider
+identity and checking the enrolled primary device. The public chat must then
+obtain signatures from the existing root and primary-device keys and submit
+them to `POST /v1/oidc/complete`. Only that endpoint can bind the exact
+issuer/subject pair and issue a 15-minute read-only session with no scopes.
+Production still fails closed when deployment secrets, provider configuration,
+root/device enrollment, or persistent state are absent. Privileged device
+commands remain disabled.
 
 
 ## Dual-key operator association and OIDC session issuance
