@@ -95,99 +95,130 @@ class ConstructionWorkerRuntime:
             self.write_status(force=True)
             return 78
 
-        self.store = Store(self.state_dir / "omega.db", audit_key=audit_key)
-        self.core = AutonomousCore(self.state_dir / "autonomous-core")
-        recovered = self.core.recover_interrupted_tasks()
-        interval = max(10, min(3600, int(os.environ.get("IAO_AUTONOMY_INTERVAL_SECONDS", "30"))))
-        self.core.start_worker(interval=interval)
-        self.store.audit(
-            "construction-worker", "AUTONOMOUS_CORE_STARTED",
-            "autonomous-core", recovered_tasks=len(recovered),
-            interval_seconds=interval,
-        )
-
+        exit_code = 0
+        core_started = False
         try:
-            model = adapter_from_env(dict(os.environ))
-        except Exception as exc:
-            model = None
-            self.last_error = type(exc).__name__
-        queue = CognitiveQueue(self.store)
-        # Deterministic planning must continue even when no model credentials
-        # are configured. The durable proposal waits in QUEUED state until a
-        # cognitive adapter becomes available; no source changes are made.
-        self.planner = ConstructionPlanner(self.core, queue)
-        if model is not None:
-            self.model_provider = getattr(model, "provider", "configured_adapter")
-            try:
-                lease_seconds = int(os.environ.get("IAO_COGNITIVE_LEASE_SECONDS", "90"))
-            except ValueError:
-                lease_seconds = 90
-            lease_seconds = max(10, min(600, lease_seconds))
-            self.cognitive = CognitiveWorker(
-                queue, model,
-                worker_id="construction-process-" + str(os.getpid()),
-                lease_seconds=lease_seconds,
-                heartbeat_callback=self._heartbeat,
-            )
+            self.store = Store(self.state_dir / "omega.db", audit_key=audit_key)
+            self.core = AutonomousCore(self.state_dir / "autonomous-core")
+            recovered = self.core.recover_interrupted_tasks()
+            interval = max(10, min(3600, int(os.environ.get("IAO_AUTONOMY_INTERVAL_SECONDS", "30"))))
+            self.core.start_worker(interval=interval)
+            core_started = True
             self.store.audit(
-                "construction-worker", "COGNITIVE_PROPOSAL_WORKER_ENABLED",
-                "cognitive-queue", provider=self.model_provider,
-                authority="PROPOSAL_ONLY",
-            )
-        else:
-            self.last_error = self.last_error or "MODEL_ADAPTER_UNAVAILABLE"
-            self.store.audit(
-                "construction-worker", "COGNITIVE_PROPOSAL_WORKER_DISABLED",
-                "cognitive-queue", reason=self.last_error,
+                "construction-worker", "AUTONOMOUS_CORE_STARTED",
+                "autonomous-core", recovered_tasks=len(recovered),
+                interval_seconds=interval,
             )
 
-        try:
-            planner_interval = max(300, min(
-                86400, int(os.environ.get("IAO_CONSTRUCTION_PLANNER_INTERVAL_SECONDS", "86400"))
-            ))
-        except ValueError:
-            planner_interval = 86400
-        next_plan = 0.0
-        self._runtime_started = True
-        self.write_status(force=True)
-
-        while not self.stop_event.is_set():
             try:
-                if self.planner is not None and time.monotonic() >= next_plan:
-                    next_plan = time.monotonic() + planner_interval
-                    self.last_proposal = self.planner.run_once()
-                    self.last_error = None
-                    self.store.audit(
-                        "construction-worker", "CONSTRUCTION_PROPOSAL_QUEUED",
-                        self.last_proposal["task_id"], authority="PROPOSAL_ONLY",
-                    )
-                    next_plan = time.monotonic() + planner_interval
-                if self.cognitive is not None:
-                    self.cognitive.run_once()
-                self.last_error = None if self.cognitive is not None else "MODEL_ADAPTER_UNAVAILABLE"
+                model = adapter_from_env(dict(os.environ))
             except Exception as exc:
+                model = None
                 self.last_error = type(exc).__name__
+
+            queue = CognitiveQueue(self.store)
+            # Planning remains deterministic and durable without model credentials.
+            # Proposals stay queued; this process has no source-write or deploy authority.
+            self.planner = ConstructionPlanner(self.core, queue)
+            if model is not None:
+                self.model_provider = getattr(model, "provider", "configured_adapter")
+                try:
+                    lease_seconds = int(os.environ.get("IAO_COGNITIVE_LEASE_SECONDS", "90"))
+                except ValueError:
+                    lease_seconds = 90
+                lease_seconds = max(10, min(600, lease_seconds))
+                self.cognitive = CognitiveWorker(
+                    queue, model,
+                    worker_id="construction-process-" + str(os.getpid()),
+                    lease_seconds=lease_seconds,
+                    heartbeat_callback=self._heartbeat,
+                )
+                self.store.audit(
+                    "construction-worker", "COGNITIVE_PROPOSAL_WORKER_ENABLED",
+                    "cognitive-queue", provider=self.model_provider,
+                    authority="PROPOSAL_ONLY",
+                )
+            else:
+                self.last_error = self.last_error or "MODEL_ADAPTER_UNAVAILABLE"
+                self.store.audit(
+                    "construction-worker", "COGNITIVE_PROPOSAL_WORKER_DISABLED",
+                    "cognitive-queue", reason=self.last_error,
+                )
+
+            try:
+                planner_interval = max(300, min(
+                    86400, int(os.environ.get("IAO_CONSTRUCTION_PLANNER_INTERVAL_SECONDS", "86400"))
+                ))
+            except ValueError:
+                planner_interval = 86400
+
+            next_plan = 0.0
+            self._runtime_started = True
+            self.write_status(force=True)
+            while not self.stop_event.is_set():
+                try:
+                    if self.planner is not None and time.monotonic() >= next_plan:
+                        self.last_proposal = self.planner.run_once()
+                        self.store.audit(
+                            "construction-worker", "CONSTRUCTION_PROPOSAL_QUEUED",
+                            self.last_proposal["task_id"], authority="PROPOSAL_ONLY",
+                        )
+                        next_plan = time.monotonic() + planner_interval
+                    if self.cognitive is not None:
+                        self.cognitive.run_once()
+                    self.last_error = None if self.cognitive is not None else "MODEL_ADAPTER_UNAVAILABLE"
+                except Exception as exc:
+                    self.last_error = type(exc).__name__
+                    try:
+                        self.store.audit(
+                            "construction-worker", "AUTONOMOUS_WORKER_CYCLE_FAILED",
+                            "construction-loop", error_type=self.last_error,
+                        )
+                    except Exception:
+                        pass
+                self.write_status()
+                self.stop_event.wait(2.0)
+        except Exception as exc:
+            self.last_error = type(exc).__name__
+            exit_code = 1
+            if self.store is not None:
                 try:
                     self.store.audit(
-                        "construction-worker", "AUTONOMOUS_WORKER_CYCLE_FAILED",
+                        "construction-worker", "AUTONOMOUS_WORKER_STARTUP_OR_RUNTIME_FAILED",
                         "construction-loop", error_type=self.last_error,
                     )
                 except Exception:
                     pass
-            self.write_status()
-            self.stop_event.wait(2.0)
-
-        self._runtime_started = False
-        if self.core is not None:
-            self.core.stop_worker(timeout=10)
-        if self.store is not None:
-            self.store.audit(
-                "construction-worker", "AUTONOMOUS_WORKER_STOPPED",
-                "construction-loop", decision="GRACEFUL",
-            )
-            self.store.close()
-        self.write_status(force=True)
-        return 0
+        finally:
+            self._runtime_started = False
+            if core_started and self.core is not None:
+                try:
+                    self.core.stop_worker(timeout=10)
+                except Exception:
+                    if exit_code == 0:
+                        self.last_error = "AUTONOMOUS_CORE_STOP_FAILED"
+                        exit_code = 1
+            if self.store is not None:
+                try:
+                    self.store.audit(
+                        "construction-worker", "AUTONOMOUS_WORKER_STOPPED",
+                        "construction-loop",
+                        decision="GRACEFUL" if exit_code == 0 else "FAILED",
+                    )
+                except Exception:
+                    pass
+                try:
+                    self.store.close()
+                except Exception:
+                    if exit_code == 0:
+                        self.last_error = "STORE_CLOSE_FAILED"
+                        exit_code = 1
+            try:
+                self.write_status(force=True)
+            except Exception:
+                if exit_code == 0:
+                    exit_code = 1
+        return exit_code
 
 
 def main() -> int:
