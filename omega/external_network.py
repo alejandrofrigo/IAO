@@ -204,6 +204,10 @@ class TorOnionDirectories:
                 payload = fetch_onion_json(url, timeout=15, max_bytes=500_000)
             except Exception:
                 continue
+            if isinstance(payload, dict) and payload.get("protocol") == "iao-federation-publication":
+                # A single public onion node may publish its signed identity directly.
+                found.append(payload)
+                continue
             items = payload.get("peers", []) if isinstance(payload, dict) else payload
             if isinstance(items, list):
                 found.extend(item for item in items[:MAX_ITEMS] if isinstance(item, dict))
