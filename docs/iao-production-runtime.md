@@ -21,6 +21,24 @@ The planner is advisory. It cannot edit source files, execute shell commands,
 grant itself permissions, merge pull requests, or deploy. A model response is
 untrusted data and must pass the cognitive proposal validator.
 
+## Autonomous core concurrency boundary
+
+The JSON-backed autonomous core uses POSIX flock files in its state
+ directory to serialize task submissions, claims, scheduler updates, recovery,
+ and audit appends across local processes. A separate lifetime worker lease
+ prevents a second core worker from starting and prevents recovery from
+ re-queuing tasks while a live worker owns the state. These locks are released
+ by the operating system when a process exits or is terminated.
+
+This is a **single-host, shared-local-filesystem** coordination mechanism. All
+ processes using the same core state directory must see the same lock files on
+ a filesystem with reliable POSIX advisory-lock semantics. It is not a
+ multi-host distributed lock and must not be treated as one on arbitrary NFS,
+ object storage, or independently mounted volumes. Multi-host autonomous-core
+ workers require a transactional shared database/lease backend and dedicated
+ cross-host fencing before they can be enabled. The current Compose topology
+ remains one dedicated worker sharing one local persistent volume.
+
 ## Required operator configuration
 
 The host must provide these values through a protected environment/secret
