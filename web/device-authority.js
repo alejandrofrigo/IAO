@@ -376,6 +376,29 @@
     return b64url(rawEcdsaToDer(raw));
   }
 
+  async function signOidcBindingPayload(payloadBase64) {
+    const identity = await dbGet();
+    if (!identity || !identity.privateKey || !identity.deviceId) {
+      throw new Error("DEVICE_NOT_ENROLLED");
+    }
+    if (typeof payloadBase64 !== "string" || !/^[A-Za-z0-9_-]+$/.test(payloadBase64)) {
+      throw new Error("INVALID_OIDC_BINDING_PAYLOAD");
+    }
+    const encoded = payloadBase64.replace(/-/g, "+").replace(/_/g, "/");
+    const payload = Uint8Array.from(
+      atob(encoded + "=".repeat((4 - encoded.length % 4) % 4)),
+      c => c.charCodeAt(0)
+    );
+    const domain = new TextEncoder().encode("IAO-OIDC-DEVICE-BINDING-V1\x00");
+    const message = new Uint8Array(domain.length + payload.length);
+    message.set(domain);
+    message.set(payload, domain.length);
+    const raw = new Uint8Array(await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" }, identity.privateKey, message
+    ));
+    return b64url(rawEcdsaToDer(raw));
+  }
+
   async function signedRequestHeaders(path, payload) {
     if (typeof path !== "string" || !path.startsWith("/v1/") ||
         path.includes("?") || path.includes("#")) {
@@ -691,6 +714,7 @@
     signRecoveryPayload,
     activateRecoveryIdentity,
     signOperatorLoginPayload,
+    signOidcBindingPayload,
     signedStatus,
     signedTaskHeaders,
     submitQueuedTask,
