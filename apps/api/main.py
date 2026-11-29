@@ -39,6 +39,34 @@ async def _runtime_lifespan(_app):
         token_key = _runtime_token_key()
     except RuntimeError as exc:
         _runtime_startup_status = {"status": "blocked", "reason": str(exc)}
+        if str(exc) == "PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED":
+            # Keep the public, read-only federation plane independently reachable.
+            # This does not create an operator session or unlock private API routes.
+            try:
+                _ensure_federation(None)
+            except Exception as federation_error:
+                _runtime_startup_status = {
+                    "status": "blocked",
+                    "reason": "PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED",
+                    "federation": type(federation_error).__name__,
+                }
+            try:
+                yield
+            finally:
+                for module_name, stop_name in (
+                    ("omega.federation_autojoin", "stop_federation_autojoin"),
+                    ("omega.federation_discovery", "stop_federation_discovery"),
+                    ("omega.external_network", "stop_external_network"),
+                ):
+                    try:
+                        module = __import__(module_name, fromlist=[stop_name])
+                        getattr(module, stop_name)(timeout=10)
+                    except Exception:
+                        pass
+                _federation_worker_status.update({
+                    "autojoin": False, "discovery": False, "external_network": False,
+                })
+            return
         yield
         return
     if (len(token_key) >= 32
