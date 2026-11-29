@@ -22,10 +22,13 @@ def _runtime_token_key() -> str:
     """Use a dedicated signing secret in production; keep the dev key dev-only."""
     app_env = os.environ.get("APP_ENV", "development").strip().lower()
     if app_env == "production":
-        # This FastAPI entrypoint must enforce the same production boundary as
-        # omega.server. A local HMAC bearer token is not an OIDC identity provider.
-        # Do not let a production Compose deployment bypass operator identity gates.
-        raise RuntimeError("PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED")
+        # Production bearer sessions are signed only with an explicitly provisioned
+        # high-entropy key. The OIDC callback cannot issue one until the provider
+        # identity AND the existing root + primary-device signatures are verified.
+        key = os.environ.get("IAO_SESSION_SIGNING_KEY", "")
+        if len(key) < 32:
+            raise RuntimeError("PRODUCTION_SESSION_SIGNING_KEY_NOT_CONFIGURED")
+        return key
     return os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
 
 
