@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 
 MAX_CANDIDATES = 5000
 MAX_ITEMS = 1000
@@ -408,12 +408,87 @@ class LocalP2PInventory:
         ]
 
 
+def _safe_p2p_multiaddr(value: Any, expected_peer_id: str) -> str | None:
+    """Allow only direct public-IP/DNS libp2p TCP/QUIC addresses for dialing."""
+    if (not isinstance(value, str) or not value.startswith("/")
+            or len(value) > 512 or any(ord(ch) < 33 or ord(ch) > 126 for ch in value)):
+        return None
+    parts = value.split("/")[1:]
+    if len(parts) < 4 or len(parts) % 2 != 0:
+        return None
+    protocols = {"ip4", "ip6", "dns4", "dns6", "tcp", "udp", "p2p"}
+    index = 0
+    seen_peer = False
+    while index < len(parts):
+        protocol = parts[index]
+        if protocol == "quic-v1":
+            index += 1
+            continue
+        if protocol not in protocols or index + 1 >= len(parts):
+            return None
+        item = parts[index + 1]
+        if protocol in {"ip4", "ip6"}:
+            try:
+                address = ipaddress.ip_address(item)
+            except ValueError:
+                return None
+            if address.version != (4 if protocol == "ip4" else 6) or not address.is_global:
+                return None
+        elif protocol in {"dns4", "dns6"}:
+            host = item.lower().rstrip(".")
+            if (not host or host == "localhost" or host.endswith((".localhost", ".local", ".internal"))
+                    or len(host) > 253 or any(not (c.isalnum() or c in ".-") for c in host)):
+                return None
+        elif protocol in {"tcp", "udp"}:
+            if not item.isdigit() or not 1 <= int(item) <= 65535:
+                return None
+        elif protocol == "p2p":
+            if item != expected_peer_id or index + 2 != len(parts):
+                return None
+            seen_peer = True
+        index += 2
+    return value if seen_peer else None
+
+
+def _connect_ipfs_peer(api: str, peer_id: str, multiaddr: str, *, timeout: float = 8.0) -> bool:
+    """Ask the local Kubo daemon to dial a discovered peer; never trust/enroll it."""
+    parsed = urlsplit(api)
+    if (parsed.scheme != "http" or (parsed.hostname or "").lower() not in
+            {"127.0.0.1", "localhost", "::1"} or parsed.username or parsed.password
+            or parsed.path not in ("", "/") or parsed.query or parsed.fragment
+            or parsed.port not in (None, 5001)):
+        return False
+    safe_addr = _safe_p2p_multiaddr(multiaddr, peer_id)
+    if safe_addr is None:
+        return False
+    import urllib.request
+    request = urllib.request.Request(
+        api.rstrip("/") + "/api/v0/swarm/connect?" + urlencode({"arg": safe_addr}),
+        data=b"", method="POST", headers={"Content-Type": "application/json"},
+    )
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, new_url):
+            return None
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            payload = json.loads(response.read(65_537))
+        return response.status == 200 and isinstance(payload, dict)
+    except Exception:
+        return False
+
+
 class ExternalNetwork:
-    def __init__(self, state_dir: str | Path, sources: list[DiscoverySource]):
+    def __init__(
+        self, state_dir: str | Path, sources: list[DiscoverySource],
+        *, ipfs_api: str | None = None, auto_connect_p2p: bool = True,
+    ):
         self.state_dir = Path(state_dir)
         self.registry_path = self.state_dir / "registry.json"
         self.audit_path = self.state_dir / "events.jsonl"
         self.sources = sources
+        self.ipfs_api = ipfs_api
+        self.auto_connect_p2p = bool(auto_connect_p2p and ipfs_api)
 
     def _audit(self, event: str, **details: Any) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
@@ -473,7 +548,8 @@ class ExternalNetwork:
             p2p_peers = registry.setdefault("p2p_peers", {})
             protocol_peers = registry.setdefault("protocol_peers", {})
             totals = {"status": "COMPLETED", "sources": 0, "source_errors": 0,
-                      "discovered": 0, "added": 0, "refreshed": 0}
+                      "discovered": 0, "added": 0, "refreshed": 0,
+                      "p2p_connect_attempted": 0, "p2p_connected": 0}
             for source in self.sources:
                 totals["sources"] += 1
                 try:
@@ -561,6 +637,47 @@ class ExternalNetwork:
                     totals["source_errors"] += 1
                     self._audit("DISCOVERY_SOURCE_FAILED", source=source.name,
                                 error_type=type(exc).__name__)
+            # Automatically dial discovered public libp2p peers through local Kubo.
+            # A successful transport connection remains untrusted inventory.
+            if self.auto_connect_p2p and self.ipfs_api:
+                attempted = 0
+                for peer_id, peer in list(p2p_peers.items()):
+                    if attempted >= 20:
+                        break
+                    if (not isinstance(peer, dict)
+                            or peer.get("source") != "libp2p_kad_dht"
+                            or peer.get("status") not in {
+                                "DISCOVERED_UNVERIFIED", "P2P_CONNECT_FAILED"
+                            }):
+                        continue
+                    addrs = peer.get("multiaddrs", [])
+                    safe_addr = None
+                    if isinstance(addrs, list):
+                        for addr in addrs:
+                            safe_addr = _safe_p2p_multiaddr(addr, peer_id)
+                            if safe_addr:
+                                break
+                    if safe_addr is None:
+                        peer["status"] = "P2P_ADDRESS_REJECTED"
+                        continue
+                    attempted += 1
+                    totals["p2p_connect_attempted"] += 1
+                    connected = _connect_ipfs_peer(self.ipfs_api, peer_id, safe_addr)
+                    peer["status"] = "P2P_CONNECTED_UNVERIFIED" if connected else "P2P_CONNECT_FAILED"
+                    peer["last_connect_attempt"] = _utc()
+                    peer["identity_verified"] = False
+                    peer["enrolled"] = False
+                    peer["granted_capabilities"] = []
+                    peer["remote_code_execution"] = False
+                    peer["private_data_access"] = False
+                    if connected:
+                        totals["p2p_connected"] += 1
+                if attempted:
+                    self._audit(
+                        "P2P_AUTOMATIC_ASSIMILATION_CYCLE",
+                        attempted=totals["p2p_connect_attempted"],
+                        connected=totals["p2p_connected"], trust_granted=0,
+                    )
             # Age only unverified inventory. Enrolled/verified records are retained
             # for explicit lifecycle/revocation handling, never silently deleted.
             now_epoch = time.time()
@@ -576,7 +693,9 @@ class ExternalNetwork:
                     age = max(0.0, now_epoch - seen)
                     untrusted = (
                         item.get("status", "DISCOVERED_UNVERIFIED") in {
-                            "DISCOVERED_UNVERIFIED", "STALE_UNVERIFIED"
+                            "DISCOVERED_UNVERIFIED", "STALE_UNVERIFIED",
+                            "P2P_CONNECTED_UNVERIFIED", "P2P_CONNECT_FAILED",
+                            "P2P_ADDRESS_REJECTED"
                         }
                         and item.get("identity_verified") is not True
                         and item.get("enrolled") is not True
@@ -650,7 +769,19 @@ def build_network(state_dir: str | Path | None = None) -> ExternalNetwork:
         if available:
             bootstrap = p2p.get("bootstrap_addrs")
             sources.append(Libp2pDHTDiscovery(bootstrap if isinstance(bootstrap, list) else None))
-    return ExternalNetwork(state, sources)
+    ipfs_api = None
+    ipfs = config.get("ipfs", {})
+    if isinstance(ipfs, dict) and ipfs.get("enabled") is True:
+        candidate_api = ipfs.get("api", "http://127.0.0.1:5001")
+        if isinstance(candidate_api, str):
+            ipfs_api = candidate_api
+    auto_connect = (
+        isinstance(ipfs, dict)
+        and ipfs.get("auto_connect_discovered_peers", True) is True
+    )
+    return ExternalNetwork(
+        state, sources, ipfs_api=ipfs_api, auto_connect_p2p=auto_connect,
+    )
 
 
 def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
