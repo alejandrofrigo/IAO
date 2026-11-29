@@ -9,7 +9,12 @@ def test_production_compose_is_private_and_persistent():
     compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
     assert 'APP_ENV: production' in compose
     assert '"127.0.0.1:8080:8080"' in compose
-    assert 'OMEGA_TOKEN_SIGNING_KEY: ${OMEGA_TOKEN_SIGNING_KEY:?Set OMEGA_TOKEN_SIGNING_KEY}' in compose
+    assert 'IAO_SESSION_SIGNING_KEY: ${IAO_SESSION_SIGNING_KEY:?Set IAO_SESSION_SIGNING_KEY}' in compose
+    assert 'OMEGA_TOKEN_SIGNING_KEY' not in compose
+    assert 'IAO_OIDC_ISSUER: ${IAO_OIDC_ISSUER:?Set IAO_OIDC_ISSUER}' in compose
+    assert 'IAO_OIDC_CLIENT_ID: ${IAO_OIDC_CLIENT_ID:?Set IAO_OIDC_CLIENT_ID}' in compose
+    assert 'IAO_OIDC_REDIRECT_URI: ${IAO_OIDC_REDIRECT_URI:?Set IAO_OIDC_REDIRECT_URI}' in compose
+    assert 'IAO_OIDC_RETURN_URI: ${IAO_OIDC_RETURN_URI:?Set IAO_OIDC_RETURN_URI}' in compose
     assert 'AUDIT_HMAC_KEY: ${AUDIT_HMAC_KEY:?Set AUDIT_HMAC_KEY}' in compose
     assert 'IAO_CORS_ORIGINS: ${IAO_CORS_ORIGINS:?Set IAO_CORS_ORIGINS' in compose
     assert 'iao-state:/var/lib/iao' in compose
