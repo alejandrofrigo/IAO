@@ -593,7 +593,7 @@ def post_onion_federation_json(
         if len(raw) > max_bytes:
             raise FederationTransportError("RESPONSE_TOO_LARGE")
         try:
-            decoded = json.loads(raw.decode("utf-8"))
+            decoded = _json_without_duplicate_keys(raw)
         except (UnicodeDecodeError, ValueError) as exc:
             raise FederationTransportError("INVALID_JSON_RESPONSE") from exc
         return response.status, decoded
