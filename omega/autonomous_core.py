@@ -54,24 +54,72 @@ class AutonomousCore:
                     })
         return recovered
 
+    def _state_directory_fd(self):
+        """Open the state directory itself without following a symlink."""
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        return os.open(self.root, flags)
+
+    @staticmethod
+    def _write_all(fd, payload):
+        """Handle short writes; a zero-byte write is a hard I/O failure."""
+        view = memoryview(payload)
+        while view:
+            written = os.write(fd, view)
+            if written is None or written <= 0:
+                raise OSError("SHORT_STATE_WRITE")
+            view = view[written:]
+
     def _save(self, data):
-        tmp = self.tasks_path.with_suffix(".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, self.tasks_path)
+        """Atomically persist task state and make both file and rename durable."""
+        payload = (json.dumps(data, ensure_ascii=False, indent=2) + "\\n").encode("utf-8")
+        directory_fd = self._state_directory_fd()
+        temporary_name = f".tasks.json.{uuid.uuid4().hex}.tmp"
+        file_fd = None
+        replaced = False
+        try:
+            flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+            flags |= getattr(os, "O_NOFOLLOW", 0)
+            file_fd = os.open(temporary_name, flags, 0o600, dir_fd=directory_fd)
+            os.fchmod(file_fd, 0o600)
+            self._write_all(file_fd, payload)
+            os.fsync(file_fd)
+            os.close(file_fd)
+            file_fd = None
+            os.replace(
+                temporary_name, self.tasks_path.name,
+                src_dir_fd=directory_fd, dst_dir_fd=directory_fd,
+            )
+            replaced = True
+            os.fsync(directory_fd)
+        finally:
+            if file_fd is not None:
+                os.close(file_fd)
+            if not replaced:
+                try:
+                    os.unlink(temporary_name, dir_fd=directory_fd)
+                except FileNotFoundError:
+                    pass
+            os.close(directory_fd)
 
     def _event(self, event, details):
+        """Append one complete, durable audit record without following symlinks."""
         record = {"at": self._now(), "event": event,
                   "details": details, "policy": POLICY}
-        fd = os.open(self.events_path,
-                     os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
+        payload = (json.dumps(record, sort_keys=True) + "\\n").encode("utf-8")
+        directory_fd = self._state_directory_fd()
+        fd = None
         try:
-            os.write(fd, (json.dumps(record, sort_keys=True) + "\n").encode())
+            flags = os.O_CREAT | os.O_APPEND | os.O_WRONLY
+            flags |= getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(self.events_path.name, flags, 0o600, dir_fd=directory_fd)
+            os.fchmod(fd, 0o600)
+            self._write_all(fd, payload)
             os.fsync(fd)
         finally:
-            os.close(fd)
+            if fd is not None:
+                os.close(fd)
+            os.close(directory_fd)
 
     def submit(self, kind, payload=None, source="IAO", created_at=None):
         allowed = {"self_check", "capability_scan", "improvement_plan"}
