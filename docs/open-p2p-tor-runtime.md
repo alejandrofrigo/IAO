@@ -76,7 +76,7 @@ docker compose -f compose.production.yaml up -d --force-recreate iao tor ipfs
 
 A direct onion publication is accepted only if its Ed25519 signature is valid, it binds the advertised node ID to its public key and endpoint, it explicitly sets `consent: true`, and its lease is current. IAO then sends a fresh nonce-bound challenge over Tor and verifies the response signature against that published key.
 
-Successful challenge verification records **IDENTITY_VERIFIED_UNENROLLED**. This confirms that an independent onion service is reachable and controls the advertised IAO key. It does **not** enroll that peer, grant inbound capabilities, expose private data, or authorize remote code execution. Those actions remain separately governed by local approval and the federation trust policy. Public HTTPS candidates remain blocked until connection-bound mTLS attestation is available.
+Successful challenge verification records **IDENTITY_VERIFIED_UNENROLLED**. The discovery worker runs every five minutes and a reachability proof expires after ten minutes, so connectivity is periodically re-challenged rather than remembered forever. This confirms that an independent onion service is reachable and controls the advertised IAO key. It does **not** enroll that peer, grant inbound capabilities, expose private data, or authorize remote code execution. Those actions remain separately governed by local approval and the federation trust policy. Public HTTPS candidates remain blocked until connection-bound mTLS attestation is available.
 
 ## How to interpret the network
 
