@@ -172,8 +172,87 @@ def _append_cycle_audit(state_dir: Path, summary: dict[str, Any]) -> None:
         os.close(fd)
 
 
+def _verify_tor_onion_candidate(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
+    """Verify a consented onion publication with a fresh Ed25519 challenge.
+
+    Tor v3 onion services provide an authenticated encrypted transport to the
+    service address. The signed publication binds that address to the IAO
+    Ed25519 identity; the fresh challenge proves the service still controls
+    the advertised key. This verifies identity/connectivity only, not trust.
+    """
+    from omega.federation import Node, verify_identity_challenge
+    from omega.federation_transport import post_onion_federation_json
+
+    publication = candidate.get("identity_publication")
+    if (not isinstance(publication, dict)
+            or not Node.verify_publication(publication)
+            or publication.get("consent") is not True):
+        raise ValueError("ONION_PUBLICATION_NOT_TRUSTED")
+    peer_id = publication.get("node_id")
+    if peer_id != candidate.get("node_id"):
+        raise ValueError("ONION_PUBLICATION_ID_MISMATCH")
+    origin = _origin(candidate.get("origin"))
+    if not origin.startswith("http://"):
+        raise ValueError("ONION_TRANSPORT_REQUIRED")
+    endpoint = publication.get("endpoint")
+    if endpoint != origin + "/fed/v1/message":
+        raise ValueError("ONION_ENDPOINT_BINDING_MISMATCH")
+    lease = publication.get("lease_expires_at")
+    issued = publication.get("issued_at")
+    now = time.time()
+    if (isinstance(lease, bool) or not isinstance(lease, (int, float))
+            or isinstance(issued, bool) or not isinstance(issued, (int, float))
+            or not lease > now or issued > now + 60):
+        raise ValueError("ONION_PUBLICATION_EXPIRED_OR_INVALID")
+
+    nonce = os.urandom(32).hex()
+    request_ts = time.time()
+    challenge = {
+        "v": 1,
+        "protocol": "iao-federation",
+        "from": fed_node.node_id,
+        "to": peer_id,
+        "nonce": nonce,
+        "ts": request_ts,
+    }
+    try:
+        status, response = post_onion_federation_json(
+            origin + "/fed/v1/handshake",
+            challenge,
+            timeout=12.0,
+            max_bytes=65_536,
+        )
+    except Exception as exc:
+        raise RuntimeError("ONION_CHALLENGE_TRANSPORT_FAILED") from exc
+    if status != 200 or not isinstance(response, dict):
+        raise RuntimeError("ONION_CHALLENGE_REJECTED")
+
+    identity = {
+        "protocol": "iao-federation",
+        "version": 1,
+        "node_id": peer_id,
+        "public_key": publication.get("public_key"),
+    }
+    verified = verify_identity_challenge(
+        identity,
+        response,
+        requester_id=fed_node.node_id,
+        nonce=nonce,
+        request_ts=request_ts,
+        now=time.time(),
+        skew=60.0,
+    )
+    if verified.get("ok") is not True:
+        raise RuntimeError("ONION_CHALLENGE_SIGNATURE_INVALID")
+    return {
+        "peer_id": peer_id,
+        "public_key": publication["public_key"],
+        "verified_at": time.time(),
+    }
+
+
 def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict[str, Any]:
-    """Audit discovered candidates; remote enrollment stays fail-closed until mTLS attestation exists."""
+    """Verify reachable Tor peers; never auto-enroll or grant their capabilities."""
     if registry_path.is_symlink():
         raise RuntimeError("EXTERNAL_NETWORK_REGISTRY_SYMLINK_REFUSED")
     if not registry_path.is_file():
@@ -188,27 +267,57 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
         and item.get("status") in {"DISCOVERED_UNVERIFIED", "STALE_UNVERIFIED"}
         and item.get("identity_verified") is not True
     ][:MAX_PEERS_PER_CYCLE]
-    checked = enrolled = failed = blocked = 0
+    checked = enrolled = failed = blocked = verified_count = 0
     for item in candidates:
         checked += 1
-        # Candidate evaluation is intentionally metadata-only. Do not call
-        # _enroll_one: its hard failure is a final safety barrier, not a
-        # per-candidate operation. This avoids repeated fake failures and
-        # guarantees that discovery never initiates remote handshakes.
-        item["enrollment_status"] = (
-            "BLOCKED_TRUSTED_TRANSPORT_VERIFIER_NOT_INTEGRATED"
-        )
-        item["identity_verification"] = "NOT_PERFORMED"
-        item["enrolled"] = False
-        item["identity_verified"] = False
-        item["granted_capabilities"] = []
-        item["remote_code_execution"] = False
-        item["private_data_access"] = False
-        blocked += 1
+        if (item.get("source") == "tor_onion_directories"
+                and isinstance(item.get("identity_publication"), dict)):
+            try:
+                proof = _verify_tor_onion_candidate(fed_node, item)
+                item.update({
+                    "status": "IDENTITY_VERIFIED_UNENROLLED",
+                    "identity_verified": True,
+                    "identity_verification": "TOR_V3_ED25519_CHALLENGE_VERIFIED",
+                    "enrollment_status": "AWAITING_LOCAL_OPERATOR_APPROVAL",
+                    "verified_at": proof["verified_at"],
+                    "verified_public_key": proof["public_key"],
+                    "enrolled": False,
+                    "granted_capabilities": [],
+                    "remote_code_execution": False,
+                    "private_data_access": False,
+                })
+                verified_count += 1
+            except Exception as exc:
+                item["identity_verification"] = "FAILED"
+                item["enrollment_status"] = "IDENTITY_VERIFICATION_FAILED"
+                item["verification_error"] = (
+                    str(exc) if str(exc).startswith("ONION_")
+                    else type(exc).__name__
+                )
+                item["identity_verified"] = False
+                item["enrolled"] = False
+                item["granted_capabilities"] = []
+                item["remote_code_execution"] = False
+                item["private_data_access"] = False
+                failed += 1
+        else:
+            # Public HTTPS peers remain blocked until a connection-bound mTLS
+            # verifier exists. Raw libp2p/IPFS peers are inventory only.
+            item["enrollment_status"] = (
+                "BLOCKED_TRUSTED_TRANSPORT_VERIFIER_NOT_INTEGRATED"
+            )
+            item["identity_verification"] = "NOT_PERFORMED"
+            item["enrolled"] = False
+            item["identity_verified"] = False
+            item["granted_capabilities"] = []
+            item["remote_code_execution"] = False
+            item["private_data_access"] = False
+            blocked += 1
     _write_registry(registry_path, data)
     summary = {
         "status": "COMPLETED", "checked": checked,
-        "enrolled": enrolled, "failed": failed, "blocked": blocked,
+        "enrolled": enrolled, "verified": verified_count,
+        "failed": failed, "blocked": blocked,
         "inbound_capabilities_granted": 0,
     }
     _append_cycle_audit(state_dir, summary)
