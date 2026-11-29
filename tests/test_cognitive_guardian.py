@@ -8,6 +8,9 @@ from omega.store import Store
 class _FakeModel:
     provider = "guardian-test"
 
+    def chat(self, _messages):
+        raise AssertionError("patched worker must not call the model")
+
 
 class _FakeService:
     def __init__(self, store):
