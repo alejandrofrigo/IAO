@@ -19,7 +19,7 @@ class FakeModel:
             "protocol": "iao-cognitive/1",
             "proposal_id": "proposal-api-test",
             "task_id": packet["task_id"],
-            "correlation_id": "correlation-api-test",
+            "correlation_id": packet["correlation_id"],
             "created_at": datetime.now(timezone.utc).isoformat(),
             "engine": "fake-model",
             "summary": "Propuesta de prueba",
