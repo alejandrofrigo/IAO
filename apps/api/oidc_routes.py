@@ -142,15 +142,32 @@ def oidc_callback(request: Request):
         if status < 400 or status > 599:
             status = 503
         return _failure(code, status)
-    # The IdP subject is intentionally not exposed or promoted to an operator.
-    # A separate root-signature + primary-device association is still required.
+    # Provider identity alone grants no authority. Require the already enrolled
+    # root and primary device to approve this exact issuer/subject association.
+    try:
+        from apps.api.main import _get_service
+        service = _get_service()
+        authority = service.operator_identity_authority
+        device_authority = service.device_authority
+        if authority is None or device_authority is None:
+            return _failure("OPERATOR_IDENTITY_UNAVAILABLE", 503)
+        primary_device = authority.primary_device_public_key()
+        device_authority.verify_active_public_key(primary_device)
+        challenge = authority.create_oidc_association_challenge(
+            identity["issuer"], identity["subject"],
+        )
+    except Exception as exc:
+        code = getattr(exc, "code", "OPERATOR_IDENTITY_UNAVAILABLE")
+        status = getattr(exc, "status", 503)
+        if status < 400 or status > 599:
+            status = 503
+        return _failure(code, status)
     response = JSONResponse(
         status_code=202,
         content={
-            "status": "identity_verified",
+            "status": "identity_verified_operator_proof_required",
             "authority": identity["authority"],
-            "operator_association": "required",
-            "device_proof": "required",
+            "operator_proof": challenge,
             "iao_session_issued": False,
         },
         headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
