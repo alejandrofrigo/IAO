@@ -263,3 +263,24 @@ the full test suite and GitHub Actions, configuring the real issuer/client,
 performing an actual browser login on the authorized phone, verifying session
 revocation/root rotation and audit events, and confirming the deployed
 readiness report. No production deployment or live IdP login is claimed.
+
+
+## Public chat browser handoff
+
+The provider callback now redirects only to the exact deployment-configured
+\`IAO_OIDC_RETURN_URI\` (HTTPS, with no query or fragment). It places the
+short-lived opaque challenge handle and its signed payload in the URL fragment,
+which is not sent in the subsequent HTTP request. The public chat's
+\`web/operator-identity.js\` removes the fragment from browser history, signs
+the payload with the non-exportable root key in IndexedDB, asks
+\`web/device-authority.js\` to sign it with the non-exportable primary-device
+key, posts both signatures to \`/v1/oidc/complete\`, and activates the returned
+read-only session through the existing session manager. The UI exposes a
+dedicated OIDC login action; the legacy local login action is labeled
+development-only and its API endpoints reject requests in production.
+
+\`IAO_OIDC_RETURN_URI\` must be the exact public chat page origin/path where the
+operator root and device keys were originally enrolled, so the browser can
+access the same-origin IndexedDB keys. It must be explicitly configured and
+must never be accepted from a callback query parameter. The API readiness
+gate now includes this return URI and the dedicated production signing key.
