@@ -64,3 +64,24 @@ def test_worker_reports_stopped_when_required_audit_key_is_missing(tmp_path, mon
     payload = json.loads(runtime.status_path.read_text(encoding="utf-8"))
     assert payload["running"] is False
     assert payload["last_error"] == "AUDIT_HMAC_KEY_NOT_CONFIGURED"
+
+
+def test_worker_cleans_up_core_when_planner_initialization_fails(tmp_path, monkeypatch):
+    import omega.construction_worker as worker_module
+
+    monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("AUDIT_HMAC_KEY", "b" * 64)
+    monkeypatch.setenv("IAO_AUTONOMY_INTERVAL_SECONDS", "10")
+
+    def fail_planner(*_args, **_kwargs):
+        raise RuntimeError("planner initialization failed")
+
+    monkeypatch.setattr(worker_module, "ConstructionPlanner", fail_planner)
+    runtime = ConstructionWorkerRuntime()
+
+    assert runtime.run() == 1
+    payload = json.loads(runtime.status_path.read_text(encoding="utf-8"))
+    assert payload["running"] is False
+    assert payload["last_error"] == "RuntimeError"
+    assert runtime.core is not None
+    assert runtime.core.worker is None or not runtime.core.worker.is_alive()
