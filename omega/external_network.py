@@ -9,6 +9,7 @@ import fcntl
 import hashlib
 import ipaddress
 import json
+import math
 import os
 import threading
 import time
@@ -121,8 +122,30 @@ def _candidate(raw: Any, source: str) -> dict[str, Any] | None:
         if isinstance(item, str) and 1 <= len(item) <= 80
         and all(char.isalnum() or char in "._-" for char in item)
     })
+    publication = None
+    if raw.get("protocol") == "iao-federation-publication":
+        from omega.federation import Node
+        if not Node.verify_publication(raw) or raw.get("consent") is not True:
+            return None
+        issued_at = raw.get("issued_at")
+        lease_expires_at = raw.get("lease_expires_at")
+        if any(
+            isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(float(value))
+            for value in (issued_at, lease_expires_at)
+        ):
+            return None
+        now = time.time()
+        if float(issued_at) > now + 60 or float(lease_expires_at) <= now:
+            return None
+        publication = {
+            key: raw[key] for key in (
+                "protocol", "version", "node_id", "public_key", "endpoint",
+                "capabilities", "consent", "lease_expires_at", "issued_at", "sig",
+            ) if key in raw
+        }
     candidate_id = hashlib.sha256((node_id + "\0" + safe).encode()).hexdigest()
-    return {
+    candidate = {
         "candidate_id": candidate_id,
         "node_id": node_id,
         "origin": safe,
@@ -135,6 +158,9 @@ def _candidate(raw: Any, source: str) -> dict[str, Any] | None:
         "remote_code_execution": False,
         "private_data_access": False,
     }
+    if publication is not None:
+        candidate["identity_publication"] = publication
+    return candidate
 
 
 class DiscoverySource(Protocol):
