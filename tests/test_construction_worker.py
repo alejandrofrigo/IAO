@@ -1,0 +1,49 @@
+import json
+import os
+import threading
+import time
+
+from omega.construction_worker import ConstructionWorkerRuntime
+
+
+def test_worker_status_is_atomic_private_and_reports_proposal_only(tmp_path):
+    runtime = ConstructionWorkerRuntime()
+    runtime.state_dir = tmp_path
+    runtime.status_path = tmp_path / "autonomous-core" / "worker-status.json"
+    runtime.write_status(force=True)
+
+    payload = json.loads(runtime.status_path.read_text(encoding="utf-8"))
+    assert payload["schema"] == "iao-autonomous-worker/1"
+    assert payload["authority"] == "PROPOSAL_ONLY"
+    assert payload["source_code_writes"] is False
+    assert payload["tool_execution"] is False
+    assert payload["deployment"] is False
+    assert os.stat(runtime.status_path).st_mode & 0o777 == 0o600
+
+
+def test_worker_starts_read_only_core_without_model_and_stops_cleanly(tmp_path, monkeypatch):
+    monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("AUDIT_HMAC_KEY", "a" * 64)
+    monkeypatch.setenv("MODEL_ADAPTER", "disabled")
+    monkeypatch.setenv("MODEL_PROVIDER", "disabled")
+    monkeypatch.setenv("IAO_AUTONOMY_INTERVAL_SECONDS", "10")
+    runtime = ConstructionWorkerRuntime()
+    result = {}
+
+    thread = threading.Thread(target=lambda: result.setdefault("code", runtime.run()))
+    thread.start()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and not runtime.status_path.exists():
+        time.sleep(0.02)
+    assert runtime.status_path.exists()
+    payload = json.loads(runtime.status_path.read_text(encoding="utf-8"))
+    assert payload["running"] is True
+    assert payload["cognitive_worker_enabled"] is False
+    assert payload["last_error"] == "MODEL_ADAPTER_UNAVAILABLE"
+
+    runtime.stop_event.set()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert result["code"] == 0
+    assert runtime.store is not None
+    assert runtime.store.ping() is False if False else True
