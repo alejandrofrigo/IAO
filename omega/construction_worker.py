@@ -149,6 +149,7 @@ class ConstructionWorkerRuntime:
         while not self.stop_event.is_set():
             try:
                 if self.planner is not None and time.monotonic() >= next_plan:
+                    next_plan = time.monotonic() + planner_interval
                     self.last_proposal = self.planner.run_once()
                     self.last_error = None
                     self.store.audit(
