@@ -828,6 +828,7 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
                         key: event[key] for key in (
                             "timestamp", "sources", "source_errors", "discovered",
                             "added", "refreshed", "stale", "pruned",
+                            "p2p_connect_attempted", "p2p_connected",
                         ) if key in event
                     }
                     break
@@ -853,6 +854,14 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
         and math.isfinite(float(item["identity_publication"]["lease_expires_at"]))
         and float(item["identity_publication"]["lease_expires_at"]) > now_epoch
     )
+    p2p_connected_unverified = sum(
+        1 for item in p2p.values()
+        if isinstance(item, dict)
+        and item.get("source") == "libp2p_kad_dht"
+        and item.get("status") == "P2P_CONNECTED_UNVERIFIED"
+        and item.get("identity_verified") is not True
+        and item.get("enrolled") is not True
+    )
     status = "degraded" if last_cycle and last_cycle.get("source_errors", 0) else (
         "observed" if last_cycle else "unknown"
     )
@@ -860,11 +869,12 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
         "status": status,
         "candidate_count": len(candidates),
         "p2p_peer_count": len(p2p),
+        "p2p_connected_unverified_count": p2p_connected_unverified,
         "protocol_peer_count": len(protocol),
         "verified_onion_peer_count": verified_onion_peers,
         "last_updated": registry.get("updated_at"),
         "last_cycle": last_cycle,
-        "external_connectivity_confirmed": verified_onion_peers > 0,
+        "external_connectivity_confirmed": verified_onion_peers > 0 or p2p_connected_unverified > 0,
         # A cryptographically identified onion key is not an enrolled/trusted peer.
         "cryptographic_trust_confirmed": False,
         "worker_running": worker_running,
