@@ -56,7 +56,12 @@ def verify_enrollment_candidate(
     if publication.get("consent") is not True:
         return fail("PEER_CONSENT_REQUIRED")
 
-    now = float(local_node.clock())
+    try:
+        now = float(local_node.clock())
+    except (TypeError, ValueError, OverflowError):
+        return fail("INVALID_LOCAL_CLOCK")
+    if not math.isfinite(now):
+        return fail("INVALID_LOCAL_CLOCK")
     issued_at = publication.get("issued_at")
     lease_expires_at = publication.get("lease_expires_at")
     if (
