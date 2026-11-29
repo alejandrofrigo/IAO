@@ -44,6 +44,19 @@ class Base(unittest.TestCase):
         self.tmp.cleanup()
         self._audit_env.stop()
 
+    def test_production_operator_login_requires_oidc(self) -> None:
+        with patch.dict(os.environ, {"APP_ENV": "production"}):
+            status, payload = self.call(
+                "POST", "/v1/operator/login/challenge", {}, {},
+            )
+            self.assertEqual(status, 403)
+            self.assertEqual(payload["error"], "OIDC_LOGIN_REQUIRED")
+            status, payload = self.call(
+                "POST", "/v1/operator/login/complete", {}, {},
+            )
+            self.assertEqual(status, 403)
+            self.assertEqual(payload["error"], "OIDC_LOGIN_REQUIRED")
+
     def tok(self, sub: str, scopes: list[str] | None = None) -> dict[str, str]:
         return {"authorization": "Bearer " + issue_token(KEY, sub, ["knowledge.search"] if scopes is None else scopes)}
 
