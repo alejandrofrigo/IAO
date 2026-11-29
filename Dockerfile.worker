@@ -1,0 +1,10 @@
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY pyproject.toml README.md ./
+COPY omega ./omega
+RUN groupadd --system iao && useradd --system --gid iao --home-dir /home/iao --create-home iao \
+ && mkdir -p /var/lib/iao && chown -R iao:iao /var/lib/iao /app
+USER iao
+VOLUME ["/var/lib/iao"]
+CMD ["python","-c","from omega.persistent_build_worker import DurableQueue; import os; print(DurableQueue('/var/lib/iao/worker.db', os.getenv('IAO_WORKER_ID','worker-1')).metrics())"]
