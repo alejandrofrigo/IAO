@@ -89,6 +89,9 @@ async def _runtime_lifespan(_app):
 
 
 app = FastAPI(title="IAO API", version="11.2.0", lifespan=_runtime_lifespan)
+
+from apps.api.oidc_routes import router as oidc_router
+app.include_router(oidc_router)
 _service = None
 _device_authority = None
 _federation_node = None
