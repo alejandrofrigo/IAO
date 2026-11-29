@@ -33,12 +33,19 @@ def test_worker_starts_read_only_core_without_model_and_stops_cleanly(tmp_path, 
     thread = threading.Thread(target=lambda: result.setdefault("code", runtime.run()))
     thread.start()
     deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and not runtime.status_path.exists():
+    while time.monotonic() < deadline:
+        if runtime.status_path.exists():
+            payload = json.loads(runtime.status_path.read_text(encoding="utf-8"))
+            if payload.get("last_proposal") is not None:
+                break
         time.sleep(0.02)
     assert runtime.status_path.exists()
     payload = json.loads(runtime.status_path.read_text(encoding="utf-8"))
     assert payload["running"] is True
     assert payload["cognitive_worker_enabled"] is False
+    assert payload["construction_planner_enabled"] is True
+    assert payload["last_proposal"]["status"] == "COGNITIVE_PROPOSAL_QUEUED"
+    assert payload["queue"]["QUEUED"] >= 1
     assert payload["last_error"] == "MODEL_ADAPTER_UNAVAILABLE"
 
     runtime.stop_event.set()
