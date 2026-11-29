@@ -224,7 +224,7 @@ def _submit_tasks_from_process(state_dir, count, result_queue):
 def test_concurrent_process_submissions_preserve_every_task(tmp_path):
     import multiprocessing
 
-    core = AutonomousCore(tmp_path)
+    state_dir = tmp_path / "fresh-state"
     context = multiprocessing.get_context("spawn")
     result_queue = context.Queue()
     process_count = 4
@@ -232,7 +232,7 @@ def test_concurrent_process_submissions_preserve_every_task(tmp_path):
     processes = [
         context.Process(
             target=_submit_tasks_from_process,
-            args=(str(tmp_path), tasks_per_process, result_queue),
+            args=(str(state_dir), tasks_per_process, result_queue),
         )
         for _ in range(process_count)
     ]
@@ -244,9 +244,16 @@ def test_concurrent_process_submissions_preserve_every_task(tmp_path):
     assert all(process.exitcode == 0 for process in processes)
     outcomes = [result_queue.get(timeout=2) for _ in processes]
     assert outcomes == [None] * process_count
+    core = AutonomousCore(state_dir)
     status = core.status()
     assert status["task_count"] == process_count * tasks_per_process
     assert status["task_states"] == {"QUEUED": process_count * tasks_per_process}
+    audit_records = [
+        json.loads(line)
+        for line in (state_dir / "events.jsonl").read_text("utf-8").splitlines()
+    ]
+    assert len(audit_records) == process_count * tasks_per_process
+    assert all(record["event"] == "TASK_SUBMITTED" for record in audit_records)
 
 
 def test_live_worker_lease_blocks_second_worker_and_recovery(tmp_path):
