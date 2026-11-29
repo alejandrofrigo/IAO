@@ -111,24 +111,29 @@ class AutonomousCore:
     def recover_interrupted_tasks(self):
         """Requeue RUNNING tasks after this process owns the worker lock."""
         recovered = []
-        with self.lock:
-            data = self._read_json(self.tasks_path.name)
-            if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
-                raise AutonomousCoreError("INVALID_TASK_DATABASE")
-            for task in data["tasks"]:
-                if isinstance(task, dict) and task.get("status") == "RUNNING":
-                    task["status"] = "QUEUED"
-                    task["updated_at"] = self._now()
-                    task["recovery_reason"] = "WORKER_PROCESS_INTERRUPTED"
-                    recovered.append(str(task.get("id", "")))
-            if recovered:
-                self._save(data)
-                for task_id in recovered:
-                    self._event("TASK_RECOVERED", {
-                        "id": task_id,
-                        "reason": "WORKER_PROCESS_INTERRUPTED",
-                    })
-        return recovered
+        if not self._acquire_worker_lease():
+            return recovered
+        try:
+            with self._process_lock(), self.lock:
+                data = self._read_json(self.tasks_path.name)
+                if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
+                    raise AutonomousCoreError("INVALID_TASK_DATABASE")
+                for task in data["tasks"]:
+                    if isinstance(task, dict) and task.get("status") == "RUNNING":
+                        task["status"] = "QUEUED"
+                        task["updated_at"] = self._now()
+                        task["recovery_reason"] = "WORKER_PROCESS_INTERRUPTED"
+                        recovered.append(str(task.get("id", "")))
+                if recovered:
+                    self._save(data)
+                    for task_id in recovered:
+                        self._event("TASK_RECOVERED", {
+                            "id": task_id,
+                            "reason": "WORKER_PROCESS_INTERRUPTED",
+                        })
+            return recovered
+        finally:
+            self._release_worker_lease()
 
     def _state_directory_fd(self):
         """Open the state directory itself without following a symlink."""
@@ -235,7 +240,7 @@ class AutonomousCore:
             "created_at": timestamp, "updated_at": timestamp,
             "result": None,
         }
-        with self.lock:
+        with self._process_lock(), self.lock:
             data = self._read_json(self.tasks_path.name)
             if len(data["tasks"]) >= 5000:
                 raise AutonomousCoreError("QUEUE_LIMIT")
@@ -258,7 +263,7 @@ class AutonomousCore:
             "improvement_plan": 24 * 60 * 60,
         }
         schedule_path = self.root / "scheduler.json"
-        with self.lock:
+        with self._process_lock(), self.lock:
             try:
                 state = self._read_json(schedule_path.name)
                 if not isinstance(state, dict):
@@ -599,7 +604,7 @@ class AutonomousCore:
         raise AutonomousCoreError("UNKNOWN_TASK")
 
     def run_one(self):
-        with self.lock:
+        with self._process_lock(), self.lock:
             data = self._read_json(self.tasks_path.name)
             task = next((t for t in data["tasks"] if t["status"] == "QUEUED"), None)
             if task is None:
@@ -654,7 +659,7 @@ class AutonomousCore:
         except Exception as exc:
             result = {"error": type(exc).__name__, "message": str(exc)[:300]}
             status = "FAILED"
-        with self.lock:
+        with self._process_lock(), self.lock:
             data = self._read_json(self.tasks_path.name)
             current = next(t for t in data["tasks"] if t["id"] == task["id"])
             current.update(status=status, result=result, updated_at=self._now())
@@ -696,6 +701,9 @@ class AutonomousCore:
         with self.lock:
             if self.worker is not None and self.worker.is_alive():
                 return False
+            if not self._acquire_worker_lease():
+                self._event("WORKER_START_REJECTED", {"reason": "WORKER_ALREADY_ACTIVE"})
+                return False
 
             self.stop_event.clear()
             self.worker = threading.Thread(
@@ -704,10 +712,15 @@ class AutonomousCore:
                 name="iao-autonomous-core",
                 daemon=True,
             )
-            self.worker.start()
-            self._event("WORKER_START_REQUESTED", {
-                "interval_seconds": interval,
-            })
+            try:
+                self.worker.start()
+                self._event("WORKER_START_REQUESTED", {
+                    "interval_seconds": interval,
+                })
+            except BaseException:
+                if not self.worker.is_alive():
+                    self._release_worker_lease()
+                raise
             return True
 
     def stop_worker(self, timeout=5):
@@ -736,13 +749,16 @@ class AutonomousCore:
         return stopped
 
     def serve(self, interval=30):
-        self._event("FOREGROUND_WORKER_STARTED", {"interval": interval})
-        while not self.stop_event.is_set():
-            try:
-                self.schedule_maintenance()
-                self.cycle()
-            except Exception as exc:
-                self._event("MAINTENANCE_CYCLE_FAILED", {
-                    "error_type": type(exc).__name__,
-                })
-            self.stop_event.wait(interval)
+        try:
+            self._event("FOREGROUND_WORKER_STARTED", {"interval": interval})
+            while not self.stop_event.is_set():
+                try:
+                    self.schedule_maintenance()
+                    self.cycle()
+                except Exception as exc:
+                    self._event("MAINTENANCE_CYCLE_FAILED", {
+                        "error_type": type(exc).__name__,
+                    })
+                self.stop_event.wait(interval)
+        finally:
+            self._release_worker_lease()
