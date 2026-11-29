@@ -78,6 +78,7 @@ def test_callback_returns_dual_key_operator_proof_without_exposing_subject(monke
     monkeypatch.setenv("IAO_OIDC_ISSUER", "https://issuer.test")
     monkeypatch.setenv("IAO_OIDC_CLIENT_ID", "iao")
     monkeypatch.setenv("IAO_OIDC_REDIRECT_URI", "https://iao.test/v1/oidc/callback")
+    monkeypatch.setenv("IAO_OIDC_RETURN_URI", "https://public.example/IAO/")
     monkeypatch.setattr(
         "omega.oidc_provider.discover_provider",
         lambda *args, **kwargs: {"issuer": "https://issuer.test"},
