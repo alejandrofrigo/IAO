@@ -209,3 +209,75 @@ def test_autonomous_core_refuses_symlinked_state_files(tmp_path):
     with pytest.raises(AutonomousCoreError, match="INVALID_SCHEDULER_STATE"):
         core.schedule_maintenance()
     assert scheduler_target.read_text("utf-8") == "{}"
+
+
+def _submit_tasks_from_process(state_dir, count, result_queue):
+    try:
+        core = AutonomousCore(state_dir)
+        for index in range(count):
+            core.submit("self_check", {"worker_item": index})
+        result_queue.put(None)
+    except Exception as exc:
+        result_queue.put(type(exc).__name__ + ":" + str(exc))
+
+
+def test_concurrent_process_submissions_preserve_every_task(tmp_path):
+    import multiprocessing
+
+    core = AutonomousCore(tmp_path)
+    context = multiprocessing.get_context("spawn")
+    result_queue = context.Queue()
+    process_count = 4
+    tasks_per_process = 15
+    processes = [
+        context.Process(
+            target=_submit_tasks_from_process,
+            args=(str(tmp_path), tasks_per_process, result_queue),
+        )
+        for _ in range(process_count)
+    ]
+    for process in processes:
+        process.start()
+    for process in processes:
+        process.join(timeout=20)
+    assert all(not process.is_alive() for process in processes)
+    assert all(process.exitcode == 0 for process in processes)
+    outcomes = [result_queue.get(timeout=2) for _ in processes]
+    assert outcomes == [None] * process_count
+    status = core.status()
+    assert status["task_count"] == process_count * tasks_per_process
+    assert status["task_states"] == {"QUEUED": process_count * tasks_per_process}
+
+
+def test_live_worker_lease_blocks_second_worker_and_recovery(tmp_path):
+    import json
+
+    first = AutonomousCore(tmp_path)
+    second = AutonomousCore(tmp_path)
+    data = json.loads(first.tasks_path.read_text("utf-8"))
+    data["tasks"].append({
+        "id": "live-task", "kind": "self_check", "payload": {},
+        "source": "test", "status": "RUNNING",
+        "created_at": first._now(), "updated_at": first._now(), "result": None,
+    })
+    first._save(data)
+
+    assert first._acquire_worker_lease() is True
+    try:
+        assert second.recover_interrupted_tasks() == []
+        assert second.start_worker(interval=1) is False
+        current = second._read_json(second.tasks_path.name)
+        task = next(item for item in current["tasks"] if item["id"] == "live-task")
+        assert task["status"] == "RUNNING"
+    finally:
+        first._release_worker_lease()
+
+
+def test_worker_lease_is_released_after_graceful_stop(tmp_path):
+    core = AutonomousCore(tmp_path)
+    assert core.start_worker(interval=1) is True
+    assert core.stop_worker(timeout=5) is True
+
+    second = AutonomousCore(tmp_path)
+    assert second._acquire_worker_lease() is True
+    second._release_worker_lease()
