@@ -6,6 +6,9 @@ authority. Those actions remain behind the independent root/device proof.
 """
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 import os
 import re
 import secrets
@@ -156,3 +159,72 @@ def oidc_callback(request: Request):
         _COOKIE, path="/v1/oidc", secure=True, httponly=True, samesite="lax",
     )
     return response
+
+
+
+@router.post("/v1/oidc/complete")
+async def oidc_complete(request: Request):
+    """Issue a read-only operator session only after OIDC + root + device proofs."""
+    try:
+        raw = await request.body()
+        if len(raw) > 16384:
+            return _failure("PAYLOAD_TOO_LARGE", 413)
+        data = json.loads(raw or b"{}")
+        if not isinstance(data, dict) or set(data) != {
+            "challenge", "root_signature", "device_signature",
+        }:
+            return _failure("INVALID_OIDC_OPERATOR_PROOF", 400)
+        challenge = data["challenge"]
+        root_encoded = data["root_signature"]
+        device_encoded = data["device_signature"]
+        if (
+            not isinstance(challenge, str)
+            or not isinstance(root_encoded, str)
+            or not isinstance(device_encoded, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{80,120}", root_encoded)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{80,120}", device_encoded)
+        ):
+            return _failure("INVALID_OIDC_OPERATOR_PROOF", 400)
+        root_signature = base64.b64decode(
+            root_encoded + "=" * (-len(root_encoded) % 4),
+            altchars=b"-_", validate=True,
+        )
+        device_signature = base64.b64decode(
+            device_encoded + "=" * (-len(device_encoded) % 4),
+            altchars=b"-_", validate=True,
+        )
+    except (ValueError, TypeError, binascii.Error):
+        return _failure("INVALID_OIDC_OPERATOR_PROOF", 400)
+    try:
+        from apps.api.main import _get_service
+        service = _get_service()
+        authority = service.operator_identity_authority
+        device_authority = service.device_authority
+        if authority is None or device_authority is None:
+            return _failure("OPERATOR_IDENTITY_UNAVAILABLE", 503)
+        result = authority.complete_oidc_association(
+            challenge, root_signature, device_signature, service.token_key,
+            ttl_seconds=900,
+            device_owner_binding=lambda subject, public_key: (
+                device_authority.bind_active_key_to_operator(
+                    public_key, owner_subject=subject,
+                )
+            ),
+        )
+        service.store.audit(
+            "operator_oidc", "OPERATOR_OIDC_SESSION_ISSUED",
+            "operator_identity", decision="ALLOW",
+            authority="READ_ONLY", key_version=result["key_version"],
+            expires_in=result["expires_in"],
+        )
+    except Exception as exc:
+        code = getattr(exc, "code", "OIDC_OPERATOR_AUTHENTICATION_FAILED")
+        status = getattr(exc, "status", 503)
+        if status < 400 or status > 599:
+            status = 503
+        return _failure(code, status)
+    return JSONResponse(
+        status_code=200,
+        content=result,
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
