@@ -6,6 +6,8 @@ this module never silently creates a replacement audit identity.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import stat
@@ -717,6 +719,17 @@ def _federation_public_origin() -> str:
     if (len(hostname) != 62 or not hostname.endswith(".onion")
             or any(char not in "abcdefghijklmnopqrstuvwxyz234567"
                    for char in hostname[:-6])):
+        return ""
+    try:
+        decoded = base64.b32decode(hostname[:-6].upper())
+    except Exception:
+        return ""
+    if len(decoded) != 35 or decoded[34] != 3:
+        return ""
+    checksum = hashlib.sha3_256(
+        b".onion checksum" + decoded[:32] + b"\\x03"
+    ).digest()[:2]
+    if decoded[32:34] != checksum:
         return ""
     return "http://" + hostname
 
