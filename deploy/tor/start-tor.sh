@@ -32,6 +32,7 @@ stop_tor() {
     kill -TERM "$publisher_pid" 2>/dev/null || true
     wait "$tor_pid" 2>/dev/null || true
     wait "$publisher_pid" 2>/dev/null || true
+    rm -f /run/iao-onion/hostname /run/iao-onion/hostname.tmp
     exit 0
 }
 
@@ -41,4 +42,5 @@ wait "$tor_pid"
 tor_status=$?
 kill -TERM "$publisher_pid" 2>/dev/null || true
 wait "$publisher_pid" 2>/dev/null || true
+rm -f /run/iao-onion/hostname /run/iao-onion/hostname.tmp
 exit "$tor_status"
