@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -647,11 +648,35 @@ def federation_contract():
         return _federation_json(503, {"error": "FEDERATION_UNAVAILABLE"})
 
 
+def _federation_public_origin() -> str:
+    """Resolve an explicitly configured origin or the Tor-published v3 hostname."""
+    origin = os.environ.get("IAO_FEDERATION_PUBLIC_ORIGIN", "").strip().rstrip("/")
+    if origin:
+        return origin
+    hostname_file = os.environ.get("IAO_TOR_HIDDEN_SERVICE_HOSTNAME_FILE", "").strip()
+    if not hostname_file:
+        return ""
+    path = Path(hostname_file)
+    try:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 100:
+            return ""
+        hostname = path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return ""
+    if (len(hostname) != 62 or not hostname.endswith(".onion")
+            or any(char not in "abcdefghijklmnopqrstuvwxyz234567"
+                   for char in hostname[:-6])):
+        return ""
+    return "http://" + hostname
+
+
+@app.get("/.well-known/iao-federation.json")
 @app.get("/fed/v1/publication")
 def federation_publication():
     try:
         node = _get_federation_node()
-        origin = os.environ.get("IAO_FEDERATION_PUBLIC_ORIGIN", "").strip().rstrip("/")
+        origin = _federation_public_origin()
         if os.environ.get("IAO_FEDERATION_PUBLIC_PEERING", "").lower() != "true" or not origin:
             return _federation_json(404, {"error": "PUBLIC_PEERING_NOT_OFFERED"})
         from omega.federation_transport import validate_public_federation_origin
