@@ -362,7 +362,8 @@ def test_federation_publication_is_exposed_only_with_explicit_opt_in(monkeypatch
     monkeypatch.delenv("IAO_FEDERATION_PUBLIC_ORIGIN")
     hostname_file = tmp_path / "tor" / "hostname"
     hostname_file.parent.mkdir()
-    hostname_file.write_text("b" * 56 + ".onion\n", encoding="ascii")
+    hostname = _valid_onion_hostname()
+    hostname_file.write_text(hostname + "\n", encoding="ascii")
     monkeypatch.setenv("IAO_TOR_HIDDEN_SERVICE_HOSTNAME_FILE", str(hostname_file))
     onion = client.get("/.well-known/iao-federation.json")
     assert onion.status_code == 200
@@ -627,7 +628,8 @@ def test_public_federation_plane_starts_without_production_chat_auth(monkeypatch
     monkeypatch.setenv("IAO_FEDERATION_PUBLIC_PEERING", "true")
     hostname_file = tmp_path / "onion" / "hostname"
     hostname_file.parent.mkdir()
-    hostname_file.write_text("c" * 56 + ".onion\n", encoding="ascii")
+    hostname = _valid_onion_hostname()
+    hostname_file.write_text(hostname + "\n", encoding="ascii")
     monkeypatch.setenv("IAO_TOR_HIDDEN_SERVICE_HOSTNAME_FILE", str(hostname_file))
 
     monkeypatch.setattr(federation_autojoin, "start_federation_autojoin", lambda *a, **k: False)
