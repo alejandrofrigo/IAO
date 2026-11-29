@@ -536,6 +536,9 @@ class ExternalNetwork:
                         if previous and previous.get("node_id") == item["node_id"] and previous.get("origin") == item["origin"]:
                             for field in (
                                 "status", "identity_verified", "enrolled",
+                                "identity_verification", "enrollment_status",
+                                "verified_at", "verified_public_key",
+                                "verification_error",
                             ):
                                 if field in previous:
                                     item[field] = previous[field]
@@ -706,7 +709,11 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
         "protocol_peer_count": len(protocol),
         "last_updated": registry.get("updated_at"),
         "last_cycle": last_cycle,
-        "external_connectivity_confirmed": False,
+        "external_connectivity_confirmed": any(
+            isinstance(item, dict) and item.get("identity_verified") is True
+            for item in candidates.values()
+        ),
+        # A cryptographically identified onion key is not an enrolled/trusted peer.
         "cryptographic_trust_confirmed": False,
         "worker_running": worker_running,
         "worker_last_heartbeat": _LAST_HEARTBEAT,
