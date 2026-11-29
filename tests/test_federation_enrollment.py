@@ -109,6 +109,18 @@ class EnrollmentCandidateTests(unittest.TestCase):
         challenge["nonce"] = "f" * 64
         self.assertEqual(self.verify(challenge=challenge)["error"], "CHALLENGE_BINDING_MISMATCH")
 
+
+
+    def test_non_finite_local_clock_rejected(self):
+        self.now[0] = float("nan")
+        self.assertEqual(self.verify()["error"], "INVALID_LOCAL_CLOCK")
+        self.now[0] = float("inf")
+        self.assertEqual(self.verify()["error"], "INVALID_LOCAL_CLOCK")
+
+    def test_non_numeric_local_clock_rejected(self):
+        self.local.clock = lambda: "not-a-timestamp"
+        self.assertEqual(self.verify()["error"], "INVALID_LOCAL_CLOCK")
+
     def test_challenge_rejects_self_identity(self):
         with self.assertRaisesRegex(ValueError, "INVALID_CANDIDATE_NODE_ID"):
             build_enrollment_challenge(self.local, self.local.node_id)
