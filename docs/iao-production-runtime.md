@@ -13,8 +13,9 @@ to prevent duplicate consumers. The dedicated worker starts:
 
 1. The read-only autonomous core and its maintenance scheduler.
 2. The cognitive worker, when a valid model adapter is configured.
-3. The construction planner, when a model adapter is configured; it submits
-   one idempotent repository-analysis objective per UTC day.
+3. The deterministic construction planner, regardless of model availability;
+   it submits one idempotent repository-analysis objective per UTC day. Without
+   a model adapter, the proposal remains durably queued and is not executed.
 
 The planner is advisory. It cannot edit source files, execute shell commands,
 grant itself permissions, merge pull requests, or deploy. A model response is
@@ -25,8 +26,9 @@ untrusted data and must pass the cognitive proposal validator.
 The host must provide these values through a protected environment/secret
 manager before enabling production inference; never commit them to Git. Compose
 defaults the model adapter to disabled so CI and offline image builds remain
-possible. The dedicated worker still runs the read-only maintenance core, but
-proposal generation stays disabled until a provider is configured:
+possible. The dedicated worker still runs the read-only maintenance core and
+queues deterministic construction proposals; model-backed proposal processing
+stays disabled until a provider is configured:
 
 - `OMEGA_TOKEN_SIGNING_KEY`: legacy runtime secret placeholder; production API
   authentication is separately fail-closed until OIDC integration is complete.
