@@ -369,6 +369,45 @@ def _stop_construction_planner(timeout: float = 5.0):
     return not running
 
 
+
+def _construction_worker_process_health():
+    """Read the dedicated process heartbeat from the shared persistent volume."""
+    path = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao")) / (
+        "autonomous-core/worker-status.json"
+    )
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 32768:
+            raise ValueError("STATUS_FILE_UNAVAILABLE")
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict) or payload.get("schema") != "iao-autonomous-worker/1":
+            raise ValueError("STATUS_SCHEMA_INVALID")
+        heartbeat = payload.get("heartbeat_epoch")
+        if isinstance(heartbeat, bool) or not isinstance(heartbeat, (int, float)):
+            raise ValueError("HEARTBEAT_INVALID")
+        age = max(0.0, time.time() - heartbeat)
+        running = payload.get("running") is True and age <= 90
+        return {
+            "status": "running" if running else "stale_or_stopped",
+            "process_running": running,
+            "heartbeat_age_seconds": round(age, 3),
+            "model_provider": payload.get("model_provider", "not_configured"),
+            "cognitive_worker_enabled": payload.get("cognitive_worker_enabled") is True,
+            "construction_planner_enabled": payload.get("construction_planner_enabled") is True,
+            "queue": payload.get("queue", {}),
+            "authority": "PROPOSAL_ONLY",
+            "source_code_writes": False,
+            "tool_execution": False,
+            "deployment": False,
+        }
+    except Exception as exc:
+        return {
+            "status": "unavailable",
+            "process_running": False,
+            "reason": type(exc).__name__,
+            "authority": "PROPOSAL_ONLY",
+        }
+
+
 def _construction_planner_health():
     thread = _construction_planner_thread
     running = bool(thread is not None and thread.is_alive())
@@ -823,6 +862,7 @@ def ready():
         ),
         "cognitive_worker": _cognitive_worker_health(),
         "construction_planner": _construction_planner_health(),
+        "construction_worker_process": _construction_worker_process_health(),
         "autonomous_core": _autonomous_core_health(),
         "network_discovery": _network_discovery_health(),
     }
