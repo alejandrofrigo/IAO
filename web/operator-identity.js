@@ -541,7 +541,7 @@
     oidcLoginButton.type = "button";
     oidcLoginButton.textContent = "Iniciar sesión con proveedor OIDC";
     const loginButton = document.createElement("button");
-    loginButton.type = "button"; loginButton.textContent = "Iniciar sesión de operador";
+    loginButton.type = "button"; loginButton.textContent = "Login local (solo desarrollo)";
     const associateButton = document.createElement("button");
     associateButton.type = "button"; associateButton.textContent = "Asociar sesión autenticada";
     const statusButton = document.createElement("button");
