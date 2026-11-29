@@ -713,6 +713,7 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
         and isinstance(item.get("verified_at"), (int, float))
         and not isinstance(item.get("verified_at"), bool)
         and math.isfinite(float(item["verified_at"]))
+        and float(item["verified_at"]) <= now_epoch + 60
         and now_epoch - float(item["verified_at"]) <= ONION_VERIFICATION_TTL_SECONDS
         and isinstance(item.get("identity_publication"), dict)
         and isinstance(item["identity_publication"].get("lease_expires_at"), (int, float))
