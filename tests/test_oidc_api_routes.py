@@ -20,6 +20,19 @@ def request(path="/", *, query=b"", cookie=None):
     return Request(scope)
 
 
+def post_request(path, body):
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"},
+        "http_version": "1.1", "method": "POST", "scheme": "https",
+        "path": path, "raw_path": path.encode("ascii"),
+        "query_string": b"", "headers": [(b"content-type", b"application/json")],
+        "client": ("127.0.0.1", 1234), "server": ("iao.test", 443),
+    }
+    return Request(scope, receive)
+
+
 def test_start_redirects_to_discovered_provider_and_sets_secure_cookie(monkeypatch):
     class FakeClient:
         def authorization_request(self, metadata, *, browser_binding):
@@ -123,3 +136,52 @@ def test_start_fails_closed_without_provider_configuration(monkeypatch):
     response = oidc_routes.oidc_start(request())
     assert response.status_code == 503
     assert json.loads(response.body)["error"] == "OIDC_PROVIDER_CONFIGURATION_MISSING"
+
+
+
+def test_oidc_complete_issues_session_only_after_dual_signature_verification(monkeypatch):
+    import asyncio
+
+    class FakeAuthority:
+        def complete_oidc_association(self, challenge, root_signature, device_signature, token_key, **kwargs):
+            assert challenge == "c" * 43
+            assert root_signature == b"r" * 64
+            assert device_signature == b"d" * 64
+            assert token_key == "k" * 40
+            assert kwargs["ttl_seconds"] == 900
+            return {
+                "access_token": "opaque-token",
+                "token_type": "Bearer",
+                "expires_in": 900,
+                "authority": "OPERATOR_AUTHENTICATED_READ_ONLY",
+                "scopes": [],
+                "key_version": 1,
+                "oidc_associated": True,
+            }
+
+    class FakeStore:
+        def audit(self, *args, **kwargs):
+            assert args[1] == "OPERATOR_OIDC_SESSION_ISSUED"
+            assert kwargs["authority"] == "READ_ONLY"
+
+    class FakeService:
+        operator_identity_authority = FakeAuthority()
+        device_authority = object()
+        token_key = "k" * 40
+        store = FakeStore()
+
+    monkeypatch.setattr("apps.api.main._get_service", lambda: FakeService())
+    import base64
+    body = json.dumps({
+        "challenge": "c" * 43,
+        "root_signature": base64.urlsafe_b64encode(b"r" * 64).decode().rstrip("="),
+        "device_signature": base64.urlsafe_b64encode(b"d" * 64).decode().rstrip("="),
+    }).encode()
+    response = asyncio.run(oidc_routes.oidc_complete(
+        post_request("/v1/oidc/complete", body),
+    ))
+    payload = json.loads(response.body)
+    assert response.status_code == 200
+    assert payload["authority"] == "OPERATOR_AUTHENTICATED_READ_ONLY"
+    assert payload["scopes"] == []
+    assert response.headers["cache-control"] == "no-store"
