@@ -222,6 +222,7 @@ def _submit_tasks_from_process(state_dir, count, result_queue):
 
 
 def test_concurrent_process_submissions_preserve_every_task(tmp_path):
+    import json
     import multiprocessing
 
     state_dir = tmp_path / "fresh-state"
