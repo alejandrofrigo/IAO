@@ -599,3 +599,40 @@ def test_existing_federation_identity_restarts_workers_after_api_restart(monkeyp
     ]
     assert calls[0][1] is node
     assert calls[2][2] is node
+
+
+
+def test_public_federation_plane_starts_without_production_chat_auth(monkeypatch, tmp_path):
+    from omega import external_network, federation_autojoin, federation_discovery
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("OMEGA_DEV_TOKEN_KEY", "d" * 64)
+    monkeypatch.setenv("AUDIT_HMAC_KEY", "a" * 64)
+    monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("IAO_CORPUS_DIR", str(tmp_path / "corpus"))
+    monkeypatch.setenv("IAO_FEDERATION_PUBLIC_PEERING", "true")
+    hostname_file = tmp_path / "onion" / "hostname"
+    hostname_file.parent.mkdir()
+    hostname_file.write_text("c" * 56 + ".onion\n", encoding="ascii")
+    monkeypatch.setenv("IAO_TOR_HIDDEN_SERVICE_HOSTNAME_FILE", str(hostname_file))
+
+    monkeypatch.setattr(federation_autojoin, "start_federation_autojoin", lambda *a, **k: False)
+    monkeypatch.setattr(federation_discovery, "start_federation_discovery", lambda *a, **k: False)
+    monkeypatch.setattr(external_network, "start_external_network", lambda *a, **k: False)
+    main._service = None
+    main._federation_node = None
+    (tmp_path / "corpus").mkdir()
+
+    with TestClient(main.app) as client:
+        assert client.get("/health/ready").status_code == 503
+        publication = client.get("/.well-known/iao-federation.json")
+        assert publication.status_code == 200
+        assert publication.json()["endpoint"] == (
+            "http://" + "c" * 56 + ".onion/fed/v1/message"
+        )
+        assert client.get("/fed/v1/identity").status_code == 200
+
+    # Public federation has its own read-only store/registry path; it does not
+    # silently enable the operator-authenticated chat service.
+    assert main._service is None
+    assert main._runtime_startup_status["reason"] == "PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED"
