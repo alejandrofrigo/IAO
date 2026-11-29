@@ -1,8 +1,8 @@
-"""HTTP boundary for browser-bound OIDC identity verification.
+"""Browser-bound OIDC authentication with independent root/device proof.
 
-This router verifies an external identity only. It deliberately does not mint
-IAO sessions, associate an IdP subject with an operator root, or grant device
-authority. Those actions remain behind the independent root/device proof.
+Provider authentication alone grants no IAO authority. A read-only IAO
+operator session is issued only after the active root and primary device
+approve the exact provider identity using a one-time dual-signature challenge.
 """
 from __future__ import annotations
 
