@@ -72,7 +72,7 @@ class AutonomousCore:
 
     def _save(self, data):
         """Atomically persist task state and make both file and rename durable."""
-        payload = (json.dumps(data, ensure_ascii=False, indent=2) + "\\n").encode("utf-8")
+        payload = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         directory_fd = self._state_directory_fd()
         temporary_name = f".tasks.json.{uuid.uuid4().hex}.tmp"
         file_fd = None
@@ -106,7 +106,7 @@ class AutonomousCore:
         """Append one complete, durable audit record without following symlinks."""
         record = {"at": self._now(), "event": event,
                   "details": details, "policy": POLICY}
-        payload = (json.dumps(record, sort_keys=True) + "\\n").encode("utf-8")
+        payload = (json.dumps(record, sort_keys=True) + "\n").encode("utf-8")
         directory_fd = self._state_directory_fd()
         fd = None
         try:
