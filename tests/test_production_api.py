@@ -1,4 +1,6 @@
 """End-to-end API adapter tests against a real temporary SQLite store."""
+import base64
+import hashlib
 import json
 import threading
 import time
@@ -12,6 +14,18 @@ from fastapi.testclient import TestClient
 from apps.api import main
 from omega.cognitive_runtime import CognitiveQueue
 from omega.store import Store
+
+
+def _valid_onion_hostname():
+    public_key = bytes(range(32))
+    version = b"\\x03"
+    checksum = hashlib.sha3_256(
+        b".onion checksum" + public_key + version
+    ).digest()[:2]
+    return (
+        base64.b32encode(public_key + checksum + version).decode().lower()
+        + ".onion"
+    )
 
 
 def configured_client(monkeypatch, tmp_path):
@@ -353,7 +367,7 @@ def test_federation_publication_is_exposed_only_with_explicit_opt_in(monkeypatch
     onion = client.get("/.well-known/iao-federation.json")
     assert onion.status_code == 200
     assert onion.json()["consent"] is True
-    assert onion.json()["endpoint"] == "http://" + "b" * 56 + ".onion/fed/v1/message"
+    assert onion.json()["endpoint"] == "http://" + hostname + "/fed/v1/message"
 
 
 def test_federation_handshake_enforces_bounded_content_length(monkeypatch, tmp_path):
@@ -628,7 +642,7 @@ def test_public_federation_plane_starts_without_production_chat_auth(monkeypatch
         publication = client.get("/.well-known/iao-federation.json")
         assert publication.status_code == 200
         assert publication.json()["endpoint"] == (
-            "http://" + "c" * 56 + ".onion/fed/v1/message"
+            "http://" + hostname + "/fed/v1/message"
         )
         assert client.get("/fed/v1/identity").status_code == 200
         status = client.get("/fed/v1/status")
