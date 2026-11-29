@@ -70,11 +70,12 @@ class AutonomousCore:
                 raise OSError("SHORT_STATE_WRITE")
             view = view[written:]
 
-    def _save(self, data):
-        """Atomically persist task state and make both file and rename durable."""
-        payload = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    def _atomic_write(self, filename, payload):
+        """Atomically replace one state file with crash-durable mode-0600 bytes."""
+        if not isinstance(filename, str) or Path(filename).name != filename:
+            raise ValueError("INVALID_STATE_FILENAME")
         directory_fd = self._state_directory_fd()
-        temporary_name = f".tasks.json.{uuid.uuid4().hex}.tmp"
+        temporary_name = f".{filename}.{uuid.uuid4().hex}.tmp"
         file_fd = None
         replaced = False
         try:
@@ -87,7 +88,7 @@ class AutonomousCore:
             os.close(file_fd)
             file_fd = None
             os.replace(
-                temporary_name, self.tasks_path.name,
+                temporary_name, filename,
                 src_dir_fd=directory_fd, dst_dir_fd=directory_fd,
             )
             replaced = True
@@ -101,6 +102,11 @@ class AutonomousCore:
                 except FileNotFoundError:
                     pass
             os.close(directory_fd)
+
+    def _save(self, data):
+        """Atomically persist task state and make both file and rename durable."""
+        payload = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        self._atomic_write(self.tasks_path.name, payload)
 
     def _event(self, event, details):
         """Append one complete, durable audit record without following symlinks."""
@@ -234,12 +240,10 @@ class AutonomousCore:
                     self._event("TASK_SUBMITTED", {"id": task["id"], "kind": kind})
                 state[kind] = (current + timedelta(seconds=interval)).isoformat()
             self._save(data)
-            tmp = schedule_path.with_suffix(".tmp")
-            with open(tmp, "w", encoding="utf-8") as stream:
-                json.dump(state, stream, sort_keys=True, indent=2)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(tmp, schedule_path)
+            scheduler_payload = (
+                json.dumps(state, sort_keys=True, indent=2) + "\n"
+            ).encode("utf-8")
+            self._atomic_write(schedule_path.name, scheduler_payload)
         return scheduled
 
     def _federation_capability_scan(self):
