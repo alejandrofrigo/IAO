@@ -75,7 +75,7 @@ def test_oidc_subject_binding_requires_both_root_and_primary_device(tmp_path):
 
 
 def test_oidc_binding_rejects_wrong_device_and_is_one_time(tmp_path):
-    authority, _identity, root, _device = setup_authority(tmp_path)
+    authority, _identity, root, device = setup_authority(tmp_path)
     attacker, _attacker_public = make_keypair()
     challenge = authority.create_oidc_association_challenge(
         "https://issuer.example", "stable-subject-456",
@@ -92,4 +92,12 @@ def test_oidc_binding_rejects_wrong_device_and_is_one_time(tmp_path):
             challenge["challenge"], root_signature, bad_device_signature,
             "t" * 48,
         )
-    device = _device_private_from_setup_unavailable = None
+    device_signature = sign(device, b"IAO-OIDC-DEVICE-BINDING-V1\x00", payload)
+    result = authority.complete_oidc_association(
+        challenge["challenge"], root_signature, device_signature, "t" * 48,
+    )
+    assert result["oidc_associated"] is True
+    with pytest.raises(OperatorIdentityError, match="OIDC_BINDING_REPLAYED"):
+        authority.complete_oidc_association(
+            challenge["challenge"], root_signature, device_signature, "t" * 48,
+        )
