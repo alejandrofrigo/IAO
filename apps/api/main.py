@@ -853,12 +853,18 @@ def ready():
     # explicit acceptance gates, even when the database and audit chain work.
     payload["status"] = "degraded"
     payload["runtime_startup"] = dict(_runtime_startup_status)
+    oidc_provider_configured = all(os.environ.get(name, "").strip() for name in (
+        "IAO_OIDC_ISSUER", "IAO_OIDC_CLIENT_ID", "IAO_OIDC_REDIRECT_URI",
+    ))
     payload["production_gates"] = {
         "device_identity_verification": "integrated_read_only",
         "operator_session_association": "api_available_read_only",
         "operator_root_bootstrap": "out_of_band_configurable_not_verified",
         "privileged_device_commands": "disabled",
-        "identity_provider": "hmac_token_auth_oidc_unconfigured",
+        "identity_provider": (
+            "oidc_http_identity_only_root_device_binding_incomplete"
+            if oidc_provider_configured else "oidc_provider_not_configured"
+        ),
         "independent_federation": _federation_worker_health(),
         "model_provider": (
             "configured_unverified"
