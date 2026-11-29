@@ -91,7 +91,20 @@ def _candidate(raw: Any, source: str) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     node_id = raw.get("node_id") or raw.get("peer_id") or raw.get("id")
-    origin = raw.get("origin") or raw.get("endpoint") or raw.get("url")
+    origin = raw.get("origin") or raw.get("url")
+    if origin is None:
+        endpoint = raw.get("endpoint")
+        if isinstance(endpoint, str):
+            try:
+                parsed_endpoint = urlsplit(endpoint)
+                if (parsed_endpoint.path != "/fed/v1/message"
+                        or parsed_endpoint.query or parsed_endpoint.fragment
+                        or parsed_endpoint.username or parsed_endpoint.password
+                        or not parsed_endpoint.hostname):
+                    return None
+                origin = f"{parsed_endpoint.scheme}://{parsed_endpoint.netloc}"
+            except ValueError:
+                return None
     if (not isinstance(node_id, str) or not 8 <= len(node_id) <= 160
             or any(ord(char) < 33 or ord(char) > 126 for char in node_id)):
         return None
