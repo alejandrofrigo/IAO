@@ -421,6 +421,63 @@
     await window.iaoActivateOperatorSession(result.access_token);
     return result;
   }
+  function beginOidcLogin() {
+    window.location.assign(apiUrl("/v1/oidc/start"));
+  }
+  async function completeOidcRedirect() {
+    const fragment = new URLSearchParams(window.location.hash.slice(1));
+    const challenge = fragment.get("iao_oidc_challenge");
+    const payloadBase64 = fragment.get("iao_oidc_payload");
+    if (!challenge && !payloadBase64) return null;
+    window.history.replaceState(
+      null, document.title, window.location.pathname + window.location.search
+    );
+    if (!challenge || !payloadBase64 ||
+        !/^[A-Za-z0-9_-]{32,128}$/.test(challenge) ||
+        !/^[A-Za-z0-9_-]+$/.test(payloadBase64)) {
+      throw new Error("INVALID_OIDC_OPERATOR_CHALLENGE");
+    }
+    const identity = await readIdentity();
+    if (!identity || !identity.privateKey || !identity.keyVersion) {
+      throw new Error("ROOT_IDENTITY_NOT_ENROLLED");
+    }
+    if (!window.IAODeviceAuthority ||
+        typeof window.IAODeviceAuthority.signOidcBindingPayload !== "function") {
+      throw new Error("DEVICE_AUTHORITY_NOT_AVAILABLE");
+    }
+    const encoded = payloadBase64.replace(/-/g, "+").replace(/_/g, "/");
+    const payload = Uint8Array.from(
+      atob(encoded + "=".repeat((4 - encoded.length % 4) % 4)),
+      c => c.charCodeAt(0)
+    );
+    const rootMessage = new Uint8Array(ROOT_DOMAIN.length + payload.length);
+    rootMessage.set(ROOT_DOMAIN);
+    rootMessage.set(payload, ROOT_DOMAIN.length);
+    const rootRaw = new Uint8Array(await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" }, identity.privateKey, rootMessage
+    ));
+    const deviceSignature = await window.IAODeviceAuthority.signOidcBindingPayload(
+      payloadBase64
+    );
+    const result = await request("/v1/oidc/complete", "POST", {
+      challenge,
+      root_signature: b64url(rawEcdsaToDer(rootRaw)),
+      device_signature: deviceSignature
+    }, true);
+    if (typeof result.access_token !== "string" ||
+        result.authority !== "OPERATOR_AUTHENTICATED_READ_ONLY" ||
+        result.oidc_associated !== true ||
+        !Array.isArray(result.scopes) || result.scopes.length !== 0 ||
+        result.expires_in !== 900) {
+      throw new Error("INVALID_OIDC_OPERATOR_SESSION_RESPONSE");
+    }
+    if (typeof window.iaoActivateOperatorSession !== "function") {
+      throw new Error("OPERATOR_SESSION_ACTIVATION_UNAVAILABLE");
+    }
+    await window.iaoActivateOperatorSession(result.access_token);
+    return result;
+  }
+
   async function bindPrimaryDevice(publicKeyPem) {
     const identity = await readIdentity();
     if (!identity || !identity.privateKey || !identity.keyVersion) throw new Error("ROOT_IDENTITY_NOT_ENROLLED");
@@ -480,6 +537,9 @@
     bootstrapButton.type = "button"; bootstrapButton.textContent = "Registrar identidad raíz";
     const recoveryButton = document.createElement("button");
     recoveryButton.type = "button"; recoveryButton.textContent = "Recuperar identidad y sustituir dispositivo";
+    const oidcLoginButton = document.createElement("button");
+    oidcLoginButton.type = "button";
+    oidcLoginButton.textContent = "Iniciar sesión con proveedor OIDC";
     const loginButton = document.createElement("button");
     loginButton.type = "button"; loginButton.textContent = "Iniciar sesión de operador";
     const associateButton = document.createElement("button");
@@ -563,6 +623,10 @@
       loginButton, login,
       result => "SESIÓN DE OPERADOR AUTENTICADA\nAutoridad: " + result.authority + "\nPermisos: ninguno (solo lectura)"
     ));
+    oidcLoginButton.addEventListener("click", () => run(
+      oidcLoginButton, async () => beginOidcLogin(),
+      () => "Redirigiendo al proveedor de identidad OIDC…"
+    ));
     associateButton.addEventListener("click", () => run(
       associateButton, associateSession,
       result => "ASOCIACIÓN VERIFICADA\nAutoridad: " + result.authority
@@ -580,10 +644,13 @@
       }
       return bindPrimaryDevice(await window.IAODeviceAuthority.publicKeyPem());
     }, result => "DISPOSITIVO VINCULADO\nAutoridad: " + result.authority + "\nVersión: " + result.key_version));
-    section.append(title, description, code, bootstrapRecoveryCode, generateBootstrapRecoveryButton, bootstrapButton, recoveryCode, newRecoveryCode, generateNewRecoveryButton, recoveryButton, loginButton, associateButton, statusButton, bindDeviceButton, revokeButton, output);
+    section.append(title, description, code, bootstrapRecoveryCode, generateBootstrapRecoveryButton, bootstrapButton, recoveryCode, newRecoveryCode, generateNewRecoveryButton, recoveryButton, oidcLoginButton, loginButton, associateButton, statusButton, bindDeviceButton, revokeButton, output);
     document.body.appendChild(section);
     window.addEventListener("iao-session-changed", refreshSessionGates);
     refreshSessionGates();
+    completeOidcRedirect().then(result => {
+      if (result) show("SESIÓN OIDC AUTENTICADA\\nAutoridad: " + result.authority + "\\nPermisos: ninguno (solo lectura)", false);
+    }).catch(error => show("ERROR OIDC: " + error.message, true));
     readIdentity().then(identity => show(
       identity ? (identity.bootstrapPending ? "Clave raíz local conservada; confirma el bootstrap o consulta su estado." : "Clave raíz local disponible en este navegador.") : "No hay identidad raíz registrada en este navegador.", false
     )).catch(error => show("Almacenamiento no disponible: " + error.message, true));
