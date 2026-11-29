@@ -12,6 +12,5 @@ COPY deploy/tor/torrc /etc/tor/torrc
 COPY deploy/tor/start-tor.sh /usr/local/bin/start-tor
 RUN chmod 0644 /etc/tor/torrc && chmod 0755 /usr/local/bin/start-tor
 
-USER debian-tor
 EXPOSE 9050
 ENTRYPOINT ["/usr/local/bin/start-tor"]
