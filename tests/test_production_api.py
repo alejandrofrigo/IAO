@@ -348,7 +348,7 @@ def test_federation_publication_is_exposed_only_with_explicit_opt_in(monkeypatch
     monkeypatch.delenv("IAO_FEDERATION_PUBLIC_ORIGIN")
     hostname_file = tmp_path / "tor" / "hostname"
     hostname_file.parent.mkdir()
-    hostname_file.write_text("b" * 56 + ".onion\\n", encoding="ascii")
+    hostname_file.write_text("b" * 56 + ".onion\n", encoding="ascii")
     monkeypatch.setenv("IAO_TOR_HIDDEN_SERVICE_HOSTNAME_FILE", str(hostname_file))
     onion = client.get("/.well-known/iao-federation.json")
     assert onion.status_code == 200
