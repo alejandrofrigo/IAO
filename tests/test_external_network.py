@@ -323,6 +323,28 @@ def test_network_status_exposes_counts_without_peer_identifiers_or_endpoints(tmp
     assert "node.example.org" not in rendered
 
 
+def test_network_status_reports_onion_identity_without_claiming_peer_trust(tmp_path):
+    from omega.external_network import network_status
+
+    (tmp_path / "registry.json").write_text(json.dumps({
+        "schema": 1,
+        "candidates": {
+            "candidate": {
+                "source": "tor_onion_directories",
+                "identity_verified": True,
+                "status": "IDENTITY_VERIFIED_UNENROLLED",
+                "enrolled": False,
+            }
+        },
+        "p2p_peers": {},
+        "protocol_peers": {},
+    }))
+    status = network_status(tmp_path)
+    assert status["verified_onion_peer_count"] == 1
+    assert status["external_connectivity_confirmed"] is True
+    assert status["cryptographic_trust_confirmed"] is False
+
+
 def test_network_status_fails_closed_on_registry_symlink(tmp_path):
     from omega.external_network import network_status
 
