@@ -560,12 +560,10 @@ def post_onion_federation_json(
         raise FederationTransportError("INVALID_ONION_FEDERATION_PATH")
     proxy_host, proxy_port = _tor_proxy()
     try:
-        from importlib.util import find_spec
-        available = find_spec("socks") is not None
-    except (ImportError, ValueError):
-        available = False
-    if not available:
-        raise FederationTransportError("TOR_SOCKS_DEPENDENCY_MISSING")
+        from importlib import import_module
+        import_module("socks")
+    except ImportError as exc:
+        raise FederationTransportError("TOR_SOCKS_DEPENDENCY_MISSING") from exc
     body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     if len(body) > max_bytes:
         raise FederationTransportError("REQUEST_TOO_LARGE")
