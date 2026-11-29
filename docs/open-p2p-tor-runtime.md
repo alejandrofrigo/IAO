@@ -66,7 +66,7 @@ Add known, independently operated IAO v3 onion publication URLs to
 The file is mounted read-only into the API container. Edit it on the host, then recreate the API container so the discovery worker reloads its configuration:
 
 ```sh
-docker compose -f compose.production.yaml up -d --force-recreate iao
+docker compose -f compose.production.yaml up -d --force-recreate iao tor ipfs
 ```
 
 A direct onion publication is accepted only if its Ed25519 signature is valid, it binds the advertised node ID to its public key and endpoint, it explicitly sets `consent: true`, and its lease is current. IAO then sends a fresh nonce-bound challenge over Tor and verifies the response signature against that published key.
