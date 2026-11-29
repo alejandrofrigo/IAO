@@ -89,6 +89,10 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    # Only needed for Tor to drop from the small root supervisor to debian-tor.
+    cap_add:
+      - SETUID
+      - SETGID
     healthcheck:
       test:
         - CMD
