@@ -114,7 +114,8 @@ class ConstructionWorkerRuntime:
             self.core = AutonomousCore(self.state_dir / "autonomous-core")
             recovered = self.core.recover_interrupted_tasks()
             interval = max(10, min(3600, int(os.environ.get("IAO_AUTONOMY_INTERVAL_SECONDS", "30"))))
-            self.core.start_worker(interval=interval)
+            if not self.core.start_worker(interval=interval):
+                raise RuntimeError("AUTONOMOUS_CORE_WORKER_ALREADY_ACTIVE")
             self.store.audit(
                 "construction-worker", "AUTONOMOUS_CORE_STARTED",
                 "autonomous-core", recovered_tasks=len(recovered),
