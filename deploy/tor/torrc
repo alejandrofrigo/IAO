@@ -1,3 +1,4 @@
+User debian-tor
 DataDirectory /var/lib/tor
 
 # Local-only SOCKS proxy. Onion hostnames are resolved remotely through Tor.
