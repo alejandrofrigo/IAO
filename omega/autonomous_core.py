@@ -25,10 +25,40 @@ class AutonomousCore:
     def _now(self):
         return datetime.now(timezone.utc).isoformat()
 
+    def _read_json(self, filename, max_bytes=64 * 1024 * 1024):
+        """Read a bounded regular state file relative to the trusted directory fd."""
+        if not isinstance(filename, str) or Path(filename).name != filename:
+            raise ValueError("INVALID_STATE_FILENAME")
+        directory_fd = self._state_directory_fd()
+        fd = None
+        try:
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(filename, flags, dir_fd=directory_fd)
+            metadata = os.fstat(fd)
+            if not __import__("stat").S_ISREG(metadata.st_mode):
+                raise AutonomousCoreError("INVALID_STATE_FILE_TYPE")
+            if metadata.st_size > max_bytes:
+                raise AutonomousCoreError("STATE_FILE_TOO_LARGE")
+            chunks = bytearray()
+            while True:
+                chunk = os.read(fd, min(65536, max_bytes + 1 - len(chunks)))
+                if not chunk:
+                    break
+                chunks.extend(chunk)
+                if len(chunks) > max_bytes:
+                    raise AutonomousCoreError("STATE_FILE_TOO_LARGE")
+            return json.loads(chunks.decode("utf-8"))
+        finally:
+            if fd is not None:
+                os.close(fd)
+            os.close(directory_fd)
+
     def _load(self):
-        if not self.tasks_path.exists():
+        try:
+            data = self._read_json(self.tasks_path.name)
+        except FileNotFoundError:
             self._save({"version": 1, "tasks": []})
-        data = json.loads(self.tasks_path.read_text("utf-8"))
+            data = self._read_json(self.tasks_path.name)
         if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
             raise AutonomousCoreError("INVALID_TASK_DATABASE")
 
@@ -36,7 +66,7 @@ class AutonomousCore:
         """Requeue RUNNING tasks after this process owns the worker lock."""
         recovered = []
         with self.lock:
-            data = json.loads(self.tasks_path.read_text("utf-8"))
+            data = self._read_json(self.tasks_path.name)
             if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
                 raise AutonomousCoreError("INVALID_TASK_DATABASE")
             for task in data["tasks"]:
@@ -160,7 +190,7 @@ class AutonomousCore:
             "result": None,
         }
         with self.lock:
-            data = json.loads(self.tasks_path.read_text("utf-8"))
+            data = self._read_json(self.tasks_path.name)
             if len(data["tasks"]) >= 5000:
                 raise AutonomousCoreError("QUEUE_LIMIT")
             data["tasks"].append(task)
@@ -184,14 +214,14 @@ class AutonomousCore:
         schedule_path = self.root / "scheduler.json"
         with self.lock:
             try:
-                state = json.loads(schedule_path.read_text("utf-8"))
+                state = self._read_json(schedule_path.name)
                 if not isinstance(state, dict):
                     raise ValueError("invalid scheduler state")
             except FileNotFoundError:
                 state = {}
             except (ValueError, OSError, UnicodeError) as exc:
                 raise AutonomousCoreError("INVALID_SCHEDULER_STATE") from exc
-            data = json.loads(self.tasks_path.read_text("utf-8"))
+            data = self._read_json(self.tasks_path.name)
             if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
                 raise AutonomousCoreError("INVALID_TASK_DATABASE")
             active = {
@@ -524,7 +554,7 @@ class AutonomousCore:
 
     def run_one(self):
         with self.lock:
-            data = json.loads(self.tasks_path.read_text("utf-8"))
+            data = self._read_json(self.tasks_path.name)
             task = next((t for t in data["tasks"] if t["status"] == "QUEUED"), None)
             if task is None:
                 return None
@@ -579,7 +609,7 @@ class AutonomousCore:
             result = {"error": type(exc).__name__, "message": str(exc)[:300]}
             status = "FAILED"
         with self.lock:
-            data = json.loads(self.tasks_path.read_text("utf-8"))
+            data = self._read_json(self.tasks_path.name)
             current = next(t for t in data["tasks"] if t["id"] == task["id"])
             current.update(status=status, result=result, updated_at=self._now())
             self._save(data)
@@ -600,7 +630,7 @@ class AutonomousCore:
         return results
 
     def status(self):
-        data = json.loads(self.tasks_path.read_text("utf-8"))
+        data = self._read_json(self.tasks_path.name)
         counts = {}
         for task in data["tasks"]:
             counts[task["status"]] = counts.get(task["status"], 0) + 1
