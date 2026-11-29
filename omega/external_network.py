@@ -663,8 +663,9 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
     except FileNotFoundError:
         return {
             "status": "unknown", "candidate_count": 0, "p2p_peer_count": 0,
-            "protocol_peer_count": 0, "last_updated": None,
-            "last_cycle": None, "external_connectivity_confirmed": False,
+            "protocol_peer_count": 0, "verified_onion_peer_count": 0,
+            "last_updated": None, "last_cycle": None,
+            "external_connectivity_confirmed": False,
             "cryptographic_trust_confirmed": False,
             "worker_running": worker_running,
         }
@@ -701,6 +702,13 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
     candidates = registry["candidates"]
     p2p = registry.get("p2p_peers", {})
     protocol = registry.get("protocol_peers", {})
+    verified_onion_peers = sum(
+        1 for item in candidates.values()
+        if isinstance(item, dict)
+        and item.get("source") == "tor_onion_directories"
+        and item.get("identity_verified") is True
+        and item.get("enrolled") is not True
+    )
     status = "degraded" if last_cycle and last_cycle.get("source_errors", 0) else (
         "observed" if last_cycle else "unknown"
     )
@@ -709,12 +717,10 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
         "candidate_count": len(candidates),
         "p2p_peer_count": len(p2p),
         "protocol_peer_count": len(protocol),
+        "verified_onion_peer_count": verified_onion_peers,
         "last_updated": registry.get("updated_at"),
         "last_cycle": last_cycle,
-        "external_connectivity_confirmed": any(
-            isinstance(item, dict) and item.get("identity_verified") is True
-            for item in candidates.values()
-        ),
+        "external_connectivity_confirmed": verified_onion_peers > 0,
         # A cryptographically identified onion key is not an enrolled/trusted peer.
         "cryptographic_trust_confirmed": False,
         "worker_running": worker_running,
