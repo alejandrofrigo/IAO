@@ -71,9 +71,6 @@ services:
       - python
       - -m
       - omega.construction_worker
-    depends_on:
-      iao:
-        condition: service_started
     environment:
       APP_ENV: production
       IAO_STATE_DIR: /var/lib/iao
@@ -89,6 +86,16 @@ services:
       MODEL_MAX_OUTPUT_TOKENS: ${MODEL_MAX_OUTPUT_TOKENS:-2048}
       IAO_SUPERVISOR_MAX_RESTARTS: "unlimited"
       IAO_SUPERVISOR_STATE_DIR: /var/lib/iao/construction-supervisor
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import json,time; p=json.load(open('/var/lib/iao/autonomous-core/worker-status.json')); assert p.get('running') is True and time.time()-p.get('heartbeat_epoch',0) < 90"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
     volumes:
       - iao-state:/var/lib/iao
     read_only: true
