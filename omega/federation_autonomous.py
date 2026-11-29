@@ -1,9 +1,10 @@
-"""Federation candidate auditing with remote enrollment disabled by default.
+"""Federation discovery and identity verification with trust enrollment closed.
 
-Discovery is only a lead. Ed25519 identity proofs and pinned HTTPS do not
-attest that the remote server required and validated client mTLS on the same
-connection. Remote enrollment therefore fails closed until a connection-bound
-trusted-transport verifier is implemented and independently tested.
+Discovery is only a lead. Public HTTPS peers require connection-bound mTLS
+attestation before identity verification can proceed. Tor v3 peers can prove
+control of a consented, signed onion publication through a fresh Ed25519
+challenge over Tor's authenticated onion-service transport. Identity
+verification does not enroll the peer or grant capabilities.
 """
 from __future__ import annotations
 
