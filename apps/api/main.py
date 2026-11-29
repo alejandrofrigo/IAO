@@ -858,7 +858,7 @@ def ready():
     payload["runtime_startup"] = dict(_runtime_startup_status)
     oidc_provider_configured = all(os.environ.get(name, "").strip() for name in (
         "IAO_OIDC_ISSUER", "IAO_OIDC_CLIENT_ID", "IAO_OIDC_REDIRECT_URI",
-        "IAO_SESSION_SIGNING_KEY",
+        "IAO_OIDC_RETURN_URI", "IAO_SESSION_SIGNING_KEY",
     ))
     payload["production_gates"] = {
         "device_identity_verification": "integrated_read_only",
