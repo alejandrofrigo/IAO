@@ -1,0 +1,66 @@
+# IAO production runtime and autonomous construction
+
+## Runtime topology
+
+`compose.production.yaml` runs the API under the process supervisor inside a
+container with `restart: unless-stopped` and a durable `iao-state` volume.
+The API lifespan starts three managed components when its dependencies are
+available:
+
+1. The read-only autonomous core and its maintenance scheduler.
+2. The cognitive worker, which consumes the durable proposal queue.
+3. The construction planner, which submits one idempotent repository-analysis
+   objective per UTC day.
+
+The planner is advisory. It cannot edit source files, execute shell commands,
+grant itself permissions, merge pull requests, or deploy. A model response is
+untrusted data and must pass the cognitive proposal validator.
+
+## Required operator configuration
+
+The host must provide these values through a protected environment/secret
+manager, never commit them to Git:
+
+- `OMEGA_TOKEN_SIGNING_KEY`: legacy runtime secret placeholder; production API
+  authentication is separately fail-closed until OIDC integration is complete.
+- `AUDIT_HMAC_KEY`: at least 32 bytes of high-entropy secret material.
+- `IAO_CORS_ORIGINS`: exact public chat origin(s), comma separated.
+- `MODEL_PROVIDER`: one of `openai`, `anthropic`, `gemini`, `groq`.
+- `MODEL_ID`: provider-supported model identifier.
+- `MODEL_API_KEY`: provider API credential.
+- Optional `MODEL_TIMEOUT_SECONDS` and `MODEL_MAX_OUTPUT_TOKENS`.
+
+Use a persistent Linux host with Docker Compose and enough storage for the
+state volume. The container has no writable application filesystem except
+its dedicated state volume and bounded temporary filesystem.
+
+## Qualification and launch sequence
+
+1. Complete and configure an OIDC authorization-code flow and trusted issuer
+   integration. The current API deliberately raises
+   `PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED` in production mode. Do not bypass it
+   with a development HMAC key or weaken the production guard.
+2. Configure the secrets above in the host secret manager.
+3. Back up the existing IAO state volume before any migration or deployment.
+4. Build and start the approved release with
+   `docker compose -f compose.production.yaml up -d --build`.
+5. Verify `/health/live`, `/health/ready`, the cognitive worker heartbeat,
+   construction planner state, database/audit integrity, and provider identity.
+6. Keep the release in degraded status until OIDC, device-bound operator
+   identity, privileged command authorization, and independent federation
+   acceptance tests pass.
+
+GitHub Actions are build/test runners, not a persistent IAO production host.
+A successful container build is not a deployment, and a successful test suite
+is not evidence of 24/7 uptime or connected federation peers.
+
+## Recovery and operations
+
+- Docker's restart policy restarts a failed container; the in-process workers
+  are recreated by the API lifespan.
+- SQLite and task state live under `/var/lib/iao`; back up the volume before
+  upgrades and verify the audit chain after restore.
+- A stale or failed cognitive lease must be visible in readiness. Do not replay
+  tasks with unknown execution outcomes.
+- Keep OIDC, model, audit, and device secrets outside source control and redact
+  them from logs.
