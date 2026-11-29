@@ -408,3 +408,35 @@ def test_external_network_stop_timeout_is_bounded(tmp_path, monkeypatch):
     assert external_network.stop_external_network(timeout=999) is False
     assert event.is_set()
     assert worker.join_timeout == 30.0
+
+
+
+def test_tor_onion_directory_accepts_single_signed_node_publication(monkeypatch):
+    from omega import federation_transport
+    from omega.external_network import TorOnionDirectories
+
+    host = "e" * 56 + ".onion"
+    publication = {
+        "protocol": "iao-federation-publication",
+        "version": 1,
+        "node_id": "0123456789abcdef",
+        "public_key": "a" * 64,
+        "endpoint": "http://" + host + "/fed/v1/message",
+        "capabilities": ["knowledge.search"],
+        "consent": True,
+        "sig": "signature-is-verified-during-the-federation-handshake",
+    }
+    monkeypatch.setattr(
+        federation_transport, "fetch_onion_json",
+        lambda url, **kwargs: publication,
+    )
+    found = TorOnionDirectories([
+        "http://" + host + "/.well-known/iao-federation.json"
+    ]).discover()
+    assert found == [publication]
+    candidate = _candidate(found[0], "tor_onion_directories")
+    assert candidate is not None
+    assert candidate["origin"] == "http://" + host
+    assert candidate["status"] == "DISCOVERED_UNVERIFIED"
+    assert candidate["identity_verified"] is False
+    assert candidate["granted_capabilities"] == []
