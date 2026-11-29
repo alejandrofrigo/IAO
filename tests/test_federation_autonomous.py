@@ -5,12 +5,12 @@ import json
 import time
 from pathlib import Path
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from omega import federation_autonomous as autonomous
 from omega.audit import canonical_json
 from omega.federation import _sign, node_id_of
-from omega import federation_autonomous as autonomous
 
 
 class FakeFederationNode:
