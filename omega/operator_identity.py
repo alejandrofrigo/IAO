@@ -1108,10 +1108,7 @@ class OperatorIdentityAuthority:
                     WHERE issuer_digest=? AND subject_digest=?""",
                     (issuer_digest, subject_digest),
                 ).fetchone()
-                if existing is not None and (
-                    existing["identity_id"] != row["identity_id"]
-                    or existing["key_version"] != row["key_version"]
-                ):
+                if existing is not None and existing["identity_id"] != row["identity_id"]:
                     raise OperatorIdentityError("OIDC_IDENTITY_ALREADY_BOUND", 409)
                 root_key = serialization.load_pem_public_key(row["root_public_key_pem"].encode("ascii"))
                 root_der = root_key.public_bytes(
@@ -1215,10 +1212,7 @@ class OperatorIdentityAuthority:
                     WHERE subject_digest=?""",
                     (row["subject_digest"],),
                 ).fetchone()
-                if prior is not None and (
-                    prior["identity_id"] != row["identity_id"]
-                    or prior["key_version"] != row["key_version"]
-                ):
+                if prior is not None and prior["identity_id"] != row["identity_id"]:
                     raise OperatorIdentityError("OIDC_IDENTITY_ALREADY_BOUND", 409)
                 owner_context = (
                     device_owner_binding("operator:" + row["identity_id"], row["device_public_key_pem"])
