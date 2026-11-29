@@ -40,6 +40,11 @@ Required environment names:
 - `IAO_OIDC_RETURN_URI`
 - `IAO_CORS_ORIGINS`
 
+For the first enrollment only, inject `IAO_OPERATOR_BOOTSTRAP_CODE`,
+`IAO_OPERATOR_BOOTSTRAP_EXPIRES_AT`, and `IAO_DEVICE_ENROLLMENT_CODE` through
+the secret manager. These values are passed to the API container so the
+existing root/device bootstrap routes can consume them. Remove/rotate the
+one-time values immediately after enrollment; never store them in Git.
 Optional `IAO_OIDC_ALLOWED_ENDPOINT_HOSTS` is a comma-separated allowlist for
 provider authorization/token/JWKS hosts beyond the issuer host. Do not add
 provider client secrets: this integration uses a public PKCE client.
