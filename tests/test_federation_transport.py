@@ -405,6 +405,13 @@ def test_post_federation_json_routes_onion_through_tor_socks(monkeypatch):
     assert calls[1][0:3] == ("POST", "/fed/v1/message", host)
     assert calls[-1] == ("closed",)
 
+    status, payload = transport.post_federation_json(
+        f"http://{host}/fed/v1/handshake", {"challenge": True}
+    )
+    assert status == 200
+    assert payload == {"ok": True}
+    assert calls[-2][0:3] == ("POST", "/fed/v1/handshake", host)
+    assert calls[-1] == ("closed",)
 
 
 def test_public_federation_origin_accepts_https_and_v3_onion_only():
