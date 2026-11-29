@@ -858,6 +858,7 @@ def ready():
     payload["runtime_startup"] = dict(_runtime_startup_status)
     oidc_provider_configured = all(os.environ.get(name, "").strip() for name in (
         "IAO_OIDC_ISSUER", "IAO_OIDC_CLIENT_ID", "IAO_OIDC_REDIRECT_URI",
+        "IAO_SESSION_SIGNING_KEY",
     ))
     payload["production_gates"] = {
         "device_identity_verification": "integrated_read_only",
@@ -865,8 +866,8 @@ def ready():
         "operator_root_bootstrap": "out_of_band_configurable_not_verified",
         "privileged_device_commands": "disabled",
         "identity_provider": (
-            "oidc_http_identity_only_root_device_binding_incomplete"
-            if oidc_provider_configured else "oidc_provider_not_configured"
+            "oidc_flow_configured_live_provider_and_operator_login_unverified"
+            if oidc_provider_configured else "oidc_provider_or_session_signing_key_not_configured"
         ),
         "independent_federation": _federation_worker_health(),
         "model_provider": (
