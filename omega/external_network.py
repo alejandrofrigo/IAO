@@ -414,7 +414,7 @@ def _safe_p2p_multiaddr(value: Any, expected_peer_id: str) -> str | None:
             or len(value) > 512 or any(ord(ch) < 33 or ord(ch) > 126 for ch in value)):
         return None
     parts = value.split("/")[1:]
-    if len(parts) < 4 or len(parts) % 2 != 0:
+    if len(parts) < 4:
         return None
     protocols = {"ip4", "ip6", "dns4", "dns6", "tcp", "udp", "p2p"}
     index = 0
