@@ -16,7 +16,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
 router = APIRouter()
-_COOKIE = "__Host-iao_oidc_binding"
+_COOKIE = "__Secure-iao_oidc_binding"
 _COOKIE_VALUE = re.compile(r"^[A-Za-z0-9_-]{32,512}$")
 _ALLOWED_CALLBACK_FIELDS = {"code", "state", "error", "error_description"}
 
