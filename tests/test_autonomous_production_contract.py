@@ -1,0 +1,20 @@
+from pathlib import Path
+
+
+def test_production_compose_requires_model_credentials_and_enables_planner():
+    content = Path("compose.production.yaml").read_text(encoding="utf-8")
+    assert 'IAO_AUTONOMY_WORKER_ENABLED: "true"' in content
+    assert 'IAO_COGNITIVE_WORKER_ENABLED: "true"' in content
+    assert 'IAO_CONSTRUCTION_PLANNER_ENABLED: "true"' in content
+    assert "MODEL_PROVIDER: ${MODEL_PROVIDER:?" in content
+    assert "MODEL_ID: ${MODEL_ID:?" in content
+    assert "MODEL_API_KEY: ${MODEL_API_KEY:?" in content
+    assert "restart: unless-stopped" in content
+    assert "iao-state:/var/lib/iao" in content
+
+
+def test_production_runbook_does_not_claim_oidc_or_host_is_ready():
+    content = Path("docs/iao-production-runtime.md").read_text(encoding="utf-8")
+    assert "PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED" in content
+    assert "not a persistent IAO production host" in content
+    assert "not evidence of 24/7 uptime" in content
