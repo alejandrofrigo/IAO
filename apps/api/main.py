@@ -838,6 +838,7 @@ def ready():
                 "status": "not_ready",
                 "reason": "PERSISTENT_RUNTIME_UNAVAILABLE",
                 "runtime_startup": dict(_runtime_startup_status),
+                "construction_worker_process": _construction_worker_process_health(),
             },
         )
     if status != 200 or payload.get("status") == "not_ready":
