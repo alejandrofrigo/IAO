@@ -177,3 +177,52 @@ def test_libp2p_identity_race_loads_existing_key_instead_of_overwriting(tmp_path
     result = _load_or_create_identity(identity_path, create, load, save)
     assert result == b"winning-key"
     assert identity_path.read_bytes() == b"winning-key"
+
+
+def test_automatic_p2p_dial_accepts_public_tcp_and_quic_multiaddrs():
+    from omega.external_network import _safe_p2p_multiaddr
+    peer_id = "12D3KooWJ5xExamplePeerIdentifier"
+    tcp = f"/ip4/1.1.1.1/tcp/4001/p2p/{peer_id}"
+    quic = f"/ip4/1.1.1.1/udp/4001/quic-v1/p2p/{peer_id}"
+    assert _safe_p2p_multiaddr(tcp, peer_id) == tcp
+    assert _safe_p2p_multiaddr(quic, peer_id) == quic
+
+
+def test_automatic_p2p_dial_rejects_private_or_mismatched_addresses():
+    from omega.external_network import _safe_p2p_multiaddr
+    peer_id = "12D3KooWJ5xExamplePeerIdentifier"
+    assert _safe_p2p_multiaddr(
+        f"/ip4/127.0.0.1/tcp/4001/p2p/{peer_id}", peer_id
+    ) is None
+    assert _safe_p2p_multiaddr(
+        f"/ip4/1.1.1.1/tcp/4001/p2p/anotherPeerIdentifier000", peer_id
+    ) is None
+
+
+def test_automatic_p2p_dial_uses_only_local_kubo_api(monkeypatch):
+    import urllib.request
+    from omega.external_network import _connect_ipfs_peer
+    peer_id = "12D3KooWJ5xExamplePeerIdentifier"
+    address = f"/ip4/1.1.1.1/tcp/4001/p2p/{peer_id}"
+    assert not _connect_ipfs_peer("http://8.8.8.8:5001", peer_id, address)
+    assert not _connect_ipfs_peer(
+        "http://127.0.0.1:5001", peer_id,
+        f"/ip4/127.0.0.1/tcp/4001/p2p/{peer_id}",
+    )
+
+    class Response:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self, limit): return b'{"Strings":["connect success"]}'
+
+    class Opener:
+        def open(self, request, timeout):
+            assert request.full_url.startswith(
+                "http://127.0.0.1:5001/api/v0/swarm/connect?"
+            )
+            assert timeout == 8.0
+            return Response()
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: Opener())
+    assert _connect_ipfs_peer("http://127.0.0.1:5001", peer_id, address)
