@@ -830,12 +830,30 @@ def _federation_worker_health():
             "start_requested": bool(_federation_worker_status.get(key, False)),
             "worker_running": running,
         }
+    verified_onion_peers = 0
+    peer_connectivity_confirmed = False
+    try:
+        from omega.external_network import network_status
+        state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+        discovery = network_status(state_dir / "external-network")
+        verified_onion_peers = int(discovery.get("verified_onion_peer_count", 0))
+        peer_connectivity_confirmed = (
+            discovery.get("external_connectivity_confirmed") is True
+        )
+    except Exception:
+        pass
     return {
-        "status": "running_unverified" if any(
-            item["worker_running"] for item in workers.values()
-        ) else "not_running",
+        "status": (
+            "onion_identity_verified_unenrolled"
+            if peer_connectivity_confirmed else
+            "running_unverified" if any(
+                item["worker_running"] for item in workers.values()
+            ) else "not_running"
+        ),
         "workers": workers,
-        "peer_connectivity_confirmed": False,
+        "verified_onion_peer_count": verified_onion_peers,
+        "peer_connectivity_confirmed": peer_connectivity_confirmed,
+        # Identity verification over Tor is not operator-approved federation trust.
         "peer_trust_confirmed": False,
     }
 
