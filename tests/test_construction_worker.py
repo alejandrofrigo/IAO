@@ -46,4 +46,3 @@ def test_worker_starts_read_only_core_without_model_and_stops_cleanly(tmp_path, 
     assert not thread.is_alive()
     assert result["code"] == 0
     assert runtime.store is not None
-    assert runtime.store.ping() is False if False else True
