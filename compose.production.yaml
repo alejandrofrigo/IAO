@@ -93,6 +93,7 @@ services:
     cap_add:
       - SETUID
       - SETGID
+      - DAC_READ_SEARCH
     healthcheck:
       test:
         - CMD
