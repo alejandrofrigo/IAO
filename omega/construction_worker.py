@@ -105,7 +105,11 @@ class ConstructionWorkerRuntime:
             interval_seconds=interval,
         )
 
-        model = adapter_from_env(dict(os.environ))
+        try:
+            model = adapter_from_env(dict(os.environ))
+        except Exception as exc:
+            model = None
+            self.last_error = type(exc).__name__
         if model is not None:
             self.model_provider = getattr(model, "provider", "configured_adapter")
             queue = CognitiveQueue(self.store)
@@ -127,7 +131,7 @@ class ConstructionWorkerRuntime:
                 authority="PROPOSAL_ONLY",
             )
         else:
-            self.last_error = "MODEL_ADAPTER_UNAVAILABLE"
+            self.last_error = self.last_error or "MODEL_ADAPTER_UNAVAILABLE"
             self.store.audit(
                 "construction-worker", "COGNITIVE_PROPOSAL_WORKER_DISABLED",
                 "cognitive-queue", reason=self.last_error,
