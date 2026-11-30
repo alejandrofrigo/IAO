@@ -1458,6 +1458,25 @@ class OmegaService:
         din = _digest(clean)
         t_limit = min(spec.timeout_seconds, intent["budget"]["timeout_seconds"])
         if privileged_approval is not None:
+            # ThreadPoolExecutor cancellation cannot terminate an already-running
+            # Python callable. Until privileged tools run inside a killable,
+            # resource-isolated process boundary, never execute them in-process.
+            reason = "PRIVILEGED_EXECUTION_ISOLATION_REQUIRED"
+            self.store.audit(
+                pr.subject, "PRIVILEGED_COMMAND_DENIED", tid,
+                decision="FAIL_CLOSED", reason=reason,
+                capability=cap, execution_mode=execution_mode,
+            )
+            self.store.add_tool_execution(
+                tid, spec.name, spec.version, "DENIED", din, None,
+                reason, started, datetime.now(timezone.utc).isoformat(),
+            )
+            to("FAILED", error=reason)
+            result = {"decision": "DENY", "error": reason}
+            self.store.set_task_state(tid, st, result)
+            return 503, {"task_id": tid, "state": st, **result}
+
+        if privileged_approval is not None:
             approval_session_digest = self.operator_identity_authority.session_credential_digest(
                 self._verified_bearer_token(headers)
             )
