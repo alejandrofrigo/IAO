@@ -67,7 +67,7 @@ def _oidc_session(authority, identity, root, device):
     result = authority.complete_oidc_association(
         challenge["challenge"],
         _sign(root, ROOT_SIGNATURE_DOMAIN, payload),
-        _sign(device, b"IAO-OIDC-DEVICE-BINDING-V1\\x00", payload),
+        _sign(device, b"IAO-OIDC-DEVICE-BINDING-V1\x00", payload),
         "session-signing-key-" + "k" * 40,
     )
     return result
@@ -143,7 +143,7 @@ def test_root_revocation_invalidates_oidc_session_and_execution_authority(tmp_pa
     owner = "operator:" + identity["identity_id"]
     digest = authority.session_credential_digest(result["access_token"])
 
-    revoke_payload = b"revoke-root-v1\\n" + identity["identity_id"].encode("ascii")
+    revoke_payload = b"revoke-root-v1\n" + identity["identity_id"].encode("ascii")
     revoke_signature = root.sign(
         authority._signed_message(revoke_payload),
         ec.ECDSA(hashes.SHA256()),
