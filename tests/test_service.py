@@ -1236,7 +1236,7 @@ class QueuedTaskApiTests(Base):
             )
         )
         status, response = self.task(
-            "operator:privilege-boundary",
+            "privilege-boundary",
             "test.write.sync",
             {"value": "must-not-run"},
             scopes=["test.write.sync"],
