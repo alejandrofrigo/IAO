@@ -41,11 +41,11 @@ jobs:
           node --check web/device-authority.js
           node --check web/operator-identity.js
 
-      - name: Lint production integration
+      - name: Lint production integration and authority acceptance
         run: |
           python -m ruff check \
-            apps/api/main.py \
-            omega/device_authority.py omega/service.py omega/store.py omega/task_worker.py \
+            apps/api/main.py apps/api/oidc_routes.py \
+            omega/device_authority.py omega/operator_identity.py omega/service.py omega/store.py omega/task_worker.py \
             omega/autonomous_core.py omega/construction_runtime.py omega/construction_worker.py \
             omega/supervisor.py omega/node_factory.py \
             omega/federation_transport.py omega/oidc.py omega/oidc_provider.py \
@@ -53,8 +53,8 @@ jobs:
             tests/test_production_api.py tests/test_federation_status_truth.py \
             tests/test_store_file_permissions.py tests/test_device_authority_permissions.py \
             tests/test_device_authority.py tests/test_task_queue.py tests/test_service.py \
-            tests/test_oidc.py tests/test_oidc_provider.py \
-            tests/test_oidc_transactions.py tests/test_oidc_client.py \
+            tests/test_oidc.py tests/test_oidc_provider.py tests/test_oidc_routes.py \
+            tests/test_oidc_transactions.py tests/test_oidc_client.py tests/test_oidc_authority_chain.py \
             tests/test_federation_transport.py tests/test_construction_runtime.py \
             tests/test_construction_worker.py tests/test_supervisor.py tests/test_node_factory.py
 
