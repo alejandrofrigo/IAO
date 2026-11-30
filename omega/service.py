@@ -1289,6 +1289,22 @@ class OmegaService:
             }
             self.store.set_task_state(tid, st, result)
             return 403, {"task_id": tid, "state": st, **result}
+        # Until a reviewed, scope-specific dual-key approval protocol is
+        # available, no non-read-only tool may execute through either the
+        # synchronous API path or the durable worker path. OIDC sessions are
+        # deliberately minted with an empty scope set; this is a second,
+        # executor-side fail-closed boundary against accidental scope grants.
+        if spec is None or spec.effect_class != "READ_ONLY":
+            reason = "PRIVILEGED_COMMAND_AUTHORIZATION_NOT_IMPLEMENTED"
+            to("DENIED", reason=reason)
+            result = {"decision": "DENY", "reason": reason}
+            self.store.audit(
+                pr.subject, "PRIVILEGED_COMMAND_DENIED", tid,
+                decision="DENY", reason=reason,
+                capability=cap, execution_mode=execution_mode,
+            )
+            self.store.set_task_state(tid, st, result)
+            return 403, {"task_id": tid, "state": st, **result}
         to("AUTHORIZED")
         if execution_mode == "queued":
             if self.ttl <= 0:
