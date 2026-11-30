@@ -1677,7 +1677,7 @@ class PrivilegedApprovalApiTests(Base):
             oidc["challenge"],
             root.sign(ROOT_SIGNATURE_DOMAIN + oidc_payload, ec.ECDSA(hashes.SHA256())),
             device.sign(
-                b"IAO-OIDC-DEVICE-BINDING-V1\\x00" + oidc_payload,
+                b"IAO-OIDC-DEVICE-BINDING-V1\x00" + oidc_payload,
                 ec.ECDSA(hashes.SHA256()),
             ),
             KEY,
@@ -1724,7 +1724,7 @@ class PrivilegedApprovalApiTests(Base):
             ROOT_SIGNATURE_DOMAIN + approval_payload, ec.ECDSA(hashes.SHA256()),
         )
         device_signature = device.sign(
-            b"IAO-PRIVILEGED-APPROVAL-V1\\x00" + approval_payload,
+            b"IAO-PRIVILEGED-APPROVAL-V1\x00" + approval_payload,
             ec.ECDSA(hashes.SHA256()),
         )
         approval = {
