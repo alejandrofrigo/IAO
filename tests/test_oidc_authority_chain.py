@@ -201,7 +201,7 @@ def test_privileged_approval_is_exact_dual_key_one_use_and_session_bound(tmp_pat
     )
     root_signature = _sign(root, ROOT_SIGNATURE_DOMAIN, payload)
     device_signature = _sign(
-        device, b"IAO-PRIVILEGED-APPROVAL-V1\\x00", payload,
+        device, b"IAO-PRIVILEGED-APPROVAL-V1\x00", payload,
     )
     approval = authority.consume_privileged_approval(
         challenge["challenge"], root_signature, device_signature,
@@ -236,7 +236,7 @@ def test_privileged_approval_rejects_wrong_task_or_wrong_session(tmp_path):
     )
     root_signature = _sign(root, ROOT_SIGNATURE_DOMAIN, payload)
     device_signature = _sign(
-        device, b"IAO-PRIVILEGED-APPROVAL-V1\\x00", payload,
+        device, b"IAO-PRIVILEGED-APPROVAL-V1\x00", payload,
     )
     with pytest.raises(OperatorIdentityError, match="PRIVILEGED_APPROVAL_CONTEXT_MISMATCH"):
         authority.consume_privileged_approval(
