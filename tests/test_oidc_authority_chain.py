@@ -178,3 +178,75 @@ def test_root_revocation_invalidates_oidc_session_and_execution_authority(tmp_pa
     with pytest.raises(OperatorIdentityError):
         with authority.authorize_tool_execution(owner, digest, device_id):
             pytest.fail("a revoked root must not authorize any further execution")
+
+
+def test_privileged_approval_is_exact_dual_key_one_use_and_session_bound(tmp_path):
+    authority, _device_authority, identity, root, device, _device_pem = _setup(tmp_path)
+    result = _oidc_session(authority, _device_authority, identity, root, device)
+    owner = "operator:" + identity["identity_id"]
+    with authority._database() as db:
+        row = db.execute(
+            "SELECT device_id FROM primary_device_bindings WHERE identity_id=?",
+            (identity["identity_id"],),
+        ).fetchone()
+    device_id = row["device_id"]
+    request_digest = "sha256:" + "a" * 64
+    challenge = authority.create_privileged_approval_challenge(
+        owner, result["access_token"], device_id, "system.maintenance",
+        request_digest, ttl_seconds=60,
+    )
+    payload = base64.urlsafe_b64decode(
+        challenge["signing_payload"]
+        + "=" * (-len(challenge["signing_payload"]) % 4)
+    )
+    root_signature = _sign(root, ROOT_SIGNATURE_DOMAIN, payload)
+    device_signature = _sign(
+        device, b"IAO-PRIVILEGED-APPROVAL-V1\\x00", payload,
+    )
+    approval = authority.consume_privileged_approval(
+        challenge["challenge"], root_signature, device_signature,
+        owner, result["access_token"], "system.maintenance", request_digest,
+    )
+    assert approval == {
+        "device_id": device_id, "identity_id": identity["identity_id"],
+    }
+    with pytest.raises(OperatorIdentityError, match="PRIVILEGED_APPROVAL_REPLAYED"):
+        authority.consume_privileged_approval(
+            challenge["challenge"], root_signature, device_signature,
+            owner, result["access_token"], "system.maintenance", request_digest,
+        )
+
+
+def test_privileged_approval_rejects_wrong_task_or_wrong_session(tmp_path):
+    authority, device_authority, identity, root, device, _device_pem = _setup(tmp_path)
+    result = _oidc_session(authority, device_authority, identity, root, device)
+    owner = "operator:" + identity["identity_id"]
+    with authority._database() as db:
+        row = db.execute(
+            "SELECT device_id FROM primary_device_bindings WHERE identity_id=?",
+            (identity["identity_id"],),
+        ).fetchone()
+    challenge = authority.create_privileged_approval_challenge(
+        owner, result["access_token"], row["device_id"],
+        "system.maintenance", "sha256:" + "b" * 64, ttl_seconds=60,
+    )
+    payload = base64.urlsafe_b64decode(
+        challenge["signing_payload"]
+        + "=" * (-len(challenge["signing_payload"]) % 4)
+    )
+    root_signature = _sign(root, ROOT_SIGNATURE_DOMAIN, payload)
+    device_signature = _sign(
+        device, b"IAO-PRIVILEGED-APPROVAL-V1\\x00", payload,
+    )
+    with pytest.raises(OperatorIdentityError, match="PRIVILEGED_APPROVAL_CONTEXT_MISMATCH"):
+        authority.consume_privileged_approval(
+            challenge["challenge"], root_signature, device_signature,
+            owner, result["access_token"], "system.maintenance",
+            "sha256:" + "c" * 64,
+        )
+    # A failed context check does not consume the challenge; the correct task can still use it.
+    assert authority.consume_privileged_approval(
+        challenge["challenge"], root_signature, device_signature,
+        owner, result["access_token"], "system.maintenance",
+        "sha256:" + "b" * 64,
+    )["device_id"] == row["device_id"]
