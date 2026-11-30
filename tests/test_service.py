@@ -1744,10 +1744,12 @@ class PrivilegedApprovalApiTests(Base):
             "POST", "/v1/tasks", headers,
             {**task, "privileged_approval": approval},
         )
-        self.assertEqual((approved_status, approved["state"], approved["verification"]), (
-            200, "SUCCEEDED", "PASS",
+        # Valid dual-key approval is consumed, but execution remains blocked
+        # until the executor can enforce process-level termination/isolation.
+        self.assertEqual((approved_status, approved["state"], approved["error"]), (
+            503, "FAILED", "PRIVILEGED_EXECUTION_ISOLATION_REQUIRED",
         ))
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls, [])
         replay_status, replay = self.call(
             "POST", "/v1/tasks", headers,
             {**task, "privileged_approval": approval},
@@ -1755,4 +1757,4 @@ class PrivilegedApprovalApiTests(Base):
         self.assertEqual((replay_status, replay["reason"]), (
             403, "PRIVILEGED_COMMAND_APPROVAL_REQUIRED",
         ))
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls, [])
