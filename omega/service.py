@@ -567,6 +567,45 @@ class OmegaService:
             )
             return 200, result
 
+        if method == "POST" and p == "/v1/operator/privileged/challenge":
+            principal = self._auth(headers)
+            if not principal.subject.startswith("operator:"):
+                raise ApiError(403, "OPERATOR_SESSION_REQUIRED")
+            if self.operator_identity_authority is None:
+                raise ApiError(503, "OPERATOR_IDENTITY_UNAVAILABLE")
+            data = self._json(body)
+            if set(data) - {"goal", "capability", "input", "device_id"}:
+                raise ApiError(400, "INVALID_PRIVILEGED_APPROVAL_REQUEST")
+            goal, capability = data.get("goal"), data.get("capability")
+            task_input = data.get("input", {})
+            device_id = data.get("device_id")
+            if (
+                not isinstance(goal, str) or not 1 <= len(goal) <= 4000
+                or not isinstance(capability, str) or not capability
+                or not isinstance(task_input, dict)
+            ):
+                raise ApiError(400, "INVALID_PRIVILEGED_APPROVAL_REQUEST")
+            spec = self.registry.get(capability)
+            if spec is None or spec.effect_class == "READ_ONLY":
+                raise ApiError(400, "PRIVILEGED_APPROVAL_NOT_REQUIRED")
+            request_digest = _digest({
+                "goal": goal, "capability": capability,
+                "input": task_input, "execution_mode": "sync",
+            })
+            try:
+                result = self.operator_identity_authority.create_privileged_approval_challenge(
+                    principal.subject, self._verified_bearer_token(headers),
+                    device_id, capability, request_digest, ttl_seconds=90,
+                )
+            except OperatorIdentityError as exc:
+                raise ApiError(exc.status, exc.code) from None
+            self.store.audit(
+                principal.subject, "PRIVILEGED_APPROVAL_CHALLENGE_ISSUED",
+                capability, decision="REQUIRES_DUAL_SIGNATURE",
+                request_digest=request_digest, expires_at=result["expires_at"],
+            )
+            return 200, result
+
         if method == "POST" and p == "/v1/operator/identity/revoke":
             if self.operator_identity_authority is None or self.device_authority is None:
                 raise ApiError(503, "OPERATOR_REVOCATION_UNAVAILABLE")
@@ -1262,7 +1301,67 @@ class OmegaService:
             self.store.set_task_state(tid, st, res)
             return 422, {"task_id": tid, "state": st, **res}
         assert isinstance(cap, str) and isinstance(tin, dict)
-        dec = authorize(cap, authenticated=True, approved_capabilities=set(pr.scopes) & self.registry.names())
+        spec = self.registry.get(cap)
+        privileged_approval = None
+        if spec is not None and spec.effect_class != "READ_ONLY":
+            approval = d.get("privileged_approval")
+            if execution_mode != "sync" or not isinstance(approval, dict) or set(approval) != {
+                "challenge", "root_signature", "device_signature", "device_id",
+            }:
+                approval = None
+            if approval is not None and self.operator_identity_authority is not None:
+                challenge = approval.get("challenge")
+                root_encoded = approval.get("root_signature")
+                device_encoded = approval.get("device_signature")
+                device_id = approval.get("device_id")
+                if (
+                    not isinstance(challenge, str)
+                    or not isinstance(root_encoded, str)
+                    or not isinstance(device_encoded, str)
+                    or not isinstance(device_id, str)
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{80,120}", root_encoded)
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{80,120}", device_encoded)
+                ):
+                    approval = None
+                else:
+                    try:
+                        root_signature = base64.b64decode(
+                            root_encoded + "=" * (-len(root_encoded) % 4),
+                            altchars=b"-_", validate=True,
+                        )
+                        device_signature = base64.b64decode(
+                            device_encoded + "=" * (-len(device_encoded) % 4),
+                            altchars=b"-_", validate=True,
+                        )
+                        privileged_approval = self.operator_identity_authority.consume_privileged_approval(
+                            challenge, root_signature, device_signature,
+                            pr.subject, self._verified_bearer_token(headers),
+                            cap, request_digest,
+                        )
+                        if privileged_approval["device_id"] != device_id:
+                            privileged_approval = None
+                    except (binascii.Error, ValueError):
+                        privileged_approval = None
+                    except OperatorIdentityError as exc:
+                        self.store.audit(
+                            pr.subject, "PRIVILEGED_APPROVAL_DENIED", tid,
+                            decision="DENY", reason=exc.code, capability=cap,
+                        )
+                        privileged_approval = None
+            if privileged_approval is None:
+                to("DENIED", reason="PRIVILEGED_COMMAND_APPROVAL_REQUIRED")
+                result = {"decision": "DENY", "reason": "PRIVILEGED_COMMAND_APPROVAL_REQUIRED"}
+                self.store.audit(
+                    pr.subject, "PRIVILEGED_COMMAND_DENIED", tid,
+                    decision="DENY", reason=result["reason"],
+                    capability=cap, execution_mode=execution_mode,
+                )
+                self.store.set_task_state(tid, st, result)
+                return 403, {"task_id": tid, "state": st, **result}
+        approved = set(pr.scopes) & self.registry.names()
+        if privileged_approval is not None:
+            approved.add(cap)
+        dec = authorize(cap, authenticated=True, approved_capabilities=approved)
         self.store.audit(pr.subject, "DECISION", tid, decision="ALLOW" if dec.allowed else "DENY", reason=dec.reason,
                          capability=cap, policy_version=POLICY_VERSION)
         if not dec.allowed:
@@ -1270,7 +1369,6 @@ class OmegaService:
             res = {"decision": "DENY", "reason": dec.reason}
             self.store.set_task_state(tid, st, res)
             return 403, {"task_id": tid, "state": st, **res}
-        spec = self.registry.get(cap)
         if execution_mode == "queued" and (
             spec is None or spec.effect_class != "READ_ONLY"
         ):
@@ -1289,13 +1387,12 @@ class OmegaService:
             }
             self.store.set_task_state(tid, st, result)
             return 403, {"task_id": tid, "state": st, **result}
-        # Until a reviewed, scope-specific dual-key approval protocol is
-        # available, no non-read-only tool may execute through either the
-        # synchronous API path or the durable worker path. OIDC sessions are
-        # deliberately minted with an empty scope set; this is a second,
-        # executor-side fail-closed boundary against accidental scope grants.
+        # Queued execution remains READ_ONLY-only. Synchronous privileged
+        # execution requires a consumed, exact-request, dual-key approval above.
         if execution_mode != "queued" and (
-            spec is None or spec.effect_class != "READ_ONLY"
+            spec is None or (
+                spec.effect_class != "READ_ONLY" and privileged_approval is None
+            )
         ):
             reason = "PRIVILEGED_COMMAND_AUTHORIZATION_NOT_IMPLEMENTED"
             to("DENIED", reason=reason)
