@@ -1225,6 +1225,37 @@ class QueuedTaskApiTests(Base):
         )
         self.assertEqual(self.svc.store.tool_executions(accepted["task_id"]), [])
 
+    def test_sync_mode_rejects_non_read_only_tool_without_privilege_grant(self) -> None:
+        executions = []
+        self.svc.registry.register(
+            ToolSpec(
+                "test.write.sync", "1", "test.write.sync", "WRITE",
+                1.0, lambda value: value,
+                lambda value: executions.append(value) or {"written": True},
+                lambda output: "PASS",
+            )
+        )
+        status, response = self.task(
+            "operator:privilege-boundary",
+            "test.write.sync",
+            {"value": "must-not-run"},
+            scopes=["test.write.sync"],
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(response["state"], "DENIED")
+        self.assertEqual(
+            response["reason"],
+            "PRIVILEGED_COMMAND_AUTHORIZATION_NOT_IMPLEMENTED",
+        )
+        self.assertEqual(executions, [])
+        events = self.svc.store._all_events()
+        self.assertTrue(any(
+            event["event_type"] == "PRIVILEGED_COMMAND_DENIED"
+            and event["details"].get("decision") == "DENY"
+            and event["details"].get("execution_mode") == "sync"
+            for event in events
+        ))
+
     def test_queued_mode_rejects_non_read_only_capability(self) -> None:
         self.svc.registry.register(
             ToolSpec(
