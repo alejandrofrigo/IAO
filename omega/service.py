@@ -1446,7 +1446,23 @@ class OmegaService:
             return 200, {"task_id": tid, "state": st, **res}
         din = _digest(clean)
         t_limit = min(spec.timeout_seconds, intent["budget"]["timeout_seconds"])
-        fut = _EXEC.submit(spec.run, clean)
+        if privileged_approval is not None:
+            approval_session_digest = self.operator_identity_authority.session_credential_digest(
+                self._verified_bearer_token(headers)
+            )
+            approval_device_id = privileged_approval["device_id"]
+
+            def run_dual_key_approved_tool():
+                with self.operator_identity_authority.authorize_tool_execution(
+                    pr.subject, approval_session_digest, approval_device_id,
+                ) as authority_valid:
+                    if authority_valid is not True:
+                        raise OperatorIdentityError("PRIMARY_DEVICE_NOT_AUTHORIZED", 403)
+                    return spec.run(clean)
+
+            fut = _EXEC.submit(run_dual_key_approved_tool)
+        else:
+            fut = _EXEC.submit(spec.run, clean)
         try:
             out = fut.result(timeout=t_limit)
         except FutureTimeout:
