@@ -1611,6 +1611,10 @@ class OperatorIdentityAuthority:
         with self.lock, self._database() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                db.execute(
+                    "DELETE FROM operator_privileged_challenges WHERE expires_at<=?",
+                    (now,),
+                )
                 row = db.execute(
                     """SELECT i.identity_id,i.key_version,i.root_public_key_pem,
                     b.subject_digest,b.session_digest,p.device_id,p.device_public_key_pem,
