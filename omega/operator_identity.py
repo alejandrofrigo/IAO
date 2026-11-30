@@ -1726,7 +1726,7 @@ class OperatorIdentityAuthority:
                     )
                     device_key.verify(
                         device_signature,
-                        b"IAO-PRIVILEGED-APPROVAL-V1\\x00" + row["signing_payload"],
+                        b"IAO-PRIVILEGED-APPROVAL-V1\x00" + row["signing_payload"],
                         ec.ECDSA(hashes.SHA256()),
                     )
                 except (InvalidSignature, ValueError, TypeError):
