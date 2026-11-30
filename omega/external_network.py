@@ -646,10 +646,12 @@ class ExternalNetwork:
                     if attempted >= 20:
                         break
                     if (not isinstance(peer, dict)
-                            or peer.get("source") != "libp2p_kad_dht"
+                            or peer.get("source") not in {
+                                "libp2p_kad_dht", "ipfs_swarm", "local_p2p_inventory"
+                            }
                             or peer.get("status") not in {
                                 "DISCOVERED_UNVERIFIED", "P2P_CONNECT_FAILED",
-                                "P2P_CONNECTED_UNVERIFIED"
+                                "P2P_CONNECTED_UNVERIFIED", "P2P_ADDRESS_REJECTED"
                             }):
                         continue
                     addrs = peer.get("multiaddrs", [])
