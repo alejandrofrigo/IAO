@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from omega.auth import verify_token
+from omega.device_authority import DeviceAuthority
 from omega.operator_identity import (
     OperatorIdentityAuthority,
     OperatorIdentityError,
@@ -53,10 +54,19 @@ def _setup(tmp_path):
         _sign(root, ROOT_SIGNATURE_DOMAIN, binding_payload),
         expected_key_version=identity["key_version"],
     )
-    return authority, identity, root, device
+    device_authority = DeviceAuthority(
+        tmp_path / "device-authority.sqlite3",
+        enrollment_code="device-enrollment-code-" + "d" * 40,
+    )
+    device_authority.enroll(
+        "device-enrollment-code-" + "d" * 40,
+        device_pem,
+        owner_subject="pre-oidc-device-owner",
+    )
+    return authority, device_authority, identity, root, device, device_pem
 
 
-def _oidc_session(authority, identity, root, device):
+def _oidc_session(authority, device_authority, identity, root, device):
     challenge = authority.create_oidc_association_challenge(
         "https://idp.example", "stable-provider-subject",
     )
@@ -69,15 +79,20 @@ def _oidc_session(authority, identity, root, device):
         _sign(root, ROOT_SIGNATURE_DOMAIN, payload),
         _sign(device, b"IAO-OIDC-DEVICE-BINDING-V1\x00", payload),
         "session-signing-key-" + "k" * 40,
+        device_owner_binding=lambda subject, public_key: (
+            device_authority.bind_active_key_to_operator(
+                public_key, owner_subject=subject,
+            )
+        ),
     )
     return result
 
 
 def test_oidc_session_is_bound_to_root_device_and_exact_bearer(tmp_path):
-    authority, identity, root, device = _setup(tmp_path)
+    authority, device_authority, identity, root, device, device_pem = _setup(tmp_path)
     token_key = "session-signing-key-" + "k" * 40
     # Use the same key passed to the OIDC completion operation.
-    result = _oidc_session(authority, identity, root, device)
+    result = _oidc_session(authority, device_authority, identity, root, device)
     principal = verify_token(token_key, result["access_token"])
     assert principal is not None
     assert principal.subject == "operator:" + identity["identity_id"]
@@ -97,6 +112,9 @@ def test_oidc_session_is_bound_to_root_device_and_exact_bearer(tmp_path):
     )
     assert authority.verify_primary_device_for_session(
         principal.subject, result["access_token"], device_id,
+    )
+    assert device_authority.verify_registered_public_key(
+        device_pem, owner_subject=principal.subject,
     )
     with authority.authorize_tool_execution(
         principal.subject,
