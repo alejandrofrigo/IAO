@@ -592,3 +592,50 @@ def test_connected_unverified_p2p_peers_are_retried_each_cycle(tmp_path, monkeyp
     assert saved["p2p_peers"][peer_id]["status"] == "P2P_CONNECTED_UNVERIFIED"
     assert saved["p2p_peers"][peer_id]["identity_verified"] is False
     assert saved["p2p_peers"][peer_id]["granted_capabilities"] == []
+
+
+def test_all_p2p_inventory_sources_enter_automatic_assimilation(tmp_path, monkeypatch):
+    from omega import external_network
+
+    peer_id = "12D3KooWJ5xExamplePeerIdentifier"
+    address = "/ip4/8.8.8.8/tcp/4001/p2p/" + peer_id
+    sources = ("libp2p_kad_dht", "ipfs_swarm", "local_p2p_inventory")
+    (tmp_path / "registry.json").write_text(json.dumps({
+        "schema": 1, "candidates": {},
+        "p2p_peers": {
+            source: {
+                "peer_id": peer_id + str(index),
+                "multiaddrs": [address.replace(peer_id, peer_id + str(index))],
+                "source": source,
+                "status": "DISCOVERED_UNVERIFIED",
+                "identity_verified": False, "enrolled": False,
+                "granted_capabilities": [],
+            }
+            for index, source in enumerate(sources)
+        },
+        "protocol_peers": {},
+    }))
+    calls = []
+    monkeypatch.setattr(
+        external_network, "_safe_p2p_multiaddr",
+        lambda value, expected: value if value.endswith("/p2p/" + expected) else None,
+    )
+    monkeypatch.setattr(
+        external_network, "_connect_ipfs_peer",
+        lambda api, peer, value: calls.append(peer) or True,
+    )
+    network = external_network.ExternalNetwork(
+        tmp_path, [], ipfs_api="http://127.0.0.1:5001",
+    )
+
+    result = network.run_cycle()
+
+    assert result["p2p_connect_attempted"] == 3
+    assert result["p2p_connected"] == 3
+    assert len(calls) == 3
+    saved = json.loads((tmp_path / "registry.json").read_text())
+    for peer in saved["p2p_peers"].values():
+        assert peer["status"] == "P2P_CONNECTED_UNVERIFIED"
+        assert peer["identity_verified"] is False
+        assert peer["enrolled"] is False
+        assert peer["granted_capabilities"] == []
