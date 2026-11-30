@@ -29,6 +29,7 @@ _THREAD: threading.Thread | None = None
 _STOP_EVENT: threading.Event | None = None
 _LAST_HEARTBEAT: str | None = None
 _LAST_WORKER_ERROR: str | None = None
+_LAST_WORKER_RESTARTS = 0
 
 
 def _utc() -> str:
@@ -880,12 +881,13 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
         "worker_running": worker_running,
         "worker_last_heartbeat": _LAST_HEARTBEAT,
         "worker_last_error": _LAST_WORKER_ERROR,
+        "worker_restart_count": _LAST_WORKER_RESTARTS,
     }
 
 
 def start_external_network(state_dir: str | Path | None = None, fed_node=None) -> bool:
     """Start one stoppable discovery worker inside the IAO server process."""
-    global _THREAD, _STOP_EVENT, _LAST_HEARTBEAT, _LAST_WORKER_ERROR
+    global _THREAD, _STOP_EVENT, _LAST_HEARTBEAT, _LAST_WORKER_ERROR, _LAST_WORKER_RESTARTS
     with _LOCK:
         if _THREAD is not None and _THREAD.is_alive():
             return False
@@ -894,6 +896,7 @@ def start_external_network(state_dir: str | Path | None = None, fed_node=None) -
         stop_event = threading.Event()
         _STOP_EVENT = stop_event
         _LAST_WORKER_ERROR = None
+        _LAST_WORKER_RESTARTS = 0
 
         def worker() -> None:
             global _LAST_HEARTBEAT, _LAST_WORKER_ERROR
@@ -934,7 +937,40 @@ def start_external_network(state_dir: str | Path | None = None, fed_node=None) -
                             break
                 finally:
                     network._audit("EXTERNAL_NETWORK_WORKER_STOPPED")
-        _THREAD = threading.Thread(target=worker, name="iao-external-network", daemon=True)
+        def supervised_worker() -> None:
+            """Restart the discovery worker after an unexpected thread exit."""
+            global _LAST_WORKER_ERROR, _LAST_WORKER_RESTARTS
+            restart_delay = 5
+            while not stop_event.is_set():
+                try:
+                    worker()
+                except Exception as exc:
+                    _LAST_WORKER_ERROR = type(exc).__name__
+                    try:
+                        network._audit(
+                            "EXTERNAL_NETWORK_WORKER_CRASHED",
+                            error_type=type(exc).__name__,
+                        )
+                    except Exception:
+                        pass
+                if stop_event.is_set():
+                    break
+                _LAST_WORKER_RESTARTS += 1
+                if _LAST_WORKER_ERROR is None:
+                    _LAST_WORKER_ERROR = "WORKER_EXITED_UNEXPECTEDLY"
+                try:
+                    network._audit(
+                        "EXTERNAL_NETWORK_WORKER_RESTARTING",
+                        restart_count=_LAST_WORKER_RESTARTS,
+                        retry_in_seconds=restart_delay,
+                    )
+                except Exception:
+                    pass
+                if stop_event.wait(restart_delay):
+                    break
+                restart_delay = min(300, restart_delay * 2)
+
+        _THREAD = threading.Thread(target=supervised_worker, name="iao-external-network", daemon=True)
         _THREAD.start()
         return True
 
