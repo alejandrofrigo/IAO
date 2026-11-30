@@ -150,8 +150,8 @@ def test_oidc_session_is_bound_to_root_device_and_exact_bearer(tmp_path):
 
 
 def test_root_revocation_invalidates_oidc_session_and_execution_authority(tmp_path):
-    authority, identity, root, device = _setup(tmp_path)
-    result = _oidc_session(authority, identity, root, device)
+    authority, device_authority, identity, root, device, _device_pem = _setup(tmp_path)
+    result = _oidc_session(authority, device_authority, identity, root, device)
     with authority._database() as db:
         row = db.execute(
             "SELECT device_id FROM primary_device_bindings WHERE identity_id=?",
