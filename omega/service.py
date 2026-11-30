@@ -588,6 +588,17 @@ class OmegaService:
             spec = self.registry.get(capability)
             if spec is None or spec.effect_class == "READ_ONLY":
                 raise ApiError(400, "PRIVILEGED_APPROVAL_NOT_REQUIRED")
+            if self.device_authority is None:
+                raise ApiError(503, "DEVICE_AUTHORITY_UNAVAILABLE")
+            try:
+                primary_device_pem = self.operator_identity_authority.primary_device_public_key()
+                self.device_authority.verify_registered_public_key(
+                    primary_device_pem, owner_subject=principal.subject,
+                )
+            except DeviceAuthorityError as exc:
+                raise ApiError(exc.status, exc.code) from None
+            except OperatorIdentityError as exc:
+                raise ApiError(exc.status, exc.code) from None
             request_digest = _digest({
                 "goal": goal, "capability": capability,
                 "input": task_input, "execution_mode": "sync",
