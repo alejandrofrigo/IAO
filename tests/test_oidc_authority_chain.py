@@ -145,7 +145,7 @@ def test_root_revocation_invalidates_oidc_session_and_execution_authority(tmp_pa
 
     revoke_payload = b"revoke-root-v1\n" + identity["identity_id"].encode("ascii")
     revoke_signature = root.sign(
-        authority._signed_message(revoke_payload),
+        ROOT_SIGNATURE_DOMAIN + revoke_payload,
         ec.ECDSA(hashes.SHA256()),
     )
     authority.revoke(
