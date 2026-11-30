@@ -1483,6 +1483,20 @@ class OmegaService:
             res = {"decision": "ALLOW", "error": "TIMED_OUT"}
             self.store.set_task_state(tid, st, res)
             return 200, {"task_id": tid, "state": st, **res}
+        except OperatorIdentityError:
+            self.store.audit(
+                pr.subject, "PRIVILEGED_EXECUTION_AUTHORITY_DENIED", tid,
+                decision="FAIL_CLOSED", reason="ROOT_OR_DEVICE_AUTHORITY_REVOKED",
+            )
+            self.store.add_tool_execution(
+                tid, spec.name, spec.version, "DENIED", din, None,
+                "ROOT_OR_DEVICE_AUTHORITY_REVOKED", started,
+                datetime.now(timezone.utc).isoformat(),
+            )
+            to("FAILED", error="ROOT_OR_DEVICE_AUTHORITY_REVOKED")
+            res = {"decision": "DENY", "error": "ROOT_OR_DEVICE_AUTHORITY_REVOKED"}
+            self.store.set_task_state(tid, st, res)
+            return 403, {"task_id": tid, "state": st, **res}
         except Exception:
             self.store.add_tool_execution(tid, spec.name, spec.version, "FAILED", din, None, "TOOL_ERROR", started, datetime.now(timezone.utc).isoformat())
             to("FAILED", error="TOOL_ERROR")
