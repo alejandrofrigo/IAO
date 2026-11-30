@@ -1632,3 +1632,127 @@ class LimitsAndIntegrityTests(Base):
         self.mk()
         self.assertEqual(self.call("GET", f"/v1/tasks/{tid}", self.tok("alice"))[1]["state"], "SUCCEEDED")
         self.assertTrue(self.svc.store.verify_audit()[0])
+
+
+class PrivilegedApprovalApiTests(Base):
+    def test_privileged_tool_requires_exact_root_and_device_approval(self) -> None:
+        bootstrap = "privileged-api-bootstrap-" + "p" * 40
+        device_code = "privileged-api-device-" + "d" * 40
+        authority = OperatorIdentityAuthority(
+            self.state / "privileged-identity.sqlite3", bootstrap,
+            bootstrap_expires_at=time.time() + 600,
+            subject_digest_key=hashlib.sha256(b"privileged-api-session-key").digest(),
+        )
+        devices = DeviceAuthority(
+            self.state / "privileged-device.sqlite3",
+            enrollment_code=device_code,
+        )
+        root = ec.generate_private_key(ec.SECP256R1())
+        root_pem = root.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        ).decode("ascii")
+        identity = authority.bootstrap(bootstrap, root_pem)
+        device = ec.generate_private_key(ec.SECP256R1())
+        device_pem = device.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        ).decode("ascii")
+        devices.enroll(device_code, device_pem, owner_subject="pre-oidc-device")
+        _, binding_payload = authority.device_binding_payload(
+            device_pem, key_version=identity["key_version"],
+        )
+        authority.bind_primary_device(
+            identity["identity_id"], device_pem,
+            root.sign(ROOT_SIGNATURE_DOMAIN + binding_payload, ec.ECDSA(hashes.SHA256())),
+            expected_key_version=identity["key_version"],
+        )
+        oidc = authority.create_oidc_association_challenge(
+            "https://idp.example", "privileged-api-subject",
+        )
+        oidc_payload = base64.urlsafe_b64decode(
+            oidc["signing_payload"] + "=" * (-len(oidc["signing_payload"]) % 4)
+        )
+        session = authority.complete_oidc_association(
+            oidc["challenge"],
+            root.sign(ROOT_SIGNATURE_DOMAIN + oidc_payload, ec.ECDSA(hashes.SHA256())),
+            device.sign(
+                b"IAO-OIDC-DEVICE-BINDING-V1\\x00" + oidc_payload,
+                ec.ECDSA(hashes.SHA256()),
+            ),
+            KEY,
+            device_owner_binding=lambda subject, public_key: (
+                devices.bind_active_key_to_operator(public_key, owner_subject=subject)
+            ),
+        )
+        self.svc.operator_identity_authority = authority
+        self.svc.device_authority = devices
+        calls = []
+        self.svc.registry.register(ToolSpec(
+            "system.maintenance", "1.0.0", "system.maintenance", "WRITE", 2.0,
+            lambda value: value,
+            lambda value: (calls.append(value) or {"executed": True}),
+            lambda output: "PASS" if output.get("executed") is True else "FAIL",
+        ))
+        headers = {"authorization": "Bearer " + session["access_token"]}
+        with authority._database() as db:
+            device_row = db.execute(
+                "SELECT device_id FROM primary_device_bindings WHERE identity_id=?",
+                (identity["identity_id"],),
+            ).fetchone()
+        task = {
+            "goal": "Perform one bounded maintenance operation",
+            "capability": "system.maintenance",
+            "input": {"operation": "safe-test"},
+        }
+        challenge_status, challenge = self.call(
+            "POST", "/v1/operator/privileged/challenge", headers,
+            {**task, "device_id": device_row["device_id"]},
+        )
+        self.assertEqual(challenge_status, 200)
+        denied_status, denied = self.call("POST", "/v1/tasks", headers, task)
+        self.assertEqual((denied_status, denied["reason"]), (
+            403, "PRIVILEGED_COMMAND_APPROVAL_REQUIRED",
+        ))
+        self.assertEqual(calls, [])
+
+        approval_payload = base64.urlsafe_b64decode(
+            challenge["signing_payload"]
+            + "=" * (-len(challenge["signing_payload"]) % 4)
+        )
+        root_signature = root.sign(
+            ROOT_SIGNATURE_DOMAIN + approval_payload, ec.ECDSA(hashes.SHA256()),
+        )
+        device_signature = device.sign(
+            b"IAO-PRIVILEGED-APPROVAL-V1\\x00" + approval_payload,
+            ec.ECDSA(hashes.SHA256()),
+        )
+        approval = {
+            "challenge": challenge["challenge"],
+            "root_signature": base64.urlsafe_b64encode(root_signature).decode().rstrip("="),
+            "device_signature": base64.urlsafe_b64encode(device_signature).decode().rstrip("="),
+            "device_id": device_row["device_id"],
+        }
+        wrong_task = {**task, "goal": "Different operation", "privileged_approval": approval}
+        wrong_status, wrong = self.call("POST", "/v1/tasks", headers, wrong_task)
+        self.assertEqual((wrong_status, wrong["reason"]), (
+            403, "PRIVILEGED_COMMAND_APPROVAL_REQUIRED",
+        ))
+        self.assertEqual(calls, [])
+
+        approved_status, approved = self.call(
+            "POST", "/v1/tasks", headers,
+            {**task, "privileged_approval": approval},
+        )
+        self.assertEqual((approved_status, approved["state"], approved["verification"]), (
+            200, "SUCCEEDED", "PASS",
+        ))
+        self.assertEqual(len(calls), 1)
+        replay_status, replay = self.call(
+            "POST", "/v1/tasks", headers,
+            {**task, "privileged_approval": approval},
+        )
+        self.assertEqual((replay_status, replay["reason"]), (
+            403, "PRIVILEGED_COMMAND_APPROVAL_REQUIRED",
+        ))
+        self.assertEqual(len(calls), 1)
