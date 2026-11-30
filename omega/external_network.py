@@ -860,7 +860,9 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
     p2p_connected_unverified = sum(
         1 for item in p2p.values()
         if isinstance(item, dict)
-        and item.get("source") == "libp2p_kad_dht"
+        and item.get("source") in {
+            "libp2p_kad_dht", "ipfs_swarm", "local_p2p_inventory"
+        }
         and item.get("status") == "P2P_CONNECTED_UNVERIFIED"
         and item.get("identity_verified") is not True
         and item.get("enrolled") is not True
