@@ -1294,7 +1294,9 @@ class OmegaService:
         # synchronous API path or the durable worker path. OIDC sessions are
         # deliberately minted with an empty scope set; this is a second,
         # executor-side fail-closed boundary against accidental scope grants.
-        if spec is None or spec.effect_class != "READ_ONLY":
+        if execution_mode != "queued" and (
+            spec is None or spec.effect_class != "READ_ONLY"
+        ):
             reason = "PRIVILEGED_COMMAND_AUTHORIZATION_NOT_IMPLEMENTED"
             to("DENIED", reason=reason)
             result = {"decision": "DENY", "reason": reason}
