@@ -727,7 +727,7 @@ def _federation_public_origin() -> str:
     if len(decoded) != 35 or decoded[34] != 3:
         return ""
     checksum = hashlib.sha3_256(
-        b".onion checksum" + decoded[:32] + b"\\x03"
+        b".onion checksum" + decoded[:32] + bytes([3])
     ).digest()[:2]
     if decoded[32:34] != checksum:
         return ""
