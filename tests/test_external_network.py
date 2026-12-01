@@ -323,6 +323,29 @@ def test_network_status_exposes_counts_without_peer_identifiers_or_endpoints(tmp
     assert "node.example.org" not in rendered
 
 
+def test_unverified_p2p_transport_does_not_claim_iao_federation_connectivity(tmp_path):
+    from omega.external_network import network_status
+
+    (tmp_path / "registry.json").write_text(json.dumps({
+        "schema": 1,
+        "candidates": {},
+        "p2p_peers": {
+            "peer": {
+                "source": "libp2p_kad_dht",
+                "status": "P2P_CONNECTED_UNVERIFIED",
+                "identity_verified": False,
+                "enrolled": False,
+            }
+        },
+        "protocol_peers": {},
+    }))
+    status = network_status(tmp_path)
+    assert status["p2p_connected_unverified_count"] == 1
+    assert status["p2p_transport_connectivity_confirmed"] is True
+    assert status["external_connectivity_confirmed"] is False
+    assert status["cryptographic_trust_confirmed"] is False
+
+
 def test_network_status_reports_onion_identity_without_claiming_peer_trust(tmp_path):
     import time
     from omega.external_network import network_status
