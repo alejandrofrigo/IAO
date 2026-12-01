@@ -265,6 +265,46 @@ async def federation_message(request: Request):
         return _federation_json(503, {"error": "FEDERATION_UNAVAILABLE"})
 
 
+@app.post("/v1/gpt/shared-resources")
+async def receive_gpt_shared_resources(request: Request):
+    """Receive a GPT-authority-signed resource catalog pushed to IAO."""
+    if request.headers.get("transfer-encoding"):
+        return _federation_json(400, {"error": "INVALID_TRANSFER_ENCODING"})
+    raw_length = request.headers.get("content-length")
+    try:
+        length = int(raw_length) if raw_length is not None else -1
+    except ValueError:
+        length = -1
+    if length < 0:
+        return _federation_json(411, {"error": "CONTENT_LENGTH_REQUIRED"})
+    if length > 2_000_000:
+        return _federation_json(413, {"error": "PAYLOAD_TOO_LARGE"})
+    body = await request.body()
+    if len(body) != length:
+        return _federation_json(400, {"error": "INCOMPLETE_BODY"})
+    try:
+        catalog = __import__("json").loads(body)
+        from omega.gpt_share import configured_registry
+        result = configured_registry().accept(catalog)
+    except (ValueError, RuntimeError):
+        return _federation_json(503, {"error": "GPT_SHARE_RECEIVER_NOT_CONFIGURED"})
+    except Exception:
+        return _federation_json(400, {"error": "GPT_SHARE_CATALOG_INVALID"})
+    return _federation_json(202 if result.get("ok") else 400, result)
+
+
+@app.get("/v1/gpt/shared-resources")
+def gpt_shared_resources_status():
+    """Expose the verified inventory without exposing signing material."""
+    try:
+        from omega.gpt_share import configured_registry
+        return _federation_json(200, configured_registry().status())
+    except (ValueError, RuntimeError):
+        return _federation_json(503, {"error": "GPT_SHARE_RECEIVER_NOT_CONFIGURED"})
+    except Exception:
+        return _federation_json(503, {"error": "GPT_SHARE_STATUS_UNAVAILABLE"})
+
+
 @app.get("/health/live")
 def live() -> dict[str, str]:
     return {"status": "live"}
