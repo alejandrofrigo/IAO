@@ -1,5 +1,6 @@
 """Tests for the GPT -> IAO signed push-sharing receiver."""
 import base64
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
