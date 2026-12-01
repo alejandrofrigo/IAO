@@ -91,11 +91,9 @@ if __name__ == "__main__":
 
 def test_signed_gpt_chat_share_is_consumed_by_iao_model_router(tmp_path, monkeypatch):
     import json
-    import os
     import time
     from omega import llm_router
 
-    public = self_public = Ed25519PrivateKey.generate().public_key()
     private = Ed25519PrivateKey.generate()
     public_bytes = private.public_key().public_bytes_raw()
     state = tmp_path / "state"
