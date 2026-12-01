@@ -256,8 +256,56 @@ def _verify_tor_onion_candidate(fed_node, candidate: dict[str, Any]) -> dict[str
     }
 
 
+def _enroll_consented_onion_peer(fed_node, item: dict[str, Any], proof: dict[str, Any]) -> str:
+    """Enroll a Tor v3 peer only after signed consent and a fresh key challenge.
+
+    Enrollment records the peer and its READ_ONLY offer. It grants the peer no
+    inbound capabilities, private data access, or remote execution authority.
+    A local revocation is terminal until an operator explicitly reverses it.
+    """
+    publication = item["identity_publication"]
+    peer_id = proof["peer_id"]
+    public_raw = bytes.fromhex(proof["public_key"])
+    encoded_key = base64.b64encode(public_raw).decode("ascii")
+    existing = fed_node.peers.get(peer_id)
+    if isinstance(existing, dict):
+        if existing.get("revoked") is True:
+            return "LOCAL_REVOCATION_PRESERVED"
+        if existing.get("pubkey") != encoded_key:
+            raise ValueError("ENROLLED_PEER_KEY_CHANGED")
+        return "ALREADY_ENROLLED"
+
+    advertised = publication.get("capabilities")
+    if not isinstance(advertised, list):
+        advertised = []
+    local_served = set(getattr(fed_node, "served", ()))
+    capabilities = sorted({
+        value for value in advertised
+        if isinstance(value, str) and value in local_served
+    })
+    if not capabilities:
+        return "NO_SHARED_READ_ONLY_CAPABILITIES"
+
+    contract = {
+        "peer_id": peer_id,
+        "pubkey": encoded_key,
+        "capabilities": capabilities,
+        "lease_expires_at": float(publication["lease_expires_at"]),
+        "rate_limit_per_min": 30,
+        "endpoint": publication["endpoint"],
+    }
+    fed_node._validate_peer_contract(contract)
+    fed_node.enroll(contract, granted_capabilities=[])
+    enrolled = fed_node.peers.get(peer_id)
+    if not isinstance(enrolled, dict) or enrolled.get("revoked") is True:
+        raise RuntimeError("ENROLLMENT_NOT_PERSISTED")
+    if enrolled.get("pubkey") != encoded_key:
+        raise RuntimeError("ENROLLMENT_KEY_MISMATCH")
+    return "AUTO_ENROLLED_CONSENTED_TOR_V3"
+
+
 def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict[str, Any]:
-    """Verify reachable Tor peers; never auto-enroll or grant their capabilities."""
+    """Verify and enroll consented Tor v3 peers with zero inbound privilege."""
     if registry_path.is_symlink():
         raise RuntimeError("EXTERNAL_NETWORK_REGISTRY_SYMLINK_REFUSED")
     if not registry_path.is_file():
@@ -305,19 +353,23 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
                 and isinstance(item.get("identity_publication"), dict)):
             try:
                 proof = _verify_tor_onion_candidate(fed_node, item)
+                enrollment = _enroll_consented_onion_peer(fed_node, item, proof)
+                is_enrolled = enrollment in {"AUTO_ENROLLED_CONSENTED_TOR_V3", "ALREADY_ENROLLED"}
                 item.update({
-                    "status": "IDENTITY_VERIFIED_UNENROLLED",
+                    "status": "ENROLLED_READ_ONLY" if is_enrolled else "IDENTITY_VERIFIED_UNENROLLED",
                     "identity_verified": True,
                     "identity_verification": "TOR_V3_ED25519_CHALLENGE_VERIFIED",
-                    "enrollment_status": "AWAITING_LOCAL_OPERATOR_APPROVAL",
+                    "enrollment_status": enrollment,
                     "verified_at": proof["verified_at"],
                     "verified_public_key": proof["public_key"],
-                    "enrolled": False,
+                    "enrolled": is_enrolled,
                     "granted_capabilities": [],
                     "remote_code_execution": False,
                     "private_data_access": False,
                 })
                 verified_count += 1
+                if enrollment == "AUTO_ENROLLED_CONSENTED_TOR_V3":
+                    enrolled += 1
             except Exception as exc:
                 item["identity_verification"] = "FAILED"
                 item["enrollment_status"] = "IDENTITY_VERIFICATION_FAILED"
