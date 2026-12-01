@@ -327,7 +327,7 @@ def _signed_onion_publication(remote_key, *, consent=True):
     import hashlib
 
     onion_key = bytes(range(32))
-    version = b"\\x03"
+    version = bytes([3])
     checksum = hashlib.sha3_256(
         b".onion checksum" + onion_key + version
     ).digest()[:2]
@@ -356,7 +356,7 @@ def _signed_onion_publication(remote_key, *, consent=True):
     return onion, publication
 
 
-def test_tor_onion_peer_identity_is_verified_without_auto_enrollment(monkeypatch, tmp_path):
+def test_tor_onion_peer_with_signed_consent_is_auto_enrolled_read_only(monkeypatch, tmp_path):
     remote_key = Ed25519PrivateKey.generate()
     onion, publication = _signed_onion_publication(remote_key)
     peer_id = publication["node_id"]
@@ -398,15 +398,17 @@ def test_tor_onion_peer_identity_is_verified_without_auto_enrollment(monkeypatch
     result = autonomous.run_discovered_cycle(node, tmp_path, registry)
     saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
     assert result["verified"] == 1
-    assert result["enrolled"] == 0
+    assert result["enrolled"] == 1
     assert result["blocked"] == 0
-    assert saved["status"] == "IDENTITY_VERIFIED_UNENROLLED"
+    assert saved["status"] == "ENROLLED_READ_ONLY"
     assert saved["identity_verified"] is True
-    assert saved["enrollment_status"] == "AWAITING_LOCAL_OPERATOR_APPROVAL"
-    assert saved["enrolled"] is False
+    assert saved["enrollment_status"] == "AUTO_ENROLLED_CONSENTED_TOR_V3"
+    assert saved["enrolled"] is True
     assert saved["granted_capabilities"] == []
     assert saved["remote_code_execution"] is False
-    assert peer_id not in node.peers
+    assert node.peers[peer_id]["revoked"] is False
+    assert node.peers[peer_id]["granted_capabilities"] == []
+    assert node.peers[peer_id]["endpoint"] == "http://" + onion + "/fed/v1/message"
 
 
 def test_tor_onion_peer_bad_challenge_signature_is_not_verified(monkeypatch, tmp_path):
@@ -461,16 +463,23 @@ def test_expired_onion_identity_is_rechallenged(monkeypatch, tmp_path):
     onion, publication = _signed_onion_publication(remote_key)
     peer_id = publication["node_id"]
     node = FakeFederationNode()
+    old_lease = time.time() - 1
+    node.peers[peer_id] = {
+        "pubkey": base64.b64encode(bytes.fromhex(publication["public_key"])).decode("ascii"),
+        "revoked": False,
+        "granted_capabilities": [],
+        "lease_expires_at": old_lease,
+    }
     candidate = {
         "candidate_id": "d" * 64,
         "node_id": peer_id,
         "origin": "http://" + onion,
         "source": "tor_onion_directories",
         "identity_publication": publication,
-        "status": "IDENTITY_VERIFIED_UNENROLLED",
+        "status": "ENROLLED_READ_ONLY",
         "identity_verified": True,
         "verified_at": time.time() - autonomous.ONION_VERIFICATION_TTL_SECONDS - 1,
-        "enrolled": False,
+        "enrolled": True,
         "granted_capabilities": [],
     }
     registry = tmp_path / "registry.json"
@@ -498,6 +507,122 @@ def test_expired_onion_identity_is_rechallenged(monkeypatch, tmp_path):
     saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
     assert calls == ["http://" + onion + "/fed/v1/handshake"]
     assert result["verified"] == 1
+    assert result["renewed"] == 1
     assert saved["identity_verified"] is True
-    assert saved["status"] == "IDENTITY_VERIFIED_UNENROLLED"
+    assert saved["status"] == "ENROLLED_READ_ONLY"
+    assert saved["enrolled"] is True
+    assert node.peers[peer_id]["lease_expires_at"] > old_lease
+
+
+
+def test_tor_onion_peer_without_signed_consent_is_not_enrolled(monkeypatch, tmp_path):
+    remote_key = Ed25519PrivateKey.generate()
+    onion, publication = _signed_onion_publication(remote_key, consent=False)
+    peer_id = publication["node_id"]
+    node = FakeFederationNode()
+    candidate = {
+        "candidate_id": "e" * 64, "node_id": peer_id,
+        "origin": "http://" + onion, "source": "tor_onion_directories",
+        "identity_publication": publication,
+        "status": "DISCOVERED_UNVERIFIED",
+        "identity_verified": False, "enrolled": False,
+        "granted_capabilities": [],
+    }
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({
+        "schema": 1, "candidates": {candidate["candidate_id"]: candidate},
+        "p2p_peers": {},
+    }))
+
+    from omega import federation_transport
+    def unexpected_challenge(*args, **kwargs):
+        raise AssertionError("challenge must not run without signed consent")
+    monkeypatch.setattr(
+        federation_transport, "post_onion_federation_json", unexpected_challenge
+    )
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
+    assert result["enrolled"] == 0
+    assert result["failed"] == 1
+    assert peer_id not in node.peers
+    assert saved["identity_verified"] is False
     assert saved["enrolled"] is False
+
+
+def test_tor_onion_auto_enrollment_preserves_local_revocation(monkeypatch, tmp_path):
+    remote_key = Ed25519PrivateKey.generate()
+    onion, publication = _signed_onion_publication(remote_key)
+    peer_id = publication["node_id"]
+    pub = bytes.fromhex(publication["public_key"])
+    node = FakeFederationNode()
+    node.peers[peer_id] = {
+        "pubkey": base64.b64encode(pub).decode("ascii"),
+        "revoked": True,
+    }
+    candidate = {
+        "candidate_id": "f" * 64, "node_id": peer_id,
+        "origin": "http://" + onion, "source": "tor_onion_directories",
+        "identity_publication": publication,
+        "status": "DISCOVERED_UNVERIFIED",
+        "identity_verified": False, "enrolled": False,
+        "granted_capabilities": [],
+    }
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({
+        "schema": 1, "candidates": {candidate["candidate_id"]: candidate},
+        "p2p_peers": {},
+    }))
+
+    def challenge(url, payload, *, timeout, max_bytes):
+        proof = {
+            "v": 1, "protocol": "iao-federation",
+            "from": peer_id, "to": payload["from"],
+            "nonce": payload["nonce"],
+            "request_ts": float(payload["ts"]), "ts": time.time(),
+        }
+        return 200, _sign(remote_key, proof)
+
+    from omega import federation_transport
+    monkeypatch.setattr(
+        federation_transport, "post_onion_federation_json", challenge
+    )
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
+    assert result["enrolled"] == 0
+    assert result["verified"] == 1
+    assert saved["enrollment_status"] == "LOCAL_REVOCATION_PRESERVED"
+    assert saved["enrolled"] is False
+    assert node.peers[peer_id]["revoked"] is True
+
+
+def test_federation_candidate_scheduler_round_robins_beyond_twenty(tmp_path):
+    node = FakeFederationNode()
+    candidates = {}
+    for index in range(25):
+        candidate_id = f"{index:064x}"
+        candidates[candidate_id] = {
+            "candidate_id": candidate_id,
+            "node_id": f"{index:016x}",
+            "origin": f"https://peer{index}.example.org",
+            "source": "github_public_repository_search",
+            "status": "DISCOVERED_UNVERIFIED",
+            "identity_verified": False,
+            "enrolled": False,
+            "granted_capabilities": [],
+        }
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({
+        "schema": 1, "candidates": candidates, "p2p_peers": {},
+    }))
+
+    first = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    first_saved = json.loads(registry.read_text())
+    assert first["checked"] == 20
+    assert first["blocked"] == 20
+    assert first_saved["federation_candidate_cursor"] == 20
+
+    second = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    second_saved = json.loads(registry.read_text())
+    assert second["checked"] == 20
+    assert second["blocked"] == 20
+    assert second_saved["federation_candidate_cursor"] == 15
