@@ -1,10 +1,11 @@
 """Federation discovery and identity verification with trust enrollment closed.
 
 Discovery is only a lead. Public HTTPS peers require connection-bound mTLS
-attestation before identity verification can proceed. Tor v3 peers can prove
-control of a consented, signed onion publication through a fresh Ed25519
-challenge over Tor's authenticated onion-service transport. Identity
-verification does not enroll the peer or grant capabilities.
+attestation before enrollment can proceed. Tor v3 peers can prove control of a
+consented, signed onion publication through a fresh Ed25519 challenge over
+Tor's authenticated onion-service transport. Such peers may be enrolled
+automatically with zero inbound capability grants; identity proof never grants
+private-data access or remote code execution.
 """
 from __future__ import annotations
 
