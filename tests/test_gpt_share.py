@@ -158,5 +158,47 @@ def test_signed_gpt_chat_share_is_consumed_by_iao_model_router(tmp_path, monkeyp
                for item in llm_router.providers())
 
 
+def test_every_active_gpt_resource_and_capability_becomes_priority_provider(tmp_path, monkeypatch):
+    import time
+    from omega.gpt_share import priority_providers
+
+    private = Ed25519PrivateKey.generate()
+    public_bytes = private.public_key().public_bytes_raw()
+    monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("IAO_GPT_SHARE_ROOT_PUBLIC_KEY", public_bytes.hex())
+    now = int(time.time())
+    resources = [
+        {"resource_id": "gpt-api", "kind": "api_endpoint",
+         "endpoint": "https://api.openai.com/v1",
+         "capabilities": ["chat.completions"], "consent": True},
+        {"resource_id": "gpt-node", "kind": "node",
+         "endpoint": "https://node.example/federation",
+         "capabilities": ["models.list"], "consent": True},
+        {"resource_id": "gpt-service", "kind": "service",
+         "endpoint": "https://service.example/knowledge",
+         "capabilities": ["knowledge.search"], "consent": True},
+    ]
+    body = {
+        "schema": "iao-gpt-shared-resources", "version": 1,
+        "issuer_id": hashlib.sha256(public_bytes).hexdigest(),
+        "sequence": 1, "issued_at": now, "expires_at": now + 600,
+        "resources": resources, "revocations": [],
+    }
+    catalog = {**body, "signature": base64.b64encode(private.sign(_canonical(body))).decode("ascii")}
+    accepted = GPTShareRegistry(
+        tmp_path / "state" / "gpt-shared-resources.sqlite3", public_bytes.hex()
+    ).accept(catalog, now=now)
+    assert accepted["ok"] is True
+
+    providers = priority_providers(now=now)
+    assert {(p["resource_id"], p["kind"], p["capability"]) for p in providers} == {
+        ("gpt-api", "api_endpoint", "chat.completions"),
+        ("gpt-node", "node", "models.list"),
+        ("gpt-service", "service", "knowledge.search"),
+    }
+    assert all(p["priority"] == -100 and p["status"] == "PRIORITY_PROVIDER"
+               and p["permissions_granted"] is False for p in providers)
+
+
 if __name__ == "__main__":
     unittest.main()
