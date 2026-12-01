@@ -25,10 +25,11 @@ def _runtime_token_key() -> str:
     """Use a dedicated signing secret in production; keep the dev key dev-only."""
     app_env = os.environ.get("APP_ENV", "development").strip().lower()
     if app_env == "production":
-        # This FastAPI entrypoint must enforce the same production boundary as
-        # omega.server. A local HMAC bearer token is not an OIDC identity provider.
-        # Do not let a production Compose deployment bypass operator identity gates.
-        raise RuntimeError("PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED")
+        # Sessions are issued only after OIDC identity plus root/device proof.
+        key = os.environ.get("IAO_SESSION_SIGNING_KEY", "")
+        if len(key) < 32:
+            raise RuntimeError("PRODUCTION_SESSION_SIGNING_KEY_NOT_CONFIGURED")
+        return key
     return os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
 
 
@@ -41,7 +42,7 @@ async def _runtime_lifespan(_app):
         token_key = _runtime_token_key()
     except RuntimeError as exc:
         _runtime_startup_status = {"status": "blocked", "reason": str(exc)}
-        if str(exc) == "PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED":
+        if str(exc) == "PRODUCTION_SESSION_SIGNING_KEY_NOT_CONFIGURED":
             # Keep the public, read-only federation plane independently reachable.
             # This does not create an operator session or unlock private API routes.
             try:
@@ -49,7 +50,7 @@ async def _runtime_lifespan(_app):
             except Exception as federation_error:
                 _runtime_startup_status = {
                     "status": "blocked",
-                    "reason": "PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED",
+                    "reason": "PRODUCTION_SESSION_SIGNING_KEY_NOT_CONFIGURED",
                     "federation": type(federation_error).__name__,
                 }
             try:
@@ -120,6 +121,9 @@ async def _runtime_lifespan(_app):
 
 
 app = FastAPI(title="IAO API", version="11.2.0", lifespan=_runtime_lifespan)
+
+from apps.api.oidc_routes import router as oidc_router
+app.include_router(oidc_router)
 _service = None
 _device_authority = None
 _federation_node = None
@@ -1008,7 +1012,13 @@ def ready():
         "operator_session_association": "api_available_read_only",
         "operator_root_bootstrap": "out_of_band_configurable_not_verified",
         "privileged_device_commands": "disabled",
-        "identity_provider": "hmac_token_auth_oidc_unconfigured",
+        "identity_provider": (
+            "oidc_flow_configured_live_provider_and_operator_login_unverified"
+            if all(os.environ.get(name, "").strip() for name in (
+                "IAO_OIDC_ISSUER", "IAO_OIDC_CLIENT_ID", "IAO_OIDC_REDIRECT_URI",
+                "IAO_OIDC_RETURN_URI", "IAO_SESSION_SIGNING_KEY",
+            )) else "oidc_provider_or_session_signing_key_not_configured"
+        ),
         "independent_federation": _federation_worker_health(),
         "model_provider": (
             "configured_unverified"
