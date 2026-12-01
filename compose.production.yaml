@@ -41,10 +41,10 @@ services:
       IAO_AUTONOMY_WORKER_ENABLED: "false"
       IAO_COGNITIVE_WORKER_ENABLED: "false"
       IAO_CONSTRUCTION_PLANNER_ENABLED: "false"
-      MODEL_ADAPTER: ${MODEL_PROVIDER:-disabled}
-      MODEL_PROVIDER: ${MODEL_PROVIDER:-disabled}
-      MODEL_ID: ${MODEL_ID:-unconfigured}
-      MODEL_API_KEY: ${MODEL_API_KEY:-}
+      MODEL_ADAPTER: ${MODEL_PROVIDER:?Set MODEL_PROVIDER (openai, anthropic, gemini, or groq)}
+      MODEL_PROVIDER: ${MODEL_PROVIDER:?Set MODEL_PROVIDER (openai, anthropic, gemini, or groq)}
+      MODEL_ID: ${MODEL_ID:?Set MODEL_ID for the selected provider}
+      MODEL_API_KEY: ${MODEL_API_KEY:?Set MODEL_API_KEY in the deployment secret environment}
       MODEL_TIMEOUT_SECONDS: ${MODEL_TIMEOUT_SECONDS:-30}
       MODEL_MAX_OUTPUT_TOKENS: ${MODEL_MAX_OUTPUT_TOKENS:-2048}
       # Keep retrying after repeated API crashes; Docker still supervises the container.
@@ -174,10 +174,10 @@ services:
       IAO_AUTONOMY_INTERVAL_SECONDS: ${IAO_AUTONOMY_INTERVAL_SECONDS:-30}
       IAO_COGNITIVE_LEASE_SECONDS: ${IAO_COGNITIVE_LEASE_SECONDS:-90}
       IAO_CONSTRUCTION_PLANNER_INTERVAL_SECONDS: ${IAO_CONSTRUCTION_PLANNER_INTERVAL_SECONDS:-86400}
-      MODEL_ADAPTER: ${MODEL_PROVIDER:-disabled}
-      MODEL_PROVIDER: ${MODEL_PROVIDER:-disabled}
-      MODEL_ID: ${MODEL_ID:-unconfigured}
-      MODEL_API_KEY: ${MODEL_API_KEY:-}
+      MODEL_ADAPTER: ${MODEL_PROVIDER:?Set MODEL_PROVIDER (openai, anthropic, gemini, or groq)}
+      MODEL_PROVIDER: ${MODEL_PROVIDER:?Set MODEL_PROVIDER (openai, anthropic, gemini, or groq)}
+      MODEL_ID: ${MODEL_ID:?Set MODEL_ID for the selected provider}
+      MODEL_API_KEY: ${MODEL_API_KEY:?Set MODEL_API_KEY in the deployment secret environment}
       MODEL_TIMEOUT_SECONDS: ${MODEL_TIMEOUT_SECONDS:-30}
       MODEL_MAX_OUTPUT_TOKENS: ${MODEL_MAX_OUTPUT_TOKENS:-2048}
       IAO_SUPERVISOR_MAX_RESTARTS: "unlimited"
