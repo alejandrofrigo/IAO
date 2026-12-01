@@ -30,6 +30,8 @@ jobs:
           from urllib.parse import urlsplit
 
           raw = os.environ.get("IAO_API_BASE_URL", "").strip()
+          if not raw:
+              raise SystemExit("IAO_API_BASE_URL is required: refusing to publish a disconnected IAO chat")
           if raw:
               parsed = urlsplit(raw)
               if (parsed.scheme != "https" or not parsed.hostname or
