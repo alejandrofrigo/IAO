@@ -410,48 +410,39 @@ class LocalP2PInventory:
 
 
 def _safe_p2p_multiaddr(value: Any, expected_peer_id: str) -> str | None:
-    """Allow only literal public-IP libp2p TCP/QUIC addresses for dialing.
+    """Allow only canonical public-IP TCP or QUIC peer multiaddresses.
 
-    DNS multiaddrs are rejected: Kubo would resolve them after this check,
-    creating a DNS-rebinding/private-address validation gap.
+    DNS and relay multiaddresses are rejected. Kubo must not resolve a hostname
+    after validation, and the accepted transport grammar is deliberately narrow.
     """
     if (not isinstance(value, str) or not value.startswith("/")
             or len(value) > 512 or any(ord(ch) < 33 or ord(ch) > 126 for ch in value)):
         return None
     parts = value.split("/")[1:]
-    if len(parts) < 4:
+    if len(parts) not in (6, 7):
         return None
-    protocols = {"ip4", "ip6", "dns4", "dns6", "tcp", "udp", "p2p"}
-    index = 0
-    seen_peer = False
-    while index < len(parts):
-        protocol = parts[index]
-        if protocol == "quic-v1":
-            index += 1
-            continue
-        if protocol not in protocols or index + 1 >= len(parts):
+    address_protocol, address_value, transport, port_value = parts[:4]
+    try:
+        address = ipaddress.ip_address(address_value)
+    except ValueError:
+        return None
+    if (address_protocol not in {"ip4", "ip6"}
+            or address.version != (4 if address_protocol == "ip4" else 6)
+            or not address.is_global):
+        return None
+    if transport not in {"tcp", "udp"} or not port_value.isdigit():
+        return None
+    if not 1 <= int(port_value) <= 65535:
+        return None
+    if transport == "tcp":
+        if len(parts) != 6 or parts[4] != "p2p":
             return None
-        item = parts[index + 1]
-        if protocol in {"ip4", "ip6"}:
-            try:
-                address = ipaddress.ip_address(item)
-            except ValueError:
-                return None
-            if address.version != (4 if protocol == "ip4" else 6) or not address.is_global:
-                return None
-        elif protocol in {"dns4", "dns6"}:
-            # Reject DNS entirely: the dialer could resolve a public-looking
-            # hostname to a private/link-local address after this validation.
+    else:
+        if len(parts) != 7 or parts[4:6] != ["quic-v1", "p2p"]:
             return None
-        elif protocol in {"tcp", "udp"}:
-            if not item.isdigit() or not 1 <= int(item) <= 65535:
-                return None
-        elif protocol == "p2p":
-            if item != expected_peer_id or index + 2 != len(parts):
-                return None
-            seen_peer = True
-        index += 2
-    return value if seen_peer else None
+    if parts[-1] != expected_peer_id:
+        return None
+    return value
 
 
 def _connect_ipfs_peer(api: str, peer_id: str, multiaddr: str, *, timeout: float = 8.0) -> bool:
