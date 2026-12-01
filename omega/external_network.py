@@ -895,7 +895,10 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
         "verified_onion_peer_count": verified_onion_peers,
         "last_updated": registry.get("updated_at"),
         "last_cycle": last_cycle,
-        "external_connectivity_confirmed": verified_onion_peers > 0 or p2p_connected_unverified > 0,
+        # Transport reachability is not IAO federation identity or trust.
+        # Only a fresh Tor v3 signed challenge confirms an IAO peer connection.
+        "external_connectivity_confirmed": verified_onion_peers > 0,
+        "p2p_transport_connectivity_confirmed": p2p_connected_unverified > 0,
         # A cryptographically identified onion key is not an enrolled/trusted peer.
         "cryptographic_trust_confirmed": False,
         "worker_running": worker_running,
