@@ -294,9 +294,14 @@ async def receive_gpt_shared_resources(request: Request):
 
 
 @app.get("/v1/gpt/shared-resources")
-def gpt_shared_resources_status():
-    """Expose the verified inventory without exposing signing material."""
+def gpt_shared_resources_status(request: Request):
+    """Expose the verified inventory only to an authenticated operator session."""
     try:
+        service = _get_service()
+        headers = {key.lower(): value for key, value in request.headers.items()}
+        principal = service._auth(headers)
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
         from omega.gpt_share import configured_registry
         return _federation_json(200, configured_registry().status())
     except (ValueError, RuntimeError):
