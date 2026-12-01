@@ -130,3 +130,33 @@ def test_worker_stops_core_if_startup_raises_after_thread_launch(tmp_path, monke
     payload = json.loads(runtime.status_path.read_text(encoding="utf-8"))
     assert payload["running"] is False
     assert payload["last_error"] == "RuntimeError"
+
+
+def test_worker_metrics_are_monotonic_and_exposed_in_heartbeat(tmp_path, monkeypatch):
+    monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("AUDIT_HMAC_KEY", "d" * 64)
+    monkeypatch.setenv("MODEL_ADAPTER", "disabled")
+    monkeypatch.setenv("MODEL_PROVIDER", "disabled")
+    monkeypatch.setenv("IAO_AUTONOMY_INTERVAL_SECONDS", "10")
+    runtime = ConstructionWorkerRuntime()
+    result = {}
+    thread = threading.Thread(target=lambda: result.setdefault("code", runtime.run()))
+    thread.start()
+    deadline = time.monotonic() + 5
+    previous = None
+    while time.monotonic() < deadline:
+        if runtime.status_path.exists():
+            payload = json.loads(runtime.status_path.read_text(encoding="utf-8"))
+            metrics = payload.get("metrics", {})
+            if metrics.get("cycles_total", 0) >= 1 and metrics.get("proposals_total", 0) >= 1:
+                previous = metrics
+                break
+        time.sleep(0.02)
+    assert previous is not None
+    runtime.stop_event.set()
+    thread.join(timeout=5)
+    assert result["code"] == 0
+    final = json.loads(runtime.status_path.read_text(encoding="utf-8"))["metrics"]
+    assert final["cycles_total"] >= previous["cycles_total"]
+    assert final["proposals_total"] >= previous["proposals_total"]
+    assert final["uptime_seconds"] >= 0
