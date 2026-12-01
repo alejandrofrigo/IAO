@@ -197,6 +197,16 @@ class IdentityChallengeVerificationTests(FedBase):
         forged = {**body, "sig": _sign(self.b.key, body)["sig"]}
         self.assertFalse(Node.verify_publication(forged))
 
+    def test_signed_publication_identifies_chatgpt_compatible_node_family(self):
+        publication = self.b.identity_publication(
+            "https://node.example.org", consent=True,
+            node_family="chatgpt_compatible",
+        )
+        self.assertEqual(publication["node_family"], "chatgpt_compatible")
+        self.assertTrue(Node.verify_publication(publication))
+        tampered = {**publication, "node_family": "official_openai"}
+        self.assertFalse(Node.verify_publication(tampered))
+
 
 class HappyAndAuthTests(FedBase):
     def test_roundtrip_signed_verified_untrusted(self) -> None:
