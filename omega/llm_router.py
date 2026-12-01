@@ -71,17 +71,15 @@ def _gpt_shared_providers():
         # advertise it as a live model route until its runtime credential exists.
         return []
     try:
-        from omega.gpt_share import configured_registry
+        from omega.gpt_share import priority_providers
 
-        inventory = configured_registry().status()
+        inventory = priority_providers()
     except Exception:
         # A missing or unreadable trust root/inventory must not invent peers.
         return []
     result = []
-    for item in inventory.get("resources", []):
-        if (item.get("status") != "SHARED_BY_GPT"
-                or item.get("kind") != "api_endpoint"
-                or "chat.completions" not in item.get("capabilities", [])):
+    for item in inventory:
+        if item.get("capability") != "chat.completions" or item.get("kind") != "api_endpoint":
             continue
         endpoint = item.get("endpoint", "").rstrip("/")
         try:
