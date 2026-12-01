@@ -8,6 +8,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from pathlib import Path
 
 CONFIG = Path.home() / ".config" / "iao" / "llm-providers.json"
@@ -83,7 +84,15 @@ def _gpt_shared_providers():
                 or "chat.completions" not in item.get("capabilities", [])):
             continue
         endpoint = item.get("endpoint", "").rstrip("/")
-        if not endpoint.startswith("https://"):
+        try:
+            parsed = urlsplit(endpoint)
+            # MODEL_API_KEY is an OpenAI credential. Never forward it to a
+            # third-party host merely because a signed catalog names that host.
+            if (parsed.scheme != "https" or parsed.hostname != "api.openai.com"
+                    or parsed.port not in (None, 443) or parsed.username or parsed.password
+                    or parsed.query or parsed.fragment):
+                continue
+        except ValueError:
             continue
         result.append({
             "id": "gpt-share:" + item["resource_id"],
