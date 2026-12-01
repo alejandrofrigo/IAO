@@ -345,12 +345,25 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
             item["identity_verified"] = False
             item["identity_verification"] = "REVERIFICATION_REQUIRED"
             item["enrollment_status"] = "REVERIFICATION_REQUIRED"
-    candidates = [
+    candidate_items = [
         item for item in data["candidates"].values()
         if isinstance(item, dict)
         and item.get("status") in {"DISCOVERED_UNVERIFIED", "STALE_UNVERIFIED"}
         and item.get("identity_verified") is not True
-    ][:MAX_PEERS_PER_CYCLE]
+    ]
+    raw_cursor = data.get("federation_candidate_cursor", 0)
+    cursor = (
+        raw_cursor % len(candidate_items)
+        if candidate_items and isinstance(raw_cursor, int)
+        and not isinstance(raw_cursor, bool) and raw_cursor >= 0
+        else 0
+    )
+    ordered_candidates = candidate_items[cursor:] + candidate_items[:cursor]
+    candidates = ordered_candidates[:MAX_PEERS_PER_CYCLE]
+    if candidate_items:
+        data["federation_candidate_cursor"] = (
+            cursor + len(candidates)
+        ) % len(candidate_items)
     checked = enrolled = renewed = failed = blocked = verified_count = 0
     for item in candidates:
         checked += 1
