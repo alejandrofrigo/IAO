@@ -15,9 +15,14 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Compile project
-        run: python -m compileall -q omega tools
-      - name: Install declared runtime dependencies
-        run: python -m pip install -e ".[dev]"
-      - name: Run standard-library tests
+          cache: pip
+      - name: Install declared runtime and development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Compile application, tools and tests
+        run: python -m compileall -q omega apps tools tests
+      - name: Run complete pytest suite including OIDC authority acceptance
+        run: python -m pytest -q
+      - name: Run standard-library unittest discovery
         run: python -m unittest discover -v
