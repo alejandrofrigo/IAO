@@ -619,6 +619,126 @@ class OmegaService:
                 "device_revoked": bool(revoked_device),
             }
 
+        if method == "GET" and p == "/v1/cognitive/node":
+            from omega.cognitive_bridge import CognitiveBridge, CognitiveBridgeError
+            pr = self._auth(headers)
+            try:
+                return 200, CognitiveBridge(self.store, clock=self.clock).descriptor(pr)
+            except CognitiveBridgeError as exc:
+                raise ApiError(exc.status, exc.code) from None
+
+        if method == "GET" and p == "/v1/cognitive/tools":
+            from omega.cognitive_bridge import CognitiveBridge, CognitiveBridgeError
+            pr = self._auth(headers)
+            try:
+                return 200, CognitiveBridge(self.store, clock=self.clock).tools(pr)
+            except CognitiveBridgeError as exc:
+                raise ApiError(exc.status, exc.code) from None
+
+        if method == "POST" and p == "/v1/cognitive/tools/call":
+            from omega.cognitive_bridge import CognitiveBridge, CognitiveBridgeError
+            pr = self._auth(headers)
+            data = self._json(body)
+            try:
+                result = CognitiveBridge(self.store, clock=self.clock).call(
+                    pr, data.get("name"), data.get("arguments", {}),
+                )
+            except CognitiveBridgeError as exc:
+                raise ApiError(exc.status, exc.code) from None
+            return 200, {"result": result, "authority": "READ_ONLY_TOOL_RESULT"}
+
+        if p == "/v1/cognitive/tasks" and method == "POST":
+            pr = self._auth(headers)
+            if not pr.subject.startswith("operator:"):
+                raise ApiError(403, "OPERATOR_SESSION_REQUIRED")
+            if self.device_authority is None or self.operator_identity_authority is None:
+                raise ApiError(503, "COGNITIVE_DEVICE_AUTHORITY_UNAVAILABLE")
+            raw_proof = headers.get("x-iao-device-proof", "")
+            if not isinstance(raw_proof, str) or not 1 <= len(raw_proof) <= 4096:
+                raise ApiError(401, "DEVICE_PROOF_REQUIRED")
+            try:
+                proof = json.loads(raw_proof)
+            except (ValueError, TypeError):
+                raise ApiError(400, "INVALID_DEVICE_PROOF") from None
+            if not isinstance(proof, dict):
+                raise ApiError(400, "INVALID_DEVICE_PROOF")
+            try:
+                self.device_authority.verify_request(
+                    proof, method="POST", path="/v1/cognitive/tasks",
+                    request_digest=hashlib.sha256(body).hexdigest(),
+                    owner_subject=pr.subject,
+                )
+                self.operator_identity_authority.verify_primary_device_for_session(
+                    pr.subject, self._verified_bearer_token(headers),
+                    proof.get("device_id"),
+                )
+            except DeviceAuthorityError as exc:
+                self.store.audit(
+                    pr.subject, "COGNITIVE_DEVICE_REQUEST_DENIED",
+                    "cognitive_queue", decision="DENY", reason=exc.code,
+                )
+                raise ApiError(exc.status, exc.code) from None
+            except OperatorIdentityError as exc:
+                self.store.audit(
+                    pr.subject, "COGNITIVE_OPERATOR_DEVICE_DENIED",
+                    "cognitive_queue", decision="DENY", reason=exc.code,
+                )
+                raise ApiError(exc.status, exc.code) from None
+            if self.model is None or not callable(getattr(self.model, "chat", None)):
+                raise ApiError(503, "COGNITIVE_MODEL_UNAVAILABLE")
+            data = self._json(body)
+            if set(data) - {"objective", "context", "idempotency_key"}:
+                raise ApiError(400, "INVALID_COGNITIVE_REQUEST")
+            objective = data.get("objective")
+            context = data.get("context", [])
+            idempotency_key = data.get("idempotency_key")
+            if not isinstance(idempotency_key, str):
+                raise ApiError(400, "IDEMPOTENCY_KEY_REQUIRED")
+            from omega.cognitive_runtime import CognitiveQueue
+            cognitive_queue = CognitiveQueue(self.store)
+            try:
+                task_id = cognitive_queue.submit(
+                    pr.subject, objective, context,
+                    idempotency_key=idempotency_key,
+                )
+            except ValueError as exc:
+                if str(exc) == "IDEMPOTENCY_KEY_CONFLICT":
+                    raise ApiError(409, "IDEMPOTENCY_KEY_CONFLICT") from None
+                raise ApiError(400, "INVALID_COGNITIVE_REQUEST") from None
+            except TypeError:
+                raise ApiError(400, "INVALID_COGNITIVE_REQUEST") from None
+            self.store.audit(
+                pr.subject, "COGNITIVE_DEVICE_REQUEST_VERIFIED",
+                task_id, decision="ALLOW",
+            )
+            current_task = cognitive_queue.get(task_id, pr.subject)
+            return 202, {
+                "task_id": task_id,
+                "state": current_task["state"] if current_task else "QUEUED",
+                "status_url": f"/v1/cognitive/tasks/{task_id}",
+                "authority": "PROPOSAL_ONLY",
+            }
+
+        cognitive_task_match = re.fullmatch(
+            r"/v1/cognitive/tasks/([0-9a-f]{32})", p,
+        )
+        if method == "GET" and cognitive_task_match:
+            pr = self._auth(headers)
+            if not pr.subject.startswith("operator:"):
+                raise ApiError(403, "OPERATOR_SESSION_REQUIRED")
+            from omega.cognitive_runtime import CognitiveQueue
+            task = CognitiveQueue(self.store).get(
+                cognitive_task_match.group(1), pr.subject,
+            )
+            if task is None:
+                raise ApiError(404, "NOT_FOUND")
+            self.store.audit(
+                pr.subject, "COGNITIVE_TASK_READ",
+                cognitive_task_match.group(1), decision="ALLOW",
+            )
+            task.pop("owner", None)
+            return 200, {**task, "authority": "PROPOSAL_ONLY"}
+
         if method == "GET" and p == "/v1/federation/status":
             # No afirmar que existe una red federada operativa: el servicio
             # API todavía no consume un registro de peers verificados.

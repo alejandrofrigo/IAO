@@ -211,6 +211,25 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                 bind.click()
                 page.get_by_text("DISPOSITIVO VINCULADO", exact=False).wait_for(timeout=15000)
 
+                # The browser signs the cognitive route and exact request body.
+                # With the test provider deliberately disabled, the server must
+                # accept device proof first and stop only at model availability.
+                cognitive_gate = page.evaluate(
+                    """async () => {
+                      try {
+                        await window.IAODeviceAuthority.submitCognitiveTask({
+                          objective: 'browser signature contract check',
+                          context: [],
+                          idempotency_key: 'browser-cognitive-key-00000001'
+                        });
+                        return {error: null};
+                      } catch (error) {
+                        return {error: String(error.message || error)};
+                      }
+                    }"""
+                )
+                assert cognitive_gate["error"] == "COGNITIVE_MODEL_UNAVAILABLE", cognitive_gate
+
                 session = page.evaluate(
                     """async () => {
                       const token = window.iaoGetSessionToken();

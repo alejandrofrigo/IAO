@@ -1,7 +1,10 @@
 import json
 import os
+import stat
 import threading
 import uuid
+import fcntl
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -20,58 +23,200 @@ class AutonomousCore:
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.worker = None
+        self._worker_lock_fd = None
         self._load()
+
+    @contextmanager
+    def _process_lock(self):
+        """Serialize state transactions across threads and independent processes."""
+        directory_fd = self._state_directory_fd()
+        lock_fd = None
+        try:
+            flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+            lock_fd = os.open(".autonomous-core.lock", flags, 0o600, dir_fd=directory_fd)
+            os.fchmod(lock_fd, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            if lock_fd is not None:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                os.close(lock_fd)
+            os.close(directory_fd)
+
+    def _acquire_worker_lease(self):
+        """Acquire the single-worker lease without waiting behind another process."""
+        directory_fd = self._state_directory_fd()
+        try:
+            flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(".autonomous-worker.lock", flags, 0o600, dir_fd=directory_fd)
+            os.fchmod(fd, 0o600)
+        finally:
+            os.close(directory_fd)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            return False
+        self._worker_lock_fd = fd
+        return True
+
+    def _release_worker_lease(self):
+        fd, self._worker_lock_fd = self._worker_lock_fd, None
+        if fd is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
 
     def _now(self):
         return datetime.now(timezone.utc).isoformat()
 
+    def _read_json(self, filename, max_bytes=64 * 1024 * 1024):
+        """Read a bounded regular state file relative to the trusted directory fd."""
+        if not isinstance(filename, str) or Path(filename).name != filename:
+            raise ValueError("INVALID_STATE_FILENAME")
+        directory_fd = self._state_directory_fd()
+        fd = None
+        try:
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(filename, flags, dir_fd=directory_fd)
+            metadata = os.fstat(fd)
+            if not stat.S_ISREG(metadata.st_mode):
+                raise AutonomousCoreError("INVALID_STATE_FILE_TYPE")
+            if metadata.st_size > max_bytes:
+                raise AutonomousCoreError("STATE_FILE_TOO_LARGE")
+            chunks = bytearray()
+            while True:
+                chunk = os.read(fd, min(65536, max_bytes + 1 - len(chunks)))
+                if not chunk:
+                    break
+                chunks.extend(chunk)
+                if len(chunks) > max_bytes:
+                    raise AutonomousCoreError("STATE_FILE_TOO_LARGE")
+            return json.loads(chunks.decode("utf-8"))
+        finally:
+            if fd is not None:
+                os.close(fd)
+            os.close(directory_fd)
+
     def _load(self):
-        if not self.tasks_path.exists():
-            self._save({"version": 1, "tasks": []})
-        data = json.loads(self.tasks_path.read_text("utf-8"))
-        if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
-            raise AutonomousCoreError("INVALID_TASK_DATABASE")
+        # Protect first-run initialization from racing constructors in other processes.
+        with self._process_lock():
+            try:
+                data = self._read_json(self.tasks_path.name)
+            except FileNotFoundError:
+                self._save({"version": 1, "tasks": []})
+                data = self._read_json(self.tasks_path.name)
+            if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
+                raise AutonomousCoreError("INVALID_TASK_DATABASE")
 
     def recover_interrupted_tasks(self):
         """Requeue RUNNING tasks after this process owns the worker lock."""
         recovered = []
-        with self.lock:
-            data = json.loads(self.tasks_path.read_text("utf-8"))
-            if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
-                raise AutonomousCoreError("INVALID_TASK_DATABASE")
-            for task in data["tasks"]:
-                if isinstance(task, dict) and task.get("status") == "RUNNING":
-                    task["status"] = "QUEUED"
-                    task["updated_at"] = self._now()
-                    task["recovery_reason"] = "WORKER_PROCESS_INTERRUPTED"
-                    recovered.append(str(task.get("id", "")))
-            if recovered:
-                self._save(data)
-                for task_id in recovered:
-                    self._event("TASK_RECOVERED", {
-                        "id": task_id,
-                        "reason": "WORKER_PROCESS_INTERRUPTED",
-                    })
-        return recovered
+        if not self._acquire_worker_lease():
+            return recovered
+        try:
+            with self._process_lock(), self.lock:
+                data = self._read_json(self.tasks_path.name)
+                if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
+                    raise AutonomousCoreError("INVALID_TASK_DATABASE")
+                for task in data["tasks"]:
+                    if isinstance(task, dict) and task.get("status") == "RUNNING":
+                        task["status"] = "QUEUED"
+                        task["updated_at"] = self._now()
+                        task["recovery_reason"] = "WORKER_PROCESS_INTERRUPTED"
+                        recovered.append(str(task.get("id", "")))
+                if recovered:
+                    self._save(data)
+                    for task_id in recovered:
+                        self._event("TASK_RECOVERED", {
+                            "id": task_id,
+                            "reason": "WORKER_PROCESS_INTERRUPTED",
+                        })
+            return recovered
+        finally:
+            self._release_worker_lease()
+
+    def _state_directory_fd(self):
+        """Open the state directory itself without following a symlink."""
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        return os.open(self.root, flags)
+
+    @staticmethod
+    def _write_all(fd, payload):
+        """Handle short writes; a zero-byte write is a hard I/O failure."""
+        view = memoryview(payload)
+        while view:
+            written = os.write(fd, view)
+            if written is None or written <= 0:
+                raise OSError("SHORT_STATE_WRITE")
+            view = view[written:]
+
+    def _atomic_write(self, filename, payload):
+        """Atomically replace one state file with crash-durable mode-0600 bytes."""
+        if not isinstance(filename, str) or Path(filename).name != filename:
+            raise ValueError("INVALID_STATE_FILENAME")
+        directory_fd = self._state_directory_fd()
+        temporary_name = f".{filename}.{uuid.uuid4().hex}.tmp"
+        file_fd = None
+        replaced = False
+        try:
+            flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+            flags |= getattr(os, "O_NOFOLLOW", 0)
+            file_fd = os.open(temporary_name, flags, 0o600, dir_fd=directory_fd)
+            os.fchmod(file_fd, 0o600)
+            self._write_all(file_fd, payload)
+            os.fsync(file_fd)
+            os.close(file_fd)
+            file_fd = None
+            os.replace(
+                temporary_name, filename,
+                src_dir_fd=directory_fd, dst_dir_fd=directory_fd,
+            )
+            replaced = True
+            os.fsync(directory_fd)
+        finally:
+            if file_fd is not None:
+                os.close(file_fd)
+            if not replaced:
+                try:
+                    os.unlink(temporary_name, dir_fd=directory_fd)
+                except FileNotFoundError:
+                    pass
+            os.close(directory_fd)
 
     def _save(self, data):
-        tmp = self.tasks_path.with_suffix(".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, self.tasks_path)
+        """Atomically persist task state and make both file and rename durable."""
+        payload = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        self._atomic_write(self.tasks_path.name, payload)
 
     def _event(self, event, details):
+        """Append one complete, durable audit record without following symlinks."""
         record = {"at": self._now(), "event": event,
                   "details": details, "policy": POLICY}
-        fd = os.open(self.events_path,
-                     os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
+        payload = (json.dumps(record, sort_keys=True) + "\n").encode("utf-8")
+        directory_fd = self._state_directory_fd()
+        lock_fd = None
+        fd = None
         try:
-            os.write(fd, (json.dumps(record, sort_keys=True) + "\n").encode())
+            lock_flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+            lock_fd = os.open(".events.lock", lock_flags, 0o600, dir_fd=directory_fd)
+            os.fchmod(lock_fd, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            flags = os.O_CREAT | os.O_APPEND | os.O_WRONLY
+            flags |= getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(self.events_path.name, flags, 0o600, dir_fd=directory_fd)
+            os.fchmod(fd, 0o600)
+            self._write_all(fd, payload)
             os.fsync(fd)
         finally:
-            os.close(fd)
+            if fd is not None:
+                os.close(fd)
+            if lock_fd is not None:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                os.close(lock_fd)
+            os.close(directory_fd)
 
     def submit(self, kind, payload=None, source="IAO", created_at=None):
         allowed = {"self_check", "capability_scan", "improvement_plan"}
@@ -105,14 +250,92 @@ class AutonomousCore:
             "created_at": timestamp, "updated_at": timestamp,
             "result": None,
         }
-        with self.lock:
-            data = json.loads(self.tasks_path.read_text("utf-8"))
+        with self._process_lock(), self.lock:
+            data = self._read_json(self.tasks_path.name)
             if len(data["tasks"]) >= 5000:
                 raise AutonomousCoreError("QUEUE_LIMIT")
             data["tasks"].append(task)
             self._save(data)
             self._event("TASK_SUBMITTED", {"id": task["id"], "kind": kind})
         return task
+
+    def schedule_maintenance(self, now=None):
+        """Enqueue bounded recurring diagnostics without duplicating active work."""
+        from datetime import timedelta
+
+        current = now or datetime.now(timezone.utc)
+        if not isinstance(current, datetime) or current.tzinfo is None:
+            raise AutonomousCoreError("INVALID_SCHEDULER_TIME")
+        current = current.astimezone(timezone.utc)
+        schedules = {
+            "self_check": 60 * 60,
+            "capability_scan": 6 * 60 * 60,
+            "improvement_plan": 24 * 60 * 60,
+        }
+        schedule_path = self.root / "scheduler.json"
+        with self._process_lock(), self.lock:
+            try:
+                state = self._read_json(schedule_path.name)
+                if not isinstance(state, dict):
+                    raise ValueError("invalid scheduler state")
+            except FileNotFoundError:
+                state = {}
+            except (ValueError, OSError, UnicodeError) as exc:
+                raise AutonomousCoreError("INVALID_SCHEDULER_STATE") from exc
+            data = self._read_json(self.tasks_path.name)
+            if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
+                raise AutonomousCoreError("INVALID_TASK_DATABASE")
+            active = {
+                item.get("kind") for item in data["tasks"]
+                if isinstance(item, dict) and item.get("status") in {"QUEUED", "RUNNING"}
+            }
+            terminal = [
+                item for item in data["tasks"]
+                if isinstance(item, dict)
+                and item.get("status") in {"COMPLETED", "FAILED", "BLOCKED"}
+            ]
+            terminal.sort(key=lambda item: str(item.get("updated_at", "")), reverse=True)
+            retained_terminal = {item.get("id") for item in terminal[:1000]}
+            before_prune = len(data["tasks"])
+            data["tasks"] = [
+                item for item in data["tasks"]
+                if not isinstance(item, dict)
+                or item.get("status") not in {"COMPLETED", "FAILED", "BLOCKED"}
+                or item.get("id") in retained_terminal
+            ]
+            pruned = before_prune - len(data["tasks"])
+            if pruned:
+                self._event("TASK_HISTORY_PRUNED", {"count": pruned})
+            scheduled = []
+            for kind, interval in schedules.items():
+                previous = state.get(kind)
+                try:
+                    due = datetime.fromisoformat(previous) if previous else None
+                    if due is not None and (due.tzinfo is None or due.utcoffset() is None):
+                        due = None
+                except (TypeError, ValueError):
+                    due = None
+                if due is not None and due > current:
+                    continue
+                if kind not in active:
+                    if len(data["tasks"]) >= 5000:
+                        raise AutonomousCoreError("QUEUE_LIMIT")
+                    timestamp = current.isoformat()
+                    task = {
+                        "id": uuid.uuid4().hex, "kind": kind, "payload": {},
+                        "source": "IAO_MAINTENANCE_SCHEDULER", "status": "QUEUED",
+                        "created_at": timestamp, "updated_at": timestamp, "result": None,
+                    }
+                    data["tasks"].append(task)
+                    scheduled.append(task["id"])
+                    self._event("TASK_SUBMITTED", {"id": task["id"], "kind": kind})
+                state[kind] = (current + timedelta(seconds=interval)).isoformat()
+            self._save(data)
+            scheduler_payload = (
+                json.dumps(state, sort_keys=True, indent=2) + "\n"
+            ).encode("utf-8")
+            self._atomic_write(schedule_path.name, scheduler_payload)
+        return scheduled
 
     def _federation_capability_scan(self):
         """Inspect federation state locally; never infer connectivity or trust."""
@@ -330,6 +553,53 @@ class AutonomousCore:
         result["scanned_at"] = self._now()
         return result
 
+    def _build_improvement_plan(self):
+        """Build a deterministic, read-only repository quality-gap report."""
+        repo = Path(__file__).resolve().parent.parent
+        omega_dir = repo / "omega"
+        tests_dir = repo / "tests"
+        if not omega_dir.is_dir() or not tests_dir.is_dir():
+            return {
+                "status": "INCOMPLETE_REPOSITORY_LAYOUT",
+                "code_changes_applied": False,
+                "candidate_code_executed": False,
+            }
+
+        modules = sorted(
+            path.stem for path in omega_dir.rglob("*.py")
+            if path.name != "__init__.py"
+            and "__pycache__" not in path.parts
+        )
+        test_names = {
+            path.stem[len("test_"):]
+            for path in tests_dir.rglob("test_*.py")
+            if "__pycache__" not in path.parts
+        }
+        uncovered = [
+            name for name in modules
+            if name not in test_names and name.replace("_", "") not in {
+                item.replace("_", "") for item in test_names
+            }
+        ]
+        return {
+            "status": "READ_ONLY_REPOSITORY_SCAN",
+            "module_count": len(modules),
+            "test_file_count": len(test_names),
+            "modules_without_directly_named_test_file": uncovered[:50],
+            "unpaired_module_count": len(uncovered),
+            "recommendations": [
+                "Add focused regression tests for modules without a directly named test file.",
+                "Run the complete CI matrix before accepting candidate changes.",
+                "Require functional and security tests in an OS-isolated candidate workspace.",
+            ],
+            "coverage_interpretation": (
+                "Heuristic filename mapping only; this is not measured code coverage "
+                "and does not prove that listed modules lack indirect tests."
+            ),
+            "code_changes_applied": False,
+            "candidate_code_executed": False,
+        }
+
     def _execute(self, task):
         kind = task["kind"]
         if kind == "self_check":
@@ -340,15 +610,12 @@ class AutonomousCore:
         if kind == "capability_scan":
             return self._federation_capability_scan()
         if kind == "improvement_plan":
-            return {
-                "recommendation": "Measure failures, propose reversible improvements.",
-                "code_changes_applied": False,
-            }
+            return self._build_improvement_plan()
         raise AutonomousCoreError("UNKNOWN_TASK")
 
     def run_one(self):
-        with self.lock:
-            data = json.loads(self.tasks_path.read_text("utf-8"))
+        with self._process_lock(), self.lock:
+            data = self._read_json(self.tasks_path.name)
             task = next((t for t in data["tasks"] if t["status"] == "QUEUED"), None)
             if task is None:
                 return None
@@ -402,8 +669,8 @@ class AutonomousCore:
         except Exception as exc:
             result = {"error": type(exc).__name__, "message": str(exc)[:300]}
             status = "FAILED"
-        with self.lock:
-            data = json.loads(self.tasks_path.read_text("utf-8"))
+        with self._process_lock(), self.lock:
+            data = self._read_json(self.tasks_path.name)
             current = next(t for t in data["tasks"] if t["id"] == task["id"])
             current.update(status=status, result=result, updated_at=self._now())
             self._save(data)
@@ -424,7 +691,7 @@ class AutonomousCore:
         return results
 
     def status(self):
-        data = json.loads(self.tasks_path.read_text("utf-8"))
+        data = self._read_json(self.tasks_path.name)
         counts = {}
         for task in data["tasks"]:
             counts[task["status"]] = counts.get(task["status"], 0) + 1
@@ -444,6 +711,9 @@ class AutonomousCore:
         with self.lock:
             if self.worker is not None and self.worker.is_alive():
                 return False
+            if not self._acquire_worker_lease():
+                self._event("WORKER_START_REJECTED", {"reason": "WORKER_ALREADY_ACTIVE"})
+                return False
 
             self.stop_event.clear()
             self.worker = threading.Thread(
@@ -452,10 +722,15 @@ class AutonomousCore:
                 name="iao-autonomous-core",
                 daemon=True,
             )
-            self.worker.start()
-            self._event("WORKER_START_REQUESTED", {
-                "interval_seconds": interval,
-            })
+            try:
+                self.worker.start()
+                self._event("WORKER_START_REQUESTED", {
+                    "interval_seconds": interval,
+                })
+            except BaseException:
+                if not self.worker.is_alive():
+                    self._release_worker_lease()
+                raise
             return True
 
     def stop_worker(self, timeout=5):
@@ -484,7 +759,16 @@ class AutonomousCore:
         return stopped
 
     def serve(self, interval=30):
-        self._event("FOREGROUND_WORKER_STARTED", {"interval": interval})
-        while not self.stop_event.is_set():
-            self.cycle()
-            self.stop_event.wait(interval)
+        try:
+            self._event("FOREGROUND_WORKER_STARTED", {"interval": interval})
+            while not self.stop_event.is_set():
+                try:
+                    self.schedule_maintenance()
+                    self.cycle()
+                except Exception as exc:
+                    self._event("MAINTENANCE_CYCLE_FAILED", {
+                        "error_type": type(exc).__name__,
+                    })
+                self.stop_event.wait(interval)
+        finally:
+            self._release_worker_lease()

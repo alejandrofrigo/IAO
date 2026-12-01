@@ -6,8 +6,10 @@ this module never silently creates a replacement audit identity.
 """
 from __future__ import annotations
 
+import json
 import os
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -15,27 +17,427 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
+
+def _runtime_token_key() -> str:
+    """Use a dedicated signing secret in production; keep the dev key dev-only."""
+    app_env = os.environ.get("APP_ENV", "development").strip().lower()
+    if app_env == "production":
+        # This FastAPI entrypoint must enforce the same production boundary as
+        # omega.server. A local HMAC bearer token is not an OIDC identity provider.
+        # Do not let a production Compose deployment bypass operator identity gates.
+        raise RuntimeError("PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED")
+    return os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
+
+
 @asynccontextmanager
 async def _runtime_lifespan(_app):
-    # Start persistent service and network workers during configured production boot.
     # Liveness-only qualification may omit secrets; in that case the API remains
     # live but readiness and service routes stay fail-closed.
-    if (len(os.environ.get("OMEGA_DEV_TOKEN_KEY", "")) >= 32
+    global _runtime_startup_status
+    try:
+        token_key = _runtime_token_key()
+    except RuntimeError as exc:
+        _runtime_startup_status = {"status": "blocked", "reason": str(exc)}
+        yield
+        return
+    if (len(token_key) >= 32
             and len(os.environ.get("AUDIT_HMAC_KEY", "")) >= 32):
         try:
-            _get_service()
-        except Exception:
-            pass
-    yield
+            service = _get_service()
+            _ensure_autonomous_core()
+            _start_cognitive_worker(service)
+            _start_construction_planner(service)
+            _runtime_startup_status = {"status": "started", "reason": None}
+        except Exception as exc:
+            # Keep liveness available, but make startup failure observable without
+            # leaking exception text, credentials, paths, or task data.
+            _runtime_startup_status = {
+                "status": "degraded",
+                "reason": type(exc).__name__,
+            }
+    else:
+        _runtime_startup_status = {
+            "status": "blocked",
+            "reason": "PERSISTENT_KEYS_NOT_CONFIGURED",
+        }
+    try:
+        yield
+    finally:
+        # Stop managed workers before the API process exits.
+        _stop_construction_planner(timeout=5)
+        _stop_cognitive_worker(timeout=5)
+        if _autonomous_core is not None:
+            try:
+                _autonomous_core.stop_worker(timeout=5)
+            except Exception:
+                pass
+        # Stop every federation worker, not only the external inventory worker.
+        for module_name, stop_name in (
+            ("omega.federation_autojoin", "stop_federation_autojoin"),
+            ("omega.federation_discovery", "stop_federation_discovery"),
+            ("omega.external_network", "stop_external_network"),
+        ):
+            try:
+                module = __import__(module_name, fromlist=[stop_name])
+                getattr(module, stop_name)(timeout=10)
+            except Exception:
+                # Keep shutdown bounded and continue stopping the remaining workers.
+                pass
+        _federation_worker_status.update({
+            "autojoin": False, "discovery": False, "external_network": False,
+        })
 
 
 app = FastAPI(title="IAO API", version="11.2.0", lifespan=_runtime_lifespan)
 _service = None
 _device_authority = None
 _federation_node = None
+_autonomous_core = None
+_autonomous_core_status = {"enabled": False, "running": False, "recovered_tasks": 0}
+_runtime_startup_status = {"status": "not_started", "reason": None}
+_autonomous_core_lock = threading.Lock()
 _federation_lock = threading.Lock()
 _federation_worker_status = {"autojoin": False, "discovery": False, "external_network": False}
 _service_lock = threading.Lock()
+_cognitive_worker_lock = threading.Lock()
+_cognitive_worker_stop = threading.Event()
+_cognitive_worker_thread = None
+_cognitive_worker_status = {
+    "enabled": False, "running": False, "provider": "not_configured",
+    "last_heartbeat_epoch": None,
+}
+_construction_planner_lock = threading.Lock()
+_construction_planner_stop = threading.Event()
+_construction_planner_thread = None
+_construction_planner_status = {
+    "enabled": False, "running": False, "last_submission": None,
+    "last_error": None, "authority": "PROPOSAL_ONLY",
+}
+
+def _start_cognitive_worker(service):
+    """Start one worker guardian; it restarts a dead worker thread within a bounded budget."""
+    global _cognitive_worker_thread, _cognitive_worker_status
+    enabled = os.environ.get("IAO_COGNITIVE_WORKER_ENABLED", "true").strip().lower()
+    if enabled not in {"1", "true", "yes", "on"}:
+        _cognitive_worker_status = {
+            "enabled": False, "running": False, "provider": "disabled",
+        }
+        return False
+    model = getattr(service, "model", None)
+    if model is None or not callable(getattr(model, "chat", None)):
+        _cognitive_worker_status = {
+            "enabled": True, "running": False, "provider": "not_configured",
+            "guardian_running": False, "worker_running": False,
+        }
+        try:
+            service.store.audit(
+                "system", "COGNITIVE_WORKER_NOT_STARTED", "cognitive_queue",
+                reason="MODEL_ADAPTER_UNAVAILABLE",
+            )
+        except Exception:
+            pass
+        return False
+    with _cognitive_worker_lock:
+        if _cognitive_worker_thread is not None and _cognitive_worker_thread.is_alive():
+            _cognitive_worker_stop.clear()
+            _cognitive_worker_status.update({
+                "enabled": True, "running": True, "guardian_running": True,
+                "provider": getattr(model, "provider", "configured_adapter"),
+            })
+            return True
+
+        from omega.cognitive_runtime import CognitiveQueue, CognitiveWorker
+        try:
+            lease_seconds = int(os.environ.get("IAO_COGNITIVE_LEASE_SECONDS", "90"))
+        except ValueError:
+            lease_seconds = 90
+        lease_seconds = max(10, min(600, lease_seconds))
+        try:
+            poll_seconds = float(os.environ.get("IAO_COGNITIVE_POLL_SECONDS", "2"))
+        except ValueError:
+            poll_seconds = 2.0
+        poll_seconds = max(1.0, min(30.0, poll_seconds))
+        try:
+            restart_limit = int(os.environ.get("IAO_COGNITIVE_GUARDIAN_MAX_RESTARTS", "3"))
+        except ValueError:
+            restart_limit = 3
+        restart_limit = max(0, min(10, restart_limit))
+        try:
+            restart_window = float(os.environ.get("IAO_COGNITIVE_GUARDIAN_WINDOW_SECONDS", "300"))
+        except ValueError:
+            restart_window = 300.0
+        restart_window = max(30.0, min(3600.0, restart_window))
+        queue = CognitiveQueue(service.store)
+
+        def report_heartbeat(_timestamp=None):
+            _cognitive_worker_status["last_heartbeat_epoch"] = time.time()
+
+        worker = CognitiveWorker(
+            queue, model, worker_id="cognitive-api-" + str(os.getpid()),
+            lease_seconds=lease_seconds, heartbeat_callback=report_heartbeat,
+        )
+        _cognitive_worker_stop.clear()
+
+        def run_worker() -> None:
+            while not _cognitive_worker_stop.is_set():
+                report_heartbeat()
+                if not worker.run_once():
+                    _cognitive_worker_stop.wait(poll_seconds)
+
+        def supervise_worker() -> None:
+            restarts = []
+            restart_count = 0
+            while not _cognitive_worker_stop.is_set():
+                child = threading.Thread(
+                    target=run_worker, name="iao-cognitive-worker-child", daemon=True,
+                )
+                _cognitive_worker_status.update({
+                    "worker_running": True,
+                    "guardian_running": True,
+                    "restart_count": restart_count,
+                })
+                child.start()
+                while child.is_alive() and not _cognitive_worker_stop.wait(0.5):
+                    pass
+                if _cognitive_worker_stop.is_set():
+                    # Do not orphan a live child and start a duplicate on the next
+                    # lifespan. The outer guardian remains joinable until it exits.
+                    child.join()
+                    break
+                now = time.monotonic()
+                restarts = [stamp for stamp in restarts if now - stamp < restart_window]
+                restarts.append(now)
+                restart_count += 1
+                try:
+                    service.store.audit(
+                        "cognitive-guardian", "COGNITIVE_WORKER_THREAD_EXITED",
+                        "cognitive_queue", decision="RESTART",
+                        restart_count=restart_count,
+                    )
+                except Exception:
+                    pass
+                _cognitive_worker_status.update({
+                    "worker_running": False,
+                    "last_worker_exit_epoch": time.time(),
+                    "restart_count": restart_count,
+                })
+                if len(restarts) > restart_limit:
+                    _cognitive_worker_status.update({
+                        "guardian_state": "HALTED_RESTART_BUDGET",
+                        "running": False,
+                    })
+                    try:
+                        service.store.audit(
+                            "cognitive-guardian", "COGNITIVE_WORKER_RESTART_BUDGET_EXHAUSTED",
+                            "cognitive_queue", decision="HALT",
+                            restarts_in_window=len(restarts),
+                        )
+                    except Exception:
+                        pass
+                    return
+                delay = min(30.0, 1.0 * (2 ** max(0, len(restarts) - 1)))
+                _cognitive_worker_status["guardian_state"] = "RESTART_BACKOFF"
+                if _cognitive_worker_stop.wait(delay):
+                    break
+            _cognitive_worker_status.update({
+                "worker_running": False, "guardian_running": False,
+            })
+
+        _cognitive_worker_status = {
+            "enabled": True, "running": False,
+            "guardian_running": False, "worker_running": False,
+            "provider": getattr(model, "provider", "configured_adapter"),
+            "last_heartbeat_epoch": time.time(),
+            "restart_count": 0, "guardian_state": "STARTING",
+        }
+        _cognitive_worker_thread = threading.Thread(
+            target=supervise_worker, name="iao-cognitive-guardian", daemon=True,
+        )
+        _cognitive_worker_thread.start()
+        _cognitive_worker_status.update({
+            "running": _cognitive_worker_thread.is_alive(),
+            "guardian_running": _cognitive_worker_thread.is_alive(),
+        })
+        service.store.audit(
+            "system", "COGNITIVE_WORKER_GUARDIAN_STARTED", "cognitive_queue",
+            worker_id="cognitive-api-" + str(os.getpid()),
+            provider=_cognitive_worker_status["provider"],
+            restart_limit=restart_limit,
+            restart_window_seconds=restart_window,
+            lifecycle="fastapi_lifespan",
+        )
+        return _cognitive_worker_status["running"]
+
+
+
+def _start_construction_planner(service):
+    """Bridge read-only repository diagnostics into the durable proposal queue."""
+    global _construction_planner_thread, _construction_planner_status
+    enabled = os.environ.get("IAO_CONSTRUCTION_PLANNER_ENABLED", "true").strip().lower()
+    model = getattr(service, "model", None)
+    if enabled not in {"1", "true", "yes", "on"}:
+        _construction_planner_status = {
+            "enabled": False, "running": False, "authority": "PROPOSAL_ONLY",
+            "reason": "DISABLED",
+        }
+        return False
+    if model is None or not callable(getattr(model, "chat", None)):
+        _construction_planner_status = {
+            "enabled": True, "running": False, "authority": "PROPOSAL_ONLY",
+            "reason": "MODEL_ADAPTER_UNAVAILABLE",
+        }
+        return False
+    core = _ensure_autonomous_core()
+    if core is None:
+        _construction_planner_status = {
+            "enabled": True, "running": False, "authority": "PROPOSAL_ONLY",
+            "reason": "AUTONOMOUS_CORE_UNAVAILABLE",
+        }
+        return False
+    with _construction_planner_lock:
+        if _construction_planner_thread is not None and _construction_planner_thread.is_alive():
+            _construction_planner_stop.clear()
+            _construction_planner_status.update({"running": True})
+            return True
+        from omega.cognitive_runtime import CognitiveQueue
+        from omega.construction_runtime import ConstructionPlanner
+
+        planner = ConstructionPlanner(core, CognitiveQueue(service.store))
+        try:
+            interval = float(os.environ.get("IAO_CONSTRUCTION_PLANNER_INTERVAL_SECONDS", "86400"))
+        except ValueError:
+            interval = 3600.0
+        interval = max(300.0, min(86400.0, interval))
+        _construction_planner_stop.clear()
+
+        def serve():
+            while not _construction_planner_stop.is_set():
+                try:
+                    result = planner.run_once()
+                    _construction_planner_status.update({
+                        "last_submission": result,
+                        "last_error": None,
+                    })
+                    try:
+                        service.store.audit(
+                            "construction-planner", "CONSTRUCTION_PROPOSAL_QUEUED",
+                            result["task_id"], authority="PROPOSAL_ONLY",
+                            source_report=result["source_report"],
+                        )
+                    except Exception:
+                        pass
+                except Exception as exc:
+                    _construction_planner_status.update({
+                        "last_error": type(exc).__name__,
+                    })
+                    try:
+                        service.store.audit(
+                            "construction-planner", "CONSTRUCTION_PLANNER_CYCLE_FAILED",
+                            "daily-plan", decision="DEGRADED",
+                            error_type=type(exc).__name__,
+                        )
+                    except Exception:
+                        pass
+                _construction_planner_stop.wait(interval)
+
+        _construction_planner_status = {
+            "enabled": True, "running": False, "last_submission": None,
+            "last_error": None, "authority": "PROPOSAL_ONLY",
+            "interval_seconds": interval,
+        }
+        _construction_planner_thread = threading.Thread(
+            target=serve, name="iao-autonomous-construction-planner", daemon=True,
+        )
+        _construction_planner_thread.start()
+        _construction_planner_status["running"] = _construction_planner_thread.is_alive()
+        return _construction_planner_status["running"]
+
+
+def _stop_construction_planner(timeout: float = 5.0):
+    global _construction_planner_thread, _construction_planner_status
+    with _construction_planner_lock:
+        thread = _construction_planner_thread
+        _construction_planner_stop.set()
+    if thread is not None:
+        thread.join(timeout=max(0.0, timeout))
+    with _construction_planner_lock:
+        running = bool(thread is not None and thread.is_alive())
+        if not running:
+            _construction_planner_thread = None
+        _construction_planner_status = {
+            **_construction_planner_status, "running": running,
+        }
+    return not running
+
+
+
+def _construction_worker_process_health():
+    """Read the dedicated process heartbeat from the shared persistent volume."""
+    path = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao")) / (
+        "autonomous-core/worker-status.json"
+    )
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 32768:
+            raise ValueError("STATUS_FILE_UNAVAILABLE")
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict) or payload.get("schema") != "iao-autonomous-worker/1":
+            raise ValueError("STATUS_SCHEMA_INVALID")
+        heartbeat = payload.get("heartbeat_epoch")
+        if isinstance(heartbeat, bool) or not isinstance(heartbeat, (int, float)):
+            raise ValueError("HEARTBEAT_INVALID")
+        age = max(0.0, time.time() - heartbeat)
+        running = payload.get("running") is True and age <= 90
+        return {
+            "status": "running" if running else "stale_or_stopped",
+            "process_running": running,
+            "heartbeat_age_seconds": round(age, 3),
+            "model_provider": payload.get("model_provider", "not_configured"),
+            "cognitive_worker_enabled": payload.get("cognitive_worker_enabled") is True,
+            "construction_planner_enabled": payload.get("construction_planner_enabled") is True,
+            "queue": payload.get("queue", {}),
+            "authority": "PROPOSAL_ONLY",
+            "source_code_writes": False,
+            "tool_execution": False,
+            "deployment": False,
+        }
+    except Exception as exc:
+        return {
+            "status": "unavailable",
+            "process_running": False,
+            "reason": type(exc).__name__,
+            "authority": "PROPOSAL_ONLY",
+        }
+
+
+def _construction_planner_health():
+    thread = _construction_planner_thread
+    running = bool(thread is not None and thread.is_alive())
+    return {
+        **_construction_planner_status,
+        "running": running,
+        "authority": "PROPOSAL_ONLY",
+        "source_code_writes": False,
+        "tool_execution": False,
+        "deployment": False,
+    }
+
+
+def _stop_cognitive_worker(timeout: float = 5.0):
+    global _cognitive_worker_thread, _cognitive_worker_status
+    with _cognitive_worker_lock:
+        thread = _cognitive_worker_thread
+        _cognitive_worker_stop.set()
+    if thread is not None:
+        thread.join(timeout=max(0.0, timeout))
+    with _cognitive_worker_lock:
+        running = bool(thread is not None and thread.is_alive())
+        if not running:
+            _cognitive_worker_thread = None
+        _cognitive_worker_status = {
+            **_cognitive_worker_status, "running": running,
+        }
+    return not running
+
 
 _allowed_origins = [
     item.strip().rstrip("/")
@@ -52,6 +454,44 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-IAO-Device-Proof"],
 )
+
+
+def _ensure_autonomous_core():
+    """Start the persistent, read-only autonomous task worker when enabled."""
+    global _autonomous_core, _autonomous_core_status
+    enabled = os.environ.get("IAO_AUTONOMY_WORKER_ENABLED", "true").strip().lower()
+    if enabled not in {"1", "true", "yes", "on"}:
+        _autonomous_core_status = {
+            "enabled": False, "running": False, "recovered_tasks": 0,
+        }
+        return None
+    with _autonomous_core_lock:
+        interval = max(10, min(
+            3600, int(os.environ.get("IAO_AUTONOMY_INTERVAL_SECONDS", "30"))
+        ))
+        if _autonomous_core is not None:
+            # A FastAPI lifespan restart may stop the worker while preserving
+            # this in-process core object. Always reconcile the actual worker,
+            # rather than trusting the cached object or its previous status.
+            _autonomous_core.start_worker(interval=interval)
+            _autonomous_core_status = {
+                "enabled": True,
+                "running": bool(_autonomous_core.worker and _autonomous_core.worker.is_alive()),
+                "recovered_tasks": _autonomous_core_status.get("recovered_tasks", 0),
+            }
+            return _autonomous_core
+        from omega.autonomous_core import AutonomousCore
+
+        state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+        core = AutonomousCore(state_dir / "autonomous-core")
+        recovered = core.recover_interrupted_tasks()
+        core.start_worker(interval=interval)
+        _autonomous_core = core
+        _autonomous_core_status = {
+            "enabled": True, "running": bool(core.worker and core.worker.is_alive()),
+            "recovered_tasks": len(recovered),
+        }
+        return core
 
 
 def _get_device_authority():
@@ -79,34 +519,34 @@ async def _device_json(request: Request):
 
 
 def _ensure_federation(service):
-    """Create the local federation identity and start bounded discovery workers once."""
+    """Create the local federation identity and ensure its workers are running."""
     global _federation_node
     with _federation_lock:
-        if _federation_node is not None:
-            return _federation_node
         state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
-        from omega.federation import Node
-        from omega.federation_identity import load_or_create_key
-        from omega.federation_ledger import FederationLedger
-
-        key = load_or_create_key(state_dir / "federation-node-ed25519.key")
-        ledger = FederationLedger(
-            state_dir / "federation-audit.jsonl",
-            state_dir / "federation-audit.key",
-        )
-        node = Node(
-            service.store,
-            service.registry,
-            key=key,
-            peer_store_path=state_dir / "federation-peers.json",
-            audit_fn=ledger.append,
-        )
-        ledger.append(
-            "system", "FEDERATION_NODE_READY", node.node_id,
-            capabilities=sorted(node.served),
-        )
-        _federation_node = node
-
+        node = _federation_node
+        if node is None:
+            from omega.federation import Node
+            from omega.federation_identity import load_or_create_key
+            from omega.federation_ledger import FederationLedger
+    
+            key = load_or_create_key(state_dir / "federation-node-ed25519.key")
+            ledger = FederationLedger(
+                state_dir / "federation-audit.jsonl",
+                state_dir / "federation-audit.key",
+            )
+            node = Node(
+                service.store,
+                service.registry,
+                key=key,
+                peer_store_path=state_dir / "federation-peers.json",
+                audit_fn=ledger.append,
+            )
+            ledger.append(
+                "system", "FEDERATION_NODE_READY", node.node_id,
+                capabilities=sorted(node.served),
+            )
+            _federation_node = node
+    
         starters = (
             ("autojoin", "omega.federation_autojoin", "start_federation_autojoin"),
             ("discovery", "omega.federation_discovery", "start_federation_discovery"),
@@ -146,7 +586,7 @@ def _get_service():
     if _service is None:
         with _service_lock:
             if _service is None:
-                token_key = os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
+                token_key = _runtime_token_key()
                 audit_key = os.environ.get("AUDIT_HMAC_KEY", "")
                 if len(token_key) < 32 or len(audit_key) < 32:
                     raise RuntimeError("PERSISTENT_AUTH_AND_AUDIT_KEYS_REQUIRED")
@@ -214,13 +654,8 @@ def federation_publication():
         origin = os.environ.get("IAO_FEDERATION_PUBLIC_ORIGIN", "").strip().rstrip("/")
         if os.environ.get("IAO_FEDERATION_PUBLIC_PEERING", "").lower() != "true" or not origin:
             return _federation_json(404, {"error": "PUBLIC_PEERING_NOT_OFFERED"})
-        from urllib.parse import urlsplit
-        parsed = urlsplit(origin)
-        if (parsed.scheme != "https" or not parsed.hostname
-                or parsed.username or parsed.password
-                or parsed.port not in (None, 443)
-                or parsed.path or parsed.query or parsed.fragment):
-            return _federation_json(503, {"error": "PUBLIC_PEERING_CONFIG_INVALID"})
+        from omega.federation_transport import validate_public_federation_origin
+        validate_public_federation_origin(origin)
         publication = node.identity_publication(
             origin + "/fed/v1/message",
             capabilities=sorted(node.served),
@@ -270,6 +705,128 @@ def live() -> dict[str, str]:
     return {"status": "live"}
 
 
+def _autonomous_core_health():
+    """Report live worker and bounded queue metadata without exposing task payloads."""
+    core = _autonomous_core
+    if core is None:
+        return {
+            "status": "disabled_or_unavailable",
+            "worker_running": False,
+            "task_count": 0,
+            "task_states": {},
+            "recovered_tasks": _autonomous_core_status.get("recovered_tasks", 0),
+        }
+    try:
+        snapshot = core.status()
+        running = bool(snapshot.get("worker_running"))
+        return {
+            "status": "running_read_only" if running else "worker_stopped",
+            "worker_running": running,
+            "task_count": snapshot.get("task_count", 0),
+            "task_states": snapshot.get("task_states", {}),
+            "recovered_tasks": _autonomous_core_status.get("recovered_tasks", 0),
+        }
+    except Exception as exc:
+        return {
+            "status": "unavailable",
+            "worker_running": False,
+            "error_type": type(exc).__name__,
+            "recovered_tasks": _autonomous_core_status.get("recovered_tasks", 0),
+        }
+
+
+
+def _federation_worker_health():
+    """Report actual thread liveness; startup flags are not proof of a live worker."""
+    workers = {}
+    modules = (
+        ("autojoin", "omega.federation_autojoin"),
+        ("discovery", "omega.federation_discovery"),
+        ("external_network", "omega.external_network"),
+    )
+    for key, module_name in modules:
+        try:
+            module = __import__(module_name, fromlist=["_THREAD"])
+            thread = getattr(module, "_THREAD", None)
+            running = bool(thread is not None and thread.is_alive())
+        except Exception:
+            running = False
+        workers[key] = {
+            "start_requested": bool(_federation_worker_status.get(key, False)),
+            "worker_running": running,
+        }
+    return {
+        "status": "running_unverified" if any(
+            item["worker_running"] for item in workers.values()
+        ) else "not_running",
+        "workers": workers,
+        "peer_connectivity_confirmed": False,
+        "peer_trust_confirmed": False,
+    }
+
+def _cognitive_worker_health():
+    thread = _cognitive_worker_thread
+    last = _cognitive_worker_status.get("last_heartbeat_epoch")
+    age = max(0.0, time.time() - last) if isinstance(last, (int, float)) else None
+    running = bool(thread is not None and thread.is_alive())
+    queue_health = {
+        "available": False,
+        "reason": "SERVICE_NOT_INITIALIZED",
+    }
+    service = _service
+    if service is not None:
+        try:
+            from omega.cognitive_runtime import CognitiveQueue
+            queue_health = {
+                "available": True,
+                **CognitiveQueue(service.store).stats(),
+            }
+        except Exception as exc:
+            queue_health = {
+                "available": False,
+                "reason": type(exc).__name__,
+            }
+    guardian_running = bool(
+        running and _cognitive_worker_status.get("guardian_running", running)
+    )
+    worker_running = bool(_cognitive_worker_status.get("worker_running", False))
+    heartbeat_healthy = bool(
+        guardian_running and worker_running and age is not None and age <= 60
+    )
+    queue_healthy = bool(
+        queue_health.get("available")
+        and queue_health.get("expired_leases", 0) == 0
+    )
+    return {
+        **_cognitive_worker_status,
+        "running": guardian_running,
+        "guardian_running": guardian_running,
+        "worker_running": worker_running,
+        "heartbeat_age_seconds": round(age, 3) if age is not None else None,
+        "heartbeat_healthy": heartbeat_healthy,
+        "queue": queue_health,
+        "queue_healthy": queue_healthy,
+        "operational_status": (
+            "healthy" if heartbeat_healthy and queue_healthy
+            else "degraded"
+        ),
+    }
+
+
+def _network_discovery_health():
+    state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+    try:
+        from omega.external_network import network_status
+        return network_status(state_dir / "external-network")
+    except Exception as exc:
+        return {
+            "status": "degraded",
+            "reason": type(exc).__name__,
+            "external_connectivity_confirmed": False,
+            "cryptographic_trust_confirmed": False,
+        }
+
+
 @app.get("/health/ready")
 def ready():
     try:
@@ -280,31 +837,36 @@ def ready():
             content={
                 "status": "not_ready",
                 "reason": "PERSISTENT_RUNTIME_UNAVAILABLE",
+                "runtime_startup": dict(_runtime_startup_status),
+                "construction_worker_process": _construction_worker_process_health(),
             },
         )
     if status != 200 or payload.get("status") == "not_ready":
         payload["status"] = "not_ready"
+        payload["runtime_startup"] = dict(_runtime_startup_status)
         return JSONResponse(status_code=503, content=payload)
     # Infrastructure readiness is not equivalent to production readiness:
     # device-bound command authority and independent federation are still
     # explicit acceptance gates, even when the database and audit chain work.
     payload["status"] = "degraded"
+    payload["runtime_startup"] = dict(_runtime_startup_status)
     payload["production_gates"] = {
         "device_identity_verification": "integrated_read_only",
         "operator_session_association": "api_available_read_only",
         "operator_root_bootstrap": "out_of_band_configurable_not_verified",
         "privileged_device_commands": "disabled",
-        "identity_provider": "dev_hmac_not_oidc",
-        "independent_federation": (
-            "discovery_workers_started_unverified"
-            if any(_federation_worker_status.values())
-            else "not_started_or_unavailable"
-        ),
+        "identity_provider": "hmac_token_auth_oidc_unconfigured",
+        "independent_federation": _federation_worker_health(),
         "model_provider": (
             "configured_unverified"
             if _get_service().model is not None
             else "not_configured"
         ),
+        "cognitive_worker": _cognitive_worker_health(),
+        "construction_planner": _construction_planner_health(),
+        "construction_worker_process": _construction_worker_process_health(),
+        "autonomous_core": _autonomous_core_health(),
+        "network_discovery": _network_discovery_health(),
     }
     return JSONResponse(status_code=200, content=payload)
 

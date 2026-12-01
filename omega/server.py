@@ -39,11 +39,11 @@ def build_service(state_dir: Path, token_key: str, corpus_dir: Path, **kw: objec
     reg = ToolRegistry()
     reg.register(ToolSpec("knowledge.search", "1.0.0", "knowledge.search", "READ_ONLY", 5.0,
                           corpus.validate_input, corpus.run, corpus.verify))
-    allow = {h.strip().lower() for h in os.environ.get("OMEGA_EGRESS_ALLOWLIST", "").split(",") if h.strip()}
-    if allow:  # F3: web.fetch exists only when an explicit allowlist is configured (deny-by-default)
-        from omega.egress import EgressPolicy
+    from omega.egress import policy_from_env
+    egress_policy = policy_from_env()
+    if egress_policy is not None:  # Explicit opt-in; deny-by-default otherwise.
         from omega.tools.web_fetch import make_web_fetch
-        reg.register(make_web_fetch(EgressPolicy(allow_hosts=frozenset(allow))))
+        reg.register(make_web_fetch(egress_policy))
     store.audit("system", "RUNTIME_START", "omega", docs=len(corpus.docs), tools=sorted(reg.names()))
     from omega.adapters.model import adapter_from_env
     router_enabled = os.environ.get("IAO_LLM_ROUTER", "").strip().lower() in {
@@ -175,13 +175,8 @@ def make_handler(svc: OmegaService, fed_node: Node | None = None) -> type[BaseHT
                     self._send_fed_json(404, {"error": "PUBLIC_PEERING_NOT_OFFERED"})
                     return
                 try:
-                    from urllib.parse import urlsplit
-                    parsed = urlsplit(origin)
-                    if (parsed.scheme != "https" or not parsed.hostname
-                            or parsed.username or parsed.password
-                            or parsed.port not in (None, 443)
-                            or parsed.path or parsed.query or parsed.fragment):
-                        raise ValueError("INVALID_PUBLIC_ORIGIN")
+                    from omega.federation_transport import validate_public_federation_origin
+                    validate_public_federation_origin(origin)
                     publication = fed_node.identity_publication(
                         origin + "/fed/v1/message",
                         capabilities=sorted(fed_node.served),
@@ -366,6 +361,67 @@ def main() -> None:
         rate_limit_per_min=int(os.environ.get("OMEGA_RATE_LIMIT", "120")),
         identity_rollback_anchor_enabled=True,
     )
+
+    # The supervisor owns this API process; this bounded worker loop shares its
+    # lifecycle and durable SQLite queue. It never executes tools or code.
+    cognitive_stop = threading.Event()
+    cognitive_thread = None
+    worker_enabled = os.environ.get(
+        "IAO_COGNITIVE_WORKER_ENABLED", "1"
+    ).strip().lower() not in {"0", "false", "no", "off"}
+    if worker_enabled and svc.model is not None:
+        from omega.cognitive_runtime import CognitiveQueue, CognitiveWorker
+
+        cognitive_queue = CognitiveQueue(svc.store)
+        try:
+            lease_seconds = int(os.environ.get("IAO_COGNITIVE_LEASE_SECONDS", "90"))
+        except ValueError:
+            lease_seconds = 90
+        lease_seconds = max(10, min(600, lease_seconds))
+        try:
+            poll_seconds = float(os.environ.get("IAO_COGNITIVE_POLL_SECONDS", "2"))
+        except ValueError:
+            poll_seconds = 2.0
+        poll_seconds = max(1.0, min(30.0, poll_seconds))
+        cognitive_worker = CognitiveWorker(
+            cognitive_queue, svc.model,
+            worker_id="cognitive-" + str(os.getpid()),
+            lease_seconds=lease_seconds,
+        )
+
+        def cognitive_worker_loop() -> None:
+            while not cognitive_stop.is_set():
+                try:
+                    if not cognitive_worker.run_once():
+                        cognitive_stop.wait(poll_seconds)
+                except Exception as exc:
+                    try:
+                        svc.store.audit(
+                            "cognitive-worker", "COGNITIVE_WORKER_LOOP_ERROR",
+                            "cognitive_queue", error_type=type(exc).__name__,
+                        )
+                    except Exception:
+                        pass
+                    cognitive_stop.wait(5.0)
+
+        cognitive_thread = threading.Thread(
+            target=cognitive_worker_loop,
+            name="iao-cognitive-worker",
+            daemon=True,
+        )
+        cognitive_thread.start()
+        svc.store.audit(
+            "system", "COGNITIVE_WORKER_STARTED", "cognitive_queue",
+            worker_id="cognitive-" + str(os.getpid()),
+            model_provider=getattr(svc.model, "provider", "configured_adapter"),
+            lifecycle="supervised_api_process",
+        )
+    else:
+        svc.store.audit(
+            "system", "COGNITIVE_WORKER_NOT_STARTED", "cognitive_queue",
+            reason="DISABLED" if not worker_enabled else "MODEL_ADAPTER_UNAVAILABLE",
+        )
+
     fed_key = load_or_create_key(state / "federation-node-ed25519.key")
     fed_ledger = FederationLedger(
         state / "federation-audit.jsonl",
@@ -391,6 +447,9 @@ def main() -> None:
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown).start())
     sys.stderr.write(json.dumps({"event": "listening", "host": s.host, "port": s.port}) + "\n")
     httpd.serve_forever()
+    cognitive_stop.set()
+    if cognitive_thread is not None:
+        cognitive_thread.join(timeout=5.0)
     svc.store.audit("system", "RUNTIME_STOP", "omega")
     svc.store.close()
 

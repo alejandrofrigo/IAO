@@ -376,7 +376,11 @@
     return b64url(rawEcdsaToDer(raw));
   }
 
-  async function signedTaskHeaders(payload) {
+  async function signedRequestHeaders(path, payload) {
+    if (typeof path !== "string" || !path.startsWith("/v1/") ||
+        path.includes("?") || path.includes("#")) {
+      throw new Error("INVALID_SIGNED_REQUEST_PATH");
+    }
     const identity = await dbGet();
     if (!identity || !identity.privateKey || !identity.deviceId) {
       throw new Error("DEVICE_NOT_ENROLLED");
@@ -393,7 +397,7 @@
       digest, b => b.toString(16).padStart(2, "0")
     ).join("");
     const signedText = [
-      "POST", "/v1/tasks", String(timestamp), challenge.nonce, hexDigest
+      "POST", path, String(timestamp), challenge.nonce, hexDigest
     ].join("\n");
     const rawSignature = new Uint8Array(
       await crypto.subtle.sign(
@@ -413,6 +417,10 @@
     };
   }
 
+  async function signedTaskHeaders(payload) {
+    return signedRequestHeaders("/v1/tasks", payload);
+  }
+
   async function submitQueuedTask(payload) {
     const identity = await dbGet();
     if (!identity) throw new Error("DEVICE_NOT_ENROLLED");
@@ -425,6 +433,29 @@
     const response = await fetch(apiUrl("/v1/tasks"), {
       method: "POST", mode: "cors", credentials: "omit", cache: "no-store",
       headers, body: JSON.stringify(payload)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "HTTP_" + response.status);
+    return data;
+  }
+
+  async function submitCognitiveTask(payload) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+        typeof payload.idempotency_key !== "string") {
+      throw new Error("INVALID_COGNITIVE_REQUEST");
+    }
+    const bodyText = JSON.stringify(payload);
+    const proofHeaders = await signedRequestHeaders(
+      "/v1/cognitive/tasks", payload
+    );
+    const headers = { "Content-Type": "application/json", ...proofHeaders };
+    if (typeof window.iaoGetSessionToken === "function") {
+      const token = window.iaoGetSessionToken();
+      if (token) headers.Authorization = "Bearer " + token;
+    }
+    const response = await fetch(apiUrl("/v1/cognitive/tasks"), {
+      method: "POST", mode: "cors", credentials: "omit", cache: "no-store",
+      headers, body: bodyText
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "HTTP_" + response.status);
@@ -502,7 +533,8 @@
     const explanation = document.createElement("p");
     explanation.textContent =
       "Registra este navegador con un código de un solo uso. " +
-      "La autorización disponible actualmente es únicamente de consulta.";
+      "La clave permite firmar solicitudes del operador. Los objetivos cognitivos " +
+      "solo generan propuestas no ejecutables; no autorizan comandos ni cambios.";
 
     const input = document.createElement("input");
     input.id = "iao-device-enrollment-code";
@@ -523,9 +555,25 @@
     revokeButton.type = "button";
     revokeButton.textContent = "Eliminar clave local";
 
-    for (const button of [enrollButton, statusButton, revokeButton]) {
+    const objectiveInput = document.createElement("textarea");
+    objectiveInput.id = "iao-cognitive-objective";
+    objectiveInput.rows = 3;
+    objectiveInput.maxLength = 12000;
+    objectiveInput.placeholder = "Escribe un objetivo para el motor cognitivo de IAO";
+    objectiveInput.setAttribute("aria-label", "Objetivo cognitivo de IAO");
+    objectiveInput.style.cssText =
+      "display:block;width:100%;box-sizing:border-box;padding:12px;margin:12px 0;";
+
+    const submitObjectiveButton = document.createElement("button");
+    submitObjectiveButton.type = "button";
+    submitObjectiveButton.textContent = "Enviar objetivo a IAO";
+
+    for (const button of [enrollButton, statusButton, revokeButton, submitObjectiveButton]) {
       button.style.cssText = "padding:10px 14px;margin:5px;cursor:pointer;";
     }
+
+    let pendingCognitiveKey = null;
+    let pendingCognitiveObjective = null;
 
     const output = document.createElement("pre");
     output.id = "iao-device-result";
@@ -567,6 +615,37 @@
       }
     });
 
+    submitObjectiveButton.addEventListener("click", async () => {
+      submitObjectiveButton.disabled = true;
+      try {
+        const objective = objectiveInput.value.trim();
+        if (!objective) throw new Error("COGNITIVE_OBJECTIVE_REQUIRED");
+        if (pendingCognitiveObjective !== objective) {
+          pendingCognitiveObjective = objective;
+          pendingCognitiveKey = Array.from(
+            crypto.getRandomValues(new Uint8Array(16)),
+            byte => byte.toString(16).padStart(2, "0")
+          ).join("");
+        }
+        const result = await submitCognitiveTask({
+          objective, context: [], idempotency_key: pendingCognitiveKey
+        });
+        pendingCognitiveKey = null;
+        pendingCognitiveObjective = null;
+        showResult(
+          "OBJETIVO RECIBIDO POR LA COLA COGNITIVA\n" +
+          "ID: " + result.task_id +
+          "\nEstado: " + result.state +
+          "\nAutoridad: " + result.authority
+        );
+        objectiveInput.value = "";
+      } catch (error) {
+        showResult("ERROR: " + error.message, true);
+      } finally {
+        submitObjectiveButton.disabled = false;
+      }
+    });
+
     revokeButton.addEventListener("click", async () => {
       if (!window.confirm(
         "Esto elimina la clave local de este navegador. " +
@@ -586,7 +665,8 @@
 
     panel.append(
       heading, explanation, input,
-      enrollButton, statusButton, revokeButton, output
+      enrollButton, statusButton, revokeButton,
+      objectiveInput, submitObjectiveButton, output
     );
     document.body.appendChild(panel);
 
@@ -613,7 +693,8 @@
     signOperatorLoginPayload,
     signedStatus,
     signedTaskHeaders,
-    submitQueuedTask
+    submitQueuedTask,
+    submitCognitiveTask
   });
 
   if (document.readyState === "loading") {
