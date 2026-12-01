@@ -36,6 +36,10 @@ export IAO_OIDC_REDIRECT_URI="https://alejandrofrigo.github.io/IAO/"
 export IAO_OIDC_RETURN_URI="https://alejandrofrigo.github.io/IAO/"
 export IAO_OIDC_ALLOWED_ENDPOINT_HOSTS="<issuer-host>"
 export IAO_CORS_ORIGINS="https://alejandrofrigo.github.io"
+# Select the authorized model provider; inject MODEL_API_KEY from the host secret manager.
+export MODEL_PROVIDER="openai"
+export MODEL_ID="gpt-4.1-mini"
+# MODEL_API_KEY must be present in the process environment from the secret manager.
 docker compose -f compose.production.yaml config --quiet
 docker compose -f compose.production.yaml up -d --build
 ```
