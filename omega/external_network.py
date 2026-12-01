@@ -371,6 +371,32 @@ class ExternalNetwork:
                         item = _candidate(raw, source.name)
                         if item is None:
                             continue
+                        # A signed IAO-GPT advertisement enriches inventory only.
+                        # It does not mark the peer identity-enrolled or grant tools.
+                        manifest = raw.get("gpt_capability_manifest")
+                        if manifest is not None:
+                            try:
+                                from omega.gpt_federation import verify_capability_manifest
+                                verified = verify_capability_manifest(manifest)
+                                if (verified.get("ok") is True
+                                        and verified.get("node_id") == item["node_id"]
+                                        and verified.get("node_family") == "iao_gpt"):
+                                    from urllib.parse import urlsplit
+                                    advertised = urlsplit(manifest["endpoint"])
+                                    discovered = urlsplit(item["origin"])
+                                    if (advertised.scheme == discovered.scheme == "https"
+                                            and advertised.hostname == discovered.hostname
+                                            and advertised.port == discovered.port):
+                                        item["gpt_federation"] = {
+                                            "manifest_verified": True,
+                                            "provider_class": verified["provider_class"],
+                                            "capabilities": verified["capabilities"],
+                                            "status": verified["status"],
+                                        }
+                            except Exception:
+                                # Invalid/untrusted advertisements remain ordinary
+                                # discovered candidates and never alter trust state.
+                                pass
                         totals["discovered"] += 1
                         previous = candidates.get(item["candidate_id"])
                         now = _utc()
