@@ -56,10 +56,49 @@ def _write_json(path, data):
     tmp.replace(path)
 
 
+def _gpt_shared_providers():
+    """Turn only live, signed GPT-shared chat endpoints into router candidates.
+
+    The catalog carries endpoint authority, never credentials. Authentication
+    remains an independently provisioned environment secret.
+    """
+    root = os.environ.get("IAO_GPT_SHARE_ROOT_PUBLIC_KEY", "").strip()
+    model = (os.environ.get("IAO_GPT_SHARED_MODEL_ID")
+             or os.environ.get("MODEL_ID", "")).strip()
+    if not root or not model:
+        return []
+    try:
+        from omega.gpt_share import configured_registry
+
+        inventory = configured_registry().status()
+    except Exception:
+        # A missing or unreadable trust root/inventory must not invent peers.
+        return []
+    result = []
+    for item in inventory.get("resources", []):
+        if (item.get("status") != "SHARED_BY_GPT"
+                or item.get("kind") != "api_endpoint"
+                or "chat.completions" not in item.get("capabilities", [])):
+            continue
+        endpoint = item.get("endpoint", "").rstrip("/")
+        if not endpoint.startswith("https://"):
+            continue
+        result.append({
+            "id": "gpt-share:" + item["resource_id"],
+            "url": endpoint,
+            "model": model,
+            "key_env": "MODEL_API_KEY",
+            "priority": -100,
+            "enabled": True,
+            "source": "signed_gpt_share",
+        })
+    return result
+
+
 def providers():
-    """Read configured gateways. Secrets are environment-variable references."""
+    """Combine operator-configured gateways with currently leased GPT shares."""
     data = _read_json(CONFIG, {"providers": []})
-    return [
+    configured = [
         p for p in data.get("providers", [])
         if isinstance(p, dict)
         and p.get("enabled", True)
@@ -68,6 +107,11 @@ def providers():
         and isinstance(p.get("model"), str)
         and p["model"].strip()
     ]
+    # A signed GPT share is prioritized, but never overrides an explicitly
+    # configured provider with the same identifier.
+    existing = {p.get("id") for p in configured}
+    shared = [p for p in _gpt_shared_providers() if p["id"] not in existing]
+    return shared + configured
 
 
 def health():
