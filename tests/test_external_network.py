@@ -706,3 +706,29 @@ def test_p2p_dial_scheduler_round_robins_beyond_first_twenty_peers(tmp_path, mon
     assert second["p2p_connect_attempted"] == 20
     assert len(second_batch) == 20
     assert len(first_batch | second_batch) == 25
+
+
+def test_safe_p2p_multiaddr_accepts_only_canonical_public_tcp_and_quic():
+    from omega.external_network import _safe_p2p_multiaddr
+
+    peer_id = "12D3KooWJ5xExamplePeerIdentifier"
+    tcp = f"/ip4/8.8.8.8/tcp/4001/p2p/{peer_id}"
+    quic = f"/ip6/2001:4860:4860::8888/udp/4001/quic-v1/p2p/{peer_id}"
+    assert _safe_p2p_multiaddr(tcp, peer_id) == tcp
+    assert _safe_p2p_multiaddr(quic, peer_id) == quic
+
+
+def test_safe_p2p_multiaddr_rejects_dns_private_malformed_and_wrong_peer():
+    from omega.external_network import _safe_p2p_multiaddr
+
+    peer_id = "12D3KooWJ5xExamplePeerIdentifier"
+    invalid = (
+        f"/dns4/example.org/tcp/4001/p2p/{peer_id}",
+        f"/ip4/127.0.0.1/tcp/4001/p2p/{peer_id}",
+        f"/ip4/8.8.8.8/udp/4001/p2p/{peer_id}",
+        f"/ip4/8.8.8.8/tcp/4001/quic-v1/p2p/{peer_id}",
+        f"/ip4/8.8.8.8/tcp/4001/p2p/{peer_id}/p2p/other",
+        f"/ip4/8.8.8.8/tcp/70000/p2p/{peer_id}",
+        f"/ip4/8.8.8.8/tcp/4001/p2p/not-the-expected-peer",
+    )
+    assert all(_safe_p2p_multiaddr(value, peer_id) is None for value in invalid)
