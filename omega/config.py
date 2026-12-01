@@ -28,9 +28,9 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
     model_adapter = e.get(
         "MODEL_ADAPTER", e.get("MODEL_PROVIDER", "disabled")
     ).strip().lower()
-    allowed_adapters = {"disabled", "anthropic", "gemini", "groq"}
+    allowed_adapters = {"disabled", "anthropic", "gemini", "groq", "openai"}
     if model_adapter not in allowed_adapters:
-        raise ValueError("MODEL_ADAPTER must be disabled, anthropic, gemini, or groq")
+        raise ValueError("MODEL_ADAPTER must be disabled, anthropic, gemini, groq, or openai")
     provider = e.get("MODEL_PROVIDER", "").strip().lower()
     if model_adapter != "disabled" and provider and provider != model_adapter:
         raise ValueError("MODEL_ADAPTER and MODEL_PROVIDER must match")
