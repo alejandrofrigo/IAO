@@ -87,3 +87,52 @@ class GPTShareReceiverTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_signed_gpt_chat_share_is_consumed_by_iao_model_router(tmp_path, monkeypatch):
+    import json
+    import os
+    import time
+    from omega import llm_router
+
+    public = self_public = Ed25519PrivateKey.generate().public_key()
+    private = Ed25519PrivateKey.generate()
+    public_bytes = private.public_key().public_bytes_raw()
+    state = tmp_path / "state"
+    monkeypatch.setenv("IAO_STATE_DIR", str(state))
+    monkeypatch.setenv("IAO_GPT_SHARE_ROOT_PUBLIC_KEY", public_bytes.hex())
+    monkeypatch.setenv("IAO_GPT_SHARED_MODEL_ID", "gpt-production-model")
+    monkeypatch.setenv("MODEL_API_KEY", "secret-from-runtime")
+    config = tmp_path / "providers.json"
+    config.write_text(json.dumps({"providers": []}), encoding="utf-8")
+    monkeypatch.setattr(llm_router, "CONFIG", config)
+
+    registry = GPTShareRegistry(state / "gpt-shared-resources.sqlite3", public_bytes.hex())
+    now = int(time.time())
+    body = {
+        "schema": "iao-gpt-shared-resources",
+        "version": 1,
+        "issuer_id": hashlib.sha256(public_bytes).hexdigest(),
+        "sequence": 1,
+        "issued_at": now,
+        "expires_at": now + 600,
+        "resources": [{
+            "resource_id": "gpt-primary-chat",
+            "kind": "api_endpoint",
+            "endpoint": "https://api.openai.com/v1",
+            "capabilities": ["chat.completions"],
+            "consent": True,
+        }],
+        "revocations": [],
+    }
+    catalog = {**body, "signature": base64.b64encode(private.sign(_canonical(body))).decode("ascii")}
+    accepted = registry.accept(catalog, now=now)
+    assert accepted["ok"] is True
+
+    candidates = llm_router.providers()
+    assert candidates[0]["id"] == "gpt-share:gpt-primary-chat"
+    assert candidates[0]["url"] == "https://api.openai.com/v1"
+    assert candidates[0]["model"] == "gpt-production-model"
+    assert candidates[0]["key_env"] == "MODEL_API_KEY"
+    assert candidates[0]["source"] == "signed_gpt_share"
+    assert "secret-from-runtime" not in repr(candidates)
