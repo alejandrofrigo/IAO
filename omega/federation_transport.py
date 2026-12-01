@@ -556,7 +556,7 @@ def post_onion_federation_json(
     if not 0 < timeout <= 30 or not 1 <= max_bytes <= MAX_DISCOVERY_BYTES:
         raise FederationTransportError("INVALID_TRANSPORT_LIMIT")
     host, port, target = _parse_onion_url(url)
-    if target != "/fed/v1/message":
+    if target not in {"/fed/v1/message", "/fed/v1/handshake"}:
         raise FederationTransportError("INVALID_ONION_FEDERATION_PATH")
     proxy_host, proxy_port = _tor_proxy()
     try:
@@ -593,7 +593,7 @@ def post_onion_federation_json(
         if len(raw) > max_bytes:
             raise FederationTransportError("RESPONSE_TOO_LARGE")
         try:
-            decoded = json.loads(raw.decode("utf-8"))
+            decoded = _json_without_duplicate_keys(raw)
         except (UnicodeDecodeError, ValueError) as exc:
             raise FederationTransportError("INVALID_JSON_RESPONSE") from exc
         return response.status, decoded

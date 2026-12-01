@@ -10,22 +10,41 @@ services:
     ports:
       # Keep the application private; terminate HTTPS at a host reverse proxy.
       - "127.0.0.1:8080:8080"
+      # Open libp2p/IPFS swarm ports for inbound and outbound peers.
+      - "4001:4001/tcp"
+      - "4001:4001/udp"
     environment:
       APP_ENV: production
       HOST: 0.0.0.0
       PORT: "8080"
       IAO_STATE_DIR: /var/lib/iao
       IAO_CORPUS_DIR: /app/knowledge
-      OMEGA_TOKEN_SIGNING_KEY: ${OMEGA_TOKEN_SIGNING_KEY:?Set OMEGA_TOKEN_SIGNING_KEY}
+      IAO_NETWORK_DISCOVERY_CONFIG: /app/config/network-discovery.production.json
+      IAO_TOR_SOCKS_HOST: 127.0.0.1
+      IAO_TOR_SOCKS_PORT: "9050"
+      IAO_TOR_HIDDEN_SERVICE_HOSTNAME_FILE: /run/iao-onion/hostname
+      IAO_FEDERATION_PUBLIC_PEERING: "true"
+      IAO_EXTERNAL_NETWORK_INTERVAL: "300"
+      # Must match the production OIDC session issuer contract from PR #24.
+      IAO_SESSION_SIGNING_KEY: ${IAO_SESSION_SIGNING_KEY:?Set IAO_SESSION_SIGNING_KEY}
       AUDIT_HMAC_KEY: ${AUDIT_HMAC_KEY:?Set AUDIT_HMAC_KEY}
+      IAO_OIDC_ISSUER: ${IAO_OIDC_ISSUER:?Set IAO_OIDC_ISSUER}
+      IAO_OIDC_CLIENT_ID: ${IAO_OIDC_CLIENT_ID:?Set IAO_OIDC_CLIENT_ID}
+      IAO_OIDC_REDIRECT_URI: ${IAO_OIDC_REDIRECT_URI:?Set IAO_OIDC_REDIRECT_URI}
+      IAO_OIDC_RETURN_URI: ${IAO_OIDC_RETURN_URI:?Set IAO_OIDC_RETURN_URI}
+      IAO_OIDC_ALLOWED_ENDPOINT_HOSTS: ${IAO_OIDC_ALLOWED_ENDPOINT_HOSTS:-}
+      # One-time bootstrap values are injected only during initial enrollment.
+      IAO_OPERATOR_BOOTSTRAP_CODE: ${IAO_OPERATOR_BOOTSTRAP_CODE:-}
+      IAO_OPERATOR_BOOTSTRAP_EXPIRES_AT: ${IAO_OPERATOR_BOOTSTRAP_EXPIRES_AT:-}
+      IAO_DEVICE_ENROLLMENT_CODE: ${IAO_DEVICE_ENROLLMENT_CODE:-}
       IAO_CORS_ORIGINS: ${IAO_CORS_ORIGINS:?Set IAO_CORS_ORIGINS to the public chat origin}
       IAO_AUTONOMY_WORKER_ENABLED: "false"
       IAO_COGNITIVE_WORKER_ENABLED: "false"
       IAO_CONSTRUCTION_PLANNER_ENABLED: "false"
-      MODEL_ADAPTER: ${MODEL_PROVIDER:-disabled}
-      MODEL_PROVIDER: ${MODEL_PROVIDER:-disabled}
-      MODEL_ID: ${MODEL_ID:-unconfigured}
-      MODEL_API_KEY: ${MODEL_API_KEY:-}
+      MODEL_ADAPTER: ${MODEL_PROVIDER:?Set MODEL_PROVIDER (openai, anthropic, gemini, or groq)}
+      MODEL_PROVIDER: ${MODEL_PROVIDER:?Set MODEL_PROVIDER (openai, anthropic, gemini, or groq)}
+      MODEL_ID: ${MODEL_ID:?Set MODEL_ID for the selected provider}
+      MODEL_API_KEY: ${MODEL_API_KEY:?Set MODEL_API_KEY in the deployment secret environment}
       MODEL_TIMEOUT_SECONDS: ${MODEL_TIMEOUT_SECONDS:-30}
       MODEL_MAX_OUTPUT_TOKENS: ${MODEL_MAX_OUTPUT_TOKENS:-2048}
       # Keep retrying after repeated API crashes; Docker still supervises the container.
@@ -33,6 +52,8 @@ services:
       IAO_SUPERVISOR_STATE_DIR: /var/lib/iao/supervisor
     volumes:
       - iao-state:/var/lib/iao
+      - ./config/network-discovery.production.json:/app/config/network-discovery.production.json:ro
+      - onion-published:/run/iao-onion:ro
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=128m
@@ -53,6 +74,81 @@ services:
       timeout: 5s
       retries: 3
       start_period: 40s
+
+
+  # Tor shares the API network namespace so the API can use 127.0.0.1:9050
+  # and the v3 onion service can reach 127.0.0.1:8080 without exposing SOCKS.
+  tor:
+    build:
+      context: .
+      dockerfile: deploy/tor/Dockerfile
+    image: iao-tor:production
+    network_mode: "service:iao"
+    depends_on:
+      iao:
+        condition: service_started
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    volumes:
+      - tor-state:/var/lib/tor
+      - onion-published:/run/iao-onion
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Only needed for Tor to drop from the small root supervisor to debian-tor.
+    cap_add:
+      - SETUID
+      - SETGID
+      - DAC_READ_SEARCH
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import socket; s=socket.create_connection(('127.0.0.1',9050),timeout=3); s.close()"
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+
+  # Kubo runs in the same private namespace. Its API is loopback-only from the
+  # host's perspective (port 5001 is never published); only the swarm is open.
+  ipfs:
+    build:
+      context: .
+      dockerfile: deploy/ipfs/Dockerfile
+    image: iao-ipfs:production
+    network_mode: "service:iao"
+    depends_on:
+      iao:
+        condition: service_started
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    environment:
+      IPFS_PATH: /data/ipfs
+      IPFS_PROFILE: server
+    command: ["daemon", "--migrate=true", "--enable-gc", "--routing=dhtclient"]
+    volumes:
+      - ipfs-data:/data/ipfs
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "ipfs", "id"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
 
 
   iao-construction-worker:
@@ -78,10 +174,10 @@ services:
       IAO_AUTONOMY_INTERVAL_SECONDS: ${IAO_AUTONOMY_INTERVAL_SECONDS:-30}
       IAO_COGNITIVE_LEASE_SECONDS: ${IAO_COGNITIVE_LEASE_SECONDS:-90}
       IAO_CONSTRUCTION_PLANNER_INTERVAL_SECONDS: ${IAO_CONSTRUCTION_PLANNER_INTERVAL_SECONDS:-86400}
-      MODEL_ADAPTER: ${MODEL_PROVIDER:-disabled}
-      MODEL_PROVIDER: ${MODEL_PROVIDER:-disabled}
-      MODEL_ID: ${MODEL_ID:-unconfigured}
-      MODEL_API_KEY: ${MODEL_API_KEY:-}
+      MODEL_ADAPTER: ${MODEL_PROVIDER:?Set MODEL_PROVIDER (openai, anthropic, gemini, or groq)}
+      MODEL_PROVIDER: ${MODEL_PROVIDER:?Set MODEL_PROVIDER (openai, anthropic, gemini, or groq)}
+      MODEL_ID: ${MODEL_ID:?Set MODEL_ID for the selected provider}
+      MODEL_API_KEY: ${MODEL_API_KEY:?Set MODEL_API_KEY in the deployment secret environment}
       MODEL_TIMEOUT_SECONDS: ${MODEL_TIMEOUT_SECONDS:-30}
       MODEL_MAX_OUTPUT_TOKENS: ${MODEL_MAX_OUTPUT_TOKENS:-2048}
       IAO_SUPERVISOR_MAX_RESTARTS: "unlimited"
@@ -113,3 +209,9 @@ volumes:
   iao-state:
     # Docker-managed persistent volume; survives container replacement.
     # Back it up independently before host maintenance or migration.
+  tor-state:
+    # Persistent Tor v3 onion-service private key and relay state.
+  onion-published:
+    # Contains only the public onion hostname, never the hidden-service key.
+  ipfs-data:
+    # Persistent Kubo repository and peer identity.

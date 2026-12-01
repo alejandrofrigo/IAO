@@ -1,0 +1,19 @@
+{
+  "github": {
+    "enabled": false
+  },
+  "https_feeds": [],
+  "signed_directories": [],
+  "tor_onion_feeds": [],
+  "ipfs": {
+    "enabled": true,
+    "api": "http://127.0.0.1:5001"
+  },
+  "libp2p": {
+    "enabled": true
+  },
+  "nostr": {
+    "enabled": false,
+    "relays": []
+  }
+}

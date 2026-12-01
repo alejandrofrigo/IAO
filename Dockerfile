@@ -7,14 +7,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOST=0.0.0.0 \
     PORT=8080 \
     IAO_STATE_DIR=/var/lib/iao \
-    IAO_CORPUS_DIR=/app/knowledge
+    IAO_CORPUS_DIR=/app/knowledge \
+    IAO_NETWORK_DISCOVERY_CONFIG=/app/config/network-discovery.production.json \
+    IAO_EXTERNAL_NETWORK_INTERVAL=300
 
 WORKDIR /app
 
 COPY pyproject.toml README.md ./
 COPY apps ./apps
 COPY omega ./omega
+COPY scripts ./scripts
 COPY docs/corpus ./knowledge
+COPY config/network-discovery.production.json /app/config/network-discovery.production.json
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential libgmp-dev libgmp10 \

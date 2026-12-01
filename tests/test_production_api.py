@@ -1,17 +1,31 @@
 """End-to-end API adapter tests against a real temporary SQLite store."""
+import base64
+import hashlib
 import json
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
-from pathlib import Path
 
 from apps.api import main
 from omega.cognitive_runtime import CognitiveQueue
 from omega.store import Store
+
+
+def _valid_onion_hostname():
+    public_key = bytes(range(32))
+    version = bytes([3])
+    checksum = hashlib.sha3_256(
+        b".onion checksum" + public_key + version
+    ).digest()[:2]
+    return (
+        base64.b32encode(public_key + checksum + version).decode().lower()
+        + ".onion"
+    )
 
 
 def configured_client(monkeypatch, tmp_path):
@@ -345,6 +359,17 @@ def test_federation_publication_is_exposed_only_with_explicit_opt_in(monkeypatch
     assert offered.json()["consent"] is True
     assert offered.json()["endpoint"] == "https://node.example.org/fed/v1/message"
 
+    monkeypatch.delenv("IAO_FEDERATION_PUBLIC_ORIGIN")
+    hostname_file = tmp_path / "tor" / "hostname"
+    hostname_file.parent.mkdir()
+    hostname = _valid_onion_hostname()
+    hostname_file.write_text(hostname + "\n", encoding="ascii")
+    monkeypatch.setenv("IAO_TOR_HIDDEN_SERVICE_HOSTNAME_FILE", str(hostname_file))
+    onion = client.get("/.well-known/iao-federation.json")
+    assert onion.status_code == 200
+    assert onion.json()["consent"] is True
+    assert onion.json()["endpoint"] == "http://" + hostname + "/fed/v1/message"
+
 
 def test_federation_handshake_enforces_bounded_content_length(monkeypatch, tmp_path):
     class StubNode:
@@ -493,12 +518,16 @@ def test_nonproduction_runtime_keeps_development_key_compatibility(monkeypatch):
 
 
 
-def test_production_readiness_blocks_development_secret_even_with_audit_key(monkeypatch):
+def test_production_readiness_blocks_development_secret_even_with_audit_key(monkeypatch, tmp_path):
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("OMEGA_DEV_TOKEN_KEY", "development-secret-" + "d" * 48)
     monkeypatch.delenv("OMEGA_TOKEN_SIGNING_KEY", raising=False)
     monkeypatch.setenv("AUDIT_HMAC_KEY", "audit-secret-" + "a" * 48)
+    monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("IAO_CORPUS_DIR", str(tmp_path / "corpus"))
+    (tmp_path / "corpus").mkdir()
     main._service = None
+    main._federation_node = None
     with TestClient(main.app) as client:
         assert client.get("/health/live").status_code == 200
         response = client.get("/health/ready")
@@ -589,3 +618,64 @@ def test_existing_federation_identity_restarts_workers_after_api_restart(monkeyp
     ]
     assert calls[0][1] is node
     assert calls[2][2] is node
+
+
+
+def test_public_federation_plane_starts_without_production_chat_auth(monkeypatch, tmp_path):
+    from omega import external_network, federation_autojoin, federation_discovery
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("OMEGA_DEV_TOKEN_KEY", "d" * 64)
+    monkeypatch.setenv("AUDIT_HMAC_KEY", "a" * 64)
+    monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("IAO_CORPUS_DIR", str(tmp_path / "corpus"))
+    monkeypatch.setenv("IAO_FEDERATION_PUBLIC_PEERING", "true")
+    hostname_file = tmp_path / "onion" / "hostname"
+    hostname_file.parent.mkdir()
+    hostname = _valid_onion_hostname()
+    hostname_file.write_text(hostname + "\n", encoding="ascii")
+    monkeypatch.setenv("IAO_TOR_HIDDEN_SERVICE_HOSTNAME_FILE", str(hostname_file))
+
+    monkeypatch.setattr(federation_autojoin, "start_federation_autojoin", lambda *a, **k: False)
+    monkeypatch.setattr(federation_discovery, "start_federation_discovery", lambda *a, **k: False)
+    monkeypatch.setattr(external_network, "start_external_network", lambda *a, **k: False)
+    main._service = None
+    main._federation_node = None
+    (tmp_path / "corpus").mkdir()
+
+    with TestClient(main.app) as client:
+        assert client.get("/health/ready").status_code == 503
+        publication = client.get("/.well-known/iao-federation.json")
+        assert publication.status_code == 200
+        assert publication.json()["endpoint"] == (
+            "http://" + hostname + "/fed/v1/message"
+        )
+        assert client.get("/fed/v1/identity").status_code == 200
+        status = client.get("/fed/v1/status")
+        assert status.status_code == 200
+        assert status.json()["onion_service_published"] is True
+        assert status.json()["private_chat_authentication"] == "BLOCKED_UNTIL_OIDC_ACCEPTED"
+        assert status.json()["peer_trust_confirmed"] is False
+        assert status.json()["auto_enrollment_enabled"] is False
+
+    # Public federation has its own read-only store/registry path; it does not
+    # silently enable the operator-authenticated chat service.
+    assert main._service is None
+    assert main._runtime_startup_status["reason"] == "PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED"
+
+
+
+def test_federation_health_distinguishes_verified_onion_identity_from_peer_trust(monkeypatch):
+    from omega import external_network
+
+    monkeypatch.setattr(external_network, "network_status", lambda *_: {
+        "status": "observed",
+        "verified_onion_peer_count": 1,
+        "external_connectivity_confirmed": True,
+        "cryptographic_trust_confirmed": False,
+    })
+    health = main._federation_worker_health()
+    assert health["status"] == "onion_identity_verified_unenrolled"
+    assert health["verified_onion_peer_count"] == 1
+    assert health["peer_connectivity_confirmed"] is True
+    assert health["peer_trust_confirmed"] is False

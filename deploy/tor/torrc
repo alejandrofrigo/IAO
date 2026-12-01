@@ -1,0 +1,16 @@
+User debian-tor
+DataDirectory /var/lib/tor
+
+# Local-only SOCKS proxy. Onion hostnames are resolved remotely through Tor.
+SocksPort 127.0.0.1:9050 IsolateSOCKSAuth
+SocksPolicy accept 127.0.0.1
+SocksPolicy reject *
+
+# Publish this IAO node as a Tor v3 onion service.
+HiddenServiceDir /var/lib/tor/iao
+HiddenServiceVersion 3
+HiddenServicePort 80 127.0.0.1:8080
+
+# This is an onion-service client, not an exit relay.
+ExitPolicy reject *:*
+Log notice stdout

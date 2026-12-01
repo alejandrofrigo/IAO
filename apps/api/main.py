@@ -6,26 +6,30 @@ this module never silently creates a replacement audit identity.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
+import stat
 import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 
 def _runtime_token_key() -> str:
     """Use a dedicated signing secret in production; keep the dev key dev-only."""
     app_env = os.environ.get("APP_ENV", "development").strip().lower()
     if app_env == "production":
-        # This FastAPI entrypoint must enforce the same production boundary as
-        # omega.server. A local HMAC bearer token is not an OIDC identity provider.
-        # Do not let a production Compose deployment bypass operator identity gates.
-        raise RuntimeError("PRODUCTION_OIDC_AUTH_NOT_IMPLEMENTED")
+        # Sessions are issued only after OIDC identity plus root/device proof.
+        key = os.environ.get("IAO_SESSION_SIGNING_KEY", "")
+        if len(key) < 32:
+            raise RuntimeError("PRODUCTION_SESSION_SIGNING_KEY_NOT_CONFIGURED")
+        return key
     return os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
 
 
@@ -38,6 +42,34 @@ async def _runtime_lifespan(_app):
         token_key = _runtime_token_key()
     except RuntimeError as exc:
         _runtime_startup_status = {"status": "blocked", "reason": str(exc)}
+        if str(exc) == "PRODUCTION_SESSION_SIGNING_KEY_NOT_CONFIGURED":
+            # Keep the public, read-only federation plane independently reachable.
+            # This does not create an operator session or unlock private API routes.
+            try:
+                _ensure_federation(None)
+            except Exception as federation_error:
+                _runtime_startup_status = {
+                    "status": "blocked",
+                    "reason": "PRODUCTION_SESSION_SIGNING_KEY_NOT_CONFIGURED",
+                    "federation": type(federation_error).__name__,
+                }
+            try:
+                yield
+            finally:
+                for module_name, stop_name in (
+                    ("omega.federation_autojoin", "stop_federation_autojoin"),
+                    ("omega.federation_discovery", "stop_federation_discovery"),
+                    ("omega.external_network", "stop_external_network"),
+                ):
+                    try:
+                        module = __import__(module_name, fromlist=[stop_name])
+                        getattr(module, stop_name)(timeout=10)
+                    except Exception:
+                        pass
+                _federation_worker_status.update({
+                    "autojoin": False, "discovery": False, "external_network": False,
+                })
+            return
         yield
         return
     if (len(token_key) >= 32
@@ -89,6 +121,9 @@ async def _runtime_lifespan(_app):
 
 
 app = FastAPI(title="IAO API", version="11.2.0", lifespan=_runtime_lifespan)
+
+from apps.api.oidc_routes import router as oidc_router
+app.include_router(oidc_router)
 _service = None
 _device_authority = None
 _federation_node = None
@@ -518,8 +553,8 @@ async def _device_json(request: Request):
     return payload if isinstance(payload, dict) else None
 
 
-def _ensure_federation(service):
-    """Create the local federation identity and ensure its workers are running."""
+def _ensure_federation(service=None):
+    """Create the public read-only federation plane independently of chat auth."""
     global _federation_node
     with _federation_lock:
         state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
@@ -528,15 +563,37 @@ def _ensure_federation(service):
             from omega.federation import Node
             from omega.federation_identity import load_or_create_key
             from omega.federation_ledger import FederationLedger
-    
+
+            if service is not None:
+                federation_store = service.store
+                federation_registry = service.registry
+            else:
+                audit_key = os.environ.get("AUDIT_HMAC_KEY", "")
+                if len(audit_key) < 32:
+                    raise RuntimeError("FEDERATION_AUDIT_KEY_NOT_CONFIGURED")
+                from omega.store import Store
+                from omega.tools.knowledge_search import KnowledgeCorpus
+                from omega.tools.registry import ToolRegistry, ToolSpec
+
+                corpus_dir = Path(os.environ.get("IAO_CORPUS_DIR", "/app/knowledge"))
+                corpus = KnowledgeCorpus(corpus_dir)
+                federation_store = Store(
+                    state_dir / "omega.db", audit_key=audit_key.encode("utf-8")
+                )
+                federation_registry = ToolRegistry()
+                federation_registry.register(ToolSpec(
+                    "knowledge.search", "1.0.0", "knowledge.search", "READ_ONLY", 5.0,
+                    corpus.validate_input, corpus.run, corpus.verify,
+                ))
+
             key = load_or_create_key(state_dir / "federation-node-ed25519.key")
             ledger = FederationLedger(
                 state_dir / "federation-audit.jsonl",
                 state_dir / "federation-audit.key",
             )
             node = Node(
-                service.store,
-                service.registry,
+                federation_store,
+                federation_registry,
                 key=key,
                 peer_store_path=state_dir / "federation-peers.json",
                 audit_fn=ledger.append,
@@ -546,7 +603,7 @@ def _ensure_federation(service):
                 capabilities=sorted(node.served),
             )
             _federation_node = node
-    
+
         starters = (
             ("autojoin", "omega.federation_autojoin", "start_federation_autojoin"),
             ("discovery", "omega.federation_discovery", "start_federation_discovery"),
@@ -566,18 +623,18 @@ def _ensure_federation(service):
             except Exception as exc:
                 _federation_worker_status[status_key] = False
                 try:
-                    service.store.audit(
-                        "system", "FEDERATION_WORKER_START_FAILED",
-                        status_key, error_type=type(exc).__name__,
-                    )
+                    if service is not None:
+                        service.store.audit(
+                            "system", "FEDERATION_WORKER_START_FAILED",
+                            status_key, error_type=type(exc).__name__,
+                        )
                 except Exception:
                     pass
         return node
 
 
 def _get_federation_node():
-    service = _get_service()
-    return _ensure_federation(service)
+    return _ensure_federation(None)
 
 
 def _get_service():
@@ -647,11 +704,46 @@ def federation_contract():
         return _federation_json(503, {"error": "FEDERATION_UNAVAILABLE"})
 
 
+def _federation_public_origin() -> str:
+    """Resolve an explicitly configured origin or the Tor-published v3 hostname."""
+    origin = os.environ.get("IAO_FEDERATION_PUBLIC_ORIGIN", "").strip().rstrip("/")
+    if origin:
+        return origin
+    hostname_file = os.environ.get("IAO_TOR_HIDDEN_SERVICE_HOSTNAME_FILE", "").strip()
+    if not hostname_file:
+        return ""
+    path = Path(hostname_file)
+    try:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 100:
+            return ""
+        hostname = path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return ""
+    if (len(hostname) != 62 or not hostname.endswith(".onion")
+            or any(char not in "abcdefghijklmnopqrstuvwxyz234567"
+                   for char in hostname[:-6])):
+        return ""
+    try:
+        decoded = base64.b32decode(hostname[:-6].upper())
+    except Exception:
+        return ""
+    if len(decoded) != 35 or decoded[34] != 3:
+        return ""
+    checksum = hashlib.sha3_256(
+        b".onion checksum" + decoded[:32] + bytes([3])
+    ).digest()[:2]
+    if decoded[32:34] != checksum:
+        return ""
+    return "http://" + hostname
+
+
+@app.get("/.well-known/iao-federation.json")
 @app.get("/fed/v1/publication")
 def federation_publication():
     try:
         node = _get_federation_node()
-        origin = os.environ.get("IAO_FEDERATION_PUBLIC_ORIGIN", "").strip().rstrip("/")
+        origin = _federation_public_origin()
         if os.environ.get("IAO_FEDERATION_PUBLIC_PEERING", "").lower() != "true" or not origin:
             return _federation_json(404, {"error": "PUBLIC_PEERING_NOT_OFFERED"})
         from omega.federation_transport import validate_public_federation_origin
@@ -672,6 +764,53 @@ def federation_identity():
         return _federation_json(200, _get_federation_node().identity_document())
     except Exception:
         return _federation_json(503, {"error": "FEDERATION_UNAVAILABLE"})
+
+
+@app.get("/fed/v1/status")
+def federation_status():
+    """Expose aggregate P2P health without peer addresses, secrets or trust grants."""
+    try:
+        node = _get_federation_node()
+        from omega.external_network import network_status
+        state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+        discovery = network_status(state_dir / "external-network")
+        workers = _federation_worker_health()
+        verified_onion_peers = int(discovery.get("verified_onion_peer_count", 0))
+        return _federation_json(200, {
+            "protocol": "iao-federation-status",
+            "version": 1,
+            "node_id": node.node_id,
+            "status": (
+                "ONION_IDENTITY_VERIFIED_UNENROLLED"
+                if verified_onion_peers else "DISCOVERING_OR_UNVERIFIED"
+            ),
+            "onion_service_published": (
+                os.environ.get("IAO_FEDERATION_PUBLIC_PEERING", "").lower() == "true"
+                and bool(_federation_public_origin())
+            ),
+            "candidate_count": int(discovery.get("candidate_count", 0)),
+            "p2p_peer_count": int(discovery.get("p2p_peer_count", 0)),
+            "protocol_peer_count": int(discovery.get("protocol_peer_count", 0)),
+            "verified_onion_peer_count": verified_onion_peers,
+            "external_connectivity_confirmed": (
+                discovery.get("external_connectivity_confirmed") is True
+            ),
+            "peer_trust_confirmed": False,
+            "auto_enrollment_enabled": False,
+            "remote_code_execution": False,
+            "private_data_access": False,
+            "workers": {
+                key: bool(value.get("worker_running"))
+                for key, value in workers.get("workers", {}).items()
+            },
+            "private_chat_authentication": (
+                "BLOCKED_UNTIL_OIDC_ACCEPTED"
+                if os.environ.get("APP_ENV", "").strip().lower() == "production"
+                else "NON_PRODUCTION"
+            ),
+        })
+    except Exception:
+        return _federation_json(503, {"error": "FEDERATION_STATUS_UNAVAILABLE"})
 
 
 @app.post("/fed/v1/handshake")
@@ -755,12 +894,30 @@ def _federation_worker_health():
             "start_requested": bool(_federation_worker_status.get(key, False)),
             "worker_running": running,
         }
+    verified_onion_peers = 0
+    peer_connectivity_confirmed = False
+    try:
+        from omega.external_network import network_status
+        state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+        discovery = network_status(state_dir / "external-network")
+        verified_onion_peers = int(discovery.get("verified_onion_peer_count", 0))
+        peer_connectivity_confirmed = (
+            discovery.get("external_connectivity_confirmed") is True
+        )
+    except Exception:
+        pass
     return {
-        "status": "running_unverified" if any(
-            item["worker_running"] for item in workers.values()
-        ) else "not_running",
+        "status": (
+            "onion_identity_verified_unenrolled"
+            if peer_connectivity_confirmed else
+            "running_unverified" if any(
+                item["worker_running"] for item in workers.values()
+            ) else "not_running"
+        ),
         "workers": workers,
-        "peer_connectivity_confirmed": False,
+        "verified_onion_peer_count": verified_onion_peers,
+        "peer_connectivity_confirmed": peer_connectivity_confirmed,
+        # Identity verification over Tor is not operator-approved federation trust.
         "peer_trust_confirmed": False,
     }
 
@@ -855,7 +1012,13 @@ def ready():
         "operator_session_association": "api_available_read_only",
         "operator_root_bootstrap": "out_of_band_configurable_not_verified",
         "privileged_device_commands": "disabled",
-        "identity_provider": "hmac_token_auth_oidc_unconfigured",
+        "identity_provider": (
+            "oidc_flow_configured_live_provider_and_operator_login_unverified"
+            if all(os.environ.get(name, "").strip() for name in (
+                "IAO_OIDC_ISSUER", "IAO_OIDC_CLIENT_ID", "IAO_OIDC_REDIRECT_URI",
+                "IAO_OIDC_RETURN_URI", "IAO_SESSION_SIGNING_KEY",
+            )) else "oidc_provider_or_session_signing_key_not_configured"
+        ),
         "independent_federation": _federation_worker_health(),
         "model_provider": (
             "configured_unverified"

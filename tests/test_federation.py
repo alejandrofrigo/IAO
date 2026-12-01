@@ -150,6 +150,22 @@ class IdentityChallengeVerificationTests(FedBase):
         status, payload = self.b.answer_challenge(raw)
         self.assertEqual((status, payload["error"]), (400, "INVALID_CHALLENGE"))
 
+    def test_public_identity_challenge_is_rate_limited(self):
+        self.b.rate = 1
+        request = {
+            "v": 1,
+            "from": self.a.node_id,
+            "to": self.b.node_id,
+            "nonce": "f" * 64,
+            "ts": self.clock(),
+        }
+        first_status, _ = self.b.answer_challenge(json.dumps(request).encode())
+        request["nonce"] = "e" * 64
+        second_status, second = self.b.answer_challenge(json.dumps(request).encode())
+        self.assertEqual(first_status, 200)
+        self.assertEqual((second_status, second["error"]), (429, "RATE_LIMITED"))
+
+
     def test_boolean_challenge_request_version_is_rejected(self):
         request = {
             "v": True,
@@ -180,6 +196,16 @@ class IdentityChallengeVerificationTests(FedBase):
         body["node_id"] = self.a.node_id
         forged = {**body, "sig": _sign(self.b.key, body)["sig"]}
         self.assertFalse(Node.verify_publication(forged))
+
+    def test_signed_publication_identifies_chatgpt_compatible_node_family(self):
+        publication = self.b.identity_publication(
+            "https://node.example.org", consent=True,
+            node_family="chatgpt_compatible",
+        )
+        self.assertEqual(publication["node_family"], "chatgpt_compatible")
+        self.assertTrue(Node.verify_publication(publication))
+        tampered = {**publication, "node_family": "official_openai"}
+        self.assertFalse(Node.verify_publication(tampered))
 
 
 class HappyAndAuthTests(FedBase):

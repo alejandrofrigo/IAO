@@ -405,6 +405,13 @@ def test_post_federation_json_routes_onion_through_tor_socks(monkeypatch):
     assert calls[1][0:3] == ("POST", "/fed/v1/message", host)
     assert calls[-1] == ("closed",)
 
+    status, payload = transport.post_federation_json(
+        f"http://{host}/fed/v1/handshake", {"challenge": True}
+    )
+    assert status == 200
+    assert payload == {"ok": True}
+    assert calls[-2][0:3] == ("POST", "/fed/v1/handshake", host)
+    assert calls[-1] == ("closed",)
 
 
 def test_public_federation_origin_accepts_https_and_v3_onion_only():
@@ -521,4 +528,46 @@ def test_post_public_form_bounds_and_validates_request(monkeypatch):
         transport.post_public_form(
             "https://login.example.org/token", {"code": "x" * 100},
             max_bytes=10,
+        )
+
+
+
+def test_post_onion_federation_rejects_duplicate_json_keys(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(sys.modules, "socks", SimpleNamespace(SOCKS5=2))
+
+    class Response:
+        status = 200
+
+        def getheader(self, name):
+            return {
+                "Content-Type": "application/json",
+                "Content-Length": "27",
+            }.get(name)
+
+        def read(self, size=-1):
+            return b'{"accepted":true,"accepted":false}'
+
+    class Connection:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def request(self, *args, **kwargs):
+            pass
+
+        def getresponse(self):
+            return Response()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(transport, "_TorOnionHTTPConnection", Connection)
+    with pytest.raises(
+        transport.FederationTransportError, match="INVALID_JSON_RESPONSE"
+    ):
+        transport.post_onion_federation_json(
+            "http://" + "f" * 56 + ".onion/fed/v1/message",
+            {"v": 1, "payload": "test"},
         )

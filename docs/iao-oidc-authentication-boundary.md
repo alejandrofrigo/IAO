@@ -181,3 +181,108 @@ Provider-specific tenant/email policy must be explicit and must not replace
 root-key proof. The existing production guard stays closed until this complete
 chain and its integration tests are in place. No provider issuer/client has
 been configured, and no live provider login has been performed.
+
+
+## FastAPI browser-flow integration
+
+The API now mounts \`apps.api.oidc_routes\` and exposes:
+
+- \`GET /v1/oidc/start\`: loads the issuer/client/callback only from deployment
+  environment, fetches validated discovery metadata, creates a one-use
+  Authorization Code + PKCE S256 transaction, and redirects to the trusted
+  authorization endpoint.
+- \`GET /v1/oidc/callback\`: rejects duplicate and unexpected query parameters,
+  provider error responses, missing browser binding, and invalid/replayed
+  transactions; then exchanges the code and verifies the ID token using the
+  configured issuer and trusted JWKS cache.
+- The browser binding is a random server-issued \`__Secure-\` cookie with
+  Secure, HttpOnly, SameSite=Lax, a narrow \`/v1/oidc\` path, and a 300-second
+  lifetime. The callback clears it. Responses are no-store and the provider
+  subject is not returned to the browser.
+
+Required deployment variables are \`IAO_OIDC_ISSUER\`,
+\`IAO_OIDC_CLIENT_ID\`, \`IAO_OIDC_REDIRECT_URI\`, and optionally the exact
+comma-separated \`IAO_OIDC_ALLOWED_ENDPOINT_HOSTS\`. The redirect URI must be
+HTTPS and must exactly match the identity-provider registration. Transaction
+storage is under the persistent \`IAO_STATE_DIR/identity\` directory.
+
+**Authority boundary:** the callback itself grants no IAO authority. It
+creates a short-lived, one-use challenge only after validating the provider
+identity and checking the enrolled primary device. The public chat must then
+obtain signatures from the existing root and primary-device keys and submit
+them to `POST /v1/oidc/complete`. Only that endpoint can bind the exact
+issuer/subject pair and issue a 15-minute read-only session with no scopes.
+Production still fails closed when deployment secrets, provider configuration,
+root/device enrollment, or persistent state are absent. Privileged device
+commands remain disabled.
+
+
+## Dual-key operator association and OIDC session issuance
+
+The FastAPI flow now continues after the provider callback:
+
+1. The callback verifies the OIDC authorization response and ID token, then
+   checks that the existing primary-device public key is still active.
+2. It creates a short-lived, one-use association challenge containing keyed
+   digests of the exact issuer and subject, the active root-key version, and
+   fingerprints of the already enrolled root and primary-device keys. The raw
+   issuer subject is never returned to the browser.
+3. The client must sign the canonical challenge payload with both the current
+   P-256 root key and the current primary-device key. The signatures use
+   separate domain prefixes.
+4. \`POST /v1/oidc/complete\` atomically verifies and consumes the challenge,
+   prevents a provider identity from being rebound to another root, binds the
+   device owner in DeviceAuthority, records only keyed identity digests, and
+   issues a 15-minute IAO bearer session with no scopes.
+5. The normal API authentication path verifies the exact issued session against
+   the active root version and stored session digest. Root rotation, revocation,
+   or a different bearer token invalidates the association.
+6. The legacy non-OIDC operator login challenge/completion endpoints are
+   explicitly blocked when \`APP_ENV=production\`. Production sessions require
+   \`IAO_SESSION_SIGNING_KEY\` (at least 32 characters); the development token
+   key is never used as a production fallback.
+
+New persistent tables hold keyed issuer/subject digests and short-lived
+dual-signature challenges. They do not store raw provider subjects, access
+tokens, or refresh tokens. The OIDC subject association is unique and bound to
+the active root key version. The resulting operator session is read-only:
+scopes are empty and privileged device commands remain disabled.
+
+## Deployment and acceptance requirements still outstanding
+
+Set \`APP_ENV=production\`, \`IAO_SESSION_SIGNING_KEY\` (32+ random characters),
+\`IAO_OIDC_ISSUER\`, \`IAO_OIDC_CLIENT_ID\`, \`IAO_OIDC_REDIRECT_URI\`,
+\`AUDIT_HMAC_KEY\`, and persistent \`IAO_STATE_DIR\`. Register the exact
+HTTPS callback URI with the selected OIDC provider. Configure the existing
+one-time operator-root bootstrap and device-enrollment process out of band
+before attempting login. Never put private keys or bootstrap codes in GitHub
+source files or public Pages.
+
+The implementation remains fail-closed if the provider, signing key, root,
+device, or audit configuration is missing. A successful local test is not a
+live provider acceptance test. Production acceptance still requires running
+the full test suite and GitHub Actions, configuring the real issuer/client,
+performing an actual browser login on the authorized phone, verifying session
+revocation/root rotation and audit events, and confirming the deployed
+readiness report. No production deployment or live IdP login is claimed.
+
+
+## Public chat browser handoff
+
+The provider callback now redirects only to the exact deployment-configured
+\`IAO_OIDC_RETURN_URI\` (HTTPS, with no query or fragment). It places the
+short-lived opaque challenge handle and its signed payload in the URL fragment,
+which is not sent in the subsequent HTTP request. The public chat's
+\`web/operator-identity.js\` removes the fragment from browser history, signs
+the payload with the non-exportable root key in IndexedDB, asks
+\`web/device-authority.js\` to sign it with the non-exportable primary-device
+key, posts both signatures to \`/v1/oidc/complete\`, and activates the returned
+read-only session through the existing session manager. The UI exposes a
+dedicated OIDC login action; the legacy local login action is labeled
+development-only and its API endpoints reject requests in production.
+
+\`IAO_OIDC_RETURN_URI\` must be the exact public chat page origin/path where the
+operator root and device keys were originally enrolled, so the browser can
+access the same-origin IndexedDB keys. It must be explicitly configured and
+must never be accepted from a callback query parameter. The API readiness
+gate now includes this return URI and the dedicated production signing key.
