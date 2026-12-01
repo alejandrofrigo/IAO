@@ -86,10 +86,6 @@ class GPTShareReceiverTests(unittest.TestCase):
                          "GPT_SHARE_RESOURCE_ENDPOINT_INVALID")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def test_signed_gpt_chat_share_is_consumed_by_iao_model_router(tmp_path, monkeypatch):
     import json
     import time
@@ -135,3 +131,7 @@ def test_signed_gpt_chat_share_is_consumed_by_iao_model_router(tmp_path, monkeyp
     assert candidates[0]["key_env"] == "MODEL_API_KEY"
     assert candidates[0]["source"] == "signed_gpt_share"
     assert "secret-from-runtime" not in repr(candidates)
+
+
+if __name__ == "__main__":
+    unittest.main()
