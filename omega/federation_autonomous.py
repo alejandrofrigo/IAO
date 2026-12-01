@@ -383,12 +383,17 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
                     renewed += 1
             except Exception as exc:
                 existing_peer = fed_node.peers.get(item.get("node_id"))
-                existing_active = (
-                    isinstance(existing_peer, dict)
-                    and existing_peer.get("revoked") is not True
-                    and existing_peer.get("pubkey") == base64.b64encode(
+                try:
+                    expected_encoded_key = base64.b64encode(
                         bytes.fromhex(item["identity_publication"]["public_key"])
                     ).decode("ascii")
+                except (KeyError, TypeError, ValueError):
+                    expected_encoded_key = None
+                existing_active = (
+                    expected_encoded_key is not None
+                    and isinstance(existing_peer, dict)
+                    and existing_peer.get("revoked") is not True
+                    and existing_peer.get("pubkey") == expected_encoded_key
                 )
                 item["identity_verification"] = "FAILED"
                 item["enrollment_status"] = (
