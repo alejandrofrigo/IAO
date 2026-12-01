@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 
 MAX_CANDIDATES = 5000
 MAX_ITEMS = 1000
@@ -29,6 +29,7 @@ _THREAD: threading.Thread | None = None
 _STOP_EVENT: threading.Event | None = None
 _LAST_HEARTBEAT: str | None = None
 _LAST_WORKER_ERROR: str | None = None
+_LAST_WORKER_RESTARTS = 0
 
 
 def _utc() -> str:
@@ -146,13 +147,21 @@ def _candidate(raw: Any, source: str) -> dict[str, Any] | None:
             key: raw[key] for key in (
                 "protocol", "version", "node_id", "public_key", "endpoint",
                 "capabilities", "consent", "lease_expires_at", "issued_at", "sig",
+                "node_family",
             ) if key in raw
         }
     candidate_id = hashlib.sha256((node_id + "\0" + safe).encode()).hexdigest()
+    node_family = (
+        raw.get("node_family")
+        if raw.get("node_family") in {"iao", "chatgpt_compatible"}
+        else "unknown"
+    )
     candidate = {
         "candidate_id": candidate_id,
         "node_id": node_id,
         "origin": safe,
+        "node_family": node_family,
+        "node_family_verified": publication is not None and node_family == raw.get("node_family"),
         "source": source[:64],
         "advertised_capabilities": capabilities,
         "status": "DISCOVERED_UNVERIFIED",
@@ -408,12 +417,81 @@ class LocalP2PInventory:
         ]
 
 
+def _safe_p2p_multiaddr(value: Any, expected_peer_id: str) -> str | None:
+    """Allow only canonical public-IP TCP or QUIC peer multiaddresses.
+
+    DNS and relay multiaddresses are rejected. Kubo must not resolve a hostname
+    after validation, and the accepted transport grammar is deliberately narrow.
+    """
+    if (not isinstance(value, str) or not value.startswith("/")
+            or len(value) > 512 or any(ord(ch) < 33 or ord(ch) > 126 for ch in value)):
+        return None
+    parts = value.split("/")[1:]
+    if len(parts) not in (6, 7):
+        return None
+    address_protocol, address_value, transport, port_value = parts[:4]
+    try:
+        address = ipaddress.ip_address(address_value)
+    except ValueError:
+        return None
+    if (address_protocol not in {"ip4", "ip6"}
+            or address.version != (4 if address_protocol == "ip4" else 6)
+            or not address.is_global):
+        return None
+    if transport not in {"tcp", "udp"} or not port_value.isdigit():
+        return None
+    if not 1 <= int(port_value) <= 65535:
+        return None
+    if transport == "tcp":
+        if len(parts) != 6 or parts[4] != "p2p":
+            return None
+    else:
+        if len(parts) != 7 or parts[4:6] != ["quic-v1", "p2p"]:
+            return None
+    if parts[-1] != expected_peer_id:
+        return None
+    return value
+
+
+def _connect_ipfs_peer(api: str, peer_id: str, multiaddr: str, *, timeout: float = 8.0) -> bool:
+    """Ask the local Kubo daemon to dial a discovered peer; never trust/enroll it."""
+    parsed = urlsplit(api)
+    if (parsed.scheme != "http" or (parsed.hostname or "").lower() not in
+            {"127.0.0.1", "localhost", "::1"} or parsed.username or parsed.password
+            or parsed.path not in ("", "/") or parsed.query or parsed.fragment
+            or parsed.port not in (None, 5001)):
+        return False
+    safe_addr = _safe_p2p_multiaddr(multiaddr, peer_id)
+    if safe_addr is None:
+        return False
+    import urllib.request
+    request = urllib.request.Request(
+        api.rstrip("/") + "/api/v0/swarm/connect?" + urlencode({"arg": safe_addr}),
+        data=b"", method="POST", headers={"Content-Type": "application/json"},
+    )
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, new_url):
+            return None
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            payload = json.loads(response.read(65_537))
+        return response.status == 200 and isinstance(payload, dict)
+    except Exception:
+        return False
+
+
 class ExternalNetwork:
-    def __init__(self, state_dir: str | Path, sources: list[DiscoverySource]):
+    def __init__(
+        self, state_dir: str | Path, sources: list[DiscoverySource],
+        *, ipfs_api: str | None = None, auto_connect_p2p: bool = True,
+    ):
         self.state_dir = Path(state_dir)
         self.registry_path = self.state_dir / "registry.json"
         self.audit_path = self.state_dir / "events.jsonl"
         self.sources = sources
+        self.ipfs_api = ipfs_api
+        self.auto_connect_p2p = bool(auto_connect_p2p and ipfs_api)
 
     def _audit(self, event: str, **details: Any) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
@@ -473,7 +551,8 @@ class ExternalNetwork:
             p2p_peers = registry.setdefault("p2p_peers", {})
             protocol_peers = registry.setdefault("protocol_peers", {})
             totals = {"status": "COMPLETED", "sources": 0, "source_errors": 0,
-                      "discovered": 0, "added": 0, "refreshed": 0}
+                      "discovered": 0, "added": 0, "refreshed": 0,
+                      "p2p_connect_attempted": 0, "p2p_connected": 0}
             for source in self.sources:
                 totals["sources"] += 1
                 try:
@@ -561,6 +640,63 @@ class ExternalNetwork:
                     totals["source_errors"] += 1
                     self._audit("DISCOVERY_SOURCE_FAILED", source=source.name,
                                 error_type=type(exc).__name__)
+            # Automatically dial discovered public libp2p peers through local Kubo.
+            # A successful transport connection remains untrusted inventory.
+            if self.auto_connect_p2p and self.ipfs_api:
+                attempted = 0
+                peer_order = list(p2p_peers)
+                raw_cursor = registry.get("p2p_connect_cursor", 0)
+                cursor = (
+                    raw_cursor % len(peer_order)
+                    if peer_order and isinstance(raw_cursor, int)
+                    and not isinstance(raw_cursor, bool) and raw_cursor >= 0
+                    else 0
+                )
+                rotated_peer_ids = peer_order[cursor:] + peer_order[:cursor]
+                next_cursor = cursor
+                for examined, peer_id in enumerate(rotated_peer_ids, start=1):
+                    peer = p2p_peers[peer_id]
+                    next_cursor = (cursor + examined) % len(peer_order)
+                    if attempted >= 20:
+                        break
+                    if (not isinstance(peer, dict)
+                            or peer.get("source") not in {
+                                "libp2p_kad_dht", "ipfs_swarm", "local_p2p_inventory"
+                            }
+                            or peer.get("status") not in {
+                                "DISCOVERED_UNVERIFIED", "P2P_CONNECT_FAILED",
+                                "P2P_CONNECTED_UNVERIFIED", "P2P_ADDRESS_REJECTED"
+                            }):
+                        continue
+                    addrs = peer.get("multiaddrs", [])
+                    safe_addr = None
+                    if isinstance(addrs, list):
+                        for addr in addrs:
+                            safe_addr = _safe_p2p_multiaddr(addr, peer_id)
+                            if safe_addr:
+                                break
+                    if safe_addr is None:
+                        peer["status"] = "P2P_ADDRESS_REJECTED"
+                        continue
+                    attempted += 1
+                    totals["p2p_connect_attempted"] += 1
+                    connected = _connect_ipfs_peer(self.ipfs_api, peer_id, safe_addr)
+                    peer["status"] = "P2P_CONNECTED_UNVERIFIED" if connected else "P2P_CONNECT_FAILED"
+                    peer["last_connect_attempt"] = _utc()
+                    peer["identity_verified"] = False
+                    peer["enrolled"] = False
+                    peer["granted_capabilities"] = []
+                    peer["remote_code_execution"] = False
+                    peer["private_data_access"] = False
+                    if connected:
+                        totals["p2p_connected"] += 1
+                registry["p2p_connect_cursor"] = next_cursor
+                if attempted:
+                    self._audit(
+                        "P2P_AUTOMATIC_ASSIMILATION_CYCLE",
+                        attempted=totals["p2p_connect_attempted"],
+                        connected=totals["p2p_connected"], trust_granted=0,
+                    )
             # Age only unverified inventory. Enrolled/verified records are retained
             # for explicit lifecycle/revocation handling, never silently deleted.
             now_epoch = time.time()
@@ -576,7 +712,9 @@ class ExternalNetwork:
                     age = max(0.0, now_epoch - seen)
                     untrusted = (
                         item.get("status", "DISCOVERED_UNVERIFIED") in {
-                            "DISCOVERED_UNVERIFIED", "STALE_UNVERIFIED"
+                            "DISCOVERED_UNVERIFIED", "STALE_UNVERIFIED",
+                            "P2P_CONNECTED_UNVERIFIED", "P2P_CONNECT_FAILED",
+                            "P2P_ADDRESS_REJECTED"
                         }
                         and item.get("identity_verified") is not True
                         and item.get("enrolled") is not True
@@ -650,7 +788,19 @@ def build_network(state_dir: str | Path | None = None) -> ExternalNetwork:
         if available:
             bootstrap = p2p.get("bootstrap_addrs")
             sources.append(Libp2pDHTDiscovery(bootstrap if isinstance(bootstrap, list) else None))
-    return ExternalNetwork(state, sources)
+    ipfs_api = None
+    ipfs = config.get("ipfs", {})
+    if isinstance(ipfs, dict) and ipfs.get("enabled") is True:
+        candidate_api = ipfs.get("api", "http://127.0.0.1:5001")
+        if isinstance(candidate_api, str):
+            ipfs_api = candidate_api
+    auto_connect = (
+        isinstance(ipfs, dict)
+        and ipfs.get("auto_connect_discovered_peers", True) is True
+    )
+    return ExternalNetwork(
+        state, sources, ipfs_api=ipfs_api, auto_connect_p2p=auto_connect,
+    )
 
 
 def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
@@ -696,6 +846,7 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
                         key: event[key] for key in (
                             "timestamp", "sources", "source_errors", "discovered",
                             "added", "refreshed", "stale", "pruned",
+                            "p2p_connect_attempted", "p2p_connected",
                         ) if key in event
                     }
                     break
@@ -721,6 +872,16 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
         and math.isfinite(float(item["identity_publication"]["lease_expires_at"]))
         and float(item["identity_publication"]["lease_expires_at"]) > now_epoch
     )
+    p2p_connected_unverified = sum(
+        1 for item in p2p.values()
+        if isinstance(item, dict)
+        and item.get("source") in {
+            "libp2p_kad_dht", "ipfs_swarm", "local_p2p_inventory"
+        }
+        and item.get("status") == "P2P_CONNECTED_UNVERIFIED"
+        and item.get("identity_verified") is not True
+        and item.get("enrolled") is not True
+    )
     status = "degraded" if last_cycle and last_cycle.get("source_errors", 0) else (
         "observed" if last_cycle else "unknown"
     )
@@ -728,22 +889,27 @@ def network_status(state_dir: str | Path | None = None) -> dict[str, Any]:
         "status": status,
         "candidate_count": len(candidates),
         "p2p_peer_count": len(p2p),
+        "p2p_connected_unverified_count": p2p_connected_unverified,
         "protocol_peer_count": len(protocol),
         "verified_onion_peer_count": verified_onion_peers,
         "last_updated": registry.get("updated_at"),
         "last_cycle": last_cycle,
+        # Transport reachability is not IAO federation identity or trust.
+        # Only a fresh Tor v3 signed challenge confirms an IAO peer connection.
         "external_connectivity_confirmed": verified_onion_peers > 0,
+        "p2p_transport_connectivity_confirmed": p2p_connected_unverified > 0,
         # A cryptographically identified onion key is not an enrolled/trusted peer.
         "cryptographic_trust_confirmed": False,
         "worker_running": worker_running,
         "worker_last_heartbeat": _LAST_HEARTBEAT,
         "worker_last_error": _LAST_WORKER_ERROR,
+        "worker_restart_count": _LAST_WORKER_RESTARTS,
     }
 
 
 def start_external_network(state_dir: str | Path | None = None, fed_node=None) -> bool:
     """Start one stoppable discovery worker inside the IAO server process."""
-    global _THREAD, _STOP_EVENT, _LAST_HEARTBEAT, _LAST_WORKER_ERROR
+    global _THREAD, _STOP_EVENT, _LAST_HEARTBEAT, _LAST_WORKER_ERROR, _LAST_WORKER_RESTARTS
     with _LOCK:
         if _THREAD is not None and _THREAD.is_alive():
             return False
@@ -752,6 +918,7 @@ def start_external_network(state_dir: str | Path | None = None, fed_node=None) -
         stop_event = threading.Event()
         _STOP_EVENT = stop_event
         _LAST_WORKER_ERROR = None
+        _LAST_WORKER_RESTARTS = 0
 
         def worker() -> None:
             global _LAST_HEARTBEAT, _LAST_WORKER_ERROR
@@ -792,7 +959,40 @@ def start_external_network(state_dir: str | Path | None = None, fed_node=None) -
                             break
                 finally:
                     network._audit("EXTERNAL_NETWORK_WORKER_STOPPED")
-        _THREAD = threading.Thread(target=worker, name="iao-external-network", daemon=True)
+        def supervised_worker() -> None:
+            """Restart the discovery worker after an unexpected thread exit."""
+            global _LAST_WORKER_ERROR, _LAST_WORKER_RESTARTS
+            restart_delay = 5
+            while not stop_event.is_set():
+                try:
+                    worker()
+                except Exception as exc:
+                    _LAST_WORKER_ERROR = type(exc).__name__
+                    try:
+                        network._audit(
+                            "EXTERNAL_NETWORK_WORKER_CRASHED",
+                            error_type=type(exc).__name__,
+                        )
+                    except Exception:
+                        pass
+                if stop_event.is_set():
+                    break
+                _LAST_WORKER_RESTARTS += 1
+                if _LAST_WORKER_ERROR is None:
+                    _LAST_WORKER_ERROR = "WORKER_EXITED_UNEXPECTEDLY"
+                try:
+                    network._audit(
+                        "EXTERNAL_NETWORK_WORKER_RESTARTING",
+                        restart_count=_LAST_WORKER_RESTARTS,
+                        retry_in_seconds=restart_delay,
+                    )
+                except Exception:
+                    pass
+                if stop_event.wait(restart_delay):
+                    break
+                restart_delay = min(300, restart_delay * 2)
+
+        _THREAD = threading.Thread(target=supervised_worker, name="iao-external-network", daemon=True)
         _THREAD.start()
         return True
 
