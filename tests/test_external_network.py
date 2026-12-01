@@ -32,6 +32,17 @@ def test_candidate_is_untrusted_and_has_no_authority():
     assert item["private_data_access"] is False
     assert item["advertised_capabilities"] == ["heartbeat", "knowledge.search"]
 
+def test_chatgpt_family_claim_is_classified_but_not_trusted_without_signed_publication():
+    claimed = record()
+    claimed["node_family"] = "chatgpt_compatible"
+    item = _candidate(claimed, "public_feed")
+    assert item is not None
+    assert item["node_family"] == "chatgpt_compatible"
+    assert item["node_family_verified"] is False
+    assert item["identity_verified"] is False
+    assert item["enrolled"] is False
+    assert item["granted_capabilities"] == []
+
 
 def test_candidate_rejects_non_https_and_non_public_ip():
     assert _candidate(record(origin="http://node.example.org"), "unit") is None
