@@ -17,10 +17,34 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
       - name: Prepare site
+        env:
+          IAO_API_BASE_URL: ${{ vars.IAO_API_BASE_URL }}
         run: |
           test -f web/index.html
           mkdir -p _site
           cp -a web/. _site/
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from urllib.parse import urlsplit
+
+          raw = os.environ.get("IAO_API_BASE_URL", "").strip()
+          if not raw:
+              raise SystemExit("IAO_API_BASE_URL is required: refusing to publish a disconnected IAO chat")
+          if raw:
+              parsed = urlsplit(raw)
+              if (parsed.scheme != "https" or not parsed.hostname or
+                      parsed.username or parsed.password or
+                      parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+                  raise SystemExit("IAO_API_BASE_URL must be an HTTPS origin without credentials, path, query, or fragment")
+          config = Path("_site/api-config.js")
+          config.write_text(
+              "window.IAO_API_BASE_URL = " + json.dumps(raw) + ";" + chr(10) +
+              config.read_text(encoding="utf-8"),
+              encoding="utf-8",
+          )
+          PY
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
