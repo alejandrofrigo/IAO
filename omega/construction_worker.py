@@ -37,6 +37,10 @@ class ConstructionWorkerRuntime:
         self.last_proposal: dict[str, Any] | None = None
         self.last_error: str | None = None
         self._last_status_write = 0.0
+        self._started_epoch: float | None = None
+        self._cycles_total = 0
+        self._cycles_failed = 0
+        self._proposals_total = 0
 
     @staticmethod
     def _atomic_status(path: Path, payload: dict[str, Any]) -> None:
@@ -73,10 +77,18 @@ class ConstructionWorkerRuntime:
                 queue_stats = CognitiveQueue(self.store).stats()
             except Exception as exc:
                 queue_stats = {"available": False, "error_type": type(exc).__name__}
+        now_epoch = time.time()
+        uptime_seconds = max(0.0, now_epoch - self._started_epoch) if self._started_epoch is not None else 0.0
         return {
             "schema": "iao-autonomous-worker/1",
             "updated_at": now,
-            "heartbeat_epoch": time.time(),
+            "heartbeat_epoch": now_epoch,
+            "metrics": {
+                "uptime_seconds": round(uptime_seconds, 3),
+                "cycles_total": self._cycles_total,
+                "cycles_failed": self._cycles_failed,
+                "proposals_total": self._proposals_total,
+            },
             "process_id": os.getpid(),
             "running": self._runtime_started and not self.stop_event.is_set(),
             "model_provider": self.model_provider,
@@ -166,11 +178,13 @@ class ConstructionWorkerRuntime:
 
             next_plan = 0.0
             self._runtime_started = True
+            self._started_epoch = time.time()
             self.write_status(force=True)
             while not self.stop_event.is_set():
                 try:
                     if self.planner is not None and time.monotonic() >= next_plan:
                         self.last_proposal = self.planner.run_once()
+                        self._proposals_total += 1
                         self.store.audit(
                             "construction-worker", "CONSTRUCTION_PROPOSAL_QUEUED",
                             self.last_proposal["task_id"], authority="PROPOSAL_ONLY",
@@ -180,6 +194,7 @@ class ConstructionWorkerRuntime:
                         self.cognitive.run_once()
                     self.last_error = None if self.cognitive is not None else "MODEL_ADAPTER_UNAVAILABLE"
                 except Exception as exc:
+                    self._cycles_failed += 1
                     self.last_error = type(exc).__name__
                     try:
                         self.store.audit(
@@ -188,6 +203,7 @@ class ConstructionWorkerRuntime:
                         )
                     except Exception:
                         pass
+                self._cycles_total += 1
                 self.write_status()
                 self.stop_event.wait(2.0)
         except Exception as exc:
