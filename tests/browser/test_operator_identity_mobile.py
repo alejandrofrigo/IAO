@@ -132,6 +132,7 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                 bind = panel.get_by_role("button", name="Vincular dispositivo primario")
                 assert associate.is_disabled()
                 assert bind.is_disabled()
+                assert panel.get_by_role("button", name="Iniciar sesión con proveedor OIDC").is_visible()
 
                 page.get_by_placeholder("Código de bootstrap fuera de banda").fill(bootstrap_code)
                 page.get_by_placeholder(
@@ -189,7 +190,7 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                 assert local_identity["privateKey"], local_identity
                 assert local_identity["extractable"] is False, local_identity
 
-                panel.get_by_role("button", name="Iniciar sesión de operador").click()
+                panel.get_by_role("button", name="Login local (solo desarrollo)").click()
                 output = panel.locator("pre")
                 page.wait_for_function(
                     """() => {
@@ -394,7 +395,7 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                 assert recovered_identity["deviceKeyChanged"], recovered_identity
 
                 # The recovered root/device pair authenticates, still read-only.
-                panel.get_by_role("button", name="Iniciar sesión de operador").click()
+                panel.get_by_role("button", name="Login local (solo desarrollo)").click()
                 page.wait_for_function(
                     """() => {
                       const output = document.querySelector('#iao-operator-identity-panel pre');
@@ -508,7 +509,7 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                 assert second_recovered_identity["privateKeyExtractable"] is False, second_recovered_identity
                 assert second_recovered_identity["deviceKeyChanged"], second_recovered_identity
 
-                panel.get_by_role("button", name="Iniciar sesión de operador").click()
+                panel.get_by_role("button", name="Login local (solo desarrollo)").click()
                 page.wait_for_function(
                     """() => {
                       const output = document.querySelector('#iao-operator-identity-panel pre');

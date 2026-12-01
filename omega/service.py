@@ -489,6 +489,8 @@ class OmegaService:
             return 201, {"access_token": token, "token_type": "Bearer", "expires_in": ttl}
 
         if method == "POST" and p == "/v1/operator/login/challenge":
+            if os.environ.get("APP_ENV", "").strip().lower() == "production":
+                raise ApiError(403, "OIDC_LOGIN_REQUIRED")
             if self.operator_identity_authority is None or self.device_authority is None:
                 raise ApiError(503, "OPERATOR_LOGIN_UNAVAILABLE")
             now = self.clock()
@@ -517,6 +519,8 @@ class OmegaService:
             return 200, challenge
 
         if method == "POST" and p == "/v1/operator/login/complete":
+            if os.environ.get("APP_ENV", "").strip().lower() == "production":
+                raise ApiError(403, "OIDC_LOGIN_REQUIRED")
             if self.operator_identity_authority is None or self.device_authority is None:
                 raise ApiError(503, "OPERATOR_LOGIN_UNAVAILABLE")
             data = self._json(body)

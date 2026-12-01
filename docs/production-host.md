@@ -22,13 +22,37 @@ a reviewed migration; this Compose file does not provide that.
 
 ## Configure and start
 
-Generate independent secrets on the host. Never commit them or paste them into
-chat, GitHub issues, or build logs:
+Provision the production values through the host's secret manager. Never commit
+them or paste secrets into chat, GitHub issues, or build logs. The session key
+must be generated independently from the audit key; both must contain at least
+32 random bytes. The OIDC issuer and client ID must come from the selected
+identity provider. The callback must exactly match the provider registration;
+the return URI must be the exact public-chat page that holds the enrolled
+root/device keys in same-origin IndexedDB.
+
+Required environment names:
+
+- `IAO_SESSION_SIGNING_KEY`
+- `AUDIT_HMAC_KEY`
+- `IAO_OIDC_ISSUER`
+- `IAO_OIDC_CLIENT_ID`
+- `IAO_OIDC_REDIRECT_URI`
+- `IAO_OIDC_RETURN_URI`
+- `IAO_CORS_ORIGINS`
+
+For the first enrollment only, inject `IAO_OPERATOR_BOOTSTRAP_CODE`,
+`IAO_OPERATOR_BOOTSTRAP_EXPIRES_AT`, and `IAO_DEVICE_ENROLLMENT_CODE` through
+the secret manager. These values are passed to the API container so the
+existing root/device bootstrap routes can consume them. Remove/rotate the
+one-time values immediately after enrollment; never store them in Git.
+Optional `IAO_OIDC_ALLOWED_ENDPOINT_HOSTS` is a comma-separated allowlist for
+provider authorization/token/JWKS hosts beyond the issuer host. Do not add
+provider client secrets: this integration uses a public PKCE client.
+
+After injecting these values into the host environment (or secret manager
+integration), validate and start the stack:
 
 ```sh
-export OMEGA_TOKEN_SIGNING_KEY="$(openssl rand -hex 32)"
-export AUDIT_HMAC_KEY="$(openssl rand -hex 32)"
-export IAO_CORS_ORIGINS="https://alejandrofrigo.github.io"
 docker compose -f compose.production.yaml config --quiet
 docker compose -f compose.production.yaml up -d --build
 ```
