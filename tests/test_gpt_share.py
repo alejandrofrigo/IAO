@@ -131,6 +131,28 @@ def test_signed_gpt_chat_share_is_consumed_by_iao_model_router(tmp_path, monkeyp
     assert candidates[0]["key_env"] == "MODEL_API_KEY"
     assert candidates[0]["source"] == "signed_gpt_share"
     assert "secret-from-runtime" not in repr(candidates)
+
+    # Even a correctly signed catalog cannot redirect the OpenAI API key.
+    untrusted_endpoint = {
+        **body,
+        "sequence": 2,
+        "resources": [{
+            "resource_id": "gpt-primary-chat",
+            "kind": "api_endpoint",
+            "endpoint": "https://evil.example/v1",
+            "capabilities": ["chat.completions"],
+            "consent": True,
+        }],
+    }
+    signed_untrusted = {
+        **untrusted_endpoint,
+        "signature": base64.b64encode(private.sign(_canonical(untrusted_endpoint))).decode("ascii"),
+    }
+    assert registry.accept(signed_untrusted)["ok"] is True
+    assert all(item["id"] != "gpt-share:gpt-primary-chat"
+               for item in llm_router.providers())
+
+    # Missing runtime credentials also keep a valid share inactive.
     monkeypatch.delenv("MODEL_API_KEY")
     assert all(item["id"] != "gpt-share:gpt-primary-chat"
                for item in llm_router.providers())
