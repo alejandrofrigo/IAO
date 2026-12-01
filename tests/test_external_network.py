@@ -32,6 +32,17 @@ def test_candidate_is_untrusted_and_has_no_authority():
     assert item["private_data_access"] is False
     assert item["advertised_capabilities"] == ["heartbeat", "knowledge.search"]
 
+def test_chatgpt_family_claim_is_classified_but_not_trusted_without_signed_publication():
+    claimed = record()
+    claimed["node_family"] = "chatgpt_compatible"
+    item = _candidate(claimed, "public_feed")
+    assert item is not None
+    assert item["node_family"] == "chatgpt_compatible"
+    assert item["node_family_verified"] is False
+    assert item["identity_verified"] is False
+    assert item["enrolled"] is False
+    assert item["granted_capabilities"] == []
+
 
 def test_candidate_rejects_non_https_and_non_public_ip():
     assert _candidate(record(origin="http://node.example.org"), "unit") is None
@@ -323,6 +334,29 @@ def test_network_status_exposes_counts_without_peer_identifiers_or_endpoints(tmp
     assert "node.example.org" not in rendered
 
 
+def test_unverified_p2p_transport_does_not_claim_iao_federation_connectivity(tmp_path):
+    from omega.external_network import network_status
+
+    (tmp_path / "registry.json").write_text(json.dumps({
+        "schema": 1,
+        "candidates": {},
+        "p2p_peers": {
+            "peer": {
+                "source": "libp2p_kad_dht",
+                "status": "P2P_CONNECTED_UNVERIFIED",
+                "identity_verified": False,
+                "enrolled": False,
+            }
+        },
+        "protocol_peers": {},
+    }))
+    status = network_status(tmp_path)
+    assert status["p2p_connected_unverified_count"] == 1
+    assert status["p2p_transport_connectivity_confirmed"] is True
+    assert status["external_connectivity_confirmed"] is False
+    assert status["cryptographic_trust_confirmed"] is False
+
+
 def test_network_status_reports_onion_identity_without_claiming_peer_trust(tmp_path):
     import time
     from omega.external_network import network_status
@@ -547,3 +581,165 @@ def test_tor_onion_directory_rejects_unsigned_or_expired_publication(monkeypatch
     assert _candidate(publication, "tor_onion_directories") is None
     tampered = {**publication, "consent": False}
     assert _candidate(tampered, "tor_onion_directories") is None
+
+
+def test_connected_unverified_p2p_peers_are_retried_each_cycle(tmp_path, monkeypatch):
+    from omega import external_network
+
+    peer_id = "12D3KooWJ5xExamplePeerIdentifier"
+    (tmp_path / "registry.json").write_text(json.dumps({
+        "schema": 1, "candidates": {},
+        "p2p_peers": {
+            peer_id: {
+                "peer_id": peer_id,
+                "multiaddrs": ["/ip4/8.8.8.8/tcp/4001/p2p/" + peer_id],
+                "source": "libp2p_kad_dht",
+                "status": "P2P_CONNECTED_UNVERIFIED",
+                "identity_verified": False, "enrolled": False,
+                "granted_capabilities": [],
+            }
+        },
+        "protocol_peers": {},
+    }))
+    calls = []
+    monkeypatch.setattr(
+        external_network, "_safe_p2p_multiaddr",
+        lambda address, expected: address if expected == peer_id else None,
+    )
+    monkeypatch.setattr(
+        external_network, "_connect_ipfs_peer",
+        lambda api, peer, address: calls.append((api, peer, address)) or True,
+    )
+    network = external_network.ExternalNetwork(
+        tmp_path, [], ipfs_api="http://127.0.0.1:5001",
+    )
+
+    result = network.run_cycle()
+
+    assert result["p2p_connect_attempted"] == 1
+    assert result["p2p_connected"] == 1
+    assert calls == [(
+        "http://127.0.0.1:5001", peer_id,
+        "/ip4/8.8.8.8/tcp/4001/p2p/" + peer_id,
+    )]
+    saved = json.loads((tmp_path / "registry.json").read_text())
+    assert saved["p2p_peers"][peer_id]["status"] == "P2P_CONNECTED_UNVERIFIED"
+    assert saved["p2p_peers"][peer_id]["identity_verified"] is False
+    assert saved["p2p_peers"][peer_id]["granted_capabilities"] == []
+
+
+def test_all_p2p_inventory_sources_enter_automatic_assimilation(tmp_path, monkeypatch):
+    from omega import external_network
+
+    peer_id = "12D3KooWJ5xExamplePeerIdentifier"
+    address = "/ip4/8.8.8.8/tcp/4001/p2p/" + peer_id
+    sources = ("libp2p_kad_dht", "ipfs_swarm", "local_p2p_inventory")
+    (tmp_path / "registry.json").write_text(json.dumps({
+        "schema": 1, "candidates": {},
+        "p2p_peers": {
+            source: {
+                "peer_id": peer_id + str(index),
+                "multiaddrs": [address.replace(peer_id, peer_id + str(index))],
+                "source": source,
+                "status": "DISCOVERED_UNVERIFIED",
+                "identity_verified": False, "enrolled": False,
+                "granted_capabilities": [],
+            }
+            for index, source in enumerate(sources)
+        },
+        "protocol_peers": {},
+    }))
+    calls = []
+    monkeypatch.setattr(
+        external_network, "_safe_p2p_multiaddr",
+        lambda value, expected: value if value.endswith("/p2p/" + expected) else None,
+    )
+    monkeypatch.setattr(
+        external_network, "_connect_ipfs_peer",
+        lambda api, peer, value: calls.append(peer) or True,
+    )
+    network = external_network.ExternalNetwork(
+        tmp_path, [], ipfs_api="http://127.0.0.1:5001",
+    )
+
+    result = network.run_cycle()
+
+    assert result["p2p_connect_attempted"] == 3
+    assert result["p2p_connected"] == 3
+    assert len(calls) == 3
+    saved = json.loads((tmp_path / "registry.json").read_text())
+    for peer in saved["p2p_peers"].values():
+        assert peer["status"] == "P2P_CONNECTED_UNVERIFIED"
+        assert peer["identity_verified"] is False
+        assert peer["enrolled"] is False
+        assert peer["granted_capabilities"] == []
+
+def test_p2p_dial_scheduler_round_robins_beyond_first_twenty_peers(tmp_path, monkeypatch):
+    from omega import external_network
+
+    peers = {}
+    for index in range(25):
+        peer_id = f"12D3KooWJ5xExamplePeer{index:02d}"
+        peers[peer_id] = {
+            "peer_id": peer_id,
+            "multiaddrs": [f"/ip4/8.8.8.8/tcp/4001/p2p/{peer_id}"],
+            "source": "libp2p_kad_dht",
+            "status": "DISCOVERED_UNVERIFIED",
+            "identity_verified": False,
+            "enrolled": False,
+            "granted_capabilities": [],
+        }
+    (tmp_path / "registry.json").write_text(json.dumps({
+        "schema": 1, "candidates": {}, "p2p_peers": peers,
+        "protocol_peers": {},
+    }))
+    calls = []
+    monkeypatch.setattr(
+        external_network, "_safe_p2p_multiaddr",
+        lambda address, expected: address if address.endswith("/p2p/" + expected) else None,
+    )
+    monkeypatch.setattr(
+        external_network, "_connect_ipfs_peer",
+        lambda api, peer, address: calls.append(peer) or True,
+    )
+    network = external_network.ExternalNetwork(
+        tmp_path, [], ipfs_api="http://127.0.0.1:5001",
+    )
+
+    first = network.run_cycle()
+    first_batch = set(calls)
+    assert first["p2p_connect_attempted"] == 20
+    assert len(first_batch) == 20
+
+    calls.clear()
+    second = network.run_cycle()
+    second_batch = set(calls)
+    assert second["p2p_connect_attempted"] == 20
+    assert len(second_batch) == 20
+    assert len(first_batch | second_batch) == 25
+
+
+def test_safe_p2p_multiaddr_accepts_only_canonical_public_tcp_and_quic():
+    from omega.external_network import _safe_p2p_multiaddr
+
+    peer_id = "12D3KooWJ5xExamplePeerIdentifier"
+    tcp = f"/ip4/8.8.8.8/tcp/4001/p2p/{peer_id}"
+    quic = f"/ip6/2001:4860:4860::8888/udp/4001/quic-v1/p2p/{peer_id}"
+    assert _safe_p2p_multiaddr(tcp, peer_id) == tcp
+    assert _safe_p2p_multiaddr(quic, peer_id) == quic
+
+
+def test_safe_p2p_multiaddr_rejects_dns_private_malformed_and_wrong_peer():
+    from omega.external_network import _safe_p2p_multiaddr
+
+    peer_id = "12D3KooWJ5xExamplePeerIdentifier"
+    invalid = (
+        f"/dns4/example.org/tcp/4001/p2p/{peer_id}",
+        f"/ip4/127.0.0.1/tcp/4001/p2p/{peer_id}",
+        f"/ip4/8.8.8.8/udp/4001/p2p/{peer_id}",
+        f"/ip4/8.8.8.8/tcp/4001/quic-v1/p2p/{peer_id}",
+        f"/ip4/8.8.8.8/tcp/4001/p2p/{peer_id}/p2p/other",
+        f"/ip4/8.8.8.8/tcp/70000/p2p/{peer_id}",
+        f"/ip4/8.8.8.8/tcp/4001/p2p/not-the-expected-peer",
+    )
+    assert all(_safe_p2p_multiaddr(value, peer_id) is None for value in invalid)
