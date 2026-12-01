@@ -593,3 +593,36 @@ def test_tor_onion_auto_enrollment_preserves_local_revocation(monkeypatch, tmp_p
     assert saved["enrollment_status"] == "LOCAL_REVOCATION_PRESERVED"
     assert saved["enrolled"] is False
     assert node.peers[peer_id]["revoked"] is True
+
+
+def test_federation_candidate_scheduler_round_robins_beyond_twenty(tmp_path):
+    node = FakeFederationNode()
+    candidates = {}
+    for index in range(25):
+        candidate_id = f"{index:064x}"
+        candidates[candidate_id] = {
+            "candidate_id": candidate_id,
+            "node_id": f"{index:016x}",
+            "origin": f"https://peer{index}.example.org",
+            "source": "github_public_repository_search",
+            "status": "DISCOVERED_UNVERIFIED",
+            "identity_verified": False,
+            "enrolled": False,
+            "granted_capabilities": [],
+        }
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({
+        "schema": 1, "candidates": candidates, "p2p_peers": {},
+    }))
+
+    first = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    first_saved = json.loads(registry.read_text())
+    assert first["checked"] == 20
+    assert first["blocked"] == 20
+    assert first_saved["federation_candidate_cursor"] == 20
+
+    second = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    second_saved = json.loads(registry.read_text())
+    assert second["checked"] == 20
+    assert second["blocked"] == 20
+    assert second_saved["federation_candidate_cursor"] == 15
