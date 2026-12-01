@@ -139,6 +139,8 @@ class GPTShareRegistry:
         current = int(time.time()) if now is None else int(now)
         try:
             with self._connect() as db:
+                # Lock before reading the sequence to serialize concurrent pushes.
+                db.execute("BEGIN IMMEDIATE")
                 previous = db.execute("SELECT value FROM gpt_share_meta WHERE key='sequence'").fetchone()["value"]
                 if verified["sequence"] <= previous:
                     return {"ok": False, "error": "GPT_SHARE_REPLAY_OR_STALE_SEQUENCE",
