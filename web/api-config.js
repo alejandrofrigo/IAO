@@ -28,10 +28,10 @@
     if (!base) throw new Error("IAO_API_ENDPOINT_NOT_CONFIGURED");
     const rawPath = String(path || "");
     if (rawPath.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(rawPath) ||
-        rawPath.includes("\\\\")) {
+        rawPath.includes("\\")) {
       throw new Error("IAO_API_PATH_INVALID");
     }
-    const relative = rawPath.replace(/^\\/+/, "");
+    const relative = rawPath.replace(/^\/+/, "");
     const resolved = new URL(relative, base + "/");
     if (resolved.origin !== base) throw new Error("IAO_API_PATH_INVALID");
     return resolved.toString();
