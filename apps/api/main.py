@@ -302,8 +302,10 @@ def gpt_shared_resources_status(request: Request):
         principal = service._auth(headers)
         if not principal.subject.startswith("operator:"):
             return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
-        from omega.gpt_share import configured_registry
-        return _federation_json(200, configured_registry().status())
+        from omega.gpt_share import configured_registry, priority_providers
+        inventory = configured_registry().status()
+        inventory["priority_providers"] = priority_providers()
+        return _federation_json(200, inventory)
     except (ValueError, RuntimeError):
         return _federation_json(503, {"error": "GPT_SHARE_RECEIVER_NOT_CONFIGURED"})
     except Exception:
