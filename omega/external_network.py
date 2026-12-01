@@ -410,7 +410,11 @@ class LocalP2PInventory:
 
 
 def _safe_p2p_multiaddr(value: Any, expected_peer_id: str) -> str | None:
-    """Allow only direct public-IP/DNS libp2p TCP/QUIC addresses for dialing."""
+    """Allow only literal public-IP libp2p TCP/QUIC addresses for dialing.
+
+    DNS multiaddrs are rejected: Kubo would resolve them after this check,
+    creating a DNS-rebinding/private-address validation gap.
+    """
     if (not isinstance(value, str) or not value.startswith("/")
             or len(value) > 512 or any(ord(ch) < 33 or ord(ch) > 126 for ch in value)):
         return None
@@ -436,10 +440,9 @@ def _safe_p2p_multiaddr(value: Any, expected_peer_id: str) -> str | None:
             if address.version != (4 if protocol == "ip4" else 6) or not address.is_global:
                 return None
         elif protocol in {"dns4", "dns6"}:
-            host = item.lower().rstrip(".")
-            if (not host or host == "localhost" or host.endswith((".localhost", ".local", ".internal"))
-                    or len(host) > 253 or any(not (c.isalnum() or c in ".-") for c in host)):
-                return None
+            # Reject DNS entirely: the dialer could resolve a public-looking
+            # hostname to a private/link-local address after this validation.
+            return None
         elif protocol in {"tcp", "udp"}:
             if not item.isdigit() or not 1 <= int(item) <= 65535:
                 return None
