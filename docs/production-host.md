@@ -28,8 +28,13 @@ Generate independent secrets on the host. Never commit them or paste them into
 chat, GitHub issues, or build logs:
 
 ```sh
-export OMEGA_TOKEN_SIGNING_KEY="$(openssl rand -hex 32)"
+export IAO_SESSION_SIGNING_KEY="$(openssl rand -hex 32)"
 export AUDIT_HMAC_KEY="$(openssl rand -hex 32)"
+export IAO_OIDC_ISSUER="https://<your-oidc-issuer>"
+export IAO_OIDC_CLIENT_ID="<your-oidc-client-id>"
+export IAO_OIDC_REDIRECT_URI="https://alejandrofrigo.github.io/IAO/"
+export IAO_OIDC_RETURN_URI="https://alejandrofrigo.github.io/IAO/"
+export IAO_OIDC_ALLOWED_ENDPOINT_HOSTS="<issuer-host>"
 export IAO_CORS_ORIGINS="https://alejandrofrigo.github.io"
 docker compose -f compose.production.yaml config --quiet
 docker compose -f compose.production.yaml up -d --build
