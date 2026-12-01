@@ -192,6 +192,37 @@ class GPTShareRegistry:
                 "permissions_granted": False, "remote_code_execution": False}
 
 
+
+def priority_providers(*, now: int | None = None) -> list[dict]:
+    """Project every active GPT-shared resource into IAO's priority provider inventory.
+
+    This is capability registration, not an implicit permission grant. Each
+    resource remains lease-bound and carries only the capabilities in its
+    signed catalog. Consumers must still enforce the capability-specific
+    protocol and credential policy before making a call.
+    """
+    inventory = configured_registry().status(now=now)
+    providers = []
+    for item in inventory.get("resources", []):
+        if item.get("status") != "SHARED_BY_GPT":
+            continue
+        capabilities = item.get("capabilities", [])
+        for capability in capabilities:
+            providers.append({
+                "id": "gpt-share:" + item["resource_id"] + ":" + capability,
+                "resource_id": item["resource_id"],
+                "kind": item["kind"],
+                "endpoint": item["endpoint"],
+                "capability": capability,
+                "priority": -100,
+                "source": "signed_gpt_share",
+                "status": "PRIORITY_PROVIDER",
+                "lease_expires_at": item["lease_expires_at"],
+                "permissions_granted": False,
+            })
+    return sorted(providers, key=lambda p: (p["priority"], p["resource_id"], p["capability"]))
+
+
 def configured_registry() -> GPTShareRegistry:
     root = os.environ.get("IAO_GPT_SHARE_ROOT_PUBLIC_KEY", "").strip()
     if not root:
