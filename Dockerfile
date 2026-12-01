@@ -7,7 +7,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOST=0.0.0.0 \
     PORT=8080 \
     IAO_STATE_DIR=/var/lib/iao \
-    IAO_CORPUS_DIR=/app/knowledge
+    IAO_CORPUS_DIR=/app/knowledge \
+    IAO_NETWORK_DISCOVERY_CONFIG=/app/config/network-discovery.production.json \
+    IAO_EXTERNAL_NETWORK_INTERVAL=300
 
 WORKDIR /app
 
