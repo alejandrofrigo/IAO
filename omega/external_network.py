@@ -642,7 +642,19 @@ class ExternalNetwork:
             # A successful transport connection remains untrusted inventory.
             if self.auto_connect_p2p and self.ipfs_api:
                 attempted = 0
-                for peer_id, peer in list(p2p_peers.items()):
+                peer_order = list(p2p_peers)
+                raw_cursor = registry.get("p2p_connect_cursor", 0)
+                cursor = (
+                    raw_cursor % len(peer_order)
+                    if peer_order and isinstance(raw_cursor, int)
+                    and not isinstance(raw_cursor, bool) and raw_cursor >= 0
+                    else 0
+                )
+                rotated_peer_ids = peer_order[cursor:] + peer_order[:cursor]
+                next_cursor = cursor
+                for examined, peer_id in enumerate(rotated_peer_ids, start=1):
+                    peer = p2p_peers[peer_id]
+                    next_cursor = (cursor + examined) % len(peer_order)
                     if attempted >= 20:
                         break
                     if (not isinstance(peer, dict)
@@ -676,6 +688,7 @@ class ExternalNetwork:
                     peer["private_data_access"] = False
                     if connected:
                         totals["p2p_connected"] += 1
+                registry["p2p_connect_cursor"] = next_cursor
                 if attempted:
                     self._audit(
                         "P2P_AUTOMATIC_ASSIMILATION_CYCLE",
