@@ -371,7 +371,8 @@ class Node:
     def identity_publication(self, endpoint: str, *,
                               capabilities: list[str] | None = None,
                               lease_seconds: int = 3600,
-                              consent: bool = False) -> dict[str, Any]:
+                              consent: bool = False,
+                              node_family: str = "iao") -> dict[str, Any]:
         """Firmado, publicable en /.well-known/iao-federation.json.
 
         Incluye identidad, endpoint público, capabilities, y una firma
@@ -386,6 +387,7 @@ class Node:
             "node_id": self.node_id,
             "public_key": self.pub.hex(),
             "endpoint": endpoint,
+            "node_family": node_family if node_family in {"iao", "chatgpt_compatible"} else "iao",
             "capabilities": sorted(capabilities or sorted(self.served)),
             "consent": consent is True,
             "lease_expires_at": float(self.clock() + lease_seconds),
