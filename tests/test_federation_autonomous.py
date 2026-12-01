@@ -463,16 +463,23 @@ def test_expired_onion_identity_is_rechallenged(monkeypatch, tmp_path):
     onion, publication = _signed_onion_publication(remote_key)
     peer_id = publication["node_id"]
     node = FakeFederationNode()
+    old_lease = time.time() - 1
+    node.peers[peer_id] = {
+        "pubkey": base64.b64encode(bytes.fromhex(publication["public_key"])).decode("ascii"),
+        "revoked": False,
+        "granted_capabilities": [],
+        "lease_expires_at": old_lease,
+    }
     candidate = {
         "candidate_id": "d" * 64,
         "node_id": peer_id,
         "origin": "http://" + onion,
         "source": "tor_onion_directories",
         "identity_publication": publication,
-        "status": "IDENTITY_VERIFIED_UNENROLLED",
+        "status": "ENROLLED_READ_ONLY",
         "identity_verified": True,
         "verified_at": time.time() - autonomous.ONION_VERIFICATION_TTL_SECONDS - 1,
-        "enrolled": False,
+        "enrolled": True,
         "granted_capabilities": [],
     }
     registry = tmp_path / "registry.json"
@@ -500,9 +507,11 @@ def test_expired_onion_identity_is_rechallenged(monkeypatch, tmp_path):
     saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
     assert calls == ["http://" + onion + "/fed/v1/handshake"]
     assert result["verified"] == 1
+    assert result["renewed"] == 1
     assert saved["identity_verified"] is True
-    assert saved["status"] == "IDENTITY_VERIFIED_UNENROLLED"
-    assert saved["enrolled"] is False
+    assert saved["status"] == "ENROLLED_READ_ONLY"
+    assert saved["enrolled"] is True
+    assert node.peers[peer_id]["lease_expires_at"] > old_lease
 
 
 
