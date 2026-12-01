@@ -166,6 +166,21 @@ class OperatorIdentityAuthority:
                     key_version INTEGER NOT NULL CHECK(key_version >= 1),
                     bound_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS operator_privileged_challenges (
+                    challenge_digest TEXT PRIMARY KEY,
+                    identity_id TEXT NOT NULL REFERENCES operator_identities(identity_id),
+                    subject_digest TEXT NOT NULL,
+                    session_digest TEXT NOT NULL,
+                    device_id TEXT NOT NULL,
+                    capability TEXT NOT NULL,
+                    request_digest TEXT NOT NULL,
+                    signing_payload BLOB NOT NULL,
+                    key_version INTEGER NOT NULL,
+                    expires_at REAL NOT NULL,
+                    consumed_at REAL
+                );
+                CREATE INDEX IF NOT EXISTS operator_privileged_challenge_expiry
+                    ON operator_privileged_challenges(expires_at);
                 """
             )
             recovery_columns = {
@@ -1572,3 +1587,164 @@ class OperatorIdentityAuthority:
             and isinstance(row["session_digest"], str)
             and hmac.compare_digest(row["session_digest"], session_digest)
         )
+
+    def create_privileged_approval_challenge(
+        self, authenticated_subject: Any, authenticated_session_token: Any,
+        device_id: Any, capability: Any, request_digest: Any,
+        *, ttl_seconds: int = 90,
+    ) -> dict[str, Any]:
+        """Issue a one-use approval challenge bound to one exact task and live session."""
+        subject_digest = self._session_subject_digest(authenticated_subject)
+        session_digest = self._session_credential_digest(authenticated_session_token)
+        if (
+            not isinstance(device_id, str) or not re.fullmatch(r"[0-9a-f]{64}", device_id)
+            or not isinstance(capability, str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", capability)
+            or not isinstance(request_digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", request_digest)
+            or isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int)
+            or not 30 <= ttl_seconds <= 90
+        ):
+            raise OperatorIdentityError("INVALID_PRIVILEGED_APPROVAL_REQUEST", 400)
+        now = time.time()
+        expires_at = now + ttl_seconds
+        handle = secrets.token_urlsafe(32)
+        nonce = secrets.token_hex(32)
+        with self.lock, self._database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute(
+                    "DELETE FROM operator_privileged_challenges WHERE expires_at<=?",
+                    (now,),
+                )
+                row = db.execute(
+                    """SELECT i.identity_id,i.key_version,i.root_public_key_pem,
+                    b.subject_digest,b.session_digest,p.device_id,p.device_public_key_pem,
+                    p.key_version AS device_key_version
+                    FROM operator_identities i
+                    JOIN operator_session_bindings b ON b.identity_id=i.identity_id
+                    JOIN primary_device_bindings p ON p.identity_id=i.identity_id
+                    WHERE i.status='ACTIVE'"""
+                ).fetchone()
+                if (
+                    row is None or row["key_version"] != row["device_key_version"]
+                    or not hmac.compare_digest(row["subject_digest"], subject_digest)
+                    or not isinstance(row["session_digest"], str)
+                    or not hmac.compare_digest(row["session_digest"], session_digest)
+                    or not hmac.compare_digest(row["device_id"], device_id)
+                ):
+                    raise OperatorIdentityError("PRIMARY_DEVICE_NOT_AUTHORIZED", 403)
+                root_key = serialization.load_pem_public_key(row["root_public_key_pem"].encode("ascii"))
+                root_der = root_key.public_bytes(
+                    serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo,
+                )
+                device_key = serialization.load_pem_public_key(row["device_public_key_pem"].encode("ascii"))
+                device_der = device_key.public_bytes(
+                    serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo,
+                )
+                payload = json.dumps({
+                    "capability": capability,
+                    "device_key_digest": hashlib.sha256(device_der).hexdigest(),
+                    "device_id": device_id,
+                    "expires_at": int(expires_at),
+                    "identity_digest": hashlib.sha256(row["identity_id"].encode("ascii")).hexdigest(),
+                    "key_version": row["key_version"],
+                    "nonce": nonce,
+                    "protocol": "IAO-PRIVILEGED-APPROVAL-V1",
+                    "request_digest": request_digest,
+                    "root_key_digest": hashlib.sha256(root_der).hexdigest(),
+                    "session_digest": session_digest,
+                    "subject_digest": subject_digest,
+                }, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+                db.execute(
+                    """INSERT INTO operator_privileged_challenges
+                    (challenge_digest,identity_id,subject_digest,session_digest,device_id,
+                     capability,request_digest,signing_payload,key_version,expires_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    (self._digest(handle), row["identity_id"], subject_digest,
+                     session_digest, device_id, capability, request_digest,
+                     payload, row["key_version"], expires_at),
+                )
+                db.execute("COMMIT")
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        return {
+            "challenge": handle,
+            "signing_payload": base64.urlsafe_b64encode(payload).decode("ascii").rstrip("="),
+            "expires_at": int(expires_at),
+            "protocol": "IAO-PRIVILEGED-APPROVAL-V1",
+            "signatures_required": ["operator_root", "primary_device"],
+        }
+
+    def consume_privileged_approval(
+        self, challenge: Any, root_signature: bytes, device_signature: bytes,
+        authenticated_subject: Any, authenticated_session_token: Any,
+        capability: Any, request_digest: Any,
+    ) -> dict[str, str]:
+        """Verify and consume the exact dual-key approval once; serialize with revocation."""
+        subject_digest = self._session_subject_digest(authenticated_subject)
+        session_digest = self._session_credential_digest(authenticated_session_token)
+        if (
+            not isinstance(challenge, str) or not 32 <= len(challenge) <= 128
+            or not isinstance(root_signature, bytes) or not 64 <= len(root_signature) <= 80
+            or not isinstance(device_signature, bytes) or not 64 <= len(device_signature) <= 80
+            or not isinstance(capability, str)
+            or not isinstance(request_digest, str)
+        ):
+            raise OperatorIdentityError("INVALID_PRIVILEGED_APPROVAL", 400)
+        now = time.time()
+        with self.lock, self._database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute(
+                    """SELECT c.*,i.root_public_key_pem,i.key_version AS active_key_version,
+                    i.status,p.device_public_key_pem,p.key_version AS device_key_version
+                    FROM operator_privileged_challenges c
+                    JOIN operator_identities i ON i.identity_id=c.identity_id
+                    JOIN primary_device_bindings p ON p.identity_id=i.identity_id
+                    WHERE c.challenge_digest=?""",
+                    (self._digest(challenge),),
+                ).fetchone()
+                if row is None:
+                    raise OperatorIdentityError("INVALID_PRIVILEGED_APPROVAL", 404)
+                if row["consumed_at"] is not None:
+                    raise OperatorIdentityError("PRIVILEGED_APPROVAL_REPLAYED", 409)
+                if row["expires_at"] <= now:
+                    raise OperatorIdentityError("PRIVILEGED_APPROVAL_EXPIRED", 401)
+                if (
+                    row["status"] != "ACTIVE"
+                    or row["key_version"] != row["active_key_version"]
+                    or row["key_version"] != row["device_key_version"]
+                    or not hmac.compare_digest(row["subject_digest"], subject_digest)
+                    or not hmac.compare_digest(row["session_digest"], session_digest)
+                    or not hmac.compare_digest(row["capability"], capability)
+                    or not hmac.compare_digest(row["request_digest"], request_digest)
+                ):
+                    raise OperatorIdentityError("PRIVILEGED_APPROVAL_CONTEXT_MISMATCH", 403)
+                try:
+                    root_key = serialization.load_pem_public_key(row["root_public_key_pem"].encode("ascii"))
+                    device_key = serialization.load_pem_public_key(row["device_public_key_pem"].encode("ascii"))
+                    root_key.verify(
+                        root_signature, ROOT_SIGNATURE_DOMAIN + row["signing_payload"],
+                        ec.ECDSA(hashes.SHA256()),
+                    )
+                    device_key.verify(
+                        device_signature,
+                        b"IAO-PRIVILEGED-APPROVAL-V1\x00" + row["signing_payload"],
+                        ec.ECDSA(hashes.SHA256()),
+                    )
+                except (InvalidSignature, ValueError, TypeError):
+                    raise OperatorIdentityError("INVALID_PRIVILEGED_APPROVAL_SIGNATURE", 401) from None
+                changed = db.execute(
+                    """UPDATE operator_privileged_challenges SET consumed_at=?
+                    WHERE challenge_digest=? AND consumed_at IS NULL AND expires_at>?""",
+                    (now, self._digest(challenge), now),
+                ).rowcount
+                if changed != 1:
+                    raise OperatorIdentityError("PRIVILEGED_APPROVAL_REPLAYED", 409)
+                db.execute("COMMIT")
+                return {"device_id": row["device_id"], "identity_id": row["identity_id"]}
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
