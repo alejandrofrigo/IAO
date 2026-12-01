@@ -27,7 +27,6 @@ class ExternalNetworkGptTests(unittest.TestCase):
             endpoint="https://gateway.example",
             capabilities=["chat.completions"],
             consent=True,
-            now=1000,
         )
         record = {
             "node_id": manifest["node_id"],
@@ -58,7 +57,6 @@ class ExternalNetworkGptTests(unittest.TestCase):
             endpoint="https://node.example",
             capabilities=["knowledge.search"],
             consent=True,
-            now=1000,
         )
         record = {
             "node_id": "0000000000000000",
