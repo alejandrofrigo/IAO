@@ -226,3 +226,15 @@ def test_automatic_p2p_dial_uses_only_local_kubo_api(monkeypatch):
 
     monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: Opener())
     assert _connect_ipfs_peer("http://127.0.0.1:5001", peer_id, address)
+
+
+
+def test_automatic_p2p_dial_rejects_dns_multiaddrs_to_prevent_rebinding():
+    from omega.external_network import _safe_p2p_multiaddr
+    peer_id = "12D3KooWJ5xExamplePeerIdentifier"
+    assert _safe_p2p_multiaddr(
+        f"/dns4/public-looking.example/tcp/4001/p2p/{peer_id}", peer_id
+    ) is None
+    assert _safe_p2p_multiaddr(
+        f"/dns6/public-looking.example/udp/4001/quic-v1/p2p/{peer_id}", peer_id
+    ) is None
