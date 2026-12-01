@@ -147,13 +147,21 @@ def _candidate(raw: Any, source: str) -> dict[str, Any] | None:
             key: raw[key] for key in (
                 "protocol", "version", "node_id", "public_key", "endpoint",
                 "capabilities", "consent", "lease_expires_at", "issued_at", "sig",
+                "node_family",
             ) if key in raw
         }
     candidate_id = hashlib.sha256((node_id + "\0" + safe).encode()).hexdigest()
+    node_family = (
+        raw.get("node_family")
+        if raw.get("node_family") in {"iao", "chatgpt_compatible"}
+        else "unknown"
+    )
     candidate = {
         "candidate_id": candidate_id,
         "node_id": node_id,
         "origin": safe,
+        "node_family": node_family,
+        "node_family_verified": publication is not None and node_family == raw.get("node_family"),
         "source": source[:64],
         "advertised_capabilities": capabilities,
         "status": "DISCOVERED_UNVERIFIED",
