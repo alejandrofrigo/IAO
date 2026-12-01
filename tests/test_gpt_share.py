@@ -131,6 +131,9 @@ def test_signed_gpt_chat_share_is_consumed_by_iao_model_router(tmp_path, monkeyp
     assert candidates[0]["key_env"] == "MODEL_API_KEY"
     assert candidates[0]["source"] == "signed_gpt_share"
     assert "secret-from-runtime" not in repr(candidates)
+    monkeypatch.delenv("MODEL_API_KEY")
+    assert all(item["id"] != "gpt-share:gpt-primary-chat"
+               for item in llm_router.providers())
 
 
 if __name__ == "__main__":
