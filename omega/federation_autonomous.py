@@ -269,11 +269,10 @@ def _enroll_consented_onion_peer(fed_node, item: dict[str, Any], proof: dict[str
     encoded_key = base64.b64encode(public_raw).decode("ascii")
     existing = fed_node.peers.get(peer_id)
     if isinstance(existing, dict):
-        if existing.get("revoked") is True:
-            return "LOCAL_REVOCATION_PRESERVED"
         if existing.get("pubkey") != encoded_key:
             raise ValueError("ENROLLED_PEER_KEY_CHANGED")
-        return "ALREADY_ENROLLED"
+        if existing.get("revoked") is True:
+            return "LOCAL_REVOCATION_PRESERVED"
 
     advertised = publication.get("capabilities")
     if not isinstance(advertised, list):
@@ -295,13 +294,20 @@ def _enroll_consented_onion_peer(fed_node, item: dict[str, Any], proof: dict[str
         "endpoint": publication["endpoint"],
     }
     fed_node._validate_peer_contract(contract)
-    fed_node.enroll(contract, granted_capabilities=[])
-    enrolled = fed_node.peers.get(peer_id)
-    if not isinstance(enrolled, dict) or enrolled.get("revoked") is True:
+    prior_grants = (
+        list(existing.get("granted_capabilities", []))
+        if isinstance(existing, dict) else []
+    )
+    fed_node.enroll(contract, granted_capabilities=prior_grants)
+    enrolled_peer = fed_node.peers.get(peer_id)
+    if not isinstance(enrolled_peer, dict) or enrolled_peer.get("revoked") is True:
         raise RuntimeError("ENROLLMENT_NOT_PERSISTED")
-    if enrolled.get("pubkey") != encoded_key:
+    if enrolled_peer.get("pubkey") != encoded_key:
         raise RuntimeError("ENROLLMENT_KEY_MISMATCH")
-    return "AUTO_ENROLLED_CONSENTED_TOR_V3"
+    return (
+        "RENEWED_EXISTING_ENROLLMENT"
+        if isinstance(existing, dict) else "AUTO_ENROLLED_CONSENTED_TOR_V3"
+    )
 
 
 def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict[str, Any]:
@@ -318,8 +324,7 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
     for item in data["candidates"].values():
         if (not isinstance(item, dict)
                 or item.get("source") != "tor_onion_directories"
-                or item.get("identity_verified") is not True
-                or item.get("enrolled") is True):
+                or item.get("identity_verified") is not True):
             continue
         publication = item.get("identity_publication")
         verified_at = item.get("verified_at")
@@ -346,7 +351,7 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
         and item.get("status") in {"DISCOVERED_UNVERIFIED", "STALE_UNVERIFIED"}
         and item.get("identity_verified") is not True
     ][:MAX_PEERS_PER_CYCLE]
-    checked = enrolled = failed = blocked = verified_count = 0
+    checked = enrolled = renewed = failed = blocked = verified_count = 0
     for item in candidates:
         checked += 1
         if (item.get("source") == "tor_onion_directories"
@@ -354,7 +359,11 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
             try:
                 proof = _verify_tor_onion_candidate(fed_node, item)
                 enrollment = _enroll_consented_onion_peer(fed_node, item, proof)
-                is_enrolled = enrollment in {"AUTO_ENROLLED_CONSENTED_TOR_V3", "ALREADY_ENROLLED"}
+                is_enrolled = enrollment in {
+                    "AUTO_ENROLLED_CONSENTED_TOR_V3",
+                    "ALREADY_ENROLLED",
+                    "RENEWED_EXISTING_ENROLLMENT",
+                }
                 item.update({
                     "status": "ENROLLED_READ_ONLY" if is_enrolled else "IDENTITY_VERIFIED_UNENROLLED",
                     "identity_verified": True,
@@ -370,15 +379,30 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
                 verified_count += 1
                 if enrollment == "AUTO_ENROLLED_CONSENTED_TOR_V3":
                     enrolled += 1
+                elif enrollment == "RENEWED_EXISTING_ENROLLMENT":
+                    renewed += 1
             except Exception as exc:
+                existing_peer = fed_node.peers.get(item.get("node_id"))
+                existing_active = (
+                    isinstance(existing_peer, dict)
+                    and existing_peer.get("revoked") is not True
+                    and existing_peer.get("pubkey") == base64.b64encode(
+                        bytes.fromhex(item["identity_publication"]["public_key"])
+                    ).decode("ascii")
+                )
                 item["identity_verification"] = "FAILED"
-                item["enrollment_status"] = "IDENTITY_VERIFICATION_FAILED"
+                item["enrollment_status"] = (
+                    "REVERIFICATION_FAILED_EXISTING_ENROLLMENT_RETAINED"
+                    if existing_active else "IDENTITY_VERIFICATION_FAILED"
+                )
                 item["verification_error"] = (
                     str(exc) if str(exc).startswith("ONION_")
                     else type(exc).__name__
                 )
                 item["identity_verified"] = False
-                item["enrolled"] = False
+                item["enrolled"] = existing_active
+                if existing_active:
+                    item["status"] = "STALE_UNVERIFIED"
                 item["granted_capabilities"] = []
                 item["remote_code_execution"] = False
                 item["private_data_access"] = False
@@ -399,7 +423,7 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
     _write_registry(registry_path, data)
     summary = {
         "status": "COMPLETED", "checked": checked,
-        "enrolled": enrolled, "verified": verified_count,
+        "enrolled": enrolled, "renewed": renewed, "verified": verified_count,
         "failed": failed, "blocked": blocked,
         "inbound_capabilities_granted": 0,
     }
