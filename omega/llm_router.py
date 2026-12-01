@@ -65,7 +65,9 @@ def _gpt_shared_providers():
     root = os.environ.get("IAO_GPT_SHARE_ROOT_PUBLIC_KEY", "").strip()
     model = (os.environ.get("IAO_GPT_SHARED_MODEL_ID")
              or os.environ.get("MODEL_ID", "")).strip()
-    if not root or not model:
+    if not root or not model or not _secret_value("MODEL_API_KEY"):
+        # A signed endpoint is inventory, not usable connectivity. Do not
+        # advertise it as a live model route until its runtime credential exists.
         return []
     try:
         from omega.gpt_share import configured_registry
