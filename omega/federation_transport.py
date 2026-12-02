@@ -442,7 +442,7 @@ def post_onion_federation_json(
         body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     except (TypeError, ValueError) as exc:
         raise FederationTransportError("INVALID_JSON_PAYLOAD") from exc
-    if len(body) > MAX_DISCOVERY_BYTES:
+    if len(body) > max_bytes:
         raise FederationTransportError("REQUEST_TOO_LARGE")
     connection = _TorOnionHTTPConnection(
         host, timeout=timeout, proxy_host=proxy_host, proxy_port=proxy_port
