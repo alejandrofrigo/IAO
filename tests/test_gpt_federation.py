@@ -80,3 +80,97 @@ class IaoGptManifestTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class IaoGptAdmissionRequestTests(unittest.TestCase):
+    def setUp(self):
+        from omega.gpt_federation import create_join_request
+        self.node_key = Ed25519PrivateKey.generate()
+        self.manifest = create_capability_manifest(
+            self.node_key, provider_class="iao_federated_node",
+            endpoint="https://iao.example/fed/v1",
+            capabilities=["chat.completions", "knowledge.search"],
+            consent=True, now=2000, lease_seconds=1800,
+        )
+        self.request = create_join_request(
+            self.node_key, self.manifest,
+            requested_capabilities=["chat.completions"],
+            now=2100, ttl_seconds=300,
+        )
+
+    def test_request_is_verified_but_not_implicitly_enrolled(self):
+        from omega.gpt_federation import verify_join_request
+        result = verify_join_request(self.request, now=2200)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "ADMISSION_REQUEST_VERIFIED")
+        self.assertFalse(result["enrolled"])
+        self.assertEqual(result["granted_capabilities"], [])
+        self.assertEqual(result["requested_capabilities"], ["chat.completions"])
+
+    def test_request_tampering_is_rejected(self):
+        from omega.gpt_federation import verify_join_request
+        altered = dict(self.request, target_network="other")
+        self.assertEqual(
+            verify_join_request(altered, now=2200)["error"],
+            "GPT_JOIN_TARGET_INVALID",
+        )
+
+    def test_unadvertised_capability_cannot_be_requested(self):
+        from omega.gpt_federation import create_join_request
+        with self.assertRaisesRegex(ValueError, "NOT_ADVERTISED"):
+            create_join_request(
+                self.node_key, self.manifest,
+                requested_capabilities=["remote.exec"], now=2100,
+            )
+
+    def test_only_gpt_root_signed_admission_receipt_confirms_join(self):
+        from omega.gpt_federation import _canonical, verify_admission_receipt
+        gpt_root = Ed25519PrivateKey.generate()
+        body = {
+            "schema": "gpt-iao-node-admission", "version": 1,
+            "decision": "accepted",
+            "request_id": self.request["request_id"],
+            "node_id": self.request["node_id"],
+            "granted_capabilities": ["chat.completions"],
+            "issued_at": 2200, "expires_at": 3000,
+        }
+        receipt = {
+            **body,
+            "signature": __import__("base64").b64encode(
+                gpt_root.sign(_canonical(body))
+            ).decode("ascii"),
+        }
+        result = verify_admission_receipt(
+            receipt,
+            gpt_root_public_key_hex=gpt_root.public_key().public_bytes_raw().hex(),
+            expected_request=self.request, now=2300,
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "GPT_ADMITTED")
+        self.assertTrue(result["enrolled"])
+        self.assertEqual(result["granted_capabilities"], ["chat.completions"])
+
+    def test_receipt_cannot_grant_unrequested_capability(self):
+        from omega.gpt_federation import _canonical, verify_admission_receipt
+        gpt_root = Ed25519PrivateKey.generate()
+        body = {
+            "schema": "gpt-iao-node-admission", "version": 1,
+            "decision": "accepted",
+            "request_id": self.request["request_id"],
+            "node_id": self.request["node_id"],
+            "granted_capabilities": ["knowledge.search"],
+            "issued_at": 2200, "expires_at": 3000,
+        }
+        receipt = {
+            **body,
+            "signature": __import__("base64").b64encode(
+                gpt_root.sign(_canonical(body))
+            ).decode("ascii"),
+        }
+        result = verify_admission_receipt(
+            receipt,
+            gpt_root_public_key_hex=gpt_root.public_key().public_bytes_raw().hex(),
+            expected_request=self.request, now=2300,
+        )
+        self.assertEqual(result["error"], "GPT_ADMISSION_CAPABILITIES_INVALID")
