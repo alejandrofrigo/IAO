@@ -68,3 +68,33 @@ Use a host-level service manager (systemd, supervisord, or an equivalent dedicat
 | External Tor/libp2p nodes | Not claimed; requires independently authorized nodes |
 
 GitHub Actions may validate this branch, but it must not be represented as a continuously running daemon.
+
+## Gemini and multi-provider model router
+
+The API can use the existing OpenAI-compatible multi-provider router. Gemini is supported through Google's OpenAI-compatible endpoint; this is a real Gemini API call only after the host supplies a valid key and the endpoint succeeds.
+
+Create `/home/iao/.config/iao/llm-providers.json` for the runtime user (or the equivalent `$HOME/.config/iao/llm-providers.json` path):
+
+```json
+{
+  "providers": [
+    {
+      "id": "gemini",
+      "enabled": true,
+      "url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "model": "gemini-2.5-flash",
+      "key_env": "GEMINI_API_KEY",
+      "priority": 1
+    }
+  ]
+}
+```
+
+Load these additional host settings through the secret manager / service environment:
+
+- `IAO_LLM_ROUTER=true`
+- `GEMINI_API_KEY` = Gemini API key (secret; never commit or log it)
+
+For more than one provider, add another provider entry with its HTTPS OpenAI-compatible base URL, model, `key_env`, and priority. The router appends `/chat/completions`, uses the named environment variable for the bearer credential, records provider health without storing credentials, and fails closed if every provider fails. A mocked regression test validates the Gemini URL, bearer-header injection, model selection, and secret non-persistence.
+
+**Scope boundary:** this router is currently wired into the API chat adapter. The persistent task worker still executes only its signed read-only tool allowlist; it does not yet dispatch queued chat/model-generation tasks through Gemini. Do not treat the worker-to-LLM stage of the requested end-to-end chain as implemented until a separately authorized queued model capability and its audit/recovery tests are added.
