@@ -328,7 +328,7 @@ class Store:
         if self.get_conversation(cid, owner) is None:
             return None
         with self.lock:
-            rows = self.db.execute("SELECT id,role,content,created_at FROM message WHERE conversation_id=? ORDER BY created_at", (cid,)).fetchall()
+            rows = self.db.execute("SELECT id,role,content,created_at FROM message WHERE conversation_id=? ORDER BY created_at, rowid", (cid,)).fetchall()
         return [dict(r) for r in rows]
 
     # ---- tasks ----
