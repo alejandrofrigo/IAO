@@ -304,6 +304,67 @@ def test_fetch_onion_json_rejects_redirect(monkeypatch):
         transport.fetch_onion_json("http://" + "c"*56 + ".onion/feed")
 
 
+
+def test_post_onion_federation_json_uses_tor_socks_and_signed_envelope(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules, "socks", SimpleNamespace(SOCKS5=2))
+    monkeypatch.setenv("IAO_TOR_SOCKS_HOST", "127.0.0.1")
+    monkeypatch.setenv("IAO_TOR_SOCKS_PORT", "9050")
+    calls = []
+    envelope = {"v": 1, "from": "a" * 16, "to": "b" * 16, "nonce": "n" * 32,
+                "capability": "knowledge.search", "signature": "c" * 128}
+    class Response:
+        status = 200
+        def getheader(self, name):
+            return {"Content-Type": "application/json", "Content-Length": "11"}.get(name)
+        def read(self, size=-1):
+            return b'{"ok":true}'
+    class Connection:
+        def __init__(self, hostname, *, timeout, proxy_host, proxy_port):
+            calls.append(("connect", hostname, proxy_host, proxy_port))
+        def request(self, method, target, body=None, headers=None):
+            calls.append((method, target, json.loads(body), headers))
+        def getresponse(self):
+            return Response()
+        def close(self):
+            calls.append(("closed",))
+    monkeypatch.setattr(transport, "_TorOnionHTTPConnection", Connection)
+    host = "d" * 56 + ".onion"
+    status, payload = transport.post_federation_json(
+        f"http://{host}/fed/v1/message", envelope
+    )
+    assert (status, payload) == (200, {"ok": True})
+    assert calls[0] == ("connect", host, "127.0.0.1", 9050)
+    assert calls[1][0:2] == ("POST", "/fed/v1/message")
+    assert calls[1][2] == envelope
+    assert calls[1][3]["Content-Type"] == "application/json"
+    assert calls[-1] == ("closed",)
+
+
+def test_post_onion_federation_rejects_redirect_and_wrong_path(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules, "socks", SimpleNamespace(SOCKS5=2))
+    class Response:
+        status = 307
+        def getheader(self, name):
+            return "application/json"
+        def read(self, size=-1):
+            return b'{"redirect":true}'
+    class Connection:
+        def __init__(self, *args, **kwargs): pass
+        def request(self, *args, **kwargs): pass
+        def getresponse(self): return Response()
+        def close(self): pass
+    monkeypatch.setattr(transport, "_TorOnionHTTPConnection", Connection)
+    host = "e" * 56 + ".onion"
+    with pytest.raises(transport.FederationTransportError, match="REDIRECT_REFUSED"):
+        transport.post_federation_json(f"http://{host}/fed/v1/message", {"signed": True})
+    with pytest.raises(transport.FederationTransportError, match="INVALID_ONION_FEDERATION_PATH"):
+        transport.post_federation_json(f"http://{host}/other", {"signed": True})
+
+
 def test_post_public_json_uses_pinned_public_https_and_no_redirect(monkeypatch):
     calls = []
     monkeypatch.setattr(transport, "resolve_public_addresses", lambda *_: ["8.8.8.8"])
