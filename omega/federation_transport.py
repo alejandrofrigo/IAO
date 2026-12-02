@@ -82,6 +82,11 @@ def validate_message_endpoint(url: str) -> tuple[str, str, int, str, str]:
         or any(ord(ch) < 33 or ord(ch) == 127 for ch in url)
     ):
         raise FederationTransportError("INVALID_ENDPOINT")
+    if parsed.scheme == "http" and isinstance(host, str) and host.endswith(".onion"):
+        onion_host, onion_port, onion_path = _parse_onion_url(url)
+        if onion_path != "/fed/v1/message":
+            raise FederationTransportError("INVALID_ONION_FEDERATION_PATH")
+        return "onion", onion_host, onion_port, onion_path, onion_host
     if parsed.scheme == "https":
         tunnel_hosts = {"bore.pub", "loca.lt"}
         tunnel_suffixes = (
