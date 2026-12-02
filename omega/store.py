@@ -407,6 +407,31 @@ class Store:
                 self.db.execute("ROLLBACK")
                 raise
 
+    def renew_task_lease(
+        self,
+        task_id: str,
+        worker_id: str,
+        lease_seconds: int = 30,
+    ) -> bool:
+        """Extend the current lease without changing task state or result."""
+        if not isinstance(worker_id, str) or not 1 <= len(worker_id) <= 128:
+            raise ValueError("INVALID_WORKER_ID")
+        if isinstance(lease_seconds, bool) or not 1 <= lease_seconds <= 3600:
+            raise ValueError("INVALID_LEASE_SECONDS")
+        now = datetime.now(timezone.utc)
+        lease_until = datetime.fromtimestamp(
+            now.timestamp() + lease_seconds, timezone.utc
+        ).isoformat()
+        now_iso_value = now.isoformat()
+        with self.lock:
+            changed = self.db.execute(
+                "UPDATE task SET lease_until=?, updated_at=? "
+                "WHERE id=? AND state IN ('RUNNING','VERIFYING') "
+                "AND lease_owner=? AND lease_until>?",
+                (lease_until, now_iso_value, task_id, worker_id, now_iso_value),
+            ).rowcount
+        return changed == 1
+
     def update_claimed_task(
         self,
         task_id: str,
