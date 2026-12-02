@@ -151,6 +151,7 @@ docker run -d --name iao-api --restart unless-stopped -p 8080:8080 \
 docker run -d --name iao-worker --restart unless-stopped \
   --env-file /etc/iao/worker.env \
   -v iao-state:/var/lib/iao \
+  -v /etc/iao/llm-providers.json:/home/iao/.config/iao/llm-providers.json:ro \
   iao-worker:production
 ```
 
@@ -191,7 +192,7 @@ The public chat endpoint accepts `execution_mode: "queued"` only for an authenti
 
 Send it to `POST /v1/chat` with an `Idempotency-Key`. A successful submission returns HTTP 202 and a task ID; poll `GET /v1/tasks/{task_id}` until it reaches a terminal state. The worker rechecks the exact session digest and device ID immediately before model execution, uses the same configured provider router as the API, persists the user/assistant messages, records model identity and output digests, and completes the task through the lease-fenced queue. Guest sessions and unsigned or unbound devices are rejected. Model output remains advisory and cannot grant tool permissions.
 
-The Gemini provider config and `GEMINI_API_KEY` must be available to **both** API and worker processes because queued generation runs in the worker. A successful mocked test proves routing and audit behavior; only a live provider response proves the external Gemini credential and network path.
+The Gemini provider config and `GEMINI_API_KEY` must be available to the **worker** for queued generation. Keep them available to the API as well if synchronous visitor chat is enabled. Mount the provider file read-only into each process that uses the router. A successful mocked test proves routing and audit behavior; only a live provider response proves the external Gemini credential and network path.
 
 The public web client now selects the signed queued path automatically when `/v1/operator/session/status` reports `IDENTITY_BOUND_READ_ONLY`: it signs the exact `/v1/chat` request with the enrolled phone key, supplies an idempotency key, polls the durable task endpoint, and displays the worker's result. Visitor or unassociated sessions retain the ordinary synchronous chat path and never gain queue authority. The operator must complete both session association and primary-device binding in the identity panel before the queued path is accepted.
 
