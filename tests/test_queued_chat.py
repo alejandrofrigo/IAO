@@ -164,3 +164,50 @@ def test_queued_chat_worker_fails_closed_when_primary_device_is_revoked(tmp_path
         assert store.list_messages(conversation_id, "operator:test") == []
     finally:
         store.close()
+
+def test_restart_recovery_fails_interrupted_queued_chat_without_partial_messages(tmp_path):
+    db_path = tmp_path / "queued-chat-restart.db"
+    store = Store(
+        db_path,
+        audit_key=b"queued-chat-restart-audit-key-123456",
+    )
+    conversation_id = store.create_conversation("operator:test", "IAO")
+    expires = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+    intent = {
+        "policy_version": POLICY_VERSION,
+        "allowed_capabilities": ["chat.generate"],
+        "authorized_scopes": [],
+        "input": {"conversation_id": conversation_id, "message": "Continuar"},
+        "conversation_id": conversation_id,
+        "message": "Continuar",
+        "expires_at": expires,
+        "budget": {"max_model_calls": 1, "timeout_seconds": 30},
+        "operator_session_digest": "a" * 64,
+        "operator_device_id": "b" * 64,
+    }
+    task, created = store.create_task("restart-chat-task", "operator:test", intent, None)
+    assert created
+    store.set_task_state(task["id"], "AUTHORIZED")
+    assert store.queue_task(task["id"])
+    assert store.claim_next_task("worker-before-restart", lease_seconds=1) is not None
+    store.close()
+
+    recovered_store = Store(
+        db_path,
+        audit_key=b"queued-chat-restart-audit-key-123456",
+    )
+    try:
+        recovered = recovered_store.recover_interrupted_tasks(
+            now="2999-01-01T00:00:00+00:00"
+        )
+        assert recovered == [{"id": task["id"], "owner": "operator:test"}]
+        final = recovered_store.get_task(task["id"], "operator:test")
+        assert final["state"] == "FAILED"
+        assert json.loads(final["result_json"]) == {
+            "decision": "INTERRUPTED",
+            "error": "PROCESS_INTERRUPTED",
+        }
+        assert recovered_store.list_messages(conversation_id, "operator:test") == []
+        assert recovered_store.claim_next_task("worker-after-restart") is None
+    finally:
+        recovered_store.close()
