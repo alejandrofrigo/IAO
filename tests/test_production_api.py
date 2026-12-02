@@ -293,3 +293,76 @@ def test_gpt_shared_resource_inventory_is_not_available_to_guest(monkeypatch, tm
     response = client.get("/v1/gpt/shared-resources", headers=headers)
     assert response.status_code == 403
     assert response.json()["error"] == "OPERATOR_SESSION_REQUIRED"
+
+
+
+def test_public_chat_uses_openai_responses_adapter_end_to_end(monkeypatch, tmp_path):
+    """The public chat route must invoke the OpenAI adapter and persist its reply."""
+    import json
+
+    from omega.adapters.model import AdapterLimits, HttpsModelAdapter
+
+    client = configured_client(monkeypatch, tmp_path)
+    service = main._get_service()
+    upstream_calls = []
+
+    def fake_transport(url, headers, body, timeout):
+        upstream_calls.append((url, headers, json.loads(body), timeout))
+        payload = {
+            "output": [{
+                "type": "message",
+                "content": [{
+                    "type": "output_text",
+                    "text": "Respuesta GPT recibida por el chat público de IAO.",
+                }],
+            }],
+        }
+        return 200, json.dumps(payload).encode("utf-8")
+
+    service.model = HttpsModelAdapter(
+        "openai",
+        "gpt-4.1-mini",
+        "test-openai-key",
+        AdapterLimits(),
+        transport=fake_transport,
+    )
+
+    session = client.post("/v1/public/session", json={})
+    headers = {"Authorization": "Bearer " + session.json()["access_token"]}
+    created = client.post(
+        "/v1/conversations",
+        headers=headers,
+        json={"title": "GPT integration E2E"},
+    )
+    conversation_id = created.json()["conversation_id"]
+
+    response = client.post(
+        "/v1/chat",
+        headers=headers,
+        json={
+            "conversation_id": conversation_id,
+            "message": "Comprueba la ruta GPT desde el chat público.",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["reply"] == "Respuesta GPT recibida por el chat público de IAO."
+    assert response.json()["authority"] == "NON_AUTHORITATIVE_MODEL_OUTPUT"
+    assert len(upstream_calls) == 1
+    url, request_headers, payload, _timeout = upstream_calls[0]
+    assert url == "https://api.openai.com/v1/responses"
+    assert request_headers["Authorization"] == "Bearer test-openai-key"
+    assert payload["model"] == "gpt-4.1-mini"
+    assert payload["input"][-1] == {
+        "role": "user",
+        "content": "Comprueba la ruta GPT desde el chat público.",
+    }
+
+    messages = client.get(
+        f"/v1/conversations/{conversation_id}/messages",
+        headers=headers,
+    )
+    assert messages.status_code == 200
+    assert messages.json()["messages"][-1]["content"] == (
+        "Respuesta GPT recibida por el chat público de IAO."
+    )
