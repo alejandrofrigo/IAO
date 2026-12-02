@@ -60,3 +60,12 @@ Verify `/fed/v1/publication` returns the signed publication and that a second in
 Back up both `iao-state` (identity, queue, audit and trust records) and `iao-tor-state` (private onion keys) securely. Test controlled API/worker restarts and confirm identity, trust ledger, queue, audit chain, and onion hostname remain unchanged. The Tor container shares the API network namespace intentionally; SOCKS5 is loopback-only and is not published as a host port. The worker is opt-in via the `worker` Compose profile to enforce bootstrap ordering.
 
 This stack is deployment code, not proof of deployment. Live acceptance still requires an authorized host, real secret injection, phone bootstrap, a reachable onion endpoint, a successful Gemini request, and an independently operated second IAO node.
+
+
+## Deployment authority and Cloudflare independence
+
+The production runtime described here is the IAO node itself: Docker Compose starts the API, Tor v3 hidden service, and persistent worker on an independently operated Linux host. Cloudflare Workers Builds is not used to build, publish, route, or supervise this node and is not an acceptance criterion for this deployment path. A failed Cloudflare GitHub App check must remain visible as a failed external integration check; it must not be relabeled as a successful IAO node test or used as a substitute for the checks below.
+
+Repository CI remains required for source, container, Compose, API-contract, and worker fail-closed qualification. Those checks establish build/configuration quality only. They do not establish that a host is deployed, that a Gemini request succeeded, or that a second peer completed federation. The IAO node's own live acceptance evidence is authoritative for those runtime claims.
+
+The static public chat frontend is a separate delivery concern. It may be served from GitHub Pages or another static host; its existence does not make Cloudflare Workers a dependency of the API/worker/Tor runtime. Browser access to an onion-only API requires a Tor-capable client or a separately secured bridge; do not expose the private API by weakening its loopback binding.
