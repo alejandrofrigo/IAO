@@ -20,6 +20,11 @@ class FakeDeviceAuthority:
 
 
 class FakeOperatorAuthority:
+    def verify_authenticated_session(self, owner, token):
+        assert owner == "operator:test"
+        assert isinstance(token, str) and token
+        return True
+
     def verify_primary_device_for_session(self, owner, token, device_id):
         assert owner == "operator:test"
         assert isinstance(token, str) and token
