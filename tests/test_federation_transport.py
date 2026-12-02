@@ -306,6 +306,7 @@ def test_fetch_onion_json_rejects_redirect(monkeypatch):
 
 
 def test_post_onion_federation_json_uses_tor_socks_and_signed_envelope(monkeypatch):
+    import json
     import sys
     from types import SimpleNamespace
     monkeypatch.setitem(sys.modules, "socks", SimpleNamespace(SOCKS5=2))
