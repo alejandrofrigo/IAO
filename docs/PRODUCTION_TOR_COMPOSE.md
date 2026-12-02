@@ -2,6 +2,14 @@
 
 This stack supplies a runnable host topology. The API and Tor daemon share a network namespace, so the existing federation transport uses loopback SOCKS5 at 127.0.0.1:9050. Tor maps hidden-service port 80 to API port 8080. API and worker share the same durable state volume. The worker is deliberately profile-gated so it is not started before operator-root and primary-phone enrollment.
 
+## Deployment authority and Cloudflare independence
+
+The production runtime described here is the IAO node itself: Docker Compose starts the API, Tor v3 hidden service, and persistent worker on an independently operated Linux host. Cloudflare Workers Builds is not used to build, publish, route, or supervise this node and is not an acceptance criterion for this deployment path. A failed Cloudflare GitHub App check must remain visible as a failed external integration check; it must not be relabeled as a successful IAO node test or used as a substitute for the checks below.
+
+Repository CI remains required for source, container, Compose, API-contract, and worker fail-closed qualification. Those checks establish build/configuration quality only. They do not establish that a host is deployed, that a Gemini request succeeded, or that a second peer completed federation. The IAO node's own live acceptance evidence is authoritative for those runtime claims.
+
+The static public chat frontend is a separate delivery concern. It may be served from GitHub Pages or another static host; its existence does not make Cloudflare Workers a dependency of the API/worker/Tor runtime. Browser access to an onion-only API requires a Tor-capable client or a separately secured bridge; do not expose the private API by weakening its loopback binding.
+
 ## Host prerequisites
 
 Use a dedicated Linux Docker Engine host with Docker Compose v2 and outbound Internet access. Create protected host files (never commit them): `/etc/iao/api.env`, `/etc/iao/worker.env`, and `/etc/iao/llm-providers.json`. Both env files must contain identical `OMEGA_TOKEN_KEY` and `AUDIT_HMAC_KEY` values (each at least 32 characters), production settings from `PERSISTENT_WORKER_DEPLOYMENT.md`, and a real `GEMINI_API_KEY`. Keep secret files mode 0600. The provider file must define Gemini with `key_env` set to `GEMINI_API_KEY`.
