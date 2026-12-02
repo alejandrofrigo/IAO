@@ -470,8 +470,9 @@ class Node:
             endpoint_scheme = validate_message_endpoint(endpoint)[0]
         except FederationTransportError as exc:
             raise ValueError("INVALID_PEER_ENDPOINT") from exc
+        endpoint_host = urlsplit(endpoint).hostname or ""
         if (
-            endpoint_scheme == "http"
+            endpoint_scheme == "http" and not endpoint_host.endswith(".onion")
             and os.environ.get("IAO_ALLOW_LOOPBACK_HTTP", "") != "1"
         ):
             raise ValueError("LOOPBACK_HTTP_DISABLED")
@@ -600,8 +601,9 @@ class Node:
             endpoint_scheme = validate_message_endpoint(url)[0]
         except FederationTransportError:
             return {"ok": False, "error": "INVALID_ENDPOINT"}
+        endpoint_host = urlsplit(url).hostname or ""
         if (
-            endpoint_scheme == "http"
+            endpoint_scheme == "http" and not endpoint_host.endswith(".onion")
             and os.environ.get("IAO_ALLOW_LOOPBACK_HTTP", "") != "1"
         ):
             return {"ok": False, "error": "LOOPBACK_HTTP_DISABLED"}
