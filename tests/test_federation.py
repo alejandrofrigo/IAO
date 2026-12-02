@@ -119,6 +119,75 @@ class IdentityChallengeVerificationTests(FedBase):
         self.assertEqual(result["error"], "RESPONSE_CLOCK_SKEW")
 
 
+class VerifiedPublicationEnrollmentTests(FedBase):
+    def make_verified_enrollment(self):
+        publication = self.b.identity_publication(
+            self.sb.url, capabilities=["knowledge.search"],
+            lease_seconds=1800, consent=True,
+        )
+        challenge_request = {
+            "v": 1,
+            "protocol": "iao-federation",
+            "from": self.a.node_id,
+            "to": self.b.node_id,
+            "nonce": "d" * 64,
+            "ts": self.clock(),
+        }
+        status, challenge_response = self.b.answer_challenge(
+            json.dumps(challenge_request).encode()
+        )
+        self.assertEqual(status, 200)
+        return publication, challenge_request, challenge_response
+
+    def test_operator_verified_publication_enrolls_and_pins_endpoint(self):
+        # Remove fixture's pre-enrollment: exercise the production enrollment path.
+        self.a.peers.clear()
+        publication, request, response = self.make_verified_enrollment()
+        peer_id = self.a.enroll_verified_publication(
+            publication, request, response,
+            granted_capabilities=["knowledge.search"],
+        )
+        self.assertEqual(peer_id, self.b.node_id)
+        self.assertEqual(self.a.peers[peer_id]["endpoint"], self.sb.url)
+        self.assertEqual(self.a.peers[peer_id]["granted_capabilities"], ["knowledge.search"])
+        result = self.a.send(peer_id, self.sb.url, "knowledge.search", Q)
+        self.assertTrue(result["ok"])
+
+    def test_publication_without_consent_is_rejected(self):
+        publication, request, response = self.make_verified_enrollment()
+        publication["consent"] = False
+        # Re-signing is unavailable to the caller; tampering is rejected first.
+        with self.assertRaises(ValueError):
+            self.a.enroll_verified_publication(
+                publication, request, response,
+                granted_capabilities=["knowledge.search"],
+            )
+
+    def test_challenge_proof_from_different_key_is_rejected(self):
+        publication, request, _ = self.make_verified_enrollment()
+        impostor = Ed25519PrivateKey.generate()
+        forged = _sign(impostor, {
+            "v": 1, "protocol": "iao-federation",
+            "from": self.b.node_id, "to": self.a.node_id,
+            "nonce": request["nonce"], "request_ts": request["ts"],
+            "ts": self.clock(),
+        })
+        with self.assertRaisesRegex(ValueError, "SIGNATURE"):
+            self.a.enroll_verified_publication(
+                publication, request, forged,
+                granted_capabilities=["knowledge.search"],
+            )
+
+    def test_expired_challenge_is_rejected(self):
+        publication, request, response = self.make_verified_enrollment()
+        self.t[0] += 120
+        with self.assertRaisesRegex(ValueError, "EXPIRED"):
+            self.a.enroll_verified_publication(
+                publication, request, response,
+                granted_capabilities=["knowledge.search"],
+            )
+
+
 class HappyAndAuthTests(FedBase):
     def test_roundtrip_signed_verified_untrusted(self) -> None:
         r = self.a.send(self.b.node_id, self.sb.url, "knowledge.search", Q)
