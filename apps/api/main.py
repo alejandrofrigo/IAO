@@ -174,10 +174,11 @@ def _get_service():
                     state_dir, token_key, corpus_dir,
                     identity_rollback_anchor_enabled=production,
                 )
-                if production:
-                    if service.operator_identity_authority is None:
-                        raise RuntimeError("PRODUCTION_OPERATOR_IDENTITY_UNAVAILABLE")
-                    service.operator_identity_authority.assert_production_identity_ready()
+                if production and service.operator_identity_authority is None:
+                    raise RuntimeError("PRODUCTION_OPERATOR_IDENTITY_UNAVAILABLE")
+                # Do not gate service construction on first-time enrollment:
+                # bootstrap routes must remain reachable while readiness is 503.
+                # The dedicated worker still requires an enrolled root/device.
                 _service = service
     service = _service
     try:
@@ -297,7 +298,8 @@ def live() -> dict[str, str]:
 @app.get("/health/ready")
 def ready():
     try:
-        status, payload = _get_service().handle("GET", "/health/ready", {}, b"")
+        service = _get_service()
+        status, payload = service.handle("GET", "/health/ready", {}, b"")
     except Exception:
         return JSONResponse(
             status_code=503,
@@ -309,9 +311,20 @@ def ready():
     if status != 200 or payload.get("status") == "not_ready":
         payload["status"] = "not_ready"
         return JSONResponse(status_code=503, content=payload)
-    # Infrastructure readiness is not equivalent to production readiness:
-    # device-bound command authority and independent federation are still
-    # explicit acceptance gates, even when the database and audit chain work.
+    # Production identity is a hard readiness gate, but not a construction
+    # gate: operator bootstrap must be reachable before the first enrollment.
+    if os.environ.get("APP_ENV", "development") == "production":
+        try:
+            if service.operator_identity_authority is None:
+                raise RuntimeError("PRODUCTION_OPERATOR_IDENTITY_UNAVAILABLE")
+            service.operator_identity_authority.assert_production_identity_ready()
+        except Exception:
+            payload["status"] = "not_ready"
+            payload["reason"] = "PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED"
+            return JSONResponse(status_code=503, content=payload)
+
+    # Infrastructure readiness is not equivalent to full production readiness:
+    # privileged commands and independent federation remain explicit gates.
     payload["status"] = "degraded"
     payload["production_gates"] = {
         "device_identity_verification": "integrated_read_only",
