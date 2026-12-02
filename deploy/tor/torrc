@@ -1,5 +1,6 @@
 # Tor shares the API container's network namespace.
 DataDirectory /var/lib/tor
+User debian-tor
 SocksPort 127.0.0.1:9050
 SocksPolicy accept 127.0.0.1
 SocksPolicy reject *
