@@ -82,6 +82,11 @@ def validate_message_endpoint(url: str) -> tuple[str, str, int, str, str]:
         or any(ord(ch) < 33 or ord(ch) == 127 for ch in url)
     ):
         raise FederationTransportError("INVALID_ENDPOINT")
+    if parsed.scheme == "http" and isinstance(host, str) and host.endswith(".onion"):
+        onion_host, onion_port, onion_path = _parse_onion_url(url)
+        if onion_path != "/fed/v1/message":
+            raise FederationTransportError("INVALID_ONION_FEDERATION_PATH")
+        return "onion", onion_host, onion_port, onion_path, onion_host
     if parsed.scheme == "https":
         tunnel_hosts = {"bore.pub", "loca.lt"}
         tunnel_suffixes = (
@@ -409,6 +414,77 @@ def fetch_onion_json(
         connection.close()
 
 
+
+def post_onion_federation_json(
+    url: str,
+    payload: dict,
+    *,
+    timeout: float = 8.0,
+    max_bytes: int = 262_144,
+) -> tuple[int, object]:
+    """POST a bounded signed federation envelope to a v3 onion message endpoint.
+
+    Onion hostnames are resolved only by Tor's SOCKS5 proxy (remote DNS). The
+    caller remains responsible for signing and validating the Ed25519 envelope;
+    this function provides transport only and never follows redirects.
+    """
+    if not 0 < timeout <= 30 or not 1 <= max_bytes <= MAX_DISCOVERY_BYTES:
+        raise FederationTransportError("INVALID_TRANSPORT_LIMIT")
+    host, port, target = _parse_onion_url(url)
+    if target not in {"/fed/v1/message", "/fed/v1/handshake"}:
+        raise FederationTransportError("INVALID_ONION_FEDERATION_PATH")
+    proxy_host, proxy_port = _tor_proxy()
+    try:
+        import socks  # noqa: F401 - fail closed before opening a connection
+    except ImportError as exc:
+        raise FederationTransportError("TOR_SOCKS_DEPENDENCY_MISSING") from exc
+    try:
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise FederationTransportError("INVALID_JSON_PAYLOAD") from exc
+    if len(body) > max_bytes:
+        raise FederationTransportError("REQUEST_TOO_LARGE")
+    connection = _TorOnionHTTPConnection(
+        host, timeout=timeout, proxy_host=proxy_host, proxy_port=proxy_port
+    )
+    try:
+        connection.request("POST", target, body=body, headers={
+            "Host": host,
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Content-Length": str(len(body)),
+            "Connection": "close",
+            "User-Agent": "IAO-tor-federation/1",
+        })
+        response = connection.getresponse()
+        if 300 <= response.status < 400:
+            raise FederationTransportError("REDIRECT_REFUSED")
+        content_type = (response.getheader("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json" and not content_type.endswith("+json"):
+            raise FederationTransportError("JSON_CONTENT_TYPE_REQUIRED")
+        length = response.getheader("Content-Length")
+        if length is not None:
+            try:
+                if int(length) < 0 or int(length) > max_bytes:
+                    raise FederationTransportError("RESPONSE_TOO_LARGE")
+            except ValueError as exc:
+                raise FederationTransportError("INVALID_CONTENT_LENGTH") from exc
+        raw = response.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise FederationTransportError("RESPONSE_TOO_LARGE")
+        try:
+            decoded = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise FederationTransportError("INVALID_JSON_RESPONSE") from exc
+        return response.status, decoded
+    except FederationTransportError:
+        raise
+    except (OSError, http.client.HTTPException) as exc:
+        raise FederationTransportError("TOR_ONION_REQUEST_FAILED") from exc
+    finally:
+        connection.close()
+
+
 def fetch_public_json(
     url: str, *, timeout: float = 8.0, max_bytes: int = MAX_DISCOVERY_BYTES
 ):
@@ -443,7 +519,15 @@ def post_federation_json(
     timeout: float = 5.0,
     max_bytes: int = 262_144,
 ) -> tuple[int, object]:
-    """POST a signed federation envelope over pinned HTTPS or literal loopback HTTP."""
+    """POST a signed federation envelope over HTTPS, Tor onion, or loopback."""
+    try:
+        parsed = urlsplit(url)
+    except (TypeError, ValueError) as exc:
+        raise FederationTransportError("INVALID_ENDPOINT") from exc
+    if parsed.hostname and parsed.hostname.endswith(".onion"):
+        return post_onion_federation_json(
+            url, payload, timeout=timeout, max_bytes=max_bytes
+        )
     return _request_json(
         "POST", url, payload, timeout=timeout, max_bytes=max_bytes,
         allow_loopback_http=True,

@@ -35,11 +35,13 @@ class TaskWorker:
         poll_seconds: float = 1.0,
         operator_identity_authority: Any = None,
         tool_executor: Any = None,
+        model_adapter: Any = None,
     ) -> None:
         self.store = store
         self.registry = registry
         self.operator_identity_authority = operator_identity_authority
         self.tool_executor = tool_executor or run_tool_isolated
+        self.model_adapter = model_adapter
         self.worker_id = worker_id or ("worker-" + uuid.uuid4().hex)
         self.lease_seconds = lease_seconds
         self.poll_seconds = poll_seconds
@@ -57,6 +59,28 @@ class TaskWorker:
 
         task_id = task["id"]
         owner = task["owner"]
+        lease_lost = threading.Event()
+        heartbeat_stop = threading.Event()
+
+        def heartbeat() -> None:
+            interval = max(0.5, float(self.lease_seconds) / 3.0)
+            while not heartbeat_stop.wait(interval):
+                try:
+                    if not self.store.renew_task_lease(
+                        task_id, self.worker_id, self.lease_seconds
+                    ):
+                        lease_lost.set()
+                        return
+                except Exception:
+                    lease_lost.set()
+                    return
+
+        heartbeat_thread = threading.Thread(
+            target=heartbeat,
+            name=f"iao-lease-heartbeat-{task_id}",
+            daemon=True,
+        )
+        heartbeat_thread.start()
         try:
             intent = json.loads(task["intent_json"])
             capability = (intent.get("allowed_capabilities") or [None])[0]
@@ -86,40 +110,46 @@ class TaskWorker:
                     {"decision": "DENY", "error": "INVALID_AUTHORIZATION_SNAPSHOT"},
                 )
 
-            spec = self.registry.get(capability)
-            decision = authorize(
-                capability,
-                authenticated=True,
-                approved_capabilities=set(scopes) & self.registry.names(),
-            )
-            if not decision.allowed or spec is None:
-                return self._finish(
-                    task_id, owner, "FAILED",
-                    {"decision": "DENY", "error": "AUTHORIZATION_REVALIDATION_FAILED"},
+            # Chat generation is separate from tool capabilities. It is
+            # authorized by the exact operator-session + primary-device binding
+            # checked below and never grants the model tool authority.
+            is_chat = capability == "chat.generate"
+            spec = None if is_chat else self.registry.get(capability)
+            if not is_chat:
+                decision = authorize(
+                    capability,
+                    authenticated=True,
+                    approved_capabilities=set(scopes) & self.registry.names(),
                 )
-            if spec.effect_class != "READ_ONLY":
+                if not decision.allowed or spec is None:
+                    return self._finish(
+                        task_id, owner, "FAILED",
+                        {"decision": "DENY", "error": "AUTHORIZATION_REVALIDATION_FAILED"},
+                    )
+            if not is_chat and spec.effect_class != "READ_ONLY":
                 return self._finish(
                     task_id, owner, "FAILED",
                     {"decision": "DENY", "error": "WORKER_READ_ONLY_ONLY"},
                 )
-            if capability not in QUEUED_TOOL_ALLOWLIST:
+            if not is_chat and capability not in QUEUED_TOOL_ALLOWLIST:
                 return self._finish(
                     task_id, owner, "FAILED",
                     {"decision": "DENY", "error": "WORKER_TOOL_NOT_ALLOWLISTED"},
                 )
 
-            try:
-                clean = spec.validate_input(payload)
-            except (TypeError, ValueError):
-                self.store.add_tool_execution(
-                    task_id, spec.name, spec.version, "DENIED",
-                    _digest(payload), None, "INVALID_INPUT", None,
-                    datetime.now(timezone.utc).isoformat(),
-                )
-                return self._finish(
-                    task_id, owner, "FAILED",
-                    {"decision": "ALLOW", "error": "INVALID_INPUT", "verification": "FAIL"},
-                )
+            if not is_chat:
+                try:
+                    clean = spec.validate_input(payload)
+                except (TypeError, ValueError):
+                    self.store.add_tool_execution(
+                        task_id, spec.name, spec.version, "DENIED",
+                        _digest(payload), None, "INVALID_INPUT", None,
+                        datetime.now(timezone.utc).isoformat(),
+                    )
+                    return self._finish(
+                        task_id, owner, "FAILED",
+                        {"decision": "ALLOW", "error": "INVALID_INPUT", "verification": "FAIL"},
+                    )
 
             # Revalidate revocation, root-key version, exact bearer-session
             # digest and primary-device binding immediately before tool execution.
@@ -148,6 +178,12 @@ class TaskWorker:
                     task_id, owner, "FAILED",
                     {"decision": "DENY", "error": "WORKER_OPERATOR_AUTHORITY_REVOKED"},
                 )
+
+            if is_chat:
+                return self._run_chat_task(task, intent, lease_lost)
+
+            if lease_lost.is_set():
+                return True
 
             started = datetime.now(timezone.utc).isoformat()
             digest_in = _digest(clean)
@@ -179,6 +215,13 @@ class TaskWorker:
                     task_id, owner, "FAILED",
                     {"decision": "ALLOW", "error": "TOOL_ERROR"},
                 )
+
+            if lease_lost.is_set():
+                self.store.audit(
+                    "system", "TASK_WORKER_LEASE_LOST", task_id,
+                    worker=self.worker_id, decision="FAIL_CLOSED",
+                )
+                return True
 
             self.store.add_tool_execution(
                 task_id, spec.name, spec.version, "SUCCEEDED",
@@ -220,6 +263,122 @@ class TaskWorker:
                 worker=self.worker_id, decision="FAIL_CLOSED",
             )
             return True
+        finally:
+            heartbeat_stop.set()
+            heartbeat_thread.join(timeout=max(1.0, float(self.lease_seconds) / 2.0))
+
+    def _run_chat_task(self, task: dict[str, Any], intent: dict[str, Any], lease_lost: threading.Event) -> bool:
+        task_id, owner = task["id"], task["owner"]
+        if self.model_adapter is None:
+            return self._finish(
+                task_id, owner, "FAILED",
+                {"decision": "DENY", "error": "MODEL_ADAPTER_NOT_CONFIGURED"},
+            )
+        conversation_id = intent.get("conversation_id")
+        message = intent.get("message")
+        if (
+            not isinstance(conversation_id, str)
+            or not isinstance(message, str)
+            or not 1 <= len(message) <= 20000
+        ):
+            return self._finish(
+                task_id, owner, "FAILED",
+                {"decision": "DENY", "error": "INVALID_CHAT_INTENT"},
+            )
+        conversation = self.store.get_conversation(conversation_id, owner)
+        if conversation is None:
+            return self._finish(
+                task_id, owner, "FAILED",
+                {"decision": "DENY", "error": "CHAT_CONVERSATION_NOT_FOUND"},
+            )
+        if lease_lost.is_set():
+            return True
+        history = [
+            {"role": row["role"].lower(), "content": row["content"]}
+            for row in (self.store.list_messages(conversation_id, owner) or [])
+            if row["role"] in ("USER", "ASSISTANT")
+        ]
+        history.append({"role": "user", "content": message})
+        started = datetime.now(timezone.utc).isoformat()
+        try:
+            metadata_chat = getattr(self.model_adapter, "chat_with_metadata", None)
+            if callable(metadata_chat):
+                model_result = metadata_chat(history)
+                if not isinstance(model_result, dict):
+                    raise ValueError("INVALID_MODEL_RESULT")
+                reply = model_result.get("reply")
+                model_identity = model_result.get("model_identity")
+                if not isinstance(reply, str) or not reply.strip():
+                    raise ValueError("INVALID_MODEL_RESULT")
+                if not isinstance(model_identity, dict):
+                    model_identity = {"identity_status": "unreported"}
+            else:
+                reply = self.model_adapter.chat(history)
+                model_identity = {"identity_status": "unreported"}
+                if not isinstance(reply, str) or not reply.strip():
+                    raise ValueError("INVALID_MODEL_RESULT")
+        except Exception as exc:
+            code = getattr(exc, "code", "PROVIDER_UNAVAILABLE")
+            self.store.add_tool_execution(
+                task_id, "chat.generate", "1.0.0", "FAILED",
+                _digest({"conversation_id": conversation_id, "message": message}),
+                None, str(code)[:80], started,
+                datetime.now(timezone.utc).isoformat(),
+            )
+            return self._finish(
+                task_id, owner, "FAILED",
+                {"decision": "ALLOW", "error": str(code)[:80]},
+            )
+        if lease_lost.is_set():
+            self.store.audit(
+                "system", "TASK_WORKER_LEASE_LOST", task_id,
+                worker=self.worker_id, decision="FAIL_CLOSED",
+            )
+            return True
+        if not self.store.update_claimed_task(task_id, self.worker_id, "VERIFYING"):
+            self.store.audit(
+                "system", "TASK_WORKER_STALE_CLAIM", task_id,
+                worker=self.worker_id, decision="REJECT",
+            )
+            return True
+        if lease_lost.is_set():
+            self.store.audit(
+                "system", "TASK_WORKER_LEASE_LOST", task_id,
+                worker=self.worker_id, decision="FAIL_CLOSED",
+            )
+            return True
+        output = {
+            "reply": reply,
+            "model_identity": model_identity,
+            "authority": "NON_AUTHORITATIVE_MODEL_OUTPUT",
+        }
+        digest_in = _digest({"conversation_id": conversation_id, "message": message})
+        digest_out = _digest(output)
+        result = {
+            "decision": "ALLOW",
+            "verification": "PASS",
+            **output,
+        }
+        committed = self.store.complete_chat_task(
+            task_id,
+            owner,
+            self.worker_id,
+            conversation_id,
+            message,
+            reply,
+            result,
+            digest_in,
+            digest_out,
+            model_identity,
+            started,
+        )
+        if not committed:
+            self.store.audit(
+                "system", "TASK_WORKER_STALE_COMPLETION", task_id,
+                worker=self.worker_id, attempted_state="SUCCEEDED",
+                decision="REJECT",
+            )
+        return True
 
     def _finish(
         self, task_id: str, owner: str, state: str, result: dict[str, Any]
@@ -251,17 +410,34 @@ def main() -> None:
     root = Path(__file__).resolve().parent.parent
     load_env_files((root / ".env", Path.home() / ".iao-runtime.env"))
     settings = load_settings()
-    if settings.app_env == "production":
-        raise RuntimeError("BLOCKED_EXTERNAL: configure production identity before worker startup")
-    token_key = os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
-    if len(token_key) < 16:
-        raise RuntimeError("OMEGA_DEV_TOKEN_KEY is required")
+    production = settings.app_env == "production"
+    token_key = (
+        os.environ.get("OMEGA_TOKEN_KEY", "")
+        if production
+        else os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
+    )
+    minimum_key_length = 32 if production else 16
+    if len(token_key) < minimum_key_length:
+        required_name = "OMEGA_TOKEN_KEY" if production else "OMEGA_DEV_TOKEN_KEY"
+        raise RuntimeError(f"{required_name} is required")
+    if production and len(os.environ.get("AUDIT_HMAC_KEY", "")) < 32:
+        raise RuntimeError("AUDIT_HMAC_KEY is required in production")
     state_dir = Path(os.environ.get("OMEGA_STATE_DIR", ".state"))
+    if production:
+        # Keep the anti-rollback trust anchor on the same persistent state volume.
+        os.environ.setdefault(
+            "IAO_IDENTITY_ROLLBACK_DIR", str(state_dir / "identity-trust")
+        )
     service = build_service(
         state_dir,
         token_key,
         Path(os.environ.get("OMEGA_CORPUS_DIR", "docs/corpus")),
+        identity_rollback_anchor_enabled=production,
     )
+    if production:
+        if service.operator_identity_authority is None:
+            raise RuntimeError("PRODUCTION_OPERATOR_IDENTITY_UNAVAILABLE")
+        service.operator_identity_authority.assert_production_identity_ready()
     worker = TaskWorker(
         service.store,
         service.registry,
@@ -269,6 +445,7 @@ def main() -> None:
         lease_seconds=int(os.environ.get("IAO_WORKER_LEASE_SECONDS", "60")),
         poll_seconds=float(os.environ.get("IAO_WORKER_POLL_SECONDS", "1")),
         operator_identity_authority=service.operator_identity_authority,
+        model_adapter=service.model,
     )
     # Startup reconciliation is fail-closed: expired RUNNING and VERIFYING
     # leases are marked FAILED and are never automatically re-enqueued.

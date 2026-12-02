@@ -2,7 +2,6 @@ name: IAO container build qualification
 
 on:
   push:
-    branches: [iao-production-build-20261126]
   pull_request:
   workflow_dispatch:
 
@@ -23,9 +22,22 @@ jobs:
       - name: Install project and test dependencies
         run: python -m pip install -e ".[dev]"
       - name: Lint production integration files
-        run: python -m ruff check apps/api/main.py omega/device_authority.py omega/service.py tests/test_production_api.py tests/test_device_authority_permissions.py
-      - name: Run production API contract tests
-        run: python -m pytest -q tests/test_production_api.py
+        run: python -m ruff check apps/api/main.py omega/device_authority.py omega/operator_identity.py omega/service.py omega/store.py omega/task_worker.py omega/llm_router.py tests/test_llm_router.py tests/test_task_worker.py tests/test_queued_chat.py tests/test_production_api.py tests/test_device_authority_permissions.py tests/test_operator_identity.py
+      - name: Check browser client JavaScript syntax
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          html = Path("web/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.DOTALL)
+          assert len(scripts) == 1, "expected exactly one inline application script"
+          Path("/tmp/iao-index-inline.js").write_text(scripts[0], encoding="utf-8")
+          PY
+          node --check /tmp/iao-index-inline.js
+          node --check web/device-authority.js
+          node --check web/operator-identity.js
+      - name: Run production API and worker identity tests
+        run: python -m pytest -q
 
   docker-build:
     runs-on: ubuntu-latest
@@ -36,11 +48,27 @@ jobs:
       - name: Build API container (no publication)
         run: docker build --pull --tag iao-api:qualification .
 
+      - name: Build dedicated worker container (no publication)
+        run: docker build --pull --file Dockerfile.worker --tag iao-worker:qualification .
+
+      - name: Verify worker production startup fails closed without enrolled identity
+        run: |
+          if docker run --rm --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+            -e APP_ENV=production \
+            -e OMEGA_TOKEN_KEY=qualification-only-token-key-000000000000 \
+            -e AUDIT_HMAC_KEY=qualification-only-audit-key-000000000000 \
+            -e OMEGA_STATE_DIR=/tmp/iao \
+            iao-worker:qualification > /tmp/iao-worker-gate.log 2>&1; then
+            echo "worker unexpectedly started without an enrolled operator root/device"
+            exit 1
+          fi
+          grep -q "PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED" /tmp/iao-worker-gate.log
+
       - name: Verify container starts and serves liveness
         run: |
-          docker run --detach --rm --name iao-api-qualification \
+          docker run --detach --name iao-api-qualification \
             --publish 127.0.0.1:18080:8080 iao-api:qualification
-          trap 'docker stop iao-api-qualification >/dev/null 2>&1 || true' EXIT
+          trap 'docker rm --force iao-api-qualification >/dev/null 2>&1 || true' EXIT
           for attempt in $(seq 1 20); do
             if curl --fail --silent http://127.0.0.1:18080/health/live; then
               break
@@ -49,8 +77,5 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:18080/health/live
           docker exec iao-api-qualification python -c "from pathlib import Path; p=Path('/app/knowledge'); files=sorted(p.glob('*.txt')); assert len(files) >= 1, 'production knowledge corpus missing'; assert (p/'omega-overview.txt').is_file(), 'required corpus document missing'; print('knowledge_corpus_files=' + str(len(files)))"
-          docker logs iao-api-qualification
-
-      - name: Verify production OS sandbox inside the built image
-        run: |
           docker exec iao-api-qualification env APP_ENV=production IAO_TOOL_SANDBOX_MODE=bubblewrap python -c "from omega.tools.knowledge_search import KnowledgeCorpus; from omega.tools.process_runner import run_tool_isolated; corpus=KnowledgeCorpus('/app/knowledge'); payload=corpus.validate_input({'query':'IAO','limit':1}); output, verdict=run_tool_isolated(corpus.run, corpus.verify, payload, 5); assert verdict == 'PASS'; assert output.get('tool') == 'knowledge.search'; print('production_os_sandbox=PASS')"
+          docker logs iao-api-qualification

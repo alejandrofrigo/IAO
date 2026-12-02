@@ -124,6 +124,16 @@ class DurableTaskQueueTests(unittest.TestCase):
         self.assertIsNone(failed["lease_until"])
         self.assertIsNone(self.store.claim_next_task("worker-b"))
 
+    def test_current_lease_owner_can_renew_and_stale_owner_cannot(self) -> None:
+        self._queue_one()
+        claimed = self.store.claim_next_task("worker-a", lease_seconds=30)
+        self.assertIsNotNone(claimed)
+        before = self.store.get_task("task-1", "owner-a")
+        self.assertTrue(self.store.renew_task_lease("task-1", "worker-a", 60))
+        after = self.store.get_task("task-1", "owner-a")
+        self.assertGreater(after["lease_until"], before["lease_until"])
+        self.assertFalse(self.store.renew_task_lease("task-1", "worker-b", 60))
+
     def test_only_current_unexpired_lease_owner_can_finish(self) -> None:
         self._queue_one()
         claimed = self.store.claim_next_task("worker-a", lease_seconds=300)

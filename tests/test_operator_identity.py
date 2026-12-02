@@ -1167,11 +1167,10 @@ def test_recovery_retries_after_device_commit_and_identity_transaction_failure(t
             BEGIN SELECT RAISE(ABORT, 'injected_identity_commit_failure'); END
         """)
 
-    replace_device = lambda public, subject, old=None: (
-        devices.replace_active_device_for_recovery(
+    def replace_device(public, subject, old=None):
+        return devices.replace_active_device_for_recovery(
             public, owner_subject=subject, expected_old_public_key_pem=old,
         )
-    )
     with pytest.raises(Exception, match="injected_identity_commit_failure"):
         authority.complete_operator_recovery(
             challenge["challenge"], root_signature, device_signature,
@@ -1449,3 +1448,40 @@ def test_recovery_rolls_back_identity_when_device_authority_fails_before_commit(
         sign(new_root, b"new-root-active"), expected_key_version=2,
     )
 
+
+
+def test_production_identity_readiness_requires_current_root_and_primary_device(tmp_path):
+    code = "production-bootstrap-" + "p" * 48
+    root_private, root_public = keypair()
+    _, device_public = keypair()
+    authority = OperatorIdentityAuthority(
+        tmp_path / "production-identity.sqlite3",
+        code,
+        bootstrap_expires_at=time.time() + 600,
+    )
+    with pytest.raises(
+        OperatorIdentityError,
+        match="PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED",
+    ):
+        authority.assert_production_identity_ready()
+
+    identity = authority.bootstrap(code, root_public)
+    _, payload = authority.device_binding_payload(device_public, key_version=1)
+    authority.bind_primary_device(
+        identity["identity_id"],
+        device_public,
+        sign(root_private, payload),
+        expected_key_version=1,
+    )
+    assert authority.assert_production_identity_ready() is None
+
+    authority.revoke(
+        identity["identity_id"],
+        sign(root_private, b"revoke-root-v1\n" + identity["identity_id"].encode("ascii")),
+        expected_key_version=1,
+    )
+    with pytest.raises(
+        OperatorIdentityError,
+        match="PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED",
+    ):
+        authority.assert_production_identity_ready()

@@ -328,7 +328,7 @@ class Store:
         if self.get_conversation(cid, owner) is None:
             return None
         with self.lock:
-            rows = self.db.execute("SELECT id,role,content,created_at FROM message WHERE conversation_id=? ORDER BY created_at", (cid,)).fetchall()
+            rows = self.db.execute("SELECT id,role,content,created_at FROM message WHERE conversation_id=? ORDER BY created_at, rowid", (cid,)).fetchall()
         return [dict(r) for r in rows]
 
     # ---- tasks ----
@@ -407,6 +407,31 @@ class Store:
                 self.db.execute("ROLLBACK")
                 raise
 
+    def renew_task_lease(
+        self,
+        task_id: str,
+        worker_id: str,
+        lease_seconds: int = 30,
+    ) -> bool:
+        """Extend the current lease without changing task state or result."""
+        if not isinstance(worker_id, str) or not 1 <= len(worker_id) <= 128:
+            raise ValueError("INVALID_WORKER_ID")
+        if isinstance(lease_seconds, bool) or not 1 <= lease_seconds <= 3600:
+            raise ValueError("INVALID_LEASE_SECONDS")
+        now = datetime.now(timezone.utc)
+        lease_until = datetime.fromtimestamp(
+            now.timestamp() + lease_seconds, timezone.utc
+        ).isoformat()
+        now_iso_value = now.isoformat()
+        with self.lock:
+            changed = self.db.execute(
+                "UPDATE task SET lease_until=?, updated_at=? "
+                "WHERE id=? AND state IN ('RUNNING','VERIFYING') "
+                "AND lease_owner=? AND lease_until>?",
+                (lease_until, now_iso_value, task_id, worker_id, now_iso_value),
+            ).rowcount
+        return changed == 1
+
     def update_claimed_task(
         self,
         task_id: str,
@@ -443,6 +468,96 @@ class Store:
                      int(release), int(release), task_id, worker_id, now),
                 ).rowcount
         return changed == 1
+
+    def complete_chat_task(
+        self,
+        task_id: str,
+        owner: str,
+        worker_id: str,
+        conversation_id: str,
+        user_message: str,
+        assistant_message: str,
+        result: dict[str, Any],
+        input_digest: str,
+        output_digest: str,
+        model_identity: dict[str, Any],
+        started_at: str,
+    ) -> bool:
+        """Atomically persist chat messages, task success, tool evidence and audit events."""
+        now = now_iso()
+        details_state = {
+            "actor": owner,
+            "to": "SUCCEEDED",
+            "worker": worker_id,
+            "verification": "PASS",
+        }
+        details_chat = {
+            "actor": owner,
+            "task_id": task_id,
+            "input_digest": input_digest,
+            "output_digest": output_digest,
+            "model_identity": model_identity,
+        }
+        with self.lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                task = self.db.execute(
+                    "SELECT state FROM task WHERE id=? AND owner=? "
+                    "AND state IN ('RUNNING','VERIFYING') "
+                    "AND lease_owner=? AND lease_until>?",
+                    (task_id, owner, worker_id, now),
+                ).fetchone()
+                if task is None:
+                    self.db.execute("ROLLBACK")
+                    return False
+                self.db.execute(
+                    "INSERT INTO message VALUES(?,?,?,?,?)",
+                    (str(uuid.uuid4()), conversation_id, "USER", user_message, now),
+                )
+                self.db.execute(
+                    "INSERT INTO message VALUES(?,?,?,?,?)",
+                    (str(uuid.uuid4()), conversation_id, "ASSISTANT", assistant_message, now),
+                )
+                self.db.execute(
+                    "INSERT INTO tool_execution VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        str(uuid.uuid4()), task_id, "chat.generate", "1.0.0",
+                        "SUCCEEDED", input_digest, output_digest, None,
+                        started_at, now,
+                    ),
+                )
+                self.db.execute(
+                    "UPDATE task SET state='SUCCEEDED', result_json=?, updated_at=?, "
+                    "lease_owner=NULL, lease_until=NULL WHERE id=? AND owner=?",
+                    (json.dumps(result, sort_keys=True), now, task_id, owner),
+                )
+                previous = self.db.execute(
+                    "SELECT event_hash FROM audit_event_v2 ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+                previous_hash = previous[0] if previous else GENESIS_HASH
+                for event_type, subject, details in (
+                    ("TASK_STATE", task_id, details_state),
+                    ("CHAT_COMPLETED", conversation_id, details_chat),
+                ):
+                    event = make_event(
+                        event_type, subject, details, previous_hash, self.audit_key,
+                    )
+                    self.db.execute(
+                        "INSERT INTO audit_event_v2"
+                        "(ts,event_type,subject,details,previous_hash,event_hash) "
+                        "VALUES(?,?,?,?,?,?)",
+                        (
+                            event["timestamp"], event_type, subject,
+                            json.dumps(details, sort_keys=True, ensure_ascii=False),
+                            event["previous_hash"], event["event_hash"],
+                        ),
+                    )
+                    previous_hash = event["event_hash"]
+                self.db.execute("COMMIT")
+                return True
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
 
     def recover_interrupted_tasks(
         self, *, now: str | None = None

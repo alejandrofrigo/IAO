@@ -209,6 +209,58 @@ def test_federation_publication_is_exposed_only_with_explicit_opt_in(monkeypatch
     assert offered.json()["consent"] is True
     assert offered.json()["endpoint"] == "https://node.example.org/fed/v1/message"
 
+    onion_host = "a" * 56 + ".onion"
+    monkeypatch.setenv("IAO_FEDERATION_PUBLIC_ORIGIN", f"http://{onion_host}")
+    onion_offered = client.get("/fed/v1/publication")
+    assert onion_offered.status_code == 200
+    assert onion_offered.json()["endpoint"] == f"http://{onion_host}/fed/v1/message"
+
+    monkeypatch.setenv("IAO_FEDERATION_PUBLIC_ORIGIN", "http://invalid.onion")
+    invalid_onion = client.get("/fed/v1/publication")
+    assert invalid_onion.status_code == 503
+    assert invalid_onion.json()["error"] == "PUBLIC_PEERING_CONFIG_INVALID"
+
+
+def test_federation_peer_enrollment_and_revocation_require_operator_session(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+
+    unauthenticated = client.post(
+        "/fed/v1/peers",
+        json={"publication": {}, "challenge_request": {}, "challenge_response": {}},
+    )
+    assert unauthenticated.status_code == 401
+    assert unauthenticated.json()["error"] == "AUTHENTICATION_REQUIRED"
+
+    unauthenticated_discovery = client.post(
+        "/fed/v1/peers/enroll", json={"publication_url": "https://peer.example/fed/v1/publication"},
+    )
+    assert unauthenticated_discovery.status_code == 401
+    assert unauthenticated_discovery.json()["error"] == "AUTHENTICATION_REQUIRED"
+
+    guest = client.post("/v1/public/session", json={})
+    headers = {"Authorization": "Bearer " + guest.json()["access_token"]}
+    enrollment = client.post(
+        "/fed/v1/peers",
+        headers=headers,
+        json={"publication": {}, "challenge_request": {}, "challenge_response": {}},
+    )
+    assert enrollment.status_code == 403
+    assert enrollment.json()["error"] == "OPERATOR_SESSION_REQUIRED"
+
+    discovery_enrollment = client.post(
+        "/fed/v1/peers/enroll",
+        headers=headers,
+        json={"publication_url": "https://peer.example/fed/v1/publication"},
+    )
+    assert discovery_enrollment.status_code == 403
+    assert discovery_enrollment.json()["error"] == "OPERATOR_SESSION_REQUIRED"
+
+    revocation = client.delete(
+        "/fed/v1/peers/0123456789abcdef", headers=headers,
+    )
+    assert revocation.status_code == 403
+    assert revocation.json()["error"] == "OPERATOR_SESSION_REQUIRED"
+
 
 def test_federation_handshake_enforces_bounded_content_length(monkeypatch, tmp_path):
     class StubNode:
@@ -234,3 +286,27 @@ def test_federation_initialization_failure_does_not_take_down_local_api(monkeypa
     assert response.status_code == 200
     assert response.json()["status"] == "degraded"
     assert (tmp_path / "state" / "omega.db").is_file()
+
+
+def test_production_api_allows_bootstrap_but_stays_not_ready_without_operator_device(
+    monkeypatch, tmp_path,
+):
+    client = configured_client(monkeypatch, tmp_path)
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("OMEGA_TOKEN_KEY", "production-token-key-" + "x" * 40)
+    monkeypatch.setenv("IAO_OPERATOR_BOOTSTRAP_CODE", "production-bootstrap-" + "b" * 40)
+    monkeypatch.setenv("IAO_OPERATOR_BOOTSTRAP_EXPIRES_AT", "4102444800")
+    monkeypatch.delenv("OMEGA_DEV_TOKEN_KEY", raising=False)
+    main._service = None
+
+    # The API and bootstrap route are reachable before the first enrollment.
+    bootstrap = client.post("/v1/operator/bootstrap", json={})
+    assert bootstrap.status_code == 400
+    assert bootstrap.json()["error"] == "INVALID_OPERATOR_BOOTSTRAP"
+
+    # Production readiness remains closed until root and primary device are enrolled.
+    response = client.get("/health/ready")
+    assert response.status_code == 503
+    assert response.json()["status"] == "not_ready"
+    assert response.json()["reason"] == "PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED"
+    assert main._service is not None

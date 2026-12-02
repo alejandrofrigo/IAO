@@ -102,7 +102,7 @@ class OmegaService:
                         principal is not None
                         and principal.subject.startswith("operator:")
                     )
-            if route_path == "/v1/tasks" and not anchor_required:
+            if route_path in {"/v1/tasks", "/v1/chat"} and not anchor_required:
                 try:
                     request_data = json.loads(body or b"{}")
                 except (ValueError, UnicodeDecodeError):
@@ -835,6 +835,10 @@ class OmegaService:
             return 200, {"messages": msgs}
         if method == "POST" and p == "/v1/chat":
             d = self._json(body)
+            if d.get("execution_mode", "sync") == "queued":
+                return self._queue_chat(pr, headers, body, d)
+            if d.get("execution_mode", "sync") != "sync":
+                raise ApiError(400, "INVALID_EXECUTION_MODE")
             cid, msg = d.get("conversation_id"), d.get("message")
             if not isinstance(cid, str) or not isinstance(msg, str) or not 1 <= len(msg) <= 20000:
                 raise ApiError(400, "INVALID_REQUEST")
@@ -1000,6 +1004,135 @@ class OmegaService:
             self.store.audit(pr.subject, "MEMORY_DELETED", sub or "ALL", count=n)
             return 200, {"deleted": n}
         raise ApiError(404, "NOT_FOUND")
+
+    def _queue_chat(
+        self, pr: Principal, headers: dict[str, str], body: bytes,
+        data: dict[str, Any],
+    ) -> tuple[int, dict[str, Any]]:
+        """Persist a signed, phone-authorized chat generation request for the worker."""
+        if not pr.subject.startswith("operator:"):
+            raise ApiError(403, "OPERATOR_SESSION_REQUIRED")
+        if self.device_authority is None or self.operator_identity_authority is None:
+            raise ApiError(503, "OPERATOR_DEVICE_AUTHORITY_UNAVAILABLE")
+        conversation_id = data.get("conversation_id")
+        message = data.get("message")
+        if (
+            not isinstance(conversation_id, str)
+            or not isinstance(message, str)
+            or not 1 <= len(message) <= 20000
+        ):
+            raise ApiError(400, "INVALID_REQUEST")
+        if self.store.get_conversation(conversation_id, pr.subject) is None:
+            raise ApiError(404, "NOT_FOUND")
+        raw_proof = headers.get("x-iao-device-proof", "")
+        if not isinstance(raw_proof, str) or not 1 <= len(raw_proof) <= 4096:
+            raise ApiError(401, "DEVICE_PROOF_REQUIRED")
+        try:
+            proof = json.loads(raw_proof)
+        except (ValueError, TypeError):
+            raise ApiError(400, "INVALID_DEVICE_PROOF") from None
+        if not isinstance(proof, dict):
+            raise ApiError(400, "INVALID_DEVICE_PROOF")
+        try:
+            self.device_authority.verify_request(
+                proof, method="POST", path="/v1/chat",
+                request_digest=hashlib.sha256(body).hexdigest(),
+                owner_subject=pr.subject,
+            )
+            device_id = proof.get("device_id")
+            self.operator_identity_authority.verify_primary_device_for_session(
+                pr.subject, self._verified_bearer_token(headers), device_id,
+            )
+        except DeviceAuthorityError as exc:
+            self.store.audit(
+                pr.subject, "DEVICE_REQUEST_DENIED", "chat_submission",
+                decision="DENY", reason=exc.code,
+            )
+            raise ApiError(exc.status, exc.code) from None
+        except OperatorIdentityError as exc:
+            self.store.audit(
+                pr.subject, "OPERATOR_DEVICE_BINDING_DENIED", "chat_submission",
+                decision="DENY", reason=exc.code,
+            )
+            raise ApiError(exc.status, exc.code) from None
+
+        idem = headers.get("idempotency-key")
+        if idem is not None and not 1 <= len(idem) <= 128:
+            raise ApiError(400, "INVALID_IDEMPOTENCY_KEY")
+        request_digest = hashlib.sha256(body).hexdigest()
+        if idem:
+            previous = self.store.get_task_by_idempotency(pr.subject, idem)
+            if previous is not None:
+                previous_intent = json.loads(previous["intent_json"])
+                if previous_intent.get("request_digest") != request_digest:
+                    raise ApiError(409, "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST")
+                self.store.audit(pr.subject, "CHAT_TASK_IDEMPOTENT_REPLAY", previous["id"])
+                return 200, {**self._view(previous), "idempotent_replay": True}
+
+        day = datetime.fromtimestamp(
+            self.clock(), timezone.utc
+        ).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        if self.store.count_tasks_since(pr.subject, day) >= self.quota:
+            raise ApiError(429, "QUOTA_EXCEEDED")
+        expires = datetime.fromtimestamp(
+            self.clock() + self.ttl, timezone.utc
+        ).isoformat()
+        intent = {
+            "contract_version": "1.0",
+            "goal": "Generate an assistant reply for an authorized IAO conversation",
+            "allowed_capabilities": ["chat.generate"],
+            "authorized_scopes": sorted(pr.scopes),
+            "input": {
+                "conversation_id": conversation_id,
+                "message": message,
+            },
+            "conversation_id": conversation_id,
+            "message": message,
+            "request_digest": request_digest,
+            "operator_session_digest": self.operator_identity_authority.session_credential_digest(
+                self._verified_bearer_token(headers)
+            ),
+            "operator_device_id": device_id,
+            "risk_class": "R0",
+            "budget": {"max_model_calls": 1, "timeout_seconds": 60},
+            "termination_condition": "audited model result or terminal error",
+            "policy_version": POLICY_VERSION,
+            "expires_at": expires,
+        }
+        task_id = str(uuid.uuid4())
+        row, created = self.store.create_task(task_id, pr.subject, intent, idem)
+        if not created:
+            previous_intent = json.loads(row["intent_json"])
+            if previous_intent.get("request_digest") != request_digest:
+                raise ApiError(409, "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST")
+            return 200, {**self._view(row), "idempotent_replay": True}
+
+        state = "CREATED"
+        for next_state in ("AUTHENTICATED", "COMPILED", "POLICY_CHECKED", "AUTHORIZED"):
+            state = transition(state, next_state)
+            self.store.set_task_state(task_id, state)
+            self.store.audit(pr.subject, "TASK_STATE", task_id, to=state)
+        state = transition(state, "QUEUED")
+        if not self.store.queue_task(task_id):
+            self.store.audit(
+                pr.subject, "CHAT_TASK_QUEUE_REJECTED", task_id,
+                decision="FAIL_CLOSED",
+            )
+            raise ApiError(409, "TASK_QUEUE_STATE_CONFLICT")
+        self.store.audit(
+            pr.subject, "CHAT_TASK_QUEUED", task_id,
+            conversation_id=conversation_id,
+            input_digest=hashlib.sha256(message.encode()).hexdigest(),
+            device_id=device_id,
+            execution_mode="queued",
+        )
+        return 202, {
+            "task_id": task_id,
+            "state": "QUEUED",
+            "status_url": f"/v1/tasks/{task_id}",
+            "execution_mode": "queued",
+            "conversation_id": conversation_id,
+        }
 
     # ---------- tasks ----------
     def _view(self, t: dict[str, Any]) -> dict[str, Any]:

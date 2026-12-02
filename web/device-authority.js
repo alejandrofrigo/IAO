@@ -376,7 +376,7 @@
     return b64url(rawEcdsaToDer(raw));
   }
 
-  async function signedTaskHeaders(payload) {
+  async function signedTaskHeaders(payload, path = "/v1/tasks") {
     const identity = await dbGet();
     if (!identity || !identity.privateKey || !identity.deviceId) {
       throw new Error("DEVICE_NOT_ENROLLED");
@@ -393,7 +393,7 @@
       digest, b => b.toString(16).padStart(2, "0")
     ).join("");
     const signedText = [
-      "POST", "/v1/tasks", String(timestamp), challenge.nonce, hexDigest
+      "POST", path, String(timestamp), challenge.nonce, hexDigest
     ].join("\n");
     const rawSignature = new Uint8Array(
       await crypto.subtle.sign(
@@ -423,6 +423,30 @@
       if (token) headers.Authorization = "Bearer " + token;
     }
     const response = await fetch(apiUrl("/v1/tasks"), {
+      method: "POST", mode: "cors", credentials: "omit", cache: "no-store",
+      headers, body: JSON.stringify(payload)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "HTTP_" + response.status);
+    return data;
+  }
+
+  async function submitQueuedChat(payload, idempotencyKey) {
+    const identity = await dbGet();
+    if (!identity || !identity.privateKey || !identity.deviceId) {
+      throw new Error("DEVICE_NOT_ENROLLED");
+    }
+    const proofHeaders = await signedTaskHeaders(payload, "/v1/chat");
+    const headers = {
+      "Content-Type": "application/json",
+      "Idempotency-Key": idempotencyKey,
+      ...proofHeaders
+    };
+    if (typeof window.iaoGetSessionToken === "function") {
+      const token = window.iaoGetSessionToken();
+      if (token) headers.Authorization = "Bearer " + token;
+    }
+    const response = await fetch(apiUrl("/v1/chat"), {
       method: "POST", mode: "cors", credentials: "omit", cache: "no-store",
       headers, body: JSON.stringify(payload)
     });
@@ -613,7 +637,8 @@
     signOperatorLoginPayload,
     signedStatus,
     signedTaskHeaders,
-    submitQueuedTask
+    submitQueuedTask,
+    submitQueuedChat
   });
 
   if (document.readyState === "loading") {

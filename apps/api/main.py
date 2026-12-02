@@ -15,13 +15,21 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
+from omega.service import ApiError
+
 @asynccontextmanager
 async def _runtime_lifespan(_app):
     # Start persistent service and network workers during configured production boot.
     # Liveness-only qualification may omit secrets; in that case the API remains
     # live but readiness and service routes stay fail-closed.
-    if (len(os.environ.get("OMEGA_DEV_TOKEN_KEY", "")) >= 32
-            and len(os.environ.get("AUDIT_HMAC_KEY", "")) >= 32):
+    production = os.environ.get("APP_ENV", "development") == "production"
+    token_key = (
+        os.environ.get("OMEGA_TOKEN_KEY", "")
+        if production else os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
+    )
+    if len(token_key) >= (32 if production else 16) and len(
+        os.environ.get("AUDIT_HMAC_KEY", "")
+    ) >= 32:
         try:
             _get_service()
         except Exception:
@@ -146,15 +154,34 @@ def _get_service():
     if _service is None:
         with _service_lock:
             if _service is None:
-                token_key = os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
+                production = os.environ.get("APP_ENV", "development") == "production"
+                token_key = (
+                    os.environ.get("OMEGA_TOKEN_KEY", "")
+                    if production else os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
+                )
                 audit_key = os.environ.get("AUDIT_HMAC_KEY", "")
-                if len(token_key) < 32 or len(audit_key) < 32:
+                minimum_key_length = 32 if production else 16
+                if len(token_key) < minimum_key_length or len(audit_key) < 32:
                     raise RuntimeError("PERSISTENT_AUTH_AND_AUDIT_KEYS_REQUIRED")
                 from omega.server import build_service
 
                 state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
                 corpus_dir = Path(os.environ.get("IAO_CORPUS_DIR", "/app/knowledge"))
-                _service = build_service(state_dir, token_key, corpus_dir)
+                if production:
+                    os.environ.setdefault(
+                        "IAO_IDENTITY_ROLLBACK_DIR",
+                        str(state_dir / "identity-trust"),
+                    )
+                service = build_service(
+                    state_dir, token_key, corpus_dir,
+                    identity_rollback_anchor_enabled=production,
+                )
+                if production and service.operator_identity_authority is None:
+                    raise RuntimeError("PRODUCTION_OPERATOR_IDENTITY_UNAVAILABLE")
+                # Do not gate service construction on first-time enrollment:
+                # bootstrap routes must remain reachable while readiness is 503.
+                # The dedicated worker still requires an enrolled root/device.
+                _service = service
     service = _service
     try:
         _ensure_federation(service)
@@ -216,19 +243,174 @@ def federation_publication():
             return _federation_json(404, {"error": "PUBLIC_PEERING_NOT_OFFERED"})
         from urllib.parse import urlsplit
         parsed = urlsplit(origin)
-        if (parsed.scheme != "https" or not parsed.hostname
+        hostname = parsed.hostname or ""
+        is_onion = (
+            parsed.scheme == "http"
+            and hostname.endswith(".onion")
+            and len(hostname) == 62
+            and all(char in "abcdefghijklmnopqrstuvwxyz234567" for char in hostname[:-6])
+            and parsed.port in (None, 80)
+        )
+        is_https = (
+            parsed.scheme == "https"
+            and bool(hostname)
+            and parsed.port in (None, 443)
+        )
+        if (not (is_https or is_onion)
                 or parsed.username or parsed.password
-                or parsed.port not in (None, 443)
                 or parsed.path or parsed.query or parsed.fragment):
             return _federation_json(503, {"error": "PUBLIC_PEERING_CONFIG_INVALID"})
+        public_origin = f"{parsed.scheme}://{hostname}"
         publication = node.identity_publication(
-            origin + "/fed/v1/message",
+            public_origin + "/fed/v1/message",
             capabilities=sorted(node.served),
             consent=True,
         )
         return _federation_json(200, publication)
     except Exception:
         return _federation_json(503, {"error": "FEDERATION_UNAVAILABLE"})
+
+
+@app.post("/fed/v1/peers/enroll")
+async def federation_enroll_from_publication(request: Request):
+    """Fetch a signed peer publication, complete its live challenge, then enroll."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        data = await _device_json(request)
+        publication_url = data.get("publication_url") if isinstance(data, dict) else None
+        grants = data.get("granted_capabilities", []) if isinstance(data, dict) else []
+        rate = data.get("rate_limit_per_min", 30) if isinstance(data, dict) else 30
+        if not isinstance(publication_url, str) or len(publication_url) > 2048:
+            return _federation_json(400, {"error": "INVALID_PUBLICATION_URL"})
+        from urllib.parse import urlsplit
+        from omega.federation_transport import (
+            fetch_onion_json, fetch_public_json,
+            post_onion_federation_json, post_public_json,
+        )
+        parsed = urlsplit(publication_url)
+        if (parsed.username or parsed.password or parsed.query or parsed.fragment
+                or parsed.path != "/fed/v1/publication"):
+            return _federation_json(400, {"error": "INVALID_PUBLICATION_URL"})
+        onion = parsed.scheme == "http" and bool(parsed.hostname) and parsed.hostname.endswith(".onion")
+        if onion:
+            publication = fetch_onion_json(publication_url)
+        else:
+            publication = fetch_public_json(publication_url)
+        node = _get_federation_node()
+        if not isinstance(publication, dict) or not node.verify_publication(publication):
+            return _federation_json(400, {"error": "INVALID_PUBLICATION_SIGNATURE"})
+        endpoint = publication.get("endpoint")
+        endpoint_parts = urlsplit(endpoint) if isinstance(endpoint, str) else None
+        if (endpoint_parts is None or endpoint_parts.hostname != parsed.hostname
+                or (onion and endpoint_parts.scheme != "http")
+                or (not onion and endpoint_parts.scheme != "https")):
+            return _federation_json(400, {"error": "PUBLICATION_ENDPOINT_MISMATCH"})
+        challenge_request = {
+            "v": 1,
+            "protocol": "iao-federation",
+            "from": node.node_id,
+            "to": publication.get("node_id"),
+            "nonce": os.urandom(32).hex(),
+            "ts": float(node.clock()),
+        }
+        handshake_url = (
+            f"http://{endpoint_parts.netloc}/fed/v1/handshake"
+            if onion else f"https://{endpoint_parts.netloc}/fed/v1/handshake"
+        )
+        if onion:
+            status, challenge_response = post_onion_federation_json(
+                handshake_url, challenge_request, timeout=8.0, max_bytes=65536,
+            )
+        else:
+            status, challenge_response = post_public_json(
+                handshake_url, challenge_request, timeout=8.0, max_bytes=65536,
+            )
+        if status != 200 or not isinstance(challenge_response, dict):
+            return _federation_json(502, {"error": "PEER_CHALLENGE_FAILED"})
+        peer_id = node.enroll_verified_publication(
+            publication, challenge_request, challenge_response,
+            granted_capabilities=grants,
+            rate_limit_per_min=rate,
+        )
+        service.store.audit(
+            principal.subject, "FEDERATION_PEER_ENROLLED", peer_id,
+            granted_capabilities=grants, transport="tor" if onion else "https",
+        )
+        return _federation_json(201, {
+            "status": "enrolled",
+            "peer_id": peer_id,
+            "identity_verified": True,
+            "proof_of_possession": "ed25519_verified",
+            "transport": "tor" if onion else "https",
+        })
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except ValueError as exc:
+        return _federation_json(400, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(502, {"error": "FEDERATION_PEER_UNREACHABLE"})
+
+
+@app.post("/fed/v1/peers")
+async def federation_enroll_peer(request: Request):
+    """Operator-authorized, proof-of-possession federation enrollment."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        data = await _device_json(request)
+        if not isinstance(data, dict):
+            return _federation_json(400, {"error": "INVALID_ENROLLMENT"})
+        node = _get_federation_node()
+        peer_id = node.enroll_verified_publication(
+            data.get("publication"),
+            data.get("challenge_request"),
+            data.get("challenge_response"),
+            granted_capabilities=data.get("granted_capabilities", []),
+            rate_limit_per_min=data.get("rate_limit_per_min", 30),
+        )
+        service.store.audit(
+            principal.subject, "FEDERATION_PEER_ENROLLED", peer_id,
+            granted_capabilities=data.get("granted_capabilities", []),
+        )
+        return _federation_json(201, {
+            "status": "enrolled",
+            "peer_id": peer_id,
+            "identity_verified": True,
+            "proof_of_possession": "ed25519_verified",
+        })
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except ValueError as exc:
+        return _federation_json(400, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(503, {"error": "FEDERATION_ENROLLMENT_UNAVAILABLE"})
+
+
+@app.delete("/fed/v1/peers/{peer_id}")
+def federation_revoke_peer(peer_id: str, request: Request):
+    """Revoke a previously enrolled peer; revocation is persisted and audited."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        if len(peer_id) != 16 or any(ch not in "0123456789abcdef" for ch in peer_id):
+            return _federation_json(400, {"error": "INVALID_PEER_ID"})
+        node = _get_federation_node()
+        if peer_id not in node.peers:
+            return _federation_json(404, {"error": "UNKNOWN_PEER"})
+        node.revoke(peer_id)
+        service.store.audit(principal.subject, "FEDERATION_PEER_REVOKED", peer_id)
+        return _federation_json(200, {"status": "revoked", "peer_id": peer_id})
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except Exception:
+        return _federation_json(503, {"error": "FEDERATION_REVOCATION_UNAVAILABLE"})
 
 
 @app.get("/fed/v1/identity")
@@ -273,7 +455,8 @@ def live() -> dict[str, str]:
 @app.get("/health/ready")
 def ready():
     try:
-        status, payload = _get_service().handle("GET", "/health/ready", {}, b"")
+        service = _get_service()
+        status, payload = service.handle("GET", "/health/ready", {}, b"")
     except Exception:
         return JSONResponse(
             status_code=503,
@@ -285,9 +468,20 @@ def ready():
     if status != 200 or payload.get("status") == "not_ready":
         payload["status"] = "not_ready"
         return JSONResponse(status_code=503, content=payload)
-    # Infrastructure readiness is not equivalent to production readiness:
-    # device-bound command authority and independent federation are still
-    # explicit acceptance gates, even when the database and audit chain work.
+    # Production identity is a hard readiness gate, but not a construction
+    # gate: operator bootstrap must be reachable before the first enrollment.
+    if os.environ.get("APP_ENV", "development") == "production":
+        try:
+            if service.operator_identity_authority is None:
+                raise RuntimeError("PRODUCTION_OPERATOR_IDENTITY_UNAVAILABLE")
+            service.operator_identity_authority.assert_production_identity_ready()
+        except Exception:
+            payload["status"] = "not_ready"
+            payload["reason"] = "PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED"
+            return JSONResponse(status_code=503, content=payload)
+
+    # Infrastructure readiness is not equivalent to full production readiness:
+    # privileged commands and independent federation remain explicit gates.
     payload["status"] = "degraded"
     payload["production_gates"] = {
         "device_identity_verification": "integrated_read_only",

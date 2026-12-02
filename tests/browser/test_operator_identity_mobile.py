@@ -122,7 +122,7 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                 )
                 page.goto(web_origin, wait_until="networkidle")
 
-                page.get_by_role("button", name="Entrar al chat").click()
+                page.get_by_role("button", name="Entrar como visitante").click()
                 page.get_by_text(
                     "Conectado como visitante. Solo chat; sin mando ni tareas en cola.",
                     exact=False,
@@ -203,7 +203,7 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                 )
                 assert "SESIÓN DE OPERADOR AUTENTICADA" in output.inner_text(), output.inner_text()
                 page.get_by_text(
-                    "Sesión de operador autenticada. Solo lectura; sin permisos de mando.",
+                    "Sesión de operador autenticada. El chat usará la cola persistente",
                     exact=False,
                 ).wait_for(timeout=15000)
                 bind.wait_for(state="visible")
@@ -229,7 +229,7 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                 # A browser reload must preserve non-exportable identity keys,
                 # but must not resurrect the short-lived operator bearer session.
                 page.reload(wait_until="networkidle")
-                page.get_by_role("button", name="Entrar al chat").click()
+                page.get_by_role("button", name="Entrar como visitante").click()
                 page.get_by_text(
                     "Conectado como visitante. Solo chat; sin mando ni tareas en cola.",
                     exact=False,

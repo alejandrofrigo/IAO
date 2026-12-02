@@ -1242,6 +1242,25 @@ class OperatorIdentityAuthority:
         """Return the server-keyed digest for durable internal task binding only."""
         return self._session_credential_digest(authenticated_session_token)
 
+    def assert_production_identity_ready(self) -> None:
+        """Fail closed unless one active root is bound to its current primary device."""
+        with self._database() as db:
+            rows = db.execute(
+                """SELECT i.identity_id, i.key_version, p.device_id,
+                p.key_version AS device_key_version
+                FROM operator_identities i
+                JOIN primary_device_bindings p ON p.identity_id=i.identity_id
+                WHERE i.status='ACTIVE'"""
+            ).fetchall()
+        if (
+            len(rows) != 1
+            or rows[0]["key_version"] < 1
+            or rows[0]["device_key_version"] != rows[0]["key_version"]
+            or not isinstance(rows[0]["device_id"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", rows[0]["device_id"])
+        ):
+            raise OperatorIdentityError("PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED", 503)
+
     def verify_primary_device_for_session_digest(
         self, authenticated_subject: Any, session_digest: Any, device_id: Any,
     ) -> bool:

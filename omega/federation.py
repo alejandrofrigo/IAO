@@ -233,7 +233,14 @@ class Node:
                         and u.path == "/fed/v1/message"
                         and not u.query and not u.fragment):
                     loopback_valid = True
-                valid = strict_valid or loopback_valid
+                onion_valid = False
+                if u.scheme == "http" and isinstance(u.hostname, str) and u.hostname.endswith(".onion"):
+                    try:
+                        validate_message_endpoint(endpoint)
+                        onion_valid = True
+                    except FederationTransportError:
+                        onion_valid = False
+                valid = strict_valid or loopback_valid or onion_valid
             except ValueError:
                 valid = False
             if not valid:
@@ -432,6 +439,77 @@ class Node:
         return {"peer_id": self.node_id, "pubkey": _b64(self.pub), "capabilities": capabilities,
                 "lease_expires_at": self.clock() + lease_seconds, "rate_limit_per_min": rate}
 
+    def enroll_verified_publication(
+        self,
+        publication: dict[str, Any],
+        challenge_request: dict[str, Any],
+        challenge_response: dict[str, Any],
+        *,
+        granted_capabilities: list[str],
+        rate_limit_per_min: int = 30,
+    ) -> str:
+        """Enroll a consenting peer only after signed publication and fresh Ed25519 proof-of-possession."""
+        if not self.verify_publication(publication):
+            raise ValueError("INVALID_PUBLICATION_SIGNATURE")
+        if publication.get("consent") is not True:
+            raise ValueError("PEER_CONSENT_REQUIRED")
+        try:
+            pub_raw = bytes.fromhex(publication["public_key"])
+            peer_id = publication["node_id"]
+            issued_at = float(publication["issued_at"])
+            lease_expires_at = float(publication["lease_expires_at"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("INVALID_PUBLICATION") from None
+        now = self.clock()
+        if (len(pub_raw) != 32 or node_id_of(pub_raw) != peer_id
+                or not math.isfinite(issued_at) or not math.isfinite(lease_expires_at)
+                or abs(now - issued_at) > self.skew
+                or lease_expires_at <= now or lease_expires_at > now + 86400):
+            raise ValueError("PUBLICATION_EXPIRED_OR_INVALID")
+        if not isinstance(publication.get("capabilities"), list):
+            raise ValueError("INVALID_PEER_CAPABILITIES")
+        if (not isinstance(challenge_request, dict)
+                or challenge_request.get("v") != 1
+                or challenge_request.get("protocol") != "iao-federation"
+                or challenge_request.get("from") != self.node_id
+                or challenge_request.get("to") != peer_id):
+            raise ValueError("INVALID_CHALLENGE_REQUEST")
+        nonce = challenge_request.get("nonce")
+        request_ts = challenge_request.get("ts")
+        if (not isinstance(nonce, str) or len(nonce) != 64
+                or any(ch not in "0123456789abcdef" for ch in nonce)
+                or isinstance(request_ts, bool)
+                or not isinstance(request_ts, (int, float))
+                or not math.isfinite(float(request_ts))
+                or abs(now - float(request_ts)) > self.skew):
+            raise ValueError("CHALLENGE_EXPIRED_OR_INVALID")
+        if not isinstance(challenge_response, dict):
+            raise ValueError("INVALID_CHALLENGE_PROOF")
+        if (challenge_response.get("v") != 1
+                or challenge_response.get("protocol") != "iao-federation"
+                or challenge_response.get("from") != peer_id
+                or challenge_response.get("to") != self.node_id
+                or challenge_response.get("nonce") != nonce
+                or challenge_response.get("request_ts") != float(request_ts)):
+            raise ValueError("CHALLENGE_PROOF_MISMATCH")
+        try:
+            proof_ts = float(challenge_response.get("ts"))
+        except (TypeError, ValueError):
+            raise ValueError("INVALID_CHALLENGE_PROOF") from None
+        if not math.isfinite(proof_ts) or abs(now - proof_ts) > self.skew or not _verify(pub_raw, challenge_response):
+            raise ValueError("INVALID_CHALLENGE_PROOF_SIGNATURE")
+        endpoint = publication.get("endpoint")
+        contract = {
+            "peer_id": peer_id,
+            "pubkey": _b64(pub_raw),
+            "capabilities": publication["capabilities"],
+            "lease_expires_at": lease_expires_at,
+            "rate_limit_per_min": rate_limit_per_min,
+            "endpoint": endpoint,
+        }
+        self.enroll(contract, granted_capabilities=granted_capabilities)
+        return peer_id
+
     def enroll(self, c: dict[str, Any], *, granted_capabilities: list[str] | None = None) -> None:
         pub, clean = self._validate_peer_contract(c)
         # El contrato remoto declara lo que el peer ofrece.
@@ -463,8 +541,9 @@ class Node:
             endpoint_scheme = validate_message_endpoint(endpoint)[0]
         except FederationTransportError as exc:
             raise ValueError("INVALID_PEER_ENDPOINT") from exc
+        endpoint_host = urlsplit(endpoint).hostname or ""
         if (
-            endpoint_scheme == "http"
+            endpoint_scheme == "http" and not endpoint_host.endswith(".onion")
             and os.environ.get("IAO_ALLOW_LOOPBACK_HTTP", "") != "1"
         ):
             raise ValueError("LOOPBACK_HTTP_DISABLED")
@@ -593,8 +672,9 @@ class Node:
             endpoint_scheme = validate_message_endpoint(url)[0]
         except FederationTransportError:
             return {"ok": False, "error": "INVALID_ENDPOINT"}
+        endpoint_host = urlsplit(url).hostname or ""
         if (
-            endpoint_scheme == "http"
+            endpoint_scheme == "http" and not endpoint_host.endswith(".onion")
             and os.environ.get("IAO_ALLOW_LOOPBACK_HTTP", "") != "1"
         ):
             return {"ok": False, "error": "LOOPBACK_HTTP_DISABLED"}
