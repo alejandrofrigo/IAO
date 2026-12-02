@@ -65,7 +65,7 @@ def test_signed_phone_chat_is_queued_executed_and_audited_by_worker(tmp_path):
             store,
             ToolRegistry(),
             token_key,
-            model_adapter=FakeModel(),
+            # API authorizes/enqueues; model credentials belong to the worker.
             device_authority=FakeDeviceAuthority(),
             operator_identity_authority=FakeOperatorAuthority(),
         )
