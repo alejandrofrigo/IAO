@@ -220,6 +220,12 @@ def test_federation_peer_enrollment_and_revocation_require_operator_session(monk
     assert unauthenticated.status_code == 401
     assert unauthenticated.json()["error"] == "AUTHENTICATION_REQUIRED"
 
+    unauthenticated_discovery = client.post(
+        "/fed/v1/peers/enroll", json={"publication_url": "https://peer.example/fed/v1/publication"},
+    )
+    assert unauthenticated_discovery.status_code == 401
+    assert unauthenticated_discovery.json()["error"] == "AUTHENTICATION_REQUIRED"
+
     guest = client.post("/v1/public/session", json={})
     headers = {"Authorization": "Bearer " + guest.json()["access_token"]}
     enrollment = client.post(
@@ -229,6 +235,14 @@ def test_federation_peer_enrollment_and_revocation_require_operator_session(monk
     )
     assert enrollment.status_code == 403
     assert enrollment.json()["error"] == "OPERATOR_SESSION_REQUIRED"
+
+    discovery_enrollment = client.post(
+        "/fed/v1/peers/enroll",
+        headers=headers,
+        json={"publication_url": "https://peer.example/fed/v1/publication"},
+    )
+    assert discovery_enrollment.status_code == 403
+    assert discovery_enrollment.json()["error"] == "OPERATOR_SESSION_REQUIRED"
 
     revocation = client.delete(
         "/fed/v1/peers/0123456789abcdef", headers=headers,
