@@ -25,8 +25,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system iao \
     && useradd --system --gid iao --home-dir /home/iao --create-home iao \
-    && mkdir -p /var/lib/iao /app/knowledge \
-    && chown -R iao:iao /var/lib/iao /app
+    && mkdir -p /var/lib/iao /app/knowledge /home/iao/.config/iao \
+    && chown -R iao:iao /var/lib/iao /app /home/iao/.config
 
 VOLUME ["/var/lib/iao"]
 USER iao
