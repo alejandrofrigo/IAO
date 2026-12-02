@@ -1,6 +1,8 @@
 """Adaptador iao-federation (protocolo propio de omega.federation)."""
 from __future__ import annotations
 import base64, json, os, ssl, urllib.request
+from urllib.parse import urlsplit
+from omega.federation_transport import fetch_public_json
 from . import ProtocolAdapter, register
 
 class NativeAdapter(ProtocolAdapter):
@@ -26,13 +28,24 @@ class NativeAdapter(ProtocolAdapter):
     def probe(self, addr: str, timeout: float = 5.0):
         url = addr.rstrip("/") + "/fed/v1/identity"
         try:
-            req = urllib.request.Request(url, headers={"Accept": "application/json"})
-            ctx = self._ssl_context()
-            if ctx is not None and url.startswith("https://"):
-                with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
-                    doc = json.loads(r.read(4096))
+            if url.startswith("https://"):
+                # Public peers must use pinned DNS, hostname-verified TLS,
+                # bounded JSON and redirect refusal. The shared transport
+                # also loads the configured client certificate when mTLS is enabled.
+                doc = fetch_public_json(url, timeout=timeout, max_bytes=4096)
             else:
-                with urllib.request.urlopen(req, timeout=timeout) as r:
+                # Plain HTTP is retained only for literal loopback integration.
+                parsed = urlsplit(url)
+                import ipaddress
+                try:
+                    is_loopback = ipaddress.ip_address(parsed.hostname or "").is_loopback
+                except ValueError:
+                    is_loopback = False
+                if parsed.scheme != "http" or not is_loopback:
+                    return None
+                req = urllib.request.Request(url, headers={"Accept": "application/json"})
+                ctx = self._ssl_context()
+                with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
                     doc = json.loads(r.read(4096))
             if (doc.get("protocol") == "iao-federation" and doc.get("version") == 1
                     and isinstance(doc.get("node_id"), str)

@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from omega.store import Store
 from omega.tools.registry import ToolRegistry
 from omega.federation import Node, verify_identity_challenge
-from omega.federation_transport import fetch_public_json
+from omega.federation_transport import fetch_public_json, post_public_json
 import omega.federation_protocols.native  # noqa: F401
 import omega.federation_protocols.nostr   # noqa: F401
 from omega.federation_protocols import probe_any, get as get_adapter
@@ -297,17 +297,19 @@ def probe_and_verify(addr):
                  "to": candidate["identity_doc"]["node_id"],
                  "nonce": nonce, "ts": request_ts}
     try:
-        req = urllib.request.Request(origin + "/fed/v1/handshake", method="POST",
-            data=json.dumps(challenge).encode(),
-            headers={"Content-Type": "application/json"})
-        # Respetar IAO_TLS_CA_FILE si está definido (tests con CA propia).
-        # En producción no se define y se usa el almacén del sistema.
-        _ca_file = os.environ.get("IAO_TLS_CA_FILE")
-        _ctx = ssl.create_default_context(cafile=_ca_file) if _ca_file else None
-        if _ctx is not None and origin.startswith("https://"):
-            with urllib.request.urlopen(req, timeout=8, context=_ctx) as r:
-                response = json.loads(r.read(4096))
+        # Public peers use pinned DNS + verified TLS + redirect refusal.
+        # Loopback remains available only for local integration tests.
+        if origin.startswith("https://"):
+            status, response = post_public_json(
+                origin + "/fed/v1/handshake", challenge,
+                timeout=8, max_bytes=4096,
+            )
+            if status != 200:
+                raise ValueError("HANDSHAKE_HTTP_STATUS_NOT_OK")
         else:
+            req = urllib.request.Request(origin + "/fed/v1/handshake", method="POST",
+                data=json.dumps(challenge).encode(),
+                headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=8) as r:
                 response = json.loads(r.read(4096))
     except Exception as e:

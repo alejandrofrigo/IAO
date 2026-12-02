@@ -331,3 +331,27 @@ def test_post_public_json_rejects_redirect(monkeypatch):
     FakeConnection.response = FakeResponse(status=307, headers={"Location": "https://other.example/"})
     with pytest.raises(transport.FederationTransportError, match="REDIRECT_REFUSED"):
         transport.post_public_json("https://peer.example.org/fed/v1/handshake", {"x": 1})
+
+
+
+def test_native_adapter_uses_pinned_transport_for_public_identity(monkeypatch):
+    from omega.federation_protocols.native import NativeAdapter
+
+    calls = []
+    def fake_fetch(url, *, timeout, max_bytes):
+        calls.append((url, timeout, max_bytes))
+        return {
+            "protocol": "iao-federation", "version": 1,
+            "node_id": "0123456789abcdef", "public_key": "ab" * 32,
+        }
+
+    monkeypatch.setattr(transport, "fetch_public_json", fake_fetch)
+    adapter = NativeAdapter()
+    # Patch the imported transport symbol used by the adapter.
+    import omega.federation_protocols.native as native
+    monkeypatch.setattr(native, "fetch_public_json", fake_fetch)
+    result = adapter.probe("https://peer.example.org")
+    assert result["identity_doc"]["node_id"] == "0123456789abcdef"
+    assert calls == [
+        ("https://peer.example.org/fed/v1/identity", 5.0, 4096)
+    ]
