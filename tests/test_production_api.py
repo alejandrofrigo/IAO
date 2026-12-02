@@ -210,6 +210,33 @@ def test_federation_publication_is_exposed_only_with_explicit_opt_in(monkeypatch
     assert offered.json()["endpoint"] == "https://node.example.org/fed/v1/message"
 
 
+def test_federation_peer_enrollment_and_revocation_require_operator_session(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+
+    unauthenticated = client.post(
+        "/fed/v1/peers",
+        json={"publication": {}, "challenge_request": {}, "challenge_response": {}},
+    )
+    assert unauthenticated.status_code == 401
+    assert unauthenticated.json()["error"] == "AUTHENTICATION_REQUIRED"
+
+    guest = client.post("/v1/public/session", json={})
+    headers = {"Authorization": "Bearer " + guest.json()["access_token"]}
+    enrollment = client.post(
+        "/fed/v1/peers",
+        headers=headers,
+        json={"publication": {}, "challenge_request": {}, "challenge_response": {}},
+    )
+    assert enrollment.status_code == 403
+    assert enrollment.json()["error"] == "OPERATOR_SESSION_REQUIRED"
+
+    revocation = client.delete(
+        "/fed/v1/peers/0123456789abcdef", headers=headers,
+    )
+    assert revocation.status_code == 403
+    assert revocation.json()["error"] == "OPERATOR_SESSION_REQUIRED"
+
+
 def test_federation_handshake_enforces_bounded_content_length(monkeypatch, tmp_path):
     class StubNode:
         def answer_challenge(self, body):
