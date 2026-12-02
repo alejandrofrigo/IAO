@@ -9,7 +9,7 @@ This repository contains a durable SQLite-backed task queue and a dedicated work
 - Heartbeat thread renews each active lease at one-third of the lease period.
 - Lease loss is fail-closed: the worker does not publish a result after losing its fence.
 - Startup recovery marks interrupted RUNNING/VERIFYING tasks as FAILED; tasks are never replayed automatically.
-- Worker execution is restricted to the existing signed/authorized, read-only allowlist.
+- Worker tool execution is restricted to the signed/authorized read-only allowlist; a separate `chat.generate` path is available only to an active operator session cryptographically bound to the primary phone.
 - Audit events are sanitized and do not persist bearer tokens or secret values.
 - Graceful SIGTERM/SIGINT shutdown stops the worker and heartbeat threads.
 
@@ -97,7 +97,7 @@ Load these additional host settings through the secret manager / service environ
 
 For more than one provider, add another provider entry with its HTTPS OpenAI-compatible base URL, model, `key_env`, and priority. The router appends `/chat/completions`, uses the named environment variable for the bearer credential, records provider health without storing credentials, and fails closed if every provider fails. A mocked regression test validates the Gemini URL, bearer-header injection, model selection, and secret non-persistence.
 
-**Scope boundary:** this router is currently wired into the API chat adapter. The persistent task worker still executes only its signed read-only tool allowlist; it does not yet dispatch queued chat/model-generation tasks through Gemini. Do not treat the worker-to-LLM stage of the requested end-to-end chain as implemented until a separately authorized queued model capability and its audit/recovery tests are added.
+**Queued-chat integration:** `POST /v1/chat` now accepts `execution_mode: "queued"` for an authenticated operator session with a valid primary-phone proof. The API persists the request with an idempotency key and session/device binding; the worker revalidates that binding, invokes the configured model adapter, persists the conversation reply, and records task/model audit evidence. The model remains non-authoritative and cannot invoke tools. Automated tests cover the signed submission contract with fake authorities and the complete queue→worker→model→audited-result path. A live Gemini response still requires a real key and network access.
 
 ## Production host: exact configuration and startup
 
@@ -135,7 +135,7 @@ GEMINI_API_KEY=<same-Gemini-API-key>
 
 The operator bootstrap code is temporary: after the phone completes the signed root/device bootstrap, remove `IAO_OPERATOR_BOOTSTRAP_CODE` and its expiry from `api.env`, then recreate the API container. Generate independent random values for the token and audit keys. Keep the operator root/device private keys on the phone; the recovery code is submitted only during the signed bootstrap/recovery flow and must be kept offline. Do not set `IAO_DEVICE_ENROLLMENT_CODE` unless separately enabling the standalone device-enrollment flow.
 
-Create the Gemini provider file at `/etc/iao/llm-providers.json` with the configuration in the previous section. Keep it readable only by the deployment operator; mount it read-only into the API container. The Gemini key is injected only into the API process because current public chat calls the model adapter there. **The worker is not yet wired to dispatch queued model-generation tasks to Gemini.**
+Create the Gemini provider file at `/etc/iao/llm-providers.json` with the configuration in the previous section. Keep it readable only by the deployment operator; mount it read-only into the API container. The Gemini key and provider configuration must be injected into both API and worker processes: synchronous chat is handled by the API adapter, while signed queued chat is executed by the persistent worker.
 
 Build and start the two long-lived services from the repository root:
 
@@ -165,7 +165,7 @@ git fetch origin
 git switch feat/persistent-worker-heartbeat-20261202
 git pull --ff-only origin feat/persistent-worker-heartbeat-20261202
 python -m pip install -e ".[dev]"
-python -m ruff check apps/api/main.py omega/device_authority.py omega/operator_identity.py omega/service.py omega/task_worker.py omega/llm_router.py tests/test_production_api.py tests/test_device_authority_permissions.py tests/test_operator_identity.py tests/test_llm_router.py tests/test_task_worker.py
+python -m ruff check apps/api/main.py omega/device_authority.py omega/operator_identity.py omega/service.py omega/task_worker.py omega/llm_router.py tests/test_production_api.py tests/test_device_authority_permissions.py tests/test_operator_identity.py tests/test_llm_router.py tests/test_task_worker.py tests/test_queued_chat.py
 python -m pytest -q tests/test_production_api.py tests/test_operator_identity.py tests/test_task_queue.py tests/test_llm_router.py tests/test_task_worker.py
 docker build --pull -t iao-api:qualification .
 docker build --pull -f Dockerfile.worker -t iao-worker:qualification .
