@@ -5,7 +5,6 @@ The HTTP server does not start this worker implicitly.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import signal
