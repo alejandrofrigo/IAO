@@ -70,6 +70,14 @@ class FiveMotorStartupTests(unittest.TestCase):
             },
         )
 
+    def test_permission_denied_pid_is_still_treated_as_alive(self) -> None:
+        with patch.object(supervisor.os, "kill", side_effect=PermissionError):
+            self.assertTrue(supervisor.process_alive(424242))
+
+    def test_missing_pid_is_treated_as_not_alive(self) -> None:
+        with patch.object(supervisor.os, "kill", side_effect=ProcessLookupError):
+            self.assertFalse(supervisor.process_alive(424242))
+
     def test_status_never_claims_unconfigured_defaults(self) -> None:
         motors = supervisor.adapters()
         self.assertTrue(all(spec["enabled"] and spec["command"] for spec in motors.values()))
