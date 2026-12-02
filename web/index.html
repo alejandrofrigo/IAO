@@ -26,8 +26,8 @@ button:disabled{opacity:.5}
 <h1>Chat público IAO</h1>
 <div class="muted">Inteligencia Artificial</div>
 <section class="panel">
-<p>Conéctate para iniciar una sesión temporal de visitante. El chat público no concede autoridad de mando ni permite ejecutar tareas en cola.</p>
-<button id="connect">Entrar al chat</button>
+<p>Entra como visitante para conversar. Para procesar mensajes mediante la cola persistente, inicia sesión de operador y vincula la sesión y el teléfono primario en el panel de identidad.</p>
+<button id="connect">Entrar como visitante</button>
 <div id="status" class="status" role="status">Desconectado</div>
 </section>
 <section class="panel">
@@ -86,7 +86,7 @@ button:disabled{opacity:.5}
       messagesEl.replaceChildren();
       messageEl.disabled = false;
       sendBtn.disabled = false;
-      status("Sesión de operador autenticada. Solo lectura; sin permisos de mando. Caduca en 15 minutos.");
+      status("Sesión de operador autenticada. El chat usará la cola persistente cuando el teléfono primario esté vinculado. Sin permisos de mando. Caduca en 15 minutos.");
       messageEl.focus();
     } catch (error) {
       token = null;
@@ -165,6 +165,19 @@ button:disabled{opacity:.5}
     }
   });
 
+  async function waitForQueuedReply(taskId) {
+    for (let attempt = 0; attempt < 90; attempt += 1) {
+      const task = await request("/v1/tasks/" + encodeURIComponent(taskId));
+      if (task.state === "SUCCEEDED") return task;
+      if (["FAILED", "EXPIRED", "CANCELLED"].includes(task.state)) {
+        throw new Error(task.error || "QUEUED_CHAT_" + task.state);
+      }
+      status("IAO está procesando en la cola persistente (" + task.state + ")...");
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    throw new Error("QUEUED_CHAT_TIMEOUT");
+  }
+
   async function sendMessage() {
     const message = messageEl.value.trim();
     if (!message || !conversationId || busy) return;
@@ -174,15 +187,42 @@ button:disabled{opacity:.5}
     addMessage("user", message);
     status("IAO está procesando...");
     try {
-      const result = await request("/v1/chat", "POST",
-        {conversation_id: conversationId, message});
-      addMessage("omega", result.reply);
-      status("Respuesta recibida.");
+      let operatorStatus = {authority: "GUEST_READ_ONLY"};
+      try {
+        operatorStatus = await request("/v1/operator/session/status");
+      } catch (_) {
+        // Missing operator identity evidence never upgrades a visitor session.
+      }
+      if (operatorStatus.authority === "IDENTITY_BOUND_READ_ONLY") {
+        if (!window.IAODeviceAuthority ||
+            typeof window.IAODeviceAuthority.submitQueuedChat !== "function") {
+          throw new Error("PHONE_QUEUE_AUTHORITY_UNAVAILABLE");
+        }
+        const payload = {
+          conversation_id: conversationId,
+          message,
+          execution_mode: "queued"
+        };
+        const idempotencyKey = crypto.randomUUID
+          ? crypto.randomUUID()
+          : "iao-chat-" + Date.now() + "-" + Math.random().toString(16).slice(2);
+        const accepted = await window.IAODeviceAuthority.submitQueuedChat(
+          payload, idempotencyKey
+        );
+        const completed = await waitForQueuedReply(accepted.task_id);
+        addMessage("omega", completed.reply);
+        status("Respuesta recibida desde el worker. Tarea " + accepted.task_id + ".");
+      } else {
+        const result = await request("/v1/chat", "POST",
+          {conversation_id: conversationId, message});
+        addMessage("omega", result.reply);
+        status("Respuesta recibida.");
+      }
     } catch (e) {
       addMessage("omega", "No se pudo completar el mensaje: " + e.message);
-      status(e.status === 401 ? "Sesión caducada. Vuelve a entrar." :
+      status(e.message.includes("401") ? "Sesión caducada. Vuelve a entrar." :
         "Error al procesar el mensaje.");
-      if (e.status === 401) {
+      if (e.message.includes("401")) {
         token = null;
         conversationId = null;
         window.dispatchEvent(new Event("iao-session-changed"));
