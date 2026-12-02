@@ -1167,11 +1167,10 @@ def test_recovery_retries_after_device_commit_and_identity_transaction_failure(t
             BEGIN SELECT RAISE(ABORT, 'injected_identity_commit_failure'); END
         """)
 
-    replace_device = lambda public, subject, old=None: (
-        devices.replace_active_device_for_recovery(
+    def replace_device(public, subject, old=None):
+        return devices.replace_active_device_for_recovery(
             public, owner_subject=subject, expected_old_public_key_pem=old,
         )
-    )
     with pytest.raises(Exception, match="injected_identity_commit_failure"):
         authority.complete_operator_recovery(
             challenge["challenge"], root_signature, device_signature,
