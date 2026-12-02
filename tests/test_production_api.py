@@ -236,16 +236,25 @@ def test_federation_initialization_failure_does_not_take_down_local_api(monkeypa
     assert (tmp_path / "state" / "omega.db").is_file()
 
 
-def test_production_api_refuses_startup_without_enrolled_operator_device(
+def test_production_api_allows_bootstrap_but_stays_not_ready_without_operator_device(
     monkeypatch, tmp_path,
 ):
-    configured_client(monkeypatch, tmp_path)
+    client = configured_client(monkeypatch, tmp_path)
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("OMEGA_TOKEN_KEY", "production-token-key-" + "x" * 40)
+    monkeypatch.setenv("IAO_OPERATOR_BOOTSTRAP_CODE", "production-bootstrap-" + "b" * 40)
+    monkeypatch.setenv("IAO_OPERATOR_BOOTSTRAP_EXPIRES_AT", "4102444800")
     monkeypatch.delenv("OMEGA_DEV_TOKEN_KEY", raising=False)
     main._service = None
 
-    response = TestClient(main.app).get("/health/ready")
+    # The API and bootstrap route are reachable before the first enrollment.
+    bootstrap = client.post("/v1/operator/bootstrap", json={})
+    assert bootstrap.status_code == 400
+    assert bootstrap.json()["error"] == "INVALID_OPERATOR_BOOTSTRAP"
+
+    # Production readiness remains closed until root and primary device are enrolled.
+    response = client.get("/health/ready")
     assert response.status_code == 503
     assert response.json()["status"] == "not_ready"
-    assert response.json()["reason"] == "PERSISTENT_RUNTIME_UNAVAILABLE"
+    assert response.json()["reason"] == "PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED"
+    assert main._service is not None
