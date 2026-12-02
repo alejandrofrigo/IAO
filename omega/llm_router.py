@@ -8,6 +8,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from pathlib import Path
 
 CONFIG = Path.home() / ".config" / "iao" / "llm-providers.json"
@@ -56,10 +57,57 @@ def _write_json(path, data):
     tmp.replace(path)
 
 
+def _gpt_shared_providers():
+    """Turn only live, signed GPT-shared chat endpoints into router candidates.
+
+    The catalog carries endpoint authority, never credentials. Authentication
+    remains an independently provisioned environment secret.
+    """
+    root = os.environ.get("IAO_GPT_SHARE_ROOT_PUBLIC_KEY", "").strip()
+    model = (os.environ.get("IAO_GPT_SHARED_MODEL_ID")
+             or os.environ.get("MODEL_ID", "")).strip()
+    if not root or not model or not _secret_value("MODEL_API_KEY"):
+        # A signed endpoint is inventory, not usable connectivity. Do not
+        # advertise it as a live model route until its runtime credential exists.
+        return []
+    try:
+        from omega.gpt_share import priority_providers
+
+        inventory = priority_providers()
+    except Exception:
+        # A missing or unreadable trust root/inventory must not invent peers.
+        return []
+    result = []
+    for item in inventory:
+        if item.get("capability") != "chat.completions" or item.get("kind") != "api_endpoint":
+            continue
+        endpoint = item.get("endpoint", "").rstrip("/")
+        try:
+            parsed = urlsplit(endpoint)
+            # MODEL_API_KEY is an OpenAI credential. Never forward it to a
+            # third-party host merely because a signed catalog names that host.
+            if (parsed.scheme != "https" or parsed.hostname != "api.openai.com"
+                    or parsed.port not in (None, 443) or parsed.username or parsed.password
+                    or parsed.query or parsed.fragment):
+                continue
+        except ValueError:
+            continue
+        result.append({
+            "id": "gpt-share:" + item["resource_id"],
+            "url": endpoint,
+            "model": model,
+            "key_env": "MODEL_API_KEY",
+            "priority": -100,
+            "enabled": True,
+            "source": "signed_gpt_share",
+        })
+    return result
+
+
 def providers():
-    """Read configured gateways. Secrets are environment-variable references."""
+    """Combine operator-configured gateways with currently leased GPT shares."""
     data = _read_json(CONFIG, {"providers": []})
-    return [
+    configured = [
         p for p in data.get("providers", [])
         if isinstance(p, dict)
         and p.get("enabled", True)
@@ -68,6 +116,11 @@ def providers():
         and isinstance(p.get("model"), str)
         and p["model"].strip()
     ]
+    # A signed GPT share is prioritized, but never overrides an explicitly
+    # configured provider with the same identifier.
+    existing = {p.get("id") for p in configured}
+    shared = [p for p in _gpt_shared_providers() if p["id"] not in existing]
+    return shared + configured
 
 
 def health():

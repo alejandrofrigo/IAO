@@ -8,6 +8,10 @@ class ConfigTests(unittest.TestCase):
         s = load_settings({})
         self.assertEqual((s.app_env, s.port, s.model_adapter), ("development", 8080, "disabled"))
 
+    def test_accepts_openai_provider(self) -> None:
+        settings = load_settings({"MODEL_ADAPTER": "openai"})
+        self.assertEqual(settings.model_adapter, "openai")
+
     def test_rejects_bad_env(self) -> None:
         with self.assertRaises(ValueError):
             load_settings({"APP_ENV": "prod-ish"})
