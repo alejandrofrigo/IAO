@@ -57,6 +57,28 @@ class TaskWorker:
 
         task_id = task["id"]
         owner = task["owner"]
+        lease_lost = threading.Event()
+        heartbeat_stop = threading.Event()
+
+        def heartbeat() -> None:
+            interval = max(0.5, float(self.lease_seconds) / 3.0)
+            while not heartbeat_stop.wait(interval):
+                try:
+                    if not self.store.renew_task_lease(
+                        task_id, self.worker_id, self.lease_seconds
+                    ):
+                        lease_lost.set()
+                        return
+                except Exception:
+                    lease_lost.set()
+                    return
+
+        heartbeat_thread = threading.Thread(
+            target=heartbeat,
+            name=f"iao-lease-heartbeat-{task_id}",
+            daemon=True,
+        )
+        heartbeat_thread.start()
         try:
             intent = json.loads(task["intent_json"])
             capability = (intent.get("allowed_capabilities") or [None])[0]
@@ -149,6 +171,9 @@ class TaskWorker:
                     {"decision": "DENY", "error": "WORKER_OPERATOR_AUTHORITY_REVOKED"},
                 )
 
+            if lease_lost.is_set():
+                return True
+
             started = datetime.now(timezone.utc).isoformat()
             digest_in = _digest(clean)
             timeout = min(
@@ -179,6 +204,13 @@ class TaskWorker:
                     task_id, owner, "FAILED",
                     {"decision": "ALLOW", "error": "TOOL_ERROR"},
                 )
+
+            if lease_lost.is_set():
+                self.store.audit(
+                    "system", "TASK_WORKER_LEASE_LOST", task_id,
+                    worker=self.worker_id, decision="FAIL_CLOSED",
+                )
+                return True
 
             self.store.add_tool_execution(
                 task_id, spec.name, spec.version, "SUCCEEDED",
@@ -220,6 +252,9 @@ class TaskWorker:
                 worker=self.worker_id, decision="FAIL_CLOSED",
             )
             return True
+        finally:
+            heartbeat_stop.set()
+            heartbeat_thread.join(timeout=max(1.0, float(self.lease_seconds) / 2.0))
 
     def _finish(
         self, task_id: str, owner: str, state: str, result: dict[str, Any]
