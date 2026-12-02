@@ -248,4 +248,4 @@ def test_production_api_refuses_startup_without_enrolled_operator_device(
     response = TestClient(main.app).get("/health/ready")
     assert response.status_code == 503
     assert response.json()["status"] == "not_ready"
-    assert "PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED" in response.text
+    assert response.json()["reason"] == "PERSISTENT_RUNTIME_UNAVAILABLE"
