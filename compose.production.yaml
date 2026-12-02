@@ -1,0 +1,78 @@
+# Production API + Tor sidecar. Start worker only after phone/root bootstrap.
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: iao-api:production
+    restart: unless-stopped
+    env_file:
+      - /etc/iao/api.env
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8080"
+      IAO_STATE_DIR: /var/lib/iao
+      IAO_CORPUS_DIR: /app/knowledge
+      IAO_TOR_SOCKS_HOST: 127.0.0.1
+      IAO_TOR_SOCKS_PORT: "9050"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - iao-state:/var/lib/iao
+      - /etc/iao/llm-providers.json:/home/iao/.config/iao/llm-providers.json:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/live', timeout=4).read()"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+  tor:
+    build:
+      context: .
+      dockerfile: Dockerfile.tor
+    image: iao-tor:production
+    restart: unless-stopped
+    network_mode: "service:api"
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - iao-tor-state:/var/lib/tor
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import pathlib,socket,sys; p=pathlib.Path('/var/lib/tor/iao/hostname'); s=socket.socket(); s.settimeout(2); rc=s.connect_ex(('127.0.0.1',9050)); s.close(); sys.exit(0 if p.is_file() and p.stat().st_size>0 and rc==0 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    security_opt:
+      - no-new-privileges:true
+  worker:
+    profiles: [worker]
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    image: iao-worker:production
+    restart: unless-stopped
+    env_file:
+      - /etc/iao/worker.env
+    environment:
+      APP_ENV: production
+      OMEGA_STATE_DIR: /var/lib/iao
+      OMEGA_CORPUS_DIR: /app/knowledge
+      IAO_IDENTITY_ROLLBACK_DIR: /var/lib/iao/identity-trust
+      IAO_LLM_ROUTER: "true"
+    volumes:
+      - iao-state:/var/lib/iao
+      - /etc/iao/llm-providers.json:/home/iao/.config/iao/llm-providers.json:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+volumes:
+  iao-state:
+  iao-tor-state:

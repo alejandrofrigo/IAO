@@ -50,6 +50,14 @@ jobs:
 
       - name: Build dedicated worker container (no publication)
         run: docker build --pull --file Dockerfile.worker --tag iao-worker:qualification .
+      - name: Build Tor hidden-service container (no publication)
+        run: docker build --pull --file Dockerfile.tor --tag iao-tor:qualification .
+      - name: Validate production Compose topology
+        run: |
+          sudo mkdir -p /etc/iao
+          sudo touch /etc/iao/api.env /etc/iao/worker.env
+          sudo sh -c 'printf "{}\\n" > /etc/iao/llm-providers.json'
+          docker compose -f compose.production.yaml config --quiet
 
       - name: Verify worker production startup fails closed without enrolled identity
         run: |
