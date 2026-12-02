@@ -241,13 +241,26 @@ def federation_publication():
             return _federation_json(404, {"error": "PUBLIC_PEERING_NOT_OFFERED"})
         from urllib.parse import urlsplit
         parsed = urlsplit(origin)
-        if (parsed.scheme != "https" or not parsed.hostname
+        hostname = parsed.hostname or ""
+        is_onion = (
+            parsed.scheme == "http"
+            and hostname.endswith(".onion")
+            and len(hostname) == 62
+            and all(char in "abcdefghijklmnopqrstuvwxyz234567" for char in hostname[:-6])
+            and parsed.port in (None, 80)
+        )
+        is_https = (
+            parsed.scheme == "https"
+            and bool(hostname)
+            and parsed.port in (None, 443)
+        )
+        if (not (is_https or is_onion)
                 or parsed.username or parsed.password
-                or parsed.port not in (None, 443)
                 or parsed.path or parsed.query or parsed.fragment):
             return _federation_json(503, {"error": "PUBLIC_PEERING_CONFIG_INVALID"})
+        public_origin = f"{parsed.scheme}://{hostname}"
         publication = node.identity_publication(
-            origin + "/fed/v1/message",
+            public_origin + "/fed/v1/message",
             capabilities=sorted(node.served),
             consent=True,
         )
