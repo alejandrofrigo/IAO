@@ -98,3 +98,79 @@ Load these additional host settings through the secret manager / service environ
 For more than one provider, add another provider entry with its HTTPS OpenAI-compatible base URL, model, `key_env`, and priority. The router appends `/chat/completions`, uses the named environment variable for the bearer credential, records provider health without storing credentials, and fails closed if every provider fails. A mocked regression test validates the Gemini URL, bearer-header injection, model selection, and secret non-persistence.
 
 **Scope boundary:** this router is currently wired into the API chat adapter. The persistent task worker still executes only its signed read-only tool allowlist; it does not yet dispatch queued chat/model-generation tasks through Gemini. Do not treat the worker-to-LLM stage of the requested end-to-end chain as implemented until a separately authorized queued model capability and its audit/recovery tests are added.
+
+## Production host: exact configuration and startup
+
+The API and worker must share the **same** durable volume at `/var/lib/iao`. Their environment variable names differ, so set both state/corpus pairs explicitly.
+
+Create two protected environment files (mode `0600`):
+
+`/etc/iao/api.env`:
+```dotenv
+APP_ENV=production
+OMEGA_TOKEN_KEY=<random-secret-at-least-32-characters>
+AUDIT_HMAC_KEY=<independent-random-secret-at-least-32-characters>
+IAO_STATE_DIR=/var/lib/iao
+IAO_CORPUS_DIR=/app/knowledge
+IAO_IDENTITY_ROLLBACK_DIR=/var/lib/iao/identity-trust
+IAO_LLM_ROUTER=true
+GEMINI_API_KEY=<Gemini-API-key>
+IAO_OPERATOR_BOOTSTRAP_CODE=<one-time-random-code-at-least-32-characters>
+IAO_OPERATOR_BOOTSTRAP_EXPIRES_AT=<future-Unix-epoch-seconds>
+```
+
+`/etc/iao/worker.env`:
+```dotenv
+APP_ENV=production
+OMEGA_TOKEN_KEY=<same-token-secret-as-api>
+AUDIT_HMAC_KEY=<same-audit-secret-as-api>
+OMEGA_STATE_DIR=/var/lib/iao
+OMEGA_CORPUS_DIR=/app/knowledge
+IAO_IDENTITY_ROLLBACK_DIR=/var/lib/iao/identity-trust
+IAO_WORKER_LEASE_SECONDS=60
+IAO_WORKER_POLL_SECONDS=1
+```
+
+The operator bootstrap code is temporary: after the phone completes the signed root/device bootstrap, remove `IAO_OPERATOR_BOOTSTRAP_CODE` and its expiry from `api.env`, then recreate the API container. Generate independent random values for the token and audit keys. Keep the operator root/device private keys on the phone; the recovery code is submitted only during the signed bootstrap/recovery flow and must be kept offline. Do not set `IAO_DEVICE_ENROLLMENT_CODE` unless separately enabling the standalone device-enrollment flow.
+
+Create the Gemini provider file at `/etc/iao/llm-providers.json` with the configuration in the previous section. Keep it readable only by the deployment operator; mount it read-only into the API container. The Gemini key is injected only into the API process because current public chat calls the model adapter there. **The worker is not yet wired to dispatch queued model-generation tasks to Gemini.**
+
+Build and start the two long-lived services from the repository root:
+
+```sh
+docker build --pull -t iao-api:production -f Dockerfile .
+docker build --pull -t iao-worker:production -f Dockerfile.worker .
+docker volume create iao-state
+docker run -d --name iao-api --restart unless-stopped -p 8080:8080 \
+  --env-file /etc/iao/api.env \
+  -v iao-state:/var/lib/iao \
+  -v /etc/iao/llm-providers.json:/home/iao/.config/iao/llm-providers.json:ro \
+  iao-api:production
+docker run -d --name iao-worker --restart unless-stopped \
+  --env-file /etc/iao/worker.env \
+  -v iao-state:/var/lib/iao \
+  iao-worker:production
+```
+
+Before exposing the public chat, complete the signed operator-root + primary-phone bootstrap through `POST /v1/operator/bootstrap`. Until then `/health/live` may be 200, but `/health/ready` must remain 503 with `PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED`; the worker must refuse to start. After enrollment, verify `/health/ready`, worker heartbeat, queue DB, audit-chain validity, and perform a controlled restart while observing the same volume and identity rollback anchor.
+
+### CI and automated tests
+
+From the checkout containing the latest branch commits:
+
+```sh
+git fetch origin
+git switch feat/persistent-worker-heartbeat-20261202
+git pull --ff-only origin feat/persistent-worker-heartbeat-20261202
+python -m pip install -e ".[dev]"
+python -m ruff check apps/api/main.py omega/device_authority.py omega/operator_identity.py omega/service.py omega/task_worker.py omega/llm_router.py tests/test_production_api.py tests/test_device_authority_permissions.py tests/test_operator_identity.py tests/test_llm_router.py tests/test_task_worker.py
+python -m pytest -q tests/test_production_api.py tests/test_operator_identity.py tests/test_task_queue.py tests/test_llm_router.py tests/test_task_worker.py
+docker build --pull -t iao-api:qualification .
+docker build --pull -f Dockerfile.worker -t iao-worker:qualification .
+```
+
+Then push the branch to trigger the repository's `push` / `pull_request` Actions workflow and verify both jobs green for the exact new head SHA. A local pass is not a substitute for hosted CI, and an image build is not a live-host acceptance test.
+
+### External federation test prerequisites
+
+Each of the two remote peers must be a separately operated, explicitly consenting IAO node with: (1) its own persistent Ed25519 private identity key and published public identity/fingerprint; (2) a stable publicly reachable HTTPS origin with valid TLS and the federation routes `/fed/v1/identity`, `/fed/v1/publication`, `/fed/v1/handshake`, and `/fed/v1/message`; (3) `IAO_FEDERATION_PUBLIC_PEERING=true` and its exact HTTPS `IAO_FEDERATION_PUBLIC_ORIGIN`; (4) a live process, persistent peer/trust state, and outbound/inbound connectivity; and (5) explicit operator approval on both sides for the peer identity and the exact capabilities to exchange. Run signed challenge/response in both directions, persist the peer trust records, and verify capability exchange plus audit evidence on both nodes. A reachable URL, discovery result, or self-published identity alone is not an authorized peer or proof of assimilation.
