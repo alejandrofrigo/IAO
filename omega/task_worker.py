@@ -6,6 +6,7 @@ The HTTP server does not start this worker implicitly.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import signal
 import threading
