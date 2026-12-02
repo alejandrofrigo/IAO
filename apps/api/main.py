@@ -256,6 +256,61 @@ def federation_publication():
         return _federation_json(503, {"error": "FEDERATION_UNAVAILABLE"})
 
 
+@app.post("/fed/v1/peers")
+async def federation_enroll_peer(request: Request):
+    """Operator-authorized, proof-of-possession federation enrollment."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        data = await _device_json(request)
+        if not isinstance(data, dict):
+            return _federation_json(400, {"error": "INVALID_ENROLLMENT"})
+        node = _get_federation_node()
+        peer_id = node.enroll_verified_publication(
+            data.get("publication"),
+            data.get("challenge_request"),
+            data.get("challenge_response"),
+            granted_capabilities=data.get("granted_capabilities", []),
+            rate_limit_per_min=data.get("rate_limit_per_min", 30),
+        )
+        service.store.audit(
+            principal.subject, "FEDERATION_PEER_ENROLLED", peer_id,
+            granted_capabilities=data.get("granted_capabilities", []),
+        )
+        return _federation_json(201, {
+            "status": "enrolled",
+            "peer_id": peer_id,
+            "identity_verified": True,
+            "proof_of_possession": "ed25519_verified",
+        })
+    except ValueError as exc:
+        return _federation_json(400, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(503, {"error": "FEDERATION_ENROLLMENT_UNAVAILABLE"})
+
+
+@app.delete("/fed/v1/peers/{peer_id}")
+def federation_revoke_peer(peer_id: str, request: Request):
+    """Revoke a previously enrolled peer; revocation is persisted and audited."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        if len(peer_id) != 16 or any(ch not in "0123456789abcdef" for ch in peer_id):
+            return _federation_json(400, {"error": "INVALID_PEER_ID"})
+        node = _get_federation_node()
+        if peer_id not in node.peers:
+            return _federation_json(404, {"error": "UNKNOWN_PEER"})
+        node.revoke(peer_id)
+        service.store.audit(principal.subject, "FEDERATION_PEER_REVOKED", peer_id)
+        return _federation_json(200, {"status": "revoked", "peer_id": peer_id})
+    except Exception:
+        return _federation_json(503, {"error": "FEDERATION_REVOCATION_UNAVAILABLE"})
+
+
 @app.get("/fed/v1/identity")
 def federation_identity():
     try:
