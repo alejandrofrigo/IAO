@@ -111,45 +111,46 @@ class TaskWorker:
                     {"decision": "DENY", "error": "INVALID_AUTHORIZATION_SNAPSHOT"},
                 )
 
-            # Chat generation is a distinct, operator+primary-device-bound
-            # capability. It never grants the model authority to call tools.
-            if capability == "chat.generate":
-                return self._run_chat_task(task, intent, lease_lost)
-
-            spec = self.registry.get(capability)
-            decision = authorize(
-                capability,
-                authenticated=True,
-                approved_capabilities=set(scopes) & self.registry.names(),
-            )
-            if not decision.allowed or spec is None:
-                return self._finish(
-                    task_id, owner, "FAILED",
-                    {"decision": "DENY", "error": "AUTHORIZATION_REVALIDATION_FAILED"},
+            # Chat generation is separate from tool capabilities. It is
+            # authorized by the exact operator-session + primary-device binding
+            # checked below and never grants the model tool authority.
+            is_chat = capability == "chat.generate"
+            spec = None if is_chat else self.registry.get(capability)
+            if not is_chat:
+                decision = authorize(
+                    capability,
+                    authenticated=True,
+                    approved_capabilities=set(scopes) & self.registry.names(),
                 )
-            if spec.effect_class != "READ_ONLY":
+                if not decision.allowed or spec is None:
+                    return self._finish(
+                        task_id, owner, "FAILED",
+                        {"decision": "DENY", "error": "AUTHORIZATION_REVALIDATION_FAILED"},
+                    )
+            if not is_chat and spec.effect_class != "READ_ONLY":
                 return self._finish(
                     task_id, owner, "FAILED",
                     {"decision": "DENY", "error": "WORKER_READ_ONLY_ONLY"},
                 )
-            if capability not in QUEUED_TOOL_ALLOWLIST:
+            if not is_chat and capability not in QUEUED_TOOL_ALLOWLIST:
                 return self._finish(
                     task_id, owner, "FAILED",
                     {"decision": "DENY", "error": "WORKER_TOOL_NOT_ALLOWLISTED"},
                 )
 
-            try:
-                clean = spec.validate_input(payload)
-            except (TypeError, ValueError):
-                self.store.add_tool_execution(
-                    task_id, spec.name, spec.version, "DENIED",
-                    _digest(payload), None, "INVALID_INPUT", None,
-                    datetime.now(timezone.utc).isoformat(),
-                )
-                return self._finish(
-                    task_id, owner, "FAILED",
-                    {"decision": "ALLOW", "error": "INVALID_INPUT", "verification": "FAIL"},
-                )
+            if not is_chat:
+                try:
+                    clean = spec.validate_input(payload)
+                except (TypeError, ValueError):
+                    self.store.add_tool_execution(
+                        task_id, spec.name, spec.version, "DENIED",
+                        _digest(payload), None, "INVALID_INPUT", None,
+                        datetime.now(timezone.utc).isoformat(),
+                    )
+                    return self._finish(
+                        task_id, owner, "FAILED",
+                        {"decision": "ALLOW", "error": "INVALID_INPUT", "verification": "FAIL"},
+                    )
 
             # Revalidate revocation, root-key version, exact bearer-session
             # digest and primary-device binding immediately before tool execution.
@@ -178,6 +179,9 @@ class TaskWorker:
                     task_id, owner, "FAILED",
                     {"decision": "DENY", "error": "WORKER_OPERATOR_AUTHORITY_REVOKED"},
                 )
+
+            if is_chat:
+                return self._run_chat_task(task, intent, lease_lost)
 
             if lease_lost.is_set():
                 return True
