@@ -272,7 +272,7 @@ async def federation_enroll_from_publication(request: Request):
             return _federation_json(400, {"error": "INVALID_PUBLICATION_URL"})
         from urllib.parse import urlsplit
         from omega.federation_transport import (
-            FederationTransportError, fetch_onion_json, fetch_public_json,
+            fetch_onion_json, fetch_public_json,
             post_onion_federation_json, post_public_json,
         )
         parsed = urlsplit(publication_url)
