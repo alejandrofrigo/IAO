@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import time
+from datetime import datetime, timedelta, timezone
+
+from omega.service import POLICY_VERSION
+from omega.store import Store
+from omega.task_worker import TaskWorker
+
+
+class TrackingStore(Store):
+    def __init__(self, path, audit_key):
+        super().__init__(path, audit_key)
+        self.renewals = 0
+
+    def renew_task_lease(self, task_id, worker_id, lease_seconds=30):
+        self.renewals += 1
+        return super().renew_task_lease(task_id, worker_id, lease_seconds)
+
+
+class FakeSpec:
+    name = "knowledge.search"
+    version = "1.0.0"
+    effect_class = "READ_ONLY"
+    timeout_seconds = 5.0
+
+    def validate_input(self, payload):
+        return payload
+
+    def run(self, payload):
+        return {"tool": "knowledge.search", "items": []}
+
+    def verify(self, payload, output):
+        return {"tool": "knowledge.search", "items": []} == output
+
+
+class FakeRegistry:
+    def __init__(self):
+        self.spec = FakeSpec()
+
+    def get(self, name):
+        return self.spec if name == self.spec.name else None
+
+    def names(self):
+        return {self.spec.name}
+
+
+class FakeIdentityAuthority:
+    def verify_primary_device_for_session_digest(
+        self, owner, session_digest, device_id,
+    ):
+        assert owner == "operator:test"
+        assert session_digest == "a" * 64
+        assert device_id == "b" * 64
+
+
+def queue_task(store):
+    expires = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+    intent = {
+        "policy_version": POLICY_VERSION,
+        "allowed_capabilities": ["knowledge.search"],
+        "authorized_scopes": ["knowledge.search"],
+        "input": {"query": "IAO", "limit": 1},
+        "expires_at": expires,
+        "budget": {"timeout_seconds": 4},
+        "operator_session_digest": "a" * 64,
+        "operator_device_id": "b" * 64,
+    }
+    task, created = store.create_task("worker-heartbeat-task", "operator:test", intent, None)
+    assert created
+    store.set_task_state(task["id"], "AUTHORIZED")
+    assert store.queue_task(task["id"])
+
+
+def test_worker_renews_lease_during_long_running_read_only_tool(tmp_path):
+    store = TrackingStore(
+        tmp_path / "worker.db",
+        b"worker-heartbeat-audit-key-0123456789",
+    )
+    try:
+        queue_task(store)
+
+        def slow_executor(_run, _verify, _payload, _timeout):
+            time.sleep(1.2)
+            return {"tool": "knowledge.search", "items": []}, "PASS"
+
+        worker = TaskWorker(
+            store,
+            FakeRegistry(),
+            worker_id="worker-heartbeat",
+            lease_seconds=1,
+            poll_seconds=0.01,
+            operator_identity_authority=FakeIdentityAuthority(),
+            tool_executor=slow_executor,
+        )
+
+        assert worker.run_once()
+        task = store.get_task("worker-heartbeat-task", "operator:test")
+        assert task["state"] == "SUCCEEDED"
+        assert store.renewals >= 2
+        assert task["lease_owner"] is None
+        assert any(
+            event["event_type"] == "TASK_STATE"
+            and event["details"].get("to") == "SUCCEEDED"
+            for event in store.audit_events(None, 100)
+        )
+    finally:
+        store.close()
+
+
+def test_worker_does_not_publish_result_after_lease_is_lost(tmp_path):
+    store = TrackingStore(
+        tmp_path / "worker-lease-lost.db",
+        b"worker-lease-lost-audit-key-0123456789",
+    )
+    try:
+        queue_task(store)
+
+        def lose_lease(_task_id, _worker_id, _lease_seconds=30):
+            store.renewals += 1
+            return False
+
+        store.renew_task_lease = lose_lease
+
+        def slow_executor(_run, _verify, _payload, _timeout):
+            time.sleep(0.7)
+            return {"tool": "knowledge.search", "items": []}, "PASS"
+
+        worker = TaskWorker(
+            store,
+            FakeRegistry(),
+            worker_id="worker-lease-lost",
+            lease_seconds=1,
+            poll_seconds=0.01,
+            operator_identity_authority=FakeIdentityAuthority(),
+            tool_executor=slow_executor,
+        )
+
+        assert worker.run_once()
+        task = store.get_task("worker-heartbeat-task", "operator:test")
+        assert task["state"] == "RUNNING"
+        assert not any(
+            event["event_type"] == "TASK_STATE"
+            and event["details"].get("to") == "SUCCEEDED"
+            for event in store.audit_events(None, 100)
+        )
+        assert any(
+            event["event_type"] == "TASK_WORKER_LEASE_LOST"
+            for event in store.audit_events(None, 100)
+        )
+    finally:
+        store.close()
