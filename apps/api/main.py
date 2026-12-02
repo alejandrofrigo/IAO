@@ -170,10 +170,15 @@ def _get_service():
                         "IAO_IDENTITY_ROLLBACK_DIR",
                         str(state_dir / "identity-trust"),
                     )
-                _service = build_service(
+                service = build_service(
                     state_dir, token_key, corpus_dir,
                     identity_rollback_anchor_enabled=production,
                 )
+                if production:
+                    if service.operator_identity_authority is None:
+                        raise RuntimeError("PRODUCTION_OPERATOR_IDENTITY_UNAVAILABLE")
+                    service.operator_identity_authority.assert_production_identity_ready()
+                _service = service
     service = _service
     try:
         _ensure_federation(service)
