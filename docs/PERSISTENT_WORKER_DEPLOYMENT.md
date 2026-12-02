@@ -32,7 +32,9 @@ Run only on a dedicated authorized host with a persistent state volume and secre
       --cpus=2 \
       -v iao-state:/var/lib/iao \
       -e OMEGA_STATE_DIR=/var/lib/iao \
-      -e OMEGA_DEV_TOKEN_KEY=${OMEGA_DEV_TOKEN_KEY:?set in host secret manager} \
+      -e APP_ENV=production \
+      -e OMEGA_TOKEN_KEY=${OMEGA_TOKEN_KEY:?set in host secret manager} \
+      -e AUDIT_HMAC_KEY=${AUDIT_HMAC_KEY:?set in host secret manager} \
       -e IAO_WORKER_LEASE_SECONDS=60 \
       -e IAO_WORKER_POLL_SECONDS=1 \
       iao:worker python -m omega.task_worker
@@ -41,7 +43,7 @@ A dedicated non-root worker image is now defined in `Dockerfile.worker` and is b
 
     docker build --pull --file Dockerfile.worker -t iao:worker .
 
-The worker entrypoint is `python -m omega.task_worker`. **Important production gate:** the current worker bootstrap deliberately refuses `APP_ENV=production` until the production device/operator identity authority is configured and verified. Do not override or remove this gate to make the process start. The image build proves packaging only; it does not prove that the worker can safely operate in production.
+The worker entrypoint is `python -m omega.task_worker`. In production it requires separate `OMEGA_TOKEN_KEY` and `AUDIT_HMAC_KEY` values (each at least 32 characters), a previously enrolled active operator root and matching primary-device binding, and a valid identity rollback anchor. The anchor is stored under the persistent state volume at `identity-trust/` by default. Provision the root/device binding through the audited operator bootstrap flow before starting the worker; never put private keys or bootstrap codes in Git or the image. The worker refuses production startup if any check fails. The image build proves packaging only; it does not prove a live deployment.
 
 ## Host service recommendation
 
@@ -60,7 +62,7 @@ Use a host-level service manager (systemd, supervisord, or an equivalent dedicat
 | --- | --- |
 | Code and unit tests | Implemented in this branch |
 | API and dedicated worker image builds | Added to container qualification workflow; hosted runners are ephemeral |
-| Worker production bootstrap | BLOCKED_EXTERNAL until production identity authority is integrated and verified |
+| Worker production bootstrap | Fail-closed root/device/rollback-anchor preflight implemented; requires operator provisioning and live verification |
 | 24/7 persistent execution | BLOCKED_HOST_REQUIRED |
 | Production secrets / LLM credentials | BLOCKED_CREDENTIALS_REQUIRED |
 | External Tor/libp2p nodes | Not claimed; requires independently authorized nodes |
