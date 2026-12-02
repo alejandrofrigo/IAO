@@ -377,35 +377,31 @@ class OnionFederationDispatchTests(FedBase):
     def test_signed_node_exchange_dispatches_to_onion_transport(self):
         from unittest.mock import patch
         import omega.federation as federation
-        previous = os.environ.pop("IAO_ALLOW_LOOPBACK_HTTP", None)
-        self.addCleanup(
-            lambda: os.environ.__setitem__("IAO_ALLOW_LOOPBACK_HTTP", previous)
-            if previous is not None else os.environ.pop("IAO_ALLOW_LOOPBACK_HTTP", None)
-        )
         endpoint = "http://" + "g" * 56 + ".onion/fed/v1/message"
-        self.a.bind_peer_endpoint(self.b.node_id, endpoint)
-        captured = {}
+        with patch.dict(os.environ, {"IAO_ALLOW_LOOPBACK_HTTP": ""}):
+            self.a.bind_peer_endpoint(self.b.node_id, endpoint)
+            captured = {}
 
-        def fake_post(url, envelope, **kwargs):
-            captured["url"] = url
-            captured["envelope"] = envelope
-            captured["kwargs"] = kwargs
-            response = _sign(self.b.key, {
-                "v": 1, "from": self.b.node_id, "to": self.a.node_id,
-                "ts": self.clock(), "in_reply_to": envelope["nonce"],
-                "capability": "knowledge.search", "result": {"items": []},
-                "verification": "PASS",
-            })
-            return 200, response
+            def fake_post(url, envelope, **kwargs):
+                captured["url"] = url
+                captured["envelope"] = envelope
+                captured["kwargs"] = kwargs
+                response = _sign(self.b.key, {
+                    "v": 1, "from": self.b.node_id, "to": self.a.node_id,
+                    "ts": self.clock(), "in_reply_to": envelope["nonce"],
+                    "capability": "knowledge.search", "result": {"items": []},
+                    "verification": "PASS",
+                })
+                return 200, response
 
-        with patch.object(federation, "post_federation_json", side_effect=fake_post):
-            result = self.a.send(self.b.node_id, endpoint, "knowledge.search", Q)
-        self.assertTrue(result["ok"])
-        self.assertEqual(captured["url"], endpoint)
-        self.assertTrue(federation._verify(self.a.pub, captured["envelope"]))
-        self.assertEqual(captured["envelope"]["from"], self.a.node_id)
-        self.assertEqual(captured["envelope"]["to"], self.b.node_id)
-        self.assertEqual(captured["envelope"]["capability"], "knowledge.search")
+            with patch.object(federation, "post_federation_json", side_effect=fake_post):
+                result = self.a.send(self.b.node_id, endpoint, "knowledge.search", Q)
+            self.assertTrue(result["ok"])
+            self.assertEqual(captured["url"], endpoint)
+            self.assertTrue(federation._verify(self.a.pub, captured["envelope"]))
+            self.assertEqual(captured["envelope"]["from"], self.a.node_id)
+            self.assertEqual(captured["envelope"]["to"], self.b.node_id)
+            self.assertEqual(captured["envelope"]["capability"], "knowledge.search")
 
 
 class PersistentPeerStoreTests(FedBase):
