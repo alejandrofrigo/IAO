@@ -211,3 +211,36 @@ def test_restart_recovery_fails_interrupted_queued_chat_without_partial_messages
         assert recovered_store.claim_next_task("worker-after-restart") is None
     finally:
         recovered_store.close()
+
+def test_public_guest_cannot_submit_queued_chat(tmp_path):
+    store = Store(
+        tmp_path / "queued-chat-guest.db",
+        audit_key=b"queued-chat-guest-audit-key-1234567",
+    )
+    try:
+        token_key = "guest-token-key-" + "x" * 40
+        service = OmegaService(
+            store,
+            ToolRegistry(),
+            token_key,
+            model_adapter=FakeModel(),
+        )
+        conversation_id = store.create_conversation("guest:test", "Public IAO")
+        body_data = {
+            "conversation_id": conversation_id,
+            "message": "Intenta entrar en la cola",
+            "execution_mode": "queued",
+        }
+        body = json.dumps(body_data).encode("utf-8")
+        headers = {
+            "authorization": "Bearer " + issue_token(
+                token_key, "guest:test", [], ttl=900,
+            ),
+            "x-iao-device-proof": json.dumps({"device_id": "b" * 64}),
+        }
+        status, response = service.handle("POST", "/v1/chat", headers, body)
+        assert status == 403
+        assert response["error"] == "OPERATOR_SESSION_REQUIRED"
+        assert store.get_task_by_idempotency("guest:test", "unused") is None
+    finally:
+        store.close()
