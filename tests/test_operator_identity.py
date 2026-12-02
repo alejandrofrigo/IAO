@@ -1478,7 +1478,7 @@ def test_production_identity_readiness_requires_current_root_and_primary_device(
 
     authority.revoke(
         identity["identity_id"],
-        sign(root_private, b"revoke-root-v1\\n" + identity["identity_id"].encode("ascii")),
+        sign(root_private, b"revoke-root-v1\n" + identity["identity_id"].encode("ascii")),
         expected_key_version=1,
     )
     with pytest.raises(
