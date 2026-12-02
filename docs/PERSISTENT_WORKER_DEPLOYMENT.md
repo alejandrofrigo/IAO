@@ -165,8 +165,8 @@ git fetch origin
 git switch feat/persistent-worker-heartbeat-20261202
 git pull --ff-only origin feat/persistent-worker-heartbeat-20261202
 python -m pip install -e ".[dev]"
-python -m ruff check apps/api/main.py omega/device_authority.py omega/operator_identity.py omega/service.py omega/task_worker.py omega/llm_router.py tests/test_production_api.py tests/test_device_authority_permissions.py tests/test_operator_identity.py tests/test_llm_router.py tests/test_task_worker.py tests/test_queued_chat.py
-python -m pytest -q tests/test_production_api.py tests/test_operator_identity.py tests/test_task_queue.py tests/test_llm_router.py tests/test_task_worker.py
+python -m ruff check apps/api/main.py omega/device_authority.py omega/operator_identity.py omega/service.py omega/store.py omega/task_worker.py omega/llm_router.py tests/test_production_api.py tests/test_device_authority_permissions.py tests/test_operator_identity.py tests/test_llm_router.py tests/test_task_worker.py tests/test_queued_chat.py tests/test_queued_chat.py
+python -m pytest -q
 docker build --pull -t iao-api:qualification .
 docker build --pull -f Dockerfile.worker -t iao-worker:qualification .
 ```
