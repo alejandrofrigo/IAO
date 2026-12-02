@@ -256,6 +256,87 @@ def federation_publication():
         return _federation_json(503, {"error": "FEDERATION_UNAVAILABLE"})
 
 
+@app.post("/fed/v1/peers/enroll")
+async def federation_enroll_from_publication(request: Request):
+    """Fetch a signed peer publication, complete its live challenge, then enroll."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        data = await _device_json(request)
+        publication_url = data.get("publication_url") if isinstance(data, dict) else None
+        grants = data.get("granted_capabilities", []) if isinstance(data, dict) else []
+        rate = data.get("rate_limit_per_min", 30) if isinstance(data, dict) else 30
+        if not isinstance(publication_url, str) or len(publication_url) > 2048:
+            return _federation_json(400, {"error": "INVALID_PUBLICATION_URL"})
+        from urllib.parse import urlsplit
+        from omega.federation_transport import (
+            FederationTransportError, fetch_onion_json, fetch_public_json,
+            post_onion_federation_json, post_public_json,
+        )
+        parsed = urlsplit(publication_url)
+        if (parsed.username or parsed.password or parsed.query or parsed.fragment
+                or parsed.path != "/fed/v1/publication"):
+            return _federation_json(400, {"error": "INVALID_PUBLICATION_URL"})
+        onion = parsed.scheme == "http" and bool(parsed.hostname) and parsed.hostname.endswith(".onion")
+        if onion:
+            publication = fetch_onion_json(publication_url)
+        else:
+            publication = fetch_public_json(publication_url)
+        node = _get_federation_node()
+        if not isinstance(publication, dict) or not node.verify_publication(publication):
+            return _federation_json(400, {"error": "INVALID_PUBLICATION_SIGNATURE"})
+        endpoint = publication.get("endpoint")
+        endpoint_parts = urlsplit(endpoint) if isinstance(endpoint, str) else None
+        if (endpoint_parts is None or endpoint_parts.hostname != parsed.hostname
+                or (onion and endpoint_parts.scheme != "http")
+                or (not onion and endpoint_parts.scheme != "https")):
+            return _federation_json(400, {"error": "PUBLICATION_ENDPOINT_MISMATCH"})
+        challenge_request = {
+            "v": 1,
+            "protocol": "iao-federation",
+            "from": node.node_id,
+            "to": publication.get("node_id"),
+            "nonce": os.urandom(32).hex(),
+            "ts": float(node.clock()),
+        }
+        handshake_url = (
+            f"http://{endpoint_parts.netloc}/fed/v1/handshake"
+            if onion else f"https://{endpoint_parts.netloc}/fed/v1/handshake"
+        )
+        if onion:
+            status, challenge_response = post_onion_federation_json(
+                handshake_url, challenge_request, timeout=8.0, max_bytes=65536,
+            )
+        else:
+            status, challenge_response = post_public_json(
+                handshake_url, challenge_request, timeout=8.0, max_bytes=65536,
+            )
+        if status != 200 or not isinstance(challenge_response, dict):
+            return _federation_json(502, {"error": "PEER_CHALLENGE_FAILED"})
+        peer_id = node.enroll_verified_publication(
+            publication, challenge_request, challenge_response,
+            granted_capabilities=grants,
+            rate_limit_per_min=rate,
+        )
+        service.store.audit(
+            principal.subject, "FEDERATION_PEER_ENROLLED", peer_id,
+            granted_capabilities=grants, transport="tor" if onion else "https",
+        )
+        return _federation_json(201, {
+            "status": "enrolled",
+            "peer_id": peer_id,
+            "identity_verified": True,
+            "proof_of_possession": "ed25519_verified",
+            "transport": "tor" if onion else "https",
+        })
+    except ValueError as exc:
+        return _federation_json(400, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(502, {"error": "FEDERATION_PEER_UNREACHABLE"})
+
+
 @app.post("/fed/v1/peers")
 async def federation_enroll_peer(request: Request):
     """Operator-authorized, proof-of-possession federation enrollment."""
