@@ -20,8 +20,14 @@ async def _runtime_lifespan(_app):
     # Start persistent service and network workers during configured production boot.
     # Liveness-only qualification may omit secrets; in that case the API remains
     # live but readiness and service routes stay fail-closed.
-    if (len(os.environ.get("OMEGA_DEV_TOKEN_KEY", "")) >= 32
-            and len(os.environ.get("AUDIT_HMAC_KEY", "")) >= 32):
+    production = os.environ.get("APP_ENV", "development") == "production"
+    token_key = (
+        os.environ.get("OMEGA_TOKEN_KEY", "")
+        if production else os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
+    )
+    if len(token_key) >= (32 if production else 16) and len(
+        os.environ.get("AUDIT_HMAC_KEY", "")
+    ) >= 32:
         try:
             _get_service()
         except Exception:
@@ -146,15 +152,28 @@ def _get_service():
     if _service is None:
         with _service_lock:
             if _service is None:
-                token_key = os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
+                production = os.environ.get("APP_ENV", "development") == "production"
+                token_key = (
+                    os.environ.get("OMEGA_TOKEN_KEY", "")
+                    if production else os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
+                )
                 audit_key = os.environ.get("AUDIT_HMAC_KEY", "")
-                if len(token_key) < 32 or len(audit_key) < 32:
+                minimum_key_length = 32 if production else 16
+                if len(token_key) < minimum_key_length or len(audit_key) < 32:
                     raise RuntimeError("PERSISTENT_AUTH_AND_AUDIT_KEYS_REQUIRED")
                 from omega.server import build_service
 
                 state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
                 corpus_dir = Path(os.environ.get("IAO_CORPUS_DIR", "/app/knowledge"))
-                _service = build_service(state_dir, token_key, corpus_dir)
+                if production:
+                    os.environ.setdefault(
+                        "IAO_IDENTITY_ROLLBACK_DIR",
+                        str(state_dir / "identity-trust"),
+                    )
+                _service = build_service(
+                    state_dir, token_key, corpus_dir,
+                    identity_rollback_anchor_enabled=production,
+                )
     service = _service
     try:
         _ensure_federation(service)
