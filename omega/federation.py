@@ -233,7 +233,14 @@ class Node:
                         and u.path == "/fed/v1/message"
                         and not u.query and not u.fragment):
                     loopback_valid = True
-                valid = strict_valid or loopback_valid
+                onion_valid = False
+                if u.scheme == "http" and isinstance(u.hostname, str) and u.hostname.endswith(".onion"):
+                    try:
+                        validate_message_endpoint(endpoint)
+                        onion_valid = True
+                    except FederationTransportError:
+                        onion_valid = False
+                valid = strict_valid or loopback_valid or onion_valid
             except ValueError:
                 valid = False
             if not valid:
