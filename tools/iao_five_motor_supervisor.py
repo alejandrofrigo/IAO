@@ -125,7 +125,13 @@ def process_alive(pid):
     try:
         os.kill(int(pid), 0)
         return True
-    except (ProcessLookupError, PermissionError, ValueError):
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # Signal 0 is denied, but the process exists and must not be
+        # mistaken for a stale PID (especially before starting a duplicate).
+        return True
+    except ValueError:
         return False
 
 
