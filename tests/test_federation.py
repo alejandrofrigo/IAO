@@ -374,9 +374,14 @@ class OnionPeerEndpointTests(FedBase):
 
 
 class OnionFederationDispatchTests(FedBase):
-    def test_signed_node_exchange_dispatches_to_onion_transport(self, monkeypatch):
+    def test_signed_node_exchange_dispatches_to_onion_transport(self):
+        from unittest.mock import patch
         import omega.federation as federation
-        monkeypatch.delenv("IAO_ALLOW_LOOPBACK_HTTP", raising=False)
+        previous = os.environ.pop("IAO_ALLOW_LOOPBACK_HTTP", None)
+        self.addCleanup(
+            lambda: os.environ.__setitem__("IAO_ALLOW_LOOPBACK_HTTP", previous)
+            if previous is not None else os.environ.pop("IAO_ALLOW_LOOPBACK_HTTP", None)
+        )
         endpoint = "http://" + "g" * 56 + ".onion/fed/v1/message"
         self.a.bind_peer_endpoint(self.b.node_id, endpoint)
         captured = {}
@@ -393,8 +398,8 @@ class OnionFederationDispatchTests(FedBase):
             })
             return 200, response
 
-        monkeypatch.setattr(federation, "post_federation_json", fake_post)
-        result = self.a.send(self.b.node_id, endpoint, "knowledge.search", Q)
+        with patch.object(federation, "post_federation_json", side_effect=fake_post):
+            result = self.a.send(self.b.node_id, endpoint, "knowledge.search", Q)
         self.assertTrue(result["ok"])
         self.assertEqual(captured["url"], endpoint)
         self.assertTrue(federation._verify(self.a.pub, captured["envelope"]))
