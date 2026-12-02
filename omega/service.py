@@ -1012,8 +1012,6 @@ class OmegaService:
         """Persist a signed, phone-authorized chat generation request for the worker."""
         if not pr.subject.startswith("operator:"):
             raise ApiError(403, "OPERATOR_SESSION_REQUIRED")
-        if self.model is None:
-            raise ApiError(503, "MODEL_ADAPTER_NOT_CONFIGURED")
         if self.device_authority is None or self.operator_identity_authority is None:
             raise ApiError(503, "OPERATOR_DEVICE_AUTHORITY_UNAVAILABLE")
         conversation_id = data.get("conversation_id")
