@@ -38,6 +38,19 @@ jobs:
       - name: Build dedicated worker container (no publication)
         run: docker build --pull --file Dockerfile.worker --tag iao-worker:qualification .
 
+      - name: Verify worker production startup fails closed without enrolled identity
+        run: |
+          if docker run --rm --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+            -e APP_ENV=production \
+            -e OMEGA_TOKEN_KEY=qualification-only-token-key-000000000000 \
+            -e AUDIT_HMAC_KEY=qualification-only-audit-key-000000000000 \
+            -e OMEGA_STATE_DIR=/tmp/iao \
+            iao-worker:qualification > /tmp/iao-worker-gate.log 2>&1; then
+            echo "worker unexpectedly started without an enrolled operator root/device"
+            exit 1
+          fi
+          grep -q "PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED" /tmp/iao-worker-gate.log
+
       - name: Verify container starts and serves liveness
         run: |
           docker run --detach --name iao-api-qualification \
