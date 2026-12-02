@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
-from omega.auth import Principal
+from omega.auth import issue_token
 from omega.service import OmegaService, POLICY_VERSION
 from omega.store import Store
 from omega.task_worker import TaskWorker
@@ -22,11 +22,11 @@ class FakeDeviceAuthority:
 class FakeOperatorAuthority:
     def verify_primary_device_for_session(self, owner, token, device_id):
         assert owner == "operator:test"
-        assert token == "fake-operator-token"
+        assert isinstance(token, str) and token
         assert device_id == "b" * 64
 
     def session_credential_digest(self, token):
-        assert token == "fake-operator-token"
+        assert isinstance(token, str) and token
         return "a" * 64
 
     def verify_primary_device_for_session_digest(self, owner, digest, device_id):
@@ -55,10 +55,11 @@ def test_signed_phone_chat_is_queued_executed_and_audited_by_worker(tmp_path):
     )
     try:
         conversation_id = store.create_conversation("operator:test", "IAO")
+        token_key = "development-token-key-" + "x" * 32
         service = OmegaService(
             store,
             ToolRegistry(),
-            "development-token-key-" + "x" * 32,
+            token_key,
             model_adapter=FakeModel(),
             device_authority=FakeDeviceAuthority(),
             operator_identity_authority=FakeOperatorAuthority(),
@@ -70,15 +71,14 @@ def test_signed_phone_chat_is_queued_executed_and_audited_by_worker(tmp_path):
         }
         body = json.dumps(body_data).encode("utf-8")
         headers = {
-            "authorization": "Bearer fake-operator-token",
+            "authorization": "Bearer " + issue_token(
+                token_key, "operator:test", [], ttl=900,
+            ),
             "x-iao-device-proof": json.dumps({"device_id": "b" * 64}),
             "idempotency-key": "queued-chat-e2e-001",
         }
-        response_status, response = service._queue_chat(
-            Principal("operator:test", frozenset()),
-            headers,
-            body,
-            body_data,
+        response_status, response = service.handle(
+            "POST", "/v1/chat", headers, body,
         )
         assert response_status == 202
         assert response["state"] == "QUEUED"
