@@ -37,7 +37,11 @@ Run only on a dedicated authorized host with a persistent state volume and secre
       -e IAO_WORKER_POLL_SECONDS=1 \
       iao:worker python -m omega.task_worker
 
-The current Dockerfile builds the API image and is intentionally non-root. A production deployment should use a separate worker image entrypoint or an equivalent command override as shown above.
+A dedicated non-root worker image is now defined in `Dockerfile.worker` and is built separately by the container qualification workflow:
+
+    docker build --pull --file Dockerfile.worker -t iao:worker .
+
+The worker entrypoint is `python -m omega.task_worker`. **Important production gate:** the current worker bootstrap deliberately refuses `APP_ENV=production` until the production device/operator identity authority is configured and verified. Do not override or remove this gate to make the process start. The image build proves packaging only; it does not prove that the worker can safely operate in production.
 
 ## Host service recommendation
 
@@ -55,7 +59,8 @@ Use a host-level service manager (systemd, supervisord, or an equivalent dedicat
 | Area | Status |
 | --- | --- |
 | Code and unit tests | Implemented in this branch |
-| GitHub Actions validation | Triggered by branch push; hosted runners are ephemeral |
+| API and dedicated worker image builds | Added to container qualification workflow; hosted runners are ephemeral |
+| Worker production bootstrap | BLOCKED_EXTERNAL until production identity authority is integrated and verified |
 | 24/7 persistent execution | BLOCKED_HOST_REQUIRED |
 | Production secrets / LLM credentials | BLOCKED_CREDENTIALS_REQUIRED |
 | External Tor/libp2p nodes | Not claimed; requires independently authorized nodes |
