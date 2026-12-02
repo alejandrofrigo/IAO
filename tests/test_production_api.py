@@ -209,6 +209,17 @@ def test_federation_publication_is_exposed_only_with_explicit_opt_in(monkeypatch
     assert offered.json()["consent"] is True
     assert offered.json()["endpoint"] == "https://node.example.org/fed/v1/message"
 
+    onion_host = "a" * 56 + ".onion"
+    monkeypatch.setenv("IAO_FEDERATION_PUBLIC_ORIGIN", f"http://{onion_host}")
+    onion_offered = client.get("/fed/v1/publication")
+    assert onion_offered.status_code == 200
+    assert onion_offered.json()["endpoint"] == f"http://{onion_host}/fed/v1/message"
+
+    monkeypatch.setenv("IAO_FEDERATION_PUBLIC_ORIGIN", "http://invalid.onion")
+    invalid_onion = client.get("/fed/v1/publication")
+    assert invalid_onion.status_code == 503
+    assert invalid_onion.json()["error"] == "PUBLIC_PEERING_CONFIG_INVALID"
+
 
 def test_federation_peer_enrollment_and_revocation_require_operator_session(monkeypatch, tmp_path):
     client = configured_client(monkeypatch, tmp_path)
