@@ -122,7 +122,7 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                 )
                 page.goto(web_origin, wait_until="networkidle")
 
-                page.get_by_role("button", name="Entrar al chat").click()
+                page.get_by_role("button", name="Entrar como visitante").click()
                 page.get_by_text(
                     "Conectado como visitante. Solo chat; sin mando ni tareas en cola.",
                     exact=False,
