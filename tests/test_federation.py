@@ -372,6 +372,37 @@ class OnionPeerEndpointTests(FedBase):
             node.enroll(contract)
 
 
+
+class OnionFederationDispatchTests(FedBase):
+    def test_signed_node_exchange_dispatches_to_onion_transport(self, monkeypatch):
+        import omega.federation as federation
+        monkeypatch.delenv("IAO_ALLOW_LOOPBACK_HTTP", raising=False)
+        endpoint = "http://" + "g" * 56 + ".onion/fed/v1/message"
+        self.a.bind_peer_endpoint(self.b.node_id, endpoint)
+        captured = {}
+
+        def fake_post(url, envelope, **kwargs):
+            captured["url"] = url
+            captured["envelope"] = envelope
+            captured["kwargs"] = kwargs
+            response = _sign(self.b.key, {
+                "v": 1, "from": self.b.node_id, "to": self.a.node_id,
+                "ts": self.clock(), "in_reply_to": envelope["nonce"],
+                "capability": "knowledge.search", "result": {"items": []},
+                "verification": "PASS",
+            })
+            return 200, response
+
+        monkeypatch.setattr(federation, "post_federation_json", fake_post)
+        result = self.a.send(self.b.node_id, endpoint, "knowledge.search", Q)
+        self.assertTrue(result["ok"])
+        self.assertEqual(captured["url"], endpoint)
+        self.assertTrue(federation._verify(self.a.pub, captured["envelope"]))
+        self.assertEqual(captured["envelope"]["from"], self.a.node_id)
+        self.assertEqual(captured["envelope"]["to"], self.b.node_id)
+        self.assertEqual(captured["envelope"]["capability"], "knowledge.search")
+
+
 class PersistentPeerStoreTests(FedBase):
     def test_peer_survives_node_restart(self) -> None:
         from omega.federation import Node
