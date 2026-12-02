@@ -1,0 +1,12 @@
+# Minimal Tor daemon sidecar for the production IAO stack.
+FROM debian:bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tor python3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o debian-tor -g debian-tor -m 0700 /var/lib/tor/iao
+COPY deploy/tor/torrc /etc/tor/torrc
+COPY deploy/tor/entrypoint.sh /usr/local/bin/iao-tor-entrypoint
+RUN chmod 0755 /usr/local/bin/iao-tor-entrypoint
+VOLUME ["/var/lib/tor"]
+STOPSIGNAL SIGINT
+ENTRYPOINT ["/usr/local/bin/iao-tor-entrypoint"]
