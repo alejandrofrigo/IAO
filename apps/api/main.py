@@ -15,6 +15,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
+from omega.service import ApiError
+
 @asynccontextmanager
 async def _runtime_lifespan(_app):
     # Start persistent service and network workers during configured production boot.
@@ -344,6 +346,8 @@ async def federation_enroll_from_publication(request: Request):
             "proof_of_possession": "ed25519_verified",
             "transport": "tor" if onion else "https",
         })
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
     except ValueError as exc:
         return _federation_json(400, {"error": str(exc)[:96]})
     except Exception:
@@ -379,6 +383,8 @@ async def federation_enroll_peer(request: Request):
             "identity_verified": True,
             "proof_of_possession": "ed25519_verified",
         })
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
     except ValueError as exc:
         return _federation_json(400, {"error": str(exc)[:96]})
     except Exception:
@@ -401,6 +407,8 @@ def federation_revoke_peer(peer_id: str, request: Request):
         node.revoke(peer_id)
         service.store.audit(principal.subject, "FEDERATION_PEER_REVOKED", peer_id)
         return _federation_json(200, {"status": "revoked", "peer_id": peer_id})
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
     except Exception:
         return _federation_json(503, {"error": "FEDERATION_REVOCATION_UNAVAILABLE"})
 
