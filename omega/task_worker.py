@@ -286,17 +286,34 @@ def main() -> None:
     root = Path(__file__).resolve().parent.parent
     load_env_files((root / ".env", Path.home() / ".iao-runtime.env"))
     settings = load_settings()
-    if settings.app_env == "production":
-        raise RuntimeError("BLOCKED_EXTERNAL: configure production identity before worker startup")
-    token_key = os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
-    if len(token_key) < 16:
-        raise RuntimeError("OMEGA_DEV_TOKEN_KEY is required")
+    production = settings.app_env == "production"
+    token_key = (
+        os.environ.get("OMEGA_TOKEN_KEY", "")
+        if production
+        else os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
+    )
+    minimum_key_length = 32 if production else 16
+    if len(token_key) < minimum_key_length:
+        required_name = "OMEGA_TOKEN_KEY" if production else "OMEGA_DEV_TOKEN_KEY"
+        raise RuntimeError(f"{required_name} is required")
+    if production and len(os.environ.get("AUDIT_HMAC_KEY", "")) < 32:
+        raise RuntimeError("AUDIT_HMAC_KEY is required in production")
     state_dir = Path(os.environ.get("OMEGA_STATE_DIR", ".state"))
+    if production:
+        # Keep the anti-rollback trust anchor on the same persistent state volume.
+        os.environ.setdefault(
+            "IAO_IDENTITY_ROLLBACK_DIR", str(state_dir / "identity-trust")
+        )
     service = build_service(
         state_dir,
         token_key,
         Path(os.environ.get("OMEGA_CORPUS_DIR", "docs/corpus")),
+        identity_rollback_anchor_enabled=production,
     )
+    if production:
+        if service.operator_identity_authority is None:
+            raise RuntimeError("PRODUCTION_OPERATOR_IDENTITY_UNAVAILABLE")
+        service.operator_identity_authority.assert_production_identity_ready()
     worker = TaskWorker(
         service.store,
         service.registry,
