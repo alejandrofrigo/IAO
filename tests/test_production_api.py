@@ -234,3 +234,18 @@ def test_federation_initialization_failure_does_not_take_down_local_api(monkeypa
     assert response.status_code == 200
     assert response.json()["status"] == "degraded"
     assert (tmp_path / "state" / "omega.db").is_file()
+
+
+def test_production_api_refuses_startup_without_enrolled_operator_device(
+    monkeypatch, tmp_path,
+):
+    configured_client(monkeypatch, tmp_path)
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("OMEGA_TOKEN_KEY", "production-token-key-" + "x" * 40)
+    monkeypatch.delenv("OMEGA_DEV_TOKEN_KEY", raising=False)
+    main._service = None
+
+    response = TestClient(main.app).get("/health/ready")
+    assert response.status_code == 503
+    assert response.json()["status"] == "not_ready"
+    assert "PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED" in response.text
