@@ -348,9 +348,6 @@ class TaskWorker:
                 worker=self.worker_id, decision="FAIL_CLOSED",
             )
             return True
-        self.store.audit(owner, "TASK_STATE", task_id, to="VERIFYING", worker=self.worker_id)
-        self.store.add_message(conversation_id, "USER", message)
-        self.store.add_message(conversation_id, "ASSISTANT", reply)
         output = {
             "reply": reply,
             "model_identity": model_identity,
@@ -358,21 +355,31 @@ class TaskWorker:
         }
         digest_in = _digest({"conversation_id": conversation_id, "message": message})
         digest_out = _digest(output)
-        self.store.add_tool_execution(
-            task_id, "chat.generate", "1.0.0", "SUCCEEDED",
-            digest_in, digest_out, None, started,
-            datetime.now(timezone.utc).isoformat(),
+        result = {
+            "decision": "ALLOW",
+            "verification": "PASS",
+            **output,
+        }
+        committed = self.store.complete_chat_task(
+            task_id,
+            owner,
+            self.worker_id,
+            conversation_id,
+            message,
+            reply,
+            result,
+            digest_in,
+            digest_out,
+            model_identity,
+            started,
         )
-        self.store.audit(
-            owner, "CHAT_COMPLETED", conversation_id,
-            task_id=task_id, input_digest=digest_in,
-            output_digest=hashlib.sha256(reply.encode()).hexdigest(),
-            model_identity=model_identity,
-        )
-        return self._finish(
-            task_id, owner, "SUCCEEDED",
-            {"decision": "ALLOW", "verification": "PASS", **output},
-        )
+        if not committed:
+            self.store.audit(
+                "system", "TASK_WORKER_STALE_COMPLETION", task_id,
+                worker=self.worker_id, attempted_state="SUCCEEDED",
+                decision="REJECT",
+            )
+        return True
 
     def _finish(
         self, task_id: str, owner: str, state: str, result: dict[str, Any]
