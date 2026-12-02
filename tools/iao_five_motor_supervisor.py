@@ -56,36 +56,65 @@ def save_json(path, value):
 
 
 def adapters():
-    if not CONFIG.exists():
-        save_json(CONFIG, {
-            "motors": {
-                "PADGE": {
-                    "command": [
-                        sys.executable,
-                        "tools/iao_autonomous_coordinator.py",
-                        "loop",
-                    ],
-                    "enabled": True,
-                    "group": "PADGE + AUTONOMIA CONTINUA",
-                },
-                "GUARDIAN": {
-                    "command": [],
-                    "enabled": False,
-                    "group": "VIGILANCIA Y RECUPERACION",
-                },
-                "NODE_NETWORK": {
-                    "command": [],
-                    "enabled": False,
-                    "group": "RED DE NODOS",
-                },
-                "DISTRIBUTED_INTELLIGENCE": {
-                    "command": [],
-                    "enabled": False,
-                    "group": "WORKERS + MULTI-LLM",
-                },
-            }
-        })
-    return load_json(CONFIG, {}).get("motors", {})
+    defaults = {
+        "PADGE": {
+            "command": [
+                sys.executable,
+                "tools/iao_autonomous_coordinator.py",
+                "loop",
+            ],
+            "enabled": True,
+            "group": "PADGE",
+        },
+        "AUTONOMY_CONTINUOUS": {
+            "command": [
+                sys.executable,
+                "tools/iao_autonomous_worker_supervisor.py",
+            ],
+            "enabled": True,
+            "group": "AUTONOMIA CONTINUA",
+        },
+        "GUARDIAN": {
+            "command": [
+                sys.executable,
+                "tools/iao_watchdog.py",
+                "--daemon",
+            ],
+            "enabled": True,
+            "group": "VIGILANCIA Y RECUPERACION API",
+        },
+        "NODE_NETWORK": {
+            "command": [
+                sys.executable,
+                "tools/iao_node_network_service.py",
+            ],
+            "enabled": True,
+            "group": "RED DE NODOS",
+        },
+        "DISTRIBUTED_INTELLIGENCE": {
+            "command": [
+                sys.executable,
+                "tools/iao_federation_worker.py",
+            ],
+            "enabled": True,
+            "group": "DESCUBRIMIENTO Y VERIFICACION FEDERADA",
+        },
+    }
+
+    configured = load_json(CONFIG, {})
+    if not isinstance(configured, dict):
+        configured = {}
+    motors = configured.get("motors", {})
+    if not isinstance(motors, dict):
+        motors = {}
+
+    # Add newly supported motors without overwriting operator-specific settings.
+    for name, spec in defaults.items():
+        motors.setdefault(name, spec)
+    configured["schema_version"] = 2
+    configured["motors"] = motors
+    save_json(CONFIG, configured)
+    return motors
 
 
 def read_children():
@@ -133,8 +162,8 @@ def status():
         else:
             print("  COMMAND_CONFIGURED=NO")
 
-    print("\nPADGE y autonomía continua comparten el coordinador.")
-    print("La presencia de un proceso no demuestra salud funcional.")
+    print("\nLos cinco motores tienen procesos independientes.")
+    print("RUNNING indica proceso vivo; no equivale por sí solo a HEALTHY.")
     print(f"EVENTS={EVENTS}")
 
 
