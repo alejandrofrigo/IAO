@@ -349,6 +349,29 @@ if __name__ == "__main__":
     unittest.main()
 
 
+
+class OnionPeerEndpointTests(FedBase):
+    def test_v3_onion_endpoint_is_accepted_for_controlled_federation(self):
+        from omega.federation import Node
+        path = Path(self.tmp.name) / "federation-onion-peers.json"
+        node = Node(self.a.store, self.a.registry, key=self.a.key,
+                    clock=self.clock, served=self.a.served, peer_store_path=path)
+        contract = self.b.contract_for_self(["knowledge.search"])
+        contract["endpoint"] = "http://" + "f" * 56 + ".onion/fed/v1/message"
+        node.enroll(contract)
+        self.assertEqual(node.peers[self.b.node_id]["endpoint"], contract["endpoint"])
+
+    def test_invalid_onion_endpoint_is_rejected(self):
+        from omega.federation import Node
+        path = Path(self.tmp.name) / "federation-invalid-onion-peers.json"
+        node = Node(self.a.store, self.a.registry, key=self.a.key,
+                    clock=self.clock, served=self.a.served, peer_store_path=path)
+        contract = self.b.contract_for_self(["knowledge.search"])
+        contract["endpoint"] = "http://short.onion/fed/v1/message"
+        with self.assertRaisesRegex(ValueError, "INVALID_PEER_ENDPOINT"):
+            node.enroll(contract)
+
+
 class PersistentPeerStoreTests(FedBase):
     def test_peer_survives_node_restart(self) -> None:
         from omega.federation import Node
