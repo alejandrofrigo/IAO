@@ -343,6 +343,19 @@ def test_post_onion_federation_json_uses_tor_socks_and_signed_envelope(monkeypat
     assert calls[-1] == ("closed",)
 
 
+def test_post_onion_federation_enforces_request_size_limit(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules, "socks", SimpleNamespace(SOCKS5=2))
+    host = "f" * 56 + ".onion"
+    with pytest.raises(transport.FederationTransportError, match="REQUEST_TOO_LARGE"):
+        transport.post_onion_federation_json(
+            f"http://{host}/fed/v1/message",
+            {"payload": "x" * 128},
+            max_bytes=32,
+        )
+
+
 def test_post_onion_federation_rejects_redirect_and_wrong_path(monkeypatch):
     import sys
     from types import SimpleNamespace
