@@ -336,6 +336,19 @@ class TaskWorker:
                 worker=self.worker_id, decision="FAIL_CLOSED",
             )
             return True
+        if not self.store.update_claimed_task(task_id, self.worker_id, "VERIFYING"):
+            self.store.audit(
+                "system", "TASK_WORKER_STALE_CLAIM", task_id,
+                worker=self.worker_id, decision="REJECT",
+            )
+            return True
+        if lease_lost.is_set():
+            self.store.audit(
+                "system", "TASK_WORKER_LEASE_LOST", task_id,
+                worker=self.worker_id, decision="FAIL_CLOSED",
+            )
+            return True
+        self.store.audit(owner, "TASK_STATE", task_id, to="VERIFYING", worker=self.worker_id)
         self.store.add_message(conversation_id, "USER", message)
         self.store.add_message(conversation_id, "ASSISTANT", reply)
         output = {
@@ -350,13 +363,6 @@ class TaskWorker:
             digest_in, digest_out, None, started,
             datetime.now(timezone.utc).isoformat(),
         )
-        if not self.store.update_claimed_task(task_id, self.worker_id, "VERIFYING"):
-            self.store.audit(
-                "system", "TASK_WORKER_STALE_CLAIM", task_id,
-                worker=self.worker_id, decision="REJECT",
-            )
-            return True
-        self.store.audit(owner, "TASK_STATE", task_id, to="VERIFYING", worker=self.worker_id)
         self.store.audit(
             owner, "CHAT_COMPLETED", conversation_id,
             task_id=task_id, input_digest=digest_in,
