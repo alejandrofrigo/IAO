@@ -129,6 +129,8 @@ OMEGA_CORPUS_DIR=/app/knowledge
 IAO_IDENTITY_ROLLBACK_DIR=/var/lib/iao/identity-trust
 IAO_WORKER_LEASE_SECONDS=60
 IAO_WORKER_POLL_SECONDS=1
+IAO_LLM_ROUTER=true
+GEMINI_API_KEY=<same-Gemini-API-key>
 ```
 
 The operator bootstrap code is temporary: after the phone completes the signed root/device bootstrap, remove `IAO_OPERATOR_BOOTSTRAP_CODE` and its expiry from `api.env`, then recreate the API container. Generate independent random values for the token and audit keys. Keep the operator root/device private keys on the phone; the recovery code is submitted only during the signed bootstrap/recovery flow and must be kept offline. Do not set `IAO_DEVICE_ENROLLMENT_CODE` unless separately enabling the standalone device-enrollment flow.
@@ -174,3 +176,19 @@ Then push the branch to trigger the repository's `push` / `pull_request` Actions
 ### External federation test prerequisites
 
 Each of the two remote peers must be a separately operated, explicitly consenting IAO node with: (1) its own persistent Ed25519 private identity key and published public identity/fingerprint; (2) a stable publicly reachable HTTPS origin with valid TLS and the federation routes `/fed/v1/identity`, `/fed/v1/publication`, `/fed/v1/handshake`, and `/fed/v1/message`; (3) `IAO_FEDERATION_PUBLIC_PEERING=true` and its exact HTTPS `IAO_FEDERATION_PUBLIC_ORIGIN`; (4) a live process, persistent peer/trust state, and outbound/inbound connectivity; and (5) explicit operator approval on both sides for the peer identity and the exact capabilities to exchange. Run signed challenge/response in both directions, persist the peer trust records, and verify capability exchange plus audit evidence on both nodes. A reachable URL, discovery result, or self-published identity alone is not an authorized peer or proof of assimilation.
+
+### Signed queued-chat request contract
+
+The public chat endpoint accepts `execution_mode: "queued"` only for an authenticated operator session bound to the active primary phone. The client must sign the exact UTF-8 request-body SHA-256 using the existing device-proof protocol and send that proof in `X-IAO-Device-Proof`, with the same bearer session used for operator-session binding. The signed request body is:
+
+```json
+{
+  "conversation_id": "<owned-conversation-uuid>",
+  "message": "Your request",
+  "execution_mode": "queued"
+}
+```
+
+Send it to `POST /v1/chat` with an `Idempotency-Key`. A successful submission returns HTTP 202 and a task ID; poll `GET /v1/tasks/{task_id}` until it reaches a terminal state. The worker rechecks the exact session digest and device ID immediately before model execution, uses the same configured provider router as the API, persists the user/assistant messages, records model identity and output digests, and completes the task through the lease-fenced queue. Guest sessions and unsigned or unbound devices are rejected. Model output remains advisory and cannot grant tool permissions.
+
+The Gemini provider config and `GEMINI_API_KEY` must be available to **both** API and worker processes because queued generation runs in the worker. A successful mocked test proves routing and audit behavior; only a live provider response proves the external Gemini credential and network path.
