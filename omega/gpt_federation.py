@@ -202,6 +202,7 @@ def create_join_request(
     requested = (list(manifest["capabilities"]) if requested_capabilities is None
                  else requested_capabilities)
     if (not isinstance(requested, list) or not requested
+            or any(not isinstance(item, str) for item in requested)
             or len(requested) != len(set(requested))
             or any(item not in manifest["capabilities"] for item in requested)):
         raise ValueError("GPT_JOIN_CAPABILITIES_NOT_ADVERTISED")
@@ -244,6 +245,7 @@ def verify_join_request(request: object, *, now: int | None = None) -> dict:
         return fail("GPT_JOIN_MANIFEST_INVALID")
     requested = request.get("requested_capabilities")
     if (not isinstance(requested, list) or not requested
+            or any(not isinstance(item, str) for item in requested)
             or requested != sorted(set(requested))
             or any(item not in manifest["capabilities"] for item in requested)):
         return fail("GPT_JOIN_CAPABILITIES_INVALID")
@@ -299,7 +301,9 @@ def verify_admission_receipt(
         return fail("GPT_ADMISSION_RECEIPT_BINDING_MISMATCH")
     granted = receipt.get("granted_capabilities")
     requested = expected_request.get("requested_capabilities", [])
-    if (not isinstance(granted, list) or granted != sorted(set(granted))
+    if (not isinstance(granted, list)
+            or any(not isinstance(item, str) for item in granted)
+            or granted != sorted(set(granted))
             or any(item not in requested for item in granted)
             or (receipt["decision"] == "rejected" and granted)):
         return fail("GPT_ADMISSION_CAPABILITIES_INVALID")
