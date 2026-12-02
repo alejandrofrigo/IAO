@@ -203,7 +203,7 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                 )
                 assert "SESIÓN DE OPERADOR AUTENTICADA" in output.inner_text(), output.inner_text()
                 page.get_by_text(
-                    "Sesión de operador autenticada. Solo lectura; sin permisos de mando.",
+                    "Sesión de operador autenticada. El chat usará la cola persistente",
                     exact=False,
                 ).wait_for(timeout=15000)
                 bind.wait_for(state="visible")
