@@ -1,0 +1,7 @@
+FROM python:3.13-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY iao_build /app/iao_build
+COPY tests /app/tests
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD python -c "import sqlite3, pathlib; p=pathlib.Path('/var/lib/iao/queue.db'); sqlite3.connect(p).execute('select 1')"
+CMD ["python", "-m", "unittest", "discover", "-s", "tests", "-v"]
