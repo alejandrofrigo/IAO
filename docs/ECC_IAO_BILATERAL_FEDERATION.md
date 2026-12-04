@@ -32,11 +32,11 @@ El campo `namespace` de la respuesta identifica si el documento procede de `ecc`
 
 ## Adaptador implementado
 
-`register_repository_catalog(registry, repository_root, namespace=...,\n    export_agents=[...], export_skills=[...],)` registra las cuatro capacidades en una `ToolRegistry`.
+`register_repository_catalog(registry, repository_root, namespace=...,\n    export_agents=[...], export_skills=[...], export_providers=[...],)` registra seis capacidades en una `ToolRegistry`.
 
 `build_repository_node(store, registry, repository_root, namespace=..., export_agents=..., export_skills=...)` crea un `omega.federation.Node` que expone únicamente esas capacidades READ_ONLY y los documentos que figuran en las allowlists explícitas. Las allowlists están vacías por defecto.
 
-El servidor IAO ya registra estas capacidades en su nodo federado. Solo publica documentos cuando el operador define `IAO_FEDERATION_EXPORT_AGENTS` y/o `IAO_FEDERATION_EXPORT_SKILLS` en el entorno del servidor. Si ambas variables están vacías (valor predeterminado), los catálogos no revelan documentos.\n\nEjemplo de uso en un sidecar ECC operado por su propietario:
+El servidor IAO ya registra estas capacidades en su nodo federado. Solo publica datos cuando el operador define `IAO_FEDERATION_EXPORT_AGENTS`, `IAO_FEDERATION_EXPORT_SKILLS` y/o `IAO_FEDERATION_EXPORT_PROVIDERS` en el entorno del servidor. Si las variables están vacías (valor predeterminado), los catálogos no revelan datos.\n\nEjemplo de uso en un sidecar ECC operado por su propietario:
 
 ```python
 from pathlib import Path
@@ -56,9 +56,13 @@ server = FedServer(node, host="127.0.0.1", port=8765).start()
 # El operador configura un terminador HTTPS/Tor de confianza delante del listener.
 ```
 
-El ejemplo es una guía de integración, no una instalación ejecutada. La clave de auditoría debe proceder de un gestor de secretos local y nunca de Git. El sidecar ejecutable es `tools/ecc_federation_sidecar.py`; se inicia con `python -m tools.ecc_federation_sidecar` desde un checkout IAO instalado en el mismo host. Requiere `ECC_REPOSITORY_ROOT`, `AUDIT_HMAC_KEY` (32 bytes o más), `IAO_ECC_FEDERATION_PUBLIC_ORIGIN` y `IAO_ECC_FEDERATION_CONSENT=true`. Las listas opcionales `IAO_ECC_EXPORT_AGENTS` y `IAO_ECC_EXPORT_SKILLS` son allowlists explícitas; el valor `*` significa exportar todo el catálogo compatible de ese tipo, bajo consentimiento explícito. El listener se enlaza únicamente a `127.0.0.1`; un terminador HTTPS/Tor administrado por el operador debe publicar las rutas `/fed/v1/*` y `/.well-known/iao-federation.json` sin redirects. El sidecar falla cerrado si no existe consentimiento explícito.
+El ejemplo es una guía de integración, no una instalación ejecutada. La clave de auditoría debe proceder de un gestor de secretos local y nunca de Git. El sidecar ejecutable es `tools/ecc_federation_sidecar.py`; se inicia con `python -m tools.ecc_federation_sidecar` desde un checkout IAO instalado en el mismo host. Requiere `ECC_REPOSITORY_ROOT`, `AUDIT_HMAC_KEY` (32 bytes o más), `IAO_ECC_FEDERATION_PUBLIC_ORIGIN` y `IAO_ECC_FEDERATION_CONSENT=true`. Las listas opcionales `IAO_ECC_EXPORT_AGENTS`, `IAO_ECC_EXPORT_SKILLS` y `IAO_ECC_EXPORT_PROVIDERS` son allowlists explícitas; el valor `*` significa exportar todo el catálogo compatible de ese tipo, bajo consentimiento explícito. El inventario MCP se lee solo desde `.mcp.json` y `mcp-configs/mcp-servers.json`; publica ID, transporte, host (sin ruta), indicador de credenciales requeridas y origen. Nunca publica URL completa, argumentos, descripción, variables de entorno ni cabeceras. El listener se enlaza únicamente a `127.0.0.1`; un terminador HTTPS/Tor administrado por el operador debe publicar las rutas `/fed/v1/*` y `/.well-known/iao-federation.json` sin redirects. El sidecar falla cerrado si no existe consentimiento explícito.
 
 En el nodo IAO se usa la misma función con `namespace="iao"` y la raíz del repositorio IAO. Ambos lados deben tener sus propios almacenes de identidad, peers y auditoría. No compartir claves privadas entre nodos.
+
+### Inventario upstream fijado
+
+La revisión pública upstream inspeccionada es `affaan-m/ECC@4adeee6732a12d1540f49a4d50a38ce8c97f9a53` (20-11-2026; commit firmado). Su README declara 72 agentes y 328 skills. El árbol de esa misma revisión contiene 72 `agents/*.md`, 328 `skills/*/SKILL.md` y 49 `.agents/skills/*/SKILL.md` adicionales para el layout Codex. También contiene 37 entradas en `mcp-configs/mcp-servers.json` y una en `.mcp.json` (38 configuraciones MCP en total). El catálogo local descubre estos recursos desde el checkout ECC del operador; no descarga ni copia automáticamente el repositorio upstream.
 
 ### Proveedores y servicios externos ECC
 
@@ -82,7 +86,7 @@ La función existente `Node.enroll_verified_publication(..., granted_capabilitie
 
 El adaptador no exporta ni ejecuta:
 - Hooks o scripts ECC.
-- Comandos, shell, MCPs o herramientas con efectos.
+- Comandos, shell, MCPs ejecutables o herramientas con efectos. El catálogo de proveedores solo transmite metadatos sanitizados.
 - Claves, secretos, tokens, memoria privada ni conversaciones.
 - Ejecución de agentes o llamadas a modelos del nodo remoto.
 - Cambios de archivos, commits, despliegues o control de motores IAO.
@@ -95,8 +99,8 @@ La prueba `tests/test_ecc_iao_federation_adapter.py` crea dos nodos aislados en 
 
 Estado actual:
 - Adaptador Python y contratos READ_ONLY: implementados en la rama.\n- Nodo IAO principal: registra las cuatro capacidades compartidas con exportaciones vacías por defecto.\n- Sidecar ECC de referencia: implementado, consentimiento explícito obligatorio y listener solo loopback.
-- Descubrimiento ECC de agentes y skills en layout Codex y legacy, con exportación total explícita y paginación: implementado; pruebas añadidas, pendiente de CI.
-- Proveedores de modelos/MCP y servicios externos: no incorporados como nodos ni conectados; requieren adaptadores y autorización individual.
+- Descubrimiento ECC de agentes, skills y metadatos de proveedores MCP, con exportación total explícita y paginación: implementado; pruebas añadidas, pendiente de CI.
+- Los 38 registros MCP ECC se pueden inventariar como candidatos sanitizados; no son conexiones activas. La invocación real de cada proveedor exige un adaptador, endpoint y autorización individual.
 - ECC upstream desplegado como sidecar: **BLOCKED_EXTERNAL_ECC_NODE_REQUIRED**.
 - Dos operadores independientes y consentimiento remoto: **PENDING_OPERATOR_CONSENT**.
 - Conectividad pública/Tor entre los dos hosts: **NO VERIFICADA**.
