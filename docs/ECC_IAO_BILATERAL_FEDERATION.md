@@ -143,6 +143,22 @@ Ejemplo de entrada en `.state/iao-external-nodes.json` (cada nodo mantiene su pr
 
 El ID debe fijarse mediante un canal independiente antes de activar `auto_accept`. Para que ambos lados se enrolen automáticamente, cada instalación publica su propio consentimiento firmado y ejecuta el mismo ciclo contra el ID fijado de la otra. La política no auto-descubre identidades confiables a partir de direcciones arbitrarias: la futura expansión a descubrimiento abierto requiere una fuente de candidatos resistente a Sybil, validación de transporte y límites de admisión por dominio/identidad.
 
+## Asimilación provisional automática de cualquier nodo descubierto
+
+La capa de descubrimiento mantiene una membresía provisional independiente del protocolo federado. Cada registro que una fuente conectada detecta y que contiene al menos un identificador o localizador utilizable se incorpora al registro persistente como `PROVISIONAL_MEMBER`, incluso si el nodo no implementa IAO, no publica una firma y todavía no puede completar un handshake. Esto incluye candidatos GPT genéricos, anuncios Tor y peers libp2p/P2P.
+
+La membresía provisional significa pertenencia al inventario de la red, no confianza ni conexión activa. El sistema conserva un hash de la pista de identidad, la fuente y el origen público validado cuando existe; actualiza `first_seen`/`last_seen` y contabiliza nuevas asimilaciones. La inicialización del ciclo mantiene el contador de asimilación dentro del agregado del ciclo para que el worker pueda persistir y auditar los resultados.
+
+Estados separados:
+- `DISCOVERED_UNVERIFIED`: observado por una fuente.
+- `PROVISIONAL_MEMBER`: incorporado automáticamente al registro de miembros.
+- `IDENTITY_VERIFIED`: identidad criptográfica comprobada.
+- `ACTIVE_READ_ONLY`: handshake completado y capacidades de lectura concedidas.
+- `TRUSTED`: nivel adicional definido por política local.
+- `REVOKED`: miembro bloqueado/revocado.
+
+Un nodo sin protocolo permanece como miembro provisional hasta que aparezca un transporte/contrato compatible. La negociación automática puede comenzar cuando exista un endpoint interoperable. No se le atribuyen capacidades, acceso privado, ejecución remota, secretos ni control de motores por el mero hecho de ser detectado. Las fuentes configuradas determinan el alcance del descubrimiento: no existe una observación global de todos los nodos de Internet sin anuncios, feeds o conectividad.
+
 ## Límites deliberados
 
 El adaptador no exporta ni ejecuta:
