@@ -66,7 +66,7 @@ La revisión pública upstream inspeccionada es `affaan-m/ECC@4adeee6732a12d1540
 
 ### Proveedores y servicios externos ECC
 
-Los catálogos de agentes y skills no incorporan proveedores de modelos, servicios MCP, GitHub Apps ni adaptadores de harness como nodos activos. ECC los puede configurar o integrar en distintos entornos, pero cada proveedor es un servicio independiente con su propio titular, términos, endpoint, credenciales, cuotas y política de datos. IAOGPT solo podrá conectarlo mediante un adaptador específico, endpoint verificado y autorización del titular. No se copian secretos ni se reutilizan credenciales del entorno ECC. La aparición de un proveedor en un archivo de configuración solo lo registra como candidato no verificado; no lo habilita para llamadas ni lo declara miembro de la red.
+El catálogo separado `providers.catalog` / `providers.read` incorpora las entradas MCP de `.mcp.json` y `mcp-configs/mcp-servers.json` como metadatos sanitizados: ID, transporte, host (sin ruta), origen, launcher y si requieren credenciales. No publica URLs completas, argumentos, descripciones, variables de entorno ni cabeceras. Estas entradas son candidatos no verificados, no nodos activos ni conexiones autorizadas. Los proveedores de modelos, GitHub Apps y adaptadores de harness siguen siendo servicios independientes con titular, términos, endpoint, credenciales, cuotas y política de datos propios; cada uno exige un conector específico y autorización del titular. No se copian secretos ni se reutilizan credenciales ECC.
 
 ## Enrolamiento bilateral
 
