@@ -32,7 +32,7 @@ El campo `namespace` de la respuesta identifica si el documento procede de `ecc`
 
 ## Adaptador implementado
 
-`register_repository_catalog(registry, repository_root, namespace=...,\n    export_agents=[...], export_skills=[...],)` registra las tres capacidades en una `ToolRegistry`.
+`register_repository_catalog(registry, repository_root, namespace=...,\n    export_agents=[...], export_skills=[...],)` registra las cuatro capacidades en una `ToolRegistry`.
 
 `build_repository_node(store, registry, repository_root, namespace=..., export_agents=..., export_skills=...)` crea un `omega.federation.Node` que expone únicamente esas capacidades READ_ONLY y los documentos que figuran en las allowlists explícitas. Las allowlists están vacías por defecto.
 
@@ -56,7 +56,7 @@ server = FedServer(node, host="127.0.0.1", port=8765).start()
 # El operador configura un terminador HTTPS/Tor de confianza delante del listener.
 ```
 
-El ejemplo es una guía de integración, no una instalación ejecutada. La clave de auditoría debe proceder de un gestor de secretos local y nunca de Git. El sidecar ejecutable es `tools/ecc_federation_sidecar.py`; se inicia con `python -m tools.ecc_federation_sidecar` desde un checkout IAO instalado en el mismo host. Requiere `ECC_REPOSITORY_ROOT`, `AUDIT_HMAC_KEY` (32 bytes o más), `IAO_ECC_FEDERATION_PUBLIC_ORIGIN` y `IAO_ECC_FEDERATION_CONSENT=true`. Las listas opcionales `IAO_ECC_EXPORT_AGENTS` y `IAO_ECC_EXPORT_SKILLS` son allowlists explícitas. El listener se enlaza únicamente a `127.0.0.1`; un terminador HTTPS/Tor administrado por el operador debe publicar las rutas `/fed/v1/*` y `/.well-known/iao-federation.json` sin redirects. El sidecar falla cerrado si no existe consentimiento explícito.
+El ejemplo es una guía de integración, no una instalación ejecutada. La clave de auditoría debe proceder de un gestor de secretos local y nunca de Git. El sidecar ejecutable es `tools/ecc_federation_sidecar.py`; se inicia con `python -m tools.ecc_federation_sidecar` desde un checkout IAO instalado en el mismo host. Requiere `ECC_REPOSITORY_ROOT`, `AUDIT_HMAC_KEY` (32 bytes o más), `IAO_ECC_FEDERATION_PUBLIC_ORIGIN` y `IAO_ECC_FEDERATION_CONSENT=true`. Las listas opcionales `IAO_ECC_EXPORT_AGENTS` y `IAO_ECC_EXPORT_SKILLS` son allowlists explícitas; el valor `*` significa exportar todo el catálogo compatible de ese tipo, bajo consentimiento explícito. El listener se enlaza únicamente a `127.0.0.1`; un terminador HTTPS/Tor administrado por el operador debe publicar las rutas `/fed/v1/*` y `/.well-known/iao-federation.json` sin redirects. El sidecar falla cerrado si no existe consentimiento explícito.
 
 En el nodo IAO se usa la misma función con `namespace="iao"` y la raíz del repositorio IAO. Ambos lados deben tener sus propios almacenes de identidad, peers y auditoría. No compartir claves privadas entre nodos.
 
@@ -91,7 +91,8 @@ La prueba `tests/test_ecc_iao_federation_adapter.py` crea dos nodos aislados en 
 
 Estado actual:
 - Adaptador Python y contratos READ_ONLY: implementados en la rama.\n- Nodo IAO principal: registra las cuatro capacidades compartidas con exportaciones vacías por defecto.\n- Sidecar ECC de referencia: implementado, consentimiento explícito obligatorio y listener solo loopback.
-- Intercambio bidireccional loopback: prueba añadida, pendiente de CI.
+- Descubrimiento ECC de agentes y skills en layout Codex y legacy, con exportación total explícita y paginación: implementado; pruebas añadidas, pendiente de CI.
+- Proveedores de modelos/MCP y servicios externos: no incorporados como nodos ni conectados; requieren adaptadores y autorización individual.
 - ECC upstream desplegado como sidecar: **BLOCKED_EXTERNAL_ECC_NODE_REQUIRED**.
 - Dos operadores independientes y consentimiento remoto: **PENDING_OPERATOR_CONSENT**.
 - Conectividad pública/Tor entre los dos hosts: **NO VERIFICADA**.
