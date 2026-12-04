@@ -18,6 +18,11 @@ from urllib.parse import urlsplit
 
 MAX_PEERS_PER_CYCLE = 20
 MAX_LEASE_SECONDS = 24 * 60 * 60
+AUTO_GRANT_CAPABILITIES = frozenset({
+    "agents.catalog", "agents.read",
+    "skills.catalog", "skills.read",
+    "providers.catalog", "providers.read",
+})
 
 
 def _write_registry(path: Path, data: dict[str, Any]) -> None:
@@ -151,12 +156,16 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
         if existing.get("endpoint") != endpoint:
             raise ValueError("ENROLLED_PEER_ENDPOINT_CHANGED")
         return {"status": "ALREADY_ENROLLED", "peer_id": expected_id}
-    fed_node.enroll(contract, granted_capabilities=[])
+    # Grant only the six explicitly designed read-only federation catalog
+    # capabilities. Local registry/export allowlists still filter actual data.
+    grants = sorted(AUTO_GRANT_CAPABILITIES & set(fed_node.served))
+    grants = fed_node._clean_grants(grants)
+    fed_node.enroll(contract, granted_capabilities=grants)
     if expected_id not in fed_node.peers:
         raise RuntimeError("FEDERATION_ENROLLMENT_NOT_PERSISTED")
     return {
         "status": "ENROLLED", "peer_id": expected_id,
-        "capabilities": capabilities, "granted_inbound_capabilities": [],
+        "capabilities": capabilities, "granted_inbound_capabilities": grants,
     }
 
 
@@ -187,7 +196,7 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
             item["identity_verified"] = True
             item["enrolled"] = True
             item["verified_at"] = time.time()
-            item["granted_capabilities"] = []
+            item["granted_capabilities"] = result.get("granted_inbound_capabilities", [])
             item["remote_code_execution"] = False
             item["private_data_access"] = False
             item["federation_capabilities"] = result.get("capabilities", [])
@@ -199,7 +208,10 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
     summary = {
         "status": "COMPLETED", "checked": checked,
         "enrolled": enrolled, "failed": failed,
-        "inbound_capabilities_granted": 0,
+        "inbound_capabilities_granted": sum(
+            len(item.get("granted_capabilities", []))
+            for item in candidates if item.get("enrolled") is True
+        ),
     }
     audit_path = state_dir / "federation-autonomous.jsonl"
     state_dir.mkdir(parents=True, exist_ok=True)
