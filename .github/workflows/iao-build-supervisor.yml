@@ -12,6 +12,7 @@ on:
       - "tests/test_iao_agent_runtime.py"
       - "tests/test_queued_chat.py"
       - "tests/test_ecc_iao_federation_adapter.py"
+      - "tests/test_federation.py"
       - "omega/ecc_federation_adapter.py"
       - "omega/federation.py"
       - "omega/server.py"
