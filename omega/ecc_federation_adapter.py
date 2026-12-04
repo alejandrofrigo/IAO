@@ -135,17 +135,17 @@ def register_repository_catalog(
     catalog = RepositoryCatalog(repository_root, namespace=namespace)
     specs = (
         ToolSpec(
-            f"{namespace}.agents.catalog", "1.0.0", f"{namespace}.agents.catalog",
+            "agents.catalog", "1.0.0", "agents.catalog",
             "READ_ONLY", 2.0, _validate_empty,
             lambda _inp: catalog.catalog("agents"), _verify_catalog,
         ),
         ToolSpec(
-            f"{namespace}.skills.catalog", "1.0.0", f"{namespace}.skills.catalog",
+            "skills.catalog", "1.0.0", "skills.catalog",
             "READ_ONLY", 2.0, _validate_empty,
             lambda _inp: catalog.catalog("skills"), _verify_catalog,
         ),
         ToolSpec(
-            f"{namespace}.skills.read", "1.0.0", f"{namespace}.skills.read",
+            "skills.read", "1.0.0", "skills.read",
             "READ_ONLY", 2.0, _validate_skill_read,
             lambda inp: catalog.read_skill(inp["skill_id"]), _verify_document,
         ),
