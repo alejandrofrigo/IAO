@@ -40,4 +40,4 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m unittest tests.test_build_supervisor tests.test_iao_agent_kernel tests.test_iao_agent_runtime tests.test_ecc_iao_federation_adapter tests.test_federation -v
-      - run: python -m py_compile iao_build/supervisor.py iao_agents/kernel.py iao_agents/runtime.py omega/service.py omega/task_worker.py omega/ecc_federation_adapter.py omega/federation.py omega/federation_transport.py
+      - run: python -m py_compile iao_build/supervisor.py iao_agents/kernel.py iao_agents/runtime.py omega/service.py omega/task_worker.py omega/ecc_federation_adapter.py omega/federation.py omega/federation_transport.py omega/server.py tools/ecc_federation_sidecar.py
