@@ -127,50 +127,52 @@ def accept_peer(
 
     peer_store = state_dir / ("federation-peers.json" if namespace == "iao" else "peers.json")
     store = Store(state_dir / "federation-enrollment.db", audit_key=audit_key)
-    node = Node(
-        store, registry, key=key, served=frozenset(capabilities),
-        peer_store_path=peer_store, audit_fn=store.audit,
-    )
-    publication = _publication(origin)
-    if not Node.verify_publication(publication):
-        raise ValueError("REMOTE_PUBLICATION_SIGNATURE_INVALID")
-    if publication.get("consent") is not True:
-        raise ValueError("REMOTE_OPERATOR_CONSENT_REQUIRED")
-    remote_id = publication.get("node_id")
-    if remote_id != expected_node_id:
-        raise ValueError("REMOTE_NODE_ID_PIN_MISMATCH")
-    if publication.get("endpoint") != origin + "/fed/v1/message":
-        raise ValueError("REMOTE_ENDPOINT_ORIGIN_MISMATCH")
-
-    nonce = secrets.token_hex(32)
-    request_ts = node.clock()
-    challenge = {
-        "v": 1, "protocol": "iao-federation",
-        "from": node.node_id, "to": remote_id,
-        "nonce": nonce, "ts": request_ts,
-    }
-    status, proof = post_public_federation_handshake(
-        origin + "/fed/v1/handshake", challenge,
-    )
-    if status != 200 or not isinstance(proof, dict):
-        raise ValueError("REMOTE_CHALLENGE_FAILED")
-    enrolled_id = node.enroll_verified_publication(
-        publication, challenge, proof,
-        granted_capabilities=grants,
-    )
-    store.close()
-    return {
-        "status": "LOCAL_ACCEPTANCE_PERSISTED",
-        "local_namespace": namespace,
-        "local_node_id": node.node_id,
-        "remote_node_id": enrolled_id,
-        "remote_origin": origin,
-        "granted_inbound_capabilities": sorted(grants),
-        "peer_store": str(peer_store),
-        "restart_required": True,
-        "remote_side_accepted": False,
-        "next_step": "The remote operator must run the same command locally to accept this node.",
-    }
+    try:
+        node = Node(
+            store, registry, key=key, served=frozenset(capabilities),
+            peer_store_path=peer_store, audit_fn=store.audit,
+        )
+        publication = _publication(origin)
+        if not Node.verify_publication(publication):
+            raise ValueError("REMOTE_PUBLICATION_SIGNATURE_INVALID")
+        if publication.get("consent") is not True:
+            raise ValueError("REMOTE_OPERATOR_CONSENT_REQUIRED")
+        remote_id = publication.get("node_id")
+        if remote_id != expected_node_id:
+            raise ValueError("REMOTE_NODE_ID_PIN_MISMATCH")
+        if publication.get("endpoint") != origin + "/fed/v1/message":
+            raise ValueError("REMOTE_ENDPOINT_ORIGIN_MISMATCH")
+    
+        nonce = secrets.token_hex(32)
+        request_ts = node.clock()
+        challenge = {
+            "v": 1, "protocol": "iao-federation",
+            "from": node.node_id, "to": remote_id,
+            "nonce": nonce, "ts": request_ts,
+        }
+        status, proof = post_public_federation_handshake(
+            origin + "/fed/v1/handshake", challenge,
+        )
+        if status != 200 or not isinstance(proof, dict):
+            raise ValueError("REMOTE_CHALLENGE_FAILED")
+        enrolled_id = node.enroll_verified_publication(
+            publication, challenge, proof,
+            granted_capabilities=grants,
+        )
+        return {
+            "status": "LOCAL_ACCEPTANCE_PERSISTED",
+            "local_namespace": namespace,
+            "local_node_id": node.node_id,
+            "remote_node_id": enrolled_id,
+            "remote_origin": origin,
+            "granted_inbound_capabilities": sorted(grants),
+            "peer_store": str(peer_store),
+            "restart_required": True,
+            "remote_side_accepted": False,
+            "next_step": "The remote operator must run the same command locally to accept this node.",
+        }
+    finally:
+        store.close()
 
 
 def main() -> int:
