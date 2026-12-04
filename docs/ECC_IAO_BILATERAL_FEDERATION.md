@@ -24,15 +24,15 @@ Los nombres de capacidad son neutrales e iguales en ambos lados para que la mism
 
 | Capacidad | Efecto | Contenido |
 |---|---|---|
-| `agents.catalog` | READ_ONLY | IDs y hashes de agentes Markdown |
-| `skills.catalog` | READ_ONLY | IDs y hashes de skills Markdown |
-| `skills.read` | READ_ONLY | Contenido Markdown de una skill concreta y su SHA-256 |
+| `agents.catalog` | READ_ONLY | IDs y hashes de agentes Markdown exportados |\n| `agents.read` | READ_ONLY | Contenido Markdown de un agente exportado y su SHA-256 |
+| `skills.catalog` | READ_ONLY | IDs y hashes de skills Markdown exportadas |
+| `skills.read` | READ_ONLY | Contenido Markdown de una skill exportada y su SHA-256 |
 
 El campo `namespace` de la respuesta identifica si el documento procede de `ecc` o `iao`.
 
 ## Adaptador implementado
 
-`register_repository_catalog(registry, repository_root, namespace=...)` registra las tres capacidades en una `ToolRegistry`.
+`register_repository_catalog(registry, repository_root, namespace=...,\n    export_agents=[...], export_skills=[...],)` registra las tres capacidades en una `ToolRegistry`.
 
 `build_repository_node(store, registry, repository_root, namespace=...)` crea un `omega.federation.Node` que expone únicamente esas capacidades READ_ONLY.
 
@@ -87,7 +87,7 @@ Una skill recibida se trata como contenido no confiable; no se instala ni se eje
 
 ## Evidencia reproducible y bloqueo
 
-La prueba `tests/test_ecc_iao_federation_adapter.py` crea dos nodos aislados en loopback, hace enrolamiento mutuo de prueba, intercambia catálogos y lee una skill en ambas direcciones. También verifica la denegación sin grant y el rechazo de traversal. Esto demuestra el protocolo local, no conectividad con un ECC upstream real.
+La prueba `tests/test_ecc_iao_federation_adapter.py` crea dos nodos aislados en loopback, hace enrolamiento mutuo de prueba, intercambia catálogos y lee agentes y skills en ambas direcciones. Las allowlists de exportación están vacías por defecto; ningún archivo se publica hasta que el operador lo incluya explícitamente. También verifica la denegación sin grant y el rechazo de traversal. Esto demuestra el protocolo local, no conectividad con un ECC upstream real.
 
 Estado actual:
 - Adaptador Python y contratos READ_ONLY: implementados en la rama.
