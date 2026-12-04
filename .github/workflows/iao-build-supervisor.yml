@@ -11,6 +11,12 @@ on:
       - "tests/test_iao_agent_kernel.py"
       - "tests/test_iao_agent_runtime.py"
       - "tests/test_queued_chat.py"
+      - "tests/test_ecc_iao_federation_adapter.py"
+      - "omega/ecc_federation_adapter.py"
+      - "omega/federation.py"
+      - "omega/federation_transport.py"
+      - "omega/tools/registry.py"
+      - "docs/ECC_IAO_BILATERAL_FEDERATION.md"
       - "omega/service.py"
       - "omega/task_worker.py"
       - "Dockerfile.iao-build-supervisor"
@@ -31,5 +37,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: python -m unittest tests.test_build_supervisor tests.test_iao_agent_kernel tests.test_iao_agent_runtime -v
-      - run: python -m py_compile iao_build/supervisor.py iao_agents/kernel.py iao_agents/runtime.py omega/service.py omega/task_worker.py
+      - run: python -m unittest tests.test_build_supervisor tests.test_iao_agent_kernel tests.test_iao_agent_runtime tests.test_ecc_iao_federation_adapter tests.test_federation -v
+      - run: python -m py_compile iao_build/supervisor.py iao_agents/kernel.py iao_agents/runtime.py omega/service.py omega/task_worker.py omega/ecc_federation_adapter.py omega/federation.py omega/federation_transport.py
