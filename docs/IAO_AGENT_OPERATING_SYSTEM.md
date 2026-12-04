@@ -1,45 +1,84 @@
 # IAO Agent Operating System (ECC-inspired)
 
-Status: **implemented foundation; integration and persistent operation incomplete**.
+Status: **agent runtime integrated into signed queued chat; autonomous tool orchestration and persistent host operation remain incomplete**.
 
-This adapts useful ECC patterns—specialist agents, reusable skills, event/policy gates, compact persistent learning, independent review, test-first engineering, and security scanning—without importing ECC wholesale or coupling IAO to one coding-agent vendor. ECC is MIT-licensed; upstream: https://github.com/affaan-m/ECC. This is an IAO-owned implementation, not a claim of ECC runtime compatibility.
+This adapts useful ECC patterns without importing ECC wholesale or coupling IAO to one coding-agent vendor. Upstream: https://github.com/affaan-m/ECC (MIT). IAO owns the implementation; it is not an ECC-compatible runtime.
 
-## Components
-- **Agent profiles** (agents/): declarative role boundaries for architect, builder, reviewer, and security auditor. Instructions, not autonomous processes.
-- **Kernel** (iao_agents/kernel.py): uniquely routes registered task kinds; requires injected primary-device signature verification; requires separate approval verification for privileged work; submits accepted tasks to the durable SQLite queue.
-- **Skills** (skills/): reusable plan/test/review, security, and recovery procedures. Version-controlled Markdown; not executable by themselves.
-- **Hooks / gates**: deterministic pre-enqueue signature, route, and approval checks. No arbitrary shell hooks or model-generated callbacks are loaded.
-- **Learning journal**: append-only, mode-0600 JSONL with allowlisted outcome metadata only. Excludes prompts, payloads, signatures, secrets, and transcripts.
-- **Supervisor**: existing iao_build queue/worker lifecycle remains the execution substrate.
+## Runtime integration
 
-## Task lifecycle
-primary-device signed directive → canonicalization → unique agent route → privileged approval gate (if needed) → durable deduplicated queue → fixed allowlisted handler → checkpoint/heartbeat → tests/review → sanitized learning event.
+The production chat execution path is the existing IAO pipeline:
 
-The kernel is an integration boundary. The production ECDSA verifier must be wired by the service layer to omega.device_authority after a protocol-specific integration test proves canonical bytes and replay protections. No default verifier exists. The iao_build HMAC helper remains test-only and is not accepted as production authority here.
+1. Operator sends `POST /v1/chat` with `execution_mode="queued"`, selected `agent_profile`, and optional `skills`.
+2. The exact request body digest, including agent/skill selection, is verified through the existing one-time ECDSA P-256 primary-device proof and authenticated operator-session/device binding.
+3. The service persists the selected agent and skill IDs in the durable IAO task intent. Idempotency is bound to the exact request digest.
+4. The existing `omega.task_worker.TaskWorker` claims the task with its lease/heartbeat and revalidates the operator identity/device binding before calling the configured model adapter.
+5. `iao_agents.runtime.AgentRuntime` loads only exact allowlisted Markdown role and skill contracts, applies bounded context sizes, and prepends the specialist system instruction to the model messages.
+6. The model adapter calls the configured provider and records model identity metadata. The reply remains `NON_AUTHORITATIVE_MODEL_OUTPUT`; it cannot authorize tools, execute code, or change production state.
 
-## ECC patterns and IAO status
-| ECC pattern | IAO implementation | State |
-|---|---|---|
-| Specialist agents | Declarative profiles | Foundation added |
-| Skills-first workflows | Versioned Markdown skills | Foundation added |
-| Hooks and guardrails | Deterministic kernel gates | Foundation added |
-| Persistent memory / instincts | Sanitized append-only learning journal | Metadata only; retrieval/evolution deferred |
-| TDD and verification loops | Engineering skill and CI tests | Workflow defined; evidence per change |
-| Independent fresh-context review | Reviewer role | Process defined; automated reviewer not wired |
-| AgentShield-style audit | Security-auditor role and security gate | No external scanner installed or claimed |
-| Cross-harness adapters | Provider-neutral role/task contracts | Deferred |
-| Control pane / observability | Existing supervisor metrics | Dashboard and agent-level metrics deferred |
+This means agent selection is now part of the actual queued-chat runtime, not merely a declarative catalog. Existing synchronous guest chat remains unchanged. The production task worker—not the separate build-supervisor demo queue—owns the signed queued chat lifecycle.
 
-## Safety and non-goals
-- No automatic merge to main, deployment, paid infrastructure, or third-party host provisioning.
-- No unbounded agent loops, unreviewed self-modifying code, or execution of arbitrary model output.
-- No secrets in Git, logs, skills, or memory.
+## Agent catalog
+
+Twelve specialist roles are available to queued chat:
+- orchestrator
+- architect
+- builder
+- test_engineer
+- reviewer
+- security_auditor
+- recovery_operator
+- researcher
+- memory_curator
+- operations_engineer
+- federation_engineer
+- provider_router
+
+These are role contracts loaded into model context. They are not twelve independent daemon processes, and they do not have direct shell, GitHub, deployment, or remote-node privileges.
+
+## Skills-first library
+
+Allowlisted, versioned skills:
+- `iao-plan-test-implement-review`
+- `iao-security-gate`
+- `iao-recovery-checkpoint`
+- `continuous-learning-v2`
+- `agent-evaluation`
+- `parallel-worktrees`
+- `context-budget`
+- `research-first`
+
+The API accepts at most five unique skill IDs. Unknown IDs, unsafe paths, symlinked resources, invalid message roles, and oversized instructions fail closed. Skills are Markdown procedures, not executable hooks.
+
+## Memory and learning
+
+- Existing user memory endpoints remain consent-gated and subject-scoped.
+- The append-only `LearningJournal` stores only allowlisted outcome metadata with restrictive permissions.
+- The continuous-learning skill defines candidate extraction, confidence, provenance, promotion, and expiry.
+- Automatic extraction/retrieval/promotion of learned instincts is **not yet wired**. No model prompt or raw conversation is automatically persisted as a learned fact.
+
+## Hooks, security and evaluation
+
+- The runtime uses deterministic API and worker boundaries rather than executing arbitrary upstream ECC hooks.
+- Primary-device authorization is inherited from `DeviceAuthority.verify_request` plus operator-session/device binding; agent/skill selection is covered by the signed request body.
+- The independent TaskWorker still enforces lease ownership, task expiry, policy version, read-only tool allowlists, and worker-side authorization revalidation.
+- Agent evaluation and parallel-worktree skills are present as reviewed procedures; an automated eval harness and worktree manager are follow-up components.
+- No AgentShield binary or external security scanner is installed or claimed.
+
+## Boundaries still open
+
+- The separate `iao_agents.AgentKernel` is a policy/routing prototype with an injected verifier; it is not the production authorization path. Production queued chat uses the existing ECDSA-backed service pipeline described above.
+- Multi-agent delegation (planner → specialist → reviewer), separate model/provider routing per role, and model-call/token budget enforcement inside a multi-step agent graph are not yet implemented.
+- Agent roles cannot write files, run tests, create commits, open PRs, merge, or deploy through this chat runtime. Those actions remain separate, explicitly authorized engineering operations.
+- The existing five-motor supervisor, federation and P2P components are not automatically controlled by these agent prompts.
+- No automatic merge, deployment, paid infrastructure, third-party host provisioning, or external-node enrollment.
 - GitHub Actions is bounded validation/dispatch only, not a 24/7 daemon.
 - Persistent runtime remains **BLOCKED_HOST_REQUIRED** until an operator-authorized dedicated host is connected and restart/availability tests pass.
 
-## Acceptance tests
-- Missing/invalid primary-device signature is rejected before enqueue.
-- Signed run_tests routes uniquely to test_engineer and is deduplicated by durable queue.
-- build_container is rejected without separate human approval proof.
-- Learning records contain only allowlisted metadata.
-- Supervisor recovery, lease, checkpoint, and shutdown tests pass on target host before persistent operation is claimed.
+## Acceptance evidence
+
+- A queued chat request's exact body digest includes agent and skill selection and is checked by the primary-device ECDSA verifier.
+- Only allowlisted agent and skill identifiers are accepted.
+- The task worker revalidates operator session/device binding before model invocation.
+- Model output remains non-authoritative.
+- Unknown roles, skills, unsafe files, and invalid context are rejected.
+- Persistent availability and restart recovery must be demonstrated on the target dedicated host before production completion.
