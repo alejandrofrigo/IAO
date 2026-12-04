@@ -1,4 +1,4 @@
-"""Controlled automatic enrollment of locally authorized federation peers."""
+"""Discover configured peers and require explicit acceptance on both nodes."""
 
 from __future__ import annotations
 
