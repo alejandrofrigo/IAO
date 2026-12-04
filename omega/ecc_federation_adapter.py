@@ -5,6 +5,9 @@ module lets an explicitly operated ECC sidecar and an IAO node speak the
 existing Ed25519 federation protocol. It exposes only operator-allowlisted
 Markdown catalogs; hooks, shell commands, MCP tools, credentials and model
 execution are never exported as remotely executable capabilities.
+
+An explicit "*" export allowlist means "all discoverable Markdown agents or
+skills" and must be set by the sidecar operator after granting consent.
 """
 from __future__ import annotations
 
@@ -18,7 +21,7 @@ from omega.tools.registry import ToolRegistry, ToolSpec
 
 _ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _MAX_DOCUMENT_BYTES = 16_000
-_MAX_ITEMS = 256
+_MAX_ITEMS = 2048
 
 
 def _validate_empty(value: Any) -> dict[str, Any]:
@@ -52,15 +55,20 @@ def _clean_exports(values: Iterable[str]) -> frozenset[str]:
     if isinstance(values, (str, bytes)):
         raise ValueError("INVALID_EXPORT_ALLOWLIST")
     result = tuple(values)
-    if len(result) > _MAX_ITEMS or any(not isinstance(x, str) or not _ID.fullmatch(x) for x in result):
+    if len(result) > _MAX_ITEMS or any(
+        not isinstance(x, str) or (x != "*" and not _ID.fullmatch(x))
+        for x in result
+    ):
         raise ValueError("INVALID_EXPORT_ALLOWLIST")
+    if "*" in result and len(result) != 1:
+        raise ValueError("WILDCARD_MUST_BE_EXCLUSIVE")
     if len(set(result)) != len(result):
         raise ValueError("DUPLICATE_EXPORT_ID")
     return frozenset(result)
 
 
 class RepositoryCatalog:
-    """Expose only explicitly exported Markdown files under agents/ and skills/."""
+    """Expose explicitly exported Markdown under ECC and IAO canonical layouts."""
 
     def __init__(
         self, repository_root: str | Path, *, namespace: str,
@@ -79,7 +87,16 @@ class RepositoryCatalog:
         self.export_skills = _clean_exports(export_skills)
 
     def _safe_file(self, path: Path) -> bytes:
-        if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+        try:
+            relative = path.relative_to(self.root)
+        except ValueError:
+            raise ValueError("CATALOG_PATH_REJECTED") from None
+        current = self.root
+        for part in relative.parts:
+            current = current / part
+            if current.is_symlink():
+                raise ValueError("CATALOG_SYMLINK_REFUSED")
+        if not path.is_file():
             raise ValueError("CATALOG_RESOURCE_UNAVAILABLE")
         resolved = path.resolve(strict=True)
         if not resolved.is_relative_to(self.root):
@@ -91,20 +108,50 @@ class RepositoryCatalog:
         return data
 
     def _agent_path(self, agent_id: str) -> Path:
-        if not isinstance(agent_id, str) or not _ID.fullmatch(agent_id) or agent_id not in self.export_agents:
+        if (not isinstance(agent_id, str) or not _ID.fullmatch(agent_id)
+                or ("*" not in self.export_agents and agent_id not in self.export_agents)):
             raise ValueError("AGENT_NOT_EXPORTED")
         filename = f"iao-{agent_id.replace('_', '-')}.md" if self.namespace == "iao" else f"{agent_id}.md"
         return self.root / "agents" / filename
 
+    def _skill_root(self) -> Path:
+        # Current ECC Codex layout first; retain compatibility with skills/<id>/SKILL.md.
+        codex_root = self.root / ".agents" / "skills"
+        legacy_root = self.root / "skills"
+        if codex_root.is_dir() and not codex_root.is_symlink():
+            return codex_root
+        return legacy_root
+
     def _skill_path(self, skill_id: str) -> Path:
-        if not isinstance(skill_id, str) or not _ID.fullmatch(skill_id) or skill_id not in self.export_skills:
+        if (not isinstance(skill_id, str) or not _ID.fullmatch(skill_id)
+                or ("*" not in self.export_skills and skill_id not in self.export_skills)):
             raise ValueError("SKILL_NOT_EXPORTED")
-        return self.root / "skills" / skill_id / "SKILL.md"
+        return self._skill_root() / skill_id / "SKILL.md"
+
+    def _discover_ids(self, kind: str) -> tuple[str, ...]:
+        exports = self.export_agents if kind == "agents" else self.export_skills
+        if "*" not in exports:
+            return tuple(sorted(exports))
+        if kind == "agents":
+            root = self.root / "agents"
+            paths = root.glob("*.md") if root.is_dir() and not root.is_symlink() else ()
+            found = {p.stem for p in paths if _ID.fullmatch(p.stem)}
+        else:
+            root = self._skill_root()
+            paths = root.iterdir() if root.is_dir() and not root.is_symlink() else ()
+            found = {
+                p.name for p in paths
+                if _ID.fullmatch(p.name) and not p.is_symlink()
+                and (p / "SKILL.md").is_file() and not (p / "SKILL.md").is_symlink()
+            }
+        if len(found) > _MAX_ITEMS:
+            raise ValueError("CATALOG_ITEM_LIMIT_EXCEEDED")
+        return tuple(sorted(found))
 
     def _catalog(self, kind: str) -> dict[str, Any]:
-        exports = self.export_agents if kind == "agents" else self.export_skills
+        identifiers = self._discover_ids(kind)
         items = []
-        for identifier in sorted(exports):
+        for identifier in identifiers:
             path = self._agent_path(identifier) if kind == "agents" else self._skill_path(identifier)
             try:
                 raw = self._safe_file(path)
