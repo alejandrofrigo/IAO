@@ -24,10 +24,16 @@ _MAX_DOCUMENT_BYTES = 16_000
 _MAX_ITEMS = 2048
 
 
-def _validate_empty(value: Any) -> dict[str, Any]:
-    if not isinstance(value, dict) or value:
-        raise ValueError("EMPTY_OBJECT_REQUIRED")
-    return {}
+def _validate_catalog_page(value: Any) -> dict[str, int]:
+    if not isinstance(value, dict) or set(value) - {"offset", "limit"}:
+        raise ValueError("INVALID_CATALOG_PAGE")
+    offset = value.get("offset", 0)
+    limit = value.get("limit", 100)
+    if (isinstance(offset, bool) or not isinstance(offset, int) or offset < 0
+            or isinstance(limit, bool) or not isinstance(limit, int)
+            or not 1 <= limit <= 200):
+        raise ValueError("INVALID_CATALOG_PAGE")
+    return {"offset": offset, "limit": limit}
 
 
 def _validate_id(value: Any, field: str) -> dict[str, str]:
@@ -148,10 +154,11 @@ class RepositoryCatalog:
             raise ValueError("CATALOG_ITEM_LIMIT_EXCEEDED")
         return tuple(sorted(found))
 
-    def _catalog(self, kind: str) -> dict[str, Any]:
+    def _catalog(self, kind: str, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
         identifiers = self._discover_ids(kind)
+        page = identifiers[offset:offset + limit]
         items = []
-        for identifier in identifiers:
+        for identifier in page:
             path = self._agent_path(identifier) if kind == "agents" else self._skill_path(identifier)
             try:
                 raw = self._safe_file(path)
@@ -162,13 +169,18 @@ class RepositoryCatalog:
                 "sha256": hashlib.sha256(raw).hexdigest(),
                 "bytes": len(raw),
             })
-        return {"namespace": self.namespace, "kind": kind, "items": items}
+        next_offset = offset + len(page)
+        return {
+            "namespace": self.namespace, "kind": kind, "items": items,
+            "offset": offset, "limit": limit, "total": len(identifiers),
+            "next_offset": next_offset if next_offset < len(identifiers) else None,
+        }
 
-    def agents(self) -> dict[str, Any]:
-        return self._catalog("agents")
+    def agents(self, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
+        return self._catalog("agents", offset=offset, limit=limit)
 
-    def skills(self) -> dict[str, Any]:
-        return self._catalog("skills")
+    def skills(self, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
+        return self._catalog("skills", offset=offset, limit=limit)
 
     def read_agent(self, agent_id: str) -> dict[str, Any]:
         raw = self._safe_file(self._agent_path(agent_id))
@@ -204,9 +216,9 @@ def register_repository_catalog(
     )
     specs = (
         ToolSpec("agents.catalog", "1.0.0", "agents.catalog", "READ_ONLY", 2.0,
-                 _validate_empty, lambda _inp: catalog.agents(), _verify_catalog),
+                 _validate_catalog_page, lambda inp: catalog.agents(**inp), _verify_catalog),
         ToolSpec("skills.catalog", "1.0.0", "skills.catalog", "READ_ONLY", 2.0,
-                 _validate_empty, lambda _inp: catalog.skills(), _verify_catalog),
+                 _validate_catalog_page, lambda inp: catalog.skills(**inp), _verify_catalog),
         ToolSpec("agents.read", "1.0.0", "agents.read", "READ_ONLY", 2.0,
                  lambda value: _validate_id(value, "agent_id"),
                  lambda inp: catalog.read_agent(inp["agent_id"]), _verify_document),
