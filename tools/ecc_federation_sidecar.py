@@ -68,7 +68,8 @@ def main() -> int:
         "system", "ECC_FEDERATION_SIDECAR_READY", node.node_id,
         capabilities=sorted(node.served),
         exported_agent_count=len(_csv("IAO_ECC_EXPORT_AGENTS")),
-        exported_skill_count=len(_csv("IAO_ECC_EXPORT_SKILLS")),
+        exported_skill_allowlist_entries=len(_csv("IAO_ECC_EXPORT_SKILLS")),
+        exported_provider_allowlist_entries=len(_csv("IAO_ECC_EXPORT_PROVIDERS")),
     )
     publication = node.identity_publication(
         origin + "/fed/v1/message",
@@ -94,6 +95,7 @@ def main() -> int:
         "peer_enrollment": "operator_required",
         "export_agent_allowlist_entries": len(_csv("IAO_ECC_EXPORT_AGENTS")),
         "export_skill_allowlist_entries": len(_csv("IAO_ECC_EXPORT_SKILLS")),
+        "export_provider_allowlist_entries": len(_csv("IAO_ECC_EXPORT_PROVIDERS")),
     }, separators=(",", ":")), flush=True)
     try:
         stop.wait()
