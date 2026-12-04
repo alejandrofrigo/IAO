@@ -17,6 +17,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 INTERVAL_SECONDS = 300
+MAX_AUTO_PEERS = 256
+MAX_NEW_PEERS_PER_CYCLE = 10
 _LOCK = threading.Lock()
 _STARTED = False
 
@@ -104,19 +106,73 @@ def _auto_admit(fed_node, node: dict, state_dir: Path) -> str:
     return enrolled_id
 
 
+def _discovered_candidates(state_dir: Path) -> list[dict]:
+    """Read untrusted HTTPS leads from the external-network inventory."""
+    path = state_dir / "external-network" / "registry.json"
+    if path.is_symlink() or not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return []
+    candidates = data.get("candidates", {}) if isinstance(data, dict) else {}
+    if not isinstance(candidates, dict) or len(candidates) > 5000:
+        return []
+    grants = [
+        item.strip() for item in os.environ.get(
+            "IAO_FEDERATION_AUTO_DISCOVERED_GRANTS",
+            "agents.catalog,skills.catalog,providers.catalog",
+        ).split(",") if item.strip()
+    ]
+    found = []
+    for item in candidates.values():
+        if not isinstance(item, dict):
+            continue
+        node_id = item.get("node_id")
+        origin = item.get("origin")
+        if (not isinstance(node_id, str) or len(node_id) != 16
+                or any(ch not in "0123456789abcdef" for ch in node_id)
+                or not isinstance(origin, str)):
+            continue
+        found.append({
+            "id": node_id, "url": origin, "precheck": "URL_ACCEPTED",
+            "auto_accept": True, "auto_grants": grants,
+            "discovery_source": str(item.get("source", "external-network"))[:64],
+        })
+    return found
+
+
 def run_cycle(fed_node, state_dir: Path) -> dict:
-    """Auto-admit only pinned candidates whose local policy opts them in."""
+    """Auto-admit pinned and discovered candidates under local policy.
+
+    Open discovery is enabled by default for self-certifying, consenting
+    READ_ONLY peers. Each admission still requires a valid signed publication,
+    a derived Ed25519 node ID, exact HTTPS endpoint binding and fresh challenge.
+    """
     from tools.iao_federation_agent import load_nodes
 
     cfg = load_nodes()
-    if cfg.get("status") != "VALID":
-        _record(state_dir, "AUTOJOIN_CONFIG_REJECTED",
-                config_status=str(cfg.get("status")))
-        return {"status": "CONFIG_REJECTED", "enrolled": 0,
-                "pending_policy": 0, "failed": 0}
+    configured = cfg.get("nodes", []) if cfg.get("status") == "VALID" else []
+    candidates = list(configured)
+    discovered_enabled = os.environ.get(
+        "IAO_FEDERATION_AUTO_ACCEPT_DISCOVERED", "true"
+    ).strip().lower() == "true"
+    if discovered_enabled:
+        known = {
+            item.get("id") for item in candidates if isinstance(item, dict)
+        }
+        candidates.extend(
+            item for item in _discovered_candidates(state_dir)
+            if item.get("id") not in known
+        )
 
     enrolled = pending = failed = 0
-    for node in cfg.get("nodes", []):
+    peers = getattr(fed_node, "peers", {})
+    active_peer_count = sum(
+        1 for peer in peers.values()
+        if isinstance(peer, dict) and peer.get("revoked") is not True
+    ) if isinstance(peers, dict) else 0
+    for node in candidates:
         if not isinstance(node, dict) or node.get("precheck") != "URL_ACCEPTED":
             continue
         peer_id = node.get("id", "unknown")
@@ -125,13 +181,23 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
             _record(state_dir, "AUTOJOIN_POLICY_NOT_ENABLED",
                     peer_id=str(peer_id)[:64])
             continue
+        if peer_id in peers:
+            continue
+        if active_peer_count + enrolled >= MAX_AUTO_PEERS:
+            pending += 1
+            _record(state_dir, "AUTOJOIN_CAPACITY_REACHED",
+                    peer_id=str(peer_id)[:64], maximum=MAX_AUTO_PEERS)
+            continue
+        if enrolled >= MAX_NEW_PEERS_PER_CYCLE:
+            pending += 1
+            continue
         try:
-            if peer_id in getattr(fed_node, "peers", {}):
-                continue
             accepted_id = _auto_admit(fed_node, node, state_dir)
             enrolled += 1
             _record(state_dir, "AUTOJOIN_PEER_ACCEPTED",
-                    peer_id=accepted_id, grants=sorted(node.get("auto_grants", [])))
+                    peer_id=accepted_id,
+                    source=node.get("discovery_source", "configured"),
+                    grants=sorted(node.get("auto_grants", [])))
         except Exception as exc:
             failed += 1
             _record(state_dir, "AUTOJOIN_PEER_QUARANTINED",
@@ -141,6 +207,8 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
     result = {
         "status": "COMPLETED" if failed == 0 else "COMPLETED_WITH_QUARANTINE",
         "enrolled": enrolled, "pending_policy": pending, "failed": failed,
+        "active_peer_count": active_peer_count,
+        "discovered_admission_enabled": discovered_enabled,
     }
     _record(state_dir, "AUTOJOIN_CYCLE_COMPLETED", **result)
     return result
