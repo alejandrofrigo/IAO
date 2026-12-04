@@ -1,31 +1,30 @@
-"""Controlled automatic enrollment of locally authorized federation peers."""
+"""Policy-driven automatic federation admission for explicitly opted-in nodes.
 
+Discovery is not trust. A candidate is admitted automatically only when the
+local operator has enabled auto_accept for its pinned node ID and HTTPS origin,
+the remote publication is signed and explicitly consents, the endpoint matches,
+and a fresh Ed25519 challenge succeeds. Grants are local READ_ONLY allowlists.
+"""
 from __future__ import annotations
 
 import json
 import os
+import secrets
 import threading
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-
 INTERVAL_SECONDS = 300
-MAX_CONTRACT_BYTES = 65536
 _LOCK = threading.Lock()
 _STARTED = False
 
 
 def _record(state_dir: Path, event: str, **details: object) -> None:
     path = state_dir / "federation-autojoin.jsonl"
-    entry = {
-        "time": datetime.now(timezone.utc).isoformat(),
-        "event": event,
-        **details,
-    }
+    entry = {"time": datetime.now(timezone.utc).isoformat(),
+             "event": event, **details}
     state_dir.mkdir(parents=True, exist_ok=True)
     with _LOCK:
         fd = os.open(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
@@ -36,168 +35,119 @@ def _record(state_dir: Path, event: str, **details: object) -> None:
 
 
 def _origin(node: dict) -> str:
-    """Accept only an HTTPS origin from the authorized node configuration."""
-    candidates = ("origin", "base_url", "url", "endpoint")
-    raw = next(
-        (node.get(k) for k in candidates if isinstance(node.get(k), str)),
-        None,
-    )
-    if not raw:
+    raw = node.get("url") or node.get("endpoint") or node.get("base_url")
+    if not isinstance(raw, str) or not raw:
         raise ValueError("NODE_ORIGIN_MISSING")
-
-    u = urlsplit(raw.strip())
-    if (
-        u.scheme != "https"
-        or not u.hostname
-        or u.username
-        or u.password
-        or (u.port is not None and u.port != 443)
-        or u.query
-        or u.fragment
-    ):
+    parsed = urlsplit(raw)
+    if (parsed.scheme != "https" or not parsed.hostname
+            or parsed.username or parsed.password
+            or parsed.port not in (None, 443)
+            or parsed.path not in ("", "/")
+            or parsed.query or parsed.fragment):
         raise ValueError("NODE_ORIGIN_INVALID")
+    return "https://" + parsed.netloc
 
-    return f"https://{u.netloc}"
 
-
-def _get_contract(origin: str) -> dict:
-    url = origin + "/fed/v1/contract"
-    req = urllib.request.Request(
-        url,
-        headers={"Accept": "application/json", "User-Agent": "IAO-Federation/1"},
-        method="GET",
+def _auto_admit(fed_node, node: dict, state_dir: Path) -> str:
+    from omega.federation_transport import (
+        get_public_federation_json,
+        post_public_federation_handshake,
     )
-    # Default TLS certificate and hostname verification remain enabled.
-    with urllib.request.urlopen(req, timeout=12) as response:
-        if response.status != 200:
-            raise ValueError("CONTRACT_HTTP_STATUS")
-        raw = response.read(MAX_CONTRACT_BYTES + 1)
 
-    if len(raw) > MAX_CONTRACT_BYTES:
-        raise ValueError("CONTRACT_TOO_LARGE")
+    origin = _origin(node)
+    expected_id = node.get("id") or node.get("node_id") or node.get("peer_id")
+    if (not isinstance(expected_id, str) or len(expected_id) != 16
+            or any(ch not in "0123456789abcdef" for ch in expected_id)):
+        raise ValueError("PINNED_NODE_ID_REQUIRED")
 
-    result = json.loads(raw.decode("utf-8"))
-    if not isinstance(result, dict):
-        raise ValueError("CONTRACT_NOT_OBJECT")
-    return result
+    publication = None
+    errors = []
+    for path in ("/.well-known/iao-federation.json", "/fed/v1/publication"):
+        try:
+            status, value = get_public_federation_json(origin + path)
+            if status == 200 and isinstance(value, dict):
+                publication = value
+                break
+            errors.append("HTTP_" + str(status))
+        except Exception as exc:
+            errors.append(getattr(exc, "code", type(exc).__name__))
+    if publication is None:
+        raise ValueError("PUBLICATION_UNAVAILABLE:" + ",".join(errors))
+    if not fed_node.verify_publication(publication):
+        raise ValueError("PUBLICATION_SIGNATURE_INVALID")
+    if publication.get("consent") is not True:
+        raise ValueError("REMOTE_OPERATOR_CONSENT_REQUIRED")
+    if publication.get("node_id") != expected_id:
+        raise ValueError("PINNED_NODE_ID_MISMATCH")
+    if publication.get("endpoint") != origin + "/fed/v1/message":
+        raise ValueError("PUBLIC_ENDPOINT_MISMATCH")
 
-
-def _verified(node: dict, verify_node) -> tuple[bool, str]:
-    result = verify_node(node)
-    if not isinstance(result, dict):
-        return False, "IDENTITY_RESULT_INVALID"
-
-    status_values = {
-        value for value in result.values()
-        if isinstance(value, str)
+    grants = node.get("auto_grants", [])
+    # Local policy is authoritative; never accept remote-supplied grants.
+    clean_grants = fed_node._clean_grants(grants)
+    nonce = secrets.token_hex(32)
+    request_ts = fed_node.clock()
+    challenge = {
+        "v": 1, "protocol": "iao-federation",
+        "from": fed_node.node_id, "to": expected_id,
+        "nonce": nonce, "ts": request_ts,
     }
-    if "IDENTITY_VERIFIED" not in status_values:
-        return False, "IDENTITY_NOT_VERIFIED"
-
-    actual_id = (
-        result.get("actual_id")
-        or result.get("actual_node_id")
-        or result.get("peer_id")
+    status, proof = post_public_federation_handshake(
+        origin + "/fed/v1/handshake", challenge,
     )
-    expected_id = (
-        node.get("node_id")
-        or node.get("peer_id")
-        or node.get("id")
+    if status != 200 or not isinstance(proof, dict):
+        raise ValueError("REMOTE_CHALLENGE_FAILED")
+    enrolled_id = fed_node.enroll_verified_publication(
+        publication, challenge, proof,
+        granted_capabilities=clean_grants,
     )
-    if not isinstance(actual_id, str) or actual_id != expected_id:
-        return False, "IDENTITY_ID_MISMATCH"
-
-    return True, actual_id
+    return enrolled_id
 
 
 def run_cycle(fed_node, state_dir: Path) -> dict:
-    """Enroll authorized peers; never grant inbound capabilities automatically."""
-    from tools.iao_federation_agent import load_nodes, verify_node
+    """Auto-admit locally pre-authorized, pinned peers under the local policy."""
+    from tools.iao_federation_agent import load_nodes
 
     cfg = load_nodes()
     if cfg.get("status") != "VALID":
         _record(state_dir, "AUTOJOIN_CONFIG_REJECTED",
                 config_status=str(cfg.get("status")))
-        return {"status": "CONFIG_REJECTED", "enrolled": 0}
+        return {"status": "CONFIG_REJECTED", "enrolled": 0,
+                "pending_policy": 0, "failed": 0}
 
-    enrolled = 0
-    skipped = 0
-    failed = 0
-
+    enrolled = pending = failed = 0
+    peers = getattr(fed_node, "peers", {})
     for node in cfg.get("nodes", []):
+        if not isinstance(node, dict) or node.get("precheck") != "URL_ACCEPTED":
+            continue
+        peer_id = node.get("id", "unknown")
+        if node.get("auto_accept") is not True:
+            pending += 1
+            _record(state_dir, "AUTOJOIN_POLICY_NOT_ENABLED",
+                    peer_id=str(peer_id)[:64])
+            continue
+        if peer_id in peers:
+            continue
         try:
-            if not isinstance(node, dict) or node.get("authorized") is not True:
-                skipped += 1
-                continue
-
-            ok, identity = _verified(node, verify_node)
-            if not ok:
-                failed += 1
-                _record(state_dir, "AUTOJOIN_IDENTITY_REJECTED",
-                        reason=identity)
-                continue
-
-            origin = _origin(node)
-            contract = _get_contract(origin)
-
-            if contract.get("peer_id") != identity:
-                raise ValueError("CONTRACT_IDENTITY_MISMATCH")
-
-            # Endpoint is supplied locally; it is not trusted from the peer.
-            contract["endpoint"] = origin + "/fed/v1/message"
-
-            # Reuse the node's own strict contract validator.
-            # This checks key/id binding, lease, rate and locally served capabilities.
-            fed_node._validate_peer_contract(contract)
-
-            existing = fed_node.peers.get(identity)
-            if existing is not None:
-                # Do not overwrite existing trust grants or silently rotate keys.
-                existing_key = existing.get("pubkey")
-                if existing_key != contract.get("pubkey"):
-                    raise ValueError("ENROLLED_PEER_KEY_CHANGED")
-                skipped += 1
-                _record(state_dir, "AUTOJOIN_ALREADY_ENROLLED",
-                        peer_id=identity)
-                continue
-
-            # No inbound permissions are granted by automatic enrollment.
-            fed_node.enroll(contract, granted_capabilities=[])
-
-            # Confirm persistence in the live node after enrollment.
-            if identity not in fed_node.peers:
-                raise RuntimeError("ENROLLMENT_NOT_PRESENT_IN_MEMORY")
-
+            accepted_id = _auto_admit(fed_node, node, state_dir)
             enrolled += 1
-            _record(state_dir, "AUTOJOIN_ENROLLED",
-                    peer_id=identity,
-                    advertised_capabilities=contract["capabilities"],
-                    granted_inbound_capabilities=[])
-
+            _record(state_dir, "AUTOJOIN_PEER_ACCEPTED",
+                    peer_id=accepted_id, grants=sorted(node.get("auto_grants", [])))
         except Exception as exc:
             failed += 1
-            _record(
-                state_dir,
-                "AUTOJOIN_FAILED",
-                peer_id=str(
-                    node.get("node_id", node.get("peer_id", "unknown"))
-                    if isinstance(node, dict) else "invalid"
-                ),
-                reason=str(exc)[:180],
-            )
+            _record(state_dir, "AUTOJOIN_PEER_QUARANTINED",
+                    peer_id=str(peer_id)[:64],
+                    reason=getattr(exc, "code", type(exc).__name__)[:180])
 
     result = {
-        "status": "CYCLE_COMPLETED",
-        "enrolled": enrolled,
-        "already_enrolled_or_skipped": skipped,
-        "failed": failed,
+        "status": "COMPLETED" if failed == 0 else "COMPLETED_WITH_QUARANTINE",
+        "enrolled": enrolled, "pending_policy": pending, "failed": failed,
     }
     _record(state_dir, "AUTOJOIN_CYCLE_COMPLETED", **result)
     return result
 
-
 def start_federation_autojoin(fed_node, state_dir: Path) -> bool:
-    """Start one background worker in the existing server process."""
+    """Start one periodic worker in the current federation server process."""
     global _STARTED
     with _LOCK:
         if _STARTED:
@@ -214,15 +164,11 @@ def start_federation_autojoin(fed_node, state_dir: Path) -> bool:
                       json.dumps(result, sort_keys=True), flush=True)
             except Exception as exc:
                 _record(state_dir, "AUTOJOIN_CYCLE_ERROR",
-                        reason=str(exc)[:180])
+                        reason=type(exc).__name__)
                 print("IAO_FEDERATION_AUTOJOIN_ERROR " +
                       type(exc).__name__, flush=True)
             time.sleep(INTERVAL_SECONDS)
 
-    thread = threading.Thread(
-        target=worker,
-        name="iao-federation-autojoin",
-        daemon=True,
-    )
-    thread.start()
+    threading.Thread(target=worker, name="iao-federation-autojoin",
+                     daemon=True).start()
     return True

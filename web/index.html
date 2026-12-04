@@ -11,7 +11,7 @@ body{margin:0;background:#10141d;color:#edf2fa}
 main{max-width:760px;margin:auto;padding:20px}
 .panel{background:#1b2330;border:1px solid #354154;border-radius:14px;padding:14px;margin:14px 0}
 small,.muted{color:#aab6c8}
-textarea,button{box-sizing:border-box;width:100%;padding:12px;margin:5px 0;border-radius:9px;border:1px solid #46546a;background:#111824;color:#fff;font:inherit}
+textarea,button,select{box-sizing:border-box;width:100%;padding:12px;margin:5px 0;border-radius:9px;border:1px solid #46546a;background:#111824;color:#fff;font:inherit}
 button{background:#315caa;border:0;font-weight:650}
 button:disabled{opacity:.5}
 #messages{display:flex;flex-direction:column;gap:10px}
@@ -32,6 +32,21 @@ button:disabled{opacity:.5}
 </section>
 <section class="panel">
 <div id="messages" aria-live="polite"></div>
+<label for="agent-profile" id="agent-profile-label" hidden>Agente IAO (solo operador con teléfono autorizado)</label>
+<select id="agent-profile" hidden aria-labelledby="agent-profile-label">
+<option value="orchestrator">Orquestador ECC</option>
+<option value="architect">Arquitecto</option>
+<option value="builder">Constructor</option>
+<option value="test_engineer">Ingeniero de pruebas</option>
+<option value="reviewer">Revisor independiente</option>
+<option value="security_auditor">Auditor de seguridad</option>
+<option value="recovery_operator">Operador de recuperación</option>
+<option value="researcher">Investigador</option>
+<option value="memory_curator">Curador de memoria</option>
+<option value="operations_engineer">Ingeniero de operaciones</option>
+<option value="federation_engineer">Ingeniero de federación</option>
+<option value="provider_router">Enrutador de modelos</option>
+</select>
 <label for="message">Mensaje</label>
 <textarea id="message" rows="3" maxlength="20000"
  placeholder="Escribe a IAO..." disabled></textarea>
@@ -47,6 +62,8 @@ button:disabled{opacity:.5}
   const messageEl = document.querySelector("#message");
   const connectBtn = document.querySelector("#connect");
   const sendBtn = document.querySelector("#send");
+  const agentProfileEl = document.querySelector("#agent-profile");
+  const agentProfileLabel = document.querySelector("#agent-profile-label");
   let token = null, conversationId = null, busy = false;
   window.iaoGetSessionToken = () => token;
 
@@ -83,6 +100,15 @@ button:disabled{opacity:.5}
         throw new Error("INVALID_CONVERSATION");
       }
       conversationId = conversation.conversation_id;
+      let phoneBound = false;
+      try {
+        const operatorStatus = await request("/v1/operator/session/status");
+        phoneBound = operatorStatus.authority === "IDENTITY_BOUND_READ_ONLY";
+      } catch (_) {
+        // Missing identity proof never exposes privileged queued-agent controls.
+      }
+      agentProfileEl.hidden = !phoneBound;
+      agentProfileLabel.hidden = !phoneBound;
       messagesEl.replaceChildren();
       messageEl.disabled = false;
       sendBtn.disabled = false;
@@ -102,6 +128,8 @@ button:disabled{opacity:.5}
     messagesEl.replaceChildren();
     messageEl.disabled = true;
     sendBtn.disabled = true;
+    agentProfileEl.hidden = true;
+    agentProfileLabel.hidden = true;
     window.dispatchEvent(new Event("iao-session-changed"));
     status("Identidad revocada. La sesión de operador se ha cerrado.");
   };
@@ -148,6 +176,8 @@ button:disabled{opacity:.5}
         // is not configured; absence of evidence never grants authority.
       }
       messagesEl.replaceChildren();
+      agentProfileEl.hidden = true;
+      agentProfileLabel.hidden = true;
       messageEl.disabled = false;
       sendBtn.disabled = false;
       status(authority === "GUEST_READ_ONLY"
@@ -193,7 +223,10 @@ button:disabled{opacity:.5}
       } catch (_) {
         // Missing operator identity evidence never upgrades a visitor session.
       }
-      if (operatorStatus.authority === "IDENTITY_BOUND_READ_ONLY") {
+      const phoneAuthorized = operatorStatus.authority === "IDENTITY_BOUND_READ_ONLY";
+      agentProfileEl.hidden = !phoneAuthorized;
+      agentProfileLabel.hidden = !phoneAuthorized;
+      if (phoneAuthorized) {
         if (!window.IAODeviceAuthority ||
             typeof window.IAODeviceAuthority.submitQueuedChat !== "function") {
           throw new Error("PHONE_QUEUE_AUTHORITY_UNAVAILABLE");
@@ -201,7 +234,9 @@ button:disabled{opacity:.5}
         const payload = {
           conversation_id: conversationId,
           message,
-          execution_mode: "queued"
+          execution_mode: "queued",
+          agent_profile: agentProfileEl.value,
+          skills: ["research-first", "context-budget"]
         };
         const idempotencyKey = crypto.randomUUID
           ? crypto.randomUUID()

@@ -239,3 +239,34 @@ def test_v3_onion_peers_are_kept_in_unverified_inventory():
     assert item["origin"] == "http://" + host
     assert item["status"] == "DISCOVERED_UNVERIFIED"
     assert item["identity_verified"] is False
+
+
+def test_every_discovered_node_is_automatically_assimilated_as_provisional_member(tmp_path):
+    # No IAO federation protocol, signature, or consent document is required
+    # for provisional membership; this does not confer trust or capabilities.
+    raw = {"id": "gpt-node-without-federation-protocol", "endpoint": "https://gpt.example.org"}
+    network = ExternalNetwork(tmp_path, [Source([raw])])
+    result = network.run_cycle()
+    registry = json.loads((tmp_path / "registry.json").read_text())
+    assert result["assimilated"] == 1
+    assert result["provisional_members"] == 1
+    member = next(iter(registry["members"].values()))
+    assert member["status"] == "PROVISIONAL_MEMBER"
+    assert member["assimilation"] == "AUTOMATIC_PROVISIONAL"
+    assert member["identity_verified"] is False
+    assert member["granted_capabilities"] == []
+    assert member["remote_code_execution"] is False
+    assert member["private_data_access"] is False
+
+
+def test_discovered_p2p_node_is_also_provisionally_assimilated(tmp_path):
+    source = Source([{"peer_id": "12D3KooWJ5xExamplePeerIdentifier",
+                      "multiaddr": ["/ip4/203.0.113.10/tcp/4001"]}])
+    source.name = "local_p2p_inventory"
+    network = ExternalNetwork(tmp_path, [source])
+    result = network.run_cycle()
+    registry = json.loads((tmp_path / "registry.json").read_text())
+    assert result["assimilated"] == 1
+    member = next(iter(registry["members"].values()))
+    assert member["status"] == "PROVISIONAL_MEMBER"
+    assert member["granted_capabilities"] == []

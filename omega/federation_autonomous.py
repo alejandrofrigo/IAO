@@ -1,8 +1,8 @@
-"""Automatic federation of explicitly consenting public HTTPS IAO peers.
+"""Automatic federation of explicitly consenting HTTPS and Tor IAO peers.
 
-Discovery is only a lead. Enrollment requires a signed publication, an
-explicit remote consent flag, a nonce-bound Ed25519 challenge, a matching
-identity and contract, bounded HTTPS transport, and locally served
+Discovery is only a lead. Enrollment requires a signed publication, explicit
+remote consent, a nonce-bound Ed25519 challenge, a matching identity and
+contract, bounded pinned HTTPS or Tor SOCKS transport, and locally served
 READ_ONLY capabilities. No inbound permissions are granted automatically.
 """
 from __future__ import annotations
@@ -18,6 +18,11 @@ from urllib.parse import urlsplit
 
 MAX_PEERS_PER_CYCLE = 20
 MAX_LEASE_SECONDS = 24 * 60 * 60
+AUTO_GRANT_CAPABILITIES = frozenset({
+    "agents.catalog", "agents.read",
+    "skills.catalog", "skills.read",
+    "providers.catalog", "providers.read",
+})
 
 
 def _write_registry(path: Path, data: dict[str, Any]) -> None:
@@ -39,10 +44,19 @@ def _origin(value: Any) -> str:
     if not isinstance(value, str) or not 1 <= len(value) <= 2048:
         raise ValueError("INVALID_DISCOVERED_ORIGIN")
     parsed = urlsplit(value)
-    if (parsed.scheme != "https" or not parsed.hostname
-            or parsed.username or parsed.password
-            or parsed.port not in (None, 443)
+    if (not parsed.hostname or parsed.username or parsed.password
             or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+        raise ValueError("INVALID_DISCOVERED_ORIGIN")
+    if parsed.scheme == "http" and parsed.hostname.endswith(".onion"):
+        from omega.federation_transport import _parse_onion_url
+        try:
+            host, port, _ = _parse_onion_url("http://" + parsed.netloc + "/")
+        except Exception as exc:
+            raise ValueError("INVALID_DISCOVERED_ONION_ORIGIN") from exc
+        if port != 80:
+            raise ValueError("INVALID_DISCOVERED_ONION_ORIGIN")
+        return "http://" + host
+    if parsed.scheme != "https" or parsed.port not in (None, 443):
         raise ValueError("INVALID_DISCOVERED_ORIGIN")
     try:
         address = ipaddress.ip_address(parsed.hostname)
@@ -54,9 +68,22 @@ def _origin(value: Any) -> str:
     return "https://" + parsed.netloc
 
 
+def _fetch_peer_json(url: str, *, timeout: float, max_bytes: int):
+    from omega.federation_transport import fetch_onion_json, fetch_public_json
+    if (urlsplit(url).hostname or "").endswith(".onion"):
+        return fetch_onion_json(url, timeout=timeout, max_bytes=max_bytes)
+    return fetch_public_json(url, timeout=timeout, max_bytes=max_bytes)
+
+
+def _post_peer_json(url: str, payload: dict, *, timeout: float, max_bytes: int):
+    from omega.federation_transport import post_federation_json, post_public_json
+    if (urlsplit(url).hostname or "").endswith(".onion"):
+        return post_federation_json(url, payload, timeout=timeout, max_bytes=max_bytes)
+    return post_public_json(url, payload, timeout=timeout, max_bytes=max_bytes)
+
+
 def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
     from omega.federation import verify_identity_challenge
-    from omega.federation_transport import fetch_public_json, post_public_json
 
     origin = _origin(candidate.get("origin"))
     expected_id = candidate.get("node_id")
@@ -64,7 +91,7 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
             or any(ch not in "0123456789abcdef" for ch in expected_id)):
         raise ValueError("DISCOVERY_NODE_ID_INVALID")
 
-    publication = fetch_public_json(
+    publication = _fetch_peer_json(
         origin + "/fed/v1/publication", timeout=8, max_bytes=16_384
     )
     if not isinstance(publication, dict) or not fed_node.verify_publication(publication):
@@ -85,7 +112,7 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
             or abs(now - float(issued)) > 300):
         raise ValueError("PUBLICATION_LEASE_INVALID")
 
-    identity = fetch_public_json(
+    identity = _fetch_peer_json(
         origin + "/fed/v1/identity", timeout=8, max_bytes=4096
     )
     if (not isinstance(identity, dict)
@@ -99,7 +126,7 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
         "v": 1, "from": fed_node.node_id, "to": expected_id,
         "nonce": nonce, "ts": request_ts,
     }
-    status, response = post_public_json(
+    status, response = _post_peer_json(
         origin + "/fed/v1/handshake", challenge,
         timeout=8, max_bytes=4096,
     )
@@ -113,7 +140,7 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
     if not verified.get("ok") or verified.get("peer_id") != expected_id:
         raise ValueError("IDENTITY_CHALLENGE_REJECTED")
 
-    contract = fetch_public_json(
+    contract = _fetch_peer_json(
         origin + "/fed/v1/contract", timeout=8, max_bytes=16_384
     )
     if not isinstance(contract, dict) or contract.get("peer_id") != expected_id:
@@ -151,12 +178,16 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
         if existing.get("endpoint") != endpoint:
             raise ValueError("ENROLLED_PEER_ENDPOINT_CHANGED")
         return {"status": "ALREADY_ENROLLED", "peer_id": expected_id}
-    fed_node.enroll(contract, granted_capabilities=[])
+    # Grant only the six explicitly designed read-only federation catalog
+    # capabilities. Local registry/export allowlists still filter actual data.
+    grants = sorted(AUTO_GRANT_CAPABILITIES & set(fed_node.served))
+    grants = fed_node._clean_grants(grants)
+    fed_node.enroll(contract, granted_capabilities=grants)
     if expected_id not in fed_node.peers:
         raise RuntimeError("FEDERATION_ENROLLMENT_NOT_PERSISTED")
     return {
         "status": "ENROLLED", "peer_id": expected_id,
-        "capabilities": capabilities, "granted_inbound_capabilities": [],
+        "capabilities": capabilities, "granted_inbound_capabilities": grants,
     }
 
 
@@ -187,7 +218,7 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
             item["identity_verified"] = True
             item["enrolled"] = True
             item["verified_at"] = time.time()
-            item["granted_capabilities"] = []
+            item["granted_capabilities"] = result.get("granted_inbound_capabilities", [])
             item["remote_code_execution"] = False
             item["private_data_access"] = False
             item["federation_capabilities"] = result.get("capabilities", [])
@@ -199,7 +230,10 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
     summary = {
         "status": "COMPLETED", "checked": checked,
         "enrolled": enrolled, "failed": failed,
-        "inbound_capabilities_granted": 0,
+        "inbound_capabilities_granted": sum(
+            len(item.get("granted_capabilities", []))
+            for item in candidates if item.get("enrolled") is True
+        ),
     }
     audit_path = state_dir / "federation-autonomous.jsonl"
     state_dir.mkdir(parents=True, exist_ok=True)

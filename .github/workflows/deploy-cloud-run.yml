@@ -1,14 +1,9 @@
-name: IAO Backend - Cloud Run
+name: IAO Backend - Cloud Run (API-only legacy)
+
+# This workflow is manual-only. It deploys API without persistent worker/Tor.
+# Do not treat it as production federation or continuous autonomy.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "omega/**"
-      - "apps/**"
-      - "deploy/Dockerfile"
-      - "pyproject.toml"
-      - ".github/workflows/deploy-cloud-run.yml"
   workflow_dispatch:
 
 permissions:

@@ -80,10 +80,18 @@ def load_nodes() -> dict:
                          "precheck": "URL_REJECTED"})
             continue
         origin = urlunsplit((u.scheme, u.netloc, "", "", ""))
+        grants = item.get("auto_grants", [])
+        if (not isinstance(grants, list) or len(grants) > 64
+                or any(not isinstance(cap, str) or len(cap) > 128 for cap in grants)
+                or len(grants) != len(set(grants))):
+            ignored += 1
+            continue
         safe.append({
             "url": origin,
             "id": expected[:100],
             "precheck": "URL_ACCEPTED",
+            "auto_accept": item.get("auto_accept") is True,
+            "auto_grants": grants,
         })
     return {"status": "VALID", "nodes": safe, "ignored": ignored}
 

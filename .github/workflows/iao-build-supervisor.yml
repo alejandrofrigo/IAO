@@ -1,0 +1,55 @@
+name: IAO build supervisor validation
+
+on:
+  pull_request:
+    paths:
+      - "iao_build/**"
+      - "iao_agents/**"
+      - "agents/**"
+      - "skills/**"
+      - "tests/test_build_supervisor.py"
+      - "tests/test_iao_agent_kernel.py"
+      - "tests/test_iao_agent_runtime.py"
+      - "tests/test_queued_chat.py"
+      - "tests/test_ecc_iao_federation_adapter.py"
+      - "tests/test_ecc_federation_enroll.py"
+      - "tests/test_federation_autojoin.py"
+      - "tests/test_federation.py"
+      - "omega/ecc_federation_adapter.py"
+      - "omega/federation.py"
+      - "omega/federation_autojoin.py"
+      - "omega/federation_transport.py"
+      - "omega/server.py"
+      - "tools/ecc_federation_sidecar.py"
+      - "tools/ecc_federation_enroll.py"
+      - "omega/tools/registry.py"
+      - "docs/ECC_IAO_BILATERAL_FEDERATION.md"
+      - "omega/service.py"
+      - "omega/task_worker.py"
+      - "Dockerfile.iao-build-supervisor"
+      - "docs/BUILD_SUPERVISOR.md"
+      - "docs/IAO_AGENT_OPERATING_SYSTEM.md"
+      - ".github/workflows/iao-build-supervisor.yml"
+  push:
+    branches:
+      - "feat/persistent-build-supervisor-*"
+      - "feat/ecc-inspired-agent-kernel-*"
+
+# A push and its pull_request event must not queue duplicate validation for the same branch.
+concurrency:
+  group: iao-build-supervisor-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install project dependencies required by federation tests
+        run: python -m pip install -e ".[dev]"
+      - run: python -m unittest tests.test_build_supervisor tests.test_iao_agent_kernel tests.test_iao_agent_runtime tests.test_ecc_iao_federation_adapter tests.test_ecc_federation_enroll tests.test_federation_autojoin tests.test_federation_autonomous tests.test_external_network tests.test_federation -v
+      - run: python -m py_compile iao_build/supervisor.py iao_agents/kernel.py iao_agents/runtime.py omega/service.py omega/task_worker.py omega/ecc_federation_adapter.py omega/federation.py omega/federation_autojoin.py omega/federation_autonomous.py omega/external_network.py omega/federation_transport.py omega/server.py tools/ecc_federation_sidecar.py tools/ecc_federation_enroll.py

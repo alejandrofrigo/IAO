@@ -299,6 +299,18 @@ class TaskWorker:
             if row["role"] in ("USER", "ASSISTANT")
         ]
         history.append({"role": "user", "content": message})
+        # The exact agent/skill selection was covered by the primary-device
+        # signature at enqueue time. Load only allowlisted, reviewed Markdown
+        # contracts; never load executable hooks or run model-generated code.
+        from iao_agents.runtime import AgentRuntime
+        agent_profile = intent.get("agent_profile", "orchestrator")
+        skill_ids = intent.get("skill_ids", ["research-first", "context-budget"])
+        history = AgentRuntime().prepare_messages(history, agent_profile, skill_ids)
+        self.store.audit(
+            owner, "AGENT_RUNTIME_SELECTED", task_id,
+            agent_id=agent_profile, skill_ids=skill_ids,
+            model_calls_budget=int(intent.get("budget", {}).get("max_model_calls", 1)),
+        )
         started = datetime.now(timezone.utc).isoformat()
         try:
             metadata_chat = getattr(self.model_adapter, "chat_with_metadata", None)

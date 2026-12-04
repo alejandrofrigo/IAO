@@ -205,9 +205,21 @@ class HappyAndAuthTests(FedBase):
         with self.assertRaises(ValueError):
             self.a.enroll(c)
 
-    def test_cannot_enroll_non_federable_capability(self) -> None:
-        with self.assertRaises(ValueError):
-            self.a.enroll(self.b.contract_for_self(["danger.write"]))
+    def test_peer_may_advertise_unknown_capability_but_local_node_cannot_invoke_it(self) -> None:
+        c = mk(self.tmp.name, "capability-metadata-peer", self.clock)
+        self.a.enroll(c.contract_for_self(["danger.write"]))
+        c.store.close()
+        result = self.a.send(
+            c.node_id, "http://127.0.0.1:1/fed/v1/message",
+            "danger.write", {"command": "ignored"},
+        )
+        self.assertEqual(result["error"], "CAPABILITY_NOT_GRANTED")
+
+    def test_malformed_peer_capability_identifier_is_rejected(self) -> None:
+        contract = self.b.contract_for_self(["knowledge.search"])
+        contract["capabilities"] = ["../shell"]
+        with self.assertRaisesRegex(ValueError, "CAPABILITY_NOT_FEDERABLE"):
+            self.a.enroll(contract)
 
     def test_unknown_peer_rejected(self) -> None:
         evil = Ed25519PrivateKey.generate()

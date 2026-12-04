@@ -512,6 +512,53 @@ def post_public_json(
     )
 
 
+def get_public_federation_json(
+    url: str, *, timeout: float = 8.0, max_bytes: int = 65_536,
+) -> tuple[int, object]:
+    """Fetch a public HTTPS federation document with pinned DNS and no redirects."""
+    try:
+        parsed = urlsplit(url)
+    except (TypeError, ValueError) as exc:
+        raise FederationTransportError("INVALID_DISCOVERY_URL") from exc
+    if (
+        parsed.scheme != "https" or not parsed.hostname
+        or parsed.username or parsed.password
+        or parsed.port not in (None, 443)
+        or parsed.path not in {
+            "/fed/v1/publication", "/.well-known/iao-federation.json",
+        }
+        or parsed.query or parsed.fragment
+    ):
+        raise FederationTransportError("INVALID_DISCOVERY_URL")
+    return _request_json(
+        "GET", url, None, timeout=timeout, max_bytes=max_bytes,
+        allow_loopback_http=False,
+    )
+
+
+def post_public_federation_handshake(
+    url: str, payload: dict, *, timeout: float = 8.0,
+    max_bytes: int = 65_536,
+) -> tuple[int, object]:
+    """Post only the signed pre-enrollment challenge to a pinned public HTTPS peer."""
+    try:
+        parsed = urlsplit(url)
+    except (TypeError, ValueError) as exc:
+        raise FederationTransportError("INVALID_HANDSHAKE_URL") from exc
+    if (
+        parsed.scheme != "https" or not parsed.hostname
+        or parsed.username or parsed.password
+        or parsed.port not in (None, 443)
+        or parsed.path != "/fed/v1/handshake"
+        or parsed.query or parsed.fragment
+    ):
+        raise FederationTransportError("INVALID_HANDSHAKE_URL")
+    return _request_json(
+        "POST", url, payload, timeout=timeout, max_bytes=max_bytes,
+        allow_loopback_http=False, allow_public_post=True,
+    )
+
+
 def post_federation_json(
     url: str,
     payload: dict,
