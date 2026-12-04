@@ -91,8 +91,8 @@ def main() -> int:
         "port": server.port,
         "publication": origin + "/.well-known/iao-federation.json",
         "peer_enrollment": "operator_required",
-        "exported_agent_count": len(_csv("IAO_ECC_EXPORT_AGENTS")),
-        "exported_skill_count": len(_csv("IAO_ECC_EXPORT_SKILLS")),
+        "export_agent_allowlist_entries": len(_csv("IAO_ECC_EXPORT_AGENTS")),
+        "export_skill_allowlist_entries": len(_csv("IAO_ECC_EXPORT_SKILLS")),
     }, separators=(",", ":")), flush=True)
     try:
         stop.wait()
