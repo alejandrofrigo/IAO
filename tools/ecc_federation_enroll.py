@@ -11,8 +11,8 @@ import argparse
 import json
 import os
 import secrets
+import stat
 import sys
-import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -71,9 +71,29 @@ def accept_peer(
         raise ValueError("LOCAL_REPOSITORY_ROOT_INVALID")
     if state_dir.is_symlink() or not state_dir.is_dir():
         raise ValueError("LOCAL_STATE_DIRECTORY_MUST_EXIST")
-    audit_key = os.environ.get("AUDIT_HMAC_KEY", "").encode("utf-8")
-    if len(audit_key) < 32:
-        raise ValueError("AUDIT_HMAC_KEY_REQUIRED")
+    audit_key_env = os.environ.get("AUDIT_HMAC_KEY", "").encode("utf-8")
+    audit_key_path = state_dir / "federation-enrollment-audit.key"
+    if audit_key_env:
+        if len(audit_key_env) < 32:
+            raise ValueError("AUDIT_HMAC_KEY_TOO_SHORT")
+        audit_key = audit_key_env
+    else:
+        if audit_key_path.is_symlink():
+            raise ValueError("AUDIT_KEY_SYMLINK_REFUSED")
+        if audit_key_path.exists():
+            if not audit_key_path.is_file() or stat.S_IMODE(audit_key_path.stat().st_mode) & 0o077:
+                raise ValueError("AUDIT_KEY_PERMISSIONS_INVALID")
+            audit_key = audit_key_path.read_bytes()
+            if len(audit_key) < 32:
+                raise ValueError("AUDIT_KEY_INVALID")
+        else:
+            audit_key = secrets.token_bytes(32)
+            fd = os.open(audit_key_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            try:
+                os.write(fd, audit_key)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
 
     key_path = state_dir / "federation-node-ed25519.key"
     if key_path.is_symlink() or not key_path.is_file():
@@ -97,21 +117,9 @@ def accept_peer(
 
     peer_store = state_dir / ("federation-peers.json" if namespace == "iao" else "peers.json")
     store = Store(state_dir / "federation-enrollment.db", audit_key=audit_key)
-    audit_path = state_dir / "federation-enrollment.jsonl"
-
-    def audit(actor: str, event: str, subject: str, **details: object) -> None:
-        audit_path.parent.mkdir(parents=True, exist_ok=True)
-        record = {"time": time.time(), "actor": actor, "event": event,
-                  "subject": subject, **details}
-        fd = os.open(audit_path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
-        try:
-            os.write(fd, (json.dumps(record, sort_keys=True) + "\\n").encode("utf-8"))
-        finally:
-            os.close(fd)
-
     node = Node(
         store, registry, key=key, served=frozenset(capabilities),
-        peer_store_path=peer_store, audit_fn=audit,
+        peer_store_path=peer_store, audit_fn=store.audit,
     )
     publication = _publication(origin)
     if not Node.verify_publication(publication):
