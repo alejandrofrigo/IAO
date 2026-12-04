@@ -98,6 +98,37 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "REMOTE_OPERATOR_CONSENT_REQUIRED"):
                 _auto_admit(node, candidate, Path("."))
 
+    def test_discovered_consenting_candidates_are_auto_admitted_with_bounded_read_only_grants(self):
+        class PeerNode:
+            peers = {}
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            inventory = state / "external-network"
+            inventory.mkdir()
+            (inventory / "registry.json").write_text(json.dumps({
+                "schema": 1,
+                "candidates": {
+                    "candidate": {
+                        "node_id": "0123456789abcdef",
+                        "origin": "https://discovered.example.test",
+                        "source": "signed_https_directories",
+                        "status": "DISCOVERED_UNVERIFIED",
+                    }
+                },
+            }), encoding="utf-8")
+            with patch("tools.iao_federation_agent.load_nodes",
+                       return_value={"status": "MISSING", "nodes": [], "ignored": 0}), \
+                 patch("omega.federation_autojoin._auto_admit",
+                       return_value="0123456789abcdef") as admit, \
+                 patch.dict("os.environ", {"IAO_FEDERATION_AUTO_ACCEPT_DISCOVERED": "true"}, clear=False):
+                result = run_cycle(PeerNode(), state)
+            self.assertEqual(result["enrolled"], 1)
+            self.assertTrue(result["discovered_admission_enabled"])
+            self.assertEqual(admit.call_args.args[1]["auto_grants"], [
+                "agents.catalog", "skills.catalog", "providers.catalog",
+            ])
+
     def test_auto_grants_must_be_in_local_read_only_registry(self):
         node = FakeNode()
         publication = {
