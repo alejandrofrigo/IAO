@@ -15,6 +15,7 @@ on:
       - "tests/test_federation.py"
       - "omega/ecc_federation_adapter.py"
       - "omega/federation.py"
+      - "omega/federation_transport.py"
       - "omega/server.py"
       - "tools/ecc_federation_sidecar.py"
       - "omega/tools/registry.py"
