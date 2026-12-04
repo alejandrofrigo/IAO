@@ -18,7 +18,7 @@ class NoImplicitFederationEnrollmentTests(unittest.TestCase):
             configured = {
                 "status": "VALID",
                 "nodes": [{
-                    "authorized": True,
+                    "precheck": "URL_ACCEPTED",
                     "node_id": "0123456789abcdef",
                     "url": "https://peer.example.test",
                 }],
