@@ -82,6 +82,8 @@ def main() -> int:
     server.start()
     from omega.federation_autojoin import start_federation_autojoin
     start_federation_autojoin(node, state)
+    from omega.external_network import start_external_network
+    start_external_network(state / "external-network", fed_node=node)
 
     stop = threading.Event()
     def request_stop(*_args: object) -> None:
