@@ -15,7 +15,7 @@ Ambos lados usan el protocolo federado Ed25519 existente de IAO:
 - Identidad persistente de nodo Ed25519 y node ID derivado de la clave pública.
 - Publicación firmada con endpoint, capacidades ofrecidas, lease, hora de emisión y consentimiento explícito.
 - Challenge de posesión de clave con nonce, destinatario y timestamp.
-- Alta local explícita del peer; la publicación remota no da autoridad por sí sola.
+- Alta automática bilateral solo cuando ambas partes habilitan su propia política local, fijan la identidad esperada y verifican consentimiento firmado y prueba de posesión; la publicación remota por sí sola no da autoridad.
 - Cada lado configura de forma independiente las capacidades que concede al otro.
 - Endpoints fijados, lease, revocación, protección anti-replay, cuotas y auditoría.
 - Los resultados remotos se devuelven como datos no confiables, incluso si su firma es válida.
@@ -88,7 +88,7 @@ La función existente `Node.enroll_verified_publication(..., granted_capabilitie
 
 **Advertencia de transporte:** la prueba de posesión Ed25519 no demuestra por sí sola que exista mTLS ni que el operador del endpoint sea la persona/organización esperada. La documentación de federación mantiene bloqueado el auto-enrolamiento externo mientras no se integre una atestación de transporte confiable ligada a la conexión real. No habilitar el peer público solo por recibir una firma válida.
 
-El worker de descubrimiento `federation_autojoin` ya no enrola peers por sí solo: registra `MANUAL_ACCEPTANCE_REQUIRED` para cada candidato autorizado. Esto impide que una allowlist local o una identidad alcanzable se confundan con aceptación del operador remoto.
+El worker `federation_autojoin` ejecuta admisión automática basada en política. Cada candidato debe figurar en `.state/iao-external-nodes.json` con `authorized: true`, un ID de nodo fijado fuera de banda, `auto_accept: true` y una lista local `auto_grants`. El worker comprueba publicación Ed25519, consentimiento remoto firmado, endpoint exacto, lease y challenge fresco antes de persistir al peer. Sin `auto_accept`, queda pendiente; si falla una comprobación, queda en cuarentena y se reintenta en el siguiente ciclo. El nodo ECC sidecar también inicia el worker. Para que la integración sea bilateral y automática, ambos nodos deben habilitar su propia política y descubrirse mutuamente. La autorización local de un lado nunca se interpreta como aceptación del otro.
 
 ## Aceptación real por cada operador
 
@@ -113,7 +113,7 @@ python -m tools.ecc_federation_enroll \
 
 En el host IAO se ejecuta con `--namespace iao`, `--repository-root` apuntando al checkout IAO y `--state-dir` igual al valor real de `OMEGA_STATE_DIR`. En el host ECC se usa el directorio de estado del sidecar (`IAO_ECC_STATE_DIR`, por defecto `/var/lib/ecc-iao`). El `--remote-origin` y `--expected-node-id` siempre identifican al otro nodo, no al local. Los grants son permisos de lectura que ESTE operador concede al peer remoto.
 
-El enrolador no crea una aceptación en nombre del otro operador. Su salida `LOCAL_ACCEPTANCE_PERSISTED` significa que solo el lado local aceptó y guardó al peer; el campo `remote_side_accepted` permanece en `false` hasta que el otro operador repita el proceso. Tras modificar el archivo de peers, hay que reiniciar el proceso local de federación para que cargue el nuevo contrato. No se ejecutan skills, hooks, scripts ni proveedores MCP remotos.
+El enrolador CLI sigue disponible para enrolamiento manual. El camino de producción recomendado es la política de auto-admisión: en cada nodo, cada entrada autorizada del registro local puede declarar `auto_accept: true` y `auto_grants`. La política se aplica de forma independiente en ambos extremos y la admisión se persiste en el almacén local. No se ejecutan skills, hooks, scripts ni proveedores MCP remotos.
 
 ## Límites deliberados
 
@@ -137,8 +137,8 @@ Estado actual:
 - Descubrimiento ECC de agentes, skills y metadatos de proveedores MCP, con exportación total explícita y paginación: implementado; pruebas añadidas, pendiente de CI.
 - Los 38 registros MCP ECC se pueden inventariar como candidatos sanitizados; no son conexiones activas. La invocación real de cada proveedor exige un adaptador, endpoint y autorización individual.
 - ECC upstream desplegado como sidecar: **BLOCKED_EXTERNAL_ECC_NODE_REQUIRED**.
-- Dos operadores independientes y consentimiento remoto: **PENDING_OPERATOR_CONSENT**.
+- Auto-admisión automática: **implementada bajo política local explícita y consentimiento remoto firmado; pendiente de CI**.
 - Conectividad pública/Tor entre los dos hosts: **NO VERIFICADA**.
 - Ejecución de skills/hooks entre nodos: **DENEGADA POR DISEÑO**.
 
-No se declara ECC incorporado como nodo externo activo hasta que el sidecar esté instalado por su operador, publique un endpoint real, ambas partes aprueben el intercambio y se verifique el transporte seguro en ambos sentidos.
+No se declara ECC incorporado como nodo externo activo hasta que el sidecar esté instalado por su operador, publique un endpoint real, ambos nodos completen su ciclo automático de admisión y se verifique el transporte seguro en ambos sentidos.
