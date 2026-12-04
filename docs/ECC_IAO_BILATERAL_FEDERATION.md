@@ -24,7 +24,8 @@ Los nombres de capacidad son neutrales e iguales en ambos lados para que la mism
 
 | Capacidad | Efecto | Contenido |
 |---|---|---|
-| `agents.catalog` | READ_ONLY | IDs y hashes de agentes Markdown exportados |\n| `agents.read` | READ_ONLY | Contenido Markdown de un agente exportado y su SHA-256 |
+| `agents.catalog` | READ_ONLY | IDs y hashes de agentes Markdown exportados |
+| `agents.read` | READ_ONLY | Contenido Markdown de un agente exportado y su SHA-256 |
 | `skills.catalog` | READ_ONLY | IDs y hashes de skills Markdown exportadas |
 | `skills.read` | READ_ONLY | Contenido Markdown de una skill exportada y su SHA-256 |
 
@@ -32,11 +33,14 @@ El campo `namespace` de la respuesta identifica si el documento procede de `ecc`
 
 ## Adaptador implementado
 
-`register_repository_catalog(registry, repository_root, namespace=...,\n    export_agents=[...], export_skills=[...], export_providers=[...],)` registra seis capacidades en una `ToolRegistry`.
+`register_repository_catalog(registry, repository_root, namespace=...,
+    export_agents=[...], export_skills=[...], export_providers=[...],)` registra seis capacidades en una `ToolRegistry`.
 
 `build_repository_node(store, registry, repository_root, namespace=..., export_agents=..., export_skills=...)` crea un `omega.federation.Node` que expone únicamente esas capacidades READ_ONLY y los documentos que figuran en las allowlists explícitas. Las allowlists están vacías por defecto.
 
-El servidor IAO ya registra estas capacidades en su nodo federado. Solo publica datos cuando el operador define `IAO_FEDERATION_EXPORT_AGENTS`, `IAO_FEDERATION_EXPORT_SKILLS` y/o `IAO_FEDERATION_EXPORT_PROVIDERS` en el entorno del servidor. Si las variables están vacías (valor predeterminado), los catálogos no revelan datos.\n\nEjemplo de uso en un sidecar ECC operado por su propietario:
+El servidor IAO ya registra estas capacidades en su nodo federado. Solo publica datos cuando el operador define `IAO_FEDERATION_EXPORT_AGENTS`, `IAO_FEDERATION_EXPORT_SKILLS` y/o `IAO_FEDERATION_EXPORT_PROVIDERS` en el entorno del servidor. Si las variables están vacías (valor predeterminado), los catálogos no revelan datos.
+
+Ejemplo de uso en un sidecar ECC operado por su propietario:
 
 ```python
 from pathlib import Path
@@ -98,7 +102,9 @@ Una skill recibida se trata como contenido no confiable; no se instala ni se eje
 La prueba `tests/test_ecc_iao_federation_adapter.py` crea dos nodos aislados en loopback, hace enrolamiento mutuo de prueba, intercambia catálogos y lee agentes y skills en ambas direcciones. Las allowlists de exportación están vacías por defecto; ningún archivo se publica hasta que el operador lo incluya explícitamente. También verifica la denegación sin grant y el rechazo de traversal. Esto demuestra el protocolo local, no conectividad con un ECC upstream real.
 
 Estado actual:
-- Adaptador Python y contratos READ_ONLY: implementados en la rama.\n- Nodo IAO principal: registra las cuatro capacidades compartidas con exportaciones vacías por defecto.\n- Sidecar ECC de referencia: implementado, consentimiento explícito obligatorio y listener solo loopback.
+- Adaptador Python y contratos READ_ONLY: implementados en la rama.
+- Nodo IAO principal: registra las cuatro capacidades compartidas con exportaciones vacías por defecto.
+- Sidecar ECC de referencia: implementado, consentimiento explícito obligatorio y listener solo loopback.
 - Descubrimiento ECC de agentes, skills y metadatos de proveedores MCP, con exportación total explícita y paginación: implementado; pruebas añadidas, pendiente de CI.
 - Los 38 registros MCP ECC se pueden inventariar como candidatos sanitizados; no son conexiones activas. La invocación real de cada proveedor exige un adaptador, endpoint y autorización individual.
 - ECC upstream desplegado como sidecar: **BLOCKED_EXTERNAL_ECC_NODE_REQUIRED**.
