@@ -136,18 +136,23 @@ class RepositoryCatalog:
         filename = f"iao-{agent_id.replace('_', '-')}.md" if self.namespace == "iao" else f"{agent_id}.md"
         return self.root / "agents" / filename
 
-    def _skill_root(self) -> Path:
-        codex_root = self.root / ".agents" / "skills"
-        legacy_root = self.root / "skills"
-        if codex_root.is_dir() and not codex_root.is_symlink():
-            return codex_root
-        return legacy_root
+    def _skill_roots(self) -> tuple[Path, ...]:
+        # ECC ships both the shared skills/ catalog and Codex-specific .agents/skills/.
+        candidates = (self.root / ".agents" / "skills", self.root / "skills")
+        return tuple(path for path in candidates if path.is_dir() and not path.is_symlink())
 
     def _skill_path(self, skill_id: str) -> Path:
         if (not isinstance(skill_id, str) or not _ID.fullmatch(skill_id)
                 or ("*" not in self.export_skills and skill_id not in self.export_skills)):
             raise ValueError("SKILL_NOT_EXPORTED")
-        return self._skill_root() / skill_id / "SKILL.md"
+        for root in self._skill_roots():
+            path = root / skill_id / "SKILL.md"
+            try:
+                self._safe_file(path)
+                return path
+            except (OSError, ValueError, UnicodeDecodeError):
+                continue
+        raise ValueError("SKILL_RESOURCE_UNAVAILABLE")
 
     def _provider_records(self) -> dict[str, dict[str, Any]]:
         records: dict[str, dict[str, Any]] = {}
@@ -206,13 +211,16 @@ class RepositoryCatalog:
             paths = root.glob("*.md") if root.is_dir() and not root.is_symlink() else ()
             found = {p.stem for p in paths if _ID.fullmatch(p.stem)}
         else:
-            root = self._skill_root()
-            paths = root.iterdir() if root.is_dir() and not root.is_symlink() else ()
-            found = {
-                p.name for p in paths
-                if _ID.fullmatch(p.name) and not p.is_symlink()
-                and (p / "SKILL.md").is_file() and not (p / "SKILL.md").is_symlink()
-            }
+            found = set()
+            for root in self._skill_roots():
+                for directory in root.iterdir():
+                    if not _ID.fullmatch(directory.name) or directory.is_symlink():
+                        continue
+                    try:
+                        self._safe_file(directory / "SKILL.md")
+                    except (OSError, ValueError, UnicodeDecodeError):
+                        continue
+                    found.add(directory.name)
         if len(found) > _MAX_ITEMS:
             raise ValueError("CATALOG_ITEM_LIMIT_EXCEEDED")
         return tuple(sorted(found))
