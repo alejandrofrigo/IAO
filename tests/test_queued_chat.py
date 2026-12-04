@@ -42,6 +42,9 @@ class FakeOperatorAuthority:
 
 class FakeModel:
     def chat_with_metadata(self, messages):
+        assert messages[0]["role"] == "system"
+        assert "ROLE ID: orchestrator" in messages[0]["content"]
+        assert "SKILL ID: research-first" in messages[0]["content"]
         assert messages[-1] == {"role": "user", "content": "Resume el estado de IAO"}
         return {
             "reply": "IAO: respuesta generada por el worker",
@@ -94,6 +97,8 @@ def test_signed_phone_chat_is_queued_executed_and_audited_by_worker(tmp_path):
         assert intent["allowed_capabilities"] == ["chat.generate"]
         assert intent["operator_session_digest"] == "a" * 64
         assert intent["operator_device_id"] == "b" * 64
+        assert intent["agent_profile"] == "orchestrator"
+        assert intent["skill_ids"] == ["research-first", "context-budget"]
         assert store.list_messages(conversation_id, "operator:test") == []
 
         worker = TaskWorker(
@@ -116,6 +121,7 @@ def test_signed_phone_chat_is_queued_executed_and_audited_by_worker(tmp_path):
         assert messages[1]["content"] == result["reply"]
         events = store.audit_events("operator:test", 100)
         assert any(event["event_type"] == "CHAT_TASK_QUEUED" for event in events)
+        assert any(event["event_type"] == "AGENT_RUNTIME_SELECTED" for event in events)
         assert any(
             event["event_type"] == "CHAT_COMPLETED"
             and event["details"].get("task_id") == task_id
