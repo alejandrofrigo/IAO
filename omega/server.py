@@ -372,8 +372,8 @@ def main() -> None:
         state / "federation-audit.key",
     )
     # Optional, explicit Markdown exports let an enrolled ECC node and IAO
-    # exchange agent/skill contracts in either direction. Empty allowlists
-    # expose no repository documents; hooks and executable tools are excluded.
+    # exchange agent/skill contracts and sanitized provider metadata. Empty
+    # allowlists expose no repository data; hooks and executable tools are excluded.
     from omega.ecc_federation_adapter import register_repository_catalog
     def _export_ids(name: str) -> list[str]:
         return [
@@ -386,6 +386,7 @@ def main() -> None:
         namespace="iao",
         export_agents=_export_ids("IAO_FEDERATION_EXPORT_AGENTS"),
         export_skills=_export_ids("IAO_FEDERATION_EXPORT_SKILLS"),
+        export_providers=_export_ids("IAO_FEDERATION_EXPORT_PROVIDERS"),
     )
     served_caps = frozenset({"knowledge.search", *catalog_caps})
     fed_node = Node(
