@@ -672,7 +672,9 @@ class Node:
             return {"ok": False, "error": "LEASE_EXPIRED"}
         if not isinstance(capability, str):
             return {"ok": False, "error": "CAPABILITY_NOT_GRANTED"}
-        if capability not in c["capabilities"] or capability not in self.served:
+        local_spec = self.registry.get(capability)
+        if (capability not in c["capabilities"] or capability not in self.served
+                or local_spec is None or local_spec.effect_class != "READ_ONLY"):
             return {"ok": False, "error": "CAPABILITY_NOT_GRANTED"}
         try:
             endpoint_scheme = validate_message_endpoint(url)[0]
