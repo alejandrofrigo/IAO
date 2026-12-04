@@ -61,6 +61,7 @@ def main() -> int:
         store, ToolRegistry(), root, namespace="ecc",
         export_agents=_csv("IAO_ECC_EXPORT_AGENTS"),
         export_skills=_csv("IAO_ECC_EXPORT_SKILLS"),
+        export_providers=_csv("IAO_ECC_EXPORT_PROVIDERS"),
         key=key, peer_store_path=state / "peers.json",
     )
     store.audit(
