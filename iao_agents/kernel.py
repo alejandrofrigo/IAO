@@ -36,6 +36,30 @@ class AgentKernel:
     def canonical_directive(kind: str, payload: dict[str, Any], dedupe_key: str) -> bytes:
         envelope = {"dedupe_key": dedupe_key, "kind": kind, "payload": payload, "protocol": "IAO-AGENT-DIRECTIVE-V1"}
         return json.dumps(envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    @staticmethod
+    def _validate_payload(payload: dict[str, Any]) -> None:
+        forbidden = {"secret", "token", "password", "private_key", "signature", "api_key", "credential"}
+        def walk(value: Any, depth: int = 0) -> None:
+            if depth > 8:
+                raise DirectiveRejected("DIRECTIVE_TOO_DEEP")
+            if isinstance(value, dict):
+                for key, child in value.items():
+                    if not isinstance(key, str) or any(part in key.lower() for part in forbidden):
+                        raise DirectiveRejected("SENSITIVE_FIELD_FORBIDDEN")
+                    walk(child, depth + 1)
+            elif isinstance(value, list):
+                for child in value:
+                    walk(child, depth + 1)
+            elif not isinstance(value, (str, int, float, bool, type(None))):
+                raise DirectiveRejected("NON_JSON_DIRECTIVE_VALUE")
+        walk(payload)
+        try:
+            encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        except (TypeError, ValueError):
+            raise DirectiveRejected("INVALID_DIRECTIVE") from None
+        if len(encoded.encode("utf-8")) > 65536:
+            raise DirectiveRejected("DIRECTIVE_TOO_LARGE")
+
     def route(self, kind: str) -> AgentProfile:
         matches = [agent for agent in self.agents if kind in agent.task_kinds]
         if len(matches) != 1:
@@ -45,6 +69,7 @@ class AgentKernel:
                approval_signature: str | None = None) -> tuple[str, bool, str]:
         if not isinstance(payload, dict) or not isinstance(dedupe_key, str) or not dedupe_key or len(dedupe_key) > 200:
             raise DirectiveRejected("INVALID_DIRECTIVE")
+        self._validate_payload(payload)
         agent = self.route(kind)
         canonical = self.canonical_directive(kind, payload, dedupe_key)
         try: authorized = self.device_verifier(canonical, device_signature)
