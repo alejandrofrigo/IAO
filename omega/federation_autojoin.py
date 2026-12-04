@@ -127,7 +127,7 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
 
     pending = 0
     for node in cfg.get("nodes", []):
-        if not isinstance(node, dict) or node.get("authorized") is not True:
+        if not isinstance(node, dict) or node.get("precheck") != "URL_ACCEPTED":
             continue
         pending += 1
         peer_id = node.get("node_id", node.get("peer_id", node.get("id", "unknown")))
