@@ -79,6 +79,8 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
         )
 
     def test_ecc_and_iao_exchange_skills_in_both_directions(self):
+        # IAO also advertises knowledge.search; ECC can record but not invoke it.
+        self.assertIn("knowledge.search", self.ecc.peers[self.iao.node_id]["capabilities"])
         ecc_reads_iao = self.ecc.send(
             self.iao.node_id, self.iao_server.url,
             "skills.read", {"skill_id": "research-first"},
