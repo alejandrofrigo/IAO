@@ -66,7 +66,7 @@ En el nodo IAO se usa la misma función con `namespace="iao"` y la raíz del rep
 
 ### Inventario upstream fijado
 
-La revisión pública upstream inspeccionada es `affaan-m/ECC@4adeee6732a12d1540f49a4d50a38ce8c97f9a53` (20-11-2026; commit firmado). Su README declara 72 agentes y 328 skills. El árbol de esa misma revisión contiene 72 `agents/*.md`, 328 `skills/*/SKILL.md` y 49 `.agents/skills/*/SKILL.md` adicionales para el layout Codex. También contiene 37 entradas en `mcp-configs/mcp-servers.json` y una en `.mcp.json` (38 configuraciones MCP en total). El catálogo local descubre estos recursos desde el checkout ECC del operador; no descarga ni copia automáticamente el repositorio upstream.
+La revisión pública upstream inspeccionada es `affaan-m/ECC@4adeee6732a12d1540f49a4d50a38ce8c97f9a53` (20-11-2026; commit firmado). Su README declara 72 agentes y 328 skills. El árbol de esa misma revisión contiene 72 `agents/*.md`, 328 `skills/*/SKILL.md` y 49 `.agents/skills/*/SKILL.md` para Codex. Hay 48 IDs repetidos entre ambos árboles, por lo que el catálogo combinado contiene 329 IDs de skill únicos. También contiene 37 entradas en `mcp-configs/mcp-servers.json` y una en `.mcp.json` (38 configuraciones MCP en total). El catálogo local descubre estos recursos desde el checkout ECC del operador; no descarga ni copia automáticamente el repositorio upstream.
 
 ### Proveedores y servicios externos ECC
 
