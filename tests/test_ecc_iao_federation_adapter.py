@@ -173,6 +173,24 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
         )
         self.assertIn("API design", catalog.read_skill("api-design")["content"])
 
+    def test_catalog_pages_cover_every_discovered_skill(self):
+        codex_skills = self.ecc_root / ".agents" / "skills"
+        codex_skills.mkdir(parents=True)
+        for index in range(205):
+            skill = codex_skills / f"skill-{index:03d}"
+            skill.mkdir()
+            (skill / "SKILL.md").write_text(f"# Skill {index}\\n", encoding="utf-8")
+        catalog = RepositoryCatalog(
+            self.ecc_root, namespace="ecc", export_skills=["*"],
+        )
+        first = catalog.skills(offset=0, limit=100)
+        second = catalog.skills(offset=first["next_offset"], limit=100)
+        third = catalog.skills(offset=second["next_offset"], limit=100)
+        collected = first["items"] + second["items"] + third["items"]
+        self.assertEqual(len(collected), 206)
+        self.assertEqual(len({item["id"] for item in collected}), 206)
+        self.assertIsNone(third["next_offset"])
+
     def test_wildcard_catalog_is_bounded_and_hooks_are_never_discovered(self):
         catalog = RepositoryCatalog(
             self.ecc_root, namespace="ecc",
