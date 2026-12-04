@@ -371,14 +371,32 @@ def main() -> None:
         state / "federation-audit.jsonl",
         state / "federation-audit.key",
     )
+    # Optional, explicit Markdown exports let an enrolled ECC node and IAO
+    # exchange agent/skill contracts in either direction. Empty allowlists
+    # expose no repository documents; hooks and executable tools are excluded.
+    from omega.ecc_federation_adapter import register_repository_catalog
+    def _export_ids(name: str) -> list[str]:
+        return [
+            item.strip() for item in os.environ.get(name, "").split(",")
+            if item.strip()
+        ]
+    catalog_caps = register_repository_catalog(
+        svc.registry,
+        Path(__file__).resolve().parent.parent,
+        namespace="iao",
+        export_agents=_export_ids("IAO_FEDERATION_EXPORT_AGENTS"),
+        export_skills=_export_ids("IAO_FEDERATION_EXPORT_SKILLS"),
+    )
+    served_caps = frozenset({"knowledge.search", *catalog_caps})
     fed_node = Node(
         svc.store, svc.registry, key=fed_key,
         peer_store_path=state / "federation-peers.json",
         audit_fn=fed_ledger.append,
+        served=served_caps,
     )
     fed_ledger.append(
         "system", "FEDERATION_NODE_READY", fed_node.node_id,
-        capabilities=["knowledge.search"]
+        capabilities=sorted(served_caps),
     )
     from omega.federation_autojoin import start_federation_autojoin
     start_federation_autojoin(fed_node, state)
