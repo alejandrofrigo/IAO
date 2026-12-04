@@ -115,6 +115,31 @@ En el host IAO se ejecuta con `--namespace iao`, `--repository-root` apuntando a
 
 El enrolador CLI sigue disponible para enrolamiento manual. El camino de producción recomendado es la política de auto-admisión: en cada nodo, cada entrada autorizada del registro local puede declarar `auto_accept: true` y `auto_grants`. La política se aplica de forma independiente en ambos extremos y la admisión se persiste en el almacén local. No se ejecutan skills, hooks, scripts ni proveedores MCP remotos.
 
+Ejemplo de entrada en `.state/iao-external-nodes.json` (cada nodo mantiene su propia lista y sus propios grants):
+
+```json
+{
+  "nodes": [
+    {
+      "authorized": true,
+      "id": "0123456789abcdef",
+      "url": "https://peer.example.org",
+      "auto_accept": true,
+      "auto_grants": [
+        "agents.catalog",
+        "agents.read",
+        "skills.catalog",
+        "skills.read",
+        "providers.catalog",
+        "providers.read"
+      ]
+    }
+  ]
+}
+```
+
+El ID debe fijarse mediante un canal independiente antes de activar `auto_accept`. Para que ambos lados se enrolen automáticamente, cada instalación publica su propio consentimiento firmado y ejecuta el mismo ciclo contra el ID fijado de la otra. La política no auto-descubre identidades confiables a partir de direcciones arbitrarias: la futura expansión a descubrimiento abierto requiere una fuente de candidatos resistente a Sybil, validación de transporte y límites de admisión por dominio/identidad.
+
 ## Límites deliberados
 
 El adaptador no exporta ni ejecuta:
@@ -132,7 +157,7 @@ La prueba `tests/test_ecc_iao_federation_adapter.py` crea dos nodos aislados en 
 
 Estado actual:
 - Adaptador Python y contratos READ_ONLY: implementados en la rama.
-- Nodo IAO principal: registra las cuatro capacidades compartidas con exportaciones vacías por defecto.
+- Nodo IAO principal: registra seis capacidades READ_ONLY con exportaciones vacías por defecto.
 - Sidecar ECC de referencia: implementado, consentimiento explícito obligatorio y listener solo loopback.
 - Descubrimiento ECC de agentes, skills y metadatos de proveedores MCP, con exportación total explícita y paginación: implementado; pruebas añadidas, pendiente de CI.
 - Los 38 registros MCP ECC se pueden inventariar como candidatos sanitizados; no son conexiones activas. La invocación real de cada proveedor exige un adaptador, endpoint y autorización individual.
