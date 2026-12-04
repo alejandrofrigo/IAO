@@ -1,8 +1,8 @@
-"""Automatic federation of explicitly consenting public HTTPS IAO peers.
+"""Automatic federation of explicitly consenting HTTPS and Tor IAO peers.
 
-Discovery is only a lead. Enrollment requires a signed publication, an
-explicit remote consent flag, a nonce-bound Ed25519 challenge, a matching
-identity and contract, bounded HTTPS transport, and locally served
+Discovery is only a lead. Enrollment requires a signed publication, explicit
+remote consent, a nonce-bound Ed25519 challenge, a matching identity and
+contract, bounded pinned HTTPS or Tor SOCKS transport, and locally served
 READ_ONLY capabilities. No inbound permissions are granted automatically.
 """
 from __future__ import annotations
@@ -44,10 +44,19 @@ def _origin(value: Any) -> str:
     if not isinstance(value, str) or not 1 <= len(value) <= 2048:
         raise ValueError("INVALID_DISCOVERED_ORIGIN")
     parsed = urlsplit(value)
-    if (parsed.scheme != "https" or not parsed.hostname
-            or parsed.username or parsed.password
-            or parsed.port not in (None, 443)
+    if (not parsed.hostname or parsed.username or parsed.password
             or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+        raise ValueError("INVALID_DISCOVERED_ORIGIN")
+    if parsed.scheme == "http" and parsed.hostname.endswith(".onion"):
+        from omega.federation_transport import _parse_onion_url
+        try:
+            host, port, _ = _parse_onion_url("http://" + parsed.netloc + "/")
+        except Exception as exc:
+            raise ValueError("INVALID_DISCOVERED_ONION_ORIGIN") from exc
+        if port != 80:
+            raise ValueError("INVALID_DISCOVERED_ONION_ORIGIN")
+        return "http://" + host
+    if parsed.scheme != "https" or parsed.port not in (None, 443):
         raise ValueError("INVALID_DISCOVERED_ORIGIN")
     try:
         address = ipaddress.ip_address(parsed.hostname)
@@ -59,9 +68,22 @@ def _origin(value: Any) -> str:
     return "https://" + parsed.netloc
 
 
+def _fetch_peer_json(url: str, *, timeout: float, max_bytes: int):
+    from omega.federation_transport import fetch_onion_json, fetch_public_json
+    if (urlsplit(url).hostname or "").endswith(".onion"):
+        return fetch_onion_json(url, timeout=timeout, max_bytes=max_bytes)
+    return fetch_public_json(url, timeout=timeout, max_bytes=max_bytes)
+
+
+def _post_peer_json(url: str, payload: dict, *, timeout: float, max_bytes: int):
+    from omega.federation_transport import post_federation_json, post_public_json
+    if (urlsplit(url).hostname or "").endswith(".onion"):
+        return post_federation_json(url, payload, timeout=timeout, max_bytes=max_bytes)
+    return post_public_json(url, payload, timeout=timeout, max_bytes=max_bytes)
+
+
 def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
     from omega.federation import verify_identity_challenge
-    from omega.federation_transport import fetch_public_json, post_public_json
 
     origin = _origin(candidate.get("origin"))
     expected_id = candidate.get("node_id")
@@ -69,7 +91,7 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
             or any(ch not in "0123456789abcdef" for ch in expected_id)):
         raise ValueError("DISCOVERY_NODE_ID_INVALID")
 
-    publication = fetch_public_json(
+    publication = _fetch_peer_json(
         origin + "/fed/v1/publication", timeout=8, max_bytes=16_384
     )
     if not isinstance(publication, dict) or not fed_node.verify_publication(publication):
@@ -90,7 +112,7 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
             or abs(now - float(issued)) > 300):
         raise ValueError("PUBLICATION_LEASE_INVALID")
 
-    identity = fetch_public_json(
+    identity = _fetch_peer_json(
         origin + "/fed/v1/identity", timeout=8, max_bytes=4096
     )
     if (not isinstance(identity, dict)
@@ -104,7 +126,7 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
         "v": 1, "from": fed_node.node_id, "to": expected_id,
         "nonce": nonce, "ts": request_ts,
     }
-    status, response = post_public_json(
+    status, response = _post_peer_json(
         origin + "/fed/v1/handshake", challenge,
         timeout=8, max_bytes=4096,
     )
@@ -118,7 +140,7 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
     if not verified.get("ok") or verified.get("peer_id") != expected_id:
         raise ValueError("IDENTITY_CHALLENGE_REJECTED")
 
-    contract = fetch_public_json(
+    contract = _fetch_peer_json(
         origin + "/fed/v1/contract", timeout=8, max_bytes=16_384
     )
     if not isinstance(contract, dict) or contract.get("peer_id") != expected_id:
