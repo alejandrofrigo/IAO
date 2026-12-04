@@ -79,7 +79,6 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
         )
 
     def test_ecc_and_iao_exchange_skills_in_both_directions(self):
-        # IAO also advertises knowledge.search; ECC can record but not invoke it.
         self.assertIn("knowledge.search", self.ecc.peers[self.iao.node_id]["capabilities"])
         self.assertEqual(
             self.ecc.send(self.iao.node_id, self.iao_server.url, "knowledge.search", {})["error"],
@@ -148,11 +147,39 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
     def test_invalid_export_allowlist_is_rejected(self):
         with self.assertRaises(ValueError):
             RepositoryCatalog(self.ecc_root, namespace="ecc", export_skills="research-first")
+        with self.assertRaises(ValueError):
+            RepositoryCatalog(self.ecc_root, namespace="ecc", export_skills=["*", "research-first"])
 
     def test_empty_export_allowlist_exposes_no_private_documents(self):
         catalog = RepositoryCatalog(self.ecc_root, namespace="ecc")
         self.assertEqual(catalog.skills()["items"], [])
         self.assertEqual(catalog.agents()["items"], [])
+
+    def test_wildcard_exports_discover_full_ecc_catalog_including_codex_skills(self):
+        codex_skills = self.ecc_root / ".agents" / "skills"
+        (codex_skills / "api-design").mkdir(parents=True)
+        (codex_skills / "api-design" / "SKILL.md").write_text("# API design\n", encoding="utf-8")
+        (codex_skills / "security-review").mkdir()
+        (codex_skills / "security-review" / "SKILL.md").write_text("# Security review\n", encoding="utf-8")
+        (self.ecc_root / "agents" / "reviewer.md").write_text("# Reviewer\n", encoding="utf-8")
+        catalog = RepositoryCatalog(
+            self.ecc_root, namespace="ecc",
+            export_agents=["*"], export_skills=["*"],
+        )
+        self.assertEqual({item["id"] for item in catalog.agents()["items"]}, {"planner", "reviewer"})
+        self.assertEqual(
+            {item["id"] for item in catalog.skills()["items"]},
+            {"api-design", "security-review"},
+        )
+        self.assertIn("API design", catalog.read_skill("api-design")["content"])
+
+    def test_wildcard_catalog_is_bounded_and_hooks_are_never_discovered(self):
+        catalog = RepositoryCatalog(
+            self.ecc_root, namespace="ecc",
+            export_agents=["*"], export_skills=["*"],
+        )
+        self.assertNotIn("danger", {item["id"] for item in catalog.agents()["items"]})
+        self.assertNotIn("hooks", {item["id"] for item in catalog.skills()["items"]})
 
 
 if __name__ == "__main__":
