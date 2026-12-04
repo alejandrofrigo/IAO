@@ -186,6 +186,7 @@ class RepositoryCatalog:
                     "transport": transport,
                     "requires_credentials": bool(config.get("env") or config.get("headers")),
                     "source": relative,
+                    "untrusted": True,
                 }
                 if parsed and parsed.scheme in {"http", "https"} and endpoint_host:
                     metadata["endpoint_host"] = endpoint_host
