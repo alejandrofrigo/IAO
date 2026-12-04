@@ -6,5 +6,5 @@ window.IAO_API_BASE = "";
 window.IAO_BACKEND_STATUS = "BLOCKED_HOST_REQUIRED";
 window.iaoApiUrl = function (path) {
  if (!window.IAO_API_BASE) throw new Error("IAO_BACKEND_NOT_CONNECTED");
- return new URL(String(path).replace(/^\\/+/, ""), window.IAO_API_BASE + "/").toString();
+ return new URL(String(path).replace(/^\/+/, ""), window.IAO_API_BASE + "/").toString();
 };
