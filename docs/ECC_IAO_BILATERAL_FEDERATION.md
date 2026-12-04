@@ -20,7 +20,7 @@ Ambos lados usan el protocolo federado Ed25519 existente de IAO:
 - Endpoints fijados, lease, revocación, protección anti-replay, cuotas y auditoría.
 - Los resultados remotos se devuelven como datos no confiables, incluso si su firma es válida.
 
-Los nombres de capacidad son neutrales e iguales en ambos lados para que la misma operación pueda llamarse en ambas direcciones:
+Los nombres de capacidad son neutrales e iguales en ambos lados para que la misma operación pueda llamarse en ambas direcciones. Un nodo puede anunciar capacidades que el otro no implementa; ese anuncio es solo metadato. Cada nodo solo puede invocar capacidades presentes en su propia allowlist local, y solo puede conceder entradas READ_ONLY que existan en su propio registro. Por eso ECC puede ignorar `knowledge.search` si no lo implementa sin rechazar toda la identidad IAO:
 
 | Capacidad | Efecto | Contenido |
 |---|---|---|
