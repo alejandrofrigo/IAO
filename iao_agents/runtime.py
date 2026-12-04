@@ -8,17 +8,38 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Iterable
 
-from .kernel import DEFAULT_AGENTS, DirectiveRejected
+from .kernel import DirectiveRejected
 
 MAX_SKILL_BYTES = 16_000
 MAX_SYSTEM_BYTES = 48_000
+CHAT_AGENT_IDS = frozenset({
+    "orchestrator", "architect", "builder", "test_engineer", "reviewer",
+    "security_auditor", "recovery_operator", "researcher", "memory_curator",
+    "operations_engineer", "federation_engineer", "provider_router",
+})
+CHAT_SKILL_IDS = frozenset({
+    "iao-plan-test-implement-review", "iao-security-gate", "iao-recovery-checkpoint",
+    "continuous-learning-v2", "agent-evaluation", "parallel-worktrees",
+    "context-budget", "research-first",
+})
 
 class AgentRuntime:
     def __init__(self, root: str | Path | None = None) -> None:
         self.root = Path(root) if root is not None else Path(__file__).resolve().parent.parent
         self.agent_dir = self.root / "agents"
         self.skill_dir = self.root / "skills"
-        self.profiles = {p.agent_id: p for p in DEFAULT_AGENTS}
+
+    @staticmethod
+    def validate_selection(agent_id: Any, skill_ids: Any) -> tuple[str, tuple[str, ...]]:
+        if not isinstance(agent_id, str) or agent_id not in CHAT_AGENT_IDS:
+            raise DirectiveRejected("AGENT_PROFILE_NOT_ALLOWLISTED")
+        if not isinstance(skill_ids, list) or len(skill_ids) > 5:
+            raise DirectiveRejected("INVALID_SKILL_SELECTION")
+        if any(not isinstance(item, str) or item not in CHAT_SKILL_IDS for item in skill_ids):
+            raise DirectiveRejected("SKILL_NOT_ALLOWLISTED")
+        if len(set(skill_ids)) != len(skill_ids):
+            raise DirectiveRejected("DUPLICATE_SKILL_ID")
+        return agent_id, tuple(skill_ids)
 
     @staticmethod
     def _safe_markdown(path: Path, limit: int) -> str:
@@ -36,16 +57,8 @@ class AgentRuntime:
             raise DirectiveRejected("AGENT_RESOURCE_ENCODING_INVALID") from None
 
     def system_instruction(self, agent_id: str, skill_ids: Iterable[str] = ()) -> str:
-        profile = self.profiles.get(agent_id)
-        if profile is None:
-            raise DirectiveRejected("AGENT_PROFILE_NOT_ALLOWLISTED")
-        if len(tuple(skill_ids)) > 5:
-            raise DirectiveRejected("TOO_MANY_SKILLS")
-        # Only exact registered identifiers are accepted; never interpolate paths.
-        skill_ids = tuple(skill_ids)
-        if len(set(skill_ids)) != len(skill_ids):
-            raise DirectiveRejected("DUPLICATE_SKILL_ID")
-        role_path = self.agent_dir / f"iao-{profile.agent_id.replace('_', '-')}.md"
+        agent_id, skill_ids = self.validate_selection(agent_id, list(skill_ids))
+        role_path = self.agent_dir / f"iao-{agent_id.replace('_', '-')}.md"
         role = self._safe_markdown(role_path, 12_000)
         sections = [
             "IAO AGENT RUNTIME POLICY V1",
@@ -54,11 +67,9 @@ class AgentRuntime:
             "Never claim that code was changed, tests passed, a deployment occurred, or a service is running unless the host supplied direct evidence.",
             "Do not request, reveal, store, or print credentials, private keys, signatures, or tokens.",
             "Do not execute or recommend unreviewed model-generated shell/code. Privileged actions require separate human approval.",
-            f"ROLE ID: {profile.agent_id}\nROLE CONTRACT (reviewed repository content):\n{role}",
+            f"ROLE ID: {agent_id}\nROLE CONTRACT (reviewed repository content):\n{role}",
         ]
         for skill_id in skill_ids:
-            if not isinstance(skill_id, str) or not skill_id.replace("-", "").isalnum() or len(skill_id) > 64:
-                raise DirectiveRejected("INVALID_SKILL_ID")
             skill = self._safe_markdown(self.skill_dir / skill_id / "SKILL.md", MAX_SKILL_BYTES)
             sections.append(f"SKILL ID: {skill_id}\nSKILL CONTRACT (reviewed repository content):\n{skill}")
         instruction = "\n\n---\n\n".join(sections)
