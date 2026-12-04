@@ -72,6 +72,7 @@ def accept_peer(
         raise ValueError("LOCAL_REPOSITORY_ROOT_INVALID")
     if state_dir.is_symlink() or not state_dir.is_dir():
         raise ValueError("LOCAL_STATE_DIRECTORY_MUST_EXIST")
+    os.chmod(state_dir, 0o700)
     audit_key_env = os.environ.get("AUDIT_HMAC_KEY", "").encode("utf-8")
     audit_key_path = state_dir / "federation-enrollment-audit.key"
     if audit_key_env:
