@@ -43,7 +43,7 @@ class AgentRuntime:
 
     @staticmethod
     def _safe_markdown(path: Path, limit: int) -> str:
-        if path.is_symlink() or not path.is_file():
+        if path.is_symlink() or path.parent.is_symlink() or path.parent.parent.is_symlink() or not path.is_file():
             raise DirectiveRejected("AGENT_RESOURCE_UNAVAILABLE")
         resolved = path.resolve(strict=True)
         if not resolved.is_relative_to(path.parent.resolve(strict=True)):
