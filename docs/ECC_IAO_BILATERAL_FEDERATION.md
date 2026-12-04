@@ -28,6 +28,8 @@ Los nombres de capacidad son neutrales e iguales en ambos lados para que la mism
 | `agents.read` | READ_ONLY | Contenido Markdown de un agente exportado y su SHA-256 |
 | `skills.catalog` | READ_ONLY | IDs y hashes de skills Markdown exportadas |
 | `skills.read` | READ_ONLY | Contenido Markdown de una skill exportada y su SHA-256 |
+| `providers.catalog` | READ_ONLY | Metadatos MCP sanitizados, sin secretos ni URLs completas |
+| `providers.read` | READ_ONLY | Metadatos de un proveedor MCP no confiables |
 
 El campo `namespace` de la respuesta identifica si el documento procede de `ecc` o `iao`.
 
@@ -38,7 +40,7 @@ El campo `namespace` de la respuesta identifica si el documento procede de `ecc`
 
 `build_repository_node(store, registry, repository_root, namespace=..., export_agents=..., export_skills=...)` crea un `omega.federation.Node` que expone únicamente esas capacidades READ_ONLY y los documentos que figuran en las allowlists explícitas. Las allowlists están vacías por defecto.
 
-El servidor IAO ya registra estas capacidades en su nodo federado. Solo publica datos cuando el operador define `IAO_FEDERATION_EXPORT_AGENTS`, `IAO_FEDERATION_EXPORT_SKILLS` y/o `IAO_FEDERATION_EXPORT_PROVIDERS` en el entorno del servidor. Si las variables están vacías (valor predeterminado), los catálogos no revelan datos.
+El servidor IAO ya registra las seis capacidades en su nodo federado. Solo publica datos cuando el operador define `IAO_FEDERATION_EXPORT_AGENTS`, `IAO_FEDERATION_EXPORT_SKILLS` y/o `IAO_FEDERATION_EXPORT_PROVIDERS` en el entorno del servidor. Si las variables están vacías (valor predeterminado), los catálogos no revelan datos.
 
 Ejemplo de uso en un sidecar ECC operado por su propietario:
 
@@ -85,6 +87,31 @@ El protocolo exige dos autorizaciones independientes:
 La función existente `Node.enroll_verified_publication(..., granted_capabilities=...)` ejecuta la validación criptográfica de publicación/challenge y registra el contrato. No se debe invocar automáticamente al descubrir un candidato. El servidor IAO actual y el sidecar ECC publican el documento firmado en `/.well-known/iao-federation.json` y atienden el challenge en `/fed/v1/handshake`.
 
 **Advertencia de transporte:** la prueba de posesión Ed25519 no demuestra por sí sola que exista mTLS ni que el operador del endpoint sea la persona/organización esperada. La documentación de federación mantiene bloqueado el auto-enrolamiento externo mientras no se integre una atestación de transporte confiable ligada a la conexión real. No habilitar el peer público solo por recibir una firma válida.
+
+## Aceptación real por cada operador
+
+La aceptación no se hace desde un catálogo ni desde un tercero. Cada lado ejecuta localmente el mismo enrolador, usando su propia identidad Ed25519 y su propio almacén de peers. El enrolador verifica la publicación firmada, exige el consentimiento remoto, compara el node ID con un pin obtenido por un canal independiente, completa un challenge fresco y persiste únicamente los grants READ_ONLY que el operador local selecciona.
+
+En cada host, con el checkout IAO instalado:
+
+```bash
+python -m tools.ecc_federation_enroll \
+  --namespace ecc \
+  --repository-root /ruta/al/checkout/ECC \
+  --state-dir /var/lib/ecc-iao \
+  --remote-origin https://origen-publico-del-otro-nodo \
+  --expected-node-id NODE_ID_CONFIRMADO_FUERA_DE_BANDA \
+  --grant agents.catalog \
+  --grant agents.read \
+  --grant skills.catalog \
+  --grant skills.read \
+  --grant providers.catalog \
+  --grant providers.read
+```
+
+En el host IAO se ejecuta con `--namespace iao`, `--repository-root` apuntando al checkout IAO y `--state-dir` igual al valor real de `OMEGA_STATE_DIR`. En el host ECC se usa el directorio de estado del sidecar (`IAO_ECC_STATE_DIR`, por defecto `/var/lib/ecc-iao`). El `--remote-origin` y `--expected-node-id` siempre identifican al otro nodo, no al local. Los grants son permisos de lectura que ESTE operador concede al peer remoto.
+
+El enrolador no crea una aceptación en nombre del otro operador. Su salida `LOCAL_ACCEPTANCE_PERSISTED` significa que solo el lado local aceptó y guardó al peer; el campo `remote_side_accepted` permanece en `false` hasta que el otro operador repita el proceso. Tras modificar el archivo de peers, hay que reiniciar el proceso local de federación para que cargue el nuevo contrato. No se ejecutan skills, hooks, scripts ni proveedores MCP remotos.
 
 ## Límites deliberados
 
