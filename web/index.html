@@ -83,6 +83,15 @@ button:disabled{opacity:.5}
         throw new Error("INVALID_CONVERSATION");
       }
       conversationId = conversation.conversation_id;
+      let phoneBound = false;
+      try {
+        const operatorStatus = await request("/v1/operator/session/status");
+        phoneBound = operatorStatus.authority === "IDENTITY_BOUND_READ_ONLY";
+      } catch (_) {
+        // Missing identity proof never exposes privileged queued-agent controls.
+      }
+      agentProfileEl.hidden = !phoneBound;
+      agentProfileLabel.hidden = !phoneBound;
       messagesEl.replaceChildren();
       messageEl.disabled = false;
       sendBtn.disabled = false;
@@ -102,6 +111,8 @@ button:disabled{opacity:.5}
     messagesEl.replaceChildren();
     messageEl.disabled = true;
     sendBtn.disabled = true;
+    agentProfileEl.hidden = true;
+    agentProfileLabel.hidden = true;
     window.dispatchEvent(new Event("iao-session-changed"));
     status("Identidad revocada. La sesión de operador se ha cerrado.");
   };
@@ -148,6 +159,8 @@ button:disabled{opacity:.5}
         // is not configured; absence of evidence never grants authority.
       }
       messagesEl.replaceChildren();
+      agentProfileEl.hidden = true;
+      agentProfileLabel.hidden = true;
       messageEl.disabled = false;
       sendBtn.disabled = false;
       status(authority === "GUEST_READ_ONLY"
