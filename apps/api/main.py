@@ -459,6 +459,24 @@ def federation_inventory(request: Request):
         from omega.external_network import build_network
         state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
         snapshot = build_network(state_dir / "external-network").inventory_snapshot()
+        # A discovered candidate becomes verified in this view only when the
+        # federation node has a persisted, non-revoked Ed25519 enrollment.
+        node = _get_federation_node()
+        verified = 0
+        for candidate in snapshot["candidates"]:
+            peer = node.peers.get(candidate.get("node_id"))
+            if isinstance(peer, dict) and not peer.get("revoked"):
+                candidate["status"] = "IDENTITY_VERIFIED"
+                candidate["identity_verified"] = True
+                candidate["enrolled"] = True
+                candidate["granted_capabilities"] = list(
+                    peer.get("granted_capabilities", [])
+                )
+                verified += 1
+        snapshot["counts"]["identity_verified_candidates"] = verified
+        snapshot["counts"]["unverified_candidates"] = (
+            snapshot["counts"]["discovered_candidates"] - verified
+        )
         return _federation_json(200, snapshot)
     except ApiError as exc:
         return _federation_json(exc.status, {"error": exc.code})
