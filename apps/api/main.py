@@ -517,9 +517,9 @@ def ready():
             payload["reason"] = "PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED"
             return JSONResponse(status_code=503, content=payload)
 
-    # Infrastructure readiness is not equivalent to full production readiness:
-    # privileged commands and independent federation remain explicit gates.
-    payload["status"] = "degraded"
+    # Partial infrastructure health is not production readiness. Keep liveness
+    # available, but fail readiness until the production gates are actually met.
+    payload["status"] = "not_ready"
     payload["production_gates"] = {
         "device_identity_verification": "integrated_read_only",
         "operator_session_association": "api_available_read_only",
@@ -537,7 +537,8 @@ def ready():
             else "not_configured"
         ),
     }
-    return JSONResponse(status_code=200, content=payload)
+    payload["reason"] = "PRODUCTION_GATES_INCOMPLETE"
+    return JSONResponse(status_code=503, content=payload)
 
 
 @app.post("/v1/device/enroll")
