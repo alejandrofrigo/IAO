@@ -10,6 +10,7 @@ on:
       - "tests/test_build_supervisor.py"
       - "tests/test_iao_agent_kernel.py"
       - "tests/test_iao_agent_runtime.py"
+      - "tests/test_queued_chat.py"
       - "omega/service.py"
       - "omega/task_worker.py"
       - "Dockerfile.iao-build-supervisor"
