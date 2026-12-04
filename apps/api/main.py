@@ -447,6 +447,25 @@ async def federation_message(request: Request):
         return _federation_json(503, {"error": "FEDERATION_UNAVAILABLE"})
 
 
+
+@app.get("/fed/v1/inventory")
+def federation_inventory(request: Request):
+    """Operator-only inventory; discovery is not trust or federation readiness."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        from omega.external_network import build_network
+        state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+        snapshot = build_network(state_dir / "external-network").inventory_snapshot()
+        return _federation_json(200, snapshot)
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except Exception:
+        return _federation_json(503, {"error": "NETWORK_INVENTORY_UNAVAILABLE"})
+
+
 @app.get("/health/live")
 def live() -> dict[str, str]:
     return {"status": "live"}
