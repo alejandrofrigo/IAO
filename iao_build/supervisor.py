@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 LOG = logging.getLogger("iao.build")
-DEFAULT_ALLOWLIST = frozenset({"self_check", "run_tests", "build_container", "checkpoint"})
+DEFAULT_ALLOWLIST = frozenset({"self_check", "run_tests", "build_container", "checkpoint", "plan", "review", "security_audit"})
 
 @dataclass(frozen=True)
 class Task:
