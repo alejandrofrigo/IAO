@@ -3,10 +3,13 @@ services:
     name: iao-federation-core
     env: python
     plan: free
-    buildCommand: pip install -r requirements.txt
+    buildCommand: pip install '.[p2p,tor]'
     startCommand: uvicorn apps.api.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health/live
     envVars:
       - key: PYTHON_VERSION
-        value: 3.11.0
+        value: 3.12.0
+      - key: IAO_CORS_ORIGINS
+        value: https://alejandrofrigo.github.io
       - key: DEEPSEEK_API_KEY
         sync: false
