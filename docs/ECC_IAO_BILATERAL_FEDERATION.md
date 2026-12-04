@@ -88,7 +88,9 @@ La función existente `Node.enroll_verified_publication(..., granted_capabilitie
 
 **Advertencia de transporte:** la prueba de posesión Ed25519 no demuestra por sí sola que exista mTLS ni que el operador del endpoint sea la persona/organización esperada. La documentación de federación mantiene bloqueado el auto-enrolamiento externo mientras no se integre una atestación de transporte confiable ligada a la conexión real. No habilitar el peer público solo por recibir una firma válida.
 
-El worker `federation_autojoin` ejecuta admisión automática basada en política. Cada candidato debe figurar en `.state/iao-external-nodes.json` con `authorized: true`, un ID de nodo fijado fuera de banda, `auto_accept: true` y una lista local `auto_grants`. El worker comprueba publicación Ed25519, consentimiento remoto firmado, endpoint exacto, lease y challenge fresco antes de persistir al peer. Sin `auto_accept`, queda pendiente; si falla una comprobación, queda en cuarentena y se reintenta en el siguiente ciclo. El nodo ECC sidecar también inicia el worker. Para que la integración sea bilateral y automática, ambos nodos deben habilitar su propia política y descubrirse mutuamente. La autorización local de un lado nunca se interpreta como aceptación del otro.
+La ruta principal de admisión abierta es `omega.federation_autonomous.run_discovered_cycle`, invocada por el worker `omega.external_network` en IAO y ahora también en el sidecar ECC. Los candidatos descubiertos por fuentes HTTPS públicas y directorios firmados se someten a publicación Ed25519, consentimiento remoto firmado, identidad/contrato coincidentes, lease vigente y challenge fresco. Cuando pasan, se enrolan automáticamente con **cero permisos entrantes concedidos**; la red puede consultar únicamente las capacidades READ_ONLY que el nodo anuncia y que el cliente local implementa. No se ejecutan acciones remotas. La ruta `federation_autojoin` adicional permite autoaceptación de peers fijados localmente con `authorized: true`, `auto_accept: true` y `auto_grants` configurados por la política local. Ambos caminos son autónomos y auditados.
+
+La admisión abierta cubre nodos federados con endpoint HTTPS público descubierto y verificado. Los peers libp2p DHT sin endpoint federado y los anuncios Tor .onion permanecen en inventario no verificado: todavía falta el handshake de federación sobre esos transportes. El descubrimiento de Internet no puede garantizar encontrar literalmente todos los nodos existentes; procesa las fuentes conectadas y los candidatos que anuncian participación.
 
 ## Aceptación real por cada operador
 
@@ -158,11 +160,12 @@ La prueba `tests/test_ecc_iao_federation_adapter.py` crea dos nodos aislados en 
 Estado actual:
 - Adaptador Python y contratos READ_ONLY: implementados en la rama.
 - Nodo IAO principal: registra seis capacidades READ_ONLY con exportaciones vacías por defecto.
-- Sidecar ECC de referencia: implementado, consentimiento explícito obligatorio y listener solo loopback.
+- Sidecar ECC de referencia: implementado, consentimiento explícito obligatorio, listener solo loopback y worker de descubrimiento/admisión autónoma.
 - Descubrimiento ECC de agentes, skills y metadatos de proveedores MCP, con exportación total explícita y paginación: implementado; pruebas añadidas, pendiente de CI.
 - Los 38 registros MCP ECC se pueden inventariar como candidatos sanitizados; no son conexiones activas. La invocación real de cada proveedor exige un adaptador, endpoint y autorización individual.
 - ECC upstream desplegado como sidecar: **BLOCKED_EXTERNAL_ECC_NODE_REQUIRED**.
-- Auto-admisión automática: **implementada bajo política local explícita y consentimiento remoto firmado; pendiente de CI**.
+- Auto-admisión automática de candidatos HTTPS descubiertos: **implementada; cero permisos entrantes concedidos automáticamente**.
+- Auto-admisión configurada con grants READ_ONLY locales: **implementada; pendiente de CI**.
 - Conectividad pública/Tor entre los dos hosts: **NO VERIFICADA**.
 - Ejecución de skills/hooks entre nodos: **DENEGADA POR DISEÑO**.
 
