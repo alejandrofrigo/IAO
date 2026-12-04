@@ -28,7 +28,8 @@ from omega.federation_transport import (
     post_public_federation_handshake,
 )
 from omega.store import Store
-from omega.tools.registry import ToolRegistry
+from omega.tools.knowledge_search import KnowledgeCorpus
+from omega.tools.registry import ToolRegistry, ToolSpec
 
 
 def _origin(value: str) -> str:
@@ -112,6 +113,14 @@ def accept_peer(
             "IAO_FEDERATION_EXPORT_PROVIDERS" if namespace == "iao" else "IAO_ECC_EXPORT_PROVIDERS", ""
         ).split(",") if x.strip()],
     )
+    if namespace == "iao":
+        corpus_dir = Path(os.environ.get("OMEGA_CORPUS_DIR", str(ROOT / "docs/corpus")))
+        corpus = KnowledgeCorpus(corpus_dir)
+        registry.register(ToolSpec(
+            "knowledge.search", "1.0.0", "knowledge.search", "READ_ONLY", 2.0,
+            KnowledgeCorpus.validate_input, corpus.run, corpus.verify,
+        ))
+        capabilities = (*capabilities, "knowledge.search")
     if any(cap not in capabilities for cap in grants):
         raise ValueError("GRANT_NOT_IN_LOCAL_READ_ONLY_ALLOWLIST")
 
