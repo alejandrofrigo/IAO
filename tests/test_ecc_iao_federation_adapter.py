@@ -145,6 +145,10 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 catalog.read_skill(value)
 
+    def test_invalid_export_allowlist_is_rejected(self):
+        with self.assertRaises(ValueError):
+            RepositoryCatalog(self.ecc_root, namespace="ecc", export_skills="research-first")
+
     def test_empty_export_allowlist_exposes_no_private_documents(self):
         catalog = RepositoryCatalog(self.ecc_root, namespace="ecc")
         self.assertEqual(catalog.skills()["items"], [])
