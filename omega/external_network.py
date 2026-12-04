@@ -144,7 +144,8 @@ def _provisional_member(raw: Any, source: str) -> dict[str, Any] | None:
         "identity_hint_sha256": hashlib.sha256(identity.encode()).hexdigest(),
         "origin": _safe_origin(locator), "status": "PROVISIONAL_MEMBER",
         "assimilation": "AUTOMATIC_PROVISIONAL", "first_seen": now,
-        "last_seen": now, "protocol_compatible": False,
+        "last_seen": now, "protocol_advertised": raw.get("protocol") if isinstance(raw.get("protocol"), str) else None,
+        "protocol_compatible": raw.get("protocol") == "iao-federation",
         "identity_verified": False, "granted_capabilities": [],
         "remote_code_execution": False, "private_data_access": False,
     }
