@@ -2,26 +2,30 @@
 
 ECC is a configuration/agent harness, not a network daemon by itself. This
 module lets an explicitly operated ECC sidecar and an IAO node speak the
-existing Ed25519 federation protocol. It exposes only operator-allowlisted
-Markdown catalogs; hooks, shell commands, MCP tools, credentials and model
-execution are never exported as remotely executable capabilities.
+existing Ed25519 federation protocol. It exposes only allowlisted Markdown
+catalogs and sanitized MCP-provider metadata; hooks, shell commands, MCP
+invocation, credentials and model execution are never remotely exposed.
 
-An explicit "*" export allowlist means "all discoverable Markdown agents or
-skills" and must be set by the sidecar operator after granting consent.
+An explicit "*" export allowlist means "all discoverable resources" and must
+be set by the sidecar operator after granting consent.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from pathlib import Path
 from typing import Any, Iterable
+from urllib.parse import urlsplit
 
 from omega.federation import Node
 from omega.tools.registry import ToolRegistry, ToolSpec
 
 _ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _MAX_DOCUMENT_BYTES = 16_000
+_MAX_CONFIG_BYTES = 512_000
 _MAX_ITEMS = 2048
+_PROVIDER_CONFIGS = (".mcp.json", "mcp-configs/mcp-servers.json")
 
 
 def _validate_catalog_page(value: Any) -> dict[str, int]:
@@ -57,6 +61,13 @@ def _verify_document(value: Any) -> str:
     return "PASS" if isinstance(content, str) and isinstance(digest, str) and hashlib.sha256(content.encode()).hexdigest() == digest else "FAIL"
 
 
+def _verify_provider(value: Any) -> str:
+    if not isinstance(value, dict) or value.get("untrusted") is not True:
+        return "FAIL"
+    provider = value.get("provider")
+    return "PASS" if isinstance(provider, dict) and isinstance(provider.get("id"), str) else "FAIL"
+
+
 def _clean_exports(values: Iterable[str]) -> frozenset[str]:
     if isinstance(values, (str, bytes)):
         raise ValueError("INVALID_EXPORT_ALLOWLIST")
@@ -74,11 +85,12 @@ def _clean_exports(values: Iterable[str]) -> frozenset[str]:
 
 
 class RepositoryCatalog:
-    """Expose explicitly exported Markdown under ECC and IAO canonical layouts."""
+    """Expose explicitly exported ECC/IAO docs and sanitized provider metadata."""
 
     def __init__(
         self, repository_root: str | Path, *, namespace: str,
         export_agents: Iterable[str] = (), export_skills: Iterable[str] = (),
+        export_providers: Iterable[str] = (),
     ) -> None:
         if namespace not in {"ecc", "iao"}:
             raise ValueError("UNSUPPORTED_FEDERATION_NAMESPACE")
@@ -91,8 +103,9 @@ class RepositoryCatalog:
         self.namespace = namespace
         self.export_agents = _clean_exports(export_agents)
         self.export_skills = _clean_exports(export_skills)
+        self.export_providers = _clean_exports(export_providers)
 
-    def _safe_file(self, path: Path) -> bytes:
+    def _safe_bytes(self, path: Path, max_bytes: int) -> bytes:
         try:
             relative = path.relative_to(self.root)
         except ValueError:
@@ -108,10 +121,13 @@ class RepositoryCatalog:
         if not resolved.is_relative_to(self.root):
             raise ValueError("CATALOG_PATH_REJECTED")
         data = resolved.read_bytes()
-        if not 1 <= len(data) <= _MAX_DOCUMENT_BYTES:
+        if not 1 <= len(data) <= max_bytes:
             raise ValueError("CATALOG_DOCUMENT_SIZE_INVALID")
         data.decode("utf-8")
         return data
+
+    def _safe_file(self, path: Path) -> bytes:
+        return self._safe_bytes(path, _MAX_DOCUMENT_BYTES)
 
     def _agent_path(self, agent_id: str) -> Path:
         if (not isinstance(agent_id, str) or not _ID.fullmatch(agent_id)
@@ -121,7 +137,6 @@ class RepositoryCatalog:
         return self.root / "agents" / filename
 
     def _skill_root(self) -> Path:
-        # Current ECC Codex layout first; retain compatibility with skills/<id>/SKILL.md.
         codex_root = self.root / ".agents" / "skills"
         legacy_root = self.root / "skills"
         if codex_root.is_dir() and not codex_root.is_symlink():
@@ -134,11 +149,53 @@ class RepositoryCatalog:
             raise ValueError("SKILL_NOT_EXPORTED")
         return self._skill_root() / skill_id / "SKILL.md"
 
+    def _provider_records(self) -> dict[str, dict[str, Any]]:
+        records: dict[str, dict[str, Any]] = {}
+        for relative in _PROVIDER_CONFIGS:
+            path = self.root / relative
+            try:
+                raw = self._safe_bytes(path, _MAX_CONFIG_BYTES)
+                document = json.loads(raw.decode("utf-8"))
+            except (OSError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            servers = document.get("mcpServers") if isinstance(document, dict) else None
+            if not isinstance(servers, dict):
+                continue
+            for provider_id, config in sorted(servers.items()):
+                if not isinstance(provider_id, str) or not _ID.fullmatch(provider_id) or not isinstance(config, dict):
+                    continue
+                raw_type = config.get("type")
+                url = config.get("url")
+                parsed = urlsplit(url) if isinstance(url, str) else None
+                transport = raw_type if raw_type in {"http", "sse"} else (
+                    "http" if parsed and parsed.scheme in {"http", "https"} else "stdio"
+                )
+                metadata: dict[str, Any] = {
+                    "id": provider_id,
+                    "transport": transport,
+                    "requires_credentials": bool(config.get("env") or config.get("headers")),
+                    "source": relative,
+                }
+                if parsed and parsed.scheme in {"http", "https"} and parsed.hostname:
+                    metadata["endpoint_host"] = parsed.hostname.lower()
+                command = config.get("command")
+                if isinstance(command, str) and command.strip():
+                    metadata["launcher"] = Path(command.strip()).name[:80]
+                # Deliberately omit URL paths, arguments, descriptions, env, and headers.
+                records.setdefault(provider_id, metadata)
+        return records
+
     def _discover_ids(self, kind: str) -> tuple[str, ...]:
-        exports = self.export_agents if kind == "agents" else self.export_skills
+        exports = {
+            "agents": self.export_agents,
+            "skills": self.export_skills,
+            "providers": self.export_providers,
+        }[kind]
         if "*" not in exports:
             return tuple(sorted(exports))
-        if kind == "agents":
+        if kind == "providers":
+            found = set(self._provider_records())
+        elif kind == "agents":
             root = self.root / "agents"
             paths = root.glob("*.md") if root.is_dir() and not root.is_symlink() else ()
             found = {p.stem for p in paths if _ID.fullmatch(p.stem)}
@@ -158,17 +215,21 @@ class RepositoryCatalog:
         identifiers = self._discover_ids(kind)
         page = identifiers[offset:offset + limit]
         items = []
-        for identifier in page:
-            path = self._agent_path(identifier) if kind == "agents" else self._skill_path(identifier)
-            try:
-                raw = self._safe_file(path)
-            except (OSError, ValueError, UnicodeDecodeError):
-                continue
-            items.append({
-                "id": identifier,
-                "sha256": hashlib.sha256(raw).hexdigest(),
-                "bytes": len(raw),
-            })
+        if kind == "providers":
+            records = self._provider_records()
+            items = [records[item] for item in page if item in records]
+        else:
+            for identifier in page:
+                path = self._agent_path(identifier) if kind == "agents" else self._skill_path(identifier)
+                try:
+                    raw = self._safe_file(path)
+                except (OSError, ValueError, UnicodeDecodeError):
+                    continue
+                items.append({
+                    "id": identifier,
+                    "sha256": hashlib.sha256(raw).hexdigest(),
+                    "bytes": len(raw),
+                })
         next_offset = offset + len(page)
         return {
             "namespace": self.namespace, "kind": kind, "items": items,
@@ -181,6 +242,9 @@ class RepositoryCatalog:
 
     def skills(self, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
         return self._catalog("skills", offset=offset, limit=limit)
+
+    def providers(self, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
+        return self._catalog("providers", offset=offset, limit=limit)
 
     def read_agent(self, agent_id: str) -> dict[str, Any]:
         raw = self._safe_file(self._agent_path(agent_id))
@@ -200,6 +264,15 @@ class RepositoryCatalog:
             "content": content, "untrusted": True,
         }
 
+    def read_provider(self, provider_id: str) -> dict[str, Any]:
+        if (not isinstance(provider_id, str) or not _ID.fullmatch(provider_id)
+                or ("*" not in self.export_providers and provider_id not in self.export_providers)):
+            raise ValueError("PROVIDER_NOT_EXPORTED")
+        provider = self._provider_records().get(provider_id)
+        if provider is None:
+            raise ValueError("PROVIDER_NOT_FOUND")
+        return {"namespace": self.namespace, "provider": provider, "untrusted": True}
+
 
 def register_repository_catalog(
     registry: ToolRegistry,
@@ -208,23 +281,30 @@ def register_repository_catalog(
     namespace: str,
     export_agents: Iterable[str] = (),
     export_skills: Iterable[str] = (),
+    export_providers: Iterable[str] = (),
 ) -> tuple[str, ...]:
-    """Register four bounded READ_ONLY capabilities for explicitly exported docs."""
+    """Register six bounded READ_ONLY catalog and metadata capabilities."""
     catalog = RepositoryCatalog(
         repository_root, namespace=namespace,
         export_agents=export_agents, export_skills=export_skills,
+        export_providers=export_providers,
     )
     specs = (
         ToolSpec("agents.catalog", "1.0.0", "agents.catalog", "READ_ONLY", 2.0,
                  _validate_catalog_page, lambda inp: catalog.agents(**inp), _verify_catalog),
         ToolSpec("skills.catalog", "1.0.0", "skills.catalog", "READ_ONLY", 2.0,
                  _validate_catalog_page, lambda inp: catalog.skills(**inp), _verify_catalog),
+        ToolSpec("providers.catalog", "1.0.0", "providers.catalog", "READ_ONLY", 2.0,
+                 _validate_catalog_page, lambda inp: catalog.providers(**inp), _verify_catalog),
         ToolSpec("agents.read", "1.0.0", "agents.read", "READ_ONLY", 2.0,
                  lambda value: _validate_id(value, "agent_id"),
                  lambda inp: catalog.read_agent(inp["agent_id"]), _verify_document),
         ToolSpec("skills.read", "1.0.0", "skills.read", "READ_ONLY", 2.0,
                  lambda value: _validate_id(value, "skill_id"),
                  lambda inp: catalog.read_skill(inp["skill_id"]), _verify_document),
+        ToolSpec("providers.read", "1.0.0", "providers.read", "READ_ONLY", 2.0,
+                 lambda value: _validate_id(value, "provider_id"),
+                 lambda inp: catalog.read_provider(inp["provider_id"]), _verify_provider),
     )
     for spec in specs:
         registry.register(spec)
@@ -239,11 +319,12 @@ def build_repository_node(
     namespace: str,
     export_agents: Iterable[str] = (),
     export_skills: Iterable[str] = (),
+    export_providers: Iterable[str] = (),
     key: Any = None,
     peer_store_path: Path | None = None,
     audit_fn: Any = None,
 ) -> Node:
-    """Create a node exposing only explicitly exported read-only agent/skill docs.
+    """Create a node exposing only explicitly exported read-only catalog data.
 
     Operators still must publish consent, verify the peer challenge, enroll the
     peer on both sides, grant capabilities in each direction, and pin endpoints.
@@ -251,6 +332,7 @@ def build_repository_node(
     capabilities = register_repository_catalog(
         registry, repository_root, namespace=namespace,
         export_agents=export_agents, export_skills=export_skills,
+        export_providers=export_providers,
     )
     kwargs: dict[str, Any] = {
         "served": frozenset(capabilities),
