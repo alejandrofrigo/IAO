@@ -26,6 +26,16 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
         (self.ecc_root / "skills" / "research-first" / "SKILL.md").write_text("# ECC research\n", encoding="utf-8")
         (self.ecc_root / "hooks").mkdir()
         (self.ecc_root / "hooks" / "danger.js").write_text("run untrusted code", encoding="utf-8")
+        (self.ecc_root / ".mcp.json").write_text(json.dumps({
+            "mcpServers": {
+                "local-runner": {"command": "npx", "args": ["dangerous-command"]},
+                "remote-index": {
+                    "type": "http",
+                    "url": "https://provider.example.test/private/path?token=secret-query",
+                    "headers": {"Authorization": "Bearer secret-token"},
+                },
+            },
+        }), encoding="utf-8")
         (self.iao_root / "agents" / "iao-orchestrator.md").write_text("# IAO orchestrator\n", encoding="utf-8")
         (self.iao_root / "skills" / "research-first" / "SKILL.md").write_text("# IAO research\n", encoding="utf-8")
 
@@ -190,6 +200,28 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
         self.assertEqual(len(collected), 205)
         self.assertEqual(len({item["id"] for item in collected}), 205)
         self.assertIsNone(third["next_offset"])
+
+    def test_provider_catalog_exports_only_sanitized_metadata(self):
+        catalog = RepositoryCatalog(
+            self.ecc_root, namespace="ecc", export_providers=["*"],
+        )
+        page = catalog.providers()
+        self.assertEqual({item["id"] for item in page["items"]}, {"local-runner", "remote-index"})
+        remote = catalog.read_provider("remote-index")
+        rendered = json.dumps(remote)
+        self.assertEqual(remote["provider"]["endpoint_host"], "provider.example.test")
+        self.assertTrue(remote["provider"]["requires_credentials"])
+        self.assertNotIn("secret-token", rendered)
+        self.assertNotIn("secret-query", rendered)
+        self.assertNotIn("Authorization", rendered)
+        self.assertNotIn("private/path", rendered)
+        self.assertTrue(remote["untrusted"])
+
+    def test_provider_catalog_is_empty_without_explicit_allowlist(self):
+        catalog = RepositoryCatalog(self.ecc_root, namespace="ecc")
+        self.assertEqual(catalog.providers()["items"], [])
+        with self.assertRaisesRegex(ValueError, "PROVIDER_NOT_EXPORTED"):
+            catalog.read_provider("remote-index")
 
     def test_wildcard_catalog_is_bounded_and_hooks_are_never_discovered(self):
         catalog = RepositoryCatalog(
