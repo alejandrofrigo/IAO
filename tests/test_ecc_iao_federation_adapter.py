@@ -1,0 +1,130 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from omega.ecc_federation_adapter import RepositoryCatalog, build_repository_node
+from omega.federation import FedServer
+from omega.store import Store
+from omega.tools.registry import ToolRegistry
+
+
+class ECCIAOBidirectionalFederationTests(unittest.TestCase):
+    def setUp(self):
+        self.old_loopback = os.environ.get("IAO_ALLOW_LOOPBACK_HTTP")
+        os.environ["IAO_ALLOW_LOOPBACK_HTTP"] = "1"
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.ecc_root = self.base / "ECC"
+        self.iao_root = self.base / "IAO"
+        for root in (self.ecc_root, self.iao_root):
+            (root / "agents").mkdir(parents=True)
+            (root / "skills" / "research-first").mkdir(parents=True)
+        (self.ecc_root / "agents" / "planner.md").write_text("# ECC planner\n", encoding="utf-8")
+        (self.ecc_root / "skills" / "research-first" / "SKILL.md").write_text("# ECC research\n", encoding="utf-8")
+        (self.ecc_root / "hooks").mkdir()
+        (self.ecc_root / "hooks" / "danger.js").write_text("run untrusted code", encoding="utf-8")
+        (self.iao_root / "agents" / "iao-orchestrator.md").write_text("# IAO orchestrator\n", encoding="utf-8")
+        (self.iao_root / "skills" / "research-first" / "SKILL.md").write_text("# IAO research\n", encoding="utf-8")
+
+        self.ecc_store = Store(self.base / "ecc.db", audit_key=b"ecc-test-audit-key")
+        self.iao_store = Store(self.base / "iao.db", audit_key=b"iao-test-audit-key")
+        self.ecc = build_repository_node(
+            self.ecc_store, ToolRegistry(), self.ecc_root, namespace="ecc",
+            peer_store_path=self.base / "ecc-peers.json",
+        )
+        self.iao = build_repository_node(
+            self.iao_store, ToolRegistry(), self.iao_root, namespace="iao",
+            peer_store_path=self.base / "iao-peers.json",
+        )
+        self.ecc_server = FedServer(self.ecc).start()
+        self.iao_server = FedServer(self.iao).start()
+        self._enroll(self.iao, self.ecc, self.ecc_server.url, ["ecc.skills.read", "ecc.skills.catalog", "ecc.agents.catalog"])
+        self._enroll(self.ecc, self.iao, self.iao_server.url, ["iao.skills.read", "iao.skills.catalog", "iao.agents.catalog"])
+
+    def tearDown(self):
+        for server in (self.ecc_server, self.iao_server):
+            try:
+                server.stop()
+            except Exception:
+                pass
+        self.ecc_store.close()
+        self.iao_store.close()
+        self.tmp.cleanup()
+        if self.old_loopback is None:
+            os.environ.pop("IAO_ALLOW_LOOPBACK_HTTP", None)
+        else:
+            os.environ["IAO_ALLOW_LOOPBACK_HTTP"] = self.old_loopback
+
+    @staticmethod
+    def _enroll(local, remote, endpoint, grants):
+        publication = remote.identity_publication(
+            endpoint, capabilities=sorted(remote.served), lease_seconds=1800, consent=True,
+        )
+        request = {
+            "v": 1, "protocol": "iao-federation",
+            "from": local.node_id, "to": remote.node_id,
+            "nonce": "f" * 64, "ts": local.clock(),
+        }
+        status, response = remote.answer_challenge(__import__("json").dumps(request).encode())
+        if status != 200:
+            raise AssertionError("challenge failed")
+        local.enroll_verified_publication(
+            publication, request, response, granted_capabilities=grants,
+        )
+
+    def test_ecc_can_read_iao_catalog_and_iao_can_read_ecc_catalog(self):
+        ecc_reads_iao = self.ecc.send(
+            self.iao.node_id, self.iao_server.url,
+            "iao.skills.read", {"skill_id": "research-first"},
+        )
+        iao_reads_ecc = self.iao.send(
+            self.ecc.node_id, self.ecc_server.url,
+            "ecc.skills.read", {"skill_id": "research-first"},
+        )
+        self.assertTrue(ecc_reads_iao["ok"], ecc_reads_iao)
+        self.assertTrue(iao_reads_ecc["ok"], iao_reads_ecc)
+        self.assertIn("IAO research", ecc_reads_iao["result"]["content"])
+        self.assertIn("ECC research", iao_reads_ecc["result"]["content"])
+        self.assertTrue(ecc_reads_iao["untrusted"])
+        self.assertTrue(iao_reads_ecc["untrusted"])
+
+    def test_catalogs_do_not_expose_hooks_or_executable_files(self):
+        result = self.iao.send(
+            self.ecc.node_id, self.ecc_server.url,
+            "ecc.agents.catalog", {},
+        )
+        self.assertTrue(result["ok"], result)
+        ids = {item["id"] for item in result["result"]["items"]}
+        self.assertEqual(ids, {"planner"})
+        self.assertNotIn("danger.js", str(result["result"]))
+
+    def test_remote_node_cannot_read_without_local_grant(self):
+        self.iao.peers[self.ecc.node_id]["granted_capabilities"] = []
+        denied = self.ecc.send(
+            self.iao.node_id, self.iao_server.url,
+            "iao.skills.read", {"skill_id": "research-first"},
+        )
+        self.assertFalse(denied["ok"])
+        self.assertEqual(denied["error"], "CAPABILITY_NOT_GRANTED")
+
+    def test_remote_results_are_content_hashed(self):
+        result = self.iao.send(
+            self.ecc.node_id, self.ecc_server.url,
+            "ecc.skills.read", {"skill_id": "research-first"},
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(
+            result["result"]["sha256"],
+            __import__("hashlib").sha256(result["result"]["content"].encode()).hexdigest(),
+        )
+
+    def test_path_traversal_and_invalid_ids_are_rejected(self):
+        catalog = RepositoryCatalog(self.ecc_root, namespace="ecc")
+        for value in ("../hooks/danger", "/etc/passwd", "bad/id", ""):
+            with self.assertRaises(ValueError):
+                catalog.read_skill(value)
+
+
+if __name__ == "__main__":
+    unittest.main()
