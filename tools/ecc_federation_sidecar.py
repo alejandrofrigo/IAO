@@ -67,7 +67,7 @@ def main() -> int:
     store.audit(
         "system", "ECC_FEDERATION_SIDECAR_READY", node.node_id,
         capabilities=sorted(node.served),
-        exported_agent_count=len(_csv("IAO_ECC_EXPORT_AGENTS")),
+        exported_agent_allowlist_entries=len(_csv("IAO_ECC_EXPORT_AGENTS")),
         exported_skill_allowlist_entries=len(_csv("IAO_ECC_EXPORT_SKILLS")),
         exported_provider_allowlist_entries=len(_csv("IAO_ECC_EXPORT_PROVIDERS")),
     )
