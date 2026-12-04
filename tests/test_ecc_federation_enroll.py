@@ -23,9 +23,7 @@ class ExplicitECCFederationAcceptanceTests(unittest.TestCase):
         self.state = self.base / "state"
         self.state.mkdir()
         load_or_create_key(self.state / "federation-node-ed25519.key")
-        self.old_audit_key = os.environ.get("AUDIT_HMAC_KEY")
         self.old_agents = os.environ.get("IAO_ECC_EXPORT_AGENTS")
-        os.environ["AUDIT_HMAC_KEY"] = "test-audit-key-material-32-bytes-minimum"
         os.environ["IAO_ECC_EXPORT_AGENTS"] = "*"
         self.remote_store = Store(self.base / "remote.db", audit_key=b"r" * 32)
         self.remote_registry = ToolRegistry()
@@ -41,10 +39,6 @@ class ExplicitECCFederationAcceptanceTests(unittest.TestCase):
 
     def tearDown(self):
         self.remote_store.close()
-        if self.old_audit_key is None:
-            os.environ.pop("AUDIT_HMAC_KEY", None)
-        else:
-            os.environ["AUDIT_HMAC_KEY"] = self.old_audit_key
         if self.old_agents is None:
             os.environ.pop("IAO_ECC_EXPORT_AGENTS", None)
         else:
@@ -90,10 +84,12 @@ class ExplicitECCFederationAcceptanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "REMOTE_NODE_ID_PIN_MISMATCH"):
             self._accept("0000000000000000")
 
-    def test_acceptance_rejects_missing_local_operator_audit_key(self):
-        os.environ.pop("AUDIT_HMAC_KEY", None)
-        with self.assertRaisesRegex(ValueError, "AUDIT_HMAC_KEY_REQUIRED"):
-            self._accept()
+    def test_acceptance_creates_private_local_audit_key_when_not_provided(self):
+        result = self._accept()
+        key_path = self.state / "federation-enrollment-audit.key"
+        self.assertEqual(len(key_path.read_bytes()), 32)
+        self.assertEqual(key_path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(result["status"], "LOCAL_ACCEPTANCE_PERSISTED")
 
 
 if __name__ == "__main__":
