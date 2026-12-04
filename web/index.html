@@ -68,6 +68,11 @@ button:disabled{opacity:.5}
   window.iaoGetSessionToken = () => token;
 
   function status(s) { statusEl.textContent = s; }
+  const backendReady = typeof window.IAO_API_BASE === "string" && window.IAO_API_BASE.length > 0;
+  if (!backendReady) {
+    connectBtn.disabled = true;
+    status("Interfaz publicada; backend IAO desconectado. Activación pendiente de host persistente (API + worker + Tor).");
+  }
 
   async function request(path, method = "GET", body) {
     const headers = {};
