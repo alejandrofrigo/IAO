@@ -19,6 +19,7 @@ Ambos lados usan el protocolo federado Ed25519 existente de IAO:
 - Cada lado configura de forma independiente las capacidades que concede al otro.
 - Endpoints fijados, lease, revocación, protección anti-replay, cuotas y auditoría.
 - Los resultados remotos se devuelven como datos no confiables, incluso si su firma es válida.
+- La admisión abierta concede únicamente capacidades de catálogo READ_ONLY; los permisos se validan contra el registro local y las exportaciones siguen vacías por defecto.
 
 Los nombres de capacidad son neutrales e iguales en ambos lados para que la misma operación pueda llamarse en ambas direcciones. Un nodo puede anunciar capacidades que el otro no implementa; ese anuncio es solo metadato. Cada nodo solo puede invocar capacidades presentes en su propia allowlist local, y solo puede conceder entradas READ_ONLY que existan en su propio registro. Por eso ECC puede ignorar `knowledge.search` si no lo implementa sin rechazar toda la identidad IAO:
 
@@ -88,7 +89,7 @@ La función existente `Node.enroll_verified_publication(..., granted_capabilitie
 
 **Advertencia de transporte:** la prueba de posesión Ed25519 no demuestra por sí sola que exista mTLS ni que el operador del endpoint sea la persona/organización esperada. La documentación de federación mantiene bloqueado el auto-enrolamiento externo mientras no se integre una atestación de transporte confiable ligada a la conexión real. No habilitar el peer público solo por recibir una firma válida.
 
-La ruta principal de admisión abierta es `omega.federation_autonomous.run_discovered_cycle`, invocada por el worker `omega.external_network` en IAO y ahora también en el sidecar ECC. Los candidatos descubiertos por fuentes HTTPS públicas y directorios firmados se someten a publicación Ed25519, consentimiento remoto firmado, identidad/contrato coincidentes, lease vigente y challenge fresco. Cuando pasan, se enrolan automáticamente con **cero permisos entrantes concedidos**; la red puede consultar únicamente las capacidades READ_ONLY que el nodo anuncia y que el cliente local implementa. No se ejecutan acciones remotas. La ruta `federation_autojoin` adicional permite autoaceptación de peers fijados localmente con `authorized: true`, `auto_accept: true` y `auto_grants` configurados por la política local. Ambos caminos son autónomos y auditados.
+La ruta principal de admisión abierta es `omega.federation_autonomous.run_discovered_cycle`, invocada por el worker `omega.external_network` en IAO y ahora también en el sidecar ECC. Los candidatos descubiertos por fuentes HTTPS públicas y directorios firmados se someten a publicación Ed25519, consentimiento remoto firmado, identidad/contrato coincidentes, lease vigente y challenge fresco. Cuando pasan, se enrolan automáticamente y cada nodo concede al peer únicamente las seis capacidades de catálogo federado READ_ONLY que tenga registradas localmente: `agents.catalog`, `agents.read`, `skills.catalog`, `skills.read`, `providers.catalog` y `providers.read`. Las allowlists de exportación siguen controlando qué documentos/datos se revelan; no se ejecutan acciones remotas. La ruta `federation_autojoin` adicional permite autoaceptación de peers fijados localmente con `authorized: true`, `auto_accept: true` y `auto_grants` configurados por la política local. Ambos caminos son autónomos y auditados.
 
 La admisión abierta cubre nodos federados con endpoint HTTPS público descubierto y verificado. Los peers libp2p DHT sin endpoint federado y los anuncios Tor .onion permanecen en inventario no verificado: todavía falta el handshake de federación sobre esos transportes. El descubrimiento de Internet no puede garantizar encontrar literalmente todos los nodos existentes; procesa las fuentes conectadas y los candidatos que anuncian participación.
 
@@ -164,7 +165,7 @@ Estado actual:
 - Descubrimiento ECC de agentes, skills y metadatos de proveedores MCP, con exportación total explícita y paginación: implementado; pruebas añadidas, pendiente de CI.
 - Los 38 registros MCP ECC se pueden inventariar como candidatos sanitizados; no son conexiones activas. La invocación real de cada proveedor exige un adaptador, endpoint y autorización individual.
 - ECC upstream desplegado como sidecar: **BLOCKED_EXTERNAL_ECC_NODE_REQUIRED**.
-- Auto-admisión automática de candidatos HTTPS descubiertos: **implementada; cero permisos entrantes concedidos automáticamente**.
+- Auto-admisión automática de candidatos HTTPS descubiertos: **implementada; grants limitados a seis capacidades READ_ONLY de catálogo federado**.
 - Auto-admisión configurada con grants READ_ONLY locales: **implementada; pendiente de CI**.
 - Conectividad pública/Tor entre los dos hosts: **NO VERIFICADA**.
 - Ejecución de skills/hooks entre nodos: **DENEGADA POR DISEÑO**.
