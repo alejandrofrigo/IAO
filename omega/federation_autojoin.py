@@ -111,86 +111,37 @@ def _verified(node: dict, verify_node) -> tuple[bool, str]:
 
 
 def run_cycle(fed_node, state_dir: Path) -> dict:
-    """Enroll authorized peers; never grant inbound capabilities automatically."""
-    from tools.iao_federation_agent import load_nodes, verify_node
+    """Discover configured candidates but never enroll without both local operators.
+
+    The bilateral enrollment CLI performs one local acceptance per host. A
+    discovery worker cannot infer the remote operator's approval from a URL,
+    a local allowlist, or proof that a remote key is reachable.
+    """
+    from tools.iao_federation_agent import load_nodes
 
     cfg = load_nodes()
     if cfg.get("status") != "VALID":
         _record(state_dir, "AUTOJOIN_CONFIG_REJECTED",
                 config_status=str(cfg.get("status")))
-        return {"status": "CONFIG_REJECTED", "enrolled": 0}
+        return {"status": "CONFIG_REJECTED", "enrolled": 0, "pending_acceptance": 0}
 
-    enrolled = 0
-    skipped = 0
-    failed = 0
-
+    pending = 0
     for node in cfg.get("nodes", []):
-        try:
-            if not isinstance(node, dict) or node.get("authorized") is not True:
-                skipped += 1
-                continue
-
-            ok, identity = _verified(node, verify_node)
-            if not ok:
-                failed += 1
-                _record(state_dir, "AUTOJOIN_IDENTITY_REJECTED",
-                        reason=identity)
-                continue
-
-            origin = _origin(node)
-            contract = _get_contract(origin)
-
-            if contract.get("peer_id") != identity:
-                raise ValueError("CONTRACT_IDENTITY_MISMATCH")
-
-            # Endpoint is supplied locally; it is not trusted from the peer.
-            contract["endpoint"] = origin + "/fed/v1/message"
-
-            # Reuse the node's own strict contract validator.
-            # This checks key/id binding, lease, rate and locally served capabilities.
-            fed_node._validate_peer_contract(contract)
-
-            existing = fed_node.peers.get(identity)
-            if existing is not None:
-                # Do not overwrite existing trust grants or silently rotate keys.
-                existing_key = existing.get("pubkey")
-                if existing_key != contract.get("pubkey"):
-                    raise ValueError("ENROLLED_PEER_KEY_CHANGED")
-                skipped += 1
-                _record(state_dir, "AUTOJOIN_ALREADY_ENROLLED",
-                        peer_id=identity)
-                continue
-
-            # No inbound permissions are granted by automatic enrollment.
-            fed_node.enroll(contract, granted_capabilities=[])
-
-            # Confirm persistence in the live node after enrollment.
-            if identity not in fed_node.peers:
-                raise RuntimeError("ENROLLMENT_NOT_PRESENT_IN_MEMORY")
-
-            enrolled += 1
-            _record(state_dir, "AUTOJOIN_ENROLLED",
-                    peer_id=identity,
-                    advertised_capabilities=contract["capabilities"],
-                    granted_inbound_capabilities=[])
-
-        except Exception as exc:
-            failed += 1
-            _record(
-                state_dir,
-                "AUTOJOIN_FAILED",
-                peer_id=str(
-                    node.get("node_id", node.get("peer_id", "unknown"))
-                    if isinstance(node, dict) else "invalid"
-                ),
-                reason=str(exc)[:180],
-            )
+        if not isinstance(node, dict) or node.get("authorized") is not True:
+            continue
+        pending += 1
+        peer_id = node.get("node_id", node.get("peer_id", node.get("id", "unknown")))
+        _record(
+            state_dir, "AUTOJOIN_MANUAL_ACCEPTANCE_REQUIRED",
+            peer_id=str(peer_id)[:64],
+            reason="BILATERAL_OPERATOR_ACCEPTANCE_REQUIRED",
+        )
 
     result = {
-        "status": "CYCLE_COMPLETED",
-        "enrolled": enrolled,
-        "already_enrolled_or_skipped": skipped,
-        "failed": failed,
+        "status": "MANUAL_ACCEPTANCE_REQUIRED" if pending else "NO_AUTHORIZED_CANDIDATES",
+        "enrolled": 0,
+        "pending_acceptance": pending,
+        "failed": 0,
     }
     _record(state_dir, "AUTOJOIN_CYCLE_COMPLETED", **result)
     return result
