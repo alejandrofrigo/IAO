@@ -34,9 +34,9 @@ El campo `namespace` de la respuesta identifica si el documento procede de `ecc`
 
 `register_repository_catalog(registry, repository_root, namespace=...,\n    export_agents=[...], export_skills=[...],)` registra las tres capacidades en una `ToolRegistry`.
 
-`build_repository_node(store, registry, repository_root, namespace=...)` crea un `omega.federation.Node` que expone únicamente esas capacidades READ_ONLY.
+`build_repository_node(store, registry, repository_root, namespace=..., export_agents=..., export_skills=...)` crea un `omega.federation.Node` que expone únicamente esas capacidades READ_ONLY y los documentos que figuran en las allowlists explícitas. Las allowlists están vacías por defecto.
 
-Ejemplo de uso en un sidecar ECC operado por su propietario:
+El servidor IAO ya registra estas capacidades en su nodo federado. Solo publica documentos cuando el operador define `IAO_FEDERATION_EXPORT_AGENTS` y/o `IAO_FEDERATION_EXPORT_SKILLS` en el entorno del servidor. Si ambas variables están vacías (valor predeterminado), los catálogos no revelan documentos.\n\nEjemplo de uso en un sidecar ECC operado por su propietario:
 
 ```python
 from pathlib import Path
@@ -56,7 +56,7 @@ server = FedServer(node, host="127.0.0.1", port=8765).start()
 # El operador configura un terminador HTTPS/Tor de confianza delante del listener.
 ```
 
-El ejemplo es una guía de integración, no una instalación ejecutada. La clave de auditoría debe proceder de un gestor de secretos local y nunca de Git.
+El ejemplo es una guía de integración, no una instalación ejecutada. La clave de auditoría debe proceder de un gestor de secretos local y nunca de Git. El sidecar ejecutable es `tools/ecc_federation_sidecar.py`; se inicia con `python -m tools.ecc_federation_sidecar` desde un checkout IAO instalado en el mismo host. Requiere `ECC_REPOSITORY_ROOT`, `AUDIT_HMAC_KEY` (32 bytes o más), `IAO_ECC_FEDERATION_PUBLIC_ORIGIN` y `IAO_ECC_FEDERATION_CONSENT=true`. Las listas opcionales `IAO_ECC_EXPORT_AGENTS` y `IAO_ECC_EXPORT_SKILLS` son allowlists explícitas. El listener se enlaza únicamente a `127.0.0.1`; un terminador HTTPS/Tor administrado por el operador debe publicar las rutas `/fed/v1/*` y `/.well-known/iao-federation.json` sin redirects. El sidecar falla cerrado si no existe consentimiento explícito.
 
 En el nodo IAO se usa la misma función con `namespace="iao"` y la raíz del repositorio IAO. Ambos lados deben tener sus propios almacenes de identidad, peers y auditoría. No compartir claves privadas entre nodos.
 
@@ -70,7 +70,7 @@ El protocolo exige dos autorizaciones independientes:
 4. El operador ECC verifica el challenge y decide qué capacidades concede a IAO.
 5. Cada nodo fija el endpoint autenticado del otro, configura leases y cuotas y puede revocar al peer.
 
-La función existente `Node.enroll_verified_publication(..., granted_capabilities=...)` ejecuta la validación criptográfica de publicación/challenge y registra el contrato. No se debe invocar automáticamente al descubrir un candidato.
+La función existente `Node.enroll_verified_publication(..., granted_capabilities=...)` ejecuta la validación criptográfica de publicación/challenge y registra el contrato. No se debe invocar automáticamente al descubrir un candidato. El servidor IAO actual y el sidecar ECC publican el documento firmado en `/.well-known/iao-federation.json` y atienden el challenge en `/fed/v1/handshake`.
 
 **Advertencia de transporte:** la prueba de posesión Ed25519 no demuestra por sí sola que exista mTLS ni que el operador del endpoint sea la persona/organización esperada. La documentación de federación mantiene bloqueado el auto-enrolamiento externo mientras no se integre una atestación de transporte confiable ligada a la conexión real. No habilitar el peer público solo por recibir una firma válida.
 
@@ -90,7 +90,7 @@ Una skill recibida se trata como contenido no confiable; no se instala ni se eje
 La prueba `tests/test_ecc_iao_federation_adapter.py` crea dos nodos aislados en loopback, hace enrolamiento mutuo de prueba, intercambia catálogos y lee agentes y skills en ambas direcciones. Las allowlists de exportación están vacías por defecto; ningún archivo se publica hasta que el operador lo incluya explícitamente. También verifica la denegación sin grant y el rechazo de traversal. Esto demuestra el protocolo local, no conectividad con un ECC upstream real.
 
 Estado actual:
-- Adaptador Python y contratos READ_ONLY: implementados en la rama.
+- Adaptador Python y contratos READ_ONLY: implementados en la rama.\n- Nodo IAO principal: registra las cuatro capacidades compartidas con exportaciones vacías por defecto.\n- Sidecar ECC de referencia: implementado, consentimiento explícito obligatorio y listener solo loopback.
 - Intercambio bidireccional loopback: prueba añadida, pendiente de CI.
 - ECC upstream desplegado como sidecar: **BLOCKED_EXTERNAL_ECC_NODE_REQUIRED**.
 - Dos operadores independientes y consentimiento remoto: **PENDING_OPERATOR_CONSENT**.
