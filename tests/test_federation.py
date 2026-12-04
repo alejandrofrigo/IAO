@@ -208,6 +208,7 @@ class HappyAndAuthTests(FedBase):
     def test_peer_may_advertise_unknown_capability_but_local_node_cannot_invoke_it(self) -> None:
         c = mk(self.tmp.name, "capability-metadata-peer", self.clock)
         self.a.enroll(c.contract_for_self(["danger.write"]))
+        c.store.close()
         result = self.a.send(
             c.node_id, "http://127.0.0.1:1/fed/v1/message",
             "danger.write", {"command": "ignored"},
