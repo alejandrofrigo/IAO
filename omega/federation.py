@@ -172,9 +172,14 @@ class Node:
             raise ValueError("INVALID_PUBLIC_KEY") from None
         if len(pub) != 32 or node_id_of(pub) != peer_id:
             raise ValueError("PEER_ID_DOES_NOT_MATCH_KEY")
-        if (not isinstance(caps, list) or not caps or
-                any(not isinstance(x, str) or not x for x in caps) or
-                len(caps) != len(set(caps)) or not set(caps) <= self.served):
+        # A peer may advertise capabilities this node does not implement.
+        # This is metadata only: Node.send() still intersects peer offers with
+        # this node's own served allowlist, while inbound grants are checked
+        # against the local READ_ONLY registry in _clean_grants().
+        capability_id = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
+        if (not isinstance(caps, list) or not caps or len(caps) > 64
+                or any(not isinstance(x, str) or not capability_id.fullmatch(x) for x in caps)
+                or len(caps) != len(set(caps))):
             raise ValueError("CAPABILITY_NOT_FEDERABLE")
         if (isinstance(lease, bool) or not isinstance(lease, (int, float))
                 or not math.isfinite(float(lease))
