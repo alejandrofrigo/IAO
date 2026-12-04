@@ -89,7 +89,8 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
         )
 
     def test_ecc_and_iao_exchange_skills_in_both_directions(self):
-        self.assertIn("knowledge.search", self.ecc.peers[self.iao.node_id]["capabilities"])
+        self.assertIn("skills.catalog", self.ecc.peers[self.iao.node_id]["capabilities"])
+        self.assertNotIn("knowledge.search", self.ecc.peers[self.iao.node_id]["capabilities"])
         self.assertEqual(
             self.ecc.send(self.iao.node_id, self.iao_server.url, "knowledge.search", {})["error"],
             "CAPABILITY_NOT_GRANTED",
