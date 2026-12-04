@@ -1024,6 +1024,16 @@ class OmegaService:
             raise ApiError(400, "INVALID_REQUEST")
         if self.store.get_conversation(conversation_id, pr.subject) is None:
             raise ApiError(404, "NOT_FOUND")
+        # Agent/skill selection is included in the exact request body digest
+        # verified by the primary-device signature below.
+        from iao_agents.runtime import AgentRuntime, DirectiveRejected
+        try:
+            agent_profile, skill_ids = AgentRuntime.validate_selection(
+                data.get("agent_profile", "orchestrator"),
+                data.get("skills", ["research-first", "context-budget"]),
+            )
+        except DirectiveRejected as exc:
+            raise ApiError(400, str(exc)) from None
         raw_proof = headers.get("x-iao-device-proof", "")
         if not isinstance(raw_proof, str) or not 1 <= len(raw_proof) <= 4096:
             raise ApiError(401, "DEVICE_PROOF_REQUIRED")
@@ -1088,6 +1098,8 @@ class OmegaService:
             },
             "conversation_id": conversation_id,
             "message": message,
+            "agent_profile": agent_profile,
+            "skill_ids": list(skill_ids),
             "request_digest": request_digest,
             "operator_session_digest": self.operator_identity_authority.session_credential_digest(
                 self._verified_bearer_token(headers)
