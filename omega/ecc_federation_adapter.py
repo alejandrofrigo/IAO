@@ -165,8 +165,14 @@ class RepositoryCatalog:
                 if not isinstance(provider_id, str) or not _ID.fullmatch(provider_id) or not isinstance(config, dict):
                     continue
                 raw_type = config.get("type")
+                if not isinstance(raw_type, str):
+                    raw_type = None
                 url = config.get("url")
-                parsed = urlsplit(url) if isinstance(url, str) else None
+                try:
+                    parsed = urlsplit(url) if isinstance(url, str) else None
+                    endpoint_host = parsed.hostname.lower() if parsed and parsed.hostname else None
+                except ValueError:
+                    parsed, endpoint_host = None, None
                 transport = raw_type if raw_type in {"http", "sse"} else (
                     "http" if parsed and parsed.scheme in {"http", "https"} else "stdio"
                 )
@@ -176,8 +182,8 @@ class RepositoryCatalog:
                     "requires_credentials": bool(config.get("env") or config.get("headers")),
                     "source": relative,
                 }
-                if parsed and parsed.scheme in {"http", "https"} and parsed.hostname:
-                    metadata["endpoint_host"] = parsed.hostname.lower()
+                if parsed and parsed.scheme in {"http", "https"} and endpoint_host:
+                    metadata["endpoint_host"] = endpoint_host
                 command = config.get("command")
                 if isinstance(command, str) and command.strip():
                     metadata["launcher"] = Path(command.strip()).name[:80]
