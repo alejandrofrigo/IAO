@@ -60,6 +60,10 @@ El ejemplo es una guía de integración, no una instalación ejecutada. La clave
 
 En el nodo IAO se usa la misma función con `namespace="iao"` y la raíz del repositorio IAO. Ambos lados deben tener sus propios almacenes de identidad, peers y auditoría. No compartir claves privadas entre nodos.
 
+### Proveedores y servicios externos ECC
+
+Los catálogos de agentes y skills no incorporan proveedores de modelos, servicios MCP, GitHub Apps ni adaptadores de harness como nodos activos. ECC los puede configurar o integrar en distintos entornos, pero cada proveedor es un servicio independiente con su propio titular, términos, endpoint, credenciales, cuotas y política de datos. IAOGPT solo podrá conectarlo mediante un adaptador específico, endpoint verificado y autorización del titular. No se copian secretos ni se reutilizan credenciales del entorno ECC. La aparición de un proveedor en un archivo de configuración solo lo registra como candidato no verificado; no lo habilita para llamadas ni lo declara miembro de la red.
+
 ## Enrolamiento bilateral
 
 El protocolo exige dos autorizaciones independientes:
