@@ -39,7 +39,7 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
         )
         self.ecc_server = FedServer(self.ecc).start()
         self.iao_server = FedServer(self.iao).start()
-        self._enroll(self.iao, self.ecc, self.ecc_server.url, ["skills.read", "skills.catalog", "agents.catalog"])
+        self._enroll(self.iao, self.ecc, self.ecc_server.url, ["skills.read", "skills.catalog", "agents.catalog", "agents.read"])
         self._enroll(self.ecc, self.iao, self.iao_server.url, ["skills.read", "skills.catalog", "agents.catalog"])
 
     def tearDown(self):
@@ -85,7 +85,7 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
         self.assertTrue(ecc_reads_iao["ok"], ecc_reads_iao)
         self.assertTrue(iao_reads_ecc["ok"], iao_reads_ecc)
         self.assertIn("IAO research", ecc_reads_iao["result"]["content"])
-        self.assertIn("ECC research", iao_reads_ecc["result"]["content"])
+        self.assertIn("ECC research", iao_reads_ecc["result"]["content"])\n        ecc_reads_iao_agent = self.ecc.send(\n            self.iao.node_id, self.iao_server.url, "agents.read", {"agent_id": "orchestrator"},\n        )\n        self.assertTrue(ecc_reads_iao_agent["ok"], ecc_reads_iao_agent)\n        self.assertIn("IAO orchestrator", ecc_reads_iao_agent["result"]["content"])
         self.assertTrue(ecc_reads_iao["untrusted"])
         self.assertTrue(iao_reads_ecc["untrusted"])
 
@@ -97,7 +97,7 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         ids = {item["id"] for item in result["result"]["items"]}
         self.assertEqual(ids, {"planner"})
-        self.assertNotIn("danger.js", str(result["result"]))
+        self.assertNotIn("danger.js", str(result["result"]))\n        self.assertEqual({item["id"] for item in result["result"]["items"]}, {"planner"})\n        with self.assertRaises(ValueError):\n            RepositoryCatalog(self.ecc_root, namespace="ecc", export_skills=[]).read_skill("research-first")
 
     def test_remote_node_cannot_read_without_local_grant(self):
         self.iao.peers[self.ecc.node_id]["granted_capabilities"] = []
@@ -120,7 +120,7 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
         )
 
     def test_path_traversal_and_invalid_ids_are_rejected(self):
-        catalog = RepositoryCatalog(self.ecc_root, namespace="ecc")
+        catalog = RepositoryCatalog(self.ecc_root, namespace="ecc", export_skills=["research-first"])
         for value in ("../hooks/danger", "/etc/passwd", "bad/id", ""):
             with self.assertRaises(ValueError):
                 catalog.read_skill(value)
