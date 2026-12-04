@@ -39,8 +39,8 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
         )
         self.ecc_server = FedServer(self.ecc).start()
         self.iao_server = FedServer(self.iao).start()
-        self._enroll(self.iao, self.ecc, self.ecc_server.url, ["ecc.skills.read", "ecc.skills.catalog", "ecc.agents.catalog"])
-        self._enroll(self.ecc, self.iao, self.iao_server.url, ["iao.skills.read", "iao.skills.catalog", "iao.agents.catalog"])
+        self._enroll(self.iao, self.ecc, self.ecc_server.url, ["skills.read", "skills.catalog", "agents.catalog"])
+        self._enroll(self.ecc, self.iao, self.iao_server.url, ["skills.read", "skills.catalog", "agents.catalog"])
 
     def tearDown(self):
         for server in (self.ecc_server, self.iao_server):
@@ -76,11 +76,11 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
     def test_ecc_can_read_iao_catalog_and_iao_can_read_ecc_catalog(self):
         ecc_reads_iao = self.ecc.send(
             self.iao.node_id, self.iao_server.url,
-            "iao.skills.read", {"skill_id": "research-first"},
+            "skills.read", {"skill_id": "research-first"},
         )
         iao_reads_ecc = self.iao.send(
             self.ecc.node_id, self.ecc_server.url,
-            "ecc.skills.read", {"skill_id": "research-first"},
+            "skills.read", {"skill_id": "research-first"},
         )
         self.assertTrue(ecc_reads_iao["ok"], ecc_reads_iao)
         self.assertTrue(iao_reads_ecc["ok"], iao_reads_ecc)
@@ -92,7 +92,7 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
     def test_catalogs_do_not_expose_hooks_or_executable_files(self):
         result = self.iao.send(
             self.ecc.node_id, self.ecc_server.url,
-            "ecc.agents.catalog", {},
+            "agents.catalog", {},
         )
         self.assertTrue(result["ok"], result)
         ids = {item["id"] for item in result["result"]["items"]}
@@ -103,7 +103,7 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
         self.iao.peers[self.ecc.node_id]["granted_capabilities"] = []
         denied = self.ecc.send(
             self.iao.node_id, self.iao_server.url,
-            "iao.skills.read", {"skill_id": "research-first"},
+            "skills.read", {"skill_id": "research-first"},
         )
         self.assertFalse(denied["ok"])
         self.assertEqual(denied["error"], "CAPABILITY_NOT_GRANTED")
@@ -111,7 +111,7 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
     def test_remote_results_are_content_hashed(self):
         result = self.iao.send(
             self.ecc.node_id, self.ecc_server.url,
-            "ecc.skills.read", {"skill_id": "research-first"},
+            "skills.read", {"skill_id": "research-first"},
         )
         self.assertTrue(result["ok"])
         self.assertEqual(
