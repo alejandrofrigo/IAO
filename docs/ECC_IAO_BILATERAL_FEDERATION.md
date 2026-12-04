@@ -88,6 +88,8 @@ La función existente `Node.enroll_verified_publication(..., granted_capabilitie
 
 **Advertencia de transporte:** la prueba de posesión Ed25519 no demuestra por sí sola que exista mTLS ni que el operador del endpoint sea la persona/organización esperada. La documentación de federación mantiene bloqueado el auto-enrolamiento externo mientras no se integre una atestación de transporte confiable ligada a la conexión real. No habilitar el peer público solo por recibir una firma válida.
 
+El worker de descubrimiento `federation_autojoin` ya no enrola peers por sí solo: registra `MANUAL_ACCEPTANCE_REQUIRED` para cada candidato autorizado. Esto impide que una allowlist local o una identidad alcanzable se confundan con aceptación del operador remoto.
+
 ## Aceptación real por cada operador
 
 La aceptación no se hace desde un catálogo ni desde un tercero. Cada lado ejecuta localmente el mismo enrolador, usando su propia identidad Ed25519 y su propio almacén de peers. El enrolador verifica la publicación firmada, exige el consentimiento remoto, compara el node ID con un pin obtenido por un canal independiente, completa un challenge fresco y persiste únicamente los grants READ_ONLY que el operador local selecciona.
