@@ -88,7 +88,7 @@ def accept_peer(
                 raise ValueError("AUDIT_KEY_INVALID")
         else:
             audit_key = secrets.token_bytes(32)
-            fd = os.open(audit_key_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            fd = os.open(audit_key_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
             try:
                 os.write(fd, audit_key)
                 os.fsync(fd)
