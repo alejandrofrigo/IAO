@@ -45,13 +45,13 @@ class FakeFederationNode:
         }
 
 
-def setup_peer(monkeypatch, tmp_path, *, consent=True, revoked=False):
+def setup_peer(monkeypatch, tmp_path, *, consent=True, revoked=False, onion=False):
     remote_key = Ed25519PrivateKey.generate()
     pub = remote_key.public_key().public_bytes(
         serialization.Encoding.Raw, serialization.PublicFormat.Raw
     )
     peer_id = node_id_of(pub)
-    origin = "https://peer.example.org"
+    origin = "http://" + "c" * 56 + ".onion" if onion else "https://peer.example.org"
     endpoint = origin + "/fed/v1/message"
     now = time.time()
     body = {
@@ -95,8 +95,12 @@ def setup_peer(monkeypatch, tmp_path, *, consent=True, revoked=False):
         }
         return 200, _sign(remote_key, proof)
     from omega import federation_transport
-    monkeypatch.setattr(federation_transport, "fetch_public_json", fake_get)
-    monkeypatch.setattr(federation_transport, "post_public_json", fake_post)
+    if onion:
+        monkeypatch.setattr(federation_transport, "fetch_onion_json", fake_get)
+        monkeypatch.setattr(federation_transport, "post_federation_json", fake_post)
+    else:
+        monkeypatch.setattr(federation_transport, "fetch_public_json", fake_get)
+        monkeypatch.setattr(federation_transport, "post_public_json", fake_post)
     node = FakeFederationNode()
     if revoked:
         node.peers[peer_id] = {"pub": pub, "endpoint": endpoint, "revoked": True}
@@ -171,3 +175,31 @@ def test_discovered_origin_rejects_non_public_or_ambiguous_urls():
         except ValueError:
             continue
         raise AssertionError("unsafe origin accepted: " + value)
+
+
+
+def test_discovered_tor_v3_peer_enrolls_over_socks_after_signed_consent(monkeypatch, tmp_path):
+    node, registry, candidate, peer_id = setup_peer(monkeypatch, tmp_path, onion=True)
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
+    assert result["enrolled"] == 1
+    assert result["failed"] == 0
+    assert peer_id in node.peers
+    assert node.peers[peer_id]["endpoint"] == candidate["origin"] + "/fed/v1/message"
+    assert saved["status"] == "ENROLLED"
+    assert saved["identity_verified"] is True
+    assert saved["remote_code_execution"] is False
+
+
+def test_discovered_onion_origin_rejects_non_v3_and_ambiguous_urls():
+    for value in (
+        "http://short.onion", "http://" + "a" * 56 + ".onion:8080",
+        "http://" + "a" * 56 + ".onion/path",
+        "http://user:pass@" + "a" * 56 + ".onion",
+        "http://" + "a" * 56 + ".onion?target=internal",
+    ):
+        try:
+            autonomous._origin(value)
+        except ValueError:
+            continue
+        raise AssertionError("unsafe onion origin accepted: " + value)
