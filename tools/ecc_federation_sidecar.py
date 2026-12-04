@@ -1,8 +1,8 @@
 """Opt-in ECC federation sidecar; run only on an ECC operator-controlled host.
 
 The listener binds to loopback and expects a separately managed HTTPS/Tor
-terminator. No peer is auto-enrolled. The operator must explicitly set the
-consent flag and exported agent/skill allowlists.
+terminator. Peer admission is policy-driven: only pinned candidates with local
+auto_accept enabled, remote signed consent, and fresh proof of possession are admitted.
 """
 from __future__ import annotations
 
@@ -80,6 +80,8 @@ def main() -> int:
     server = FedServer(node, host="127.0.0.1", port=port)
     server.set_publication(publication)
     server.start()
+    from omega.federation_autojoin import start_federation_autojoin
+    start_federation_autojoin(node, state)
 
     stop = threading.Event()
     def request_stop(*_args: object) -> None:
@@ -92,7 +94,7 @@ def main() -> int:
         "bind": "127.0.0.1",
         "port": server.port,
         "publication": origin + "/.well-known/iao-federation.json",
-        "peer_enrollment": "operator_required",
+        "peer_enrollment": "policy_driven_auto_accept",
         "export_agent_allowlist_entries": len(_csv("IAO_ECC_EXPORT_AGENTS")),
         "export_skill_allowlist_entries": len(_csv("IAO_ECC_EXPORT_SKILLS")),
         "export_provider_allowlist_entries": len(_csv("IAO_ECC_EXPORT_PROVIDERS")),
