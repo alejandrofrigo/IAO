@@ -121,6 +121,33 @@ def _candidate(raw: Any, source: str) -> dict[str, Any] | None:
     }
 
 
+def _provisional_member(raw: Any, source: str) -> dict[str, Any] | None:
+    """Record every discovered candidate as a provisional member, without trust."""
+    if not isinstance(raw, dict):
+        return None
+    identity = raw.get("node_id") or raw.get("peer_id") or raw.get("id")
+    locator = raw.get("origin") or raw.get("endpoint") or raw.get("url")
+    if not isinstance(identity, str) or not identity.strip():
+        addrs = raw.get("multiaddr")
+        identity = next((x for x in addrs if isinstance(x, str) and x.startswith("/")), None) if isinstance(addrs, list) else None
+    if not isinstance(identity, str) or not identity.strip():
+        if not isinstance(locator, str) or not locator.strip():
+            return None
+        identity = locator.strip()[:2048]
+    identity = identity.strip()[:512]
+    member_id = hashlib.sha256((source[:64] + "\\0" + identity).encode()).hexdigest()
+    now = _utc()
+    return {
+        "member_id": member_id, "discovery_source": source[:64],
+        "identity_hint_sha256": hashlib.sha256(identity.encode()).hexdigest(),
+        "origin": _safe_origin(locator), "status": "PROVISIONAL_MEMBER",
+        "assimilation": "AUTOMATIC_PROVISIONAL", "first_seen": now,
+        "last_seen": now, "protocol_compatible": False,
+        "identity_verified": False, "granted_capabilities": [],
+        "remote_code_execution": False, "private_data_access": False,
+    }
+
+
 class DiscoverySource(Protocol):
     name: str
 
@@ -298,13 +325,15 @@ class ExternalNetwork:
         if self.registry_path.is_symlink():
             raise RuntimeError("EXTERNAL_NETWORK_REGISTRY_SYMLINK_REFUSED")
         if not self.registry_path.exists():
-            return {"schema": 1, "candidates": {}, "p2p_peers": {}}
+            return {"schema": 1, "candidates": {}, "p2p_peers": {}, "members": {}}
         data = json.loads(self.registry_path.read_text(encoding="utf-8"))
         if (not isinstance(data, dict) or data.get("schema") != 1
                 or not isinstance(data.get("candidates"), dict)
                 or len(data["candidates"]) > MAX_CANDIDATES
                 or not isinstance(data.get("p2p_peers", {}), dict)
-                or len(data.get("p2p_peers", {})) > MAX_CANDIDATES):
+                or len(data.get("p2p_peers", {})) > MAX_CANDIDATES
+                or not isinstance(data.get("members", {}), dict)
+                or len(data.get("members", {})) > MAX_CANDIDATES):
             raise RuntimeError("EXTERNAL_NETWORK_REGISTRY_INVALID")
         return data
 
@@ -337,6 +366,8 @@ class ExternalNetwork:
             registry = self._load_registry()
             candidates = registry["candidates"]
             p2p_peers = registry.setdefault("p2p_peers", {})
+            members = registry.setdefault("members", {})
+            totals["assimilated"] = 0
             totals = {"status": "COMPLETED", "sources": 0, "source_errors": 0,
                       "discovered": 0, "added": 0, "refreshed": 0}
             for source in self.sources:
@@ -346,6 +377,12 @@ class ExternalNetwork:
                     if not isinstance(found, list):
                         raise TypeError("SOURCE_RESULT_MUST_BE_LIST")
                     for raw in found[:MAX_CANDIDATES]:
+                        provisional = _provisional_member(raw, source.name)
+                        if provisional is not None:
+                            previous_member = members.get(provisional["member_id"], {})
+                            provisional["first_seen"] = previous_member.get("first_seen", provisional["first_seen"])
+                            members[provisional["member_id"]] = provisional
+                            totals["assimilated"] += int(not previous_member)
                         if source.name in {"local_p2p_inventory", "libp2p_kad_dht"}:
                             if not isinstance(raw, dict):
                                 continue
@@ -434,6 +471,8 @@ class ExternalNetwork:
                 item["candidate_id"]: item for item in ordered[:MAX_CANDIDATES]
             }
             registry["p2p_peers"] = dict(list(p2p_peers.items())[-MAX_CANDIDATES:])
+            registry["members"] = dict(list(members.items())[-MAX_CANDIDATES:])
+            totals["provisional_members"] = len(registry["members"])
             registry["updated_at"] = _utc()
             self._save_registry(registry)
             self._audit("EXTERNAL_NETWORK_CYCLE_COMPLETED", **totals)
