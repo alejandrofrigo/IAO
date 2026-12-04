@@ -33,6 +33,11 @@ class FakeFederationNode:
         assert contract["endpoint"].endswith("/fed/v1/message")
         assert contract["lease_expires_at"] > self.clock()
 
+    def _clean_grants(self, grants):
+        if any(cap not in self.served for cap in grants):
+            raise ValueError("INVALID_GRANTED_CAPABILITIES")
+        return sorted(grants)
+
     def enroll(self, contract, *, granted_capabilities):
         self.peers[contract["peer_id"]] = {
             **contract, "granted_capabilities": granted_capabilities,
@@ -118,6 +123,21 @@ def test_discovered_peer_enrolls_only_after_signed_consent_and_challenge(monkeyp
     assert saved["status"] == "ENROLLED"
     assert saved["identity_verified"] is True
     assert saved["remote_code_execution"] is False
+
+
+def test_auto_enrollment_grants_only_local_federation_catalog_capabilities(monkeypatch, tmp_path):
+    node, registry, candidate, peer_id = setup_peer(monkeypatch, tmp_path)
+    node.served = frozenset({
+        "agents.catalog", "agents.read",
+        "skills.catalog", "skills.read",
+        "providers.catalog", "providers.read",
+        "knowledge.search",
+    })
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    expected = sorted(autonomous.AUTO_GRANT_CAPABILITIES)
+    assert result["enrolled"] == 1
+    assert node.peers[peer_id]["granted_capabilities"] == expected
+    assert result["inbound_capabilities_granted"] == len(expected)
 
 
 def test_discovered_peer_without_explicit_consent_is_not_enrolled(monkeypatch, tmp_path):
