@@ -49,6 +49,8 @@ def _verify_document(value: Any) -> str:
 
 
 def _clean_exports(values: Iterable[str]) -> frozenset[str]:
+    if isinstance(values, (str, bytes)):
+        raise ValueError("INVALID_EXPORT_ALLOWLIST")
     result = tuple(values)
     if len(result) > _MAX_ITEMS or any(not isinstance(x, str) or not _ID.fullmatch(x) for x in result):
         raise ValueError("INVALID_EXPORT_ALLOWLIST")
