@@ -22,6 +22,13 @@ class AgentKernelTests(unittest.TestCase):
             kernel = AgentKernel(q, device_verifier=lambda data, sig: True, approval_verifier=lambda data, sig: sig == "approved")
             _, created, agent_id = kernel.submit("build_container", {}, "build-1", device_signature="device-proof", approval_signature="approved")
             self.assertTrue(created); self.assertEqual(agent_id, "builder")
+    def test_secret_fields_are_rejected_before_queueing(self):
+        with tempfile.TemporaryDirectory() as td:
+            q = Queue(Path(td) / "queue.db")
+            kernel = AgentKernel(q, device_verifier=lambda data, sig: True)
+            with self.assertRaisesRegex(DirectiveRejected, "SENSITIVE_FIELD_FORBIDDEN"):
+                kernel.submit("run_tests", {"api_key": "do-not-store"}, "secret-1", device_signature="proof")
+            self.assertEqual(q.metrics().get("queued", 0), 0)
     def test_agent_roles_have_unique_routes(self):
         with tempfile.TemporaryDirectory() as td:
             kernel = AgentKernel(Queue(Path(td) / "queue.db"), device_verifier=lambda data, sig: True)
