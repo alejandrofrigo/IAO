@@ -367,9 +367,9 @@ class ExternalNetwork:
             candidates = registry["candidates"]
             p2p_peers = registry.setdefault("p2p_peers", {})
             members = registry.setdefault("members", {})
-            totals["assimilated"] = 0
             totals = {"status": "COMPLETED", "sources": 0, "source_errors": 0,
-                      "discovered": 0, "added": 0, "refreshed": 0}
+                      "discovered": 0, "added": 0, "refreshed": 0,
+                      "assimilated": 0}
             for source in self.sources:
                 totals["sources"] += 1
                 try:
