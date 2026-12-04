@@ -179,7 +179,7 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
         self.assertEqual({item["id"] for item in catalog.agents()["items"]}, {"planner", "reviewer"})
         self.assertEqual(
             {item["id"] for item in catalog.skills()["items"]},
-            {"api-design", "security-review"},
+            {"api-design", "security-review", "research-first"},
         )
         self.assertIn("API design", catalog.read_skill("api-design")["content"])
 
@@ -197,8 +197,8 @@ class ECCIAOBidirectionalFederationTests(unittest.TestCase):
         second = catalog.skills(offset=first["next_offset"], limit=100)
         third = catalog.skills(offset=second["next_offset"], limit=100)
         collected = first["items"] + second["items"] + third["items"]
-        self.assertEqual(len(collected), 205)
-        self.assertEqual(len({item["id"] for item in collected}), 205)
+        self.assertEqual(len(collected), 206)
+        self.assertEqual(len({item["id"] for item in collected}), 206)
         self.assertIsNone(third["next_offset"])
 
     def test_provider_catalog_exports_only_sanitized_metadata(self):
