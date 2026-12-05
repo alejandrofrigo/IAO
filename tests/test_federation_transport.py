@@ -406,3 +406,55 @@ def test_post_public_json_rejects_redirect(monkeypatch):
     FakeConnection.response = FakeResponse(status=307, headers={"Location": "https://other.example/"})
     with pytest.raises(transport.FederationTransportError, match="REDIRECT_REFUSED"):
         transport.post_public_json("https://peer.example.org/fed/v1/handshake", {"x": 1})
+
+
+def test_fetch_tor_https_json_uses_remote_dns_socks_and_bounds_response(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules, "socks", SimpleNamespace(SOCKS5=2))
+    monkeypatch.setenv("IAO_TOR_SOCKS_HOST", "127.0.0.1")
+    monkeypatch.setenv("IAO_TOR_SOCKS_PORT", "9050")
+    calls = []
+
+    class Response:
+        status = 200
+        def getheader(self, name):
+            return {"Content-Type": "application/json", "Content-Length": "12"}.get(name)
+        def read(self, size=-1):
+            return b'{"peers": []}'
+
+    class Connection:
+        def __init__(self, hostname, *, timeout, proxy_host, proxy_port):
+            calls.append(("connect", hostname, proxy_host, proxy_port))
+        def request(self, method, target, headers=None):
+            calls.append((method, target, headers["Host"]))
+        def getresponse(self):
+            return Response()
+        def close(self):
+            calls.append(("closed",))
+
+    monkeypatch.setattr(transport, "_TorHTTPSConnection", Connection)
+    assert transport.fetch_tor_https_json("https://directory.example.org/peers") == {"peers": []}
+    assert calls[0] == ("connect", "directory.example.org", "127.0.0.1", 9050)
+    assert calls[1] == ("GET", "/peers", "directory.example.org")
+    assert calls[-1] == ("closed",)
+
+
+def test_fetch_tor_https_json_rejects_redirect(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules, "socks", SimpleNamespace(SOCKS5=2))
+    class Response:
+        status = 302
+        def getheader(self, name):
+            return "application/json"
+        def read(self, size=-1):
+            return b'{}'
+    class Connection:
+        def __init__(self, *args, **kwargs): pass
+        def request(self, *args, **kwargs): pass
+        def getresponse(self): return Response()
+        def close(self): pass
+    monkeypatch.setattr(transport, "_TorHTTPSConnection", Connection)
+    with pytest.raises(transport.FederationTransportError, match="REDIRECT_REFUSED"):
+        transport.fetch_tor_https_json("https://directory.example.org/peers")
