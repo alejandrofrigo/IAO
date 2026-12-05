@@ -118,7 +118,7 @@ def test_chat_uses_bounded_pinned_public_transport(monkeypatch):
     }, [{"role": "user", "content": "Think through this"}], 9)
     assert reply == "Reasoned response"
     assert model == "remote-gpt"
-    assert captured["kwargs"] == {"timeout": 9, "max_bytes": 2_000_000}
+    assert captured["kwargs"] == {"timeout": 9, "max_bytes": 1_000_000}
     assert captured["payload"]["stream"] is False
     assert captured["payload"]["model"] == "gpt-node-v1"
 
@@ -158,4 +158,4 @@ def test_onion_gpt_uses_tor_remote_dns_transport(monkeypatch):
     }, [{"role": "user", "content": "Reason"}], 8)
     assert reply == "Tor GPT response"
     assert model is None
-    assert captured["kwargs"] == {"timeout": 8, "max_bytes": 2_000_000}
+    assert captured["kwargs"] == {"timeout": 8, "max_bytes": 1_000_000}
