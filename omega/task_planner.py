@@ -83,6 +83,10 @@ def compile_plan(
             "state": "PENDING",
         })
 
+    chat_steps = sum(1 for step in normalized if step["capability"] == "chat.generate")
+    if chat_steps > max_model_calls or timeout_seconds < len(normalized):
+        raise PlanRejected("PLAN_BUDGET_INSUFFICIENT")
+
     by_id = {step["id"]: step for step in normalized}
     for step in normalized:
         if any(dep not in by_id for dep in step["depends_on"]):
