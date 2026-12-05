@@ -597,19 +597,19 @@ async def gpt_node_provision(request: Request):
                 or any(item not in {"reasoning.respond", "knowledge.summarize", "analysis.compare"}
                        for item in capabilities)):
             return _federation_json(400, {"error": "INVALID_NODE_MANIFEST"})
-        result = _gpt_participation_bridge().provision_node(
-            node_name.strip(), capabilities, consent=True,
-        )
+        result = _gpt_participation_bridge().create_invitation(node_name.strip(), capabilities)
         service.store.audit(
-            principal.subject, "GPT_ACTION_NODE_PROVISIONED", result["node_id"],
-            capabilities=capabilities,
+            principal.subject, "GPT_ACTION_NODE_INVITATION_CREATED",
+            result["invitation_id"], capabilities=capabilities,
+            expires_at=result["expires_at"],
         )
         return _federation_json(201, {
-            "status": "enrolled",
-            "node_id": result["node_id"],
-            "credential": result["credential"],
-            "credential_delivery": "shown_once",
-            "trust": "credential_authenticated_not_model_attested",
+            "status": "invited_pending_participant_consent",
+            "invitation_id": result["invitation_id"],
+            "invitation_token": result["invitation_token"],
+            "expires_at": result["expires_at"],
+            "credential_delivery": "one_time_invitation",
+            "trust": "not_enrolled_until_gpt_action_accepts_invitation",
             "capabilities": capabilities,
         })
     except ApiError as exc:
@@ -682,6 +682,23 @@ def gpt_node_task_result(task_id: str, request: Request):
         return _federation_json(404, {"error": str(exc)[:96]})
     except Exception:
         return _federation_json(503, {"error": "GPT_NODE_TASK_READ_UNAVAILABLE"})
+
+
+@app.post("/v1/gpt-node/enroll")
+def gpt_node_accept_invitation(request: Request):
+    """A GPT Action explicitly accepts a one-time operator invitation."""
+    try:
+        result = _gpt_participation_bridge().accept_invitation(_gpt_node_token(request))
+        return _federation_json(201, {
+            "status": "enrolled_opt_in", "node_id": result["node_id"],
+            "credential": result["credential"], "credential_delivery": "shown_once",
+            "name": result["name"], "capabilities": result["capabilities"],
+            "trust": "credential_authenticated_not_model_attested",
+        })
+    except ValueError as exc:
+        return _federation_json(401, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(503, {"error": "GPT_NODE_ENROLLMENT_UNAVAILABLE"})
 
 
 @app.post("/v1/gpt-node/tasks/claim")

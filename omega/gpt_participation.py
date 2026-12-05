@@ -34,6 +34,11 @@ class GPTParticipationBridge:
                     consent INTEGER NOT NULL, active INTEGER NOT NULL,
                     created_at REAL NOT NULL, revoked_at REAL
                 );
+                CREATE TABLE IF NOT EXISTS gpt_node_invitation(
+                    invitation_id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                    invitation_hash TEXT NOT NULL UNIQUE, capabilities_json TEXT NOT NULL,
+                    created_at REAL NOT NULL, expires_at REAL NOT NULL, used_at REAL
+                );
                 CREATE TABLE IF NOT EXISTS gpt_node_task(
                     task_id TEXT PRIMARY KEY, node_id TEXT NOT NULL,
                     capability TEXT NOT NULL, prompt TEXT NOT NULL,
@@ -61,25 +66,60 @@ class GPTParticipationBridge:
     def _token_hash(token: str) -> str:
         return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
-    def provision_node(self, name: str, capabilities: list[str], *, consent: bool) -> dict[str, str]:
-        if not consent or not isinstance(name, str) or not 1 <= len(name) <= 80:
-            raise ValueError("EXPLICIT_NODE_CONSENT_REQUIRED")
+    def create_invitation(self, name: str, capabilities: list[str], *, ttl_seconds: int = 86400) -> dict[str, Any]:
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
+            raise ValueError("INVALID_NODE_NAME")
         if (not isinstance(capabilities, list) or not capabilities
                 or len(capabilities) > 8 or len(set(capabilities)) != len(capabilities)
                 or any(item not in _ALLOWED for item in capabilities)):
             raise ValueError("INVALID_NODE_CAPABILITIES")
-        node_id = uuid.uuid4().hex[:24]
+        if not isinstance(ttl_seconds, int) or not 60 <= ttl_seconds <= 604800:
+            raise ValueError("INVALID_INVITATION_TTL")
+        invitation_id = uuid.uuid4().hex
         token = secrets.token_urlsafe(40)
         now = time.time()
+        expires = now + ttl_seconds
         with self._db() as db:
+            db.execute(
+                """INSERT INTO gpt_node_invitation
+                (invitation_id,name,invitation_hash,capabilities_json,created_at,expires_at)
+                VALUES(?,?,?,?,?,?)""",
+                (invitation_id, name.strip(), self._token_hash(token),
+                 json.dumps(sorted(capabilities)), now, expires),
+            )
+        return {"invitation_id": invitation_id, "invitation_token": token, "expires_at": expires}
+
+    def accept_invitation(self, invitation_token: str) -> dict[str, str]:
+        if not isinstance(invitation_token, str) or not 40 <= len(invitation_token) <= 128:
+            raise ValueError("GPT_NODE_INVITATION_REQUIRED")
+        node_id = uuid.uuid4().hex[:24]
+        credential = secrets.token_urlsafe(40)
+        now = time.time()
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            invitation = db.execute(
+                """SELECT * FROM gpt_node_invitation
+                   WHERE invitation_hash=? AND used_at IS NULL AND expires_at>=?""",
+                (self._token_hash(invitation_token), now),
+            ).fetchone()
+            if invitation is None:
+                db.execute("ROLLBACK")
+                raise ValueError("GPT_NODE_INVITATION_INVALID_EXPIRED_OR_USED")
             db.execute(
                 """INSERT INTO gpt_node
                 (node_id,name,token_hash,capabilities_json,consent,active,created_at)
                 VALUES(?,?,?,?,1,1,?)""",
-                (node_id, name, self._token_hash(token),
-                 json.dumps(sorted(capabilities)), now),
+                (node_id, invitation["name"], self._token_hash(credential),
+                 invitation["capabilities_json"], now),
             )
-        return {"node_id": node_id, "credential": token}
+            db.execute(
+                "UPDATE gpt_node_invitation SET used_at=? WHERE invitation_id=? AND used_at IS NULL",
+                (now, invitation["invitation_id"]),
+            )
+            db.execute("COMMIT")
+        return {"node_id": node_id, "credential": credential,
+                "name": invitation["name"],
+                "capabilities": json.loads(invitation["capabilities_json"])}
 
     def _node(self, db: sqlite3.Connection, token: str):
         if not isinstance(token, str) or not 40 <= len(token) <= 128:

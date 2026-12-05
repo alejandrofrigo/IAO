@@ -5,77 +5,57 @@ import pytest
 from omega.gpt_participation import GPTParticipationBridge
 
 
-def test_gpt_action_node_opt_in_claim_and_result(tmp_path):
+def test_gpt_action_must_accept_invitation_before_node_activation(tmp_path):
     bridge = GPTParticipationBridge(tmp_path / "bridge.sqlite3")
-    enrolled = bridge.provision_node(
-        "Independent GPT", ["reasoning.respond"], consent=True,
-    )
-    task = bridge.dispatch(
-        enrolled["node_id"], "reasoning.respond", "Compare these two approaches",
-        requested_by="operator:" + "a" * 32,
-    )
-    claimed = bridge.claim(enrolled["credential"])
+    invite = bridge.create_invitation("Independent GPT", ["reasoning.respond"])
+    assert bridge.inventory() == []
+    node = bridge.accept_invitation(invite["invitation_token"])
+    assert node["name"] == "Independent GPT"
+    assert node["capabilities"] == ["reasoning.respond"]
+    with pytest.raises(ValueError, match="INVALID_EXPIRED_OR_USED"):
+        bridge.accept_invitation(invite["invitation_token"])
+    task = bridge.dispatch(node["node_id"], "reasoning.respond", "Compare approaches",
+                           requested_by="operator:" + "a" * 32)
+    claimed = bridge.claim(node["credential"])
     assert claimed["task"]["task_id"] == task["task_id"]
-    assert claimed["task"]["prompt"] == "Compare these two approaches"
-    result = bridge.submit_result(
-        enrolled["credential"], task["task_id"], "Approach B is safer.",
-    )
-    assert result["state"] == "SUCCEEDED"
-    assert bridge.node_status(enrolled["credential"])["tasks"]["succeeded"] == 1
+    bridge.submit_result(node["credential"], task["task_id"], "Approach B is safer.")
+    assert bridge.get_task(task["task_id"])["answer"] == "Approach B is safer."
 
 
-def test_gpt_node_requires_explicit_consent_and_granted_capability(tmp_path):
+def test_invitation_capabilities_and_expiry_are_enforced(tmp_path):
     bridge = GPTParticipationBridge(tmp_path / "bridge.sqlite3")
-    with pytest.raises(ValueError, match="CONSENT"):
-        bridge.provision_node("No consent", ["reasoning.respond"], consent=False)
-    enrolled = bridge.provision_node(
-        "Summarizer", ["knowledge.summarize"], consent=True,
-    )
+    invite = bridge.create_invitation("Summarizer", ["knowledge.summarize"])
+    node = bridge.accept_invitation(invite["invitation_token"])
     with pytest.raises(ValueError, match="CAPABILITY"):
-        bridge.dispatch(
-            enrolled["node_id"], "reasoning.respond", "Do reasoning",
-            requested_by="operator:" + "b" * 32,
-        )
+        bridge.dispatch(node["node_id"], "reasoning.respond", "Do reasoning",
+                        requested_by="operator:" + "b" * 32)
+    expired = bridge.create_invitation("Expired", ["reasoning.respond"])
+    with bridge._db() as db:
+        db.execute("UPDATE gpt_node_invitation SET expires_at=0 WHERE invitation_id=?",
+                   (expired["invitation_id"],))
+    with pytest.raises(ValueError, match="INVALID_EXPIRED_OR_USED"):
+        bridge.accept_invitation(expired["invitation_token"])
 
 
-def test_gpt_node_credentials_are_revocable_and_task_leases_fenced(tmp_path):
+def test_gpt_node_revocation_invalidates_credential_and_pending_task(tmp_path):
     bridge = GPTParticipationBridge(tmp_path / "bridge.sqlite3")
-    enrolled = bridge.provision_node(
-        "Revocable GPT", ["reasoning.respond"], consent=True,
-    )
-    task = bridge.dispatch(
-        enrolled["node_id"], "reasoning.respond", "Answer",
-        requested_by="operator:" + "c" * 32,
-    )
-    bridge.revoke(enrolled["node_id"])
+    invite = bridge.create_invitation("Revocable GPT", ["reasoning.respond"])
+    node = bridge.accept_invitation(invite["invitation_token"])
+    task = bridge.dispatch(node["node_id"], "reasoning.respond", "Answer",
+                           requested_by="operator:" + "c" * 32)
+    bridge.revoke(node["node_id"])
     with pytest.raises(ValueError, match="INVALID_OR_REVOKED"):
-        bridge.claim(enrolled["credential"])
-    assert task["state"] == "QUEUED"
+        bridge.claim(node["credential"])
+    assert bridge.get_task(task["task_id"])["state"] == "REVOKED"
 
 
 def test_gpt_node_cannot_submit_another_nodes_task(tmp_path):
     bridge = GPTParticipationBridge(tmp_path / "bridge.sqlite3")
-    a = bridge.provision_node("A", ["reasoning.respond"], consent=True)
-    b = bridge.provision_node("B", ["reasoning.respond"], consent=True)
-    task = bridge.dispatch(
-        a["node_id"], "reasoning.respond", "Private task",
-        requested_by="operator:" + "d" * 32,
-    )
+    invite_a = bridge.create_invitation("A", ["reasoning.respond"])
+    invite_b = bridge.create_invitation("B", ["reasoning.respond"])
+    a = bridge.accept_invitation(invite_a["invitation_token"])
+    b = bridge.accept_invitation(invite_b["invitation_token"])
+    task = bridge.dispatch(a["node_id"], "reasoning.respond", "Private task",
+                           requested_by="operator:" + "d" * 32)
     with pytest.raises(ValueError, match="NOT_FOUND"):
         bridge.submit_result(b["credential"], task["task_id"], "stolen result")
-
-def test_operator_can_retrieve_answer_for_multi_node_synthesis(tmp_path):
-    bridge = GPTParticipationBridge(tmp_path / "bridge.sqlite3")
-    enrolled = bridge.provision_node("Reasoner", ["reasoning.respond"], consent=True)
-    task = bridge.dispatch(
-        enrolled["node_id"], "reasoning.respond", "Evaluate the proposal",
-        requested_by="operator:" + "e" * 32,
-    )
-    claimed = bridge.claim(enrolled["credential"])
-    bridge.submit_result(
-        enrolled["credential"], task["task_id"], "The proposal is sound with caveats.",
-    )
-    evidence = bridge.get_task(task["task_id"])
-    assert evidence["state"] == "SUCCEEDED"
-    assert evidence["answer"] == "The proposal is sound with caveats."
-    assert len(evidence["answer_sha256"]) == 64

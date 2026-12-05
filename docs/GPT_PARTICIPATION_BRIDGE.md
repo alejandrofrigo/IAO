@@ -10,21 +10,24 @@ turned into an IAOGPT-owned model server or treated as a provider API.
 
 ## Lifecycle
 
-1. An already authenticated IAOGPT operator provisions a node with a name and
-   explicit capability grant. The bridge returns a high-entropy bearer
-   credential exactly once; store it as the GPT Action's API key.
-2. The GPT Action calls \`POST /v1/gpt-node/tasks/claim\`. It receives one task
+1. An authenticated IAOGPT operator creates a one-time invitation with a name,
+   capability grant and expiry. This does not activate a node.
+2. The independent GPT owner configures its GPT Action with the invitation token
+   and explicitly calls POST /v1/gpt-node/enroll. Only this acceptance consumes
+   the invitation and creates a node credential, returned once. The owner then
+   replaces the invitation token with that node credential.
+3. The GPT Action calls \`POST /v1/gpt-node/tasks/claim\`. It receives one task
    and its bounded lease, or an idle response.
-3. The GPT reasons on the task in its own session and calls
+4. The GPT reasons on the task in its own session and calls
    \`POST /v1/gpt-node/tasks/{task_id}/result\`.
-4. IAOGPT stores the answer and SHA-256 evidence digest, then can correlate it
+5. IAOGPT stores the answer and SHA-256 evidence digest, then can correlate it
    with other independent node responses.
-5. The operator may revoke the node. Revocation blocks future claims/results
+6. The operator may revoke the node. Revocation blocks future claims/results
    and cancels pending leases.
 
 ## Trust and limits
 
-- Provisioning is explicit operator-authorized opt-in; discovery is not trust.
+- An invitation is not consent. A GPT Action must explicitly accept a single-use, expiring invitation before activation; discovery is not trust.
 - Credentials are stored only as SHA-256 hashes. The plaintext is returned once.
 - Each node is restricted to its granted capability set and its own tasks.
 - Tasks have a 180-second lease; expired claims can be recovered.
@@ -48,6 +51,7 @@ turned into an IAOGPT-owned model server or treated as a provider API.
 
 ## GPT Action routes
 
+- `POST /v1/gpt-node/enroll`: accept invitation once and receive node credential.
 - \`POST /v1/gpt-node/tasks/claim\`
 - \`POST /v1/gpt-node/tasks/{task_id}/result\`
 - \`GET /v1/gpt-node/status\`

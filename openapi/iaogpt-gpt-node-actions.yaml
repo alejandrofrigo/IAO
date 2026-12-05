@@ -10,6 +10,17 @@ servers:
   - url: https://YOUR-IAOGPT-API-HOST
 security: []
 paths:
+  /v1/gpt-node/enroll:
+    post:
+      operationId: acceptGPTNodeInvitation
+      summary: Explicitly accept a one-time invitation and enroll this GPT Action node
+      security: [{ GPTNodeInvitationBearer: [] }]
+      responses:
+        "201":
+          description: Node enrolled; store returned node credential as the Action API key
+          content:
+            application/json:
+              schema: { type: object }
   /v1/gpt-node/tasks/claim:
     post:
       operationId: claimGPTNodeTask
@@ -51,6 +62,10 @@ paths:
         "200": { description: Node status }
 components:
   securitySchemes:
+    GPTNodeInvitationBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: One-time IAOGPT node invitation
     GPTNodeBearer:
       type: http
       scheme: bearer
