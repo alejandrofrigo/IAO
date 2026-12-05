@@ -31,7 +31,7 @@ def test_successful_federated_exchange_is_durably_audited_without_prompt_or_repl
     record = json.loads(ledger_path.read_text(encoding="utf-8").splitlines()[0])
     assert record["event_type"] == "FEDERATED_GPT_EXCHANGE_SUCCEEDED"
     assert record["details"]["exchange_id"] == exchange_ids[0]
-    assert record["details"]["peer_id"] if "peer_id" in record["details"] else record["subject"] == results[0]["peer_id"]
+    assert record["subject"] == results[0]["peer_id"]
     assert "private question text" not in ledger_path.read_text(encoding="utf-8")
     assert "private answer text" not in ledger_path.read_text(encoding="utf-8")
     health = json.loads((tmp_path / "llm-health.json").read_text(encoding="utf-8"))
