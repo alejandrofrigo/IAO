@@ -196,12 +196,13 @@ def test_federation_publication_is_exposed_only_with_explicit_opt_in(monkeypatch
         def contract_for_self(self, capabilities):
             return {"node_id": "0123456789abcdef", "capabilities": capabilities}
 
-        def identity_publication(self, endpoint, capabilities, consent):
+        def identity_publication(self, endpoint, capabilities, consent, llm=None):
             return {
                 "node_id": "0123456789abcdef",
                 "endpoint": endpoint,
                 "capabilities": capabilities,
                 "consent": consent,
+                "llm": llm,
             }
 
     client = configured_client(monkeypatch, tmp_path)
