@@ -90,6 +90,13 @@ class Queue:
             self._audit("enqueue", task_id, {"kind": kind, "dedupe_key": dedupe_key})
             return task_id, True
 
+    def enqueue_authorized(self, authorizer: "Authorizer", kind: str, payload: dict[str, Any], dedupe_key: str, signature: str) -> tuple[str, bool]:
+        """Enqueue only a task carrying a valid primary-device authorization proof."""
+        if not authorizer.verify(kind, payload, signature):
+            self._audit("enqueue_rejected", None, {"kind": kind, "dedupe_key": dedupe_key, "reason": "invalid_signature_or_allowlist"})
+            raise PermissionError("task_authorization_failed")
+        return self.enqueue(kind, payload, dedupe_key)
+
     def recover_expired(self) -> int:
         now = time.time()
         with self._lock:
@@ -213,6 +220,8 @@ class Supervisor:
                     return
         threading.Thread(target=heartbeat, daemon=True).start()
         try:
+            if task.kind not in self.authorizer.allowlist:
+                raise PermissionError(f"task_kind_not_allowlisted:{task.kind}")
             handler = self.handlers.get(task.kind)
             if handler is None:
                 raise RuntimeError(f"handler_not_allowlisted:{task.kind}")

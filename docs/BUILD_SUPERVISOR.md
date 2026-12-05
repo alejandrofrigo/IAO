@@ -36,3 +36,22 @@ ReadWritePaths=/var/lib/iao
 ```
 
 The module intentionally has no default handler wiring or network listener: integration with the existing device-authority and GitHub adapter must be explicit and reviewed. GitHub Actions may validate or trigger bounded jobs, but hosted runners are ephemeral and are not a daemon.
+
+## Container runtime
+
+Build and run only on an operator-authorized host with a persistent volume:
+
+    docker build -f Dockerfile.iao-build-supervisor -t iao-build-supervisor:local .
+    docker volume create iao-build-state
+    docker run -d --name iao-build-supervisor \
+      --restart unless-stopped \
+      --read-only \
+      --cap-drop=ALL \
+      --security-opt=no-new-privileges:true \
+      -e IAO_AUTH_HMAC_KEY='provided-by-host-secret-store' \
+      -v iao-build-state:/var/lib/iao \
+      iao-build-supervisor:local
+
+The image now starts the supervisor entrypoint and persists SQLite state in `/var/lib/iao`; the healthcheck validates the queue database. The default process has no registered handlers, listener, shell execution, provider call, or remote-node enrollment. That fail-closed posture is intentional: wiring the existing primary-device verifier and reviewed handlers remains a separate integration step.
+
+A container build or GitHub Actions run is validation evidence only. It is not persistent execution, 24/7 availability, or proof of external federation.
