@@ -125,7 +125,7 @@ def _record_federated_successes(results, messages=None):
             provider_id=item["provider_id"][:160],
             model=item["model"][:120],
             upstream_model=str(item.get("upstream_model") or "")[:120],
-            transport="federation-pinned-https",
+            transport=str(item.get("network_transport") or "unknown")[:32],
             request_sha256=request_digest,
             response_sha256=response_digest,
         )
