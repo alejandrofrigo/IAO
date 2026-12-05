@@ -12,74 +12,73 @@ def _write(path, payload):
 
 def _fixtures(tmp_path):
     peer_id = "0123456789abcdef"
-    config = tmp_path / "federation-llm-peers.json"
+    registry = tmp_path / "registry.json"
     store = tmp_path / "federation-peers.json"
-    _write(config, {"schema": 1, "peers": [{
-        "peer_id": peer_id,
-        "enabled": True,
-        "consent": True,
-        "identity_verified": True,
-        "protocol": federation_llm.PROTOCOL,
-        "endpoint": "https://gpt-node.example/v1/chat/completions",
-        "model": "gpt-node-v1",
+    endpoint = "https://gpt-node.example/v1/chat/completions"
+    _write(registry, {"schema": 1, "candidates": {
+        "candidate": {
+            "node_id": peer_id, "identity_verified": True, "enrolled": True,
+            "llm_manifest": {
+                "protocol": federation_llm.PROTOCOL,
+                "endpoint": endpoint, "models": ["gpt-node-v1"],
+                "consent": True,
+            },
+        },
+    }})
+    _write(store, {"version": 2, "node_id": "fed-local", "peers": [{
+        "peer_id": peer_id, "pubkey": "unused-by-this-adapter",
+        "endpoint": "https://gpt-node.example/fed/v1/message",
+        "capabilities": [federation_llm.CAPABILITY], "revoked": False,
     }]})
-    _write(store, {"version": 2, "node_id": "fed-local",
-                   "peers": [{
-                       "peer_id": peer_id,
-                       "pubkey": "unused-by-this-adapter",
-                       "endpoint": "https://gpt-node.example/fed/v1/message",
-                       "capabilities": [federation_llm.CAPABILITY],
-                       "revoked": False,
-                   }]})
-    return config, store
+    return registry, store
 
 
 def test_only_enrolled_consented_capable_peer_is_routable(tmp_path):
-    config, store = _fixtures(tmp_path)
-    peers = federation_llm.providers(config_path=config, peer_store_path=store)
+    registry, store = _fixtures(tmp_path)
+    peers = federation_llm.providers(registry_path=registry, peer_store_path=store)
     assert len(peers) == 1
-    assert peers[0]["id"] == "federated:0123456789abcdef"
+    assert peers[0]["id"] == "federated:0123456789abcdef:gpt-node-v1"
     assert peers[0]["transport"] == "federation-pinned-https"
 
 
 def test_provisional_or_unenrolled_peer_is_never_called(tmp_path):
-    config, store = _fixtures(tmp_path)
-    data = json.loads(store.read_text(encoding="utf-8"))
-    data["peers"] = []
-    store.write_text(json.dumps(data), encoding="utf-8")
-    assert federation_llm.providers(config_path=config, peer_store_path=store) == []
+    registry, store = _fixtures(tmp_path)
+    data = json.loads(registry.read_text(encoding="utf-8"))
+    data["candidates"]["candidate"]["identity_verified"] = False
+    registry.write_text(json.dumps(data), encoding="utf-8")
+    assert federation_llm.providers(registry_path=registry, peer_store_path=store) == []
 
 
 def test_revoked_peer_is_never_called(tmp_path):
-    config, store = _fixtures(tmp_path)
+    registry, store = _fixtures(tmp_path)
     data = json.loads(store.read_text(encoding="utf-8"))
     data["peers"][0]["revoked"] = True
     store.write_text(json.dumps(data), encoding="utf-8")
-    assert federation_llm.providers(config_path=config, peer_store_path=store) == []
+    assert federation_llm.providers(registry_path=registry, peer_store_path=store) == []
 
 
 def test_peer_must_advertise_capability_and_share_enrolled_origin(tmp_path):
-    config, store = _fixtures(tmp_path)
+    registry, store = _fixtures(tmp_path)
     data = json.loads(store.read_text(encoding="utf-8"))
     data["peers"][0]["capabilities"] = ["knowledge.search"]
     store.write_text(json.dumps(data), encoding="utf-8")
-    assert federation_llm.providers(config_path=config, peer_store_path=store) == []
+    assert federation_llm.providers(registry_path=registry, peer_store_path=store) == []
     data["peers"][0]["capabilities"] = [federation_llm.CAPABILITY]
     data["peers"][0]["endpoint"] = "https://different.example/fed/v1/message"
     store.write_text(json.dumps(data), encoding="utf-8")
-    assert federation_llm.providers(config_path=config, peer_store_path=store) == []
+    assert federation_llm.providers(registry_path=registry, peer_store_path=store) == []
 
 
-def test_peer_requires_explicit_consent_and_identity_verification(tmp_path):
-    config, store = _fixtures(tmp_path)
-    data = json.loads(config.read_text(encoding="utf-8"))
-    data["peers"][0]["consent"] = False
-    config.write_text(json.dumps(data), encoding="utf-8")
-    assert federation_llm.providers(config_path=config, peer_store_path=store) == []
-    data["peers"][0]["consent"] = True
-    data["peers"][0]["identity_verified"] = False
-    config.write_text(json.dumps(data), encoding="utf-8")
-    assert federation_llm.providers(config_path=config, peer_store_path=store) == []
+def test_peer_requires_explicit_consent_and_supported_protocol(tmp_path):
+    registry, store = _fixtures(tmp_path)
+    data = json.loads(registry.read_text(encoding="utf-8"))
+    data["candidates"]["candidate"]["llm_manifest"]["consent"] = False
+    registry.write_text(json.dumps(data), encoding="utf-8")
+    assert federation_llm.providers(registry_path=registry, peer_store_path=store) == []
+    data["candidates"]["candidate"]["llm_manifest"]["consent"] = True
+    data["candidates"]["candidate"]["llm_manifest"]["protocol"] = "unknown"
+    registry.write_text(json.dumps(data), encoding="utf-8")
+    assert federation_llm.providers(registry_path=registry, peer_store_path=store) == []
 
 
 def test_chat_uses_bounded_pinned_public_transport(monkeypatch):
