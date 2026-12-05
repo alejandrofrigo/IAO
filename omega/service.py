@@ -1197,7 +1197,7 @@ class OmegaService:
         goal, steps = data.get("goal"), data.get("steps")
         budget = data.get("budget", {})
         planning_mode = data.get("planning_mode", "manual")
-        if not isinstance(budget, dict) or planning_mode not in {"manual", "gpt"}:
+        if not isinstance(budget, dict) or not isinstance(planning_mode, str) or planning_mode not in {"manual", "gpt"}:
             raise ApiError(400, "INVALID_PLAN_BUDGET_OR_MODE")
         task_key = "plan:" + idem
         previous = self.store.get_task_by_idempotency(pr.subject, task_key)
