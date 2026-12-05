@@ -225,11 +225,29 @@ async def _federation_body(request: Request):
     return body, None
 
 
+def _public_gpt_manifest(service, origin: str):
+    from omega.federation_gpt_endpoint import public_manifest
+    return public_manifest(service, origin)
+
+
+def _public_federation_capabilities(node, manifest):
+    capabilities = set(node.served)
+    if manifest is not None:
+        from omega.federation_gpt_endpoint import CAPABILITY
+        capabilities.add(CAPABILITY)
+    return sorted(capabilities)
+
+
 @app.get("/fed/v1/contract")
 def federation_contract():
     try:
+        service = _get_service()
         node = _get_federation_node()
-        return _federation_json(200, node.contract_for_self(sorted(node.served)))
+        origin = os.environ.get("IAO_FEDERATION_PUBLIC_ORIGIN", "").strip().rstrip("/")
+        manifest = _public_gpt_manifest(service, origin) if origin else None
+        return _federation_json(
+            200, node.contract_for_self(_public_federation_capabilities(node, manifest))
+        )
     except Exception:
         return _federation_json(503, {"error": "FEDERATION_UNAVAILABLE"})
 
@@ -261,14 +279,50 @@ def federation_publication():
                 or parsed.path or parsed.query or parsed.fragment):
             return _federation_json(503, {"error": "PUBLIC_PEERING_CONFIG_INVALID"})
         public_origin = f"{parsed.scheme}://{hostname}"
+        service = _get_service()
+        llm_manifest = _public_gpt_manifest(service, public_origin)
         publication = node.identity_publication(
             public_origin + "/fed/v1/message",
-            capabilities=sorted(node.served),
+            capabilities=_public_federation_capabilities(node, llm_manifest),
             consent=True,
+            llm=llm_manifest,
         )
         return _federation_json(200, publication)
     except Exception:
         return _federation_json(503, {"error": "FEDERATION_UNAVAILABLE"})
+
+
+@app.post("/fed/v1/llm/chat/completions")
+async def federation_gpt_chat_completions(request: Request):
+    """Serve explicitly consented GPT requests without recursive federated routing."""
+    if request.headers.get("transfer-encoding"):
+        return _federation_json(400, {"error": "INVALID_TRANSFER_ENCODING"})
+    raw_length = request.headers.get("content-length")
+    try:
+        length = int(raw_length) if raw_length is not None else -1
+    except ValueError:
+        length = -1
+    if length < 0:
+        return _federation_json(411, {"error": "CONTENT_LENGTH_REQUIRED"})
+    if length > 65_536:
+        return _federation_json(413, {"error": "PAYLOAD_TOO_LARGE"})
+    raw = await request.body()
+    if len(raw) != length:
+        return _federation_json(400, {"error": "INCOMPLETE_BODY"})
+    try:
+        payload = __import__("json").loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return _federation_json(400, {"error": "INVALID_JSON"})
+    try:
+        service = _get_service()
+        from omega.federation_gpt_endpoint import handle_chat_completion
+        client_ip = request.client.host if request.client is not None else ""
+        status, response = handle_chat_completion(
+            service, payload, client_ip=client_ip,
+        )
+        return _federation_json(status, response)
+    except Exception:
+        return _federation_json(503, {"error": "GPT_ENDPOINT_UNAVAILABLE"})
 
 
 @app.post("/fed/v1/peers/enroll")
