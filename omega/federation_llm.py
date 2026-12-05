@@ -132,7 +132,7 @@ def request(provider: dict, messages: list[dict], timeout: float):
         )
     else:
         status, data = post_public_json(
-            provider["url"], payload, timeout=timeout, max_bytes=2_000_000,
+            provider["url"], payload, timeout=timeout, max_bytes=1_000_000,
         )
     if status != 200 or not isinstance(data, dict):
         raise ValueError("FEDERATED_GPT_HTTP_FAILURE")
