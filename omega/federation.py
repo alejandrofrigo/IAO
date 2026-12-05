@@ -346,7 +346,6 @@ class Node:
         verificar la firma, y luego completar el handshake challenge
         para confirmar posesión de la clave privada.
         """
-        import time as _time
         body = {
             "protocol": "iao-federation-publication",
             "version": 1,
