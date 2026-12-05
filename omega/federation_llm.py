@@ -30,10 +30,18 @@ def _load_json(path: Path):
 def _same_origin(left: str, right: str) -> bool:
     try:
         a, b = urlsplit(left), urlsplit(right)
-        return (
+        https = (
             a.scheme == b.scheme == "https"
-            and a.hostname == b.hostname
             and (a.port or 443) == (b.port or 443)
+        )
+        onion = (
+            a.scheme == b.scheme == "http"
+            and isinstance(a.hostname, str) and a.hostname.endswith(".onion")
+            and a.hostname == b.hostname
+            and (a.port or 80) == (b.port or 80) == 80
+        )
+        return (
+            a.hostname == b.hostname and (https or onion)
             and not a.username and not a.password
             and not b.username and not b.password
         )
@@ -102,12 +110,18 @@ def providers(*, registry_path: Path | None = None,
 
 def request(provider: dict, messages: list[dict], timeout: float):
     """Call a federated peer using pinned DNS, TLS hostname validation and no redirects."""
-    from omega.federation_transport import post_public_json
+    from urllib.parse import urlsplit
+    from omega.federation_transport import post_onion_json, post_public_json
 
     payload = {"model": provider["model"], "messages": messages, "stream": False}
-    status, data = post_public_json(
-        provider["url"], payload, timeout=timeout, max_bytes=2_000_000,
-    )
+    if (urlsplit(provider["url"]).hostname or "").endswith(".onion"):
+        status, data = post_onion_json(
+            provider["url"], payload, timeout=timeout, max_bytes=2_000_000,
+        )
+    else:
+        status, data = post_public_json(
+            provider["url"], payload, timeout=timeout, max_bytes=2_000_000,
+        )
     if status != 200 or not isinstance(data, dict):
         raise ValueError("FEDERATED_GPT_HTTP_FAILURE")
     try:
