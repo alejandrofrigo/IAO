@@ -527,6 +527,28 @@ async def federation_message(request: Request):
 
 
 
+def _attach_gpt_action_federation(snapshot: dict, gpt_nodes: list[dict]) -> dict:
+    """Expose GPT Action participants beside P2P peers without conflating trust."""
+    active = [
+        item for item in gpt_nodes if item.get("status") == "ACTIVE_OPT_IN"
+    ]
+    snapshot["gpt_action_federation"] = {
+        "protocol": "iaogpt-gpt-action-pull-v1",
+        "participants": gpt_nodes,
+        "counts": {
+            "total": len(gpt_nodes),
+            "active_opt_in": len(active),
+            "revoked": len(gpt_nodes) - len(active),
+        },
+        "trust_boundary": (
+            "Action credential authenticated; underlying GPT model identity "
+            "is not cryptographically attested; these are not Ed25519 P2P peers"
+        ),
+    }
+    snapshot.setdefault("counts", {})["active_gpt_action_participants"] = len(active)
+    return snapshot
+
+
 @app.get("/fed/v1/inventory")
 def federation_inventory(request: Request):
     """Operator-only inventory; discovery is not trust or federation readiness."""
@@ -557,27 +579,11 @@ def federation_inventory(request: Request):
             snapshot["counts"]["discovered_candidates"] - verified
         )
 
-        # GPT Action participants are a second federation transport. They are
-        # surfaced beside Ed25519 P2P peers, never mislabeled as cryptographic
-        # P2P identities: their credential proves Action enrollment only.
-        gpt_nodes = _gpt_participation_bridge().inventory()
-        active_gpt_nodes = [
-            item for item in gpt_nodes if item.get("status") == "ACTIVE_OPT_IN"
-        ]
-        snapshot["gpt_action_federation"] = {
-            "protocol": "iaogpt-gpt-action-pull-v1",
-            "participants": gpt_nodes,
-            "counts": {
-                "total": len(gpt_nodes),
-                "active_opt_in": len(active_gpt_nodes),
-                "revoked": len(gpt_nodes) - len(active_gpt_nodes),
-            },
-            "trust_boundary": (
-                "Action credential authenticated; underlying GPT model identity "
-                "is not cryptographically attested; these are not Ed25519 P2P peers"
-            ),
-        }
-        snapshot["counts"]["active_gpt_action_participants"] = len(active_gpt_nodes)
+        # GPT Actions are visible in the same control-plane inventory, while
+        # retaining their distinct credential-based trust boundary.
+        snapshot = _attach_gpt_action_federation(
+            snapshot, _gpt_participation_bridge().inventory()
+        )
         return _federation_json(200, snapshot)
     except ApiError as exc:
         return _federation_json(exc.status, {"error": exc.code})

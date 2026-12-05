@@ -401,3 +401,23 @@ def test_federation_publication_signs_opted_in_gpt_capability(monkeypatch, tmp_p
         "https://node.example/fed/v1/llm/chat/completions"
     )
     assert publication["llm"]["consent"] is True
+
+
+
+def test_federation_inventory_unifies_gpt_actions_without_claiming_p2p_identity() -> None:
+    snapshot = {"counts": {"discovered_candidates": 3}}
+    participants = [
+        {"node_id": "gpt-a", "status": "ACTIVE_OPT_IN", "capabilities": ["reasoning.respond"]},
+        {"node_id": "gpt-b", "status": "ACTIVE_OPT_IN", "capabilities": ["analysis.compare"]},
+        {"node_id": "gpt-c", "status": "REVOKED", "capabilities": ["reasoning.respond"]},
+    ]
+
+    result = main._attach_gpt_action_federation(snapshot, participants)
+
+    assert result["counts"]["discovered_candidates"] == 3
+    assert result["counts"]["active_gpt_action_participants"] == 2
+    assert result["gpt_action_federation"]["counts"] == {
+        "total": 3, "active_opt_in": 2, "revoked": 1,
+    }
+    assert "not Ed25519 P2P peers" in result["gpt_action_federation"]["trust_boundary"]
+    assert result["gpt_action_federation"]["participants"] == participants
