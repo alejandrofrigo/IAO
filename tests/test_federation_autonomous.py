@@ -29,7 +29,7 @@ class FakeFederationNode:
         return time.time()
 
     def _validate_peer_contract(self, contract):
-        assert contract["capabilities"] == ["knowledge.search"]
+        assert contract["capabilities"]
         assert contract["endpoint"].endswith("/fed/v1/message")
         assert contract["lease_expires_at"] > self.clock()
 
@@ -45,7 +45,8 @@ class FakeFederationNode:
         }
 
 
-def setup_peer(monkeypatch, tmp_path, *, consent=True, revoked=False, onion=False):
+def setup_peer(monkeypatch, tmp_path, *, consent=True, revoked=False, onion=False,
+               capabilities=("knowledge.search",)):
     remote_key = Ed25519PrivateKey.generate()
     pub = remote_key.public_key().public_bytes(
         serialization.Encoding.Raw, serialization.PublicFormat.Raw
@@ -60,7 +61,7 @@ def setup_peer(monkeypatch, tmp_path, *, consent=True, revoked=False, onion=Fals
         "node_id": peer_id,
         "public_key": pub.hex(),
         "endpoint": endpoint,
-        "capabilities": ["knowledge.search"],
+        "capabilities": list(capabilities),
         "consent": consent,
         "lease_expires_at": now + 3600,
         "issued_at": now,
@@ -76,7 +77,7 @@ def setup_peer(monkeypatch, tmp_path, *, consent=True, revoked=False, onion=Fals
     contract = {
         "peer_id": peer_id,
         "pubkey": base64.b64encode(pub).decode(),
-        "capabilities": ["knowledge.search"],
+        "capabilities": list(capabilities),
         "lease_expires_at": now + 3600,
         "rate_limit_per_min": 30,
     }
@@ -203,3 +204,15 @@ def test_discovered_onion_origin_rejects_non_v3_and_ambiguous_urls():
         except ValueError:
             continue
         raise AssertionError("unsafe onion origin accepted: " + value)
+
+
+
+def test_gpt_only_peer_can_be_enrolled_for_remote_reasoning(monkeypatch, tmp_path):
+    capability = "llm.openai_compatible.chat_completions"
+    node, registry, candidate, peer_id = setup_peer(
+        monkeypatch, tmp_path, capabilities=(capability,),
+    )
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    assert result["enrolled"] == 1
+    assert node.peers[peer_id]["capabilities"] == [capability]
+    assert node.peers[peer_id]["granted_capabilities"] == []
