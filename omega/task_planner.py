@@ -1,0 +1,166 @@
+"""Bounded, deterministic planner for durable IAOGPT task DAGs.
+
+Plans are data contracts only: this module never executes model output or tools.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from typing import Any
+
+PLAN_VERSION = "IAO_TASK_PLAN_V1"
+MAX_STEPS = 8
+MAX_PLAN_BYTES = 32_000
+MAX_TOTAL_TIMEOUT = 300
+MAX_MODEL_CALLS = 8
+ALLOWED_CAPABILITIES = frozenset({
+    "chat.generate", "knowledge.search", "web.fetch",
+})
+_STEP_ID = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+
+class PlanRejected(ValueError):
+    """Raised when a proposed plan violates the bounded execution contract."""
+
+
+def compile_plan(
+    goal: Any,
+    steps: Any,
+    *,
+    allowed_capabilities: set[str] | frozenset[str],
+    max_model_calls: int = 4,
+    timeout_seconds: int = 180,
+) -> dict[str, Any]:
+    """Validate and canonicalize a small dependency DAG for durable execution."""
+    if not isinstance(goal, str) or not 1 <= len(goal.strip()) <= 2000:
+        raise PlanRejected("INVALID_PLAN_GOAL")
+    if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS:
+        raise PlanRejected("INVALID_PLAN_STEP_COUNT")
+    if isinstance(max_model_calls, bool) or not 0 <= max_model_calls <= MAX_MODEL_CALLS:
+        raise PlanRejected("INVALID_PLAN_MODEL_BUDGET")
+    if isinstance(timeout_seconds, bool) or not 1 <= timeout_seconds <= MAX_TOTAL_TIMEOUT:
+        raise PlanRejected("INVALID_PLAN_TIMEOUT_BUDGET")
+
+    granted = set(allowed_capabilities) & ALLOWED_CAPABILITIES
+    normalized: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in steps:
+        if not isinstance(raw, dict):
+            raise PlanRejected("INVALID_PLAN_STEP")
+        step_id = raw.get("id")
+        capability = raw.get("capability")
+        payload = raw.get("input", {})
+        deps = raw.get("depends_on", [])
+        if not isinstance(step_id, str) or not _STEP_ID.fullmatch(step_id) or step_id in seen:
+            raise PlanRejected("INVALID_OR_DUPLICATE_STEP_ID")
+        if not isinstance(capability, str) or capability not in granted:
+            raise PlanRejected("PLAN_CAPABILITY_NOT_AUTHORIZED")
+        if not isinstance(payload, dict) or not isinstance(deps, list):
+            raise PlanRejected("INVALID_PLAN_STEP_SHAPE")
+        if len(deps) > MAX_STEPS or any(not isinstance(dep, str) for dep in deps):
+            raise PlanRejected("INVALID_PLAN_DEPENDENCIES")
+        if len(set(deps)) != len(deps) or step_id in deps:
+            raise PlanRejected("INVALID_PLAN_DEPENDENCIES")
+        try:
+            encoded_input = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        except (TypeError, ValueError):
+            raise PlanRejected("PLAN_INPUT_NOT_JSON") from None
+        if len(encoded_input.encode("utf-8")) > 8000:
+            raise PlanRejected("PLAN_INPUT_TOO_LARGE")
+        seen.add(step_id)
+        normalized.append({
+            "id": step_id,
+            "capability": capability,
+            "input": payload,
+            "depends_on": deps,
+            "state": "PENDING",
+        })
+
+    by_id = {step["id"]: step for step in normalized}
+    for step in normalized:
+        if any(dep not in by_id for dep in step["depends_on"]):
+            raise PlanRejected("PLAN_DEPENDENCY_NOT_FOUND")
+
+    # Stable topological order; cycles are rejected rather than guessed around.
+    ordered: list[dict[str, Any]] = []
+    completed: set[str] = set()
+    remaining = {step["id"]: step for step in normalized}
+    while remaining:
+        ready = sorted(
+            step_id for step_id, step in remaining.items()
+            if set(step["depends_on"]) <= completed
+        )
+        if not ready:
+            raise PlanRejected("PLAN_DEPENDENCY_CYCLE")
+        for step_id in ready:
+            ordered.append(remaining.pop(step_id))
+            completed.add(step_id)
+
+    plan = {
+        "version": PLAN_VERSION,
+        "goal": goal.strip(),
+        "budget": {
+            "max_model_calls": max_model_calls,
+            "timeout_seconds": timeout_seconds,
+        },
+        "state": "PLANNED",
+        "steps": ordered,
+    }
+    raw_plan = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    if len(raw_plan.encode("utf-8")) > MAX_PLAN_BYTES:
+        raise PlanRejected("PLAN_TOO_LARGE")
+    plan["digest"] = hashlib.sha256(raw_plan.encode("utf-8")).hexdigest()
+    return plan
+
+
+def ready_steps(plan: dict[str, Any]) -> list[str]:
+    """Return pending steps whose prerequisites have all succeeded."""
+    steps = plan.get("steps") if isinstance(plan, dict) else None
+    if not isinstance(steps, list):
+        raise PlanRejected("INVALID_PERSISTED_PLAN")
+    succeeded = {
+        item.get("id") for item in steps
+        if isinstance(item, dict) and item.get("state") == "SUCCEEDED"
+    }
+    return [
+        item["id"] for item in steps
+        if isinstance(item, dict)
+        and item.get("state") == "PENDING"
+        and set(item.get("depends_on", [])) <= succeeded
+    ]
+
+
+def transition_step(plan: dict[str, Any], step_id: str, new_state: str) -> dict[str, Any]:
+    """Apply one legal step transition and derive aggregate plan state."""
+    transitions = {
+        "PENDING": {"READY", "BLOCKED"},
+        "READY": {"RUNNING", "BLOCKED"},
+        "RUNNING": {"SUCCEEDED", "FAILED"},
+        "SUCCEEDED": set(),
+        "FAILED": set(),
+        "BLOCKED": set(),
+    }
+    if new_state not in {"READY", "RUNNING", "SUCCEEDED", "FAILED", "BLOCKED"}:
+        raise PlanRejected("INVALID_PLAN_STEP_STATE")
+    updated = json.loads(json.dumps(plan))
+    target = next((item for item in updated.get("steps", []) if item.get("id") == step_id), None)
+    if target is None:
+        raise PlanRejected("PLAN_STEP_NOT_FOUND")
+    if new_state not in transitions.get(target.get("state"), set()):
+        raise PlanRejected("ILLEGAL_PLAN_STEP_TRANSITION")
+    if new_state == "READY" and step_id not in ready_steps(updated):
+        raise PlanRejected("PLAN_DEPENDENCIES_NOT_SATISFIED")
+    target["state"] = new_state
+    states = [item["state"] for item in updated["steps"]]
+    if all(state == "SUCCEEDED" for state in states):
+        updated["state"] = "SUCCEEDED"
+    elif any(state == "FAILED" for state in states):
+        updated["state"] = "FAILED"
+    elif any(state == "RUNNING" for state in states):
+        updated["state"] = "RUNNING"
+    elif any(state == "BLOCKED" for state in states):
+        updated["state"] = "BLOCKED"
+    else:
+        updated["state"] = "PLANNED"
+    return updated
