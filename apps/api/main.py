@@ -315,6 +315,11 @@ def federation_publication():
 @app.post("/fed/v1/llm/chat/completions")
 async def federation_gpt_chat_completions(request: Request):
     """Serve explicitly consented GPT requests without recursive federated routing."""
+    if (
+        os.environ.get("IAO_FEDERATION_PUBLIC_PEERING", "").strip().lower() != "true"
+        or os.environ.get("IAO_FEDERATION_GPT_PUBLIC_CONSENT", "").strip().lower() != "true"
+    ):
+        return _federation_json(404, {"error": "GPT_PUBLIC_ENDPOINT_NOT_OFFERED"})
     if request.headers.get("transfer-encoding"):
         return _federation_json(400, {"error": "INVALID_TRANSFER_ENCODING"})
     raw_length = request.headers.get("content-length")
