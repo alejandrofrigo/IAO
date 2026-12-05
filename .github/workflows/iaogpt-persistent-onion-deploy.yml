@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       authorize_production_deploy:
-        description: Confirm deployment to the already-provisioned IAOGPT persistent host
+        description: Authorize deployment to the configured persistent IAOGPT host
         required: true
         default: false
         type: boolean
@@ -46,20 +46,99 @@ jobs:
   deploy:
     if: github.event_name == 'workflow_dispatch' && inputs.authorize_production_deploy == true
     needs: validate-deployment
-    name: Deploy on persistent IAOGPT host
-    runs-on: [self-hosted, linux, x64, iaogpt-persistent]
+    name: Deploy through GitHub-hosted runner and pinned SSH host
+    runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      DEPLOY_HOST: ${{ secrets.IAOGPT_DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.IAOGPT_DEPLOY_USER }}
+      DEPLOY_KEY: ${{ secrets.IAOGPT_DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.IAOGPT_DEPLOY_KNOWN_HOSTS }}
+      DEPLOY_PORT: ${{ vars.IAOGPT_DEPLOY_PORT || '22' }}
+      DEPLOY_PATH: ${{ vars.IAOGPT_DEPLOY_PATH || '/opt/iaogpt' }}
+      STATE_VOLUME: ${{ vars.IAOGPT_STATE_VOLUME }}
+      DEPLOY_COMMIT: ${{ github.sha }}
     steps:
-      - name: Checkout deployment source
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
+      - name: Validate remote deployment configuration
+        env:
+          DEPLOY_HOST: ${{ secrets.IAOGPT_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.IAOGPT_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.IAOGPT_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.IAOGPT_DEPLOY_KNOWN_HOSTS }}
+          STATE_VOLUME: ${{ vars.IAOGPT_STATE_VOLUME }}
+        run: |
+          python - <<'PY'
+          import os, re, sys
+          required = ("DEPLOY_HOST", "DEPLOY_USER", "DEPLOY_KEY", "DEPLOY_KNOWN_HOSTS", "STATE_VOLUME")
+          missing = [name for name in required if not os.environ.get(name, "").strip()]
+          if missing:
+              print("DEPLOY_CONFIGURATION_MISSING:" + ",".join(missing), file=sys.stderr)
+              raise SystemExit(1)
+          if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", os.environ["STATE_VOLUME"]):
+              print("IAOGPT_STATE_VOLUME_NAME_INVALID", file=sys.stderr)
+              raise SystemExit(1)
+          if "\n" in os.environ["DEPLOY_HOST"] or "@" in os.environ["DEPLOY_HOST"]:
+              print("DEPLOY_HOST_INVALID", file=sys.stderr)
+              raise SystemExit(1)
+          PY
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - name: Install pinned SSH identity
+        shell: bash
+        run: |
+          install -d -m 0700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/iaogpt_deploy
+          chmod 0600 ~/.ssh/iaogpt_deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 0600 ~/.ssh/known_hosts
+          ssh-keygen -F "$DEPLOY_HOST" -f ~/.ssh/known_hosts >/dev/null
 
-      - name: Verify existing identity and deploy API, Tor onion service and worker
-        run: python tools/deploy_persistent_onion.py
+      - name: Deploy exact validated commit on persistent host
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os, shlex, subprocess, sys
+          values = [
+              os.environ["DEPLOY_COMMIT"],
+              os.environ["DEPLOY_PATH"],
+              os.environ["STATE_VOLUME"],
+          ]
+          remote = "bash -s -- " + " ".join(shlex.quote(value) for value in values)
+          script = r"""
+          set -eu
+          commit="$1"
+          checkout="$2"
+          state_volume="$3"
+          case "$commit" in (*[!0-9a-f]*|'') echo INVALID_DEPLOY_COMMIT >&2; exit 2;; esac
+          [ "${#commit}" -eq 40 ] || { echo INVALID_DEPLOY_COMMIT >&2; exit 2; }
+          case "$checkout" in (/*) ;; (*) echo DEPLOY_PATH_MUST_BE_ABSOLUTE >&2; exit 2;; esac
+          case "$checkout" in (*../*) echo DEPLOY_PATH_TRAVERSAL >&2; exit 2;; esac
+          case "$state_volume" in ([A-Za-z0-9]* ) ;; (*) echo INVALID_STATE_VOLUME >&2; exit 2;; esac
+          command -v git >/dev/null
+          command -v docker >/dev/null
+          command -v python3 >/dev/null
+          if [ ! -d "$checkout/.git" ]; then
+            mkdir -p "$(dirname "$checkout")"
+            git clone --filter=blob:none https://github.com/alejandrofrigo/IAO.git "$checkout"
+          fi
+          origin="$(git -C "$checkout" remote get-url origin)"
+          [ "$origin" = "https://github.com/alejandrofrigo/IAO.git" ] || { echo DEPLOY_REPOSITORY_ORIGIN_MISMATCH >&2; exit 2; }
+          git -C "$checkout" fetch --depth=1 origin main
+          git -C "$checkout" cat-file -e "$commit^{commit}"
+          git -C "$checkout" checkout --detach "$commit"
+          [ "$(git -C "$checkout" rev-parse HEAD)" = "$commit" ] || { echo DEPLOY_COMMIT_CHECKOUT_MISMATCH >&2; exit 2; }
+          export IAOGPT_STATE_VOLUME="$state_volume"
+          cd "$checkout"
+          python3 tools/deploy_persistent_onion.py
+          """
+          target = os.environ["DEPLOY_USER"] + "@" + os.environ["DEPLOY_HOST"]
+          command = [
+              "ssh", "-i", os.path.expanduser("~/.ssh/iaogpt_deploy"),
+              "-p", os.environ["DEPLOY_PORT"],
+              "-o", "BatchMode=yes",
+              "-o", "StrictHostKeyChecking=yes",
+              "-o", "ConnectTimeout=20",
+              target, remote,
+          ]
+          result = subprocess.run(command, input=script, text=True, check=False)
+          raise SystemExit(result.returncode)
+          PY
