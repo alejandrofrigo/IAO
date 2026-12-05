@@ -429,6 +429,8 @@ class TaskWorker:
                 worker=self.worker_id, attempted_state="SUCCEEDED",
                 decision="REJECT",
             )
+        else:
+            self._notify_plan_completion(task_id, owner, True)
         return True
 
     def _finish(
@@ -449,7 +451,25 @@ class TaskWorker:
             error=result.get("error"),
             verification=result.get("verification"),
         )
+        self._notify_plan_completion(task_id, owner, state == "SUCCEEDED")
         return True
+
+    def _notify_plan_completion(self, task_id: str, owner: str, success: bool) -> None:
+        try:
+            scheduled = self.store.complete_plan_child(task_id, owner, success)
+            if scheduled:
+                self.store.audit(
+                    owner, "TASK_PLAN_STEPS_QUEUED", task_id,
+                    queued_count=len(scheduled),
+                    child_task_ids=scheduled,
+                )
+        except Exception:
+            # Child task terminality is preserved; orchestration reconciliation
+            # must fail closed rather than replaying a side effect.
+            self.store.audit(
+                owner, "TASK_PLAN_RECONCILIATION_FAILED", task_id,
+                decision="FAIL_CLOSED",
+            )
 
     def run_forever(self) -> None:
         while not self._stop.is_set():
