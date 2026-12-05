@@ -760,6 +760,11 @@ class Store:
                 ):
                     raise ValueError("PLAN_PARENT_SCOPES_INVALID")
                 caps = set(scopes)
+                parent_caps = auth.get("allowed_capabilities", [])
+                if not isinstance(parent_caps, list) or not all(
+                    isinstance(cap, str) for cap in parent_caps
+                ):
+                    raise ValueError("PLAN_PARENT_CAPABILITIES_INVALID")
                 if (
                     not isinstance(auth.get("operator_session_digest"), str)
                     or not isinstance(auth.get("operator_device_id"), str)
@@ -779,6 +784,8 @@ class Store:
                     raise ValueError("PLAN_ALREADY_EXISTS")
                 for step in plan.get("steps", []):
                     cap = step.get("capability")
+                    if cap == "chat.generate" and cap not in parent_caps:
+                        raise ValueError("PLAN_CHAT_NOT_AUTHORIZED_BY_PARENT")
                     if cap != "chat.generate" and cap not in caps:
                         raise ValueError("PLAN_CAPABILITY_NOT_IN_PARENT_AUTHORITY")
                     if cap == "chat.generate":
