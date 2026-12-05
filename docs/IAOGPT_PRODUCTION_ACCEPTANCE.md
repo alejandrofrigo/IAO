@@ -23,6 +23,12 @@ This document defines what “IAOGPT is GPT in production” means operationally
 
 The durable SQLite store already provides owner-scoped memory records with explicit consent, provenance, optional expiry, update, export and hard-delete operations. Queued GPT tasks now load only the authenticated operator's unexpired `PREFERENCE` and `FACT` records, cap injection to 12 items / 4,000 characters, label them as data rather than instructions, and audit only a count plus digest (never memory contents). The worker test covers restoration into model context and cross-owner isolation. This is persistent application memory, not automatic learning: no user data is stored without explicit consent, and a memory record never grants authority.
 
+## Durable task planning
+
+IAOGPT now has a deterministic plan compiler and owner-scoped SQLite plan store. It accepts at most eight steps, enforces an explicit capability allowlist, validates JSON-only inputs, bounded model-call/time budgets, dependency references and acyclic ordering, and emits a canonical SHA-256 digest. Plan state transitions are constrained (PENDING → READY → RUNNING → SUCCEEDED/FAILED) and a step cannot become ready until all prerequisites succeed. Updates use compare-and-swap digests to reject stale concurrent writers; persisted plans are integrity-checked on read and are visible only to their owner.
+
+This establishes durable planning and dependency-state primitives, not autonomous execution of an entire plan. The existing worker still executes individual authorized queue tasks; it does not yet claim plan steps, create child queue tasks, or recover a partially executed DAG. Those integration and restart tests remain mandatory before claiming end-to-end autonomous planning.
+
 ## GPT model runtime
 
 The direct model adapter supports OpenAI's HTTPS Chat Completions API as
