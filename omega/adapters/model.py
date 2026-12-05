@@ -124,11 +124,11 @@ class HttpsModelAdapter:
             headers["anthropic-version"] = "2023-06-01"
             payload: dict[str, Any] = {"model": self.model_id, "max_tokens": self.limits.max_output_tokens,
                                        "system": SYSTEM_PROMPT, "messages": msgs}
-        elif self.provider == "groq":
+        elif self.provider in {"groq", "deepseek"}:
             payload = {
                 "model": self.model_id,
                 "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *msgs],
-                "max_completion_tokens": self.limits.max_output_tokens,
+                "max_tokens": self.limits.max_output_tokens,
             }
         else:
             payload = {"system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
@@ -166,7 +166,7 @@ class HttpsModelAdapter:
             data = json.loads(raw)
             if self.provider == "anthropic":
                 text = "".join(b["text"] for b in data["content"] if b.get("type") == "text")
-            elif self.provider == "groq":
+            elif self.provider in {"groq", "deepseek"}:
                 text = data["choices"][0]["message"]["content"]
             else:
                 text = "".join(p["text"] for p in data["candidates"][0]["content"]["parts"] if "text" in p)
