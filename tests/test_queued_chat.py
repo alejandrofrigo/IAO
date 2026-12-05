@@ -14,7 +14,7 @@ class FakeDeviceAuthority:
     def verify_request(self, proof, *, method, path, request_digest, owner_subject):
         assert proof["device_id"] == "b" * 64
         assert method == "POST"
-        assert path == "/v1/chat"
+        assert path in {"/v1/chat", "/v1/plans"}
         assert len(request_digest) == 64
         assert owner_subject == "operator:test"
 
@@ -271,5 +271,66 @@ def test_public_guest_cannot_submit_queued_chat(tmp_path):
         assert status == 403
         assert response["error"] == "OPERATOR_SESSION_REQUIRED"
         assert store.get_task_by_idempotency("guest:test", "unused") is None
+    finally:
+        store.close()
+
+
+
+def test_primary_device_can_submit_idempotent_durable_plan(tmp_path):
+    store = Store(
+        tmp_path / "queued-plan.db",
+        audit_key=b"queued-plan-audit-key-at-least-32-bytes",
+    )
+    try:
+        token_key = "development-token-key-" + "x" * 32
+        service = OmegaService(
+            store,
+            ToolRegistry(),
+            token_key,
+            device_authority=FakeDeviceAuthority(),
+            operator_identity_authority=FakeOperatorAuthority(),
+        )
+        service.quota = 2
+        body_data = {
+            "goal": "Consultar información con autorización",
+            "steps": [
+                {
+                    "id": "lookup",
+                    "capability": "knowledge.search",
+                    "input": {"query": "IAOGPT"},
+                    "depends_on": [],
+                }
+            ],
+            "budget": {"max_model_calls": 0, "timeout_seconds": 60},
+        }
+        body = json.dumps(body_data).encode("utf-8")
+        headers = {
+            "authorization": "Bearer " + issue_token(
+                token_key, "operator:test", ["knowledge.search"], ttl=900,
+            ),
+            "x-iao-device-proof": json.dumps({"device_id": "b" * 64}),
+            "idempotency-key": "plan-api-e2e-001",
+        }
+        status, response = service.handle("POST", "/v1/plans", headers, body)
+        assert status == 202
+        assert response["state"] == "RUNNING"
+        assert response["steps"] == [
+            {"id": "lookup", "capability": "knowledge.search", "state": "RUNNING"}
+        ]
+        root = store.get_task(response["parent_task_id"], "operator:test")
+        assert root is not None and root["state"] == "AUTHORIZED"
+        child = store.claim_next_task("plan-api-worker")
+        assert child is not None
+        child_intent = json.loads(child["intent_json"])
+        assert child_intent["plan_id"] == response["plan_id"]
+        assert child_intent["plan_step_id"] == "lookup"
+        assert child_intent["operator_session_digest"] == "a" * 64
+
+        # Idempotent replay must work even after the quota is consumed.
+        replay_status, replay = service.handle("POST", "/v1/plans", headers, body)
+        assert replay_status == 202
+        assert replay["plan_id"] == response["plan_id"]
+        assert replay["idempotent_replay"] is True
+        assert store.audit_status()["valid"] is True
     finally:
         store.close()
