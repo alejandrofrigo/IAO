@@ -1,0 +1,38 @@
+name: IAOGPT persistent onion deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      authorize_production_deploy:
+        description: Confirm deployment to the already-provisioned IAOGPT persistent host
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iaogpt-persistent-onion-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: inputs.authorize_production_deploy == true
+    name: Deploy on persistent IAOGPT host
+    runs-on: [self-hosted, linux, x64, iaogpt-persistent]
+    timeout-minutes: 60
+    steps:
+      - name: Checkout deployment source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify existing identity and deploy API, Tor onion service and worker
+        run: python tools/deploy_persistent_onion.py
