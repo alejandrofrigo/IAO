@@ -7,6 +7,7 @@ from apps.api import main
 
 
 def configured_client(monkeypatch, tmp_path):
+    monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv("OMEGA_DEV_TOKEN_KEY", "test-token-key-" + "x" * 40)
     monkeypatch.setenv("AUDIT_HMAC_KEY", "test-audit-key-" + "y" * 48)
     monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path / "state"))
@@ -39,11 +40,20 @@ def test_readiness_never_claims_full_production_before_security_gates(monkeypatc
     body = response.json()
     assert body["status"] == "not_ready"
     assert body["reason"] == "PRODUCTION_GATES_INCOMPLETE"
-    assert body["production_gates"]["device_identity_verification"] == "integrated_read_only"
-    assert body["production_gates"]["privileged_device_commands"] == "disabled"
-    assert body["production_gates"]["identity_provider"] == "dev_hmac_not_oidc"
-    assert body["production_gates"]["independent_federation"] == "not_started_or_unavailable"
-    assert body["production_gates"]["model_provider"] == "not_configured"
+    assert body["production_gates"]["persistent_storage"] is False
+    assert body["production_gates"]["operator_root_and_primary_device"] is False
+    assert body["production_gates"]["dedicated_task_worker"] is False
+    assert body["production_gates"]["model_provider_configured"] is False
+    assert body["production_gates"]["federation_discovery_workers"] is False
+    assert body["production_gates"]["independent_gpt_peers"] is False
+    assert body["capabilities"]["privileged_device_commands"] == (
+        "disabled_pending_separate_policy_and_approval"
+    )
+    assert body["capabilities"]["identity_provider"] == (
+        "custom_root_device_auth_not_oidc"
+    )
+    assert "persistent_storage" in body["blocking_gates"]
+    assert "dedicated_task_worker" in body["blocking_gates"]
 
 
 def test_runtime_refuses_missing_persistent_keys(monkeypatch) -> None:
