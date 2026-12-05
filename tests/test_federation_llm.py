@@ -123,3 +123,21 @@ def test_router_includes_federated_peers_without_disabling_local_providers(
     from omega import llm_router
     providers = llm_router.providers()
     assert [item["id"] for item in providers] == ["local", "federated:peer"]
+
+
+
+def test_onion_gpt_uses_tor_remote_dns_transport(monkeypatch):
+    captured = {}
+
+    def fake_post(url, payload, **kwargs):
+        captured.update(url=url, payload=payload, kwargs=kwargs)
+        return 200, {"choices": [{"message": {"content": "Tor GPT response"}}]}
+
+    monkeypatch.setattr("omega.federation_transport.post_onion_json", fake_post)
+    reply, model = federation_llm.request({
+        "url": "http://" + "c" * 56 + ".onion/v1/chat/completions",
+        "model": "gpt-onion",
+    }, [{"role": "user", "content": "Reason"}], 8)
+    assert reply == "Tor GPT response"
+    assert model is None
+    assert captured["kwargs"] == {"timeout": 8, "max_bytes": 2_000_000}
