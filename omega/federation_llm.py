@@ -122,7 +122,7 @@ def request(provider: dict, messages: list[dict], timeout: float):
     payload = {"model": provider["model"], "messages": messages, "stream": False}
     if (urlsplit(provider["url"]).hostname or "").endswith(".onion"):
         status, data = post_onion_json(
-            provider["url"], payload, timeout=timeout, max_bytes=2_000_000,
+            provider["url"], payload, timeout=timeout, max_bytes=1_000_000,
         )
     else:
         status, data = post_public_json(
