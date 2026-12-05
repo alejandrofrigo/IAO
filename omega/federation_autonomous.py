@@ -85,6 +85,40 @@ def _post_peer_json(url: str, payload: dict, *, timeout: float, max_bytes: int):
     return post_public_json(url, payload, timeout=timeout, max_bytes=max_bytes)
 
 
+def _validated_llm_manifest(publication: dict[str, Any], origin: str) -> dict[str, Any] | None:
+    """Accept only a signed, consented OpenAI-compatible endpoint on the enrolled origin."""
+    manifest = publication.get("llm")
+    if manifest is None:
+        return None
+    if not isinstance(manifest, dict):
+        raise ValueError("LLM_MANIFEST_INVALID")
+    if manifest.get("protocol") != "openai-compatible-chat-completions-v1":
+        raise ValueError("LLM_PROTOCOL_UNSUPPORTED")
+    endpoint = manifest.get("endpoint")
+    if not isinstance(endpoint, str) or len(endpoint) > 2048:
+        raise ValueError("LLM_ENDPOINT_INVALID")
+    parsed = urlsplit(endpoint)
+    base = urlsplit(origin)
+    if (parsed.scheme != "https" or parsed.hostname != base.hostname
+            or parsed.port not in (None, 443) or parsed.username or parsed.password
+            or parsed.path != "/v1/chat/completions" or parsed.query or parsed.fragment):
+        raise ValueError("LLM_ENDPOINT_ORIGIN_MISMATCH")
+    models = manifest.get("models")
+    if (not isinstance(models, list) or not 1 <= len(models) <= 16
+            or any(not isinstance(model, str) or not model.strip() or len(model) > 120
+                   for model in models)
+            or len(set(models)) != len(models)):
+        raise ValueError("LLM_MODEL_LIST_INVALID")
+    if "llm.openai_compatible.chat_completions" not in publication.get("capabilities", []):
+        raise ValueError("LLM_CAPABILITY_NOT_ADVERTISED")
+    return {
+        "protocol": "openai-compatible-chat-completions-v1",
+        "endpoint": endpoint,
+        "models": [model.strip() for model in models],
+        "consent": True,
+    }
+
+
 def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
     from omega.federation import verify_identity_challenge
 
@@ -153,6 +187,7 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
     ).decode():
         raise ValueError("PARTICIPATION_CONTRACT_KEY_MISMATCH")
 
+    llm_manifest = _validated_llm_manifest(publication, origin)
     published_caps = publication.get("capabilities", [])
     contract_caps = contract.get("capabilities", [])
     if not isinstance(published_caps, list) or not isinstance(contract_caps, list):
@@ -191,6 +226,7 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
     return {
         "status": "ENROLLED", "peer_id": expected_id,
         "capabilities": capabilities, "granted_inbound_capabilities": grants,
+        "llm_manifest": llm_manifest,
     }
 
 
@@ -225,6 +261,8 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
             item["remote_code_execution"] = False
             item["private_data_access"] = False
             item["federation_capabilities"] = result.get("capabilities", [])
+            if result.get("llm_manifest") is not None:
+                item["llm_manifest"] = result["llm_manifest"]
             enrolled += result["status"] == "ENROLLED"
         except Exception as exc:
             item["last_federation_error"] = type(exc).__name__
