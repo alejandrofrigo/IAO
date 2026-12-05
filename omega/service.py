@@ -1198,7 +1198,7 @@ class OmegaService:
         budget = data.get("budget", {})
         if not isinstance(budget, dict):
             raise ApiError(400, "INVALID_PLAN_BUDGET")
-        granted = (set(pr.scopes) & set(ALLOWED_CAPABILITIES)) | {"chat.generate"}
+        granted = (set(pr.scopes) & set(ALLOWED_CAPABILITIES) & set(QUEUED_TOOL_ALLOWLIST)) | {"chat.generate"}
         try:
             plan = compile_plan(
                 goal, steps, allowed_capabilities=granted,
