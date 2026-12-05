@@ -76,3 +76,23 @@ A release must be labelled **not production-certified** while any mandatory gate
 ## Safe autonomous enrollment
 
 IAOGPT may automatically discover peers that publicly advertise a compatible protocol. Discovery alone grants no trust. Admission requires explicit peer consent, a verifiable signed manifest, a fresh challenge signed by the advertised key, an approved capability contract, and revocation support. Only then may a peer become eligible for bounded reasoning requests. No remote peer receives arbitrary code execution or privileged control over IAOGPT.
+
+## Plan outcome evaluation and bounded revision
+
+The planner now includes a GPT-assisted outcome evaluator for terminal plans.
+It receives only caller-supplied, size-limited result summaries (which must be
+redacted before invocation), the immutable set of completed step IDs, the
+remaining capability allowlist, and explicit remaining model-call/replan
+budgets. It accepts strict JSON decisions only. A revision is recompiled by
+the deterministic DAG compiler; capability escalation, malformed output,
+repeated step IDs, empty revisions, and unbounded retries are rejected.
+Successful step IDs remain outside the proposed revision and are reported as
+preserved work.
+
+This is currently a **revision proposal primitive**, not autonomous replan
+execution: it does not persist a new plan revision, dispatch replacement tasks,
+or make a host-level claim about recovery. The existing worker still treats a
+failed child as terminal and blocks dependents. Integrating proposal persistence
+and dispatch requires an atomic plan-lineage/revision transaction, revalidation
+of the current operator/device authority envelope, and restart/replay tests
+before the feature can be called operational.
