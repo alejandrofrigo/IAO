@@ -216,6 +216,49 @@ print(line.decode("ascii"))
     ], timeout=180)
 
 
+
+def wait_production_readiness(timeout: int = 900) -> dict:
+    """Require every API production gate, not merely healthy containers."""
+    probe = r\'''
+import json
+import urllib.error
+import urllib.request
+request = urllib.request.Request("http://127.0.0.1:8080/health/ready")
+try:
+    with urllib.request.urlopen(request, timeout=10) as response:
+        status = response.status
+        body = response.read(1024 * 1024)
+except urllib.error.HTTPError as error:
+    status = error.code
+    body = error.read(1024 * 1024)
+try:
+    payload = json.loads(body.decode("utf-8"))
+except (UnicodeDecodeError, ValueError):
+    payload = {"status": "invalid", "reason": "READINESS_RESPONSE_INVALID"}
+print(json.dumps({"http_status": status, "payload": payload}))
+\'''
+    deadline = time.monotonic() + timeout
+    last: dict = {}
+    while time.monotonic() < deadline:
+        raw = run([
+            "docker", "compose", "-p", PROJECT, "-f", str(COMPOSE_FILE),
+            "exec", "-T", "api", "python", "-c", probe,
+        ], timeout=30)
+        try:
+            last = json.loads(raw)
+        except ValueError:
+            last = {"http_status": 0, "payload": {"reason": "READINESS_JSON_INVALID"}}
+        payload = last.get("payload", {})
+        if last.get("http_status") == 200 and payload.get("status") == "ready":
+            return payload
+        time.sleep(15)
+    payload = last.get("payload", {}) if isinstance(last, dict) else {}
+    blocking = payload.get("blocking_gates", [])
+    raise RuntimeError(
+        "PRODUCTION_READINESS_TIMEOUT:"
+        + json.dumps({"blocking_gates": blocking, "last_report": payload}, sort_keys=True)
+    )
+
 def main() -> int:
     if os.name != "posix" or not shutil.which("docker"):
         raise RuntimeError("PERSISTENT_LINUX_DOCKER_HOST_REQUIRED")
@@ -265,15 +308,16 @@ def main() -> int:
     compose("--profile", "worker", "up", "-d", "worker", timeout=600)
     wait_health("worker")
     onion_health_check(hostname)
+    readiness = wait_production_readiness()
 
     report = {
-        "deployment": "PERSISTENT_ONION_STACK_RUNNING",
+        "deployment": "PERSISTENT_PRODUCTION_READY",
         "compose_project": PROJECT,
         "onion_origin": f"http://{hostname}",
         "identity": identity,
         "services": {"api": "healthy", "tor": "healthy", "worker": "running"},
         "federation_publication": "enabled_after_identity_verification",
-        "readiness_note": "External GPT peer acceptance and full production readiness remain separate gates."
+        "readiness": readiness,
     }
     print(json.dumps(report, indent=2))
     return 0
