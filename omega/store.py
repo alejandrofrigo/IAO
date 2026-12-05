@@ -606,6 +606,16 @@ class Store:
             except BaseException:
                 self.db.execute("ROLLBACK")
                 raise
+        # A recovered child is terminally failed, never replayed. Propagate
+        # that outcome to its DAG so dependent work becomes BLOCKED.
+        for item in recovered:
+            try:
+                self.complete_plan_child(item["id"], item["owner"], False)
+            except Exception:
+                self.audit(
+                    item["owner"], "TASK_PLAN_RECOVERY_RECONCILIATION_FAILED",
+                    item["id"], decision="FAIL_CLOSED",
+                )
         return recovered
 
     def get_task(self, task_id: str, owner: str) -> dict[str, Any] | None:
