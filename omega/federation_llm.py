@@ -176,6 +176,9 @@ def collaborate(messages: list[dict], peers: list[dict], *,
                     continue
                 results.append({
                     "peer_id": peer["peer_id"],
+                    "provider_id": peer.get(
+                        "id", f"federated:{peer['peer_id']}:{peer['model']}"
+                    ),
                     "model": peer["model"],
                     "upstream_model": upstream_model,
                     "reply": answer[:20_000],
