@@ -336,3 +336,35 @@ def test_signed_gpt_manifest_accepts_standard_openai_endpoint_path(monkeypatch, 
     saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
     assert result["enrolled"] == 1
     assert saved["llm_manifest"]["endpoint"] == manifest["endpoint"]
+
+
+def test_tor_only_https_enrollment_uses_tor_get_and_post(monkeypatch, tmp_path):
+    node, registry, candidate, peer_id = setup_peer(monkeypatch, tmp_path)
+    from omega import federation_transport
+    calls = []
+    original_get = federation_transport.fetch_tor_https_json
+    original_post = federation_transport.post_tor_https_json
+    monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "true")
+    monkeypatch.setattr(
+        federation_transport, "fetch_tor_https_json",
+        lambda url, **kw: calls.append(("GET", url)) or (
+            original_get(url, **kw)
+        ),
+    )
+    monkeypatch.setattr(
+        federation_transport, "post_tor_https_json",
+        lambda url, payload, **kw: calls.append(("POST", url)) or (
+            original_post(url, payload, **kw)
+        ),
+    )
+    # Exercise routing directly without opening a network connection.
+    monkeypatch.setattr(federation_transport, "fetch_tor_https_json",
+                        lambda url, **kw: {"routed": "tor"})
+    monkeypatch.setattr(federation_transport, "post_tor_https_json",
+                        lambda url, payload, **kw: (200, {"routed": "tor"}))
+    assert autonomous._fetch_peer_json(
+        "https://peer.example.org/fed/v1/publication", timeout=1, max_bytes=100
+    ) == {"routed": "tor"}
+    assert autonomous._post_peer_json(
+        "https://peer.example.org/fed/v1/handshake", {}, timeout=1, max_bytes=100
+    ) == (200, {"routed": "tor"})
