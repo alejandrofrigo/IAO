@@ -268,7 +268,7 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
     candidates = [
         item for item in data["candidates"].values()
         if isinstance(item, dict)
-        and item.get("status") in {"DISCOVERED_UNVERIFIED", "STALE_UNVERIFIED"}
+        and item.get("status") in {"DISCOVERED_UNVERIFIED", "STALE_UNVERIFIED", "ENROLLED"}
         and (
             item.get("identity_verified") is not True
             or (item.get("enrolled") is True and item.get("llm_manifest") is None)
