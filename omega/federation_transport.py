@@ -498,7 +498,12 @@ def post_onion_json(
     if not 0 < timeout <= 30 or not 1 <= max_bytes <= MAX_DISCOVERY_BYTES * 2:
         raise FederationTransportError("INVALID_TRANSPORT_LIMIT")
     host, port, target = _parse_onion_url(url)
-    if target != "/fed/v1/llm/chat/completions":
+    if target not in {
+        "/fed/v1/llm/chat/completions",
+        "/v1/chat/completions",
+        "/chat/completions",
+        "/openai/v1/chat/completions",
+    }:
         raise FederationTransportError("INVALID_ONION_GPT_PATH")
     proxy_host, proxy_port = _tor_proxy()
     try:
