@@ -1,7 +1,6 @@
 """Production readiness evidence; never infer durability from a writable directory."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from omega.worker_heartbeat import read_worker_heartbeat
