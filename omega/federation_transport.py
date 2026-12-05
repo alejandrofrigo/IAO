@@ -415,6 +415,141 @@ def fetch_onion_json(
 
 
 
+class _TorHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection routed through Tor SOCKS5 with remote DNS and TLS verification."""
+
+    def __init__(self, hostname: str, *, timeout: float, proxy_host: str, proxy_port: int):
+        super().__init__(hostname, 443, timeout=timeout, context=ssl.create_default_context())
+        self._proxy_host = proxy_host
+        self._proxy_port = proxy_port
+
+    def connect(self) -> None:
+        try:
+            import socks
+        except ImportError as exc:
+            raise FederationTransportError("TOR_SOCKS_DEPENDENCY_MISSING") from exc
+        raw = socks.create_connection(
+            (self.host, self.port), timeout=self.timeout,
+            proxy_type=socks.SOCKS5, proxy_addr=self._proxy_host,
+            proxy_port=self._proxy_port, proxy_rdns=True,
+        )
+        try:
+            self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+        except Exception:
+            raw.close()
+            raise
+
+
+def fetch_tor_https_json(
+    url: str, *, timeout: float = 15.0, max_bytes: int = MAX_DISCOVERY_BYTES
+):
+    """GET public HTTPS JSON through Tor; no local DNS, redirects, or ambient proxy."""
+    if not 0 < timeout <= 30 or not 1 <= max_bytes <= MAX_DISCOVERY_BYTES:
+        raise FederationTransportError("INVALID_TRANSPORT_LIMIT")
+    host, _tls_host, _port, target = _parse_https_url(url)
+    proxy_host, proxy_port = _tor_proxy()
+    try:
+        import socks  # noqa: F401
+    except ImportError as exc:
+        raise FederationTransportError("TOR_SOCKS_DEPENDENCY_MISSING") from exc
+    connection = _TorHTTPSConnection(
+        host, timeout=timeout, proxy_host=proxy_host, proxy_port=proxy_port
+    )
+    try:
+        connection.request("GET", target, headers={
+            "Host": host, "Accept": "application/json",
+            "Connection": "close", "User-Agent": "IAO-tor-discovery/1",
+        })
+        response = connection.getresponse()
+        if 300 <= response.status < 400:
+            raise FederationTransportError("REDIRECT_REFUSED")
+        if response.status != 200:
+            raise FederationTransportError("HTTP_STATUS_NOT_OK")
+        content_type = (response.getheader("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json" and not content_type.endswith("+json"):
+            raise FederationTransportError("JSON_CONTENT_TYPE_REQUIRED")
+        length = response.getheader("Content-Length")
+        if length is not None:
+            try:
+                if int(length) < 0 or int(length) > max_bytes:
+                    raise FederationTransportError("RESPONSE_TOO_LARGE")
+            except ValueError as exc:
+                raise FederationTransportError("INVALID_CONTENT_LENGTH") from exc
+        raw = response.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise FederationTransportError("RESPONSE_TOO_LARGE")
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise FederationTransportError("INVALID_JSON_RESPONSE") from exc
+    except FederationTransportError:
+        raise
+    except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
+        raise FederationTransportError("TOR_HTTPS_REQUEST_FAILED") from exc
+    finally:
+        connection.close()
+
+
+
+def post_tor_https_json(
+    url: str, payload: dict, *, timeout: float = 8.0,
+    max_bytes: int = 65_536,
+) -> tuple[int, object]:
+    """POST federation handshakes/messages through Tor; never fall back to clearnet."""
+    if not 0 < timeout <= 30 or not 1 <= max_bytes <= MAX_DISCOVERY_BYTES:
+        raise FederationTransportError("INVALID_TRANSPORT_LIMIT")
+    host, _tls_host, _port, target = _parse_https_url(url)
+    if urlsplit(url).path not in {"/fed/v1/handshake", "/fed/v1/message"}:
+        raise FederationTransportError("TOR_FEDERATION_PATH_NOT_ALLOWED")
+    if not isinstance(payload, dict):
+        raise FederationTransportError("INVALID_JSON_PAYLOAD")
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(body) > max_bytes:
+        raise FederationTransportError("REQUEST_TOO_LARGE")
+    proxy_host, proxy_port = _tor_proxy()
+    try:
+        import socks  # noqa: F401
+    except ImportError as exc:
+        raise FederationTransportError("TOR_SOCKS_DEPENDENCY_MISSING") from exc
+    connection = _TorHTTPSConnection(
+        host, timeout=timeout, proxy_host=proxy_host, proxy_port=proxy_port
+    )
+    try:
+        connection.request("POST", target, body=body, headers={
+            "Host": host, "Accept": "application/json",
+            "Content-Type": "application/json", "Connection": "close",
+            "User-Agent": "IAO-tor-federation/1",
+        })
+        response = connection.getresponse()
+        if 300 <= response.status < 400:
+            raise FederationTransportError("REDIRECT_REFUSED")
+        content_type = (response.getheader("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json" and not content_type.endswith("+json"):
+            raise FederationTransportError("JSON_CONTENT_TYPE_REQUIRED")
+        length = response.getheader("Content-Length")
+        if length is not None:
+            try:
+                if int(length) < 0 or int(length) > max_bytes:
+                    raise FederationTransportError("RESPONSE_TOO_LARGE")
+            except ValueError as exc:
+                raise FederationTransportError("INVALID_CONTENT_LENGTH") from exc
+        raw = response.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise FederationTransportError("RESPONSE_TOO_LARGE")
+        try:
+            decoded = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise FederationTransportError("INVALID_JSON_RESPONSE") from exc
+        return response.status, decoded
+    except FederationTransportError:
+        raise
+    except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
+        raise FederationTransportError("TOR_HTTPS_REQUEST_FAILED") from exc
+    finally:
+        connection.close()
+
+
+
 def post_onion_federation_json(
     url: str,
     payload: dict,

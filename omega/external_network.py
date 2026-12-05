@@ -238,6 +238,27 @@ class TorOnionDirectories:
 
 
 
+class TorHTTPSDirectories:
+    """Read public peer advertisements from HTTPS directories through Tor SOCKS5."""
+    name = "tor_https_directories"
+
+    def __init__(self, urls: list[str]):
+        self.urls = urls[:MAX_ITEMS]
+
+    def discover(self) -> list[dict[str, Any]]:
+        from omega.federation_transport import fetch_tor_https_json
+        found: list[dict[str, Any]] = []
+        for url in self.urls:
+            try:
+                payload = fetch_tor_https_json(url, timeout=15, max_bytes=500_000)
+            except Exception:
+                continue
+            items = payload.get("peers", []) if isinstance(payload, dict) else payload
+            if isinstance(items, list):
+                found.extend(item for item in items[:MAX_ITEMS] if isinstance(item, dict))
+        return found
+
+
 class GitHubPublicDiscovery:
     """GitHub is an optional discovery adapter, not the network's authority."""
     name = "github_public_search"
@@ -554,17 +575,25 @@ def build_network(state_dir: str | Path | None = None) -> ExternalNetwork:
     }
     onion_feeds = config.get("tor_onion_feeds", [])
     if tor_only:
-        # Fail closed: the Python libp2p DHT adapter currently dials public
-        # multiaddrs directly. Do not silently leak around Tor-only policy.
-        if not isinstance(onion_feeds, list) or not onion_feeds:
+        # All configured discovery must traverse Tor. Direct libp2p bootstrap is
+        # excluded until a Tor-capable libp2p transport is available.
+        https_feeds = config.get("tor_https_feeds", [])
+        if not isinstance(onion_feeds, list):
+            onion_feeds = []
+        if not isinstance(https_feeds, list):
+            https_feeds = []
+        if not onion_feeds and not https_feeds:
             raise RuntimeError("TOR_ONLY_REQUIRES_ONION_DIRECTORY")
         from omega.federation_transport import _tor_proxy
-        _tor_proxy()  # validate a loopback SOCKS5 endpoint before starting discovery
+        _tor_proxy()
         try:
             import socks  # noqa: F401
         except ImportError as exc:
             raise RuntimeError("TOR_SOCKS_DEPENDENCY_MISSING") from exc
-        sources.append(TorOnionDirectories(onion_feeds))
+        if onion_feeds:
+            sources.append(TorOnionDirectories(onion_feeds))
+        if https_feeds:
+            sources.append(TorHTTPSDirectories(https_feeds))
         sources.append(LocalP2PInventory(state))
         return ExternalNetwork(state, sources)
 

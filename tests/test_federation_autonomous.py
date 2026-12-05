@@ -336,3 +336,29 @@ def test_signed_gpt_manifest_accepts_standard_openai_endpoint_path(monkeypatch, 
     saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
     assert result["enrolled"] == 1
     assert saved["llm_manifest"]["endpoint"] == manifest["endpoint"]
+
+
+def test_tor_only_https_enrollment_uses_tor_get_and_post(monkeypatch):
+    from omega import federation_transport
+
+    monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "true")
+    monkeypatch.setattr(
+        federation_transport, "fetch_tor_https_json",
+        lambda url, **kw: {"routed": "tor", "url": url},
+    )
+    monkeypatch.setattr(
+        federation_transport, "post_tor_https_json",
+        lambda url, payload, **kw: (200, {"routed": "tor", "url": url}),
+    )
+    assert autonomous._fetch_peer_json(
+        "https://peer.example.org/fed/v1/publication", timeout=1, max_bytes=100
+    ) == {
+        "routed": "tor",
+        "url": "https://peer.example.org/fed/v1/publication",
+    }
+    assert autonomous._post_peer_json(
+        "https://peer.example.org/fed/v1/handshake", {}, timeout=1, max_bytes=100
+    ) == (
+        200,
+        {"routed": "tor", "url": "https://peer.example.org/fed/v1/handshake"},
+    )
