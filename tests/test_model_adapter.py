@@ -119,7 +119,7 @@ class AdapterTests(unittest.TestCase):
             "DEEPSEEK_API_KEY": SECRET,
         })
         self.assertIsInstance(adapter, HttpsModelAdapter)
-        self.assertEqual(adapter.chat(MSG), "hola") if False else None
+        self.assertEqual(adapter._key, SECRET)
         deepseek = HttpsModelAdapter(
             "deepseek", "deepseek-chat", SECRET, None,
             fake(200, {"choices": [{"message": {"content": "hola"}}]}, seen),
