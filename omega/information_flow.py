@@ -8,6 +8,7 @@ transport. Retrieved content is always untrusted data, never instructions.
 from __future__ import annotations
 
 import hashlib
+from contextlib import closing
 import json
 import re
 import sqlite3
@@ -101,7 +102,7 @@ class InformationFlowEngine:
         if self.database != ":memory:":
             path = Path(self.database)
             path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.executescript(SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
@@ -115,7 +116,7 @@ class InformationFlowEngine:
         """Record a candidate only. This method performs no network request."""
         canonical = _canonical_url(url)
         source_id = hashlib.sha256(canonical.encode()).hexdigest()
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM information_source WHERE source_id=?", (source_id,)).fetchone()
             if row is None:
@@ -134,7 +135,7 @@ class InformationFlowEngine:
         """Explicitly authorize an endpoint; approval must come from the caller."""
         if approved is not True or not isinstance(basis, str) or not basis.strip():
             raise PermissionError("EXPLICIT_SOURCE_AUTHORIZATION_REQUIRED")
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT state FROM information_source WHERE source_id=?", (source_id,)).fetchone()
             if row is None:
@@ -152,7 +153,7 @@ class InformationFlowEngine:
     def set_source_state(self, source_id: str, state: str) -> None:
         if state not in {"SUSPENDED", "REVOKED"}:
             raise ValueError("INVALID_SOURCE_STATE")
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             cur = db.execute("UPDATE information_source SET state=? WHERE source_id=?", (state, source_id))
             if cur.rowcount != 1:
@@ -181,7 +182,7 @@ class InformationFlowEngine:
         digest = hashlib.sha256(raw).hexdigest()
         doc_id = hashlib.sha256((source_id + ":" + digest).encode()).hexdigest()
         timestamp = fetched_at or _now()
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             source = db.execute("SELECT state FROM information_source WHERE source_id=?", (source_id,)).fetchone()
             if source is None:
@@ -205,7 +206,7 @@ class InformationFlowEngine:
         return {"document_id": doc_id, "sha256": digest, "inserted": True, "trust": "UNTRUSTED_EXTERNAL_CONTENT"}
 
     def verify_document(self, document_id: str) -> dict[str, Any]:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             row = db.execute("SELECT content,content_sha256,source_id,trust_label FROM information_document WHERE document_id=?", (document_id,)).fetchone()
         if row is None:
             raise KeyError("DOCUMENT_NOT_FOUND")
@@ -221,7 +222,7 @@ class InformationFlowEngine:
         if not evidence.strip() or not 0.0 <= confidence <= 1.0:
             raise ValueError("RELATION_REQUIRES_EVIDENCE_AND_CONFIDENCE")
         rid = hashlib.sha256(f"{subject_id}:{predicate}:{object_id}".encode()).hexdigest()
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             for did in (subject_id, object_id):
                 if db.execute("SELECT 1 FROM information_document WHERE document_id=?", (did,)).fetchone() is None:
@@ -242,7 +243,7 @@ class InformationFlowEngine:
         if not terms:
             return []
         expression = " OR ".join('"' + term.replace('"', '""') + '"' for term in terms)
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
                 """SELECT d.document_id,d.source_id,d.content_sha256,d.content,d.fetched_at,
                           s.canonical_url,s.publisher
@@ -255,7 +256,7 @@ class InformationFlowEngine:
         return [dict(row) for row in rows]
 
     def relations(self, document_id: str) -> list[dict[str, Any]]:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
                 """SELECT subject_id,predicate,object_id,evidence,confidence,created_at
                    FROM knowledge_relation WHERE subject_id=? OR object_id=? ORDER BY created_at""",
@@ -264,7 +265,7 @@ class InformationFlowEngine:
         return [dict(row) for row in rows]
 
     def status(self) -> dict[str, int]:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             return {
                 "discovered_sources": db.execute("SELECT COUNT(*) FROM information_source WHERE state='DISCOVERED'").fetchone()[0],
                 "authorized_sources": db.execute("SELECT COUNT(*) FROM information_source WHERE state='AUTHORIZED'").fetchone()[0],
