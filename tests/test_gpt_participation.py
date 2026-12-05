@@ -59,7 +59,7 @@ def test_invitation_capabilities_and_expiry_are_enforced(tmp_path):
 def test_gpt_node_revocation_invalidates_credential_and_pending_task(tmp_path):
     bridge = GPTParticipationBridge(tmp_path / "bridge.sqlite3")
     invite = bridge.create_invitation("Revocable GPT", ["reasoning.respond"])
-    node = bridge.accept_invitation(invite["invitation_token"])
+    node = enroll_evaluated(bridge, invite)
     task = bridge.dispatch(node["node_id"], "reasoning.respond", "Answer",
                            requested_by="operator:" + "c" * 32)
     bridge.revoke(node["node_id"])
