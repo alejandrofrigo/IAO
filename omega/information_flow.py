@@ -79,7 +79,7 @@ def _canonical_url(url: str) -> str:
         raise ValueError("SOURCE_URL_CREDENTIALS_FORBIDDEN")
     if parsed.port not in (None, 80, 443):
         raise ValueError("NONSTANDARD_SOURCE_PORT_FORBIDDEN")
-    return parsed._replace(fragment="", query="").geturl().rstrip("/")
+    return parsed._replace(fragment="").geturl().rstrip("/")
 
 def _event(db: sqlite3.Connection, kind: str, subject: str, details: dict[str, Any]) -> None:
     row = db.execute("SELECT event_hash FROM information_event ORDER BY sequence DESC LIMIT 1").fetchone()
