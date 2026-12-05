@@ -315,3 +315,39 @@ def test_production_api_allows_bootstrap_but_stays_not_ready_without_operator_de
     assert response.json()["status"] == "not_ready"
     assert response.json()["reason"] == "PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED"
     assert main._service is not None
+
+
+
+def test_federated_gpt_endpoint_is_hidden_without_explicit_public_consent(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+    response = client.post(
+        "/fed/v1/llm/chat/completions",
+        json={"model": "unit-model", "messages": [{"role": "user", "content": "hello"}]},
+    )
+    assert response.status_code == 404
+
+
+def test_federated_gpt_endpoint_serves_only_opted_in_local_model(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+
+    class LocalModel:
+        model_id = "unit-model"
+
+        def chat(self, messages):
+            assert messages[-1]["role"] == "user"
+            return "IAO local GPT response"
+
+    main._get_service().model = LocalModel()
+    monkeypatch.setenv("IAO_FEDERATION_PUBLIC_PEERING", "true")
+    monkeypatch.setenv("IAO_FEDERATION_GPT_PUBLIC_CONSENT", "true")
+    monkeypatch.setenv("IAO_FEDERATION_GPT_MODELS", "unit-model")
+
+    response = client.post(
+        "/fed/v1/llm/chat/completions",
+        json={
+            "model": "unit-model",
+            "messages": [{"role": "user", "content": "Reason jointly"}],
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["choices"][0]["message"]["content"] == "IAO local GPT response"
