@@ -422,6 +422,7 @@ class ExternalNetwork:
                         if previous and previous.get("node_id") == item["node_id"] and previous.get("origin") == item["origin"]:
                             for field in (
                                 "status", "identity_verified", "enrolled", "protocol_advertised", "protocol_compatible",
+                                "llm_manifest", "federation_capabilities",
                             ):
                                 if field in previous:
                                     item[field] = previous[field]
