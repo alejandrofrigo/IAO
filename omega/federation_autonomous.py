@@ -94,6 +94,8 @@ def _validated_llm_manifest(publication: dict[str, Any], origin: str) -> dict[st
         raise ValueError("LLM_MANIFEST_INVALID")
     if manifest.get("protocol") != "openai-compatible-chat-completions-v1":
         raise ValueError("LLM_PROTOCOL_UNSUPPORTED")
+    if manifest.get("consent") is not True:
+        raise ValueError("LLM_CONSENT_MISSING")
     endpoint = manifest.get("endpoint")
     if not isinstance(endpoint, str) or len(endpoint) > 2048:
         raise ValueError("LLM_ENDPOINT_INVALID")
