@@ -34,6 +34,17 @@ CREATE TABLE IF NOT EXISTS memory(
   value TEXT NOT NULL, provenance TEXT NOT NULL, consent_at TEXT NOT NULL, created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL, expires_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_memory_owner ON memory(owner, created_at);
+CREATE TABLE IF NOT EXISTS task_plan(
+  id TEXT PRIMARY KEY, owner TEXT NOT NULL, parent_task_id TEXT,
+  plan_json TEXT NOT NULL, plan_digest TEXT NOT NULL,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  UNIQUE(owner, id));
+CREATE INDEX IF NOT EXISTS idx_task_plan_owner ON task_plan(owner, created_at);
+CREATE TABLE IF NOT EXISTS task_plan_step(
+  plan_id TEXT NOT NULL REFERENCES task_plan(id) ON DELETE CASCADE,
+  step_id TEXT NOT NULL, task_id TEXT NOT NULL UNIQUE REFERENCES task(id),
+  owner TEXT NOT NULL, PRIMARY KEY(plan_id, step_id));
+CREATE INDEX IF NOT EXISTS idx_plan_step_task ON task_plan_step(task_id, owner);
 CREATE TABLE IF NOT EXISTS audit_event(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, event_type TEXT NOT NULL, subject TEXT NOT NULL,
   details TEXT NOT NULL, previous_hash TEXT NOT NULL, event_hash TEXT NOT NULL UNIQUE);
@@ -595,6 +606,16 @@ class Store:
             except BaseException:
                 self.db.execute("ROLLBACK")
                 raise
+        # A recovered child is terminally failed, never replayed. Propagate
+        # that outcome to its DAG so dependent work becomes BLOCKED.
+        for item in recovered:
+            try:
+                self.complete_plan_child(item["id"], item["owner"], False)
+            except Exception:
+                self.audit(
+                    item["owner"], "TASK_PLAN_RECOVERY_RECONCILIATION_FAILED",
+                    item["id"], decision="FAIL_CLOSED",
+                )
         return recovered
 
     def get_task(self, task_id: str, owner: str) -> dict[str, Any] | None:
@@ -641,6 +662,346 @@ class Store:
     def tool_executions(self, task_id: str) -> list[dict[str, Any]]:
         with self.lock:
             return [dict(r) for r in self.db.execute("SELECT * FROM tool_execution WHERE task_id=?", (task_id,)).fetchall()]
+
+    # ---- durable task plans ----
+    def create_plan(self, plan_id: str, owner: str, plan: dict[str, Any],
+                    parent_task_id: str | None = None) -> bool:
+        """Persist a canonical, immutable plan once for its owner."""
+        if not isinstance(plan_id, str) or not 1 <= len(plan_id) <= 128:
+            raise ValueError("INVALID_PLAN_ID")
+        if not isinstance(owner, str) or not owner:
+            raise ValueError("INVALID_PLAN_OWNER")
+        from omega.task_planner import plan_digest
+        digest = plan_digest(plan)
+        if plan.get("digest") != digest:
+            raise ValueError("PLAN_DIGEST_MISMATCH")
+        raw = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        ts = now_iso()
+        with self.lock:
+            try:
+                self.db.execute(
+                    "INSERT INTO task_plan(id,owner,parent_task_id,plan_json,plan_digest,created_at,updated_at) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    (plan_id, owner, parent_task_id, raw, digest, ts, ts),
+                )
+                return True
+            except sqlite3.IntegrityError:
+                return False
+
+    def get_plan(self, plan_id: str, owner: str) -> dict[str, Any] | None:
+        """Read only the authenticated owner's plan and verify its stored digest."""
+        from omega.task_planner import plan_digest
+        with self.lock:
+            row = self.db.execute(
+                "SELECT plan_json,plan_digest FROM task_plan WHERE id=? AND owner=?",
+                (plan_id, owner),
+            ).fetchone()
+        if row is None:
+            return None
+        raw = row["plan_json"]
+        plan = json.loads(raw)
+        if plan_digest(plan) != row["plan_digest"] or plan.get("digest") != row["plan_digest"]:
+            raise RuntimeError("PERSISTED_PLAN_INTEGRITY_FAILURE")
+        return plan
+
+    def update_plan_step(self, plan_id: str, owner: str, step_id: str,
+                         new_state: str, expected_digest: str) -> dict[str, Any]:
+        """CAS-update one step; dependency and state rules are enforced centrally."""
+        from omega.task_planner import transition_step
+        with self.lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self.db.execute(
+                    "SELECT plan_json,plan_digest FROM task_plan WHERE id=? AND owner=?",
+                    (plan_id, owner),
+                ).fetchone()
+                if row is None:
+                    raise KeyError("PLAN_NOT_FOUND")
+                if row["plan_digest"] != expected_digest:
+                    raise RuntimeError("PLAN_CONCURRENT_UPDATE")
+                current = json.loads(row["plan_json"])
+                updated = transition_step(current, step_id, new_state)
+                from omega.task_planner import plan_digest
+                digest = plan_digest(updated)
+                updated["digest"] = digest
+                raw = json.dumps(updated, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                self.db.execute(
+                    "UPDATE task_plan SET plan_json=?,plan_digest=?,updated_at=? WHERE id=? AND owner=?",
+                    (raw, digest, now_iso(), plan_id, owner),
+                )
+                self.db.execute("COMMIT")
+                return updated
+            except BaseException:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
+
+    def attach_plan_to_authorized_task(self, plan_id: str, owner: str,
+                                       parent_task_id: str, plan: dict[str, Any]) -> bool:
+        """Bind a plan to a live, authorized task and schedule its first ready steps."""
+        from omega.task_planner import (
+            ALLOWED_CAPABILITIES, compile_plan, plan_digest,
+        )
+        if not isinstance(plan, dict) or not isinstance(plan.get("steps"), list):
+            raise ValueError("INVALID_PLAN_DOCUMENT")
+        budget = plan.get("budget")
+        if not isinstance(budget, dict):
+            raise ValueError("INVALID_PLAN_BUDGET")
+        canonical = compile_plan(
+            plan.get("goal"),
+            [
+                {
+                    "id": item.get("id"),
+                    "capability": item.get("capability"),
+                    "input": item.get("input"),
+                    "depends_on": item.get("depends_on"),
+                }
+                for item in plan["steps"] if isinstance(item, dict)
+            ],
+            allowed_capabilities=ALLOWED_CAPABILITIES,
+            max_model_calls=budget.get("max_model_calls"),
+            timeout_seconds=budget.get("timeout_seconds"),
+        )
+        if canonical != plan or plan.get("digest") != plan_digest(plan):
+            raise ValueError("PLAN_DOCUMENT_NOT_CANONICAL")
+        digest = plan_digest(plan)
+        raw_plan = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        with self.lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                parent = self.db.execute(
+                    "SELECT state,intent_json FROM task WHERE id=? AND owner=?",
+                    (parent_task_id, owner),
+                ).fetchone()
+                if parent is None or parent["state"] not in {"AUTHORIZED", "QUEUED", "RUNNING"}:
+                    raise ValueError("PLAN_PARENT_TASK_NOT_AUTHORIZED")
+                auth = json.loads(parent["intent_json"])
+                scopes = auth.get("authorized_scopes")
+                if not isinstance(scopes, list) or not all(
+                    isinstance(scope, str) for scope in scopes
+                ):
+                    raise ValueError("PLAN_PARENT_SCOPES_INVALID")
+                caps = set(scopes)
+                parent_caps = auth.get("allowed_capabilities", [])
+                if not isinstance(parent_caps, list) or not all(
+                    isinstance(cap, str) for cap in parent_caps
+                ):
+                    raise ValueError("PLAN_PARENT_CAPABILITIES_INVALID")
+                if (
+                    not isinstance(auth.get("operator_session_digest"), str)
+                    or not isinstance(auth.get("operator_device_id"), str)
+                    or not isinstance(auth.get("policy_version"), str)
+                    or not isinstance(auth.get("expires_at"), str)
+                ):
+                    raise ValueError("PLAN_PARENT_AUTHORITY_SNAPSHOT_MISSING")
+                if not self.db.execute(
+                    "SELECT 1 FROM task_plan WHERE id=? AND owner=?", (plan_id, owner)
+                ).fetchone():
+                    ts = now_iso()
+                    self.db.execute(
+                        "INSERT INTO task_plan(id,owner,parent_task_id,plan_json,plan_digest,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                        (plan_id, owner, parent_task_id, raw_plan, digest, ts, ts),
+                    )
+                else:
+                    raise ValueError("PLAN_ALREADY_EXISTS")
+                for step in plan.get("steps", []):
+                    cap = step.get("capability")
+                    if cap == "chat.generate" and cap not in parent_caps:
+                        raise ValueError("PLAN_CHAT_NOT_AUTHORIZED_BY_PARENT")
+                    if cap != "chat.generate" and cap not in caps:
+                        raise ValueError("PLAN_CAPABILITY_NOT_IN_PARENT_AUTHORITY")
+                    if cap == "chat.generate":
+                        payload = step.get("input", {})
+                        if not isinstance(payload.get("conversation_id"), str) or not isinstance(payload.get("message"), str):
+                            raise ValueError("PLAN_CHAT_STEP_REQUIRES_CONVERSATION_AND_MESSAGE")
+                self.db.execute("COMMIT")
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
+        self.schedule_plan_ready_steps(plan_id, owner)
+        return True
+
+    def schedule_plan_ready_steps(self, plan_id: str, owner: str) -> list[str]:
+        """Atomically materialize newly-ready steps as ordinary fenced worker tasks."""
+        from omega.task_planner import ready_steps, transition_step, plan_digest
+        queued: list[str] = []
+        with self.lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self.db.execute(
+                    "SELECT plan_json,plan_digest,parent_task_id FROM task_plan WHERE id=? AND owner=?",
+                    (plan_id, owner),
+                ).fetchone()
+                if row is None:
+                    raise KeyError("PLAN_NOT_FOUND")
+                plan = json.loads(row["plan_json"])
+                if plan_digest(plan) != row["plan_digest"]:
+                    raise RuntimeError("PERSISTED_PLAN_INTEGRITY_FAILURE")
+                parent = self.db.execute(
+                    "SELECT intent_json FROM task WHERE id=? AND owner=?",
+                    (row["parent_task_id"], owner),
+                ).fetchone()
+                if parent is None:
+                    raise RuntimeError("PLAN_PARENT_TASK_MISSING")
+                auth = json.loads(parent["intent_json"])
+                expires_at = datetime.fromisoformat(auth["expires_at"])
+                if expires_at.tzinfo is None or expires_at <= datetime.now(timezone.utc):
+                    for pending in list(plan["steps"]):
+                        if pending["state"] == "PENDING":
+                            plan = transition_step(plan, pending["id"], "BLOCKED")
+                    digest = plan_digest(plan)
+                    plan["digest"] = digest
+                    raw = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                    self.db.execute(
+                        "UPDATE task_plan SET plan_json=?,plan_digest=?,updated_at=? WHERE id=? AND owner=?",
+                        (raw, digest, now_iso(), plan_id, owner),
+                    )
+                    self.db.execute("COMMIT")
+                    self.audit(
+                        owner, "TASK_PLAN_AUTHORITY_EXPIRED", plan_id,
+                        decision="BLOCK_PENDING_STEPS",
+                    )
+                    return []
+                for step_id in ready_steps(plan):
+                    step = next(item for item in plan["steps"] if item["id"] == step_id)
+                    capability = step["capability"]
+                    intent = {
+                        "contract_version": "1.0",
+                        "goal": plan["goal"],
+                        "allowed_capabilities": [capability],
+                        "authorized_scopes": auth.get("authorized_scopes", []),
+                        "input": step["input"],
+                        "operator_session_digest": auth["operator_session_digest"],
+                        "operator_device_id": auth["operator_device_id"],
+                        "risk_class": "R0",
+                        "budget": {
+                            "max_model_calls": min(1, plan["budget"]["max_model_calls"]),
+                            "timeout_seconds": min(
+                                60,
+                                max(1, plan["budget"]["timeout_seconds"] // len(plan["steps"])),
+                            ),
+                        },
+                        "termination_condition": "verified child task result",
+                        "policy_version": auth["policy_version"],
+                        "expires_at": auth["expires_at"],
+                        "plan_id": plan_id,
+                        "plan_step_id": step_id,
+                    }
+                    if capability == "chat.generate":
+                        intent["conversation_id"] = step["input"]["conversation_id"]
+                        intent["message"] = step["input"]["message"]
+                    task_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"iao-plan:{owner}:{plan_id}:{step_id}"))
+                    existing = self.db.execute(
+                        "SELECT id FROM task WHERE id=?", (task_id,)
+                    ).fetchone()
+                    if existing is None:
+                        ts = now_iso()
+                        self.db.execute(
+                            "INSERT INTO task(id,owner,state,intent_json,idem_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                            (task_id, owner, "QUEUED", json.dumps(intent, sort_keys=True), f"plan:{plan_id}:{step_id}", ts, ts),
+                        )
+                        self.db.execute(
+                            "INSERT INTO task_plan_step(plan_id,step_id,task_id,owner) VALUES(?,?,?,?)",
+                            (plan_id, step_id, task_id, owner),
+                        )
+                        self.db.execute(
+                            "UPDATE task_plan SET updated_at=? WHERE id=? AND owner=?",
+                            (ts, plan_id, owner),
+                        )
+                        plan = transition_step(plan, step_id, "READY")
+                        plan = transition_step(plan, step_id, "RUNNING")
+                        queued.append(task_id)
+                    else:
+                        self.db.execute(
+                            "INSERT OR IGNORE INTO task_plan_step(plan_id,step_id,task_id,owner) VALUES(?,?,?,?)",
+                            (plan_id, step_id, task_id, owner),
+                        )
+                if queued:
+                    digest = plan_digest(plan)
+                    plan["digest"] = digest
+                    raw = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                    self.db.execute(
+                        "UPDATE task_plan SET plan_json=?,plan_digest=?,updated_at=? WHERE id=? AND owner=?",
+                        (raw, digest, now_iso(), plan_id, owner),
+                    )
+                self.db.execute("COMMIT")
+            except BaseException:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
+        for task_id in queued:
+            mapping = self.db.execute(
+                "SELECT step_id FROM task_plan_step WHERE task_id=? AND owner=?",
+                (task_id, owner),
+            ).fetchone()
+            self.audit(
+                owner, "TASK_PLAN_CHILD_QUEUED", task_id,
+                plan_id=plan_id, step_id=mapping["step_id"] if mapping else None,
+            )
+        return queued
+
+    def reconcile_ready_plans(self) -> dict[str, int]:
+        """Retry idempotent dispatch for plans with newly-ready durable steps."""
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT id,owner FROM task_plan ORDER BY created_at,id"
+            ).fetchall()
+        scheduled = 0
+        checked = 0
+        for row in rows:
+            checked += 1
+            scheduled += len(self.schedule_plan_ready_steps(row["id"], row["owner"]))
+        return {"plans_checked": checked, "tasks_scheduled": scheduled}
+
+    def complete_plan_child(self, task_id: str, owner: str, success: bool) -> list[str]:
+        """Record child outcome and queue only newly-unblocked dependent steps."""
+        from omega.task_planner import plan_digest, transition_step
+        with self.lock:
+            mapping = self.db.execute(
+                "SELECT m.plan_id,m.step_id,t.state FROM task_plan_step m "
+                "JOIN task t ON t.id=m.task_id AND t.owner=m.owner "
+                "WHERE m.task_id=? AND m.owner=?",
+                (task_id, owner),
+            ).fetchone()
+            if mapping is None:
+                return []
+            accepted_task_states = {"SUCCEEDED"} if success else {
+                "FAILED", "EXPIRED", "CANCELLED"
+            }
+            if mapping["state"] not in accepted_task_states:
+                raise RuntimeError("PLAN_CHILD_NOT_TERMINAL_OR_OUTCOME_MISMATCH")
+            row = self.db.execute(
+                "SELECT plan_json,plan_digest FROM task_plan WHERE id=? AND owner=?",
+                (mapping["plan_id"], owner),
+            ).fetchone()
+            if row is None:
+                raise RuntimeError("PLAN_MAPPING_WITHOUT_PLAN")
+            plan = json.loads(row["plan_json"])
+            if plan_digest(plan) != row["plan_digest"]:
+                raise RuntimeError("PERSISTED_PLAN_INTEGRITY_FAILURE")
+            step = next(item for item in plan["steps"] if item["id"] == mapping["step_id"])
+            if step["state"] in {"SUCCEEDED", "FAILED", "BLOCKED"}:
+                return []
+            if step["state"] != "RUNNING":
+                raise RuntimeError("PLAN_CHILD_STATE_MISMATCH")
+            plan = transition_step(plan, mapping["step_id"], "SUCCEEDED" if success else "FAILED")
+            if not success:
+                for pending in list(plan["steps"]):
+                    if pending["state"] == "PENDING":
+                        plan = transition_step(plan, pending["id"], "BLOCKED")
+            digest = plan_digest(plan)
+            plan["digest"] = digest
+            raw = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            self.db.execute(
+                "UPDATE task_plan SET plan_json=?,plan_digest=?,updated_at=? WHERE id=? AND owner=?",
+                (raw, digest, now_iso(), mapping["plan_id"], owner),
+            )
+            self.audit(owner, "TASK_PLAN_STEP_TERMINAL", mapping["plan_id"],
+                       step_id=mapping["step_id"], child_task_id=task_id,
+                       outcome="SUCCEEDED" if success else "FAILED")
+        if success:
+            return self.schedule_plan_ready_steps(mapping["plan_id"], owner)
+        return []
 
     # ---- memory (explicit consent, owner-scoped, hard delete) ----
     def memory_add(self, owner: str, mtype: str, value: str, provenance: str, now: str, expires: str | None) -> str:

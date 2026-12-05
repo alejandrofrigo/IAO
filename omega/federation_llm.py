@@ -115,6 +115,7 @@ def providers(*, registry_path: Path | None = None,
                 "enabled": True,
                 "priority": 50,
                 "transport": "federation-pinned-https",
+                "network_transport": "tor" if parsed.hostname.endswith(".onion") else "https",
                 "peer_id": peer_id,
             })
     return result
@@ -186,6 +187,7 @@ def collaborate(messages: list[dict], peers: list[dict], *,
                     ),
                     "model": peer["model"],
                     "upstream_model": upstream_model,
+                    "network_transport": peer.get("network_transport", "unknown"),
                     "reply": answer[:20_000],
                 })
         except TimeoutError:

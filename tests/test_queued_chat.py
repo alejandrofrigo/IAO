@@ -14,7 +14,7 @@ class FakeDeviceAuthority:
     def verify_request(self, proof, *, method, path, request_digest, owner_subject):
         assert proof["device_id"] == "b" * 64
         assert method == "POST"
-        assert path == "/v1/chat"
+        assert path in {"/v1/chat", "/v1/plans"}
         assert len(request_digest) == 64
         assert owner_subject == "operator:test"
 
@@ -45,6 +45,13 @@ class FakeModel:
         assert messages[0]["role"] == "system"
         assert "ROLE ID: orchestrator" in messages[0]["content"]
         assert "SKILL ID: research-first" in messages[0]["content"]
+        memory_messages = [
+            item["content"] for item in messages
+            if item["role"] == "system" and "MEMORIA PERSISTENTE AUTORIZADA" in item["content"]
+        ]
+        if memory_messages:
+            assert "Prefiere respuestas con pruebas verificables" in memory_messages[0]
+            assert "MATERIAL PRIVADO DE OTRO USUARIO" not in memory_messages[0]
         assert messages[-1] == {"role": "user", "content": "Resume el estado de IAO"}
         return {
             "reply": "IAO: respuesta generada por el worker",
@@ -63,6 +70,17 @@ def test_signed_phone_chat_is_queued_executed_and_audited_by_worker(tmp_path):
     )
     try:
         conversation_id = store.create_conversation("operator:test", "IAO")
+        now = datetime.now(timezone.utc).isoformat()
+        store.memory_add(
+            "operator:test", "PREFERENCE",
+            "Prefiere respuestas con pruebas verificables",
+            "operator-confirmed", now, None,
+        )
+        store.memory_add(
+            "guest:other", "FACT",
+            "MATERIAL PRIVADO DE OTRO USUARIO",
+            "other-owner", now, None,
+        )
         token_key = "development-token-key-" + "x" * 32
         service = OmegaService(
             store,
@@ -253,5 +271,177 @@ def test_public_guest_cannot_submit_queued_chat(tmp_path):
         assert status == 403
         assert response["error"] == "OPERATOR_SESSION_REQUIRED"
         assert store.get_task_by_idempotency("guest:test", "unused") is None
+    finally:
+        store.close()
+
+
+
+def test_primary_device_can_submit_idempotent_durable_plan(tmp_path):
+    store = Store(
+        tmp_path / "queued-plan.db",
+        audit_key=b"queued-plan-audit-key-at-least-32-bytes",
+    )
+    try:
+        token_key = "development-token-key-" + "x" * 32
+        service = OmegaService(
+            store,
+            ToolRegistry(),
+            token_key,
+            device_authority=FakeDeviceAuthority(),
+            operator_identity_authority=FakeOperatorAuthority(),
+        )
+        service.quota = 2
+        body_data = {
+            "goal": "Consultar información con autorización",
+            "steps": [
+                {
+                    "id": "lookup",
+                    "capability": "knowledge.search",
+                    "input": {"query": "IAOGPT"},
+                    "depends_on": [],
+                }
+            ],
+            "budget": {"max_model_calls": 0, "timeout_seconds": 60},
+        }
+        body = json.dumps(body_data).encode("utf-8")
+        headers = {
+            "authorization": "Bearer " + issue_token(
+                token_key, "operator:test", ["knowledge.search"], ttl=900,
+            ),
+            "x-iao-device-proof": json.dumps({"device_id": "b" * 64}),
+            "idempotency-key": "plan-api-e2e-001",
+        }
+        status, response = service.handle("POST", "/v1/plans", headers, body)
+        assert status == 202
+        assert response["state"] == "RUNNING"
+        assert response["steps"] == [
+            {"id": "lookup", "capability": "knowledge.search", "state": "RUNNING"}
+        ]
+        root = store.get_task(response["parent_task_id"], "operator:test")
+        assert root is not None and root["state"] == "AUTHORIZED"
+        child = store.claim_next_task("plan-api-worker")
+        assert child is not None
+        child_intent = json.loads(child["intent_json"])
+        assert child_intent["plan_id"] == response["plan_id"]
+        assert child_intent["plan_step_id"] == "lookup"
+        assert child_intent["operator_session_digest"] == "a" * 64
+
+        # Idempotent replay must work even after the quota is consumed.
+        replay_status, replay = service.handle("POST", "/v1/plans", headers, body)
+        assert replay_status == 202
+        assert replay["plan_id"] == response["plan_id"]
+        assert replay["idempotent_replay"] is True
+        assert store.audit_status()["valid"] is True
+    finally:
+        store.close()
+
+
+
+class FakePlannerModel:
+    def __init__(self):
+        self.calls = 0
+
+    def chat_with_metadata(self, messages):
+        self.calls += 1
+        assert messages[0]["role"] == "system"
+        assert "knowledge.search" in messages[0]["content"]
+        return {
+            "reply": json.dumps({
+                "steps": [{
+                    "id": "lookup",
+                    "capability": "knowledge.search",
+                    "input": {"query": "IAOGPT federation"},
+                    "depends_on": [],
+                }]
+            }),
+            "model_identity": {
+                "provider_id": "openai",
+                "configured_model": "gpt-planner-test",
+                "identity_status": "upstream_model_reported",
+            },
+        }
+
+
+def test_gpt_assisted_plan_api_is_authorized_and_idempotent_without_replanning(tmp_path):
+    store = Store(
+        tmp_path / "gpt-plan-api.db",
+        audit_key=b"gpt-plan-api-audit-key-at-least-32-bytes",
+    )
+    try:
+        token_key = "development-token-key-" + "x" * 32
+        planner_model = FakePlannerModel()
+        service = OmegaService(
+            store,
+            ToolRegistry(),
+            token_key,
+            model_adapter=planner_model,
+            device_authority=FakeDeviceAuthority(),
+            operator_identity_authority=FakeOperatorAuthority(),
+        )
+        body = json.dumps({
+            "goal": "Investiga el estado de la federación GPT",
+            "planning_mode": "gpt",
+            "budget": {"max_model_calls": 2, "timeout_seconds": 60},
+        }).encode("utf-8")
+        headers = {
+            "authorization": "Bearer " + issue_token(
+                token_key, "operator:test", ["knowledge.search"], ttl=900,
+            ),
+            "x-iao-device-proof": json.dumps({"device_id": "b" * 64}),
+            "idempotency-key": "gpt-plan-api-001",
+        }
+        status, response = service.handle("POST", "/v1/plans", headers, body)
+        assert status == 202
+        assert response["planning_mode"] == "gpt"
+        assert response["planner_model_identity"]["provider_id"] == "openai"
+        assert response["steps"] == [
+            {"id": "lookup", "capability": "knowledge.search", "state": "RUNNING"}
+        ]
+        assert planner_model.calls == 1
+
+        replay_status, replay = service.handle("POST", "/v1/plans", headers, body)
+        assert replay_status == 202
+        assert replay["idempotent_replay"] is True
+        assert replay["plan_id"] == response["plan_id"]
+        assert planner_model.calls == 1
+        root = store.get_task(response["parent_task_id"], "operator:test")
+        root_intent = json.loads(root["intent_json"])
+        assert root_intent["budget"]["planning_model_calls"] == 1
+        assert root_intent["budget"]["max_model_calls"] == 1
+        assert store.audit_status()["valid"] is True
+    finally:
+        store.close()
+
+
+def test_gpt_assisted_plan_fails_closed_without_model(tmp_path):
+    store = Store(
+        tmp_path / "gpt-plan-no-model.db",
+        audit_key=b"gpt-plan-no-model-audit-key-32bytes",
+    )
+    try:
+        token_key = "development-token-key-" + "x" * 32
+        service = OmegaService(
+            store,
+            ToolRegistry(),
+            token_key,
+            device_authority=FakeDeviceAuthority(),
+            operator_identity_authority=FakeOperatorAuthority(),
+        )
+        body = json.dumps({
+            "goal": "Plan sin proveedor",
+            "planning_mode": "gpt",
+            "budget": {"max_model_calls": 2, "timeout_seconds": 60},
+        }).encode("utf-8")
+        headers = {
+            "authorization": "Bearer " + issue_token(
+                token_key, "operator:test", ["knowledge.search"], ttl=900,
+            ),
+            "x-iao-device-proof": json.dumps({"device_id": "b" * 64}),
+            "idempotency-key": "gpt-plan-no-model-001",
+        }
+        status, response = service.handle("POST", "/v1/plans", headers, body)
+        assert status == 503
+        assert response["error"] == "PLAN_MODEL_UNAVAILABLE"
+        assert store.audit_status()["valid"] is True
     finally:
         store.close()

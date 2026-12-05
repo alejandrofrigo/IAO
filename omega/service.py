@@ -940,6 +940,8 @@ class OmegaService:
             }
         if p == "/v1/memory" or p.startswith("/v1/memory/"):
             return self._memory(method, p, pr, body)
+        if method == "POST" and p == "/v1/plans":
+            return self._create_plan(pr, headers, body)
         if method == "POST" and p == "/v1/tasks":
             return self._create_task(pr, headers, body)
         m = re.fullmatch(r"/v1/tasks/([0-9a-f-]{36})", p)
@@ -1150,6 +1152,185 @@ class OmegaService:
     def _view(self, t: dict[str, Any]) -> dict[str, Any]:
         r = json.loads(t["result_json"]) if t.get("result_json") else {}
         return {"task_id": t["id"], "state": t["state"], "capability": (json.loads(t["intent_json"]).get("allowed_capabilities") or [None])[0], **r}
+
+    def _create_plan(self, pr: Principal, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, Any]]:
+        """Create a bounded DAG from a primary-device-authorized operator request."""
+        from omega.task_planner import ALLOWED_CAPABILITIES, compile_plan
+
+        idem = headers.get("idempotency-key", "")
+        if not isinstance(idem, str) or not 1 <= len(idem) <= 96:
+            raise ApiError(400, "IDEMPOTENCY_KEY_REQUIRED")
+        if self.device_authority is None or self.operator_identity_authority is None:
+            raise ApiError(503, "PLAN_OPERATOR_AUTHORITY_UNAVAILABLE")
+        raw_proof = headers.get("x-iao-device-proof", "")
+        if not isinstance(raw_proof, str) or not 1 <= len(raw_proof) <= 4096:
+            raise ApiError(401, "DEVICE_PROOF_REQUIRED")
+        try:
+            proof = json.loads(raw_proof)
+        except (ValueError, TypeError):
+            raise ApiError(400, "INVALID_DEVICE_PROOF") from None
+        if not isinstance(proof, dict):
+            raise ApiError(400, "INVALID_DEVICE_PROOF")
+        request_digest = hashlib.sha256(body).hexdigest()
+        try:
+            self.device_authority.verify_request(
+                proof, method="POST", path="/v1/plans",
+                request_digest=request_digest, owner_subject=pr.subject,
+            )
+            self.operator_identity_authority.verify_primary_device_for_session(
+                pr.subject, self._verified_bearer_token(headers), proof.get("device_id"),
+            )
+        except DeviceAuthorityError as exc:
+            self.store.audit(
+                pr.subject, "DEVICE_REQUEST_DENIED", "plan_submission",
+                decision="DENY", reason=exc.code,
+            )
+            raise ApiError(exc.status, exc.code) from None
+        except OperatorIdentityError as exc:
+            self.store.audit(
+                pr.subject, "OPERATOR_DEVICE_BINDING_DENIED", "plan_submission",
+                decision="DENY", reason=exc.code,
+            )
+            raise ApiError(exc.status, exc.code) from None
+
+        data = self._json(body)
+        goal, steps = data.get("goal"), data.get("steps")
+        budget = data.get("budget", {})
+        planning_mode = data.get("planning_mode", "manual")
+        if not isinstance(budget, dict) or not isinstance(planning_mode, str) or planning_mode not in {"manual", "gpt"}:
+            raise ApiError(400, "INVALID_PLAN_BUDGET_OR_MODE")
+        task_key = "plan:" + idem
+        previous = self.store.get_task_by_idempotency(pr.subject, task_key)
+        if previous is not None:
+            previous_intent = json.loads(previous["intent_json"])
+            if previous_intent.get("request_digest") != request_digest:
+                raise ApiError(409, "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST")
+            if previous["state"] != "AUTHORIZED":
+                raise ApiError(409, "PLAN_PARENT_NOT_AUTHORIZED")
+            replay_plan_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"iao-plan:{pr.subject}:{idem}"))
+            replay_plan = self.store.get_plan(replay_plan_id, pr.subject)
+            if replay_plan is None:
+                raise ApiError(409, "PLAN_REPLAY_STATE_INCOMPLETE")
+            return 202, {
+                "plan_id": replay_plan_id,
+                "parent_task_id": previous["id"],
+                "state": replay_plan["state"],
+                "steps": [
+                    {"id": item["id"], "capability": item["capability"], "state": item["state"]}
+                    for item in replay_plan["steps"]
+                ],
+                "idempotent_replay": True,
+                "planning_mode": previous_intent.get("planning_mode", "manual"),
+                "planner_model_identity": previous_intent.get("planner_model_identity", {}),
+            }
+        granted = (set(pr.scopes) & set(ALLOWED_CAPABILITIES) & set(QUEUED_TOOL_ALLOWLIST)) | {"chat.generate"}
+        planner_identity: dict[str, str] = {}
+        requested_model_calls = budget.get("max_model_calls", 4)
+        execution_model_calls = requested_model_calls - 1 if planning_mode == "gpt" and isinstance(requested_model_calls, int) and not isinstance(requested_model_calls, bool) else requested_model_calls
+        try:
+            if planning_mode == "gpt":
+                from omega.task_planner import propose_plan
+                plan, planner_identity = propose_plan(
+                    goal, self.model,
+                    allowed_capabilities=granted,
+                    max_model_calls=execution_model_calls,
+                    timeout_seconds=budget.get("timeout_seconds", 180),
+                )
+            else:
+                plan = compile_plan(
+                    goal, steps, allowed_capabilities=granted,
+                    max_model_calls=requested_model_calls,
+                    timeout_seconds=budget.get("timeout_seconds", 180),
+                )
+        except (TypeError, ValueError) as exc:
+            code = str(exc) if str(exc).startswith(("PLAN_", "INVALID_")) else "INVALID_PLAN"
+            self.store.audit(
+                pr.subject, "TASK_PLAN_REJECTED", "plan_submission",
+                decision="DENY", reason=code,
+                planning_mode=planning_mode,
+            )
+            raise ApiError(503 if code in {"PLAN_MODEL_UNAVAILABLE", "PLAN_MODEL_PROVIDER_UNAVAILABLE"} else 400, code) from None
+
+        day = datetime.fromtimestamp(
+            self.clock(), timezone.utc
+        ).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        if self.store.count_tasks_since(pr.subject, day) + len(plan["steps"]) + 1 > self.quota:
+            raise ApiError(429, "QUOTA_EXCEEDED")
+        parent_task_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"iao-plan-root:{pr.subject}:{idem}"))
+        plan_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"iao-plan:{pr.subject}:{idem}"))
+        expires = datetime.fromtimestamp(
+            self.clock() + self.ttl, timezone.utc
+        ).isoformat()
+        intent = {
+            "contract_version": "1.0",
+            "goal": goal,
+            "allowed_capabilities": sorted(granted),
+            "authorized_scopes": sorted(pr.scopes),
+            "input": {"plan_id": plan_id},
+            "request_digest": request_digest,
+            "operator_session_digest": self.operator_identity_authority.session_credential_digest(
+                self._verified_bearer_token(headers)
+            ),
+            "operator_device_id": proof.get("device_id"),
+            "risk_class": "R0",
+            "budget": {
+                "max_model_calls": plan["budget"]["max_model_calls"],
+                "planning_model_calls": 1 if planning_mode == "gpt" else 0,
+                "timeout_seconds": plan["budget"]["timeout_seconds"],
+            },
+            "termination_condition": "all plan steps terminal or blocked",
+            "policy_version": POLICY_VERSION,
+            "expires_at": expires,
+            "planning_mode": planning_mode,
+            "planner_model_identity": planner_identity,
+        }
+        row, created = self.store.create_task(
+            parent_task_id, pr.subject, intent, task_key
+        )
+        if not created:
+            raise ApiError(409, "PLAN_IDEMPOTENCY_RACE")
+        state = "CREATED"
+        for next_state in ("AUTHENTICATED", "COMPILED", "POLICY_CHECKED", "AUTHORIZED"):
+            state = transition(state, next_state)
+            self.store.set_task_state(parent_task_id, state)
+            self.store.audit(pr.subject, "TASK_STATE", parent_task_id, to=state)
+
+        plan_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"iao-plan:{pr.subject}:{idem}"))
+        existing_plan = self.store.get_plan(plan_id, pr.subject)
+        if existing_plan is None:
+            try:
+                self.store.attach_plan_to_authorized_task(
+                    plan_id, pr.subject, parent_task_id, plan
+                )
+            except (ValueError, RuntimeError) as exc:
+                self.store.audit(
+                    pr.subject, "TASK_PLAN_ATTACH_FAILED", plan_id,
+                    decision="FAIL_CLOSED", reason=str(exc)[:80],
+                )
+                raise ApiError(409, "PLAN_ATTACH_FAILED") from None
+        elif existing_plan.get("digest") != plan.get("digest"):
+            raise ApiError(409, "PLAN_IDEMPOTENCY_CONFLICT")
+        self.store.audit(
+            pr.subject, "TASK_PLAN_ACCEPTED", plan_id,
+            parent_task_id=parent_task_id,
+            step_count=len(plan["steps"]),
+            plan_digest=plan["digest"],
+            planning_mode=planning_mode,
+            planner_model_identity=planner_identity,
+        )
+        persisted = self.store.get_plan(plan_id, pr.subject)
+        return 202, {
+            "plan_id": plan_id,
+            "parent_task_id": parent_task_id,
+            "state": persisted["state"],
+            "steps": [
+                {"id": item["id"], "capability": item["capability"], "state": item["state"]}
+                for item in persisted["steps"]
+            ],
+            "idempotent_replay": previous is not None,
+            "planning_mode": planning_mode,
+            "planner_model_identity": planner_identity,
+        }
 
     def _create_task(self, pr: Principal, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, Any]]:
         d = self._json(body)

@@ -4,14 +4,16 @@ from __future__ import annotations
 import json
 import os
 import random
+import hashlib
+import uuid
 import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-CONFIG = Path.home() / ".config" / "iao" / "llm-providers.json"
-STATE = Path.home() / ".local" / "share" / "iao" / "llm-health.json"
+CONFIG = Path(os.environ.get("IAO_LLM_PROVIDERS_CONFIG", str(Path.home() / ".config" / "iao" / "llm-providers.json"))).expanduser()
+STATE = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao")).expanduser() / "llm-health.json"
 LOCK = threading.Lock()
 
 def _secret_value(name):
@@ -81,27 +83,66 @@ def health():
     return _read_json(STATE, {})
 
 
-def _record_federated_successes(results):
-    """Persist only successful peer IDs and timestamps; never prompts or replies."""
-    successful = [
-        item.get("provider_id")
-        for item in results
+def _record_federated_successes(results, messages=None):
+    """Persist health only after HMAC-ledger evidence is durably appended.
+
+    The ledger stores peer/model identifiers and SHA-256 digests only; prompts,
+    model replies, credentials and message contents are never written.
+    """
+    valid = [
+        item for item in results
         if isinstance(item, dict)
         and isinstance(item.get("provider_id"), str)
         and item.get("provider_id")
+        and isinstance(item.get("peer_id"), str)
+        and isinstance(item.get("model"), str)
     ]
-    if not successful:
-        return
+    if not valid:
+        return []
+
+    state_dir = Path(os.environ.get("IAO_STATE_DIR", str(STATE.parent))).expanduser()
+    from omega.federation_ledger import FederationLedger
+    ledger = FederationLedger(
+        state_dir / "federation-audit.jsonl",
+        state_dir / "federation-audit.key",
+    )
+    request_bytes = json.dumps(
+        messages if isinstance(messages, list) else [],
+        sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")
+    request_digest = hashlib.sha256(request_bytes).hexdigest()
+    now = int(time.time())
+    exchange_ids = []
+    for item in valid:
+        reply = item.get("reply", "")
+        response_digest = hashlib.sha256(
+            str(reply).encode("utf-8")
+        ).hexdigest()
+        exchange_id = uuid.uuid4().hex
+        ledger.append(
+            "system", "FEDERATED_GPT_EXCHANGE_SUCCEEDED", item["peer_id"],
+            exchange_id=exchange_id,
+            provider_id=item["provider_id"][:160],
+            model=item["model"][:120],
+            upstream_model=str(item.get("upstream_model") or "")[:120],
+            transport=str(item.get("network_transport") or "unknown")[:32],
+            request_sha256=request_digest,
+            response_sha256=response_digest,
+        )
+        exchange_ids.append(exchange_id)
+
+    # Readiness consumes this durable state, but only after the corresponding
+    # cryptographically chained exchange evidence has been fsynced.
     with LOCK:
         states = health()
-        now = int(time.time())
-        for ident in successful:
+        for ident in (item["provider_id"] for item in valid):
             states[ident] = {
                 "failures": 0,
                 "last_success": now,
                 "retry_after": 0,
             }
         _write_json(STATE, states)
+    return exchange_ids
 
 
 def _request(provider, messages, timeout):
@@ -159,7 +200,7 @@ def chat_with_metadata(messages, timeout=25):
         except Exception:
             peer_results = []
         if len(peer_results) >= 2:
-            _record_federated_successes(peer_results)
+            exchange_ids = _record_federated_successes(peer_results, messages)
             peer_context = "\\n\\n".join(
                 f"GPT peer {item['peer_id']} / {item['model']}:\\n{item['reply']}"
                 for item in peer_results
@@ -196,6 +237,7 @@ def chat_with_metadata(messages, timeout=25):
                             "identity_status": "federated_multi_peer_synthesis",
                             "collaboration_count": len(peer_results),
                             "peer_ids": [item["peer_id"] for item in peer_results],
+                            "exchange_ids": exchange_ids,
                         },
                     }
                 except Exception:
@@ -211,6 +253,7 @@ def chat_with_metadata(messages, timeout=25):
                     "identity_status": "federated_multi_peer_responses",
                     "collaboration_count": len(peer_results),
                     "peer_ids": [item["peer_id"] for item in peer_results],
+                    "exchange_ids": exchange_ids,
                 },
             }
 
