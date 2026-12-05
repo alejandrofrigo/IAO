@@ -1,0 +1,58 @@
+# Production profile kept separate from render.yaml so a PR cannot silently
+# upgrade the existing Free service or create billable infrastructure.
+# API, task worker and federation discovery run in ONE service and share ONE
+# persistent disk. Do not scale this service horizontally while using SQLite.
+services:
+  - type: web
+    name: iao-federation-core-production
+    env: python
+    plan: standard
+    numInstances: 1
+    buildCommand: pip install '.[p2p,tor]'
+    startCommand: python -m omega.runtime_supervisor
+    healthCheckPath: /health/live
+    disk:
+      name: iao-production-state
+      mountPath: /var/data
+      sizeGB: 10
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: APP_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: IAO_STATE_DIR
+        value: /var/data/iao
+      - key: OMEGA_STATE_DIR
+        value: /var/data/iao
+      - key: IAO_CORPUS_DIR
+        value: docs/corpus
+      - key: OMEGA_CORPUS_DIR
+        value: docs/corpus
+      - key: IAO_NETWORK_DISCOVERY_CONFIG
+        value: /var/data/iao/network-discovery.json
+      - key: IAO_FEDERATED_GPT_ROUTER
+        value: "true"
+      - key: IAO_TASK_WORKER_ENABLED
+        value: "true"
+      - key: IAO_CORS_ORIGINS
+        value: https://alejandrofrigo.github.io
+      - key: MODEL_ADAPTER
+        value: gemini
+      - key: MODEL_PROVIDER
+        value: gemini
+      - key: MODEL_ID
+        value: gemini-2.5-flash
+      - key: OMEGA_TOKEN_KEY
+        sync: false
+      - key: AUDIT_HMAC_KEY
+        sync: false
+      - key: IAO_DEVICE_ENROLLMENT_CODE
+        sync: false
+      - key: IAO_OPERATOR_BOOTSTRAP_CODE
+        sync: false
+      - key: IAO_OPERATOR_BOOTSTRAP_EXPIRES_AT
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
