@@ -115,7 +115,7 @@ class HttpsModelAdapter:
         if not msgs or msgs[-1]["role"] != "user" or sum(len(m["content"]) for m in msgs) > self.limits.max_prompt_chars:
             raise ModelError("INVALID_PROMPT", 400)
         headers = {"content-type": "application/json"}
-        if self.provider == "groq":
+        if self.provider in {"groq", "deepseek"}:
             headers[auth] = f"Bearer {self._key}"
         else:
             headers[auth] = self._key
@@ -124,7 +124,13 @@ class HttpsModelAdapter:
             headers["anthropic-version"] = "2023-06-01"
             payload: dict[str, Any] = {"model": self.model_id, "max_tokens": self.limits.max_output_tokens,
                                        "system": SYSTEM_PROMPT, "messages": msgs}
-        elif self.provider in {"groq", "deepseek"}:
+        elif self.provider == "groq":
+            payload = {
+                "model": self.model_id,
+                "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *msgs],
+                "max_completion_tokens": self.limits.max_output_tokens,
+            }
+        elif self.provider == "deepseek":
             payload = {
                 "model": self.model_id,
                 "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *msgs],
