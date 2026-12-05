@@ -885,11 +885,16 @@ class Store:
         from omega.task_planner import plan_digest, transition_step
         with self.lock:
             mapping = self.db.execute(
-                "SELECT plan_id,step_id FROM task_plan_step WHERE task_id=? AND owner=?",
+                "SELECT m.plan_id,m.step_id,t.state FROM task_plan_step m "
+                "JOIN task t ON t.id=m.task_id AND t.owner=m.owner "
+                "WHERE m.task_id=? AND m.owner=?",
                 (task_id, owner),
             ).fetchone()
             if mapping is None:
                 return []
+            expected_task_state = "SUCCEEDED" if success else "FAILED"
+            if mapping["state"] != expected_task_state:
+                raise RuntimeError("PLAN_CHILD_NOT_TERMINAL_OR_OUTCOME_MISMATCH")
             row = self.db.execute(
                 "SELECT plan_json,plan_digest FROM task_plan WHERE id=? AND owner=?",
                 (mapping["plan_id"], owner),
