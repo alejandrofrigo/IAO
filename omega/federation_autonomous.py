@@ -18,6 +18,9 @@ from urllib.parse import urlsplit
 
 MAX_PEERS_PER_CYCLE = 20
 MAX_LEASE_SECONDS = 24 * 60 * 60
+REMOTE_MODEL_CAPABILITIES = frozenset({
+    "llm.openai_compatible.chat_completions",
+})
 AUTO_GRANT_CAPABILITIES = frozenset({
     "agents.catalog", "agents.read",
     "skills.catalog", "skills.read",
@@ -157,7 +160,7 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
     capabilities = sorted(
         set(x for x in published_caps if isinstance(x, str))
         & set(x for x in contract_caps if isinstance(x, str))
-        & set(fed_node.served)
+        & (set(fed_node.served) | set(REMOTE_MODEL_CAPABILITIES))
     )
     if not capabilities:
         raise ValueError("NO_MUTUALLY_SUPPORTED_READ_ONLY_CAPABILITIES")
