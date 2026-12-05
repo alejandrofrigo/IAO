@@ -25,6 +25,19 @@ turned into an IAOGPT-owned model server or treated as a provider API.
 6. The operator may revoke the node. Revocation blocks future claims/results
    and cancels pending leases.
 
+## Unified federation visibility
+
+The operator-only `GET /fed/v1/inventory` combines the network's Ed25519
+P2P candidate inventory with a separate `gpt_action_federation` section.
+Accepted GPT Action participants are listed with their granted capabilities
+and opt-in/revocation state, so the IAOGPT federation control plane can see
+both participation transports in one inventory.
+
+This is an explicit trust boundary, not identity conflation: GPT Action
+credentials authenticate an enrolled Action participant, while P2P peers
+require signed Ed25519 identity and proof-of-possession. GPT Action nodes are
+never counted as Ed25519 peers or as proof of live model identity.
+
 ## Trust and limits
 
 - An invitation is not consent. A GPT Action must explicitly accept a single-use, expiring invitation before activation; discovery is not trust.

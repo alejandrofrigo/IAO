@@ -556,6 +556,28 @@ def federation_inventory(request: Request):
         snapshot["counts"]["unverified_candidates"] = (
             snapshot["counts"]["discovered_candidates"] - verified
         )
+
+        # GPT Action participants are a second federation transport. They are
+        # surfaced beside Ed25519 P2P peers, never mislabeled as cryptographic
+        # P2P identities: their credential proves Action enrollment only.
+        gpt_nodes = _gpt_participation_bridge().inventory()
+        active_gpt_nodes = [
+            item for item in gpt_nodes if item.get("status") == "ACTIVE_OPT_IN"
+        ]
+        snapshot["gpt_action_federation"] = {
+            "protocol": "iaogpt-gpt-action-pull-v1",
+            "participants": gpt_nodes,
+            "counts": {
+                "total": len(gpt_nodes),
+                "active_opt_in": len(active_gpt_nodes),
+                "revoked": len(gpt_nodes) - len(active_gpt_nodes),
+            },
+            "trust_boundary": (
+                "Action credential authenticated; underlying GPT model identity "
+                "is not cryptographically attested; these are not Ed25519 P2P peers"
+            ),
+        }
+        snapshot["counts"]["active_gpt_action_participants"] = len(active_gpt_nodes)
         return _federation_json(200, snapshot)
     except ApiError as exc:
         return _federation_json(exc.status, {"error": exc.code})
