@@ -7,7 +7,6 @@ services:
     name: iao-federation-core-production
     env: python
     plan: standard
-    numInstances: 1
     buildCommand: pip install '.[p2p,tor]'
     startCommand: python -m omega.runtime_supervisor
     healthCheckPath: /health/live
