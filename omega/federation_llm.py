@@ -134,3 +134,45 @@ def request(provider: dict, messages: list[dict], timeout: float):
     if not isinstance(upstream_model, str) or not upstream_model.strip():
         upstream_model = None
     return answer.strip(), upstream_model
+
+
+
+def collaborate(messages: list[dict], peers: list[dict], *,
+                timeout: float = 25.0, max_peers: int = 3) -> list[dict]:
+    """Consult distinct enrolled GPT peers concurrently; return bounded text results."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    selected = []
+    seen = set()
+    for peer in peers:
+        peer_id = peer.get("peer_id")
+        if not isinstance(peer_id, str) or peer_id in seen:
+            continue
+        seen.add(peer_id)
+        selected.append(peer)
+        if len(selected) >= max_peers:
+            break
+    if len(selected) < 2:
+        return []
+    results = []
+    with ThreadPoolExecutor(max_workers=len(selected), thread_name_prefix="iao-gpt-peer") as pool:
+        futures = {
+            pool.submit(request, peer, messages, timeout): peer
+            for peer in selected
+        }
+        try:
+            for future in as_completed(futures, timeout=timeout + 2):
+                peer = futures[future]
+                try:
+                    answer, upstream_model = future.result()
+                except Exception:
+                    continue
+                results.append({
+                    "peer_id": peer["peer_id"],
+                    "model": peer["model"],
+                    "upstream_model": upstream_model,
+                    "reply": answer[:20_000],
+                })
+        except TimeoutError:
+            pass
+    return results
