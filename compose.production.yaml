@@ -76,6 +76,6 @@ services:
 volumes:
   iao-state:
     external: true
-    name: ${IAOGPT_STATE_VOLUME:?IAOGPT_STATE_VOLUME must name the pre-existing identity state volume}
+    name: ${IAOGPT_STATE_VOLUME:-iao-state}
   iao-tor-state:
     name: ${IAOGPT_TOR_VOLUME:-iaogpt-tor-state}
