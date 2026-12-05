@@ -100,7 +100,7 @@ def _record_federated_successes(results, messages=None):
     if not valid:
         return []
 
-    state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao")).expanduser()
+    state_dir = Path(os.environ.get("IAO_STATE_DIR", str(STATE.parent))).expanduser()
     from omega.federation_ledger import FederationLedger
     ledger = FederationLedger(
         state_dir / "federation-audit.jsonl",
