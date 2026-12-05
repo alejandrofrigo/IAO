@@ -461,6 +461,7 @@ def test_fetch_tor_https_json_rejects_redirect(monkeypatch):
 
 
 def test_post_tor_https_json_routes_federation_handshake_through_socks(monkeypatch):
+    import json
     import sys
     from types import SimpleNamespace
     monkeypatch.setitem(sys.modules, "socks", SimpleNamespace(SOCKS5=2))
