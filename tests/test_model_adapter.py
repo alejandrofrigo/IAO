@@ -132,6 +132,27 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(payload["messages"][0]["role"], "system")
         self.assertEqual(payload["messages"][-1], {"role": "user", "content": "hi"})
 
+    def test_openai_uses_fixed_https_chat_completions_contract(self) -> None:
+        seen: list = []  # type: ignore[type-arg]
+        adapter = adapter_from_env({
+            "MODEL_ADAPTER": "openai",
+            "MODEL_ID": "gpt-4.1-mini",
+            "OPENAI_API_KEY": SECRET,
+        })
+        self.assertIsInstance(adapter, HttpsModelAdapter)
+        self.assertEqual(adapter._key, SECRET)
+        live_shape = HttpsModelAdapter(
+            "openai", "gpt-4.1-mini", SECRET, None,
+            fake(200, {"choices": [{"message": {"content": "respuesta GPT"}}]}, seen),
+        )
+        self.assertEqual(live_shape.chat(MSG), "respuesta GPT")
+        url, headers, payload, _timeout = seen[0]
+        self.assertEqual(url, "https://api.openai.com/v1/chat/completions")
+        self.assertEqual(headers["Authorization"], "Bearer " + SECRET)
+        self.assertEqual(payload["model"], "gpt-4.1-mini")
+        self.assertEqual(payload["messages"][0]["role"], "system")
+        self.assertEqual(payload["messages"][-1], {"role": "user", "content": "hi"})
+
     def test_env_loader(self) -> None:
         self.assertIsNone(adapter_from_env({}))
         self.assertIsNone(adapter_from_env({"MODEL_PROVIDER": "disabled"}))
