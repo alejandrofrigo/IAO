@@ -485,6 +485,70 @@ def post_onion_federation_json(
         connection.close()
 
 
+
+
+def post_onion_json(
+    url: str,
+    payload: dict,
+    *,
+    timeout: float = 25.0,
+    max_bytes: int = 2_000_000,
+) -> tuple[int, object]:
+    """POST bounded OpenAI-compatible JSON through Tor remote-DNS SOCKS5."""
+    if not 0 < timeout <= 30 or not 1 <= max_bytes <= MAX_DISCOVERY_BYTES * 2:
+        raise FederationTransportError("INVALID_TRANSPORT_LIMIT")
+    host, port, target = _parse_onion_url(url)
+    if target != "/v1/chat/completions":
+        raise FederationTransportError("INVALID_ONION_GPT_PATH")
+    proxy_host, proxy_port = _tor_proxy()
+    try:
+        import socks  # noqa: F401 - fail closed before opening a connection
+    except ImportError as exc:
+        raise FederationTransportError("TOR_SOCKS_DEPENDENCY_MISSING") from exc
+    try:
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise FederationTransportError("INVALID_JSON_PAYLOAD") from exc
+    if len(body) > max_bytes:
+        raise FederationTransportError("REQUEST_TOO_LARGE")
+    connection = _TorOnionHTTPConnection(
+        host, timeout=timeout, proxy_host=proxy_host, proxy_port=proxy_port
+    )
+    try:
+        connection.request("POST", target, body=body, headers={
+            "Host": host, "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Content-Length": str(len(body)), "Connection": "close",
+            "User-Agent": "IAO-federated-gpt/1",
+        })
+        response = connection.getresponse()
+        if 300 <= response.status < 400:
+            raise FederationTransportError("REDIRECT_REFUSED")
+        content_type = (response.getheader("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json" and not content_type.endswith("+json"):
+            raise FederationTransportError("JSON_CONTENT_TYPE_REQUIRED")
+        length = response.getheader("Content-Length")
+        if length is not None:
+            try:
+                if int(length) < 0 or int(length) > max_bytes:
+                    raise FederationTransportError("RESPONSE_TOO_LARGE")
+            except ValueError as exc:
+                raise FederationTransportError("INVALID_CONTENT_LENGTH") from exc
+        raw = response.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise FederationTransportError("RESPONSE_TOO_LARGE")
+        try:
+            decoded = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise FederationTransportError("INVALID_JSON_RESPONSE") from exc
+        return response.status, decoded
+    except FederationTransportError:
+        raise
+    except (OSError, http.client.HTTPException) as exc:
+        raise FederationTransportError("TOR_ONION_GPT_REQUEST_FAILED") from exc
+    finally:
+        connection.close()
+
 def fetch_public_json(
     url: str, *, timeout: float = 8.0, max_bytes: int = MAX_DISCOVERY_BYTES
 ):
