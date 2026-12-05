@@ -63,3 +63,19 @@ def test_gpt_node_cannot_submit_another_nodes_task(tmp_path):
     )
     with pytest.raises(ValueError, match="NOT_FOUND"):
         bridge.submit_result(b["credential"], task["task_id"], "stolen result")
+
+def test_operator_can_retrieve_answer_for_multi_node_synthesis(tmp_path):
+    bridge = GPTParticipationBridge(tmp_path / "bridge.sqlite3")
+    enrolled = bridge.provision_node("Reasoner", ["reasoning.respond"], consent=True)
+    task = bridge.dispatch(
+        enrolled["node_id"], "reasoning.respond", "Evaluate the proposal",
+        requested_by="operator:" + "e" * 32,
+    )
+    claimed = bridge.claim(enrolled["credential"])
+    bridge.submit_result(
+        enrolled["credential"], task["task_id"], "The proposal is sound with caveats.",
+    )
+    evidence = bridge.get_task(task["task_id"])
+    assert evidence["state"] == "SUCCEEDED"
+    assert evidence["answer"] == "The proposal is sound with caveats."
+    assert len(evidence["answer_sha256"]) == 64

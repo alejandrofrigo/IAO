@@ -660,6 +660,30 @@ async def gpt_node_dispatch(node_id: str, request: Request):
         return _federation_json(503, {"error": "GPT_NODE_DISPATCH_UNAVAILABLE"})
 
 
+
+@app.get("/v1/gpt-nodes/tasks/{task_id}")
+def gpt_node_task_result(task_id: str, request: Request):
+    """Operator retrieves the answer so IAOGPT can synthesize independent nodes."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        result = _gpt_participation_bridge().get_task(task_id)
+        service.store.audit(
+            principal.subject, "GPT_NODE_TASK_RESULT_READ", task_id,
+            node_id=result["node_id"], state=result["state"],
+            answer_sha256=result["answer_sha256"],
+        )
+        return _federation_json(200, result)
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except ValueError as exc:
+        return _federation_json(404, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(503, {"error": "GPT_NODE_TASK_READ_UNAVAILABLE"})
+
+
 @app.post("/v1/gpt-node/tasks/claim")
 def gpt_node_claim(request: Request):
     try:

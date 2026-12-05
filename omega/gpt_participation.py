@@ -7,6 +7,7 @@ underlying ChatGPT model produced an answer.
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
 import json
 import secrets
 import sqlite3
@@ -45,12 +46,16 @@ class GPTParticipationBridge:
                     ON gpt_node_task(node_id, state, created_at);
             """)
 
+    @contextmanager
     def _db(self):
         db = sqlite3.connect(self.database, timeout=10, isolation_level=None)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA busy_timeout=10000")
-        return db
+        try:
+            yield db
+        finally:
+            db.close()
 
     @staticmethod
     def _token_hash(token: str) -> str:
@@ -196,6 +201,26 @@ class GPTParticipationBridge:
             "capabilities": json.loads(node["capabilities_json"]),
             "status": "ACTIVE_OPT_IN",
             "tasks": {row["state"].lower(): row["count"] for row in counts},
+        }
+
+
+    def get_task(self, task_id: str) -> dict[str, Any]:
+        if not isinstance(task_id, str) or not 1 <= len(task_id) <= 64:
+            raise ValueError("INVALID_TASK_ID")
+        with self._db() as db:
+            row = db.execute(
+                """SELECT task_id,node_id,capability,state,created_at,answer,
+                          answer_digest,lease_until
+                   FROM gpt_node_task WHERE task_id=?""", (task_id,)
+            ).fetchone()
+        if row is None:
+            raise ValueError("GPT_TASK_NOT_FOUND")
+        return {
+            "task_id": row["task_id"], "node_id": row["node_id"],
+            "capability": row["capability"], "state": row["state"],
+            "created_at": row["created_at"], "answer": row["answer"],
+            "answer_sha256": row["answer_digest"],
+            "lease_until": row["lease_until"],
         }
 
     def revoke(self, node_id: str) -> None:
