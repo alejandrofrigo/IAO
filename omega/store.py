@@ -656,11 +656,11 @@ class Store:
             raise ValueError("INVALID_PLAN_ID")
         if not isinstance(owner, str) or not owner:
             raise ValueError("INVALID_PLAN_OWNER")
-        import hashlib
-        raw = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        from omega.task_planner import plan_digest
+        digest = plan_digest(plan)
         if plan.get("digest") != digest:
             raise ValueError("PLAN_DIGEST_MISMATCH")
+        raw = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         ts = now_iso()
         with self.lock:
             try:
@@ -675,7 +675,7 @@ class Store:
 
     def get_plan(self, plan_id: str, owner: str) -> dict[str, Any] | None:
         """Read only the authenticated owner's plan and verify its stored digest."""
-        import hashlib
+        from omega.task_planner import plan_digest
         with self.lock:
             row = self.db.execute(
                 "SELECT plan_json,plan_digest FROM task_plan WHERE id=? AND owner=?",
@@ -684,10 +684,8 @@ class Store:
         if row is None:
             return None
         raw = row["plan_json"]
-        if hashlib.sha256(raw.encode("utf-8")).hexdigest() != row["plan_digest"]:
-            raise RuntimeError("PERSISTED_PLAN_INTEGRITY_FAILURE")
         plan = json.loads(raw)
-        if plan.get("digest") != row["plan_digest"]:
+        if plan_digest(plan) != row["plan_digest"] or plan.get("digest") != row["plan_digest"]:
             raise RuntimeError("PERSISTED_PLAN_INTEGRITY_FAILURE")
         return plan
 
@@ -708,8 +706,8 @@ class Store:
                     raise RuntimeError("PLAN_CONCURRENT_UPDATE")
                 current = json.loads(row["plan_json"])
                 updated = transition_step(current, step_id, new_state)
-                raw = json.dumps(updated, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-                digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+                from omega.task_planner import plan_digest
+                digest = plan_digest(updated)
                 updated["digest"] = digest
                 raw = json.dumps(updated, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
                 self.db.execute(
