@@ -7,6 +7,7 @@ This document defines what “IAOGPT is GPT in production” means operationally
 | Capability | Required deployed evidence | Does not count |
 | --- | --- | --- |
 | GPT reasoning | A real configured model provider answers through the IAOGPT router; provider/model and correlation are recorded without secrets or private prompts | API liveness, mock response, local fallback |
+| Persistent operator memory | Explicitly consented, owner-scoped, unexpired facts/preferences are restored from the durable store and bounded into queued GPT context; deletion/expiry and cross-owner isolation are tested | Conversation history alone, inferred memories, another user's records |
 | Multi-model routing | At least two configured provider/model routes pass live health and request tests, with explicit fallback policy | Provider names in configuration |
 | Autonomous task execution | A task is durably queued, claimed, executed, and reaches a terminal result with an audit record | Worker process exists or container builds |
 | Continuous operation | Fresh worker heartbeat; supervisor restarts a crashed worker; queue processing resumes | One-time successful startup |
@@ -17,6 +18,10 @@ This document defines what “IAOGPT is GPT in production” means operationally
 | Federated collaboration | IAOGPT requests reasoning from each peer, validates and records the correlated response, and handles timeout/replay/revocation safely | Handshake without model exchange |
 | Transport security | Deployed P2P/Tor transport is reachable and authenticated end-to-end; peer keys and revocation state persist | Image build or local SOCKS listener |
 | Auditability | HMAC-protected ledger records state transitions and exchange identifiers/hashes; integrity verification passes after restart | Log messages without integrity validation |
+
+## Persistent memory runtime
+
+The durable SQLite store already provides owner-scoped memory records with explicit consent, provenance, optional expiry, update, export and hard-delete operations. Queued GPT tasks now load only the authenticated operator's unexpired `PREFERENCE` and `FACT` records, cap injection to 12 items / 4,000 characters, label them as data rather than instructions, and audit only a count plus digest (never memory contents). The worker test covers restoration into model context and cross-owner isolation. This is persistent application memory, not automatic learning: no user data is stored without explicit consent, and a memory record never grants authority.
 
 ## GPT model runtime
 
