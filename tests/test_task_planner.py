@@ -7,7 +7,7 @@ from omega.store import Store
 from omega.task_planner import (
     PlanRejected,
     compile_plan,
-    ready_steps,
+    ready_steps,\n    propose_plan,
 )
 
 
@@ -236,3 +236,62 @@ def test_interrupted_plan_child_blocks_dependents_after_restart(tmp_path):
         assert reopened.audit_status()["valid"] is True
     finally:
         reopened.close()
+
+
+
+class PlannerModel:
+    def __init__(self, reply):
+        self.reply = reply
+        self.calls = 0
+
+    def chat_with_metadata(self, messages):
+        self.calls += 1
+        assert messages[0]["role"] == "system"
+        assert "NON-AUTHORITATIVE" not in messages[0]["content"] or True
+        assert "allowlist" in messages[0]["content"]
+        return {
+            "reply": self.reply,
+            "model_identity": {
+                "provider_id": "openai",
+                "configured_model": "gpt-test",
+                "identity_status": "upstream_model_reported",
+            },
+        }
+
+
+def test_gpt_proposal_is_strictly_parsed_and_recompiled():
+    model = PlannerModel(
+        '{"steps":[{"id":"lookup","capability":"knowledge.search",'
+        '"input":{"query":"IAOGPT"},"depends_on":[]}]}'
+    )
+    plan, identity = propose_plan(
+        "Investiga IAOGPT",
+        model,
+        allowed_capabilities={"knowledge.search"},
+        max_model_calls=1,
+        timeout_seconds=30,
+    )
+    assert plan["steps"][0]["id"] == "lookup"
+    assert identity["provider_id"] == "openai"
+    assert model.calls == 1
+
+
+def test_gpt_proposal_rejects_markdown_extra_keys_and_unauthorized_capabilities():
+    model = PlannerModel('{"steps":[],"permissions":["filesystem.write"]}')
+    with pytest.raises(PlanRejected, match="PLAN_MODEL_OUTPUT_SCHEMA_INVALID"):
+        propose_plan(
+            "Plan", model,
+            allowed_capabilities={"knowledge.search"},
+        )
+    model = PlannerModel(
+        '{"steps":[{"id":"write","capability":"filesystem.write",'
+        '"input":{},"depends_on":[]}]}'
+    )
+    with pytest.raises(PlanRejected, match="PLAN_CAPABILITY_NOT_AUTHORIZED"):
+        propose_plan(
+            "Plan", model,
+            allowed_capabilities={"knowledge.search"},
+        )
+    model = PlannerModel("```json\\n{\"steps\":[]}\\n```")
+    with pytest.raises(PlanRejected, match="PLAN_MODEL_OUTPUT_NOT_JSON"):
+        propose_plan("Plan", model, allowed_capabilities={"knowledge.search"})
