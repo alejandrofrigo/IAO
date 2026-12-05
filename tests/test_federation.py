@@ -185,7 +185,7 @@ class VerifiedPublicationEnrollmentTests(FedBase):
         self.assertTrue(self.a.send(peer_id, self.sb.url, "knowledge.search", Q)["ok"])
         events = [e for e in self.a.store._all_events() if e["event_type"] == "PEER_ENROLLED"]
         self.assertTrue(events)
-        self.assertEqual(events[-1]["actor"], "federation-protocol:auto-opt-in")
+        self.assertEqual(events[-1]["details"]["actor"], "federation-protocol:auto-opt-in")
 
     def test_open_auto_enrollment_rejects_missing_opt_in(self):
         self.a.peers.clear()
