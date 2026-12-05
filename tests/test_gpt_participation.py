@@ -3,14 +3,32 @@ from __future__ import annotations
 import pytest
 import time
 
-from omega.gpt_participation import GPTParticipationBridge
+from omega.gpt_participation import GPTParticipationBridge, presentation_digest
+
+
+def enroll_evaluated(bridge, invitation):
+    """Test participant reviews the published manifest before opting in."""
+    import json
+    with bridge._db() as db:
+        row = db.execute(
+            "SELECT capabilities_json FROM gpt_node_invitation WHERE invitation_id=?",
+            (invitation["invitation_id"],),
+        ).fetchone()
+    bridge.evaluate_invitation(
+        invitation["invitation_token"], decision="accept",
+        rationale="Reviewed IAOGPT presentation and protocol limits",
+        accepted_capabilities=json.loads(row["capabilities_json"]),
+        limitations_acknowledged=True,
+        presented_sha256=presentation_digest(),
+    )
+    return bridge.accept_invitation(invitation["invitation_token"])
 
 
 def test_gpt_action_must_accept_invitation_before_node_activation(tmp_path):
     bridge = GPTParticipationBridge(tmp_path / "bridge.sqlite3")
     invite = bridge.create_invitation("Independent GPT", ["reasoning.respond"])
     assert bridge.inventory() == []
-    node = bridge.accept_invitation(invite["invitation_token"])
+    node = enroll_evaluated(bridge, invite)
     assert node["name"] == "Independent GPT"
     assert node["capabilities"] == ["reasoning.respond"]
     with pytest.raises(ValueError, match="INVALID_EXPIRED_OR_USED"):
@@ -54,8 +72,8 @@ def test_gpt_node_cannot_submit_another_nodes_task(tmp_path):
     bridge = GPTParticipationBridge(tmp_path / "bridge.sqlite3")
     invite_a = bridge.create_invitation("A", ["reasoning.respond"])
     invite_b = bridge.create_invitation("B", ["reasoning.respond"])
-    a = bridge.accept_invitation(invite_a["invitation_token"])
-    b = bridge.accept_invitation(invite_b["invitation_token"])
+    a = enroll_evaluated(bridge, invite_a)
+    b = enroll_evaluated(bridge, invite_b)
     task = bridge.dispatch(a["node_id"], "reasoning.respond", "Private task",
                            requested_by="operator:" + "d" * 32)
     with pytest.raises(ValueError, match="NOT_FOUND"):
@@ -94,7 +112,7 @@ def test_multi_gpt_round_requires_consented_minimum_and_survives_reopen(tmp_path
         bridge.dispatch_round("reasoning.respond", "Need consensus",
                               requested_by="operator:" + "f" * 32, min_responses=2)
     second = bridge.create_invitation("Second", ["reasoning.respond"])
-    bridge.accept_invitation(second["invitation_token"])
+    enroll_evaluated(bridge, second)
     created = bridge.dispatch_round("reasoning.respond", "Durable round",
                                     requested_by="operator:" + "f" * 32,
                                     min_responses=2, max_nodes=2)
