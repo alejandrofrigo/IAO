@@ -1,0 +1,217 @@
+"""Opt-in pull bridge for GPTs participating through their own GPT Actions.
+
+A node is an independently operated GPT Action endpoint, not a hosted model.
+The bridge authenticates an enrolled Action credential; it cannot attest which
+underlying ChatGPT model produced an answer.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import sqlite3
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+_ALLOWED = {"reasoning.respond", "knowledge.summarize", "analysis.compare"}
+_MAX_PROMPT = 8000
+_MAX_ANSWER = 20000
+_LEASE_SECONDS = 180
+
+
+class GPTParticipationBridge:
+    def __init__(self, database: str | Path):
+        self.database = str(database)
+        Path(self.database).parent.mkdir(parents=True, exist_ok=True)
+        with self._db() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS gpt_node(
+                    node_id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                    token_hash TEXT NOT NULL UNIQUE, capabilities_json TEXT NOT NULL,
+                    consent INTEGER NOT NULL, active INTEGER NOT NULL,
+                    created_at REAL NOT NULL, revoked_at REAL
+                );
+                CREATE TABLE IF NOT EXISTS gpt_node_task(
+                    task_id TEXT PRIMARY KEY, node_id TEXT NOT NULL,
+                    capability TEXT NOT NULL, prompt TEXT NOT NULL,
+                    requested_by TEXT NOT NULL, state TEXT NOT NULL,
+                    created_at REAL NOT NULL, lease_until REAL,
+                    answer TEXT, answer_digest TEXT,
+                    FOREIGN KEY(node_id) REFERENCES gpt_node(node_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_gpt_node_task_queue
+                    ON gpt_node_task(node_id, state, created_at);
+            """)
+
+    def _db(self):
+        db = sqlite3.connect(self.database, timeout=10, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA busy_timeout=10000")
+        return db
+
+    @staticmethod
+    def _token_hash(token: str) -> str:
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    def provision_node(self, name: str, capabilities: list[str], *, consent: bool) -> dict[str, str]:
+        if not consent or not isinstance(name, str) or not 1 <= len(name) <= 80:
+            raise ValueError("EXPLICIT_NODE_CONSENT_REQUIRED")
+        if (not isinstance(capabilities, list) or not capabilities
+                or len(capabilities) > 8 or len(set(capabilities)) != len(capabilities)
+                or any(item not in _ALLOWED for item in capabilities)):
+            raise ValueError("INVALID_NODE_CAPABILITIES")
+        node_id = uuid.uuid4().hex[:24]
+        token = secrets.token_urlsafe(40)
+        now = time.time()
+        with self._db() as db:
+            db.execute(
+                """INSERT INTO gpt_node
+                (node_id,name,token_hash,capabilities_json,consent,active,created_at)
+                VALUES(?,?,?,?,1,1,?)""",
+                (node_id, name, self._token_hash(token),
+                 json.dumps(sorted(capabilities)), now),
+            )
+        return {"node_id": node_id, "credential": token}
+
+    def _node(self, db: sqlite3.Connection, token: str):
+        if not isinstance(token, str) or not 40 <= len(token) <= 128:
+            raise ValueError("GPT_NODE_CREDENTIAL_REQUIRED")
+        row = db.execute(
+            "SELECT * FROM gpt_node WHERE token_hash=? AND active=1",
+            (self._token_hash(token),),
+        ).fetchone()
+        if row is None or not row["consent"]:
+            raise ValueError("GPT_NODE_CREDENTIAL_INVALID_OR_REVOKED")
+        return row
+
+    def inventory(self) -> list[dict[str, Any]]:
+        with self._db() as db:
+            rows = db.execute(
+                """SELECT node_id,name,capabilities_json,active,created_at,revoked_at
+                   FROM gpt_node ORDER BY created_at"""
+            ).fetchall()
+        return [{
+            "node_id": row["node_id"], "name": row["name"],
+            "capabilities": json.loads(row["capabilities_json"]),
+            "status": "ACTIVE_OPT_IN" if row["active"] else "REVOKED",
+            "created_at": row["created_at"], "revoked_at": row["revoked_at"],
+            "model_attestation": False,
+        } for row in rows]
+
+    def dispatch(self, node_id: str, capability: str, prompt: str, *, requested_by: str):
+        if (not isinstance(node_id, str) or len(node_id) != 24
+                or not isinstance(capability, str) or capability not in _ALLOWED
+                or not isinstance(prompt, str) or not 1 <= len(prompt) <= _MAX_PROMPT
+                or not isinstance(requested_by, str) or not requested_by.startswith("operator:")):
+            raise ValueError("INVALID_GPT_TASK")
+        task_id = str(uuid.uuid4())
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            node = db.execute(
+                "SELECT capabilities_json FROM gpt_node WHERE node_id=? AND active=1 AND consent=1",
+                (node_id,),
+            ).fetchone()
+            if node is None:
+                db.execute("ROLLBACK")
+                raise ValueError("GPT_NODE_NOT_ACTIVE")
+            if capability not in json.loads(node["capabilities_json"]):
+                db.execute("ROLLBACK")
+                raise ValueError("GPT_NODE_CAPABILITY_NOT_GRANTED")
+            db.execute(
+                """INSERT INTO gpt_node_task
+                (task_id,node_id,capability,prompt,requested_by,state,created_at)
+                VALUES(?,?,?,?,?,'QUEUED',?)""",
+                (task_id, node_id, capability, prompt, requested_by, time.time()),
+            )
+            db.execute("COMMIT")
+        return {"task_id": task_id, "node_id": node_id, "capability": capability, "state": "QUEUED"}
+
+    def claim(self, token: str) -> dict[str, Any]:
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            node = self._node(db, token)
+            now = time.time()
+            task = db.execute(
+                """SELECT * FROM gpt_node_task
+                   WHERE node_id=? AND (state='QUEUED' OR (state='CLAIMED' AND lease_until<?))
+                   ORDER BY created_at LIMIT 1""",
+                (node["node_id"], now),
+            ).fetchone()
+            if task is None:
+                db.execute("COMMIT")
+                return {"status": "idle", "node_id": node["node_id"], "task": None}
+            lease = now + _LEASE_SECONDS
+            db.execute(
+                "UPDATE gpt_node_task SET state='CLAIMED',lease_until=? WHERE task_id=?",
+                (lease, task["task_id"]),
+            )
+            db.execute("COMMIT")
+        return {
+            "status": "claimed", "node_id": node["node_id"],
+            "task": {
+                "task_id": task["task_id"], "capability": task["capability"],
+                "prompt": task["prompt"], "lease_expires_at": lease,
+            },
+        }
+
+    def submit_result(self, token: str, task_id: str, answer: str) -> dict[str, str]:
+        if not isinstance(task_id, str) or not 1 <= len(task_id) <= 64:
+            raise ValueError("INVALID_TASK_ID")
+        if not isinstance(answer, str) or not 1 <= len(answer) <= _MAX_ANSWER:
+            raise ValueError("INVALID_GPT_ANSWER")
+        digest = hashlib.sha256(answer.encode("utf-8")).hexdigest()
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            node = self._node(db, token)
+            task = db.execute(
+                "SELECT state,lease_until FROM gpt_node_task WHERE task_id=? AND node_id=?",
+                (task_id, node["node_id"]),
+            ).fetchone()
+            if task is None:
+                db.execute("ROLLBACK")
+                raise ValueError("GPT_TASK_NOT_FOUND")
+            if task["state"] != "CLAIMED" or not task["lease_until"] or task["lease_until"] < time.time():
+                db.execute("ROLLBACK")
+                raise ValueError("GPT_TASK_LEASE_INVALID")
+            db.execute(
+                """UPDATE gpt_node_task SET state='SUCCEEDED',answer=?,answer_digest=?,
+                   lease_until=NULL WHERE task_id=?""",
+                (answer, digest, task_id),
+            )
+            db.execute("COMMIT")
+        return {"task_id": task_id, "state": "SUCCEEDED", "answer_sha256": digest}
+
+    def node_status(self, token: str) -> dict[str, Any]:
+        with self._db() as db:
+            node = self._node(db, token)
+            counts = db.execute(
+                """SELECT state,COUNT(*) AS count FROM gpt_node_task
+                   WHERE node_id=? GROUP BY state""", (node["node_id"],)
+            ).fetchall()
+        return {
+            "node_id": node["node_id"], "name": node["name"],
+            "capabilities": json.loads(node["capabilities_json"]),
+            "status": "ACTIVE_OPT_IN",
+            "tasks": {row["state"].lower(): row["count"] for row in counts},
+        }
+
+    def revoke(self, node_id: str) -> None:
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT node_id FROM gpt_node WHERE node_id=?", (node_id,)).fetchone()
+            if row is None:
+                db.execute("ROLLBACK")
+                raise ValueError("GPT_NODE_NOT_FOUND")
+            db.execute(
+                "UPDATE gpt_node SET active=0,revoked_at=? WHERE node_id=?",
+                (time.time(), node_id),
+            )
+            db.execute(
+                """UPDATE gpt_node_task SET state='REVOKED',lease_until=NULL
+                   WHERE node_id=? AND state IN ('QUEUED','CLAIMED')""",
+                (node_id,),
+            )
+            db.execute("COMMIT")

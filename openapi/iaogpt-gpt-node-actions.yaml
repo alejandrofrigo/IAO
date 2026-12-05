@@ -1,0 +1,57 @@
+openapi: 3.1.0
+info:
+  title: IAOGPT GPT Participation Bridge
+  version: 1.0.0
+  description: >
+    Pull-based participation contract for independently operated GPTs using GPT Actions.
+    The bearer credential authenticates an enrolled Action node; it does not attest
+    the underlying model identity. Each GPT must opt in and invoke these actions.
+servers:
+  - url: https://YOUR-IAOGPT-API-HOST
+security: []
+paths:
+  /v1/gpt-node/claim:
+    post:
+      operationId: claimGPTNodeTask
+      summary: Claim one queued task for this enrolled GPT node
+      security: [{ GPTNodeBearer: [] }]
+      responses:
+        "200":
+          description: Claimed task or idle queue
+          content:
+            application/json:
+              schema: { type: object }
+  /v1/gpt-node/tasks/{task_id}/result:
+    post:
+      operationId: submitGPTNodeResult
+      summary: Submit this GPT node's independently generated answer
+      security: [{ GPTNodeBearer: [] }]
+      parameters:
+        - in: path
+          name: task_id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answer]
+              properties:
+                answer: { type: string, maxLength: 20000 }
+      responses:
+        "200": { description: Result accepted and audited by digest }
+  /v1/gpt-node/status:
+    get:
+      operationId: getGPTNodeStatus
+      summary: Read this node's enrollment and task status
+      security: [{ GPTNodeBearer: [] }]
+      responses:
+        "200": { description: Node status }
+components:
+  securitySchemes:
+    GPTNodeBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: IAOGPT GPT Action node credential

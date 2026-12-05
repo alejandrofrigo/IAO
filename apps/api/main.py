@@ -563,6 +563,160 @@ def federation_inventory(request: Request):
         return _federation_json(503, {"error": "NETWORK_INVENTORY_UNAVAILABLE"})
 
 
+
+
+def _gpt_participation_bridge():
+    from omega.gpt_participation import GPTParticipationBridge
+    state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+    return GPTParticipationBridge(state_dir / "gpt-participation.sqlite3")
+
+
+def _gpt_node_token(request: Request) -> str:
+    value = request.headers.get("authorization", "")
+    if not value.startswith("Bearer "):
+        return ""
+    return value[7:].strip()
+
+
+@app.post("/v1/gpt-nodes")
+async def gpt_node_provision(request: Request):
+    """Operator explicitly enrolls an independently participating GPT Action node."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        data = await _device_json(request)
+        if not isinstance(data, dict):
+            return _federation_json(400, {"error": "INVALID_NODE_ENROLLMENT"})
+        node_name = data.get("name")
+        capabilities = data.get("capabilities", ["reasoning.respond"])
+        if (not isinstance(node_name, str) or not 1 <= len(node_name.strip()) <= 80
+                or not isinstance(capabilities, list) or not capabilities
+                or len(capabilities) > 8
+                or any(item not in {"reasoning.respond", "knowledge.summarize", "analysis.compare"}
+                       for item in capabilities)):
+            return _federation_json(400, {"error": "INVALID_NODE_MANIFEST"})
+        result = _gpt_participation_bridge().provision_node(
+            node_name.strip(), capabilities, consent=True,
+        )
+        service.store.audit(
+            principal.subject, "GPT_ACTION_NODE_PROVISIONED", result["node_id"],
+            capabilities=capabilities,
+        )
+        return _federation_json(201, {
+            "status": "enrolled",
+            "node_id": result["node_id"],
+            "credential": result["credential"],
+            "credential_delivery": "shown_once",
+            "trust": "credential_authenticated_not_model_attested",
+            "capabilities": capabilities,
+        })
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except Exception:
+        return _federation_json(503, {"error": "GPT_NODE_PROVISIONING_UNAVAILABLE"})
+
+
+@app.get("/v1/gpt-nodes")
+def gpt_node_inventory(request: Request):
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        return _federation_json(200, {"nodes": _gpt_participation_bridge().inventory()})
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except Exception:
+        return _federation_json(503, {"error": "GPT_NODE_INVENTORY_UNAVAILABLE"})
+
+
+@app.post("/v1/gpt-nodes/{node_id}/tasks")
+async def gpt_node_dispatch(node_id: str, request: Request):
+    """Queue bounded reasoning work for a previously consented GPT Action node."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        data = await _device_json(request)
+        if not isinstance(data, dict):
+            return _federation_json(400, {"error": "INVALID_GPT_TASK"})
+        result = _gpt_participation_bridge().dispatch(
+            node_id, data.get("capability"), data.get("prompt"),
+            requested_by=principal.subject,
+        )
+        service.store.audit(
+            principal.subject, "GPT_NODE_TASK_QUEUED", result["task_id"],
+            node_id=node_id, capability=result["capability"],
+        )
+        return _federation_json(202, result)
+    except ValueError as exc:
+        return _federation_json(400, {"error": str(exc)[:96]})
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except Exception:
+        return _federation_json(503, {"error": "GPT_NODE_DISPATCH_UNAVAILABLE"})
+
+
+@app.post("/v1/gpt-node/tasks/claim")
+def gpt_node_claim(request: Request):
+    try:
+        result = _gpt_participation_bridge().claim(_gpt_node_token(request))
+        return _federation_json(200, result)
+    except ValueError as exc:
+        return _federation_json(401, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(503, {"error": "GPT_NODE_QUEUE_UNAVAILABLE"})
+
+
+@app.post("/v1/gpt-node/tasks/{task_id}/result")
+async def gpt_node_result(task_id: str, request: Request):
+    try:
+        data = await _device_json(request)
+        if not isinstance(data, dict):
+            return _federation_json(400, {"error": "INVALID_GPT_RESULT"})
+        result = _gpt_participation_bridge().submit_result(
+            _gpt_node_token(request), task_id, data.get("answer"),
+        )
+        return _federation_json(200, result)
+    except ValueError as exc:
+        return _federation_json(400, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(503, {"error": "GPT_NODE_RESULT_UNAVAILABLE"})
+
+
+@app.get("/v1/gpt-node/status")
+def gpt_node_status(request: Request):
+    try:
+        return _federation_json(
+            200, _gpt_participation_bridge().node_status(_gpt_node_token(request))
+        )
+    except ValueError as exc:
+        return _federation_json(401, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(503, {"error": "GPT_NODE_STATUS_UNAVAILABLE"})
+
+
+@app.delete("/v1/gpt-nodes/{node_id}")
+def gpt_node_revoke(node_id: str, request: Request):
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        _gpt_participation_bridge().revoke(node_id)
+        service.store.audit(principal.subject, "GPT_ACTION_NODE_REVOKED", node_id)
+        return _federation_json(200, {"status": "revoked", "node_id": node_id})
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except ValueError as exc:
+        return _federation_json(404, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(503, {"error": "GPT_NODE_REVOCATION_UNAVAILABLE"})
+
+
 @app.get("/health/live")
 def live() -> dict[str, str]:
     return {"status": "live"}
