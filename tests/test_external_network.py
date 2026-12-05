@@ -384,5 +384,5 @@ def test_tor_only_build_rejects_missing_tor_directories(tmp_path, monkeypatch):
     config_path.write_text(json.dumps({"https_feeds": ["https://direct.example.org/peers"]}))
     monkeypatch.setattr(external_network, "_config_path", lambda: config_path)
     monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "1")
-    with pytest.raises(RuntimeError, match="TOR_ONLY_REQUIRES_TOR_DIRECTORY"):
+    with pytest.raises(RuntimeError, match="TOR_ONLY_REQUIRES_ONION_DIRECTORY"):
         external_network.build_network(tmp_path / "state")
