@@ -545,57 +545,80 @@ def live() -> dict[str, str]:
 
 @app.get("/health/ready")
 def ready():
+    """Report concrete production gates; liveness never implies readiness."""
     try:
         service = _get_service()
         status, payload = service.handle("GET", "/health/ready", {}, b"")
     except Exception:
         return JSONResponse(
             status_code=503,
-            content={
-                "status": "not_ready",
-                "reason": "PERSISTENT_RUNTIME_UNAVAILABLE",
-            },
+            content={"status": "not_ready", "reason": "PERSISTENT_RUNTIME_UNAVAILABLE"},
         )
-    if status != 200 or payload.get("status") == "not_ready":
-        payload["status"] = "not_ready"
-        return JSONResponse(status_code=503, content=payload)
-    # Production identity is a hard readiness gate, but not a construction
-    # gate: operator bootstrap must be reachable before the first enrollment.
-    if os.environ.get("APP_ENV", "development") == "production":
+
+    from omega.production_readiness import persistent_mount_status, worker_status
+
+    state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+    checks = payload.get("checks", {}) if isinstance(payload, dict) else {}
+    legacy = checks.get("audit_legacy", {})
+    storage = persistent_mount_status(state_dir)
+    worker = worker_status(state_dir)
+    production = os.environ.get("APP_ENV", "development") == "production"
+
+    identity_ready = False
+    if production:
         try:
             if service.operator_identity_authority is None:
-                raise RuntimeError("PRODUCTION_OPERATOR_IDENTITY_UNAVAILABLE")
+                raise RuntimeError("OPERATOR_IDENTITY_UNAVAILABLE")
             service.operator_identity_authority.assert_production_identity_ready()
+            identity_ready = True
         except Exception:
-            payload["status"] = "not_ready"
-            payload["reason"] = "PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED"
-            return JSONResponse(status_code=503, content=payload)
+            identity_ready = False
 
-    # Partial infrastructure health is not production readiness. Keep liveness
-    # available, but fail readiness until the production gates are actually met.
-    payload["status"] = "not_ready"
-    payload["production_gates"] = {
-        "device_identity_verification": "integrated_read_only",
-        "operator_session_association": "api_available_read_only",
-        "operator_root_bootstrap": "out_of_band_configurable_not_verified",
-        "privileged_device_commands": "disabled",
-        "identity_provider": "dev_hmac_not_oidc",
-        "independent_federation": (
-            "discovery_workers_started_unverified"
-            if any(_federation_worker_status.values())
-            else "not_started_or_unavailable"
+    model_configured = bool(
+        service.model is not None
+        and getattr(service.model, "is_configured", True)
+    )
+    federation_workers_running = all(_federation_worker_status.values())
+    try:
+        from omega.federation_llm import providers as federated_gpt_providers
+        peers = federated_gpt_providers()
+        independent_gpt_peers = len({
+            item.get("peer_id") for item in peers
+            if isinstance(item.get("peer_id"), str)
+        })
+    except Exception:
+        independent_gpt_peers = 0
+
+    gates = {
+        "database": checks.get("database") is True,
+        "audit_chain": checks.get("audit_chain") is True,
+        "legacy_audit_migration": (
+            isinstance(legacy, dict)
+            and legacy.get("status") == "no_legacy_history"
         ),
-        "model_provider": (
-            "configured_unverified"
-            if (
-                _get_service().model is not None
-                and getattr(_get_service().model, "is_configured", True)
-            )
-            else "not_configured"
-        ),
+        "persistent_storage": storage.get("ready") is True,
+        "operator_root_and_primary_device": identity_ready,
+        "dedicated_task_worker": worker.get("running") is True,
+        "model_provider_configured": model_configured,
+        "federation_discovery_workers": federation_workers_running,
+        "independent_gpt_peers": independent_gpt_peers >= 2,
     }
-    payload["reason"] = "PRODUCTION_GATES_INCOMPLETE"
-    return JSONResponse(status_code=503, content=payload)
+    # These are capability disclosures, not silently granted readiness gates.
+    capability_status = {
+        "identity_provider": "custom_root_device_auth_not_oidc",
+        "privileged_device_commands": "disabled_pending_separate_policy_and_approval",
+        "persistent_storage_reason": storage.get("reason", "UNKNOWN"),
+        "task_worker_reason": worker.get("reason", "UNKNOWN"),
+        "independent_gpt_peer_count": independent_gpt_peers,
+    }
+    blocking = [name for name, passed in gates.items() if not passed]
+    ready_now = status == 200 and not blocking
+    payload["status"] = "ready" if ready_now else "not_ready"
+    payload["production_gates"] = gates
+    payload["capabilities"] = capability_status
+    payload["blocking_gates"] = blocking
+    payload["reason"] = "ALL_PRODUCTION_GATES_PASSED" if ready_now else "PRODUCTION_GATES_INCOMPLETE"
+    return JSONResponse(status_code=200 if ready_now else 503, content=payload)
 
 
 @app.post("/v1/device/enroll")
