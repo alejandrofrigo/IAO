@@ -113,8 +113,9 @@ def test_authorized_plan_dispatches_child_tasks_and_unblocks_dependencies(tmp_pa
         audit_key=b"task-plan-audit-key-at-least-32-bytes",
     )
     try:
-        expires = __import__("datetime").datetime.now(
-            __import__("datetime").timezone.utc
+        expires = (
+            __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+            + __import__("datetime").timedelta(minutes=5)
         ).isoformat()
         parent_intent = {
             "allowed_capabilities": ["chat.generate"],
@@ -191,8 +192,9 @@ def test_interrupted_plan_child_blocks_dependents_after_restart(tmp_path):
     path = tmp_path / "recovery-plan.db"
     key = b"task-plan-audit-key-at-least-32-bytes"
     store = Store(path, audit_key=key)
-    expires = __import__("datetime").datetime.now(
-        __import__("datetime").timezone.utc
+    expires = (
+        __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+        + __import__("datetime").timedelta(minutes=5)
     ).isoformat()
     parent_intent = {
         "allowed_capabilities": ["chat.generate"],
