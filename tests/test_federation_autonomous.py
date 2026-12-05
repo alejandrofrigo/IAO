@@ -256,3 +256,22 @@ def test_signed_gpt_manifest_cannot_escape_enrolled_origin(monkeypatch, tmp_path
     assert result["enrolled"] == 0
     assert peer_id not in node.peers
     assert "llm_manifest" not in saved
+
+
+
+def test_signed_gpt_manifest_supports_tor_v3_onion_endpoint(monkeypatch, tmp_path):
+    capability = "llm.openai_compatible.chat_completions"
+    onion_host = "c" * 56 + ".onion"
+    manifest = {
+        "protocol": "openai-compatible-chat-completions-v1",
+        "endpoint": "http://" + onion_host + "/v1/chat/completions",
+        "models": ["gpt-onion"],
+    }
+    node, registry, candidate, peer_id = setup_peer(
+        monkeypatch, tmp_path, onion=True, capabilities=(capability,),
+        llm_manifest=manifest,
+    )
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
+    assert result["enrolled"] == 1
+    assert saved["llm_manifest"]["endpoint"] == manifest["endpoint"]
