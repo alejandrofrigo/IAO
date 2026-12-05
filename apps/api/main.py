@@ -102,12 +102,32 @@ def _ensure_federation(service):
             state_dir / "federation-audit.jsonl",
             state_dir / "federation-audit.key",
         )
+        # Export only explicitly allowlisted, reviewed Markdown catalogs.
+        # Executable hooks, tools and repository secrets are never federated.
+        from omega.ecc_federation_adapter import register_repository_catalog
+
+        def _export_ids(name: str) -> list[str]:
+            return [
+                item.strip() for item in os.environ.get(name, "").split(",")
+                if item.strip()
+            ]
+
+        catalog_caps = register_repository_catalog(
+            service.registry,
+            Path(__file__).resolve().parents[2],
+            namespace="iao",
+            export_agents=_export_ids("IAO_FEDERATION_EXPORT_AGENTS"),
+            export_skills=_export_ids("IAO_FEDERATION_EXPORT_SKILLS"),
+            export_providers=_export_ids("IAO_FEDERATION_EXPORT_PROVIDERS"),
+        )
+        served_caps = frozenset({"knowledge.search", *catalog_caps})
         node = Node(
             service.store,
             service.registry,
             key=key,
             peer_store_path=state_dir / "federation-peers.json",
             audit_fn=ledger.append,
+            served=served_caps,
         )
         ledger.append(
             "system", "FEDERATION_NODE_READY", node.node_id,
