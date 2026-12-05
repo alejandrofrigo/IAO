@@ -323,7 +323,8 @@ def test_production_api_allows_bootstrap_but_stays_not_ready_without_operator_de
     response = client.get("/health/ready")
     assert response.status_code == 503
     assert response.json()["status"] == "not_ready"
-    assert response.json()["reason"] == "PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED"
+    assert response.json()["reason"] == "PRODUCTION_GATES_INCOMPLETE"
+    assert response.json()["production_gates"]["operator_root_and_primary_device"] is False
     assert main._service is not None
 
 
