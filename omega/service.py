@@ -1239,7 +1239,7 @@ class OmegaService:
                 "allowed_capabilities": sorted(granted),
                 "authorized_scopes": sorted(pr.scopes),
                 "input": {"plan_id": plan_id},
-                "request_digest": _digest({"body": request_digest}),
+                "request_digest": request_digest,
                 "operator_session_digest": self.operator_identity_authority.session_credential_digest(
                     self._verified_bearer_token(headers)
                 ),
