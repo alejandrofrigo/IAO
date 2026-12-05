@@ -533,7 +533,10 @@ def ready():
         ),
         "model_provider": (
             "configured_unverified"
-            if _get_service().model is not None
+            if (
+                _get_service().model is not None
+                and getattr(_get_service().model, "is_configured", True)
+            )
             else "not_configured"
         ),
     }

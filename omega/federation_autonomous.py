@@ -18,6 +18,9 @@ from urllib.parse import urlsplit
 
 MAX_PEERS_PER_CYCLE = 20
 MAX_LEASE_SECONDS = 24 * 60 * 60
+REMOTE_MODEL_CAPABILITIES = frozenset({
+    "llm.openai_compatible.chat_completions",
+})
 AUTO_GRANT_CAPABILITIES = frozenset({
     "agents.catalog", "agents.read",
     "skills.catalog", "skills.read",
@@ -80,6 +83,56 @@ def _post_peer_json(url: str, payload: dict, *, timeout: float, max_bytes: int):
     if (urlsplit(url).hostname or "").endswith(".onion"):
         return post_federation_json(url, payload, timeout=timeout, max_bytes=max_bytes)
     return post_public_json(url, payload, timeout=timeout, max_bytes=max_bytes)
+
+
+def _validated_llm_manifest(publication: dict[str, Any], origin: str) -> dict[str, Any] | None:
+    """Accept only a signed, consented OpenAI-compatible endpoint on the enrolled origin."""
+    manifest = publication.get("llm")
+    if manifest is None:
+        return None
+    if not isinstance(manifest, dict):
+        raise ValueError("LLM_MANIFEST_INVALID")
+    if manifest.get("protocol") != "openai-compatible-chat-completions-v1":
+        raise ValueError("LLM_PROTOCOL_UNSUPPORTED")
+    if manifest.get("consent") is not True:
+        raise ValueError("LLM_CONSENT_MISSING")
+    endpoint = manifest.get("endpoint")
+    if not isinstance(endpoint, str) or len(endpoint) > 2048:
+        raise ValueError("LLM_ENDPOINT_INVALID")
+    parsed = urlsplit(endpoint)
+    base = urlsplit(origin)
+    public_https = (
+        parsed.scheme == base.scheme == "https"
+        and parsed.hostname == base.hostname
+        and parsed.port in (None, 443)
+    )
+    onion_http = (
+        parsed.scheme == base.scheme == "http"
+        and isinstance(parsed.hostname, str)
+        and parsed.hostname.endswith(".onion")
+        and parsed.hostname == base.hostname
+        and parsed.port in (None, 80)
+    )
+    if (not (public_https or onion_http) or parsed.username or parsed.password
+            or parsed.path != "/v1/chat/completions" or parsed.query or parsed.fragment):
+        raise ValueError("LLM_ENDPOINT_ORIGIN_MISMATCH")
+    if onion_http:
+        from omega.federation_transport import _parse_onion_url
+        _parse_onion_url(endpoint)
+    models = manifest.get("models")
+    if (not isinstance(models, list) or not 1 <= len(models) <= 16
+            or any(not isinstance(model, str) or not model.strip() or len(model) > 120
+                   for model in models)
+            or len(set(models)) != len(models)):
+        raise ValueError("LLM_MODEL_LIST_INVALID")
+    if "llm.openai_compatible.chat_completions" not in publication.get("capabilities", []):
+        raise ValueError("LLM_CAPABILITY_NOT_ADVERTISED")
+    return {
+        "protocol": "openai-compatible-chat-completions-v1",
+        "endpoint": endpoint,
+        "models": [model.strip() for model in models],
+        "consent": True,
+    }
 
 
 def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
@@ -150,6 +203,7 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
     ).decode():
         raise ValueError("PARTICIPATION_CONTRACT_KEY_MISMATCH")
 
+    llm_manifest = _validated_llm_manifest(publication, origin)
     published_caps = publication.get("capabilities", [])
     contract_caps = contract.get("capabilities", [])
     if not isinstance(published_caps, list) or not isinstance(contract_caps, list):
@@ -157,7 +211,7 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
     capabilities = sorted(
         set(x for x in published_caps if isinstance(x, str))
         & set(x for x in contract_caps if isinstance(x, str))
-        & set(fed_node.served)
+        & (set(fed_node.served) | set(REMOTE_MODEL_CAPABILITIES))
     )
     if not capabilities:
         raise ValueError("NO_MUTUALLY_SUPPORTED_READ_ONLY_CAPABILITIES")
@@ -177,7 +231,18 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("ENROLLED_PEER_KEY_CHANGED")
         if existing.get("endpoint") != endpoint:
             raise ValueError("ENROLLED_PEER_ENDPOINT_CHANGED")
-        return {"status": "ALREADY_ENROLLED", "peer_id": expected_id}
+        # Refresh signed capabilities and lease for an already enrolled peer.
+        # Preserve its existing inbound grants; this never escalates privileges.
+        fed_node.enroll(
+            contract,
+            granted_capabilities=existing.get("granted_capabilities", []),
+        )
+        return {
+            "status": "ALREADY_ENROLLED", "peer_id": expected_id,
+            "capabilities": capabilities,
+            "granted_inbound_capabilities": existing.get("granted_capabilities", []),
+            "llm_manifest": llm_manifest,
+        }
     # Grant only the six explicitly designed read-only federation catalog
     # capabilities. Local registry/export allowlists still filter actual data.
     grants = sorted(AUTO_GRANT_CAPABILITIES & set(fed_node.served))
@@ -188,6 +253,7 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
     return {
         "status": "ENROLLED", "peer_id": expected_id,
         "capabilities": capabilities, "granted_inbound_capabilities": grants,
+        "llm_manifest": llm_manifest,
     }
 
 
@@ -204,8 +270,15 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
     candidates = [
         item for item in data["candidates"].values()
         if isinstance(item, dict)
-        and item.get("status") in {"DISCOVERED_UNVERIFIED", "STALE_UNVERIFIED"}
-        and item.get("identity_verified") is not True
+        and item.get("status") in {"DISCOVERED_UNVERIFIED", "STALE_UNVERIFIED", "ENROLLED"}
+        and (
+            item.get("identity_verified") is not True
+            or (
+                item.get("enrolled") is True
+                and item.get("llm_manifest") is None
+                and time.time() - float(item.get("llm_manifest_checked_at", 0) or 0) > 3600
+            )
+        )
     ][:MAX_PEERS_PER_CYCLE]
     checked = enrolled = failed = 0
     for item in candidates:
@@ -222,6 +295,11 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
             item["remote_code_execution"] = False
             item["private_data_access"] = False
             item["federation_capabilities"] = result.get("capabilities", [])
+            if result.get("llm_manifest") is not None:
+                item["llm_manifest"] = result["llm_manifest"]
+            else:
+                item.pop("llm_manifest", None)
+            item["llm_manifest_checked_at"] = time.time()
             enrolled += result["status"] == "ENROLLED"
         except Exception as exc:
             item["last_federation_error"] = type(exc).__name__
