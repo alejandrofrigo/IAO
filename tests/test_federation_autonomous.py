@@ -224,7 +224,7 @@ def test_signed_publication_automatically_registers_gpt_endpoint(monkeypatch, tm
     capability = "llm.openai_compatible.chat_completions"
     manifest = {
         "protocol": "openai-compatible-chat-completions-v1",
-        "endpoint": "https://peer.example.org/v1/chat/completions",
+        "endpoint": "https://peer.example.org/fed/v1/llm/chat/completions",
         "models": ["gpt-peer-1", "gpt-peer-2"],
         "consent": True,
     }
@@ -245,7 +245,7 @@ def test_signed_gpt_manifest_cannot_escape_enrolled_origin(monkeypatch, tmp_path
     capability = "llm.openai_compatible.chat_completions"
     manifest = {
         "protocol": "openai-compatible-chat-completions-v1",
-        "endpoint": "https://attacker.example/v1/chat/completions",
+        "endpoint": "https://attacker.example/fed/v1/llm/chat/completions",
         "models": ["gpt-peer-1"],
         "consent": True,
     }
@@ -266,7 +266,7 @@ def test_signed_gpt_manifest_supports_tor_v3_onion_endpoint(monkeypatch, tmp_pat
     onion_host = "c" * 56 + ".onion"
     manifest = {
         "protocol": "openai-compatible-chat-completions-v1",
-        "endpoint": "http://" + onion_host + "/v1/chat/completions",
+        "endpoint": "http://" + onion_host + "/fed/v1/llm/chat/completions",
         "models": ["gpt-onion"],
         "consent": True,
     }
