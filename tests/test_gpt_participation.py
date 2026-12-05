@@ -44,7 +44,7 @@ def test_gpt_action_must_accept_invitation_before_node_activation(tmp_path):
 def test_invitation_capabilities_and_expiry_are_enforced(tmp_path):
     bridge = GPTParticipationBridge(tmp_path / "bridge.sqlite3")
     invite = bridge.create_invitation("Summarizer", ["knowledge.summarize"])
-    node = bridge.accept_invitation(invite["invitation_token"])
+    node = enroll_evaluated(bridge, invite)
     with pytest.raises(ValueError, match="CAPABILITY"):
         bridge.dispatch(node["node_id"], "reasoning.respond", "Do reasoning",
                         requested_by="operator:" + "b" * 32)
@@ -85,7 +85,7 @@ def test_multi_gpt_round_dispatches_to_distinct_opted_in_nodes_and_collects_answ
     nodes = []
     for name in ("GPT Alpha", "GPT Beta", "GPT Gamma"):
         invitation = bridge.create_invitation(name, ["reasoning.respond"])
-        nodes.append(bridge.accept_invitation(invitation["invitation_token"]))
+        nodes.append(enroll_evaluated(bridge, invitation))
     round_info = bridge.dispatch_round("reasoning.respond", "Independently assess this design",
                                        requested_by="operator:" + "e" * 32,
                                        min_responses=2, max_nodes=3)
@@ -107,7 +107,7 @@ def test_multi_gpt_round_requires_consented_minimum_and_survives_reopen(tmp_path
     database = tmp_path / "bridge.sqlite3"
     bridge = GPTParticipationBridge(database)
     invite = bridge.create_invitation("Only one", ["reasoning.respond"])
-    bridge.accept_invitation(invite["invitation_token"])
+    enroll_evaluated(bridge, invite)
     with pytest.raises(ValueError, match="INSUFFICIENT_OPTED_IN"):
         bridge.dispatch_round("reasoning.respond", "Need consensus",
                               requested_by="operator:" + "f" * 32, min_responses=2)
