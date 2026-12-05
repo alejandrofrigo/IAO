@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from pathlib import Path
@@ -64,8 +65,11 @@ def read_worker_heartbeat(
         pid = data.get("pid")
         worker_id = data.get("worker_id")
         current = time.time() if now is None else now
+        if isinstance(stamp, bool) or not isinstance(stamp, (int, float)):
+            return {"running": False, "reason": "HEARTBEAT_STALE_OR_INVALID"}
         age = current - float(stamp)
-        if (data.get("schema") != 1 or data.get("status") != "RUNNING"
+        if (not math.isfinite(age)
+                or data.get("schema") != 1 or data.get("status") != "RUNNING"
                 or isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0
                 or not isinstance(worker_id, str) or not worker_id
                 or age < -5 or age > max_age_seconds):
