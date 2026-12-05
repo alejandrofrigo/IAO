@@ -35,9 +35,10 @@ def test_liveness_does_not_require_database_or_model() -> None:
 def test_readiness_never_claims_full_production_before_security_gates(monkeypatch, tmp_path) -> None:
     client = configured_client(monkeypatch, tmp_path)
     response = client.get("/health/ready")
-    assert response.status_code == 200
+    assert response.status_code == 503
     body = response.json()
-    assert body["status"] == "degraded"
+    assert body["status"] == "not_ready"
+    assert body["reason"] == "PRODUCTION_GATES_INCOMPLETE"
     assert body["production_gates"]["device_identity_verification"] == "integrated_read_only"
     assert body["production_gates"]["privileged_device_commands"] == "disabled"
     assert body["production_gates"]["identity_provider"] == "dev_hmac_not_oidc"
@@ -282,9 +283,13 @@ def test_federation_initialization_failure_does_not_take_down_local_api(monkeypa
         raise RuntimeError("simulated federation outage")
 
     monkeypatch.setattr(main, "_ensure_federation", unavailable)
+    # Federation failure must not take down the local API: liveness remains
+    # healthy and local state is created, while readiness stays fail-closed.
+    assert client.get("/health/live").status_code == 200
     response = client.get("/health/ready")
-    assert response.status_code == 200
-    assert response.json()["status"] == "degraded"
+    assert response.status_code == 503
+    assert response.json()["status"] == "not_ready"
+    assert response.json()["reason"] == "PRODUCTION_GATES_INCOMPLETE"
     assert (tmp_path / "state" / "omega.db").is_file()
 
 
