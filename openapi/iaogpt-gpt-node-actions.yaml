@@ -1,0 +1,118 @@
+openapi: 3.1.0
+info:
+  title: IAOGPT GPT Participation Bridge
+  version: 1.0.0
+  description: >
+    Pull-based participation contract for independently operated GPTs using GPT Actions.
+    The bearer credential authenticates an enrolled Action node; it does not attest
+    the underlying model identity. Each GPT must opt in and invoke these actions.
+servers:
+  - url: https://YOUR-IAOGPT-API-HOST
+security: []
+paths:
+  /v1/gpt-node/enroll:
+    post:
+      operationId: acceptGPTNodeInvitation
+      summary: Explicitly accept a one-time invitation and enroll this GPT Action node
+      security: [{ GPTNodeInvitationBearer: [] }]
+      responses:
+        "201":
+          description: Node enrolled; store returned node credential as the Action API key
+          content:
+            application/json:
+              schema: { type: object }
+  /v1/gpt-nodes/rounds:
+    post:
+      operationId: dispatchGPTReasoningRound
+      summary: Dispatch one reasoning prompt to multiple independently opted-in GPT nodes
+      description: Requires an operator session; dispatches only to enrolled nodes with the granted capability.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [capability, prompt]
+              properties:
+                capability: { type: string, enum: [reasoning.respond, knowledge.summarize, analysis.compare] }
+                prompt: { type: string, maxLength: 8000 }
+                min_responses: { type: integer, minimum: 1, maximum: 8, default: 2 }
+                max_nodes: { type: integer, minimum: 1, maximum: 8, default: 8 }
+                ttl_seconds: { type: integer, minimum: 60, maximum: 86400, default: 3600 }
+      responses:
+        "202": { description: Round queued for eligible opted-in nodes }
+  /v1/gpt-nodes/rounds/{round_id}:
+    get:
+      operationId: getGPTReasoningRound
+      summary: Retrieve actual responses and collection state for an operator-created round
+      parameters:
+        - in: path
+          name: round_id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Round state, task states, answer text and answer digests }
+
+  /v1/gpt-nodes/rounds/{round_id}/synthesize:
+    post:
+      operationId: synthesizeGPTReasoningRound
+      summary: Synthesize a completed GPT-node round with IAOGPT local coordinator inference
+      description: Requires the minimum number of real node answers and a configured local synthesis model; remote peer evidence is treated as untrusted data.
+      parameters:
+        - in: path
+          name: round_id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Coordinator synthesis with source node IDs and answer digests }
+        "409": { description: Minimum number of node responses not yet reached }
+        "503": { description: Local coordinator synthesis model unavailable }
+  /v1/gpt-node/tasks/claim:
+    post:
+      operationId: claimGPTNodeTask
+      summary: Claim one queued task for this enrolled GPT node
+      security: [{ GPTNodeBearer: [] }]
+      responses:
+        "200":
+          description: Claimed task or idle queue
+          content:
+            application/json:
+              schema: { type: object }
+  /v1/gpt-node/tasks/{task_id}/result:
+    post:
+      operationId: submitGPTNodeResult
+      summary: Submit this GPT node's independently generated answer
+      security: [{ GPTNodeBearer: [] }]
+      parameters:
+        - in: path
+          name: task_id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answer]
+              properties:
+                answer: { type: string, maxLength: 20000 }
+      responses:
+        "200": { description: Result accepted and audited by digest }
+  /v1/gpt-node/status:
+    get:
+      operationId: getGPTNodeStatus
+      summary: Read this node's enrollment and task status
+      security: [{ GPTNodeBearer: [] }]
+      responses:
+        "200": { description: Node status }
+components:
+  securitySchemes:
+    GPTNodeInvitationBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: One-time IAOGPT node invitation
+    GPTNodeBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: IAOGPT GPT Action node credential

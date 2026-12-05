@@ -325,6 +325,47 @@ def chat_with_metadata(messages, timeout=25):
     raise RuntimeError("IAO_ALL_PROVIDERS_FAILED: " + ", ".join(errors))
 
 
+
+def synthesize(messages, timeout=25):
+    """Synthesize supplied peer evidence using a local coordinator model only."""
+    candidates = [
+        item for item in providers()
+        if item.get("transport") != "federation-pinned-https"
+    ]
+    if not candidates:
+        raise RuntimeError("IAO_NO_LOCAL_SYNTHESIS_PROVIDER")
+    states = health()
+    candidates.sort(key=lambda item: (
+        states.get(item.get("id", ""), {}).get("failures", 0),
+        item.get("priority", 100),
+    ))
+    errors = []
+    for provider in candidates:
+        ident = provider.get("id", provider.get("url", "local"))
+        try:
+            answer, upstream_model = _request(provider, messages, timeout)
+            with LOCK:
+                current = health()
+                current[ident] = {
+                    "failures": 0,
+                    "last_success": int(time.time()),
+                    "retry_after": 0,
+                }
+                _write_json(STATE, current)
+            return {
+                "reply": answer,
+                "model_identity": {
+                    "provider_id": str(ident)[:120],
+                    "configured_model": str(provider["model"])[:120],
+                    "upstream_model": upstream_model,
+                    "identity_status": "local_coordinator_synthesis",
+                },
+            }
+        except Exception as exc:
+            errors.append(type(exc).__name__)
+    raise RuntimeError("IAO_LOCAL_SYNTHESIS_FAILED: " + ",".join(errors))
+
+
 def chat(messages, timeout=25):
     """Backward-compatible text-only router interface."""
     return chat_with_metadata(messages, timeout)["reply"]
