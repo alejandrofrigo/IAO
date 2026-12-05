@@ -217,8 +217,7 @@ class DecentralizedCooperation:
             db.commit()
         return credential
 
-    def mark_available(self, participant_id: str, credential: str,
-                       *, checked_at: datetime | None = None) -> dict[str, str]:
+    def mark_available(self, participant_id: str, credential: str) -> dict[str, str]:
         """A credential-authenticated client reports its own availability."""
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -234,7 +233,7 @@ class DecentralizedCooperation:
                 row["credential_hash"], _hash(credential)
             ):
                 raise PermissionError("PARTICIPANT_CREDENTIAL_INVALID")
-            stamp = _stamp(checked_at or _now())
+            stamp = _stamp(_now())
             db.execute(
                 "UPDATE participant SET state='AVAILABLE',last_seen_at=? WHERE participant_id=?",
                 (stamp, participant_id),
@@ -322,6 +321,15 @@ class DecentralizedCooperation:
                 raise PermissionError("PARTICIPANT_NOT_AVAILABLE")
             if not secrets.compare_digest(participant["credential_hash"] or "", _hash(credential)):
                 raise PermissionError("PARTICIPANT_CREDENTIAL_INVALID")
+            last_seen = participant["last_seen_at"]
+            if not last_seen or _now() - datetime.fromisoformat(last_seen) > timedelta(minutes=5):
+                db.execute(
+                    "UPDATE participant SET state='ENROLLED' WHERE participant_id=?",
+                    (participant_id,),
+                )
+                _event(db, "PARTICIPANT_AVAILABILITY_STALE", participant_id, {})
+                db.commit()
+                raise PermissionError("PARTICIPANT_AVAILABILITY_STALE")
             caps = set(json.loads(participant["capabilities_json"]))
             rows = db.execute(
                 """SELECT * FROM cooperation_task WHERE state='QUEUED'
