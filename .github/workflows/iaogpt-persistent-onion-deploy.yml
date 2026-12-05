@@ -41,7 +41,7 @@ jobs:
       - name: Validate production Compose topology without creating volumes
         env:
           IAOGPT_STATE_VOLUME: iaogpt-ci-placeholder
-        run: docker compose -p iaogpt-ci -f compose.production.yaml config --format json
+        run: docker compose -p iaogpt-ci -f compose.production.yaml config --no-env-resolution --quiet
 
   deploy:
     if: github.event_name == 'workflow_dispatch' && inputs.authorize_production_deploy == true
