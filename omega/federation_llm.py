@@ -70,6 +70,7 @@ def providers(*, registry_path: Path | None = None,
     result = []
     for candidate in list(registry["candidates"].values())[:MAX_PEERS]:
         if (not isinstance(candidate, dict)
+                or candidate.get("status") != "ENROLLED"
                 or candidate.get("identity_verified") is not True
                 or candidate.get("enrolled") is not True):
             continue
@@ -77,6 +78,11 @@ def providers(*, registry_path: Path | None = None,
         peer = enrolled.get(peer_id)
         manifest = candidate.get("llm_manifest")
         if not isinstance(peer, dict) or not isinstance(manifest, dict):
+            continue
+        lease_expires = peer.get("lease_expires_at")
+        if (isinstance(lease_expires, bool)
+                or not isinstance(lease_expires, (int, float))
+                or lease_expires <= time.time()):
             continue
         if (manifest.get("consent") is not True
                 or manifest.get("protocol") != PROTOCOL
