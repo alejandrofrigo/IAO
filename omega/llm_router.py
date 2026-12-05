@@ -10,8 +10,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-CONFIG = Path.home() / ".config" / "iao" / "llm-providers.json"
-STATE = Path.home() / ".local" / "share" / "iao" / "llm-health.json"
+CONFIG = Path(os.environ.get("IAO_LLM_PROVIDERS_CONFIG", str(Path.home() / ".config" / "iao" / "llm-providers.json"))).expanduser()
+STATE = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao")).expanduser() / "llm-health.json"
 LOCK = threading.Lock()
 
 def _secret_value(name):
