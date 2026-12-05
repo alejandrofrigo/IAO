@@ -229,7 +229,18 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("ENROLLED_PEER_KEY_CHANGED")
         if existing.get("endpoint") != endpoint:
             raise ValueError("ENROLLED_PEER_ENDPOINT_CHANGED")
-        return {"status": "ALREADY_ENROLLED", "peer_id": expected_id}
+        # Refresh signed capabilities and lease for an already enrolled peer.
+        # Preserve its existing inbound grants; this never escalates privileges.
+        fed_node.enroll(
+            contract,
+            granted_capabilities=existing.get("granted_capabilities", []),
+        )
+        return {
+            "status": "ALREADY_ENROLLED", "peer_id": expected_id,
+            "capabilities": capabilities,
+            "granted_inbound_capabilities": existing.get("granted_capabilities", []),
+            "llm_manifest": llm_manifest,
+        }
     # Grant only the six explicitly designed read-only federation catalog
     # capabilities. Local registry/export allowlists still filter actual data.
     grants = sorted(AUTO_GRANT_CAPABILITIES & set(fed_node.served))
@@ -258,7 +269,10 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
         item for item in data["candidates"].values()
         if isinstance(item, dict)
         and item.get("status") in {"DISCOVERED_UNVERIFIED", "STALE_UNVERIFIED"}
-        and item.get("identity_verified") is not True
+        and (
+            item.get("identity_verified") is not True
+            or (item.get("enrolled") is True and item.get("llm_manifest") is None)
+        )
     ][:MAX_PEERS_PER_CYCLE]
     checked = enrolled = failed = 0
     for item in candidates:
