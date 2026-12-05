@@ -139,6 +139,28 @@ class VerifiedPublicationEnrollmentTests(FedBase):
         self.assertEqual(status, 200)
         return publication, challenge_request, challenge_response
 
+    def test_publication_signature_covers_opt_in_gpt_manifest(self):
+        manifest = {
+            "protocol": "openai-compatible-chat-completions-v1",
+            "endpoint": "https://peer.example/fed/v1/llm/chat/completions",
+            "models": ["peer-model"],
+            "consent": True,
+        }
+        publication = self.b.identity_publication(
+            self.sb.url,
+            capabilities=[
+                "knowledge.search",
+                "llm.openai_compatible.chat_completions",
+            ],
+            lease_seconds=1800,
+            consent=True,
+            llm=manifest,
+        )
+        self.assertTrue(self.b.verify_publication(publication))
+        self.assertEqual(publication["llm"], manifest)
+        publication["llm"]["consent"] = False
+        self.assertFalse(self.b.verify_publication(publication))
+
     def test_operator_verified_publication_enrolls_and_pins_endpoint(self):
         # Remove fixture's pre-enrollment: exercise the production enrollment path.
         self.a.peers.clear()
