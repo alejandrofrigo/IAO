@@ -82,3 +82,42 @@ def test_router_model_adapter_falls_back_to_configured_model(monkeypatch):
     result = adapter.chat_with_metadata([{"role": "user", "content": "hello"}])
     assert result["reply"] == "Local configured model response"
     assert result["model_identity"]["identity_status"] == "local_fallback"
+
+
+
+def test_router_coordinates_multiple_gpt_peers_and_synthesizes(monkeypatch, tmp_path):
+    peers = [
+        {"id": "federated:peer-a:model-a", "peer_id": "peer-a",
+         "model": "model-a", "transport": "federation-pinned-https"},
+        {"id": "federated:peer-b:model-b", "peer_id": "peer-b",
+         "model": "model-b", "transport": "federation-pinned-https"},
+    ]
+    local = {"id": "local-coordinator", "model": "local-model",
+             "url": "https://local.example/v1"}
+    monkeypatch.setattr(llm_router, "providers", lambda: [*peers, local])
+    monkeypatch.setattr(llm_router, "STATE", tmp_path / "health.json")
+    captured = {}
+
+    def fake_collaborate(messages, candidates, **kwargs):
+        captured["peer_ids"] = [item["peer_id"] for item in candidates]
+        captured["timeout"] = kwargs["timeout"]
+        return [
+            {"peer_id": "peer-a", "model": "model-a", "reply": "Analysis A"},
+            {"peer_id": "peer-b", "model": "model-b", "reply": "Analysis B"},
+        ]
+
+    def fake_request(provider, messages, timeout):
+        captured["synthesis"] = messages[-1]["content"]
+        return "Combined answer", "local-model"
+
+    monkeypatch.setattr("omega.federation_llm.collaborate", fake_collaborate)
+    monkeypatch.setattr(llm_router, "_request", fake_request)
+    result = llm_router.chat_with_metadata(
+        [{"role": "user", "content": "Solve jointly"}], timeout=11,
+    )
+    assert result["reply"] == "Combined answer"
+    assert result["model_identity"]["identity_status"] == "federated_multi_peer_synthesis"
+    assert result["model_identity"]["collaboration_count"] == 2
+    assert captured["peer_ids"] == ["peer-a", "peer-b"]
+    assert "Analysis A" in captured["synthesis"]
+    assert "Analysis B" in captured["synthesis"]
