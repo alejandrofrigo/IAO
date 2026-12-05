@@ -1249,7 +1249,7 @@ class OmegaService:
                 decision="DENY", reason=code,
                 planning_mode=planning_mode,
             )
-            raise ApiError(400 if code != "PLAN_MODEL_UNAVAILABLE" else 503, code) from None
+            raise ApiError(503 if code in {"PLAN_MODEL_UNAVAILABLE", "PLAN_MODEL_PROVIDER_UNAVAILABLE"} else 400, code) from None
 
         day = datetime.fromtimestamp(
             self.clock(), timezone.utc
