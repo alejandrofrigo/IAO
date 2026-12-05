@@ -105,10 +105,11 @@ def main() -> int:
         return 1
 
     valid, reason = _worker_configuration_valid()
-    worker: subprocess.Popen | None = None
-    if valid and os.environ.get("IAO_TASK_WORKER_ENABLED", "true").lower() in {
+    worker_enabled = os.environ.get("IAO_TASK_WORKER_ENABLED", "true").lower() in {
         "1", "true", "yes", "on",
-    }:
+    }
+    worker: subprocess.Popen | None = None
+    if valid and worker_enabled:
         worker = subprocess.Popen(
             [sys.executable, "-m", "omega.task_worker"],
             env=os.environ.copy(),
@@ -145,7 +146,7 @@ def main() -> int:
                 backoff = min(max_backoff, backoff * 2.0)
             elif worker is not None and worker.poll() is None:
                 backoff = 2.0
-            elif worker is None and valid:
+            elif worker is None and valid and worker_enabled:
                 worker = subprocess.Popen(
                     [sys.executable, "-m", "omega.task_worker"],
                     env=os.environ.copy(),
