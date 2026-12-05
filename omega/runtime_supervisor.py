@@ -66,28 +66,6 @@ def _wait_for_api(child: subprocess.Popen, timeout: float = 60.0) -> bool:
     return False
 
 
-def _tor_command(port: str, state_dir: Path) -> list[str]:
-    """Build Tor client and v3 onion service command using durable state."""
-    tor_state = state_dir / "tor"
-    hidden_service = tor_state / "hidden_service"
-    tor_state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    hidden_service.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(tor_state, 0o700)
-    os.chmod(hidden_service, 0o700)
-    return [
-        os.environ.get("IAO_TOR_BINARY", "tor"),
-        "--RunAsDaemon", "0",
-        "--DataDirectory", str(tor_state),
-        "--SocksPort", "127.0.0.1:9050",
-        "--SocksPolicy", "accept 127.0.0.1",
-        "--SocksPolicy", "reject *",
-        "--HiddenServiceDir", str(hidden_service),
-        "--HiddenServiceVersion", "3",
-        "--HiddenServicePort", f"80 127.0.0.1:{port}",
-        "--Log", "notice stdout",
-    ]
-
-
 def _worker_configuration_valid() -> tuple[bool, str]:
     production = os.environ.get("APP_ENV", "development") == "production"
     token_name = "OMEGA_TOKEN_KEY" if production else "OMEGA_DEV_TOKEN_KEY"
@@ -117,20 +95,6 @@ def main() -> int:
         sys.executable, "-m", "uvicorn", "apps.api.main:app",
         "--host", host, "--port", port,
     ]
-    tor: subprocess.Popen | None = None
-    tor_enabled = os.environ.get("IAO_TOR_ENABLED", "false").lower() in {
-        "1", "true", "yes", "on",
-    }
-    if tor_enabled:
-        tor_state = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao")).expanduser()
-        try:
-            tor = subprocess.Popen(_tor_command(port, tor_state), env=os.environ.copy())
-        except (OSError, ValueError) as exc:
-            _log("TOR_START_FAILED", error=type(exc).__name__)
-            return 1
-        _CHILDREN.append(tor)
-        _log("TOR_STARTED", pid=tor.pid, socks="127.0.0.1:9050")
-
     api = subprocess.Popen(api_command, env=os.environ.copy())
     _CHILDREN.append(api)
     _log("API_STARTED", pid=api.pid, port=port)
@@ -159,9 +123,6 @@ def main() -> int:
     max_backoff = max(5.0, float(os.environ.get("IAO_WORKER_RESTART_MAX_SECONDS", "60")))
     try:
         while not STOP.wait(2.0):
-            if tor is not None and tor.poll() is not None:
-                _log("TOR_EXITED", exit_code=tor.returncode)
-                return 1
             api_exit = api.poll()
             if api_exit is not None:
                 _log("API_EXITED", exit_code=api_exit)
