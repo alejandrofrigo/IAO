@@ -288,3 +288,54 @@ def test_inventory_snapshot_separates_protocol_and_identity(tmp_path):
     assert snapshot["authority"]["remote_code_execution"] is False
     assert snapshot["authority"]["private_data_access"] is False
     assert all(item["granted_capabilities"] == [] for item in snapshot["members"])
+
+
+def test_tor_only_build_uses_only_onion_directory_and_local_inventory(
+    tmp_path, monkeypatch,
+):
+    import sys
+    import types
+    from omega import external_network, federation_transport
+
+    config = {
+        "github": {"enabled": True},
+        "https_feeds": ["https://directory.example.org/peers"],
+        "signed_directories": [{"url": "https://signed.example.org/peers"}],
+        "tor_onion_feeds": ["http://" + "d" * 56 + ".onion/peers.json"],
+        "libp2p": {"enabled": True},
+    }
+    config_path = tmp_path / "network.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setattr(external_network, "_config_path", lambda: config_path)
+    monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "true")
+    monkeypatch.setenv("IAO_TOR_SOCKS_HOST", "127.0.0.1")
+    monkeypatch.setenv("IAO_TOR_SOCKS_PORT", "9050")
+    monkeypatch.setitem(sys.modules, "socks", types.ModuleType("socks"))
+    monkeypatch.setattr(
+        federation_transport, "_tor_proxy", lambda: ("127.0.0.1", 9050)
+    )
+
+    network = external_network.build_network(tmp_path / "state")
+    assert [source.name for source in network.sources] == [
+        "tor_onion_directories", "local_p2p_inventory",
+    ]
+
+
+def test_tor_only_build_fails_closed_without_onion_directory(
+    tmp_path, monkeypatch,
+):
+    import pytest
+    from omega import external_network, federation_transport
+
+    config_path = tmp_path / "network.json"
+    config_path.write_text(
+        json.dumps({"https_feeds": ["https://directory.example.org/peers"]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(external_network, "_config_path", lambda: config_path)
+    monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "1")
+    monkeypatch.setattr(
+        federation_transport, "_tor_proxy", lambda: ("127.0.0.1", 9050)
+    )
+    with pytest.raises(RuntimeError, match="TOR_ONLY_REQUIRES_ONION_DIRECTORY"):
+        external_network.build_network(tmp_path / "state")
