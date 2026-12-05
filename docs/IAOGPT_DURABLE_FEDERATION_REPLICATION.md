@@ -38,3 +38,27 @@ therefore this commit does not claim live end-to-end encrypted replication.
 - Retry is exponential and bounded; after 12 attempts an event enters DEAD.
 - No remote code execution, private-data access, or implicit trust is granted.
 - SQLite files are external persistence artifacts, not IAOGPT's identity or body.
+
+
+## Automatic open-network federation
+
+IAOGPT does not require a central administrator to approve each open participant.
+A node that publishes a signed federation announcement with explicit opt-in
+consent, proves possession of its Ed25519 identity in a fresh challenge, and
+offers compatible capabilities can be admitted automatically by
+`Node.auto_enroll_open_publication()`.
+
+Initial inbound grants are computed locally as the intersection of the peer's
+signed capability offers and this node's own `READ_ONLY` capabilities. This
+allows immediate low-risk cooperation without granting remote write, shell,
+deployment, financial, or other privileged actions. Reachability or discovery
+alone never enrolls a participant; opt-in and cryptographic proof are required.
+Enrollment is audited as `federation-protocol:auto-opt-in`, not attributed to
+a human operator.
+
+This is an automatic admission primitive, not yet a complete autonomous
+discovery daemon: discovery adapters, signed publication retrieval, challenge
+transport, encrypted replication, LLM request/response orchestration, and
+continuous worker scheduling still need end-to-end integration and live
+external-peer evidence. No global federation or 24/7 operation is claimed
+until those workflows are deployed and verified.
