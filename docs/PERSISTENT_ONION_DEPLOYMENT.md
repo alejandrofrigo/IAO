@@ -32,7 +32,8 @@ The host must already contain:
   `AUDIT_HMAC_KEY` (both at least 32 characters);
 - `/etc/iao/worker.env` with the same token and audit keys;
 - `/etc/iao/llm-providers.json` containing valid JSON;
-- the existing Docker Compose state volume for `iao-state`, with the enrolled
+- `IAOGPT_STATE_VOLUME` set in the self-hosted runner environment to the exact name of the existing Docker state volume (Compose treats it as external and will never create a replacement); optional `IAOGPT_TOR_VOLUME` may name the persistent Tor volume;
+- the existing Docker state volume, with the enrolled
   operator root, primary device, federation Ed25519 key and rollback anchor;
 - sufficient persistent disk space and outbound Tor connectivity.
 
@@ -44,7 +45,7 @@ are not written into GitHub artifacts or repository files.
 Before starting any service, `tools/deploy_persistent_onion.py`:
 
 1. validates Docker, Compose and the production configuration files;
-2. refuses to create or substitute the existing `iao-state` volume;
+2. requires `IAOGPT_STATE_VOLUME` and treats that exact volume as external, refusing to create or substitute it;
 3. mounts that volume read-only into a one-shot verifier;
 4. checks SQLite integrity for the operator/device identity databases;
 5. verifies exactly one active operator root and one bound primary device;
