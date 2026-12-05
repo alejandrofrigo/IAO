@@ -226,15 +226,25 @@ class GPTParticipationBridge:
         if not isinstance(round_id, str) or not 1 <= len(round_id) <= 64:
             raise ValueError("INVALID_GPT_ROUND_ID")
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM gpt_node_round WHERE round_id=?", (round_id,)).fetchone()
             if row is None:
+                db.execute("ROLLBACK")
                 raise ValueError("GPT_ROUND_NOT_FOUND")
+            now = time.time()
+            if now >= row["expires_at"]:
+                db.execute(
+                    """UPDATE gpt_node_task SET state='EXPIRED',lease_until=NULL
+                       WHERE round_id=? AND state IN ('QUEUED','CLAIMED')""",
+                    (round_id,),
+                )
             tasks = db.execute("SELECT t.task_id,t.node_id,n.name,t.state,t.answer,t.answer_digest,t.created_at,t.lease_until FROM gpt_node_task t JOIN gpt_node n ON n.node_id=t.node_id WHERE t.round_id=? ORDER BY t.created_at,t.node_id", (round_id,)).fetchall()
+            db.execute("COMMIT")
         results = [{"task_id":t["task_id"],"node_id":t["node_id"],"node_name":t["name"],
                     "state":t["state"],"answer":t["answer"],"answer_sha256":t["answer_digest"],
                     "created_at":t["created_at"],"lease_until":t["lease_until"]} for t in tasks]
         count = sum(1 for item in results if item["state"] == "SUCCEEDED")
-        terminal = all(item["state"] in {"SUCCEEDED","FAILED","REVOKED"} for item in results)
+        terminal = all(item["state"] in {"SUCCEEDED","FAILED","REVOKED","EXPIRED"} for item in results)
         state = ("SUCCEEDED" if count >= row["min_responses"] else
                  "EXPIRED" if time.time() >= row["expires_at"] else
                  "INSUFFICIENT_RESPONSES" if terminal else "COLLECTING")
@@ -248,10 +258,15 @@ class GPTParticipationBridge:
             node = self._node(db, token)
             now = time.time()
             task = db.execute(
-                """SELECT * FROM gpt_node_task
-                   WHERE node_id=? AND (state='QUEUED' OR (state='CLAIMED' AND lease_until<?))
-                   ORDER BY created_at LIMIT 1""",
-                (node["node_id"], now),
+                """SELECT t.* FROM gpt_node_task t
+                   WHERE t.node_id=?
+                     AND (t.state='QUEUED' OR (t.state='CLAIMED' AND t.lease_until<?))
+                     AND (t.round_id IS NULL OR EXISTS (
+                         SELECT 1 FROM gpt_node_round r
+                         WHERE r.round_id=t.round_id AND r.expires_at>?
+                     ))
+                   ORDER BY t.created_at LIMIT 1""",
+                (node["node_id"], now, now),
             ).fetchone()
             if task is None:
                 db.execute("COMMIT")
@@ -280,12 +295,24 @@ class GPTParticipationBridge:
             db.execute("BEGIN IMMEDIATE")
             node = self._node(db, token)
             task = db.execute(
-                "SELECT state,lease_until FROM gpt_node_task WHERE task_id=? AND node_id=?",
+                """SELECT t.state,t.lease_until,t.round_id,r.expires_at
+                   FROM gpt_node_task t
+                   LEFT JOIN gpt_node_round r ON r.round_id=t.round_id
+                   WHERE t.task_id=? AND t.node_id=?""",
                 (task_id, node["node_id"]),
             ).fetchone()
             if task is None:
                 db.execute("ROLLBACK")
                 raise ValueError("GPT_TASK_NOT_FOUND")
+            if task["round_id"] is not None and (
+                task["expires_at"] is None or task["expires_at"] <= time.time()
+            ):
+                db.execute(
+                    "UPDATE gpt_node_task SET state='EXPIRED',lease_until=NULL WHERE task_id=?",
+                    (task_id,),
+                )
+                db.execute("COMMIT")
+                raise ValueError("GPT_ROUND_EXPIRED")
             if task["state"] != "CLAIMED" or not task["lease_until"] or task["lease_until"] < time.time():
                 db.execute("ROLLBACK")
                 raise ValueError("GPT_TASK_LEASE_INVALID")
