@@ -836,7 +836,10 @@ class Store:
                         "risk_class": "R0",
                         "budget": {
                             "max_model_calls": min(1, plan["budget"]["max_model_calls"]),
-                            "timeout_seconds": min(60, plan["budget"]["timeout_seconds"]),
+                            "timeout_seconds": min(
+                                60,
+                                max(1, plan["budget"]["timeout_seconds"] // len(plan["steps"])),
+                            ),
                         },
                         "termination_condition": "verified child task result",
                         "policy_version": auth["policy_version"],
