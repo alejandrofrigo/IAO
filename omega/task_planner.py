@@ -24,6 +24,12 @@ class PlanRejected(ValueError):
     """Raised when a proposed plan violates the bounded execution contract."""
 
 
+def plan_digest(plan: dict[str, Any]) -> str:
+    payload = {key: value for key, value in plan.items() if key != "digest"}
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def compile_plan(
     goal: Any,
     steps: Any,
@@ -110,7 +116,7 @@ def compile_plan(
     raw_plan = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     if len(raw_plan.encode("utf-8")) > MAX_PLAN_BYTES:
         raise PlanRejected("PLAN_TOO_LARGE")
-    plan["digest"] = hashlib.sha256(raw_plan.encode("utf-8")).hexdigest()
+    plan["digest"] = plan_digest(plan)
     return plan
 
 
