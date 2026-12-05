@@ -49,12 +49,19 @@ def build_service(state_dir: Path, token_key: str, corpus_dir: Path, **kw: objec
     router_enabled = os.environ.get("IAO_LLM_ROUTER", "").strip().lower() in {
         "1", "true", "yes", "on"
     }
-    # Explicit dependency injection takes precedence over environment defaults.
+    federated_router_enabled = os.environ.get(
+        "IAO_FEDERATED_GPT_ROUTER", "true"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    # Explicit dependency injection takes precedence. The federated router is
+    # dynamic: it rereads the verified inventory on each request, so peers
+    # discovered after startup become eligible without restarting the API.
     if kw.get("model_adapter") is not None:
         pass
-    elif router_enabled:
+    elif router_enabled or federated_router_enabled:
         from omega.llm_router import RouterModelAdapter
-        kw["model_adapter"] = RouterModelAdapter()
+        kw["model_adapter"] = RouterModelAdapter(
+            fallback=adapter_from_env(dict(os.environ))
+        )
     else:
         kw.setdefault("model_adapter", adapter_from_env(dict(os.environ)))
     kw.setdefault(
