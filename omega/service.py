@@ -1199,6 +1199,30 @@ class OmegaService:
         planning_mode = data.get("planning_mode", "manual")
         if not isinstance(budget, dict) or planning_mode not in {"manual", "gpt"}:
             raise ApiError(400, "INVALID_PLAN_BUDGET_OR_MODE")
+        task_key = "plan:" + idem
+        previous = self.store.get_task_by_idempotency(pr.subject, task_key)
+        if previous is not None:
+            previous_intent = json.loads(previous["intent_json"])
+            if previous_intent.get("request_digest") != request_digest:
+                raise ApiError(409, "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST")
+            if previous["state"] != "AUTHORIZED":
+                raise ApiError(409, "PLAN_PARENT_NOT_AUTHORIZED")
+            replay_plan_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"iao-plan:{pr.subject}:{idem}"))
+            replay_plan = self.store.get_plan(replay_plan_id, pr.subject)
+            if replay_plan is None:
+                raise ApiError(409, "PLAN_REPLAY_STATE_INCOMPLETE")
+            return 202, {
+                "plan_id": replay_plan_id,
+                "parent_task_id": previous["id"],
+                "state": replay_plan["state"],
+                "steps": [
+                    {"id": item["id"], "capability": item["capability"], "state": item["state"]}
+                    for item in replay_plan["steps"]
+                ],
+                "idempotent_replay": True,
+                "planning_mode": previous_intent.get("planning_mode", "manual"),
+                "planner_model_identity": previous_intent.get("planner_model_identity", {}),
+            }
         granted = (set(pr.scopes) & set(ALLOWED_CAPABILITIES) & set(QUEUED_TOOL_ALLOWLIST)) | {"chat.generate"}
         planner_identity: dict[str, str] = {}
         requested_model_calls = budget.get("max_model_calls", 4)
@@ -1227,27 +1251,17 @@ class OmegaService:
             )
             raise ApiError(400 if code != "PLAN_MODEL_UNAVAILABLE" else 503, code) from None
 
-        task_key = "plan:" + idem
-        previous = self.store.get_task_by_idempotency(pr.subject, task_key)
-        if previous is not None:
-            previous_intent = json.loads(previous["intent_json"])
-            if previous_intent.get("request_digest") != request_digest:
-                raise ApiError(409, "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST")
-            parent_task_id = previous["id"]
-            if previous["state"] != "AUTHORIZED":
-                raise ApiError(409, "PLAN_PARENT_NOT_AUTHORIZED")
-        else:
-            day = datetime.fromtimestamp(
+        day = datetime.fromtimestamp(
                 self.clock(), timezone.utc
             ).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-            if self.store.count_tasks_since(pr.subject, day) + len(plan["steps"]) + 1 > self.quota:
-                raise ApiError(429, "QUOTA_EXCEEDED")
-            parent_task_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"iao-plan-root:{pr.subject}:{idem}"))
+        if self.store.count_tasks_since(pr.subject, day) + len(plan["steps"]) + 1 > self.quota:
+            raise ApiError(429, "QUOTA_EXCEEDED")
+        parent_task_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"iao-plan-root:{pr.subject}:{idem}"))
             plan_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"iao-plan:{pr.subject}:{idem}"))
             expires = datetime.fromtimestamp(
                 self.clock() + self.ttl, timezone.utc
             ).isoformat()
-            intent = {
+        intent = {
                 "contract_version": "1.0",
                 "goal": goal,
                 "allowed_capabilities": sorted(granted),
@@ -1267,21 +1281,19 @@ class OmegaService:
                 "termination_condition": "all plan steps terminal or blocked",
                 "policy_version": POLICY_VERSION,
                 "expires_at": expires,
+                "planning_mode": planning_mode,
+                "planner_model_identity": planner_identity,
             }
-            row, created = self.store.create_task(
-                parent_task_id, pr.subject, intent, task_key
-            )
-            if not created:
-                previous_intent = json.loads(row["intent_json"])
-                if previous_intent.get("request_digest") != intent["request_digest"]:
-                    raise ApiError(409, "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST")
-                parent_task_id = row["id"]
-            else:
-                state = "CREATED"
-                for next_state in ("AUTHENTICATED", "COMPILED", "POLICY_CHECKED", "AUTHORIZED"):
-                    state = transition(state, next_state)
-                    self.store.set_task_state(parent_task_id, state)
-                    self.store.audit(pr.subject, "TASK_STATE", parent_task_id, to=state)
+        row, created = self.store.create_task(
+            parent_task_id, pr.subject, intent, task_key
+        )
+        if not created:
+            raise ApiError(409, "PLAN_IDEMPOTENCY_RACE")
+        state = "CREATED"
+        for next_state in ("AUTHENTICATED", "COMPILED", "POLICY_CHECKED", "AUTHORIZED"):
+            state = transition(state, next_state)
+            self.store.set_task_state(parent_task_id, state)
+            self.store.audit(pr.subject, "TASK_STATE", parent_task_id, to=state)
 
         plan_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"iao-plan:{pr.subject}:{idem}"))
         existing_plan = self.store.get_plan(plan_id, pr.subject)
