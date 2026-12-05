@@ -112,7 +112,7 @@ jobs:
           [ "${#commit}" -eq 40 ] || { echo INVALID_DEPLOY_COMMIT >&2; exit 2; }
           case "$checkout" in (/*) ;; (*) echo DEPLOY_PATH_MUST_BE_ABSOLUTE >&2; exit 2;; esac
           case "$checkout" in (*../*) echo DEPLOY_PATH_TRAVERSAL >&2; exit 2;; esac
-          case "$state_volume" in ([A-Za-z0-9]* ) ;; (*) echo INVALID_STATE_VOLUME >&2; exit 2;; esac
+          case "$state_volume" in (""|*[!A-Za-z0-9_.-]*) echo INVALID_STATE_VOLUME >&2; exit 2;; esac
           command -v git >/dev/null
           command -v docker >/dev/null
           command -v python3 >/dev/null
