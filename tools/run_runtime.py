@@ -66,7 +66,7 @@ def main() -> int:
     state = Path(tempfile.mkdtemp(prefix="omega-state-"))
     port = free_port()
     base = f"http://127.0.0.1:{port}"
-    env = {**os.environ, "OMEGA_DEV_TOKEN_KEY": KEY, "OMEGA_STATE_DIR": str(state), "OMEGA_CORPUS_DIR": str(ROOT / "docs/corpus"),
+    env = {**os.environ, "OMEGA_DEV_TOKEN_KEY": KEY, "AUDIT_HMAC_KEY": KEY, "OMEGA_STATE_DIR": str(state), "OMEGA_CORPUS_DIR": str(ROOT / "docs/corpus"),
            "PORT": str(port), "HOST": "127.0.0.1", "APP_ENV": "development", "PYTHONPATH": str(ROOT)}
     log = open(state / "runtime.log", "w")
     sup = subprocess.Popen([sys.executable, "-m", "omega.supervisor"], cwd=ROOT, env=env, stderr=log, stdout=log)
@@ -124,7 +124,7 @@ def main() -> int:
         log.close()
 
     # backup / restore with timing and integrity verification (REC / RPO-RTO measured)
-    st = Store(state / "omega.db", audit_key=("audit|" + KEY).encode())
+    st = Store(state / "omega.db", audit_key=KEY.encode())
     n_events = len(st._all_events())
     t0 = time.time()
     bk = state / "backup.db"
