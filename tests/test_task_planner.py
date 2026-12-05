@@ -247,7 +247,6 @@ class PlannerModel:
     def chat_with_metadata(self, messages):
         self.calls += 1
         assert messages[0]["role"] == "system"
-        assert "NON-AUTHORITATIVE" not in messages[0]["content"] or True
         assert "allowlist" in messages[0]["content"]
         return {
             "reply": self.reply,
