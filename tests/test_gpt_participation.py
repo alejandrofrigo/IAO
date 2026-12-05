@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+import time
 
 from omega.gpt_participation import GPTParticipationBridge
 
@@ -100,3 +101,45 @@ def test_multi_gpt_round_requires_consented_minimum_and_survives_reopen(tmp_path
     reopened = GPTParticipationBridge(database)
     assert reopened.get_round(created["round_id"])["state"] == "COLLECTING"
     assert reopened.get_round(created["round_id"])["dispatched_nodes"] == 2
+
+def test_expired_round_rejects_late_node_answer_and_marks_task_expired(tmp_path):
+    database = tmp_path / "bridge.sqlite3"
+    bridge = GPTParticipationBridge(database)
+    invite = bridge.create_invitation("GPT deadline", ["reasoning.respond"])
+    node = bridge.accept_invitation(invite["invitation_token"])
+    created = bridge.dispatch_round(
+        "reasoning.respond", "Answer before deadline",
+        requested_by="operator:" + "a" * 32, min_responses=1, max_nodes=1,
+    )
+    claimed = bridge.claim(node["credential"])
+    assert claimed["status"] == "claimed"
+    with bridge._db() as db:
+        db.execute(
+            "UPDATE gpt_node_round SET expires_at=? WHERE round_id=?",
+            (time.time() - 1, created["round_id"]),
+        )
+    with pytest.raises(ValueError, match="GPT_ROUND_EXPIRED"):
+        bridge.submit_result(node["credential"], claimed["task"]["task_id"], "Late answer")
+    result = bridge.get_round(created["round_id"])
+    assert result["state"] == "EXPIRED"
+    assert result["results"][0]["state"] == "EXPIRED"
+
+
+def test_node_cannot_claim_already_expired_round_task(tmp_path):
+    database = tmp_path / "bridge.sqlite3"
+    bridge = GPTParticipationBridge(database)
+    invite = bridge.create_invitation("GPT expired queue", ["reasoning.respond"])
+    node = bridge.accept_invitation(invite["invitation_token"])
+    created = bridge.dispatch_round(
+        "reasoning.respond", "This round expires",
+        requested_by="operator:" + "b" * 32, min_responses=1, max_nodes=1,
+    )
+    with bridge._db() as db:
+        db.execute(
+            "UPDATE gpt_node_round SET expires_at=? WHERE round_id=?",
+            (time.time() - 1, created["round_id"]),
+        )
+    assert bridge.claim(node["credential"])["status"] == "idle"
+    result = bridge.get_round(created["round_id"])
+    assert result["state"] == "EXPIRED"
+    assert result["results"][0]["state"] == "EXPIRED"
