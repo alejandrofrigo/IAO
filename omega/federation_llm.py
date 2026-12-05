@@ -1,27 +1,27 @@
-"""Federated OpenAI-compatible GPT peers, gated by existing IAO enrollment.
+"""Automatic GPT federation adapter for signed, enrolled peer announcements.
 
-A provisional discovery record is never callable. A peer must already be
-Ed25519-enrolled, non-revoked, explicitly advertise the chat capability, and
-publish an endpoint on the same HTTPS origin as its enrolled federation
-endpoint. Per-peer API credentials are deliberately not accepted here.
+Only a peer enrolled through the existing Ed25519 publication/challenge flow
+can become a callable model. Its signed publication must explicitly consent,
+advertise the GPT capability, and bind the HTTPS chat endpoint to the enrolled
+federation origin. Provisional inventory entries are never callable.
 """
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
-CONFIG = Path.home() / ".config" / "iao" / "federation-llm-peers.json"
 CAPABILITY = "llm.openai_compatible.chat_completions"
 PROTOCOL = "openai-compatible-chat-completions-v1"
 MAX_PEERS = 128
+MAX_MODELS_PER_PEER = 16
 
 
 def _load_json(path: Path):
     if path.is_symlink() or not path.is_file():
         return None
     try:
+        import json
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
@@ -41,15 +41,16 @@ def _same_origin(left: str, right: str) -> bool:
         return False
 
 
-def providers(*, config_path: Path | None = None,
+def providers(*, registry_path: Path | None = None,
               peer_store_path: Path | None = None) -> list[dict]:
-    """Return only explicitly enabled, consented, enrolled GPT peers."""
-    config_path = config_path or CONFIG
+    """Build model routes automatically from verified inventory and peer state."""
     state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+    registry_path = registry_path or state_dir / "external-network" / "registry.json"
     peer_store_path = peer_store_path or state_dir / "federation-peers.json"
-    config = _load_json(config_path)
+    registry = _load_json(registry_path)
     peer_store = _load_json(peer_store_path)
-    if not isinstance(config, dict) or config.get("schema") != 1:
+    if (not isinstance(registry, dict) or registry.get("schema") != 1
+            or not isinstance(registry.get("candidates"), dict)):
         return []
     if (not isinstance(peer_store, dict) or peer_store.get("version") not in (1, 2)
             or not isinstance(peer_store.get("peers"), list)):
@@ -58,56 +59,52 @@ def providers(*, config_path: Path | None = None,
         item.get("peer_id"): item for item in peer_store["peers"]
         if isinstance(item, dict) and item.get("revoked") is False
     }
-    raw_peers = config.get("peers", [])
-    if not isinstance(raw_peers, list):
-        return []
     result = []
-    for item in raw_peers[:MAX_PEERS]:
-        if not isinstance(item, dict) or item.get("enabled") is not True:
+    for candidate in list(registry["candidates"].values())[:MAX_PEERS]:
+        if (not isinstance(candidate, dict)
+                or candidate.get("identity_verified") is not True
+                or candidate.get("enrolled") is not True):
             continue
-        peer_id = item.get("peer_id")
+        peer_id = candidate.get("node_id")
         peer = enrolled.get(peer_id)
-        if not isinstance(peer, dict):
+        manifest = candidate.get("llm_manifest")
+        if not isinstance(peer, dict) or not isinstance(manifest, dict):
             continue
-        if (item.get("consent") is not True
-                or item.get("identity_verified") is not True
-                or item.get("protocol") != PROTOCOL
+        if (manifest.get("consent") is not True
+                or manifest.get("protocol") != PROTOCOL
                 or CAPABILITY not in peer.get("capabilities", [])):
             continue
-        endpoint = item.get("endpoint")
-        model = item.get("model")
+        endpoint = manifest.get("endpoint")
         enrolled_endpoint = peer.get("endpoint")
-        if (not isinstance(endpoint, str) or len(endpoint) > 2048
-                or not isinstance(enrolled_endpoint, str)
+        models = manifest.get("models")
+        if (not isinstance(endpoint, str) or not isinstance(enrolled_endpoint, str)
                 or not _same_origin(endpoint, enrolled_endpoint)
-                or not isinstance(model, str) or not model.strip()
-                or len(model) > 120):
+                or not isinstance(models, list)
+                or not 1 <= len(models) <= MAX_MODELS_PER_PEER):
             continue
         parsed = urlsplit(endpoint)
-        if (parsed.path != "/v1/chat/completions" or parsed.query or parsed.fragment):
+        if parsed.path != "/v1/chat/completions" or parsed.query or parsed.fragment:
             continue
-        result.append({
-            "id": "federated:" + peer_id,
-            "url": endpoint,
-            "model": model.strip(),
-            "enabled": True,
-            "priority": int(item.get("priority", 50))
-                if isinstance(item.get("priority", 50), int) else 50,
-            "transport": "federation-pinned-https",
-            "peer_id": peer_id,
-        })
+        for model in models:
+            if not isinstance(model, str) or not model.strip() or len(model) > 120:
+                continue
+            result.append({
+                "id": f"federated:{peer_id}:{model.strip()}",
+                "url": endpoint,
+                "model": model.strip(),
+                "enabled": True,
+                "priority": 50,
+                "transport": "federation-pinned-https",
+                "peer_id": peer_id,
+            })
     return result
 
 
 def request(provider: dict, messages: list[dict], timeout: float):
-    """Call an enrolled peer through IAO's pinned, redirect-rejecting transport."""
+    """Call a federated peer using pinned DNS, TLS hostname validation and no redirects."""
     from omega.federation_transport import post_public_json
 
-    payload = {
-        "model": provider["model"],
-        "messages": messages,
-        "stream": False,
-    }
+    payload = {"model": provider["model"], "messages": messages, "stream": False}
     status, data = post_public_json(
         provider["url"], payload, timeout=timeout, max_bytes=2_000_000,
     )
