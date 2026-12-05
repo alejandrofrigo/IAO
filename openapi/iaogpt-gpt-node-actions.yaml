@@ -10,7 +10,7 @@ servers:
   - url: https://YOUR-IAOGPT-API-HOST
 security: []
 paths:
-  /v1/gpt-node/claim:
+  /v1/gpt-node/tasks/claim:
     post:
       operationId: claimGPTNodeTask
       summary: Claim one queued task for this enrolled GPT node
