@@ -739,10 +739,32 @@ class Store:
     def attach_plan_to_authorized_task(self, plan_id: str, owner: str,
                                        parent_task_id: str, plan: dict[str, Any]) -> bool:
         """Bind a plan to a live, authorized task and schedule its first ready steps."""
-        from omega.task_planner import plan_digest, ready_steps
+        from omega.task_planner import (
+            ALLOWED_CAPABILITIES, compile_plan, plan_digest,
+        )
+        if not isinstance(plan, dict) or not isinstance(plan.get("steps"), list):
+            raise ValueError("INVALID_PLAN_DOCUMENT")
+        budget = plan.get("budget")
+        if not isinstance(budget, dict):
+            raise ValueError("INVALID_PLAN_BUDGET")
+        canonical = compile_plan(
+            plan.get("goal"),
+            [
+                {
+                    "id": item.get("id"),
+                    "capability": item.get("capability"),
+                    "input": item.get("input"),
+                    "depends_on": item.get("depends_on"),
+                }
+                for item in plan["steps"] if isinstance(item, dict)
+            ],
+            allowed_capabilities=ALLOWED_CAPABILITIES,
+            max_model_calls=budget.get("max_model_calls"),
+            timeout_seconds=budget.get("timeout_seconds"),
+        )
+        if canonical != plan or plan.get("digest") != plan_digest(plan):
+            raise ValueError("PLAN_DOCUMENT_NOT_CANONICAL")
         digest = plan_digest(plan)
-        if plan.get("digest") != digest:
-            raise ValueError("PLAN_DIGEST_MISMATCH")
         raw_plan = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         with self.lock:
             self.db.execute("BEGIN IMMEDIATE")
