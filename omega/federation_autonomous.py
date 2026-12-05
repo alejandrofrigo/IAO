@@ -113,8 +113,14 @@ def _validated_llm_manifest(publication: dict[str, Any], origin: str) -> dict[st
         and parsed.hostname == base.hostname
         and parsed.port in (None, 80)
     )
+    supported_paths = {
+        "/fed/v1/llm/chat/completions",
+        "/v1/chat/completions",
+        "/chat/completions",
+        "/openai/v1/chat/completions",
+    }
     if (not (public_https or onion_http) or parsed.username or parsed.password
-            or parsed.path != "/v1/chat/completions" or parsed.query or parsed.fragment):
+            or parsed.path not in supported_paths or parsed.query or parsed.fragment):
         raise ValueError("LLM_ENDPOINT_ORIGIN_MISMATCH")
     if onion_http:
         from omega.federation_transport import _parse_onion_url
@@ -275,8 +281,7 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
             item.get("identity_verified") is not True
             or (
                 item.get("enrolled") is True
-                and item.get("llm_manifest") is None
-                and time.time() - float(item.get("llm_manifest_checked_at", 0) or 0) > 3600
+                and time.time() - float(item.get("llm_manifest_checked_at", 0) or 0) > 300
             )
         )
     ][:MAX_PEERS_PER_CYCLE]
@@ -303,6 +308,12 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
             enrolled += result["status"] == "ENROLLED"
         except Exception as exc:
             item["last_federation_error"] = type(exc).__name__
+            # A previously shared model endpoint is no longer callable after
+            # any failed refresh. This is deliberately fail-closed so revoked
+            # consent, changed keys, expired leases or endpoint changes cannot
+            # leave a stale GPT route active.
+            item.pop("llm_manifest", None)
+            item["llm_manifest_checked_at"] = time.time()
             failed += 1
     _write_registry(registry_path, data)
     summary = {

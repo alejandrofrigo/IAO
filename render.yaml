@@ -9,7 +9,23 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.0
+      - key: APP_ENV
+        value: production
+      # Attach a persistent Render disk at /var/data before production readiness.
+      # The current free service has no persistent disk and must remain not-ready.
+      - key: IAO_STATE_DIR
+        value: /var/data/iao
       - key: IAO_CORS_ORIGINS
         value: https://alejandrofrigo.github.io
+      - key: OMEGA_TOKEN_KEY
+        sync: false
+      - key: AUDIT_HMAC_KEY
+        sync: false
+      - key: IAO_DEVICE_ENROLLMENT_CODE
+        sync: false
+      - key: IAO_OPERATOR_BOOTSTRAP_CODE
+        sync: false
+      - key: IAO_OPERATOR_BOOTSTRAP_EXPIRES_AT
+        sync: false
       - key: DEEPSEEK_API_KEY
         sync: false

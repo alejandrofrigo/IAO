@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import json
 import time
-from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization
@@ -83,9 +82,12 @@ def setup_peer(monkeypatch, tmp_path, *, consent=True, revoked=False, onion=Fals
         "rate_limit_per_min": 30,
     }
     def fake_get(url, *, timeout, max_bytes):
-        if url.endswith("/fed/v1/publication"): return publication
-        if url.endswith("/fed/v1/identity"): return identity
-        if url.endswith("/fed/v1/contract"): return contract
+        if url.endswith("/fed/v1/publication"):
+            return publication
+        if url.endswith("/fed/v1/identity"):
+            return identity
+        if url.endswith("/fed/v1/contract"):
+            return contract
         raise AssertionError(url)
     def fake_post(url, payload, *, timeout, max_bytes):
         proof = {
@@ -224,7 +226,7 @@ def test_signed_publication_automatically_registers_gpt_endpoint(monkeypatch, tm
     capability = "llm.openai_compatible.chat_completions"
     manifest = {
         "protocol": "openai-compatible-chat-completions-v1",
-        "endpoint": "https://peer.example.org/v1/chat/completions",
+        "endpoint": "https://peer.example.org/fed/v1/llm/chat/completions",
         "models": ["gpt-peer-1", "gpt-peer-2"],
         "consent": True,
     }
@@ -245,7 +247,7 @@ def test_signed_gpt_manifest_cannot_escape_enrolled_origin(monkeypatch, tmp_path
     capability = "llm.openai_compatible.chat_completions"
     manifest = {
         "protocol": "openai-compatible-chat-completions-v1",
-        "endpoint": "https://attacker.example/v1/chat/completions",
+        "endpoint": "https://attacker.example/fed/v1/llm/chat/completions",
         "models": ["gpt-peer-1"],
         "consent": True,
     }
@@ -266,12 +268,68 @@ def test_signed_gpt_manifest_supports_tor_v3_onion_endpoint(monkeypatch, tmp_pat
     onion_host = "c" * 56 + ".onion"
     manifest = {
         "protocol": "openai-compatible-chat-completions-v1",
-        "endpoint": "http://" + onion_host + "/v1/chat/completions",
+        "endpoint": "http://" + onion_host + "/fed/v1/llm/chat/completions",
         "models": ["gpt-onion"],
         "consent": True,
     }
     node, registry, candidate, peer_id = setup_peer(
         monkeypatch, tmp_path, onion=True, capabilities=(capability,),
+        llm_manifest=manifest,
+    )
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
+    assert result["enrolled"] == 1
+    assert saved["llm_manifest"]["endpoint"] == manifest["endpoint"]
+
+
+
+def test_failed_gpt_manifest_refresh_removes_stale_callable_route(monkeypatch, tmp_path):
+    node, registry, candidate, _peer_id = setup_peer(
+        monkeypatch, tmp_path,
+        llm_manifest={
+            "protocol": "openai-compatible-chat-completions-v1",
+            "endpoint": "https://peer.example.org/fed/v1/llm/chat/completions",
+            "models": ["peer-model"],
+            "consent": True,
+        },
+    )
+    data = json.loads(registry.read_text(encoding="utf-8"))
+    saved = data["candidates"][candidate["candidate_id"]]
+    saved.update({
+        "status": "ENROLLED",
+        "identity_verified": True,
+        "enrolled": True,
+        "llm_manifest": {
+            "protocol": "openai-compatible-chat-completions-v1",
+            "endpoint": "https://peer.example.org/fed/v1/llm/chat/completions",
+            "models": ["peer-model"],
+            "consent": True,
+        },
+        "llm_manifest_checked_at": 0,
+    })
+    registry.write_text(json.dumps(data), encoding="utf-8")
+
+    def fail_refresh(*_args):
+        raise ValueError("remote consent or identity can no longer be verified")
+
+    monkeypatch.setattr(autonomous, "_enroll_one", fail_refresh)
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    refreshed = json.loads(registry.read_text(encoding="utf-8"))["candidates"][candidate["candidate_id"]]
+    assert result["failed"] == 1
+    assert "llm_manifest" not in refreshed
+
+
+
+def test_signed_gpt_manifest_accepts_standard_openai_endpoint_path(monkeypatch, tmp_path):
+    capability = "llm.openai_compatible.chat_completions"
+    manifest = {
+        "protocol": "openai-compatible-chat-completions-v1",
+        "endpoint": "https://peer.example.org/v1/chat/completions",
+        "models": ["peer-model"],
+        "consent": True,
+    }
+    node, registry, candidate, peer_id = setup_peer(
+        monkeypatch, tmp_path, capabilities=(capability,),
         llm_manifest=manifest,
     )
     result = autonomous.run_discovered_cycle(node, tmp_path, registry)

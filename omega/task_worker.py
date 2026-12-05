@@ -476,10 +476,35 @@ def main() -> None:
         worker.stop()
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
+    from omega.worker_heartbeat import write_worker_heartbeat
+
+    heartbeat_stop = threading.Event()
+    worker_id = worker.worker_id
+
+    def publish_heartbeat() -> None:
+        while not heartbeat_stop.wait(10.0):
+            try:
+                write_worker_heartbeat(state_dir, worker_id)
+            except Exception:
+                # The worker remains fail-closed; readiness will expire the last
+                # heartbeat rather than trusting a process-only status flag.
+                pass
+
+    write_worker_heartbeat(state_dir, worker_id)
+    heartbeat_thread = threading.Thread(
+        target=publish_heartbeat, name="iao-worker-heartbeat", daemon=True,
+    )
+    heartbeat_thread.start()
     service.store.audit("system", "TASK_WORKER_START", "task_worker")
     try:
         worker.run_forever()
     finally:
+        heartbeat_stop.set()
+        heartbeat_thread.join(timeout=2.0)
+        try:
+            write_worker_heartbeat(state_dir, worker_id, status="STOPPED")
+        except Exception:
+            pass
         service.store.audit("system", "TASK_WORKER_STOP", "task_worker")
         service.store.close()
 

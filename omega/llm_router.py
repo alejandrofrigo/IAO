@@ -81,6 +81,29 @@ def health():
     return _read_json(STATE, {})
 
 
+def _record_federated_successes(results):
+    """Persist only successful peer IDs and timestamps; never prompts or replies."""
+    successful = [
+        item.get("provider_id")
+        for item in results
+        if isinstance(item, dict)
+        and isinstance(item.get("provider_id"), str)
+        and item.get("provider_id")
+    ]
+    if not successful:
+        return
+    with LOCK:
+        states = health()
+        now = int(time.time())
+        for ident in successful:
+            states[ident] = {
+                "failures": 0,
+                "last_success": now,
+                "retry_after": 0,
+            }
+        _write_json(STATE, states)
+
+
 def _request(provider, messages, timeout):
     if provider.get("transport") == "federation-pinned-https":
         from omega.federation_llm import request as federated_request
@@ -136,6 +159,7 @@ def chat_with_metadata(messages, timeout=25):
         except Exception:
             peer_results = []
         if len(peer_results) >= 2:
+            _record_federated_successes(peer_results)
             peer_context = "\\n\\n".join(
                 f"GPT peer {item['peer_id']} / {item['model']}:\\n{item['reply']}"
                 for item in peer_results

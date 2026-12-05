@@ -337,7 +337,8 @@ class Node:
     def identity_publication(self, endpoint: str, *,
                               capabilities: list[str] | None = None,
                               lease_seconds: int = 3600,
-                              consent: bool = False) -> dict[str, Any]:
+                              consent: bool = False,
+                              llm: dict[str, Any] | None = None) -> dict[str, Any]:
         """Firmado, publicable en /.well-known/iao-federation.json.
 
         Incluye identidad, endpoint público, capabilities, y una firma
@@ -345,7 +346,6 @@ class Node:
         verificar la firma, y luego completar el handshake challenge
         para confirmar posesión de la clave privada.
         """
-        import time as _time
         body = {
             "protocol": "iao-federation-publication",
             "version": 1,
@@ -357,6 +357,10 @@ class Node:
             "lease_expires_at": float(self.clock() + lease_seconds),
             "issued_at": float(self.clock()),
         }
+        if llm is not None:
+            # The GPT capability declaration is part of the signed body.
+            # Callers must validate consent, endpoint origin and model IDs first.
+            body["llm"] = dict(llm)
         return {
             **body,
             "sig": _b64(self.key.sign(canonical_json(body))),

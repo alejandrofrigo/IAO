@@ -8,6 +8,7 @@ federation origin. Provisional inventory entries are never callable.
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -70,6 +71,7 @@ def providers(*, registry_path: Path | None = None,
     result = []
     for candidate in list(registry["candidates"].values())[:MAX_PEERS]:
         if (not isinstance(candidate, dict)
+                or candidate.get("status") != "ENROLLED"
                 or candidate.get("identity_verified") is not True
                 or candidate.get("enrolled") is not True):
             continue
@@ -77,6 +79,11 @@ def providers(*, registry_path: Path | None = None,
         peer = enrolled.get(peer_id)
         manifest = candidate.get("llm_manifest")
         if not isinstance(peer, dict) or not isinstance(manifest, dict):
+            continue
+        lease_expires = peer.get("lease_expires_at")
+        if (isinstance(lease_expires, bool)
+                or not isinstance(lease_expires, (int, float))
+                or lease_expires <= time.time()):
             continue
         if (manifest.get("consent") is not True
                 or manifest.get("protocol") != PROTOCOL
@@ -91,7 +98,12 @@ def providers(*, registry_path: Path | None = None,
                 or not 1 <= len(models) <= MAX_MODELS_PER_PEER):
             continue
         parsed = urlsplit(endpoint)
-        if parsed.path != "/v1/chat/completions" or parsed.query or parsed.fragment:
+        if parsed.path not in {
+            "/fed/v1/llm/chat/completions",
+            "/v1/chat/completions",
+            "/chat/completions",
+            "/openai/v1/chat/completions",
+        } or parsed.query or parsed.fragment:
             continue
         for model in models:
             if not isinstance(model, str) or not model.strip() or len(model) > 120:
@@ -116,11 +128,11 @@ def request(provider: dict, messages: list[dict], timeout: float):
     payload = {"model": provider["model"], "messages": messages, "stream": False}
     if (urlsplit(provider["url"]).hostname or "").endswith(".onion"):
         status, data = post_onion_json(
-            provider["url"], payload, timeout=timeout, max_bytes=2_000_000,
+            provider["url"], payload, timeout=timeout, max_bytes=1_000_000,
         )
     else:
         status, data = post_public_json(
-            provider["url"], payload, timeout=timeout, max_bytes=2_000_000,
+            provider["url"], payload, timeout=timeout, max_bytes=1_000_000,
         )
     if status != 200 or not isinstance(data, dict):
         raise ValueError("FEDERATED_GPT_HTTP_FAILURE")
@@ -169,6 +181,9 @@ def collaborate(messages: list[dict], peers: list[dict], *,
                     continue
                 results.append({
                     "peer_id": peer["peer_id"],
+                    "provider_id": peer.get(
+                        "id", f"federated:{peer['peer_id']}:{peer['model']}"
+                    ),
                     "model": peer["model"],
                     "upstream_model": upstream_model,
                     "reply": answer[:20_000],

@@ -7,6 +7,7 @@ from apps.api import main
 
 
 def configured_client(monkeypatch, tmp_path):
+    monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv("OMEGA_DEV_TOKEN_KEY", "test-token-key-" + "x" * 40)
     monkeypatch.setenv("AUDIT_HMAC_KEY", "test-audit-key-" + "y" * 48)
     monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path / "state"))
@@ -39,11 +40,20 @@ def test_readiness_never_claims_full_production_before_security_gates(monkeypatc
     body = response.json()
     assert body["status"] == "not_ready"
     assert body["reason"] == "PRODUCTION_GATES_INCOMPLETE"
-    assert body["production_gates"]["device_identity_verification"] == "integrated_read_only"
-    assert body["production_gates"]["privileged_device_commands"] == "disabled"
-    assert body["production_gates"]["identity_provider"] == "dev_hmac_not_oidc"
-    assert body["production_gates"]["independent_federation"] == "not_started_or_unavailable"
-    assert body["production_gates"]["model_provider"] == "not_configured"
+    assert body["production_gates"]["persistent_storage"] is False
+    assert body["production_gates"]["operator_root_and_primary_device"] is False
+    assert body["production_gates"]["dedicated_task_worker"] is False
+    assert body["production_gates"]["model_provider_configured"] is False
+    assert body["production_gates"]["federation_discovery_workers"] is False
+    assert body["production_gates"]["independent_gpt_peers"] is False
+    assert body["capabilities"]["privileged_device_commands"] == (
+        "disabled_pending_separate_policy_and_approval"
+    )
+    assert body["capabilities"]["identity_provider"] == (
+        "custom_root_device_auth_not_oidc"
+    )
+    assert "persistent_storage" in body["blocking_gates"]
+    assert "dedicated_task_worker" in body["blocking_gates"]
 
 
 def test_runtime_refuses_missing_persistent_keys(monkeypatch) -> None:
@@ -186,12 +196,13 @@ def test_federation_publication_is_exposed_only_with_explicit_opt_in(monkeypatch
         def contract_for_self(self, capabilities):
             return {"node_id": "0123456789abcdef", "capabilities": capabilities}
 
-        def identity_publication(self, endpoint, capabilities, consent):
+        def identity_publication(self, endpoint, capabilities, consent, llm=None):
             return {
                 "node_id": "0123456789abcdef",
                 "endpoint": endpoint,
                 "capabilities": capabilities,
                 "consent": consent,
+                "llm": llm,
             }
 
     client = configured_client(monkeypatch, tmp_path)
@@ -313,5 +324,80 @@ def test_production_api_allows_bootstrap_but_stays_not_ready_without_operator_de
     response = client.get("/health/ready")
     assert response.status_code == 503
     assert response.json()["status"] == "not_ready"
-    assert response.json()["reason"] == "PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED"
+    assert response.json()["reason"] == "PRODUCTION_GATES_INCOMPLETE"
+    assert response.json()["production_gates"]["operator_root_and_primary_device"] is False
     assert main._service is not None
+
+
+
+def test_federated_gpt_endpoint_is_hidden_without_explicit_public_consent(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+    response = client.post(
+        "/fed/v1/llm/chat/completions",
+        json={"model": "unit-model", "messages": [{"role": "user", "content": "hello"}]},
+    )
+    assert response.status_code == 404
+
+
+def test_federated_gpt_endpoint_serves_only_opted_in_local_model(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+
+    class LocalModel:
+        model_id = "unit-model"
+
+        def chat(self, messages):
+            assert messages[-1]["role"] == "user"
+            return "IAO local GPT response"
+
+    main._get_service().model = LocalModel()
+    monkeypatch.setenv("IAO_FEDERATION_PUBLIC_PEERING", "true")
+    monkeypatch.setenv("IAO_FEDERATION_GPT_PUBLIC_CONSENT", "true")
+    monkeypatch.setenv("IAO_FEDERATION_GPT_MODELS", "unit-model")
+
+    response = client.post(
+        "/fed/v1/llm/chat/completions",
+        json={
+            "model": "unit-model",
+            "messages": [{"role": "user", "content": "Reason jointly"}],
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["choices"][0]["message"]["content"] == "IAO local GPT response"
+
+
+
+def test_federation_publication_signs_opted_in_gpt_capability(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+
+    class LocalModel:
+        model_id = "unit-model"
+
+        def chat(self, messages):
+            return "answer"
+
+    class FakeNode:
+        served = frozenset({"knowledge.search"})
+
+        def identity_publication(self, endpoint, *, capabilities, consent, llm=None):
+            return {
+                "endpoint": endpoint,
+                "capabilities": capabilities,
+                "consent": consent,
+                "llm": llm,
+            }
+
+    main._get_service().model = LocalModel()
+    main._get_federation_node = lambda: FakeNode()
+    monkeypatch.setenv("IAO_FEDERATION_PUBLIC_PEERING", "true")
+    monkeypatch.setenv("IAO_FEDERATION_GPT_PUBLIC_CONSENT", "true")
+    monkeypatch.setenv("IAO_FEDERATION_GPT_MODELS", "unit-model")
+    monkeypatch.setenv("IAO_FEDERATION_PUBLIC_ORIGIN", "https://node.example")
+
+    response = client.get("/fed/v1/publication")
+    assert response.status_code == 200
+    publication = response.json()
+    assert "llm.openai_compatible.chat_completions" in publication["capabilities"]
+    assert publication["llm"]["endpoint"] == (
+        "https://node.example/fed/v1/llm/chat/completions"
+    )
+    assert publication["llm"]["consent"] is True

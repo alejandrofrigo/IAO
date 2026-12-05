@@ -102,8 +102,10 @@ def test_router_coordinates_multiple_gpt_peers_and_synthesizes(monkeypatch, tmp_
         captured["peer_ids"] = [item["peer_id"] for item in candidates]
         captured["timeout"] = kwargs["timeout"]
         return [
-            {"peer_id": "peer-a", "model": "model-a", "reply": "Analysis A"},
-            {"peer_id": "peer-b", "model": "model-b", "reply": "Analysis B"},
+            {"peer_id": "peer-a", "provider_id": "federated:peer-a:model-a",
+             "model": "model-a", "reply": "Analysis A"},
+            {"peer_id": "peer-b", "provider_id": "federated:peer-b:model-b",
+             "model": "model-b", "reply": "Analysis B"},
         ]
 
     def fake_request(provider, messages, timeout):
@@ -121,3 +123,6 @@ def test_router_coordinates_multiple_gpt_peers_and_synthesizes(monkeypatch, tmp_
     assert captured["peer_ids"] == ["peer-a", "peer-b"]
     assert "Analysis A" in captured["synthesis"]
     assert "Analysis B" in captured["synthesis"]
+    states = llm_router.health()
+    assert states["federated:peer-a:model-a"]["last_success"] > 0
+    assert states["federated:peer-b:model-b"]["last_success"] > 0

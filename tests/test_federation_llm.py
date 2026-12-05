@@ -14,10 +14,11 @@ def _fixtures(tmp_path):
     peer_id = "0123456789abcdef"
     registry = tmp_path / "registry.json"
     store = tmp_path / "federation-peers.json"
-    endpoint = "https://gpt-node.example/v1/chat/completions"
+    endpoint = "https://gpt-node.example/fed/v1/llm/chat/completions"
     _write(registry, {"schema": 1, "candidates": {
         "candidate": {
-            "node_id": peer_id, "identity_verified": True, "enrolled": True,
+            "node_id": peer_id, "status": "ENROLLED",
+            "identity_verified": True, "enrolled": True,
             "llm_manifest": {
                 "protocol": federation_llm.PROTOCOL,
                 "endpoint": endpoint, "models": ["gpt-node-v1"],
@@ -29,6 +30,7 @@ def _fixtures(tmp_path):
         "peer_id": peer_id, "pubkey": "unused-by-this-adapter",
         "endpoint": "https://gpt-node.example/fed/v1/message",
         "capabilities": [federation_llm.CAPABILITY], "revoked": False,
+        "lease_expires_at": __import__("time").time() + 3600,
     }]})
     return registry, store
 
@@ -47,6 +49,34 @@ def test_provisional_or_unenrolled_peer_is_never_called(tmp_path):
     data["candidates"]["candidate"]["identity_verified"] = False
     registry.write_text(json.dumps(data), encoding="utf-8")
     assert federation_llm.providers(registry_path=registry, peer_store_path=store) == []
+
+
+def test_expired_peer_lease_is_never_called(tmp_path):
+    registry, store = _fixtures(tmp_path)
+    data = json.loads(store.read_text(encoding="utf-8"))
+    data["peers"][0]["lease_expires_at"] = 1
+    store.write_text(json.dumps(data), encoding="utf-8")
+    assert federation_llm.providers(registry_path=registry, peer_store_path=store) == []
+
+
+def test_candidate_must_have_enrolled_state(tmp_path):
+    registry, store = _fixtures(tmp_path)
+    data = json.loads(registry.read_text(encoding="utf-8"))
+    data["candidates"]["candidate"]["status"] = "PROVISIONAL_MEMBER"
+    registry.write_text(json.dumps(data), encoding="utf-8")
+    assert federation_llm.providers(registry_path=registry, peer_store_path=store) == []
+
+
+def test_standard_openai_endpoint_path_is_routable(tmp_path):
+    registry, store = _fixtures(tmp_path)
+    data = json.loads(registry.read_text(encoding="utf-8"))
+    data["candidates"]["candidate"]["llm_manifest"]["endpoint"] = (
+        "https://gpt-node.example/v1/chat/completions"
+    )
+    registry.write_text(json.dumps(data), encoding="utf-8")
+    peers = federation_llm.providers(registry_path=registry, peer_store_path=store)
+    assert len(peers) == 1
+    assert peers[0]["url"].endswith("/v1/chat/completions")
 
 
 def test_revoked_peer_is_never_called(tmp_path):
@@ -95,12 +125,12 @@ def test_chat_uses_bounded_pinned_public_transport(monkeypatch):
         "omega.federation_transport.post_public_json", fake_post,
     )
     reply, model = federation_llm.request({
-        "url": "https://gpt-node.example/v1/chat/completions",
+        "url": "https://gpt-node.example/fed/v1/llm/chat/completions",
         "model": "gpt-node-v1",
     }, [{"role": "user", "content": "Think through this"}], 9)
     assert reply == "Reasoned response"
     assert model == "remote-gpt"
-    assert captured["kwargs"] == {"timeout": 9, "max_bytes": 2_000_000}
+    assert captured["kwargs"] == {"timeout": 9, "max_bytes": 1_000_000}
     assert captured["payload"]["stream"] is False
     assert captured["payload"]["model"] == "gpt-node-v1"
 
@@ -116,7 +146,7 @@ def test_router_includes_federated_peers_without_disabling_local_providers(
     monkeypatch.setattr("omega.llm_router.CONFIG", config)
     monkeypatch.setattr(
         "omega.federation_llm.providers",
-        lambda: [{"id": "federated:peer", "url": "https://peer.example/v1/chat/completions",
+        lambda: [{"id": "federated:peer", "url": "https://peer.example/fed/v1/llm/chat/completions",
                   "model": "peer-model", "enabled": True,
                   "transport": "federation-pinned-https"}],
     )
@@ -135,9 +165,9 @@ def test_onion_gpt_uses_tor_remote_dns_transport(monkeypatch):
 
     monkeypatch.setattr("omega.federation_transport.post_onion_json", fake_post)
     reply, model = federation_llm.request({
-        "url": "http://" + "c" * 56 + ".onion/v1/chat/completions",
+        "url": "http://" + "c" * 56 + ".onion/fed/v1/llm/chat/completions",
         "model": "gpt-onion",
     }, [{"role": "user", "content": "Reason"}], 8)
     assert reply == "Tor GPT response"
     assert model is None
-    assert captured["kwargs"] == {"timeout": 8, "max_bytes": 2_000_000}
+    assert captured["kwargs"] == {"timeout": 8, "max_bytes": 1_000_000}
