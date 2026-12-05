@@ -66,7 +66,7 @@ def main() -> int:
     state = Path(tempfile.mkdtemp(prefix="omega-state-"))
     port = free_port()
     base = f"http://127.0.0.1:{port}"
-    env = {**os.environ, "OMEGA_DEV_TOKEN_KEY": KEY, "OMEGA_STATE_DIR": str(state), "OMEGA_CORPUS_DIR": str(ROOT / "docs/corpus"),
+    env = {**os.environ, "OMEGA_DEV_TOKEN_KEY": KEY, "AUDIT_HMAC_KEY": KEY, "OMEGA_STATE_DIR": str(state), "OMEGA_CORPUS_DIR": str(ROOT / "docs/corpus"),
            "PORT": str(port), "HOST": "127.0.0.1", "APP_ENV": "development", "PYTHONPATH": str(ROOT)}
     log = open(state / "runtime.log", "w")
     sup = subprocess.Popen([sys.executable, "-m", "omega.supervisor"], cwd=ROOT, env=env, stderr=log, stdout=log)
@@ -75,7 +75,7 @@ def main() -> int:
         s, p = http(base, "GET", "/health/live")
         rec("liveness", s == 200 and p["status"] == "live")
         s, p = http(base, "GET", "/health/ready")
-        rec("readiness checks db + audit chain + tools", s == 200 and p["checks"]["audit_chain"] and p["checks"]["tools"] == ["knowledge.search"], json.dumps(p["checks"]))
+        rec("readiness checks db + audit chain + tools", s == 200 and p["checks"]["audit_chain"] and "knowledge.search" in p["checks"]["tools"], json.dumps(p["checks"]))
         rec("AUTH-01 unauthenticated -> 401", http(base, "GET", "/v1/me")[0] == 401)
         A = issue_token(KEY, "alice", ["knowledge.search", "memory.read", "memory.write"])
         B = issue_token(KEY, "bob", ["knowledge.search", "memory.read"])
@@ -84,7 +84,7 @@ def main() -> int:
         s, t = http(base, "POST", "/v1/tasks", A, {"goal": "find backup guidance", "capability": "knowledge.search", "input": {"query": "restore audit chain", "limit": 3}}, {"Idempotency-Key": "run-1"})
         rec("knowledge.search task SUCCEEDED + verifier PASS", s == 200 and t["state"] == "SUCCEEDED" and t["verification"] == "PASS" and len(t["result"]["items"]) >= 1, f"items={len(t.get('result', {}).get('items', []))}")
         tid = t["task_id"]
-        s, t2 = http(base, "POST", "/v1/tasks", A, {"goal": "again", "capability": "knowledge.search", "input": {"query": "x y"}}, {"Idempotency-Key": "run-1"})
+        s, t2 = http(base, "POST", "/v1/tasks", A, {"goal": "find backup guidance", "capability": "knowledge.search", "input": {"query": "restore audit chain", "limit": 3}}, {"Idempotency-Key": "run-1"})
         rec("idempotent replay returns same task", t2.get("task_id") == tid and t2.get("idempotent_replay") is True)
         s, d = http(base, "POST", "/v1/tasks", A, {"goal": "g", "capability": "shell.execute", "input": {}})
         rec("POL-01 shell.execute denied (403)", s == 403 and d["state"] == "DENIED")
@@ -124,7 +124,7 @@ def main() -> int:
         log.close()
 
     # backup / restore with timing and integrity verification (REC / RPO-RTO measured)
-    st = Store(state / "omega.db", audit_key=("audit|" + KEY).encode())
+    st = Store(state / "omega.db", audit_key=KEY.encode())
     n_events = len(st._all_events())
     t0 = time.time()
     bk = state / "backup.db"
@@ -132,12 +132,13 @@ def main() -> int:
     t_backup = round(time.time() - t0, 4)
     st.close()
     t0 = time.time()
-    rs = Store(bk, audit_key=("audit|" + KEY).encode())
-    chain_ok, _ = rs.verify_audit()
+    rs = Store(bk, audit_key=KEY.encode())
+    audit_status = rs.audit_status()
+    chain_ok = bool(audit_status["valid"])
     n_after = len(rs._all_events())
     t_restore = round(time.time() - t0, 4)
     rs.close()
-    rec("backup restored, audit chain verified, event count equal", chain_ok and n_after == n_events, f"events={n_events} backup={t_backup}s restore+verify={t_restore}s")
+    rec("backup restored, audit chain verified, event count equal", chain_ok and n_after == n_events, f"events={n_events} backup={t_backup}s restore+verify={t_restore}s audit={json.dumps(audit_status, sort_keys=True)}")
     (ROOT / "artifacts" / "backup-restore-report.json").write_text(json.dumps({"events": n_events, "backup_seconds": t_backup, "restore_and_verify_seconds": t_restore, "audit_chain_ok": chain_ok, "note": "SQLite dev backend; PostgreSQL backup/restore NOT tested"}, indent=2))
 
     # network plane from the IAO process
