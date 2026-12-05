@@ -280,3 +280,40 @@ def test_signed_gpt_manifest_supports_tor_v3_onion_endpoint(monkeypatch, tmp_pat
     saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
     assert result["enrolled"] == 1
     assert saved["llm_manifest"]["endpoint"] == manifest["endpoint"]
+
+
+
+def test_failed_gpt_manifest_refresh_removes_stale_callable_route(monkeypatch, tmp_path):
+    node, registry, candidate, _peer_id = setup_peer(
+        monkeypatch, tmp_path,
+        llm_manifest={
+            "protocol": "openai-compatible-chat-completions-v1",
+            "endpoint": "https://peer.example.org/fed/v1/llm/chat/completions",
+            "models": ["peer-model"],
+            "consent": True,
+        },
+    )
+    data = json.loads(registry.read_text(encoding="utf-8"))
+    saved = data["candidates"][candidate["candidate_id"]]
+    saved.update({
+        "status": "ENROLLED",
+        "identity_verified": True,
+        "enrolled": True,
+        "llm_manifest": {
+            "protocol": "openai-compatible-chat-completions-v1",
+            "endpoint": "https://peer.example.org/fed/v1/llm/chat/completions",
+            "models": ["peer-model"],
+            "consent": True,
+        },
+        "llm_manifest_checked_at": 0,
+    })
+    registry.write_text(json.dumps(data), encoding="utf-8")
+
+    def fail_refresh(*_args):
+        raise ValueError("remote consent or identity can no longer be verified")
+
+    monkeypatch.setattr(autonomous, "_enroll_one", fail_refresh)
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    refreshed = json.loads(registry.read_text(encoding="utf-8"))["candidates"][candidate["candidate_id"]]
+    assert result["failed"] == 1
+    assert "llm_manifest" not in refreshed
