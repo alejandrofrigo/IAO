@@ -44,11 +44,24 @@ class GPTParticipationBridge:
                     capability TEXT NOT NULL, prompt TEXT NOT NULL,
                     requested_by TEXT NOT NULL, state TEXT NOT NULL,
                     created_at REAL NOT NULL, lease_until REAL,
-                    answer TEXT, answer_digest TEXT,
+                    answer TEXT, answer_digest TEXT, round_id TEXT,
                     FOREIGN KEY(node_id) REFERENCES gpt_node(node_id)
                 );
                 CREATE INDEX IF NOT EXISTS idx_gpt_node_task_queue
                     ON gpt_node_task(node_id, state, created_at);
+            """)
+            task_columns = {row["name"] for row in db.execute("PRAGMA table_info(gpt_node_task)")}
+            if "round_id" not in task_columns:
+                db.execute("ALTER TABLE gpt_node_task ADD COLUMN round_id TEXT")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS gpt_node_round(
+                    round_id TEXT PRIMARY KEY, capability TEXT NOT NULL,
+                    prompt TEXT NOT NULL, requested_by TEXT NOT NULL,
+                    min_responses INTEGER NOT NULL, max_nodes INTEGER NOT NULL,
+                    created_at REAL NOT NULL, expires_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_gpt_node_task_round
+                    ON gpt_node_task(round_id, state);
             """)
 
     @contextmanager
@@ -174,6 +187,61 @@ class GPTParticipationBridge:
             db.execute("COMMIT")
         return {"task_id": task_id, "node_id": node_id, "capability": capability, "state": "QUEUED"}
 
+    def dispatch_round(self, capability: str, prompt: str, *, requested_by: str,
+                       min_responses: int = 2, max_nodes: int = 8,
+                       ttl_seconds: int = 3600) -> dict[str, Any]:
+        """Queue one prompt for distinct, independently opted-in GPT Action nodes."""
+        if (not isinstance(capability, str) or capability not in _ALLOWED
+                or not isinstance(prompt, str) or not 1 <= len(prompt) <= _MAX_PROMPT
+                or not isinstance(requested_by, str) or not requested_by.startswith("operator:")
+                or isinstance(min_responses, bool) or not isinstance(min_responses, int)
+                or isinstance(max_nodes, bool) or not isinstance(max_nodes, int)
+                or isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int)
+                or not 1 <= min_responses <= max_nodes <= 8
+                or not 60 <= ttl_seconds <= 86400):
+            raise ValueError("INVALID_GPT_ROUND")
+        now = time.time()
+        round_id = str(uuid.uuid4())
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            candidates = db.execute("SELECT node_id,capabilities_json FROM gpt_node WHERE active=1 AND consent=1 ORDER BY created_at,node_id").fetchall()
+            eligible = [row["node_id"] for row in candidates if capability in json.loads(row["capabilities_json"])][:max_nodes]
+            if len(eligible) < min_responses:
+                db.execute("ROLLBACK")
+                raise ValueError("INSUFFICIENT_OPTED_IN_GPT_NODES")
+            db.execute("INSERT INTO gpt_node_round (round_id,capability,prompt,requested_by,min_responses,max_nodes,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)",
+                       (round_id,capability,prompt,requested_by,min_responses,max_nodes,now,now+ttl_seconds))
+            tasks = []
+            for node_id in eligible:
+                task_id = str(uuid.uuid4())
+                db.execute("INSERT INTO gpt_node_task (task_id,node_id,capability,prompt,requested_by,state,created_at,round_id) VALUES(?,?,?,?,?,'QUEUED',?,?)",
+                           (task_id,node_id,capability,prompt,requested_by,now,round_id))
+                tasks.append({"task_id":task_id,"node_id":node_id,"state":"QUEUED"})
+            db.execute("COMMIT")
+        return {"round_id":round_id,"capability":capability,"state":"COLLECTING",
+                "min_responses":min_responses,"dispatched_nodes":len(tasks),
+                "expires_at":now+ttl_seconds,"tasks":tasks}
+
+    def get_round(self, round_id: str) -> dict[str, Any]:
+        if not isinstance(round_id, str) or not 1 <= len(round_id) <= 64:
+            raise ValueError("INVALID_GPT_ROUND_ID")
+        with self._db() as db:
+            row = db.execute("SELECT * FROM gpt_node_round WHERE round_id=?", (round_id,)).fetchone()
+            if row is None:
+                raise ValueError("GPT_ROUND_NOT_FOUND")
+            tasks = db.execute("SELECT t.task_id,t.node_id,n.name,t.state,t.answer,t.answer_digest,t.created_at,t.lease_until FROM gpt_node_task t JOIN gpt_node n ON n.node_id=t.node_id WHERE t.round_id=? ORDER BY t.created_at,t.node_id", (round_id,)).fetchall()
+        results = [{"task_id":t["task_id"],"node_id":t["node_id"],"node_name":t["name"],
+                    "state":t["state"],"answer":t["answer"],"answer_sha256":t["answer_digest"],
+                    "created_at":t["created_at"],"lease_until":t["lease_until"]} for t in tasks]
+        count = sum(1 for item in results if item["state"] == "SUCCEEDED")
+        terminal = all(item["state"] in {"SUCCEEDED","FAILED","REVOKED"} for item in results)
+        state = ("SUCCEEDED" if count >= row["min_responses"] else
+                 "EXPIRED" if time.time() >= row["expires_at"] else
+                 "INSUFFICIENT_RESPONSES" if terminal else "COLLECTING")
+        return {"round_id":round_id,"capability":row["capability"],"state":state,
+                "min_responses":row["min_responses"],"response_count":count,
+                "dispatched_nodes":len(results),"created_at":row["created_at"],
+                "expires_at":row["expires_at"],"results":results}
     def claim(self, token: str) -> dict[str, Any]:
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
