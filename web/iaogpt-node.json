@@ -1,0 +1,43 @@
+{
+  "schema_version": "1.0",
+  "node_id": "iaogpt.github.discovery",
+  "name": "IAOGPT",
+  "role": "public-discovery-descriptor",
+  "repository": "https://github.com/alejandrofrigo/IAO",
+  "frontend_https": "https://alejandrofrigo.github.io/IAO/",
+  "api": {
+    "base_url": null,
+    "status": "not_published",
+    "required_health_checks": [
+      "/health/live",
+      "/health/ready"
+    ]
+  },
+  "transports": {
+    "tor_onion": {
+      "address": null,
+      "status": "not_running"
+    },
+    "libp2p": {
+      "identity": null,
+      "status": "not_verified"
+    },
+    "gpt_actions": {
+      "openapi": "https://github.com/alejandrofrigo/IAO/blob/main/openapi/iaogpt-gpt-node-actions.yaml",
+      "status": "requires_verified_https_api_origin",
+      "acceptance": "explicit_opt_in"
+    }
+  },
+  "trust": {
+    "presentation_published": true,
+    "external_gpt_acceptance_claimed": false,
+    "independent_gpt_peers_verified": 0,
+    "model_identity_attested": false
+  },
+  "runtime": {
+    "persistent_worker": "not_verified",
+    "persistent_storage": "not_verified",
+    "availability": "descriptor_only"
+  },
+  "updated_at": "2026-12-05"
+}
