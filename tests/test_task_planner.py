@@ -7,7 +7,8 @@ from omega.store import Store
 from omega.task_planner import (
     PlanRejected,
     compile_plan,
-    ready_steps,\n    propose_plan,
+    ready_steps,
+    propose_plan,
 )
 
 
