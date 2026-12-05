@@ -147,7 +147,7 @@ def test_node_cannot_claim_already_expired_round_task(tmp_path):
     database = tmp_path / "bridge.sqlite3"
     bridge = GPTParticipationBridge(database)
     invite = bridge.create_invitation("GPT expired queue", ["reasoning.respond"])
-    node = bridge.accept_invitation(invite["invitation_token"])
+    node = enroll_evaluated(bridge, invite)
     created = bridge.dispatch_round(
         "reasoning.respond", "This round expires",
         requested_by="operator:" + "b" * 32, min_responses=1, max_nodes=1,
