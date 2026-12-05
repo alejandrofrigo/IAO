@@ -421,3 +421,79 @@ def test_federation_inventory_unifies_gpt_actions_without_claiming_p2p_identity(
     }
     assert "not Ed25519 P2P peers" in result["gpt_action_federation"]["trust_boundary"]
     assert result["gpt_action_federation"]["participants"] == participants
+
+
+def test_public_gpt_presentation_is_not_an_acceptance_or_model_attestation(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+    response = client.get("/v1/gpt-node/presentation")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["publication_state"] == "PUBLISHED"
+    assert body["presentation"]["identity"]["name"] == "IAOGPT"
+    assert body["presentation"]["trust_disclosures"]["model_identity_attestation"] is False
+    assert body["acceptance_state"] == "NOT_ACCEPTED_BY_PUBLICATION"
+    assert body["participant_count"] is None
+    assert body["runtime_evidence"]["inference_configured"] is False
+
+
+def test_gpt_node_must_evaluate_presentation_then_separately_accept(monkeypatch, tmp_path):
+    from omega.gpt_participation import GPTParticipationBridge, public_presentation
+
+    client = configured_client(monkeypatch, tmp_path)
+    bridge = GPTParticipationBridge(tmp_path / "state" / "gpt-participation.sqlite3")
+    invitation = bridge.create_invitation(
+        "Independent GPT evaluator", ["reasoning.respond"]
+    )
+    token = invitation["invitation_token"]
+    headers = {"Authorization": "Bearer " + token}
+
+    missing_evaluation = client.post("/v1/gpt-node/enroll", headers=headers)
+    assert missing_evaluation.status_code == 401
+    assert missing_evaluation.json()["error"] == "GPT_PRESENTATION_EVALUATION_REQUIRED"
+    assert bridge.inventory() == []
+
+    presentation = public_presentation()
+    evaluation = client.post(
+        "/v1/gpt-node/evaluate",
+        headers=headers,
+        json={
+            "decision": "accept",
+            "rationale": "Presentation and bounded protocol reviewed",
+            "accepted_capabilities": ["reasoning.respond"],
+            "limitations_acknowledged": True,
+            "presentation_sha256": presentation["presentation_sha256"],
+        },
+    )
+    assert evaluation.status_code == 200
+    assert evaluation.json()["evaluation_state"] == "RECORDED"
+    assert evaluation.json()["enrollment_state"] == "NOT_ENROLLED"
+    assert bridge.inventory() == []
+
+    accepted = client.post("/v1/gpt-node/enroll", headers=headers)
+    assert accepted.status_code == 201
+    assert accepted.json()["presentation_accepted"] is True
+    assert accepted.json()["enrollment_state"] == "ACTIVE_OPT_IN"
+    assert len(bridge.inventory()) == 1
+    assert bridge.inventory()[0]["status"] == "ACTIVE_OPT_IN"
+
+
+def test_gpt_node_rejection_never_activates_participant(tmp_path):
+    from omega.gpt_participation import GPTParticipationBridge, public_presentation
+
+    bridge = GPTParticipationBridge(tmp_path / "gpt-participation.sqlite3")
+    invitation = bridge.create_invitation("Declining GPT", ["reasoning.respond"])
+    bridge.evaluate_invitation(
+        invitation["invitation_token"],
+        decision="reject",
+        rationale="Declined after reviewing the presentation",
+        accepted_capabilities=[],
+        limitations_acknowledged=True,
+        presented_sha256=public_presentation()["presentation_sha256"],
+    )
+    try:
+        bridge.accept_invitation(invitation["invitation_token"])
+    except ValueError as exc:
+        assert str(exc) == "GPT_PRESENTATION_NOT_ACCEPTED"
+    else:
+        raise AssertionError("A rejected invitation must never enroll")
+    assert bridge.inventory() == []
