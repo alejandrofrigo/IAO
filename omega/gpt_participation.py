@@ -248,7 +248,7 @@ class GPTParticipationBridge:
         state = ("SUCCEEDED" if count >= row["min_responses"] else
                  "EXPIRED" if time.time() >= row["expires_at"] else
                  "INSUFFICIENT_RESPONSES" if terminal else "COLLECTING")
-        return {"round_id":round_id,"capability":row["capability"],"state":state,
+        return {"round_id":round_id,"capability":row["capability"],"prompt":row["prompt"],"state":state,
                 "min_responses":row["min_responses"],"response_count":count,
                 "dispatched_nodes":len(results),"created_at":row["created_at"],
                 "expires_at":row["expires_at"],"results":results}

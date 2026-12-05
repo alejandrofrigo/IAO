@@ -52,6 +52,21 @@ paths:
           schema: { type: string }
       responses:
         "200": { description: Round state, task states, answer text and answer digests }
+
+  /v1/gpt-nodes/rounds/{round_id}/synthesize:
+    post:
+      operationId: synthesizeGPTReasoningRound
+      summary: Synthesize a completed GPT-node round with IAOGPT local coordinator inference
+      description: Requires the minimum number of real node answers and a configured local synthesis model; remote peer evidence is treated as untrusted data.
+      parameters:
+        - in: path
+          name: round_id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Coordinator synthesis with source node IDs and answer digests }
+        "409": { description: Minimum number of node responses not yet reached }
+        "503": { description: Local coordinator synthesis model unavailable }
   /v1/gpt-node/tasks/claim:
     post:
       operationId: claimGPTNodeTask

@@ -143,3 +143,32 @@ def test_node_cannot_claim_already_expired_round_task(tmp_path):
     result = bridge.get_round(created["round_id"])
     assert result["state"] == "EXPIRED"
     assert result["results"][0]["state"] == "EXPIRED"
+
+
+def test_round_synthesis_uses_only_local_coordinator_provider(tmp_path, monkeypatch):
+    from omega import llm_router
+
+    monkeypatch.setattr(llm_router, "providers", lambda: [
+        {"id": "peer-one", "model": "remote", "transport": "federation-pinned-https"},
+        {"id": "local-one", "model": "coordinator-model", "url": "https://coordinator.invalid"},
+    ])
+    monkeypatch.setattr(llm_router, "_request", lambda provider, messages, timeout: (
+        "Synthesis from actual node evidence", "coordinator-model-v1"
+    ))
+    monkeypatch.setattr(llm_router, "health", lambda: {})
+    monkeypatch.setattr(llm_router, "_write_json", lambda path, data: None)
+    monkeypatch.setattr(llm_router, "STATE", tmp_path / "health.json")
+    result = llm_router.synthesize([{"role": "user", "content": "compare"}])
+    assert result["reply"] == "Synthesis from actual node evidence"
+    assert result["model_identity"]["provider_id"] == "local-one"
+    assert result["model_identity"]["identity_status"] == "local_coordinator_synthesis"
+
+
+def test_round_synthesis_fails_closed_without_local_provider(monkeypatch):
+    from omega import llm_router
+
+    monkeypatch.setattr(llm_router, "providers", lambda: [
+        {"id": "peer-one", "model": "remote", "transport": "federation-pinned-https"},
+    ])
+    with pytest.raises(RuntimeError, match="IAO_NO_LOCAL_SYNTHESIS_PROVIDER"):
+        llm_router.synthesize([{"role": "user", "content": "compare"}])
