@@ -14,7 +14,7 @@ def _fixtures(tmp_path):
     peer_id = "0123456789abcdef"
     registry = tmp_path / "registry.json"
     store = tmp_path / "federation-peers.json"
-    endpoint = "https://gpt-node.example/v1/chat/completions"
+    endpoint = "https://gpt-node.example/fed/v1/llm/chat/completions"
     _write(registry, {"schema": 1, "candidates": {
         "candidate": {
             "node_id": peer_id, "identity_verified": True, "enrolled": True,
@@ -95,7 +95,7 @@ def test_chat_uses_bounded_pinned_public_transport(monkeypatch):
         "omega.federation_transport.post_public_json", fake_post,
     )
     reply, model = federation_llm.request({
-        "url": "https://gpt-node.example/v1/chat/completions",
+        "url": "https://gpt-node.example/fed/v1/llm/chat/completions",
         "model": "gpt-node-v1",
     }, [{"role": "user", "content": "Think through this"}], 9)
     assert reply == "Reasoned response"
@@ -116,7 +116,7 @@ def test_router_includes_federated_peers_without_disabling_local_providers(
     monkeypatch.setattr("omega.llm_router.CONFIG", config)
     monkeypatch.setattr(
         "omega.federation_llm.providers",
-        lambda: [{"id": "federated:peer", "url": "https://peer.example/v1/chat/completions",
+        lambda: [{"id": "federated:peer", "url": "https://peer.example/fed/v1/llm/chat/completions",
                   "model": "peer-model", "enabled": True,
                   "transport": "federation-pinned-https"}],
     )
@@ -135,7 +135,7 @@ def test_onion_gpt_uses_tor_remote_dns_transport(monkeypatch):
 
     monkeypatch.setattr("omega.federation_transport.post_onion_json", fake_post)
     reply, model = federation_llm.request({
-        "url": "http://" + "c" * 56 + ".onion/v1/chat/completions",
+        "url": "http://" + "c" * 56 + ".onion/fed/v1/llm/chat/completions",
         "model": "gpt-onion",
     }, [{"role": "user", "content": "Reason"}], 8)
     assert reply == "Tor GPT response"
