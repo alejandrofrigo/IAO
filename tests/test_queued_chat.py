@@ -45,6 +45,13 @@ class FakeModel:
         assert messages[0]["role"] == "system"
         assert "ROLE ID: orchestrator" in messages[0]["content"]
         assert "SKILL ID: research-first" in messages[0]["content"]
+        memory_messages = [
+            item["content"] for item in messages
+            if item["role"] == "system" and "MEMORIA PERSISTENTE AUTORIZADA" in item["content"]
+        ]
+        if memory_messages:
+            assert "Prefiere respuestas con pruebas verificables" in memory_messages[0]
+            assert "MATERIAL PRIVADO DE OTRO USUARIO" not in memory_messages[0]
         assert messages[-1] == {"role": "user", "content": "Resume el estado de IAO"}
         return {
             "reply": "IAO: respuesta generada por el worker",
@@ -63,6 +70,17 @@ def test_signed_phone_chat_is_queued_executed_and_audited_by_worker(tmp_path):
     )
     try:
         conversation_id = store.create_conversation("operator:test", "IAO")
+        now = datetime.now(timezone.utc).isoformat()
+        store.memory_add(
+            "operator:test", "PREFERENCE",
+            "Prefiere respuestas con pruebas verificables",
+            "operator-confirmed", now, None,
+        )
+        store.memory_add(
+            "guest:other", "FACT",
+            "MATERIAL PRIVADO DE OTRO USUARIO",
+            "other-owner", now, None,
+        )
         token_key = "development-token-key-" + "x" * 32
         service = OmegaService(
             store,
