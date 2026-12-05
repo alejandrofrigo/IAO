@@ -754,8 +754,18 @@ class Store:
                 if parent is None or parent["state"] not in {"AUTHORIZED", "QUEUED", "RUNNING"}:
                     raise ValueError("PLAN_PARENT_TASK_NOT_AUTHORIZED")
                 auth = json.loads(parent["intent_json"])
-                caps = set(auth.get("authorized_scopes", []))
-                if not isinstance(auth.get("operator_session_digest"), str) or not isinstance(auth.get("operator_device_id"), str):
+                scopes = auth.get("authorized_scopes")
+                if not isinstance(scopes, list) or not all(
+                    isinstance(scope, str) for scope in scopes
+                ):
+                    raise ValueError("PLAN_PARENT_SCOPES_INVALID")
+                caps = set(scopes)
+                if (
+                    not isinstance(auth.get("operator_session_digest"), str)
+                    or not isinstance(auth.get("operator_device_id"), str)
+                    or not isinstance(auth.get("policy_version"), str)
+                    or not isinstance(auth.get("expires_at"), str)
+                ):
                     raise ValueError("PLAN_PARENT_AUTHORITY_SNAPSHOT_MISSING")
                 if not self.db.execute(
                     "SELECT 1 FROM task_plan WHERE id=? AND owner=?", (plan_id, owner)
