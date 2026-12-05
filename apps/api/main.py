@@ -635,6 +635,7 @@ def ready():
         configured_gpt_peers = 0
 
     gates = {
+        "service_runtime": status == 200 and payload.get("status") != "not_ready",
         "database": checks.get("database") is True,
         "audit_chain": checks.get("audit_chain") is True,
         "legacy_audit_migration": (
@@ -659,7 +660,7 @@ def ready():
         "gpt_exchange_evidence_window_hours": 24,
     }
     blocking = [name for name, passed in gates.items() if not passed]
-    ready_now = status == 200 and not blocking
+    ready_now = not blocking
     payload["status"] = "ready" if ready_now else "not_ready"
     payload["production_gates"] = gates
     payload["capabilities"] = capability_status
