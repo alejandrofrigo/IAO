@@ -215,7 +215,10 @@ def status():
 
 
 class RouterModelAdapter:
-    """Adapter compatible with the IAO chat service contract."""
+    """Dynamically route to configured and federated GPT models, with local fallback."""
+
+    def __init__(self, fallback=None):
+        self.fallback = fallback
 
     def _prepare(self, messages):
         from omega.adapters.model import ModelError, SYSTEM_PROMPT
@@ -242,6 +245,23 @@ class RouterModelAdapter:
         try:
             return chat_with_metadata(prepared)
         except Exception:
+            if self.fallback is not None:
+                try:
+                    metadata_chat = getattr(self.fallback, "chat_with_metadata", None)
+                    if callable(metadata_chat):
+                        result = metadata_chat(prepared)
+                        if isinstance(result, dict) and isinstance(result.get("reply"), str):
+                            result.setdefault("model_identity", {
+                                "identity_status": "local_fallback",
+                            })
+                            return result
+                    reply = self.fallback.chat(prepared)
+                    return {
+                        "reply": reply,
+                        "model_identity": {"identity_status": "local_fallback"},
+                    }
+                except Exception:
+                    pass
             # Never pass provider response bodies, credentials, or prompts
             # into service errors or audit records.
             raise ModelError("PROVIDER_UNAVAILABLE", 503) from None
