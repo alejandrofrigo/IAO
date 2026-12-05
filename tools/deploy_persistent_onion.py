@@ -179,12 +179,12 @@ if len(head) != 4 or head[1] != 0:
     raise SystemExit("TOR_ONION_CONNECT_FAILED")
 atyp = head[3]
 if atyp == 1:
-    s.recv(4)
+    recv_exact(4)
 elif atyp == 3:
-    n = s.recv(1)[0]; s.recv(n)
+    n = recv_exact(1)[0]; recv_exact(n)
 elif atyp == 4:
-    s.recv(16)
-s.recv(2)
+    recv_exact(16)
+recv_exact(2)
 s.sendall(("GET /health/live HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n").encode("ascii"))
 response = b""
 while len(response) < 4096:
@@ -222,8 +222,15 @@ def main() -> int:
     json.loads(LLM_CONFIG.read_text(encoding="utf-8"))
     run(["docker", "info"], timeout=60)
 
+    state_volume = os.environ.get("IAOGPT_STATE_VOLUME", "").strip()
+    if not state_volume:
+        raise RuntimeError("IAOGPT_STATE_VOLUME_MUST_NAME_THE_EXISTING_IDENTITY_VOLUME")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", state_volume):
+        raise RuntimeError("IAOGPT_STATE_VOLUME_NAME_INVALID")
     config = json.loads(compose("config", "--format", "json"))
-    state_volume = config["volumes"]["iao-state"].get("name") or f"{PROJECT}_iao-state"
+    configured_state_volume = config["volumes"]["iao-state"].get("name")
+    if configured_state_volume != state_volume:
+        raise RuntimeError("COMPOSE_STATE_VOLUME_DOES_NOT_MATCH_EXPLICIT_IDENTITY_VOLUME")
     run(["docker", "volume", "inspect", state_volume], timeout=30)
     compose("build", "api", "worker", "tor", timeout=1800)
 
