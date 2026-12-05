@@ -7,6 +7,7 @@ from omega.store import Store
 from omega.task_planner import (
     PlanRejected,
     compile_plan,
+    evaluate_plan_progress,
     ready_steps,
     propose_plan,
 )
@@ -297,3 +298,102 @@ def test_gpt_proposal_rejects_markdown_extra_keys_and_unauthorized_capabilities(
     model = PlannerModel("```json\\n{\"steps\":[]}\\n```")
     with pytest.raises(PlanRejected, match="PLAN_MODEL_OUTPUT_NOT_JSON"):
         propose_plan("Plan", model, allowed_capabilities={"knowledge.search"})
+
+
+
+def test_plan_evaluator_preserves_completed_steps_and_proposes_bounded_revision():
+    original = compile_plan(
+        "Complete a verified research task",
+        [
+            {"id": "gather", "capability": "knowledge.search",
+             "input": {"query": "IAOGPT"}, "depends_on": []},
+            {"id": "verify", "capability": "knowledge.search",
+             "input": {"query": "verify IAOGPT"}, "depends_on": ["gather"]},
+        ],
+        allowed_capabilities={"knowledge.search"},
+        max_model_calls=2,
+        timeout_seconds=90,
+    )
+    # Represent a terminal partial plan: one completed step and one failed step.
+    from omega.task_planner import plan_digest
+    terminal = {
+        **original,
+        "state": "FAILED",
+        "steps": [
+            {**original["steps"][0], "state": "SUCCEEDED"},
+            {**original["steps"][1], "state": "FAILED"},
+        ],
+    }
+    terminal["digest"] = plan_digest(terminal)
+    model = PlannerModel(
+        '{"decision":"replan","steps":[{"id":"new_verify",'
+        '"capability":"knowledge.search","input":{"query":"independent verification"},'
+        '"depends_on":[]}]}'
+    )
+    result = evaluate_plan_progress(
+        terminal,
+        {"gather": "Two sources found; sensitive values redacted"},
+        model,
+        allowed_capabilities={"knowledge.search"},
+        remaining_model_calls=2,
+        replans_remaining=1,
+    )
+    assert result["decision"] == "replan"
+    assert result["completed_step_ids"] == ["gather"]
+    assert [step["id"] for step in result["revision"]["steps"]] == ["new_verify"]
+    assert model.calls == 1
+
+
+def test_plan_evaluator_rejects_replayed_steps_and_capability_escalation():
+    original = compile_plan(
+        "Bounded task",
+        [{"id": "done", "capability": "knowledge.search",
+          "input": {"query": "safe"}, "depends_on": []}],
+        allowed_capabilities={"knowledge.search"},
+    )
+    from omega.task_planner import plan_digest
+    terminal = {**original, "state": "FAILED",
+                "steps": [{**original["steps"][0], "state": "SUCCEEDED"}]}
+    terminal["digest"] = plan_digest(terminal)
+
+    replay = PlannerModel(
+        '{"decision":"replan","steps":[{"id":"done","capability":"knowledge.search",'
+        '"input":{},"depends_on":[]}]}'
+    )
+    with pytest.raises(PlanRejected, match="PLAN_REPLAN_REPEATS_EXISTING_STEP"):
+        evaluate_plan_progress(
+            terminal, {}, replay,
+            allowed_capabilities={"knowledge.search"},
+            remaining_model_calls=2, replans_remaining=1,
+        )
+
+    escalation = PlannerModel(
+        '{"decision":"replan","steps":[{"id":"new_write",'
+        '"capability":"filesystem.write","input":{},"depends_on":[]}]}'
+    )
+    with pytest.raises(PlanRejected, match="PLAN_CAPABILITY_NOT_AUTHORIZED"):
+        evaluate_plan_progress(
+            terminal, {}, escalation,
+            allowed_capabilities={"knowledge.search"},
+            remaining_model_calls=2, replans_remaining=1,
+        )
+
+
+def test_plan_evaluator_stops_when_replan_budget_is_exhausted():
+    original = compile_plan(
+        "Stop safely",
+        [{"id": "done", "capability": "knowledge.search",
+          "input": {}, "depends_on": []}],
+        allowed_capabilities={"knowledge.search"},
+    )
+    from omega.task_planner import plan_digest
+    terminal = {**original, "state": "FAILED",
+                "steps": [{**original["steps"][0], "state": "SUCCEEDED"}]}
+    terminal["digest"] = plan_digest(terminal)
+    result = evaluate_plan_progress(
+        terminal, {}, PlannerModel("{}"),
+        allowed_capabilities={"knowledge.search"},
+        remaining_model_calls=2, replans_remaining=0,
+    )
+    assert result["decision"] == "stop"
+    assert result["revision"] is None
