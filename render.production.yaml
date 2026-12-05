@@ -25,6 +25,8 @@ services:
         value: /var/data/iao
       - key: OMEGA_STATE_DIR
         value: /var/data/iao
+      - key: IAO_LLM_PROVIDERS_CONFIG
+        value: /var/data/iao/llm-providers.json
       - key: IAO_CORPUS_DIR
         value: docs/corpus
       - key: OMEGA_CORPUS_DIR
