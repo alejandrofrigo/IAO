@@ -351,3 +351,41 @@ def test_federated_gpt_endpoint_serves_only_opted_in_local_model(monkeypatch, tm
     )
     assert response.status_code == 200
     assert response.json()["choices"][0]["message"]["content"] == "IAO local GPT response"
+
+
+
+def test_federation_publication_signs_opted_in_gpt_capability(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+
+    class LocalModel:
+        model_id = "unit-model"
+
+        def chat(self, messages):
+            return "answer"
+
+    class FakeNode:
+        served = frozenset({"knowledge.search"})
+
+        def identity_publication(self, endpoint, *, capabilities, consent, llm=None):
+            return {
+                "endpoint": endpoint,
+                "capabilities": capabilities,
+                "consent": consent,
+                "llm": llm,
+            }
+
+    main._get_service().model = LocalModel()
+    main._get_federation_node = lambda: FakeNode()
+    monkeypatch.setenv("IAO_FEDERATION_PUBLIC_PEERING", "true")
+    monkeypatch.setenv("IAO_FEDERATION_GPT_PUBLIC_CONSENT", "true")
+    monkeypatch.setenv("IAO_FEDERATION_GPT_MODELS", "unit-model")
+    monkeypatch.setenv("IAO_FEDERATION_PUBLIC_ORIGIN", "https://node.example")
+
+    response = client.get("/fed/v1/publication")
+    assert response.status_code == 200
+    publication = response.json()
+    assert "llm.openai_compatible.chat_completions" in publication["capabilities"]
+    assert publication["llm"]["endpoint"] == (
+        "https://node.example/fed/v1/llm/chat/completions"
+    )
+    assert publication["llm"]["consent"] is True
