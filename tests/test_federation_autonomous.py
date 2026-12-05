@@ -46,7 +46,7 @@ class FakeFederationNode:
 
 
 def setup_peer(monkeypatch, tmp_path, *, consent=True, revoked=False, onion=False,
-               capabilities=("knowledge.search",)):
+               capabilities=("knowledge.search",), llm_manifest=None):
     remote_key = Ed25519PrivateKey.generate()
     pub = remote_key.public_key().public_bytes(
         serialization.Encoding.Raw, serialization.PublicFormat.Raw
@@ -65,6 +65,7 @@ def setup_peer(monkeypatch, tmp_path, *, consent=True, revoked=False, onion=Fals
         "consent": consent,
         "lease_expires_at": now + 3600,
         "issued_at": now,
+        **({"llm": llm_manifest} if llm_manifest is not None else {}),
     }
     publication = {
         **body,
@@ -216,3 +217,42 @@ def test_gpt_only_peer_can_be_enrolled_for_remote_reasoning(monkeypatch, tmp_pat
     assert result["enrolled"] == 1
     assert node.peers[peer_id]["capabilities"] == [capability]
     assert node.peers[peer_id]["granted_capabilities"] == []
+
+
+
+def test_signed_publication_automatically_registers_gpt_endpoint(monkeypatch, tmp_path):
+    capability = "llm.openai_compatible.chat_completions"
+    manifest = {
+        "protocol": "openai-compatible-chat-completions-v1",
+        "endpoint": "https://peer.example.org/v1/chat/completions",
+        "models": ["gpt-peer-1", "gpt-peer-2"],
+    }
+    node, registry, candidate, peer_id = setup_peer(
+        monkeypatch, tmp_path, capabilities=(capability,),
+        llm_manifest=manifest,
+    )
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
+    assert result["enrolled"] == 1
+    assert saved["identity_verified"] is True
+    assert saved["llm_manifest"]["endpoint"] == manifest["endpoint"]
+    assert saved["llm_manifest"]["models"] == manifest["models"]
+    assert saved["llm_manifest"]["consent"] is True
+
+
+def test_signed_gpt_manifest_cannot_escape_enrolled_origin(monkeypatch, tmp_path):
+    capability = "llm.openai_compatible.chat_completions"
+    manifest = {
+        "protocol": "openai-compatible-chat-completions-v1",
+        "endpoint": "https://attacker.example/v1/chat/completions",
+        "models": ["gpt-peer-1"],
+    }
+    node, registry, candidate, peer_id = setup_peer(
+        monkeypatch, tmp_path, capabilities=(capability,),
+        llm_manifest=manifest,
+    )
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
+    assert result["enrolled"] == 0
+    assert peer_id not in node.peers
+    assert "llm_manifest" not in saved
