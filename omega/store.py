@@ -844,6 +844,24 @@ class Store:
                 if parent is None:
                     raise RuntimeError("PLAN_PARENT_TASK_MISSING")
                 auth = json.loads(parent["intent_json"])
+                expires_at = datetime.fromisoformat(auth["expires_at"])
+                if expires_at.tzinfo is None or expires_at <= datetime.now(timezone.utc):
+                    for pending in list(plan["steps"]):
+                        if pending["state"] == "PENDING":
+                            plan = transition_step(plan, pending["id"], "BLOCKED")
+                    digest = plan_digest(plan)
+                    plan["digest"] = digest
+                    raw = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                    self.db.execute(
+                        "UPDATE task_plan SET plan_json=?,plan_digest=?,updated_at=? WHERE id=? AND owner=?",
+                        (raw, digest, now_iso(), plan_id, owner),
+                    )
+                    self.db.execute("COMMIT")
+                    self.audit(
+                        owner, "TASK_PLAN_AUTHORITY_EXPIRED", plan_id,
+                        decision="BLOCK_PENDING_STEPS",
+                    )
+                    return []
                 for step_id in ready_steps(plan):
                     step = next(item for item in plan["steps"] if item["id"] == step_id)
                     capability = step["capability"]
