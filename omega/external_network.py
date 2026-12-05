@@ -549,6 +549,25 @@ def build_network(state_dir: str | Path | None = None) -> ExternalNetwork:
             raise RuntimeError("NETWORK_DISCOVERY_CONFIG_INVALID")
         config = loaded
     sources: list[DiscoverySource] = []
+    tor_only = os.environ.get("IAO_FEDERATION_TOR_ONLY", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+    onion_feeds = config.get("tor_onion_feeds", [])
+    if tor_only:
+        # Fail closed: the Python libp2p DHT adapter currently dials public
+        # multiaddrs directly. Do not silently leak around Tor-only policy.
+        if not isinstance(onion_feeds, list) or not onion_feeds:
+            raise RuntimeError("TOR_ONLY_REQUIRES_ONION_DIRECTORY")
+        from omega.federation_transport import _tor_proxy
+        _tor_proxy()  # validate a loopback SOCKS5 endpoint before starting discovery
+        try:
+            import socks  # noqa: F401
+        except ImportError as exc:
+            raise RuntimeError("TOR_SOCKS_DEPENDENCY_MISSING") from exc
+        sources.append(TorOnionDirectories(onion_feeds))
+        sources.append(LocalP2PInventory(state))
+        return ExternalNetwork(state, sources)
+
     github = config.get("github", {})
     if not isinstance(github, dict):
         github = {}
@@ -560,7 +579,6 @@ def build_network(state_dir: str | Path | None = None) -> ExternalNetwork:
     directories = config.get("signed_directories", [])
     if isinstance(directories, list) and directories:
         sources.append(SignedHTTPSDirectories(directories))
-    onion_feeds = config.get("tor_onion_feeds", [])
     if isinstance(onion_feeds, list) and onion_feeds:
         sources.append(TorOnionDirectories(onion_feeds))
     sources.append(LocalP2PInventory(state))
