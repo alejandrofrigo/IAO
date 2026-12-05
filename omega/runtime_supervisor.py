@@ -89,6 +89,18 @@ def main() -> int:
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
 
+    # Create durable auth/audit keys before either child process starts.
+    # If the mounted state volume is unavailable or unsafe, fail closed.
+    try:
+        from omega.runtime_secrets import ensure_runtime_secrets
+
+        state_dir = os.environ.get("IAO_STATE_DIR", "/var/lib/iao")
+        secret_result = ensure_runtime_secrets(state_dir)
+        _log("RUNTIME_SECRETS_READY", names=secret_result["generated_or_loaded"])
+    except Exception as exc:
+        _log("RUNTIME_SECRETS_FAILED", reason=getattr(exc, "args", ["INITIALIZATION_FAILED"])[0])
+        return 1
+
     host = os.environ.get("HOST", "0.0.0.0")
     port = str(int(os.environ.get("PORT", "8000")))
     api_command = [
