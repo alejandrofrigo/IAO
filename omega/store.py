@@ -34,6 +34,12 @@ CREATE TABLE IF NOT EXISTS memory(
   value TEXT NOT NULL, provenance TEXT NOT NULL, consent_at TEXT NOT NULL, created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL, expires_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_memory_owner ON memory(owner, created_at);
+CREATE TABLE IF NOT EXISTS task_plan(
+  id TEXT PRIMARY KEY, owner TEXT NOT NULL, parent_task_id TEXT,
+  plan_json TEXT NOT NULL, plan_digest TEXT NOT NULL,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  UNIQUE(owner, id));
+CREATE INDEX IF NOT EXISTS idx_task_plan_owner ON task_plan(owner, created_at);
 CREATE TABLE IF NOT EXISTS audit_event(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, event_type TEXT NOT NULL, subject TEXT NOT NULL,
   details TEXT NOT NULL, previous_hash TEXT NOT NULL, event_hash TEXT NOT NULL UNIQUE);
@@ -641,6 +647,81 @@ class Store:
     def tool_executions(self, task_id: str) -> list[dict[str, Any]]:
         with self.lock:
             return [dict(r) for r in self.db.execute("SELECT * FROM tool_execution WHERE task_id=?", (task_id,)).fetchall()]
+
+    # ---- durable task plans ----
+    def create_plan(self, plan_id: str, owner: str, plan: dict[str, Any],
+                    parent_task_id: str | None = None) -> bool:
+        """Persist a canonical, immutable plan once for its owner."""
+        if not isinstance(plan_id, str) or not 1 <= len(plan_id) <= 128:
+            raise ValueError("INVALID_PLAN_ID")
+        if not isinstance(owner, str) or not owner:
+            raise ValueError("INVALID_PLAN_OWNER")
+        import hashlib
+        raw = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        if plan.get("digest") != digest:
+            raise ValueError("PLAN_DIGEST_MISMATCH")
+        ts = now_iso()
+        with self.lock:
+            try:
+                self.db.execute(
+                    "INSERT INTO task_plan(id,owner,parent_task_id,plan_json,plan_digest,created_at,updated_at) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    (plan_id, owner, parent_task_id, raw, digest, ts, ts),
+                )
+                return True
+            except sqlite3.IntegrityError:
+                return False
+
+    def get_plan(self, plan_id: str, owner: str) -> dict[str, Any] | None:
+        """Read only the authenticated owner's plan and verify its stored digest."""
+        import hashlib
+        with self.lock:
+            row = self.db.execute(
+                "SELECT plan_json,plan_digest FROM task_plan WHERE id=? AND owner=?",
+                (plan_id, owner),
+            ).fetchone()
+        if row is None:
+            return None
+        raw = row["plan_json"]
+        if hashlib.sha256(raw.encode("utf-8")).hexdigest() != row["plan_digest"]:
+            raise RuntimeError("PERSISTED_PLAN_INTEGRITY_FAILURE")
+        plan = json.loads(raw)
+        if plan.get("digest") != row["plan_digest"]:
+            raise RuntimeError("PERSISTED_PLAN_INTEGRITY_FAILURE")
+        return plan
+
+    def update_plan_step(self, plan_id: str, owner: str, step_id: str,
+                         new_state: str, expected_digest: str) -> dict[str, Any]:
+        """CAS-update one step; dependency and state rules are enforced centrally."""
+        from omega.task_planner import transition_step
+        with self.lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self.db.execute(
+                    "SELECT plan_json,plan_digest FROM task_plan WHERE id=? AND owner=?",
+                    (plan_id, owner),
+                ).fetchone()
+                if row is None:
+                    raise KeyError("PLAN_NOT_FOUND")
+                if row["plan_digest"] != expected_digest:
+                    raise RuntimeError("PLAN_CONCURRENT_UPDATE")
+                current = json.loads(row["plan_json"])
+                updated = transition_step(current, step_id, new_state)
+                raw = json.dumps(updated, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+                updated["digest"] = digest
+                raw = json.dumps(updated, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                self.db.execute(
+                    "UPDATE task_plan SET plan_json=?,plan_digest=?,updated_at=? WHERE id=? AND owner=?",
+                    (raw, digest, now_iso(), plan_id, owner),
+                )
+                self.db.execute("COMMIT")
+                return updated
+            except BaseException:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
 
     # ---- memory (explicit consent, owner-scoped, hard delete) ----
     def memory_add(self, owner: str, mtype: str, value: str, provenance: str, now: str, expires: str | None) -> str:
