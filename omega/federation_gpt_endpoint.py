@@ -58,7 +58,9 @@ def _model_ids(adapter) -> list[str]:
     if len(set(values)) != len(values):
         return []
     actual = getattr(adapter, "model_id", None)
-    if isinstance(actual, str) and actual and any(item != actual for item in values):
+    if not isinstance(actual, str) or not actual:
+        return []
+    if any(item != actual for item in values):
         # A single local adapter cannot truthfully advertise model IDs it cannot serve.
         return []
     return values
@@ -147,7 +149,7 @@ def handle_chat_completion(service, payload: object, *, client_ip: str) -> tuple
         clean.append({"role": item["role"], "content": text})
     if total > MAX_PROMPT_CHARS or clean[-1]["role"] != "user":
         return 400, {"error": {"message": "PROMPT_LIMIT_OR_ORDER_INVALID", "type": "invalid_request_error"}}
-    if not isinstance(client_ip, str) or not client_ip or not _rate_allowed(client_ip):
+    if not isinstance(client_ip, str) or not 1 <= len(client_ip) <= 128 or not _rate_allowed(client_ip):
         return 429, {"error": {"message": "RATE_LIMITED", "type": "rate_limit_error"}}
     try:
         metadata_chat = getattr(adapter, "chat_with_metadata", None)
