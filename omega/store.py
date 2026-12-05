@@ -851,6 +851,11 @@ class Store:
                         plan = transition_step(plan, step_id, "READY")
                         plan = transition_step(plan, step_id, "RUNNING")
                         queued.append(task_id)
+                        self.audit(
+                            owner, "TASK_PLAN_CHILD_QUEUED", task_id,
+                            plan_id=plan_id, step_id=step_id,
+                            capability=capability,
+                        )
                     else:
                         self.db.execute(
                             "INSERT OR IGNORE INTO task_plan_step(plan_id,step_id,task_id,owner) VALUES(?,?,?,?)",
