@@ -530,6 +530,12 @@ def main() -> None:
             recovered_count=len(recovered),
             decision="FAIL_CLOSED",
         )
+    plan_reconciliation = service.store.reconcile_ready_plans()
+    service.store.audit(
+        "system", "TASK_PLAN_STARTUP_RECONCILIATION", "task_worker",
+        plans_checked=plan_reconciliation["plans_checked"],
+        tasks_scheduled=plan_reconciliation["tasks_scheduled"],
+    )
 
     def request_stop(*_: object) -> None:
         worker.stop()
