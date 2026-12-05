@@ -69,8 +69,6 @@ def test_gemini_openai_compatible_gateway_uses_secret_and_records_safe_metadata(
 
 
 def test_router_model_adapter_falls_back_to_configured_model(monkeypatch):
-    from omega.adapters.model import ModelError
-
     class Fallback:
         def chat(self, messages):
             assert messages[-1]["role"] == "user"
