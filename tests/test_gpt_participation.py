@@ -59,3 +59,44 @@ def test_gpt_node_cannot_submit_another_nodes_task(tmp_path):
                            requested_by="operator:" + "d" * 32)
     with pytest.raises(ValueError, match="NOT_FOUND"):
         bridge.submit_result(b["credential"], task["task_id"], "stolen result")
+
+
+def test_multi_gpt_round_dispatches_to_distinct_opted_in_nodes_and_collects_answers(tmp_path):
+    bridge = GPTParticipationBridge(tmp_path / "bridge.sqlite3")
+    nodes = []
+    for name in ("GPT Alpha", "GPT Beta", "GPT Gamma"):
+        invitation = bridge.create_invitation(name, ["reasoning.respond"])
+        nodes.append(bridge.accept_invitation(invitation["invitation_token"]))
+    round_info = bridge.dispatch_round("reasoning.respond", "Independently assess this design",
+                                       requested_by="operator:" + "e" * 32,
+                                       min_responses=2, max_nodes=3)
+    assert round_info["dispatched_nodes"] == 3
+    assert len({item["node_id"] for item in round_info["tasks"]}) == 3
+    for node in nodes[:2]:
+        claimed = bridge.claim(node["credential"])
+        assert claimed["status"] == "claimed"
+        bridge.submit_result(node["credential"], claimed["task"]["task_id"], node["name"] + " assessment")
+    collected = bridge.get_round(round_info["round_id"])
+    assert collected["state"] == "SUCCEEDED"
+    assert collected["response_count"] == 2
+    assert {item["answer"] for item in collected["results"] if item["answer"]} == {
+        "GPT Alpha assessment", "GPT Beta assessment"
+    }
+
+
+def test_multi_gpt_round_requires_consented_minimum_and_survives_reopen(tmp_path):
+    database = tmp_path / "bridge.sqlite3"
+    bridge = GPTParticipationBridge(database)
+    invite = bridge.create_invitation("Only one", ["reasoning.respond"])
+    bridge.accept_invitation(invite["invitation_token"])
+    with pytest.raises(ValueError, match="INSUFFICIENT_OPTED_IN"):
+        bridge.dispatch_round("reasoning.respond", "Need consensus",
+                              requested_by="operator:" + "f" * 32, min_responses=2)
+    second = bridge.create_invitation("Second", ["reasoning.respond"])
+    bridge.accept_invitation(second["invitation_token"])
+    created = bridge.dispatch_round("reasoning.respond", "Durable round",
+                                    requested_by="operator:" + "f" * 32,
+                                    min_responses=2, max_nodes=2)
+    reopened = GPTParticipationBridge(database)
+    assert reopened.get_round(created["round_id"])["state"] == "COLLECTING"
+    assert reopened.get_round(created["round_id"])["dispatched_nodes"] == 2

@@ -661,6 +661,53 @@ async def gpt_node_dispatch(node_id: str, request: Request):
 
 
 
+@app.post("/v1/gpt-nodes/rounds")
+async def gpt_node_round_dispatch(request: Request):
+    """Fan one reasoning request out to independently opted-in GPT Actions."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        data = await _device_json(request)
+        if not isinstance(data, dict):
+            return _federation_json(400, {"error": "INVALID_GPT_ROUND"})
+        result = _gpt_participation_bridge().dispatch_round(
+            data.get("capability"), data.get("prompt"), requested_by=principal.subject,
+            min_responses=data.get("min_responses", 2), max_nodes=data.get("max_nodes", 8),
+            ttl_seconds=data.get("ttl_seconds", 3600),
+        )
+        service.store.audit(principal.subject, "GPT_NODE_ROUND_QUEUED", result["round_id"],
+                            capability=result["capability"], dispatched_nodes=result["dispatched_nodes"],
+                            min_responses=result["min_responses"])
+        return _federation_json(202, result)
+    except ValueError as exc:
+        return _federation_json(400, {"error": str(exc)[:96]})
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except Exception:
+        return _federation_json(503, {"error": "GPT_NODE_ROUND_DISPATCH_UNAVAILABLE"})
+
+
+@app.get("/v1/gpt-nodes/rounds/{round_id}")
+def gpt_node_round_result(round_id: str, request: Request):
+    """Return actual independent responses for operator-side synthesis."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        result = _gpt_participation_bridge().get_round(round_id)
+        service.store.audit(principal.subject, "GPT_NODE_ROUND_RESULT_READ", round_id,
+                            state=result["state"], response_count=result["response_count"])
+        return _federation_json(200, result)
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except ValueError as exc:
+        return _federation_json(404, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(503, {"error": "GPT_NODE_ROUND_READ_UNAVAILABLE"})
+
 @app.get("/v1/gpt-nodes/tasks/{task_id}")
 def gpt_node_task_result(task_id: str, request: Request):
     """Operator retrieves the answer so IAOGPT can synthesize independent nodes."""
