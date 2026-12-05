@@ -51,6 +51,22 @@ def test_provisional_or_unenrolled_peer_is_never_called(tmp_path):
     assert federation_llm.providers(registry_path=registry, peer_store_path=store) == []
 
 
+def test_expired_peer_lease_is_never_called(tmp_path):
+    registry, store = _fixtures(tmp_path)
+    data = json.loads(store.read_text(encoding="utf-8"))
+    data["peers"][0]["lease_expires_at"] = 1
+    store.write_text(json.dumps(data), encoding="utf-8")
+    assert federation_llm.providers(registry_path=registry, peer_store_path=store) == []
+
+
+def test_candidate_must_have_enrolled_state(tmp_path):
+    registry, store = _fixtures(tmp_path)
+    data = json.loads(registry.read_text(encoding="utf-8"))
+    data["candidates"]["candidate"]["status"] = "PROVISIONAL_MEMBER"
+    registry.write_text(json.dumps(data), encoding="utf-8")
+    assert federation_llm.providers(registry_path=registry, peer_store_path=store) == []
+
+
 def test_revoked_peer_is_never_called(tmp_path):
     registry, store = _fixtures(tmp_path)
     data = json.loads(store.read_text(encoding="utf-8"))
