@@ -1,6 +1,8 @@
 name: IAOGPT GitHub Execution Node
 
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       qualification:
