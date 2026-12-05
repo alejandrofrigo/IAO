@@ -169,19 +169,28 @@ import socket, sys
 host = sys.argv[1]
 s = socket.create_connection(("127.0.0.1", 9050), timeout=30)
 s.settimeout(120)
+def recv_exact(count):
+    data = b""
+    while len(data) < count:
+        chunk = s.recv(count - len(data))
+        if not chunk:
+            raise SystemExit("TOR_SOCKS_EARLY_DISCONNECT")
+        data += chunk
+    return data
 s.sendall(b"\x05\x01\x00")
-if s.recv(2) != b"\x05\x00":
+if recv_exact(2) != b"\x05\x00":
     raise SystemExit("TOR_SOCKS_NEGOTIATION_FAILED")
 name = host.encode("ascii")
 s.sendall(b"\x05\x01\x00\x03" + bytes([len(name)]) + name + b"\x00\x50")
-head = s.recv(4)
-if len(head) != 4 or head[1] != 0:
+head = recv_exact(4)
+if head[1] != 0:
     raise SystemExit("TOR_ONION_CONNECT_FAILED")
 atyp = head[3]
 if atyp == 1:
     recv_exact(4)
 elif atyp == 3:
-    n = recv_exact(1)[0]; recv_exact(n)
+    n = recv_exact(1)[0]
+    recv_exact(n)
 elif atyp == 4:
     recv_exact(16)
 recv_exact(2)
@@ -189,7 +198,8 @@ s.sendall(("GET /health/live HTTP/1.1\r\nHost: " + host + "\r\nConnection: close
 response = b""
 while len(response) < 4096:
     chunk = s.recv(1024)
-    if not chunk: break
+    if not chunk:
+        break
     response += chunk
 s.close()
 line = response.split(b"\r\n", 1)[0]
