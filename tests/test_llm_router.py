@@ -65,3 +65,22 @@ def test_gemini_openai_compatible_gateway_uses_secret_and_records_safe_metadata(
     assert result["model_identity"]["provider_id"] == "gemini"
     assert result["model_identity"]["configured_model"] == "gemini-2.5-flash"
     assert "test-gemini-secret-never-persist" not in state.read_text(encoding="utf-8")
+
+
+
+def test_router_model_adapter_falls_back_to_configured_model(monkeypatch):
+    from omega.adapters.model import ModelError
+
+    class Fallback:
+        def chat(self, messages):
+            assert messages[-1]["role"] == "user"
+            return "Local configured model response"
+
+    monkeypatch.setattr(
+        llm_router, "chat_with_metadata",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("provider down")),
+    )
+    adapter = llm_router.RouterModelAdapter(fallback=Fallback())
+    result = adapter.chat_with_metadata([{"role": "user", "content": "hello"}])
+    assert result["reply"] == "Local configured model response"
+    assert result["model_identity"]["identity_status"] == "local_fallback"
