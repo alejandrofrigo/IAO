@@ -114,7 +114,7 @@ def _validated_llm_manifest(publication: dict[str, Any], origin: str) -> dict[st
         and parsed.port in (None, 80)
     )
     if (not (public_https or onion_http) or parsed.username or parsed.password
-            or parsed.path != "/v1/chat/completions" or parsed.query or parsed.fragment):
+            or parsed.path != "/fed/v1/llm/chat/completions" or parsed.query or parsed.fragment):
         raise ValueError("LLM_ENDPOINT_ORIGIN_MISMATCH")
     if onion_http:
         from omega.federation_transport import _parse_onion_url
