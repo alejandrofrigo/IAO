@@ -286,6 +286,16 @@ class RouterModelAdapter:
     def __init__(self, fallback=None):
         self.fallback = fallback
 
+    @property
+    def is_configured(self):
+        """True only when a local model or a verified federated peer is available."""
+        if self.fallback is not None:
+            return True
+        try:
+            return bool(providers())
+        except Exception:
+            return False
+
     def _prepare(self, messages):
         from omega.adapters.model import ModelError, SYSTEM_PROMPT
 
@@ -328,6 +338,10 @@ class RouterModelAdapter:
                     }
                 except Exception:
                     pass
+            # Preserve the API's explicit unconfigured state; do not disguise
+            # a missing provider as a transient upstream outage.
+            if not self.is_configured:
+                raise ModelError("MODEL_ADAPTER_NOT_CONFIGURED", 503) from None
             # Never pass provider response bodies, credentials, or prompts
             # into service errors or audit records.
             raise ModelError("PROVIDER_UNAVAILABLE", 503) from None
