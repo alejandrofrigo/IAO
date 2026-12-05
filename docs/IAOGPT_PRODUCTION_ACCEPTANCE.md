@@ -18,6 +18,20 @@ This document defines what “IAOGPT is GPT in production” means operationally
 | Transport security | Deployed P2P/Tor transport is reachable and authenticated end-to-end; peer keys and revocation state persist | Image build or local SOCKS listener |
 | Auditability | HMAC-protected ledger records state transitions and exchange identifiers/hashes; integrity verification passes after restart | Log messages without integrity validation |
 
+## GPT model runtime
+
+The direct model adapter supports OpenAI's HTTPS Chat Completions API as
+`MODEL_ADAPTER=openai`, `MODEL_ID=<approved model id>`, and
+`OPENAI_API_KEY` supplied through the protected runtime environment. The
+adapter uses the fixed `api.openai.com` host, bearer authentication, bounded
+request/response sizes, TLS verification, redirects disabled, and typed errors.
+The key is never stored in provider health state or audit records.
+
+A contract test with an injected fake transport verifies request construction
+and response parsing; it is not a live OpenAI inference test. Production GPT
+reasoning is accredited only after a real request succeeds using an authorized
+API key on the deployed IAOGPT runtime.
+
 ## Release gates
 
 All gates are mandatory for the integral production claim:
