@@ -40,6 +40,7 @@ _PROVIDERS: dict[str, tuple[str, str, str]] = {
     "gemini": ("generativelanguage.googleapis.com", "/v1beta/models/{model}:generateContent", "x-goog-api-key"),
     "groq": ("api.groq.com", "/openai/v1/chat/completions", "Authorization"),
     "deepseek": ("api.deepseek.com", "/chat/completions", "Authorization"),
+    "openai": ("api.openai.com", "/v1/chat/completions", "Authorization"),
 }
 _MODEL_ID_RE = re.compile(r"(?=.{1,80}\Z)[A-Za-z0-9._:-]+(?:/[A-Za-z0-9._:-]+)*")
 MAX_RESPONSE_BYTES = 1_000_000
@@ -115,7 +116,7 @@ class HttpsModelAdapter:
         if not msgs or msgs[-1]["role"] != "user" or sum(len(m["content"]) for m in msgs) > self.limits.max_prompt_chars:
             raise ModelError("INVALID_PROMPT", 400)
         headers = {"content-type": "application/json"}
-        if self.provider in {"groq", "deepseek"}:
+        if self.provider in {"openai", "groq", "deepseek"}:
             headers[auth] = f"Bearer {self._key}"
         else:
             headers[auth] = self._key
@@ -130,7 +131,7 @@ class HttpsModelAdapter:
                 "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *msgs],
                 "max_completion_tokens": self.limits.max_output_tokens,
             }
-        elif self.provider == "deepseek":
+        elif self.provider in {"openai", "deepseek"}:
             payload = {
                 "model": self.model_id,
                 "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *msgs],
@@ -172,7 +173,7 @@ class HttpsModelAdapter:
             data = json.loads(raw)
             if self.provider == "anthropic":
                 text = "".join(b["text"] for b in data["content"] if b.get("type") == "text")
-            elif self.provider in {"groq", "deepseek"}:
+            elif self.provider in {"openai", "groq", "deepseek"}:
                 text = data["choices"][0]["message"]["content"]
             else:
                 text = "".join(p["text"] for p in data["candidates"][0]["content"]["parts"] if "text" in p)
@@ -192,7 +193,7 @@ def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
         return None
     if mode:
         if mode not in _PROVIDERS:
-            raise ValueError("MODEL_ADAPTER must be disabled, anthropic, gemini, groq, or deepseek")
+            raise ValueError("MODEL_ADAPTER must be disabled, openai, anthropic, gemini, groq, or deepseek")
         if legacy_provider and legacy_provider != mode:
             raise ValueError("MODEL_ADAPTER and MODEL_PROVIDER must match")
         provider = mode
@@ -208,6 +209,7 @@ def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
             "gemini": "GEMINI_API_KEY",
             "groq": "GROQ_API_KEY",
             "deepseek": "DEEPSEEK_API_KEY",
+            "openai": "OPENAI_API_KEY",
         }.get(provider, ""), "")
     return HttpsModelAdapter(
         provider, env.get("MODEL_ID", ""), provider_key,
