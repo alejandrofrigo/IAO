@@ -39,6 +39,7 @@ _PROVIDERS: dict[str, tuple[str, str, str]] = {
     "anthropic": ("api.anthropic.com", "/v1/messages", "x-api-key"),
     "gemini": ("generativelanguage.googleapis.com", "/v1beta/models/{model}:generateContent", "x-goog-api-key"),
     "groq": ("api.groq.com", "/openai/v1/chat/completions", "Authorization"),
+    "deepseek": ("api.deepseek.com", "/chat/completions", "Authorization"),
 }
 _MODEL_ID_RE = re.compile(r"(?=.{1,80}\Z)[A-Za-z0-9._:-]+(?:/[A-Za-z0-9._:-]+)*")
 MAX_RESPONSE_BYTES = 1_000_000
@@ -185,7 +186,7 @@ def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
         return None
     if mode:
         if mode not in _PROVIDERS:
-            raise ValueError("MODEL_ADAPTER must be disabled, anthropic, gemini, or groq")
+            raise ValueError("MODEL_ADAPTER must be disabled, anthropic, gemini, groq, or deepseek")
         if legacy_provider and legacy_provider != mode:
             raise ValueError("MODEL_ADAPTER and MODEL_PROVIDER must match")
         provider = mode
@@ -194,7 +195,15 @@ def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
 
     if not provider or provider == "disabled":
         return None
+    provider_key = env.get("MODEL_API_KEY", "")
+    if not provider_key:
+        provider_key = env.get({
+            "anthropic": "ANTHROPIC_API_KEY",
+            "gemini": "GEMINI_API_KEY",
+            "groq": "GROQ_API_KEY",
+            "deepseek": "DEEPSEEK_API_KEY",
+        }.get(provider, ""), "")
     return HttpsModelAdapter(
-        provider, env.get("MODEL_ID", ""), env.get("MODEL_API_KEY", ""),
+        provider, env.get("MODEL_ID", ""), provider_key,
         AdapterLimits(timeout_seconds=float(env.get("MODEL_TIMEOUT_SECONDS", "30")),
                       max_output_tokens=int(env.get("MODEL_MAX_OUTPUT_TOKENS", "1024"))))
