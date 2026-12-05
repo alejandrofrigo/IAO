@@ -124,6 +124,8 @@ identity = state / "operator-identity.sqlite3"
 device = state / "device-authority.sqlite3"
 anchor_dir = state / "identity-trust"
 federation_key = state / "federation-node-ed25519.key"
+if anchor_dir.is_symlink() or not anchor_dir.is_dir():
+    raise SystemExit("IDENTITY_ROLLBACK_DIRECTORY_INVALID")
 for p in (identity, device, anchor_dir / "identity.anchor", anchor_dir / "identity.key", federation_key):
     if p.is_symlink() or not p.is_file():
         raise SystemExit("PERSISTENT_IDENTITY_COMPONENT_MISSING:" + p.name)
@@ -142,7 +144,8 @@ anchor.key_path = anchor_dir / "identity.key"
 record = anchor._read_record()
 if record["state"] != state_snapshot:
     raise SystemExit("IDENTITY_ROLLBACK_ANCHOR_STATE_MISMATCH")
-if (anchor_dir / "identity.anchor.pending").exists():
+pending = anchor_dir / "identity.anchor.pending"
+if pending.exists() or pending.is_symlink():
     raise SystemExit("IDENTITY_ROLLBACK_TRANSITION_PENDING")
 print(json.dumps({
   "state": "VERIFIED_EXISTING_IDENTITY",
