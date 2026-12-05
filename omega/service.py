@@ -1213,12 +1213,6 @@ class OmegaService:
             )
             raise ApiError(400, code) from None
 
-        day = datetime.fromtimestamp(
-            self.clock(), timezone.utc
-        ).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-        if self.store.count_tasks_since(pr.subject, day) + len(plan["steps"]) + 1 > self.quota:
-            raise ApiError(429, "QUOTA_EXCEEDED")
-
         task_key = "plan:" + idem
         previous = self.store.get_task_by_idempotency(pr.subject, task_key)
         if previous is not None:
@@ -1229,6 +1223,11 @@ class OmegaService:
             if previous["state"] != "AUTHORIZED":
                 raise ApiError(409, "PLAN_PARENT_NOT_AUTHORIZED")
         else:
+            day = datetime.fromtimestamp(
+                self.clock(), timezone.utc
+            ).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+            if self.store.count_tasks_since(pr.subject, day) + len(plan["steps"]) + 1 > self.quota:
+                raise ApiError(429, "QUOTA_EXCEEDED")
             parent_task_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"iao-plan-root:{pr.subject}:{idem}"))
             plan_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"iao-plan:{pr.subject}:{idem}"))
             expires = datetime.fromtimestamp(
