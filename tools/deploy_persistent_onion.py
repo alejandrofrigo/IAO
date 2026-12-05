@@ -219,7 +219,7 @@ print(line.decode("ascii"))
 
 def wait_production_readiness(timeout: int = 900) -> dict:
     """Require every API production gate, not merely healthy containers."""
-    probe = r\'''
+    probe = r'''
 import json
 import urllib.error
 import urllib.request
@@ -236,7 +236,7 @@ try:
 except (UnicodeDecodeError, ValueError):
     payload = {"status": "invalid", "reason": "READINESS_RESPONSE_INVALID"}
 print(json.dumps({"http_status": status, "payload": payload}))
-\'''
+'''
     deadline = time.monotonic() + timeout
     last: dict = {}
     while time.monotonic() < deadline:
