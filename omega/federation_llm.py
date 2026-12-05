@@ -8,6 +8,7 @@ federation origin. Provisional inventory entries are never callable.
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
