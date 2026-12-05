@@ -1196,22 +1196,36 @@ class OmegaService:
         data = self._json(body)
         goal, steps = data.get("goal"), data.get("steps")
         budget = data.get("budget", {})
-        if not isinstance(budget, dict):
-            raise ApiError(400, "INVALID_PLAN_BUDGET")
+        planning_mode = data.get("planning_mode", "manual")
+        if not isinstance(budget, dict) or planning_mode not in {"manual", "gpt"}:
+            raise ApiError(400, "INVALID_PLAN_BUDGET_OR_MODE")
         granted = (set(pr.scopes) & set(ALLOWED_CAPABILITIES) & set(QUEUED_TOOL_ALLOWLIST)) | {"chat.generate"}
+        planner_identity: dict[str, str] = {}
+        requested_model_calls = budget.get("max_model_calls", 4)
+        execution_model_calls = requested_model_calls - 1 if planning_mode == "gpt" and isinstance(requested_model_calls, int) and not isinstance(requested_model_calls, bool) else requested_model_calls
         try:
-            plan = compile_plan(
-                goal, steps, allowed_capabilities=granted,
-                max_model_calls=budget.get("max_model_calls", 4),
-                timeout_seconds=budget.get("timeout_seconds", 180),
-            )
+            if planning_mode == "gpt":
+                from omega.task_planner import propose_plan
+                plan, planner_identity = propose_plan(
+                    goal, self.model,
+                    allowed_capabilities=granted,
+                    max_model_calls=execution_model_calls,
+                    timeout_seconds=budget.get("timeout_seconds", 180),
+                )
+            else:
+                plan = compile_plan(
+                    goal, steps, allowed_capabilities=granted,
+                    max_model_calls=requested_model_calls,
+                    timeout_seconds=budget.get("timeout_seconds", 180),
+                )
         except (TypeError, ValueError) as exc:
-            code = str(exc) if str(exc).startswith("PLAN_") or str(exc).startswith("INVALID_") else "INVALID_PLAN"
+            code = str(exc) if str(exc).startswith(("PLAN_", "INVALID_")) else "INVALID_PLAN"
             self.store.audit(
                 pr.subject, "TASK_PLAN_REJECTED", "plan_submission",
                 decision="DENY", reason=code,
+                planning_mode=planning_mode,
             )
-            raise ApiError(400, code) from None
+            raise ApiError(400 if code != "PLAN_MODEL_UNAVAILABLE" else 503, code) from None
 
         task_key = "plan:" + idem
         previous = self.store.get_task_by_idempotency(pr.subject, task_key)
@@ -1247,6 +1261,7 @@ class OmegaService:
                 "risk_class": "R0",
                 "budget": {
                     "max_model_calls": plan["budget"]["max_model_calls"],
+                    "planning_model_calls": 1 if planning_mode == "gpt" else 0,
                     "timeout_seconds": plan["budget"]["timeout_seconds"],
                 },
                 "termination_condition": "all plan steps terminal or blocked",
@@ -1288,6 +1303,8 @@ class OmegaService:
             parent_task_id=parent_task_id,
             step_count=len(plan["steps"]),
             plan_digest=plan["digest"],
+            planning_mode=planning_mode,
+            planner_model_identity=planner_identity,
         )
         persisted = self.store.get_plan(plan_id, pr.subject)
         return 202, {
@@ -1299,6 +1316,8 @@ class OmegaService:
                 for item in persisted["steps"]
             ],
             "idempotent_replay": previous is not None,
+            "planning_mode": planning_mode,
+            "planner_model_identity": planner_identity,
         }
 
     def _create_task(self, pr: Principal, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, Any]]:
