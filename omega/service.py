@@ -1252,38 +1252,38 @@ class OmegaService:
             raise ApiError(400 if code != "PLAN_MODEL_UNAVAILABLE" else 503, code) from None
 
         day = datetime.fromtimestamp(
-                self.clock(), timezone.utc
-            ).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+            self.clock(), timezone.utc
+        ).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
         if self.store.count_tasks_since(pr.subject, day) + len(plan["steps"]) + 1 > self.quota:
             raise ApiError(429, "QUOTA_EXCEEDED")
         parent_task_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"iao-plan-root:{pr.subject}:{idem}"))
-            plan_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"iao-plan:{pr.subject}:{idem}"))
-            expires = datetime.fromtimestamp(
-                self.clock() + self.ttl, timezone.utc
-            ).isoformat()
+        plan_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"iao-plan:{pr.subject}:{idem}"))
+        expires = datetime.fromtimestamp(
+            self.clock() + self.ttl, timezone.utc
+        ).isoformat()
         intent = {
-                "contract_version": "1.0",
-                "goal": goal,
-                "allowed_capabilities": sorted(granted),
-                "authorized_scopes": sorted(pr.scopes),
-                "input": {"plan_id": plan_id},
-                "request_digest": request_digest,
-                "operator_session_digest": self.operator_identity_authority.session_credential_digest(
-                    self._verified_bearer_token(headers)
-                ),
-                "operator_device_id": proof.get("device_id"),
-                "risk_class": "R0",
-                "budget": {
-                    "max_model_calls": plan["budget"]["max_model_calls"],
-                    "planning_model_calls": 1 if planning_mode == "gpt" else 0,
-                    "timeout_seconds": plan["budget"]["timeout_seconds"],
-                },
-                "termination_condition": "all plan steps terminal or blocked",
-                "policy_version": POLICY_VERSION,
-                "expires_at": expires,
-                "planning_mode": planning_mode,
-                "planner_model_identity": planner_identity,
-            }
+            "contract_version": "1.0",
+            "goal": goal,
+            "allowed_capabilities": sorted(granted),
+            "authorized_scopes": sorted(pr.scopes),
+            "input": {"plan_id": plan_id},
+            "request_digest": request_digest,
+            "operator_session_digest": self.operator_identity_authority.session_credential_digest(
+                self._verified_bearer_token(headers)
+            ),
+            "operator_device_id": proof.get("device_id"),
+            "risk_class": "R0",
+            "budget": {
+                "max_model_calls": plan["budget"]["max_model_calls"],
+                "planning_model_calls": 1 if planning_mode == "gpt" else 0,
+                "timeout_seconds": plan["budget"]["timeout_seconds"],
+            },
+            "termination_condition": "all plan steps terminal or blocked",
+            "policy_version": POLICY_VERSION,
+            "expires_at": expires,
+            "planning_mode": planning_mode,
+            "planner_model_identity": planner_identity,
+        }
         row, created = self.store.create_task(
             parent_task_id, pr.subject, intent, task_key
         )
