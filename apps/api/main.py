@@ -835,9 +835,58 @@ def gpt_node_task_result(task_id: str, request: Request):
         return _federation_json(503, {"error": "GPT_NODE_TASK_READ_UNAVAILABLE"})
 
 
+@app.get("/v1/gpt-node/presentation")
+def gpt_node_presentation():
+    """Public, read-only IAOGPT identity and capability presentation."""
+    from omega.gpt_participation import public_presentation
+    runtime_evidence = {
+        "inference_configured": False,
+        "model_id": None,
+        "evidence_level": "runtime_configuration_not_independent_model_attestation",
+    }
+    try:
+        service = _get_service()
+        model = getattr(service, "model", None)
+        configured = bool(
+            model is not None and getattr(model, "is_configured", True)
+        )
+        runtime_evidence["inference_configured"] = configured
+        runtime_evidence["model_id"] = (
+            str(getattr(model, "model_id", ""))[:120] or None
+        ) if configured else None
+    except Exception:
+        runtime_evidence["evidence_level"] = "runtime_unavailable_not_verified"
+    return _federation_json(200, public_presentation(runtime_evidence))
+
+
+@app.post("/v1/gpt-node/evaluate")
+async def gpt_node_evaluate_presentation(request: Request):
+    """An invited GPT records its evaluation; this alone never enrolls it."""
+    data = await _device_json(request)
+    if not isinstance(data, dict):
+        return _federation_json(400, {"error": "INVALID_PRESENTATION_EVALUATION"})
+    try:
+        result = _gpt_participation_bridge().evaluate_invitation(
+            _gpt_node_token(request),
+            decision=data.get("decision"),
+            rationale=data.get("rationale", ""),
+            accepted_capabilities=data.get("accepted_capabilities"),
+            limitations_acknowledged=data.get("limitations_acknowledged", False),
+            presented_sha256=data.get("presentation_sha256", ""),
+        )
+        return _federation_json(200, {
+            **result,
+            "notice": "Evaluation recorded; node remains inactive until a separate enrollment acceptance call.",
+        })
+    except ValueError as exc:
+        return _federation_json(400, {"error": str(exc)[:120]})
+    except Exception:
+        return _federation_json(503, {"error": "GPT_PRESENTATION_EVALUATION_UNAVAILABLE"})
+
+
 @app.post("/v1/gpt-node/enroll")
 def gpt_node_accept_invitation(request: Request):
-    """A GPT Action explicitly accepts a one-time operator invitation."""
+    """A GPT Action explicitly enrolls after evaluating and accepting IAOGPT presentation."""
     try:
         result = _gpt_participation_bridge().accept_invitation(_gpt_node_token(request))
         return _federation_json(201, {
@@ -845,6 +894,8 @@ def gpt_node_accept_invitation(request: Request):
             "credential": result["credential"], "credential_delivery": "shown_once",
             "name": result["name"], "capabilities": result["capabilities"],
             "trust": "credential_authenticated_not_model_attested",
+            "presentation_accepted": result["presentation_accepted"] == "true",
+            "enrollment_state": "ACTIVE_OPT_IN",
         })
     except ValueError as exc:
         return _federation_json(401, {"error": str(exc)[:96]})
