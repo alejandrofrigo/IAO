@@ -1,0 +1,65 @@
+name: IAOGPT persistent onion deployment
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      authorize_production_deploy:
+        description: Confirm deployment to the already-provisioned IAOGPT persistent host
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iaogpt-persistent-onion-production
+  cancel-in-progress: false
+
+jobs:
+  validate-deployment:
+    name: Validate persistent deployment controller
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout deployment source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile deployment controller
+        run: python -m py_compile tools/deploy_persistent_onion.py
+
+      - name: Validate production Compose topology without creating volumes
+        env:
+          IAOGPT_STATE_VOLUME: iaogpt-ci-placeholder
+        run: docker compose -p iaogpt-ci -f compose.production.yaml config --no-env-resolution --quiet
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.authorize_production_deploy == true
+    needs: validate-deployment
+    name: Deploy on persistent IAOGPT host
+    runs-on: [self-hosted, linux, x64, iaogpt-persistent]
+    timeout-minutes: 60
+    steps:
+      - name: Checkout deployment source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify existing identity and deploy API, Tor onion service and worker
+        run: python tools/deploy_persistent_onion.py

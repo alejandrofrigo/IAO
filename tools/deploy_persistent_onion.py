@@ -1,0 +1,287 @@
+"""Deploy IAOGPT on an already-provisioned persistent Linux host.
+
+This is intentionally fail-closed: it never creates a replacement federation or
+operator identity, and it refuses to deploy unless the existing state volume
+and authenticated identity rollback anchor can be verified.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPOSE_FILE = ROOT / "compose.production.yaml"
+API_ENV = Path("/etc/iao/api.env")
+WORKER_ENV = Path("/etc/iao/worker.env")
+LLM_CONFIG = Path("/etc/iao/llm-providers.json")
+PROJECT = os.environ.get("IAOGPT_COMPOSE_PROJECT", "iaogpt")
+API_IMAGE = "iao-api:production"
+
+
+def run(args: list[str], *, capture: bool = True, timeout: int = 900) -> str:
+    result = subprocess.run(
+        args, cwd=ROOT, text=True, capture_output=capture,
+        timeout=timeout, check=False,
+    )
+    if result.returncode:
+        detail = (result.stderr or result.stdout or "")[-3000:]
+        raise RuntimeError(f"COMMAND_FAILED:{args[0]}:{result.returncode}:{detail}")
+    return result.stdout.strip() if capture else ""
+
+
+def compose(*args: str, timeout: int = 900) -> str:
+    return run([
+        "docker", "compose", "-p", PROJECT, "-f", str(COMPOSE_FILE), *args,
+    ], timeout=timeout)
+
+
+def read_env(path: Path) -> dict[str, str]:
+    if path.is_symlink() or not path.is_file():
+        raise RuntimeError(f"REQUIRED_CONFIG_FILE_MISSING:{path}")
+    values: dict[str, str] = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            raise RuntimeError(f"INVALID_ENV_LINE:{path}")
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) or key in values:
+            raise RuntimeError(f"INVALID_OR_DUPLICATE_ENV_KEY:{path}")
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        values[key] = value
+    return values
+
+
+def write_public_origin(hostname: str) -> None:
+    lines = API_ENV.read_text(encoding="utf-8").splitlines()
+    updates = {
+        "IAO_FEDERATION_PUBLIC_ORIGIN": f"http://{hostname}",
+        "IAO_FEDERATION_PUBLIC_PEERING": "true",
+    }
+    seen: set[str] = set()
+    output: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if "=" in stripped and not stripped.startswith("#"):
+            key = stripped.split("=", 1)[0].strip()
+            if key in updates:
+                if key not in seen:
+                    output.append(f"{key}={updates[key]}")
+                    seen.add(key)
+                continue
+        output.append(line)
+    for key, value in updates.items():
+        if key not in seen:
+            output.append(f"{key}={value}")
+    temporary = API_ENV.with_suffix(".env.tmp")
+    temporary.write_text("\n".join(output) + "\n", encoding="utf-8")
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, API_ENV)
+    os.chmod(API_ENV, 0o600)
+
+
+def wait_health(service: str, timeout: int = 900) -> None:
+    deadline = time.monotonic() + timeout
+    container = compose("ps", "-q", service)
+    if not container:
+        raise RuntimeError(f"SERVICE_CONTAINER_MISSING:{service}")
+    while time.monotonic() < deadline:
+        status = run([
+            "docker", "inspect", "--format",
+            "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}",
+            container,
+        ])
+        if status == "healthy" or (service == "worker" and status == "running"):
+            return
+        if status in {"exited", "dead"}:
+            logs = compose("logs", "--tail", "80", service)
+            raise RuntimeError(f"SERVICE_EXITED:{service}:{logs[-5000:]}")
+        time.sleep(5)
+    logs = compose("logs", "--tail", "80", service)
+    raise RuntimeError(f"SERVICE_HEALTH_TIMEOUT:{service}:{logs[-5000:]}")
+
+
+def verify_existing_state(volume_name: str) -> dict:
+    # The container uses the built API image and checks the exact mounted volume.
+    # It verifies the HMAC rollback anchor against the live SQLite identity ledgers.
+    check = r'''
+import json, sqlite3
+from pathlib import Path
+from omega.identity_rollback_anchor import IdentityRollbackAnchor, capture_identity_state
+state = Path("/var/lib/iao")
+identity = state / "operator-identity.sqlite3"
+device = state / "device-authority.sqlite3"
+anchor_dir = state / "identity-trust"
+federation_key = state / "federation-node-ed25519.key"
+if anchor_dir.is_symlink() or not anchor_dir.is_dir():
+    raise SystemExit("IDENTITY_ROLLBACK_DIRECTORY_INVALID")
+for p in (identity, device, anchor_dir / "identity.anchor", anchor_dir / "identity.key", federation_key):
+    if p.is_symlink() or not p.is_file():
+        raise SystemExit("PERSISTENT_IDENTITY_COMPONENT_MISSING:" + p.name)
+if len(federation_key.read_bytes()) != 32:
+    raise SystemExit("PERSISTENT_FEDERATION_KEY_INVALID")
+for p in (identity, device):
+    with sqlite3.connect(f"file:{p}?mode=ro", uri=True) as db:
+        if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
+            raise SystemExit("IDENTITY_DATABASE_INTEGRITY_FAILED:" + p.name)
+state_snapshot = capture_identity_state(identity, device)
+if state_snapshot["active_root_count"] != 1 or state_snapshot["active_device_count"] != 1:
+    raise SystemExit("EXISTING_ROOT_AND_PRIMARY_DEVICE_REQUIRED")
+anchor = IdentityRollbackAnchor.__new__(IdentityRollbackAnchor)
+anchor.anchor_path = anchor_dir / "identity.anchor"
+anchor.key_path = anchor_dir / "identity.key"
+record = anchor._read_record()
+if record["state"] != state_snapshot:
+    raise SystemExit("IDENTITY_ROLLBACK_ANCHOR_STATE_MISMATCH")
+pending = anchor_dir / "identity.anchor.pending"
+if pending.exists() or pending.is_symlink():
+    raise SystemExit("IDENTITY_ROLLBACK_TRANSITION_PENDING")
+print(json.dumps({
+  "state": "VERIFIED_EXISTING_IDENTITY",
+  "active_root_count": state_snapshot["active_root_count"],
+  "active_primary_device_count": state_snapshot["active_device_count"],
+  "root_fingerprint": state_snapshot["root_fingerprint"],
+  "federation_node_key": "present",
+  "anchor_sequence": record["sequence"]
+}))
+'''
+    output = run([
+        "docker", "run", "--rm", "--network", "none",
+        "-v", f"{volume_name}:/var/lib/iao:ro",
+        "--entrypoint", "python", API_IMAGE, "-c", check,
+    ], timeout=120)
+    return json.loads(output.splitlines()[-1])
+
+
+def onion_health_check(hostname: str) -> None:
+    # Verify the actual v3 onion endpoint through Tor's SOCKS5 proxy, not merely
+    # the local API port or the existence of the hostname file.
+    probe = r'''
+import socket, sys
+host = sys.argv[1]
+s = socket.create_connection(("127.0.0.1", 9050), timeout=30)
+s.settimeout(120)
+def recv_exact(count):
+    data = b""
+    while len(data) < count:
+        chunk = s.recv(count - len(data))
+        if not chunk:
+            raise SystemExit("TOR_SOCKS_EARLY_DISCONNECT")
+        data += chunk
+    return data
+s.sendall(b"\x05\x01\x00")
+if recv_exact(2) != b"\x05\x00":
+    raise SystemExit("TOR_SOCKS_NEGOTIATION_FAILED")
+name = host.encode("ascii")
+s.sendall(b"\x05\x01\x00\x03" + bytes([len(name)]) + name + b"\x00\x50")
+head = recv_exact(4)
+if head[1] != 0:
+    raise SystemExit("TOR_ONION_CONNECT_FAILED")
+atyp = head[3]
+if atyp == 1:
+    recv_exact(4)
+elif atyp == 3:
+    n = recv_exact(1)[0]
+    recv_exact(n)
+elif atyp == 4:
+    recv_exact(16)
+recv_exact(2)
+s.sendall(("GET /health/live HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n").encode("ascii"))
+response = b""
+while len(response) < 4096:
+    chunk = s.recv(1024)
+    if not chunk:
+        break
+    response += chunk
+s.close()
+line = response.split(b"\r\n", 1)[0]
+if b" 200 " not in line:
+    raise SystemExit("ONION_HTTP_LIVENESS_FAILED:" + line.decode("ascii", "replace"))
+print(line.decode("ascii"))
+'''
+    run([
+        "docker", "compose", "-p", PROJECT, "-f", str(COMPOSE_FILE),
+        "exec", "-T", "api", "python", "-c", probe, hostname,
+    ], timeout=180)
+
+
+def main() -> int:
+    if os.name != "posix" or not shutil.which("docker"):
+        raise RuntimeError("PERSISTENT_LINUX_DOCKER_HOST_REQUIRED")
+    if not COMPOSE_FILE.is_file():
+        raise RuntimeError("PRODUCTION_COMPOSE_FILE_MISSING")
+    api_env = read_env(API_ENV)
+    worker_env = read_env(WORKER_ENV)
+    if api_env.get("APP_ENV") != "production":
+        raise RuntimeError("APP_ENV_PRODUCTION_REQUIRED")
+    for name, values in (("api", api_env), ("worker", worker_env)):
+        if len(values.get("OMEGA_TOKEN_KEY", "")) < 32 or len(values.get("AUDIT_HMAC_KEY", "")) < 32:
+            raise RuntimeError(f"PRODUCTION_KEYS_INVALID:{name}")
+    if api_env["OMEGA_TOKEN_KEY"] != worker_env["OMEGA_TOKEN_KEY"] or api_env["AUDIT_HMAC_KEY"] != worker_env["AUDIT_HMAC_KEY"]:
+        raise RuntimeError("API_WORKER_KEY_MISMATCH")
+    if LLM_CONFIG.is_symlink() or not LLM_CONFIG.is_file():
+        raise RuntimeError("LLM_PROVIDER_CONFIG_MISSING")
+    json.loads(LLM_CONFIG.read_text(encoding="utf-8"))
+    run(["docker", "info"], timeout=60)
+
+    state_volume = os.environ.get("IAOGPT_STATE_VOLUME", "").strip()
+    if not state_volume:
+        raise RuntimeError("IAOGPT_STATE_VOLUME_MUST_NAME_THE_EXISTING_IDENTITY_VOLUME")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", state_volume):
+        raise RuntimeError("IAOGPT_STATE_VOLUME_NAME_INVALID")
+    config = json.loads(compose("config", "--format", "json"))
+    configured_state_volume = config["volumes"]["iao-state"].get("name")
+    if configured_state_volume != state_volume:
+        raise RuntimeError("COMPOSE_STATE_VOLUME_DOES_NOT_MATCH_EXPLICIT_IDENTITY_VOLUME")
+    run(["docker", "volume", "inspect", state_volume], timeout=30)
+    compose("build", "api", "worker", "tor", timeout=1800)
+
+    identity = verify_existing_state(state_volume)
+    # Existing IAOGPT identity is now verified. Only now may services start.
+    compose("up", "-d", "api", "tor", timeout=600)
+    wait_health("api")
+    wait_health("tor")
+
+    hostname = compose("exec", "-T", "tor", "python3", "-c",
+        "from pathlib import Path; print(Path('/var/lib/tor/iao/hostname').read_text().strip())")
+    if not re.fullmatch(r"[a-z2-7]{56}\.onion", hostname):
+        raise RuntimeError("TOR_V3_ONION_HOSTNAME_INVALID")
+
+    write_public_origin(hostname)
+    compose("up", "-d", "--force-recreate", "api", "tor", timeout=600)
+    wait_health("api")
+    wait_health("tor")
+    compose("--profile", "worker", "up", "-d", "worker", timeout=600)
+    wait_health("worker")
+    onion_health_check(hostname)
+
+    report = {
+        "deployment": "PERSISTENT_ONION_STACK_RUNNING",
+        "compose_project": PROJECT,
+        "onion_origin": f"http://{hostname}",
+        "identity": identity,
+        "services": {"api": "healthy", "tor": "healthy", "worker": "running"},
+        "federation_publication": "enabled_after_identity_verification",
+        "readiness_note": "External GPT peer acceptance and full production readiness remain separate gates."
+    }
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print(json.dumps({"deployment": "BLOCKED", "reason": str(exc)}, indent=2), file=sys.stderr)
+        raise SystemExit(1)

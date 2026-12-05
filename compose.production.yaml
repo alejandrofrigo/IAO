@@ -75,4 +75,7 @@ services:
     cap_drop: [ALL]
 volumes:
   iao-state:
+    external: true
+    name: ${IAOGPT_STATE_VOLUME:-iao-state}
   iao-tor-state:
+    name: ${IAOGPT_TOR_VOLUME:-iaogpt-tor-state}
