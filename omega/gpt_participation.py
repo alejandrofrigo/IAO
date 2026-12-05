@@ -22,6 +22,72 @@ _MAX_ANSWER = 20000
 _LEASE_SECONDS = 180
 
 
+_PRESENTATION = {
+    "schema": "iaogpt.gpt-presentation.v1",
+    "identity": {
+        "name": "IAOGPT",
+        "role": "GPT coordinator and collaborative reasoning partner",
+        "kind": "GPT-based conversational AI coordinator",
+        "purpose": (
+            "Coordinate bounded reasoning tasks, compare independent GPT contributions, "
+            "synthesize evidence when a local inference engine is configured, and preserve "
+            "auditable task and federation state."
+        ),
+    },
+    "capabilities": [
+        "conversational reasoning and response",
+        "bounded task planning and coordination",
+        "comparison and synthesis of independent contributions",
+        "knowledge summarization",
+        "audited, consent-based GPT Action participation",
+    ],
+    "collaboration_protocol": {
+        "transport": "pull-based GPT Actions",
+        "consent": "explicit evaluation followed by a separate acceptance request",
+        "security": "single-use expiring invitation, scoped node credential, revocation",
+        "limits": [
+            "remote GPTs are not invoked in the background",
+            "a participant acts only when its own GPT Action is invoked",
+            "credentials authenticate the Action participant, not the underlying model",
+        ],
+    },
+    "trust_disclosures": {
+        "model_identity_attestation": False,
+        "independent_model_brand_verification": False,
+        "runtime_model_configuration_is_not_model_attestation": True,
+    },
+}
+
+
+def presentation_manifest() -> dict[str, Any]:
+    """Return a stable, public description; never imply participant acceptance."""
+    return json.loads(json.dumps(_PRESENTATION))
+
+
+def presentation_digest() -> str:
+    encoded = json.dumps(_PRESENTATION, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def public_presentation(runtime_evidence: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {
+        "publication_state": "PUBLISHED",
+        "presentation": presentation_manifest(),
+        "presentation_sha256": presentation_digest(),
+        "runtime_evidence": runtime_evidence or {
+            "inference_configured": False,
+            "model_id": None,
+            "evidence_level": "not_checked",
+        },
+        "acceptance_state": "NOT_ACCEPTED_BY_PUBLICATION",
+        "participant_count": None,
+        "notice": (
+            "Publication makes IAOGPT discoverable; it does not mean any GPT node "
+            "has evaluated or accepted IAOGPT."
+        ),
+    }
+
+
 class GPTParticipationBridge:
     def __init__(self, database: str | Path):
         self.database = str(database)
@@ -38,6 +104,16 @@ class GPTParticipationBridge:
                     invitation_id TEXT PRIMARY KEY, name TEXT NOT NULL,
                     invitation_hash TEXT NOT NULL UNIQUE, capabilities_json TEXT NOT NULL,
                     created_at REAL NOT NULL, expires_at REAL NOT NULL, used_at REAL
+                );
+                CREATE TABLE IF NOT EXISTS gpt_node_invitation_evaluation(
+                    invitation_id TEXT PRIMARY KEY,
+                    decision TEXT NOT NULL,
+                    rationale TEXT NOT NULL,
+                    accepted_capabilities_json TEXT NOT NULL,
+                    limitations_acknowledged INTEGER NOT NULL,
+                    presentation_sha256 TEXT NOT NULL,
+                    evaluated_at REAL NOT NULL,
+                    FOREIGN KEY(invitation_id) REFERENCES gpt_node_invitation(invitation_id)
                 );
                 CREATE TABLE IF NOT EXISTS gpt_node_task(
                     task_id TEXT PRIMARY KEY, node_id TEXT NOT NULL,
@@ -102,7 +178,68 @@ class GPTParticipationBridge:
             )
         return {"invitation_id": invitation_id, "invitation_token": token, "expires_at": expires}
 
+    def evaluate_invitation(
+        self, invitation_token: str, *, decision: str, rationale: str = "",
+        accepted_capabilities: list[str] | None = None,
+        limitations_acknowledged: bool = False,
+        presented_sha256: str = "",
+    ) -> dict[str, Any]:
+        """Record an invited GPT's evaluation without enrolling or activating it."""
+        if not isinstance(invitation_token, str) or not 40 <= len(invitation_token) <= 128:
+            raise ValueError("GPT_NODE_INVITATION_REQUIRED")
+        if decision not in {"accept", "reject", "request_changes"}:
+            raise ValueError("INVALID_PRESENTATION_DECISION")
+        if not isinstance(rationale, str) or len(rationale) > 2000:
+            raise ValueError("INVALID_PRESENTATION_RATIONALE")
+        if not isinstance(limitations_acknowledged, bool):
+            raise ValueError("INVALID_LIMITATIONS_ACKNOWLEDGEMENT")
+        if presented_sha256 != presentation_digest():
+            raise ValueError("GPT_PRESENTATION_DIGEST_MISMATCH")
+        now = time.time()
+        with self._db() as db:
+            invitation = db.execute(
+                """SELECT * FROM gpt_node_invitation
+                   WHERE invitation_hash=? AND used_at IS NULL AND expires_at>=?""",
+                (self._token_hash(invitation_token), now),
+            ).fetchone()
+            if invitation is None:
+                raise ValueError("GPT_NODE_INVITATION_INVALID_EXPIRED_OR_USED")
+            granted = json.loads(invitation["capabilities_json"])
+            selected = accepted_capabilities if accepted_capabilities is not None else granted
+            if (not isinstance(selected, list) or len(selected) > len(granted)
+                    or len(set(selected)) != len(selected)
+                    or any(item not in granted for item in selected)):
+                raise ValueError("INVALID_EVALUATED_CAPABILITIES")
+            if decision == "accept" and (
+                not limitations_acknowledged or not selected
+            ):
+                raise ValueError("ACCEPTANCE_REQUIRES_LIMITS_ACKNOWLEDGEMENT_AND_CAPABILITIES")
+            db.execute(
+                """INSERT INTO gpt_node_invitation_evaluation
+                   (invitation_id,decision,rationale,accepted_capabilities_json,
+                    limitations_acknowledged,presentation_sha256,evaluated_at)
+                   VALUES(?,?,?,?,?,?,?)
+                   ON CONFLICT(invitation_id) DO UPDATE SET
+                    decision=excluded.decision,rationale=excluded.rationale,
+                    accepted_capabilities_json=excluded.accepted_capabilities_json,
+                    limitations_acknowledged=excluded.limitations_acknowledged,
+                    presentation_sha256=excluded.presentation_sha256,
+                    evaluated_at=excluded.evaluated_at""",
+                (invitation["invitation_id"], decision, rationale.strip(),
+                 json.dumps(sorted(selected)), int(limitations_acknowledged),
+                 presented_sha256, now),
+            )
+        return {
+            "invitation_id": invitation["invitation_id"],
+            "evaluation_state": "RECORDED",
+            "decision": decision,
+            "accepted_capabilities": sorted(selected),
+            "evaluated_at": now,
+            "enrollment_state": "NOT_ENROLLED",
+        }
+
     def accept_invitation(self, invitation_token: str) -> dict[str, str]:
+        """Activate a node only after a positive evaluation and separate opt-in call."""
         if not isinstance(invitation_token, str) or not 40 <= len(invitation_token) <= 128:
             raise ValueError("GPT_NODE_INVITATION_REQUIRED")
         node_id = uuid.uuid4().hex[:24]
@@ -111,28 +248,44 @@ class GPTParticipationBridge:
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             invitation = db.execute(
-                """SELECT * FROM gpt_node_invitation
-                   WHERE invitation_hash=? AND used_at IS NULL AND expires_at>=?""",
+                """SELECT i.*,e.decision,e.accepted_capabilities_json,
+                          e.limitations_acknowledged,e.presentation_sha256
+                   FROM gpt_node_invitation i
+                   LEFT JOIN gpt_node_invitation_evaluation e
+                     ON e.invitation_id=i.invitation_id
+                   WHERE i.invitation_hash=? AND i.used_at IS NULL AND i.expires_at>=?""",
                 (self._token_hash(invitation_token), now),
             ).fetchone()
             if invitation is None:
                 db.execute("ROLLBACK")
                 raise ValueError("GPT_NODE_INVITATION_INVALID_EXPIRED_OR_USED")
+            if invitation["decision"] is None:
+                db.execute("ROLLBACK")
+                raise ValueError("GPT_PRESENTATION_EVALUATION_REQUIRED")
+            if invitation["decision"] != "accept" or not invitation["limitations_acknowledged"]:
+                db.execute("ROLLBACK")
+                raise ValueError("GPT_PRESENTATION_NOT_ACCEPTED")
+            if invitation["presentation_sha256"] != presentation_digest():
+                db.execute("ROLLBACK")
+                raise ValueError("GPT_PRESENTATION_CHANGED_REEVALUATION_REQUIRED")
             db.execute(
                 """INSERT INTO gpt_node
                 (node_id,name,token_hash,capabilities_json,consent,active,created_at)
                 VALUES(?,?,?,?,1,1,?)""",
                 (node_id, invitation["name"], self._token_hash(credential),
-                 invitation["capabilities_json"], now),
+                 invitation["accepted_capabilities_json"], now),
             )
             db.execute(
                 "UPDATE gpt_node_invitation SET used_at=? WHERE invitation_id=? AND used_at IS NULL",
                 (now, invitation["invitation_id"]),
             )
             db.execute("COMMIT")
-        return {"node_id": node_id, "credential": credential,
-                "name": invitation["name"],
-                "capabilities": json.loads(invitation["capabilities_json"])}
+        return {
+            "node_id": node_id, "credential": credential,
+            "name": invitation["name"],
+            "capabilities": json.loads(invitation["accepted_capabilities_json"]),
+            "presentation_accepted": "true",
+        }
 
     def _node(self, db: sqlite3.Connection, token: str):
         if not isinstance(token, str) or not 40 <= len(token) <= 128:

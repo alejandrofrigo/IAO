@@ -4,16 +4,50 @@ info:
   version: 1.0.0
   description: >
     Pull-based participation contract for independently operated GPTs using GPT Actions.
-    The bearer credential authenticates an enrolled Action node; it does not attest
+    An invited GPT first reads and evaluates IAOGPT's published presentation, then explicitly enrolls. The bearer credential authenticates an enrolled Action node; it does not attest
     the underlying model identity. Each GPT must opt in and invoke these actions.
 servers:
   - url: https://YOUR-IAOGPT-API-HOST
 security: []
 paths:
+  /v1/gpt-node/presentation:
+    get:
+      operationId: readIAOGPTPresentation
+      summary: Read IAOGPT identity, capabilities, trust limits and runtime evidence
+      description: Public read-only publication. Reading it never means the caller accepted IAOGPT.
+      responses:
+        "200":
+          description: Published presentation and explicit NOT_ACCEPTED_BY_PUBLICATION state
+          content:
+            application/json:
+              schema: { type: object }
+  /v1/gpt-node/evaluate:
+    post:
+      operationId: evaluateIAOGPTPresentation
+      summary: Record this invited GPT's evaluation of IAOGPT before enrollment
+      security: [{ GPTNodeInvitationBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision, limitations_acknowledged, presentation_sha256]
+              properties:
+                decision: { type: string, enum: [accept, reject, request_changes] }
+                rationale: { type: string, maxLength: 2000 }
+                accepted_capabilities:
+                  type: array
+                  items: { type: string, enum: [reasoning.respond, knowledge.summarize, analysis.compare] }
+                limitations_acknowledged: { type: boolean }
+                presentation_sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+      responses:
+        "200": { description: Evaluation recorded; participant remains inactive }
+        "400": { description: Invalid, expired, or mismatched evaluation }
   /v1/gpt-node/enroll:
     post:
       operationId: acceptGPTNodeInvitation
-      summary: Explicitly accept a one-time invitation and enroll this GPT Action node
+      summary: Explicitly enroll this GPT Action node after a positive IAOGPT presentation evaluation
       security: [{ GPTNodeInvitationBearer: [] }]
       responses:
         "201":
