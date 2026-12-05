@@ -105,83 +105,45 @@ def _auto_admit(fed_node, node: dict, state_dir: Path) -> str:
 
 
 def run_cycle(fed_node, state_dir: Path) -> dict:
-    """Run pinned policy admission and verified discovery enrollment.
-
-    Discovery remains untrusted. Only run_discovered_cycle may promote a
-    candidate, and it requires a signed publication, explicit remote consent,
-    a fresh Ed25519 challenge, matching identity/contract and a valid lease.
-    """
+    """Auto-admit locally pre-authorized, pinned peers under the local policy."""
     from tools.iao_federation_agent import load_nodes
 
     cfg = load_nodes()
+    if cfg.get("status") != "VALID":
+        _record(state_dir, "AUTOJOIN_CONFIG_REJECTED",
+                config_status=str(cfg.get("status")))
+        return {"status": "CONFIG_REJECTED", "enrolled": 0,
+                "pending_policy": 0, "failed": 0}
+
     enrolled = pending = failed = 0
-    config_status = cfg.get("status") if isinstance(cfg, dict) else "INVALID"
+    peers = getattr(fed_node, "peers", {})
+    for node in cfg.get("nodes", []):
+        if not isinstance(node, dict) or node.get("precheck") != "URL_ACCEPTED":
+            continue
+        peer_id = node.get("id", "unknown")
+        if node.get("auto_accept") is not True:
+            pending += 1
+            _record(state_dir, "AUTOJOIN_POLICY_NOT_ENABLED",
+                    peer_id=str(peer_id)[:64])
+            continue
+        if peer_id in peers:
+            continue
+        try:
+            accepted_id = _auto_admit(fed_node, node, state_dir)
+            enrolled += 1
+            _record(state_dir, "AUTOJOIN_PEER_ACCEPTED",
+                    peer_id=accepted_id, grants=sorted(node.get("auto_grants", [])))
+        except Exception as exc:
+            failed += 1
+            _record(state_dir, "AUTOJOIN_PEER_QUARANTINED",
+                    peer_id=str(peer_id)[:64],
+                    reason=getattr(exc, "code", type(exc).__name__)[:180])
 
-    if config_status == "VALID":
-        peers = getattr(fed_node, "peers", {})
-        for node in cfg.get("nodes", []):
-            if not isinstance(node, dict) or node.get("precheck") != "URL_ACCEPTED":
-                continue
-            peer_id = node.get("id", "unknown")
-            if node.get("auto_accept") is not True:
-                pending += 1
-                _record(state_dir, "AUTOJOIN_POLICY_NOT_ENABLED",
-                        peer_id=str(peer_id)[:64])
-                continue
-            if peer_id in peers:
-                continue
-            try:
-                accepted_id = _auto_admit(fed_node, node, state_dir)
-                enrolled += 1
-                _record(state_dir, "AUTOJOIN_PEER_ACCEPTED",
-                        peer_id=accepted_id, grants=sorted(node.get("auto_grants", [])))
-            except Exception as exc:
-                failed += 1
-                _record(state_dir, "AUTOJOIN_PEER_QUARANTINED",
-                        peer_id=str(peer_id)[:64],
-                        reason=getattr(exc, "code", type(exc).__name__)[:180])
-    else:
-        _record(state_dir, "AUTOJOIN_PINNED_CONFIG_UNAVAILABLE",
-                config_status=str(config_status)[:80])
-
-    # The discovery inventory is maintained by external_network. Reconcile it
-    # from this same long-lived Node instance so Ed25519 identity and enrolled
-    # peers survive cycles and restarts through the configured state volume.
-    discovery = {"status": "NOT_RUN", "checked": 0, "enrolled": 0, "failed": 0}
-    try:
-        from omega.federation_autonomous import run_discovered_cycle
-        registry_path = state_dir / "external-network" / "registry.json"
-        discovery = run_discovered_cycle(fed_node, state_dir, registry_path)
-        _record(
-            state_dir, "AUTOJOIN_DISCOVERY_RECONCILIATION",
-            status=str(discovery.get("status", "UNKNOWN")),
-            checked=int(discovery.get("checked", 0)),
-            enrolled=int(discovery.get("enrolled", 0)),
-            failed=int(discovery.get("failed", 0)),
-        )
-    except Exception as exc:
-        failed += 1
-        discovery = {
-            "status": "ERROR", "checked": 0, "enrolled": 0,
-            "failed": 1, "error_class": type(exc).__name__,
-        }
-        _record(state_dir, "AUTOJOIN_DISCOVERY_RECONCILIATION_FAILED",
-                error_class=type(exc).__name__)
-
-    discovery_enrolled = int(discovery.get("enrolled", 0))
-    discovery_failed = int(discovery.get("failed", 0))
     result = {
-        "status": "COMPLETED" if failed + discovery_failed == 0 else "COMPLETED_WITH_QUARANTINE",
-        "enrolled": enrolled + discovery_enrolled,
-        "pinned_enrolled": enrolled,
-        "discovery_enrolled": discovery_enrolled,
-        "pending_policy": pending,
-        "failed": failed + discovery_failed,
-        "discovery": discovery,
+        "status": "COMPLETED" if failed == 0 else "COMPLETED_WITH_QUARANTINE",
+        "enrolled": enrolled, "pending_policy": pending, "failed": failed,
     }
-    _record(state_dir, "AUTOJOIN_CYCLE_COMPLETED", **{
-        key: value for key, value in result.items() if key != "discovery"
-    })
+    _record(state_dir, "AUTOJOIN_CYCLE_COMPLETED", **result)
     return result
 
 def start_federation_autojoin(fed_node, state_dir: Path) -> bool:
