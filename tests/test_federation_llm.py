@@ -17,7 +17,8 @@ def _fixtures(tmp_path):
     endpoint = "https://gpt-node.example/fed/v1/llm/chat/completions"
     _write(registry, {"schema": 1, "candidates": {
         "candidate": {
-            "node_id": peer_id, "identity_verified": True, "enrolled": True,
+            "node_id": peer_id, "status": "ENROLLED",
+            "identity_verified": True, "enrolled": True,
             "llm_manifest": {
                 "protocol": federation_llm.PROTOCOL,
                 "endpoint": endpoint, "models": ["gpt-node-v1"],
@@ -29,6 +30,7 @@ def _fixtures(tmp_path):
         "peer_id": peer_id, "pubkey": "unused-by-this-adapter",
         "endpoint": "https://gpt-node.example/fed/v1/message",
         "capabilities": [federation_llm.CAPABILITY], "revoked": False,
+        "lease_expires_at": __import__("time").time() + 3600,
     }]})
     return registry, store
 
