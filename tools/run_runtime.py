@@ -132,7 +132,7 @@ def main() -> int:
     t_backup = round(time.time() - t0, 4)
     st.close()
     t0 = time.time()
-    rs = Store(bk, audit_key=("audit|" + KEY).encode())
+    rs = Store(bk, audit_key=KEY.encode())
     audit_status = rs.audit_status()
     chain_ok = bool(audit_status["valid"])
     n_after = len(rs._all_events())
