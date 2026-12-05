@@ -57,9 +57,9 @@ def _write_json(path, data):
 
 
 def providers():
-    """Read configured gateways. Secrets are environment-variable references."""
+    """Read local gateways and cryptographically enrolled GPT federation peers."""
     data = _read_json(CONFIG, {"providers": []})
-    return [
+    local = [
         p for p in data.get("providers", [])
         if isinstance(p, dict)
         and p.get("enabled", True)
@@ -68,6 +68,13 @@ def providers():
         and isinstance(p.get("model"), str)
         and p["model"].strip()
     ]
+    try:
+        from omega.federation_llm import providers as federated_providers
+        local.extend(federated_providers())
+    except Exception:
+        # Federation degradation must not disable independently configured models.
+        pass
+    return local
 
 
 def health():
@@ -75,6 +82,9 @@ def health():
 
 
 def _request(provider, messages, timeout):
+    if provider.get("transport") == "federation-pinned-https":
+        from omega.federation_llm import request as federated_request
+        return federated_request(provider, messages, timeout)
     url = provider["url"].rstrip("/") + "/chat/completions"
     key_env = provider.get("key_env", "")
     key = _secret_value(key_env) if key_env else ""
@@ -154,6 +164,8 @@ def chat_with_metadata(messages, timeout=25):
                 "reply": answer,
                 "model_identity": {
                     "provider_id": str(ident)[:120],
+                    "peer_id": p.get("peer_id"),
+                    "transport": p.get("transport", "configured_gateway"),
                     "configured_model": str(p["model"])[:120],
                     "upstream_model": upstream_model,
                     "identity_status": (
