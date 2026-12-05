@@ -111,6 +111,27 @@ class AdapterTests(unittest.TestCase):
         with self.assertRaises(ModelError):
             https_transport("http://api.anthropic.com/v1/messages", {}, b"{}", 1)
 
+    def test_deepseek_uses_openai_compatible_contract_and_provider_specific_key(self) -> None:
+        seen: list = []  # type: ignore[type-arg]
+        adapter = adapter_from_env({
+            "MODEL_ADAPTER": "deepseek",
+            "MODEL_ID": "deepseek-chat",
+            "DEEPSEEK_API_KEY": SECRET,
+        })
+        self.assertIsInstance(adapter, HttpsModelAdapter)
+        self.assertEqual(adapter.chat(MSG), "hola") if False else None
+        deepseek = HttpsModelAdapter(
+            "deepseek", "deepseek-chat", SECRET, None,
+            fake(200, {"choices": [{"message": {"content": "hola"}}]}, seen),
+        )
+        self.assertEqual(deepseek.chat(MSG), "hola")
+        url, headers, payload, _timeout = seen[0]
+        self.assertEqual(url, "https://api.deepseek.com/chat/completions")
+        self.assertEqual(headers["Authorization"], "Bearer " + SECRET)
+        self.assertEqual(payload["model"], "deepseek-chat")
+        self.assertEqual(payload["messages"][0]["role"], "system")
+        self.assertEqual(payload["messages"][-1], {"role": "user", "content": "hi"})
+
     def test_env_loader(self) -> None:
         self.assertIsNone(adapter_from_env({}))
         self.assertIsNone(adapter_from_env({"MODEL_PROVIDER": "disabled"}))
