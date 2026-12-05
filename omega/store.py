@@ -925,8 +925,10 @@ class Store:
             ).fetchone()
             if mapping is None:
                 return []
-            expected_task_state = "SUCCEEDED" if success else "FAILED"
-            if mapping["state"] != expected_task_state:
+            accepted_task_states = {"SUCCEEDED"} if success else {
+                "FAILED", "EXPIRED", "CANCELLED"
+            }
+            if mapping["state"] not in accepted_task_states:
                 raise RuntimeError("PLAN_CHILD_NOT_TERMINAL_OR_OUTCOME_MISMATCH")
             row = self.db.execute(
                 "SELECT plan_json,plan_digest FROM task_plan WHERE id=? AND owner=?",
