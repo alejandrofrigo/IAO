@@ -175,6 +175,26 @@ class VerifiedPublicationEnrollmentTests(FedBase):
         result = self.a.send(peer_id, self.sb.url, "knowledge.search", Q)
         self.assertTrue(result["ok"])
 
+    def test_open_opt_in_publication_is_automatically_enrolled(self):
+        self.a.peers.clear()
+        publication, request, response = self.make_verified_enrollment()
+        peer_id = self.a.auto_enroll_open_publication(publication, request, response)
+        self.assertEqual(peer_id, self.b.node_id)
+        self.assertEqual(self.a.peers[peer_id]["granted_capabilities"], ["knowledge.search"])
+        self.assertEqual(self.a.peers[peer_id]["endpoint"], self.sb.url)
+        self.assertTrue(self.a.send(peer_id, self.sb.url, "knowledge.search", Q)["ok"])
+        events = [e for e in self.a.store._all_events() if e["event_type"] == "PEER_ENROLLED"]
+        self.assertTrue(events)
+        self.assertEqual(events[-1]["actor"], "federation-protocol:auto-opt-in")
+
+    def test_open_auto_enrollment_rejects_missing_opt_in(self):
+        self.a.peers.clear()
+        publication, request, response = self.make_verified_enrollment()
+        publication["consent"] = False
+        with self.assertRaisesRegex(ValueError, "CONSENT"):
+            self.a.auto_enroll_open_publication(publication, request, response)
+        self.assertNotIn(self.b.node_id, self.a.peers)
+
     def test_publication_without_consent_is_rejected(self):
         publication, request, response = self.make_verified_enrollment()
         publication["consent"] = False
