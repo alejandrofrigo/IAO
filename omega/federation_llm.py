@@ -98,7 +98,12 @@ def providers(*, registry_path: Path | None = None,
                 or not 1 <= len(models) <= MAX_MODELS_PER_PEER):
             continue
         parsed = urlsplit(endpoint)
-        if parsed.path != "/fed/v1/llm/chat/completions" or parsed.query or parsed.fragment:
+        if parsed.path not in {
+            "/fed/v1/llm/chat/completions",
+            "/v1/chat/completions",
+            "/chat/completions",
+            "/openai/v1/chat/completions",
+        } or parsed.query or parsed.fragment:
             continue
         for model in models:
             if not isinstance(model, str) or not model.strip() or len(model) > 120:
