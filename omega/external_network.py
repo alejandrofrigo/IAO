@@ -583,7 +583,7 @@ def build_network(state_dir: str | Path | None = None) -> ExternalNetwork:
         if not isinstance(https_feeds, list):
             https_feeds = []
         if not onion_feeds and not https_feeds:
-            raise RuntimeError("TOR_ONLY_REQUIRES_TOR_DIRECTORY")
+            raise RuntimeError("TOR_ONLY_REQUIRES_ONION_DIRECTORY")
         from omega.federation_transport import _tor_proxy
         _tor_proxy()
         try:
