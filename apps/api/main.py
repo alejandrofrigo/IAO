@@ -605,14 +605,34 @@ def ready():
     )
     federation_workers_running = all(_federation_worker_status.values())
     try:
+        import time
         from omega.federation_llm import providers as federated_gpt_providers
+        from omega.llm_router import health as model_health
+
         peers = federated_gpt_providers()
-        independent_gpt_peers = len({
+        health = model_health()
+        now = time.time()
+        successful_peer_ids = set()
+        for item in peers:
+            peer_id = item.get("peer_id")
+            provider_id = item.get("id")
+            state = health.get(provider_id, {}) if isinstance(provider_id, str) else {}
+            last_success = state.get("last_success") if isinstance(state, dict) else None
+            if (
+                isinstance(peer_id, str)
+                and isinstance(last_success, (int, float))
+                and not isinstance(last_success, bool)
+                and 0 <= now - last_success <= 86_400
+            ):
+                successful_peer_ids.add(peer_id)
+        independent_gpt_peers = len(successful_peer_ids)
+        configured_gpt_peers = len({
             item.get("peer_id") for item in peers
             if isinstance(item.get("peer_id"), str)
         })
     except Exception:
         independent_gpt_peers = 0
+        configured_gpt_peers = 0
 
     gates = {
         "database": checks.get("database") is True,
@@ -635,6 +655,8 @@ def ready():
         "persistent_storage_reason": storage.get("reason", "UNKNOWN"),
         "task_worker_reason": worker.get("reason", "UNKNOWN"),
         "independent_gpt_peer_count": independent_gpt_peers,
+        "configured_federated_gpt_peer_count": configured_gpt_peers,
+        "gpt_exchange_evidence_window_hours": 24,
     }
     blocking = [name for name, passed in gates.items() if not passed]
     ready_now = status == 200 and not blocking
