@@ -102,3 +102,128 @@ def test_plan_state_machine_enforces_dependencies_and_persists_owner_scoped(tmp_
         assert persisted["steps"][1]["state"] == "READY"
     finally:
         reopened.close()
+
+
+
+def test_authorized_plan_dispatches_child_tasks_and_unblocks_dependencies(tmp_path):
+    store = Store(
+        tmp_path / "dispatch.db",
+        audit_key=b"task-plan-audit-key-at-least-32-bytes",
+    )
+    try:
+        expires = __import__("datetime").datetime.now(
+            __import__("datetime").timezone.utc
+        ).isoformat()
+        parent_intent = {
+            "allowed_capabilities": ["chat.generate"],
+            "authorized_scopes": ["knowledge.search"],
+            "operator_session_digest": "a" * 64,
+            "operator_device_id": "b" * 64,
+            "policy_version": "IAO_TASK_POLICY_V1",
+            "expires_at": expires,
+        }
+        store.create_task("parent-task", "operator:test", parent_intent, None)
+        store.set_task_state("parent-task", "AUTHORIZED")
+        plan = compile_plan(
+            "Buscar y contrastar dos fuentes",
+            [
+                {
+                    "id": "lookup",
+                    "capability": "knowledge.search",
+                    "input": {"query": "IAOGPT"},
+                    "depends_on": [],
+                },
+                {
+                    "id": "second_lookup",
+                    "capability": "knowledge.search",
+                    "input": {"query": "IAOGPT federation"},
+                    "depends_on": ["lookup"],
+                },
+            ],
+            allowed_capabilities={"knowledge.search"},
+        )
+        assert store.attach_plan_to_authorized_task(
+            "plan-dispatch", "operator:test", "parent-task", plan
+        )
+        first = store.claim_next_task("worker-plan", lease_seconds=30)
+        assert first is not None
+        assert first["owner"] == "operator:test"
+        first_intent = __import__("json").loads(first["intent_json"])
+        assert first_intent["plan_id"] == "plan-dispatch"
+        assert first_intent["plan_step_id"] == "lookup"
+        assert first_intent["operator_session_digest"] == "a" * 64
+        assert store.update_claimed_task(
+            first["id"], "worker-plan", "SUCCEEDED",
+            {"verification": "PASS"}, release=True,
+        )
+        second_ids = store.complete_plan_child(
+            first["id"], "operator:test", True
+        )
+        assert len(second_ids) == 1
+        second = store.claim_next_task("worker-plan", lease_seconds=30)
+        assert second is not None
+        second_intent = __import__("json").loads(second["intent_json"])
+        assert second_intent["plan_step_id"] == "second_lookup"
+        assert store.complete_plan_child(
+            second["id"], "operator:test", False
+        ) == []
+        persisted = store.get_plan("plan-dispatch", "operator:test")
+        assert persisted["state"] == "FAILED"
+        assert [step["state"] for step in persisted["steps"]] == [
+            "SUCCEEDED", "FAILED"
+        ]
+        assert store.audit_status()["valid"] is True
+    finally:
+        store.close()
+
+
+def test_interrupted_plan_child_blocks_dependents_after_restart(tmp_path):
+    path = tmp_path / "recovery-plan.db"
+    key = b"task-plan-audit-key-at-least-32-bytes"
+    store = Store(path, audit_key=key)
+    expires = __import__("datetime").datetime.now(
+        __import__("datetime").timezone.utc
+    ).isoformat()
+    parent_intent = {
+        "allowed_capabilities": ["chat.generate"],
+        "authorized_scopes": ["knowledge.search"],
+        "operator_session_digest": "c" * 64,
+        "operator_device_id": "d" * 64,
+        "policy_version": "IAO_TASK_POLICY_V1",
+        "expires_at": expires,
+    }
+    try:
+        store.create_task("parent-recovery", "operator:test", parent_intent, None)
+        store.set_task_state("parent-recovery", "AUTHORIZED")
+        plan = compile_plan(
+            "Recover safely",
+            [
+                {"id": "step_a", "capability": "knowledge.search",
+                 "input": {"query": "one"}, "depends_on": []},
+                {"id": "step_b", "capability": "knowledge.search",
+                 "input": {"query": "two"}, "depends_on": ["step_a"]},
+            ],
+            allowed_capabilities={"knowledge.search"},
+        )
+        store.attach_plan_to_authorized_task(
+            "plan-recovery", "operator:test", "parent-recovery", plan
+        )
+        child = store.claim_next_task("worker-crash", lease_seconds=1)
+        assert child is not None
+    finally:
+        store.close()
+
+    reopened = Store(path, audit_key=key)
+    try:
+        from datetime import datetime, timedelta, timezone
+        recovered = reopened.recover_interrupted_tasks(
+            now=(datetime.now(timezone.utc) + timedelta(seconds=5)).isoformat()
+        )
+        assert any(item["id"] == child["id"] for item in recovered)
+        plan_after = reopened.get_plan("plan-recovery", "operator:test")
+        assert plan_after["steps"][0]["state"] == "FAILED"
+        assert plan_after["steps"][1]["state"] == "BLOCKED"
+        assert reopened.claim_next_task("worker-after-restart") is None
+        assert reopened.audit_status()["valid"] is True
+    finally:
+        reopened.close()
