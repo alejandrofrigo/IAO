@@ -457,6 +457,7 @@ class Node:
         *,
         granted_capabilities: list[str],
         rate_limit_per_min: int = 30,
+        _audit_actor: str = "operator",
     ) -> str:
         """Enroll a consenting peer only after signed publication and fresh Ed25519 proof-of-possession."""
         if not self.verify_publication(publication):
@@ -517,10 +518,45 @@ class Node:
             "rate_limit_per_min": rate_limit_per_min,
             "endpoint": endpoint,
         }
-        self.enroll(contract, granted_capabilities=granted_capabilities)
+        self.enroll(contract, granted_capabilities=granted_capabilities,
+                    audit_actor=_audit_actor)
         return peer_id
 
-    def enroll(self, c: dict[str, Any], *, granted_capabilities: list[str] | None = None) -> None:
+    def auto_enroll_open_publication(
+        self,
+        publication: dict[str, Any],
+        challenge_request: dict[str, Any],
+        challenge_response: dict[str, Any],
+        *,
+        rate_limit_per_min: int = 30,
+    ) -> str:
+        """Automatically admit an opted-in open peer after cryptographic proof.
+
+        No central operator approval is required. Initial inbound grants are
+        limited to the intersection of signed peer offers and local READ_ONLY
+        capabilities. Reachability alone never causes enrollment.
+        """
+        if not isinstance(publication, dict) or publication.get("consent") is not True:
+            raise ValueError("PEER_CONSENT_REQUIRED")
+        offered = publication.get("capabilities")
+        if not isinstance(offered, list):
+            raise ValueError("INVALID_PEER_CAPABILITIES")
+        mutual = sorted({
+            cap for cap in offered
+            if isinstance(cap, str)
+            and cap in self.served
+            and (spec := self.registry.get(cap)) is not None
+            and spec.effect_class == "READ_ONLY"
+        })
+        return self.enroll_verified_publication(
+            publication, challenge_request, challenge_response,
+            granted_capabilities=mutual,
+            rate_limit_per_min=rate_limit_per_min,
+            _audit_actor="federation-protocol:auto-opt-in",
+        )
+
+    def enroll(self, c: dict[str, Any], *, granted_capabilities: list[str] | None = None,
+               audit_actor: str = "operator") -> None:
         pub, clean = self._validate_peer_contract(c)
         # El contrato remoto declara lo que el peer ofrece.
         # Los permisos que IAO le concede se configuran por separado.
@@ -532,7 +568,7 @@ class Node:
             self.peers[peer_id] = {**clean, "pub": pub, "revoked": False}
             try:
                 self._save_persistent_peers()
-                self.audit_fn("operator", "PEER_ENROLLED", peer_id,
+                self.audit_fn(audit_actor, "PEER_ENROLLED", peer_id,
                                  capabilities=sorted(clean["capabilities"]), granted_capabilities=grants)
             except Exception:
                 if previous is None:
