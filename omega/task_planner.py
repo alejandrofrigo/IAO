@@ -215,22 +215,27 @@ def propose_plan(
     ]
     identity: dict[str, str] = {}
     metadata_chat = getattr(model_adapter, "chat_with_metadata", None)
-    if callable(metadata_chat):
-        result = metadata_chat(messages)
-        if not isinstance(result, dict):
-            raise PlanRejected("PLAN_MODEL_INVALID_RESULT")
-        raw = result.get("reply")
-        model_identity = result.get("model_identity")
-        if isinstance(model_identity, dict):
-            for key in ("provider_id", "configured_model", "upstream_model", "identity_status"):
-                value = model_identity.get(key)
-                if isinstance(value, str):
-                    identity[key] = value[:120]
-    else:
-        chat = getattr(model_adapter, "chat", None)
-        if not callable(chat):
-            raise PlanRejected("PLAN_MODEL_UNAVAILABLE")
-        raw = chat(messages)
+    try:
+        if callable(metadata_chat):
+            result = metadata_chat(messages)
+            if not isinstance(result, dict):
+                raise PlanRejected("PLAN_MODEL_INVALID_RESULT")
+            raw = result.get("reply")
+            model_identity = result.get("model_identity")
+            if isinstance(model_identity, dict):
+                for key in ("provider_id", "configured_model", "upstream_model", "identity_status"):
+                    value = model_identity.get(key)
+                    if isinstance(value, str):
+                        identity[key] = value[:120]
+        else:
+            chat = getattr(model_adapter, "chat", None)
+            if not callable(chat):
+                raise PlanRejected("PLAN_MODEL_UNAVAILABLE")
+            raw = chat(messages)
+    except PlanRejected:
+        raise
+    except Exception:
+        raise PlanRejected("PLAN_MODEL_PROVIDER_UNAVAILABLE") from None
     if not isinstance(raw, str) or not 1 <= len(raw) <= 12000:
         raise PlanRejected("PLAN_MODEL_INVALID_OUTPUT")
     try:
