@@ -880,6 +880,19 @@ class Store:
             )
         return queued
 
+    def reconcile_ready_plans(self) -> dict[str, int]:
+        """Retry idempotent dispatch for plans with newly-ready durable steps."""
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT id,owner FROM task_plan ORDER BY created_at,id"
+            ).fetchall()
+        scheduled = 0
+        checked = 0
+        for row in rows:
+            checked += 1
+            scheduled += len(self.schedule_plan_ready_steps(row["id"], row["owner"]))
+        return {"plans_checked": checked, "tasks_scheduled": scheduled}
+
     def complete_plan_child(self, task_id: str, owner: str, success: bool) -> list[str]:
         """Record child outcome and queue only newly-unblocked dependent steps."""
         from omega.task_planner import plan_digest, transition_step
