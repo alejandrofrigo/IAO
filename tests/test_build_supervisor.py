@@ -12,11 +12,13 @@ class SupervisorTests(unittest.TestCase):
             payload = {"ref": "feat/test"}
             sig = build_hmac_signature(key, "self_check", payload)
             self.assertTrue(Authorizer(key).verify("self_check", payload, sig))
-            task_id, created = q.enqueue("self_check", payload, "same")
+            task_id, created = q.enqueue_authorized(Authorizer(key), "self_check", payload, "same", sig)
             self.assertTrue(created)
-            same_id, created_again = q.enqueue("self_check", payload, "same")
+            same_id, created_again = q.enqueue_authorized(Authorizer(key), "self_check", payload, "same", sig)
             self.assertEqual(task_id, same_id)
             self.assertFalse(created_again)
+            with self.assertRaises(PermissionError):
+                q.enqueue_authorized(Authorizer(key), "self_check", payload, "bad", "invalid")
             claimed = q.claim("w1")
             self.assertIsNotNone(claimed)
             time.sleep(1.1)
