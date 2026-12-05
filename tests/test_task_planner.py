@@ -146,6 +146,10 @@ def test_authorized_plan_dispatches_child_tasks_and_unblocks_dependencies(tmp_pa
         assert store.attach_plan_to_authorized_task(
             "plan-dispatch", "operator:test", "parent-task", plan
         )
+        # Startup reconciliation is safe to repeat and does not duplicate a queued step.
+        assert store.reconcile_ready_plans() == {
+            "plans_checked": 1, "tasks_scheduled": 0
+        }
         first = store.claim_next_task("worker-plan", lease_seconds=30)
         assert first is not None
         assert first["owner"] == "operator:test"
