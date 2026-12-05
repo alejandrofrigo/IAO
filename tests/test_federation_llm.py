@@ -67,6 +67,18 @@ def test_candidate_must_have_enrolled_state(tmp_path):
     assert federation_llm.providers(registry_path=registry, peer_store_path=store) == []
 
 
+def test_standard_openai_endpoint_path_is_routable(tmp_path):
+    registry, store = _fixtures(tmp_path)
+    data = json.loads(registry.read_text(encoding="utf-8"))
+    data["candidates"]["candidate"]["llm_manifest"]["endpoint"] = (
+        "https://gpt-node.example/v1/chat/completions"
+    )
+    registry.write_text(json.dumps(data), encoding="utf-8")
+    peers = federation_llm.providers(registry_path=registry, peer_store_path=store)
+    assert len(peers) == 1
+    assert peers[0]["url"].endswith("/v1/chat/completions")
+
+
 def test_revoked_peer_is_never_called(tmp_path):
     registry, store = _fixtures(tmp_path)
     data = json.loads(store.read_text(encoding="utf-8"))
