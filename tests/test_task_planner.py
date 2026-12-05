@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from omega.service import POLICY_VERSION
 from omega.store import Store
 from omega.task_planner import (
     PlanRejected,
@@ -119,7 +120,7 @@ def test_authorized_plan_dispatches_child_tasks_and_unblocks_dependencies(tmp_pa
             "authorized_scopes": ["knowledge.search"],
             "operator_session_digest": "a" * 64,
             "operator_device_id": "b" * 64,
-            "policy_version": "IAO_TASK_POLICY_V1",
+            "policy_version": POLICY_VERSION,
             "expires_at": expires,
         }
         store.create_task("parent-task", "operator:test", parent_intent, None)
@@ -164,6 +165,10 @@ def test_authorized_plan_dispatches_child_tasks_and_unblocks_dependencies(tmp_pa
         assert second is not None
         second_intent = __import__("json").loads(second["intent_json"])
         assert second_intent["plan_step_id"] == "second_lookup"
+        assert store.update_claimed_task(
+            second["id"], "worker-plan", "FAILED",
+            {"error": "simulated"}, release=True,
+        )
         assert store.complete_plan_child(
             second["id"], "operator:test", False
         ) == []
