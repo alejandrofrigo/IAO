@@ -317,3 +317,22 @@ def test_failed_gpt_manifest_refresh_removes_stale_callable_route(monkeypatch, t
     refreshed = json.loads(registry.read_text(encoding="utf-8"))["candidates"][candidate["candidate_id"]]
     assert result["failed"] == 1
     assert "llm_manifest" not in refreshed
+
+
+
+def test_signed_gpt_manifest_accepts_standard_openai_endpoint_path(monkeypatch, tmp_path):
+    capability = "llm.openai_compatible.chat_completions"
+    manifest = {
+        "protocol": "openai-compatible-chat-completions-v1",
+        "endpoint": "https://peer.example.org/v1/chat/completions",
+        "models": ["peer-model"],
+        "consent": True,
+    }
+    node, registry, candidate, peer_id = setup_peer(
+        monkeypatch, tmp_path, capabilities=(capability,),
+        llm_manifest=manifest,
+    )
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    saved = json.loads(registry.read_text())["candidates"][candidate["candidate_id"]]
+    assert result["enrolled"] == 1
+    assert saved["llm_manifest"]["endpoint"] == manifest["endpoint"]
