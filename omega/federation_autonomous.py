@@ -271,7 +271,11 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
         and item.get("status") in {"DISCOVERED_UNVERIFIED", "STALE_UNVERIFIED", "ENROLLED"}
         and (
             item.get("identity_verified") is not True
-            or (item.get("enrolled") is True and item.get("llm_manifest") is None)
+            or (
+                item.get("enrolled") is True
+                and item.get("llm_manifest") is None
+                and time.time() - float(item.get("llm_manifest_checked_at", 0) or 0) > 3600
+            )
         )
     ][:MAX_PEERS_PER_CYCLE]
     checked = enrolled = failed = 0
@@ -291,6 +295,9 @@ def run_discovered_cycle(fed_node, state_dir: Path, registry_path: Path) -> dict
             item["federation_capabilities"] = result.get("capabilities", [])
             if result.get("llm_manifest") is not None:
                 item["llm_manifest"] = result["llm_manifest"]
+            else:
+                item.pop("llm_manifest", None)
+            item["llm_manifest_checked_at"] = time.time()
             enrolled += result["status"] == "ENROLLED"
         except Exception as exc:
             item["last_federation_error"] = type(exc).__name__
