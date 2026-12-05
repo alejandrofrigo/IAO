@@ -270,3 +270,21 @@ def test_discovered_p2p_node_is_also_provisionally_assimilated(tmp_path):
     member = next(iter(registry["members"].values()))
     assert member["status"] == "PROVISIONAL_MEMBER"
     assert member["granted_capabilities"] == []
+
+
+def test_inventory_snapshot_separates_protocol_and_identity(tmp_path):
+    compatible = record()
+    compatible["protocol"] = "iao-federation"
+    incompatible = record("node-00000003")
+    incompatible["protocol"] = "other"
+    network = ExternalNetwork(tmp_path, [Source([compatible, incompatible])])
+    network.run_cycle()
+    snapshot = network.inventory_snapshot()
+    assert snapshot["counts"]["discovered_candidates"] == 2
+    assert snapshot["counts"]["protocol_compatible_candidates"] == 1
+    assert snapshot["counts"]["identity_verified_candidates"] == 0
+    assert snapshot["counts"]["provisional_members"] == 2
+    assert all(not item["identity_verified"] for item in snapshot["candidates"])
+    assert snapshot["authority"]["remote_code_execution"] is False
+    assert snapshot["authority"]["private_data_access"] is False
+    assert all(item["granted_capabilities"] == [] for item in snapshot["members"])

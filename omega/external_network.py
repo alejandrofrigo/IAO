@@ -112,6 +112,8 @@ def _candidate(raw: Any, source: str) -> dict[str, Any] | None:
         "origin": safe,
         "source": source[:64],
         "advertised_capabilities": capabilities,
+        "protocol_advertised": raw.get("protocol") if isinstance(raw.get("protocol"), str) else None,
+        "protocol_compatible": raw.get("protocol") == "iao-federation",
         "status": "DISCOVERED_UNVERIFIED",
         "identity_verified": False,
         "enrolled": False,
@@ -142,7 +144,8 @@ def _provisional_member(raw: Any, source: str) -> dict[str, Any] | None:
         "identity_hint_sha256": hashlib.sha256(identity.encode()).hexdigest(),
         "origin": _safe_origin(locator), "status": "PROVISIONAL_MEMBER",
         "assimilation": "AUTOMATIC_PROVISIONAL", "first_seen": now,
-        "last_seen": now, "protocol_compatible": False,
+        "last_seen": now, "protocol_advertised": raw.get("protocol") if isinstance(raw.get("protocol"), str) else None,
+        "protocol_compatible": raw.get("protocol") == "iao-federation",
         "identity_verified": False, "granted_capabilities": [],
         "remote_code_execution": False, "private_data_access": False,
     }
@@ -418,7 +421,7 @@ class ExternalNetwork:
                         # verified identity/enrollment state for the same node+origin.
                         if previous and previous.get("node_id") == item["node_id"] and previous.get("origin") == item["origin"]:
                             for field in (
-                                "status", "identity_verified", "enrolled",
+                                "status", "identity_verified", "enrolled", "protocol_advertised", "protocol_compatible",
                             ):
                                 if field in previous:
                                     item[field] = previous[field]
@@ -477,6 +480,62 @@ class ExternalNetwork:
             self._save_registry(registry)
             self._audit("EXTERNAL_NETWORK_CYCLE_COMPLETED", **totals)
             return totals
+
+
+
+    def inventory_snapshot(self) -> dict[str, Any]:
+        """Return a sanitized, read-only view of discovery and provisional admission."""
+        registry = self._load_registry()
+        candidates = list(registry.get("candidates", {}).values())
+        p2p_peers = list(registry.get("p2p_peers", {}).values())
+        members = list(registry.get("members", {}).values())
+        verified = sum(item.get("identity_verified") is True for item in candidates)
+        compatible = sum(item.get("protocol_compatible") is True for item in candidates)
+        return {
+            "status": "inventory_only",
+            "updated_at": registry.get("updated_at"),
+            "counts": {
+                "discovered_candidates": len(candidates),
+                "p2p_peers": len(p2p_peers),
+                "provisional_members": len(members),
+                "protocol_compatible_candidates": compatible,
+                "identity_verified_candidates": verified,
+                "unverified_candidates": len(candidates) - verified,
+            },
+            "candidates": [{
+                "candidate_id": item.get("candidate_id"),
+                "node_id": item.get("node_id"),
+                "source": item.get("source"),
+                "status": item.get("status", "DISCOVERED_UNVERIFIED"),
+                "protocol_advertised": item.get("protocol_advertised"),
+                "protocol_compatible": item.get("protocol_compatible") is True,
+                "identity_verified": item.get("identity_verified") is True,
+                "enrolled": item.get("enrolled") is True,
+                "last_seen": item.get("last_seen"),
+                "granted_capabilities": item.get("granted_capabilities", []),
+            } for item in candidates],
+            "p2p_peers": [{
+                "peer_id": item.get("peer_id"),
+                "source": item.get("source"),
+                "status": item.get("status", "DISCOVERED_UNVERIFIED"),
+                "last_seen": item.get("last_seen"),
+            } for item in p2p_peers],
+            "members": [{
+                "member_id": item.get("member_id"),
+                "discovery_source": item.get("discovery_source"),
+                "status": item.get("status", "PROVISIONAL_MEMBER"),
+                "assimilation": item.get("assimilation", "AUTOMATIC_PROVISIONAL"),
+                "protocol_compatible": item.get("protocol_compatible") is True,
+                "identity_verified": item.get("identity_verified") is True,
+                "last_seen": item.get("last_seen"),
+                "granted_capabilities": [],
+            } for item in members],
+            "authority": {
+                "remote_code_execution": False,
+                "private_data_access": False,
+                "unverified_node_permissions": [],
+            },
+        }
 
 
 def build_network(state_dir: str | Path | None = None) -> ExternalNetwork:

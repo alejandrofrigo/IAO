@@ -447,6 +447,43 @@ async def federation_message(request: Request):
         return _federation_json(503, {"error": "FEDERATION_UNAVAILABLE"})
 
 
+
+@app.get("/fed/v1/inventory")
+def federation_inventory(request: Request):
+    """Operator-only inventory; discovery is not trust or federation readiness."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        from omega.external_network import build_network
+        state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+        snapshot = build_network(state_dir / "external-network").inventory_snapshot()
+        # A discovered candidate becomes verified in this view only when the
+        # federation node has a persisted, non-revoked Ed25519 enrollment.
+        node = _get_federation_node()
+        verified = 0
+        for candidate in snapshot["candidates"]:
+            peer = node.peers.get(candidate.get("node_id"))
+            if isinstance(peer, dict) and not peer.get("revoked"):
+                candidate["status"] = "IDENTITY_VERIFIED"
+                candidate["identity_verified"] = True
+                candidate["enrolled"] = True
+                candidate["granted_capabilities"] = list(
+                    peer.get("granted_capabilities", [])
+                )
+                verified += 1
+        snapshot["counts"]["identity_verified_candidates"] = verified
+        snapshot["counts"]["unverified_candidates"] = (
+            snapshot["counts"]["discovered_candidates"] - verified
+        )
+        return _federation_json(200, snapshot)
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except Exception:
+        return _federation_json(503, {"error": "NETWORK_INVENTORY_UNAVAILABLE"})
+
+
 @app.get("/health/live")
 def live() -> dict[str, str]:
     return {"status": "live"}
@@ -480,9 +517,9 @@ def ready():
             payload["reason"] = "PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED"
             return JSONResponse(status_code=503, content=payload)
 
-    # Infrastructure readiness is not equivalent to full production readiness:
-    # privileged commands and independent federation remain explicit gates.
-    payload["status"] = "degraded"
+    # Partial infrastructure health is not production readiness. Keep liveness
+    # available, but fail readiness until the production gates are actually met.
+    payload["status"] = "not_ready"
     payload["production_gates"] = {
         "device_identity_verification": "integrated_read_only",
         "operator_session_association": "api_available_read_only",
@@ -500,7 +537,8 @@ def ready():
             else "not_configured"
         ),
     }
-    return JSONResponse(status_code=200, content=payload)
+    payload["reason"] = "PRODUCTION_GATES_INCOMPLETE"
+    return JSONResponse(status_code=503, content=payload)
 
 
 @app.post("/v1/device/enroll")
