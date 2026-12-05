@@ -124,7 +124,7 @@ def test_expired_round_rejects_late_node_answer_and_marks_task_expired(tmp_path)
     database = tmp_path / "bridge.sqlite3"
     bridge = GPTParticipationBridge(database)
     invite = bridge.create_invitation("GPT deadline", ["reasoning.respond"])
-    node = bridge.accept_invitation(invite["invitation_token"])
+    node = enroll_evaluated(bridge, invite)
     created = bridge.dispatch_round(
         "reasoning.respond", "Answer before deadline",
         requested_by="operator:" + "a" * 32, min_responses=1, max_nodes=1,
