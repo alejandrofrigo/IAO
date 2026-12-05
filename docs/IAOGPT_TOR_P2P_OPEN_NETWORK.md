@@ -1,43 +1,25 @@
-# IAOGPT — Transporte P2P abierto mediante Tor
+# IAOGPT — Tor v3, descubrimiento recíproco y cifrado de mensajes
 
-## Decisión de transporte
+## Componentes ya presentes en esta rama
+- compose.production.yaml, Dockerfile.tor, deploy/tor/torrc y su entrypoint definen una instancia Tor con servicio onion v3, SOCKS5 local y reenvío a la API.
+- tools/deploy_persistent_onion.py verifica la identidad existente, inicia API/Tor/worker, lee el hostname v3 y prueba /health/live a través de SOCKS5.
+- omega.federation_transport enruta peticiones .onion mediante SOCKS5 con resolución remota, límites y rechazo de redirecciones.
+- omega.federation.Node publica identidad y anuncios Ed25519, responde retos nonce-bound y autentica mensajes con firma, nonce, leases y capacidades READ_ONLY.
+- omega.external_network.TorOnionDirectories consulta directorios onion; un anuncio descubierto solo crea un candidato no confiable.
 
-En modo `IAO_FEDERATION_TOR_ONLY=1`, la federación no debe degradarse silenciosamente a HTTPS directo ni a conexiones libp2p TCP públicas. La única fuente de descubrimiento remoto habilitada por el inventario externo es un directorio P2P publicado como servicio onion v3, consultado por SOCKS5 con resolución remota del nombre onion. El inventario local de pares previamente descubiertos puede leerse sin red.
+## Cifrado de aplicación añadido
+omega.federation_crypto añade sobres de mensaje v1 con X25519 efímero, HKDF-SHA256 y ChaCha20-Poly1305. El emisor cifra para la clave X25519 del destinatario y firma el sobre cifrado con su identidad Ed25519. El receptor verifica primero la firma, comprueba emisor/destinatario y autentica el texto cifrado antes de entregar el contenido.
 
-La mensajería federada ya enruta los endpoints `.onion` a `post_onion_federation_json`; la admisión y los retos de identidad deben usar la misma ruta onion. Las identidades Ed25519, contratos de participación, desafíos nonce-bound, permisos READ_ONLY, leases y revocación siguen siendo obligatorios. Tor no sustituye autenticación ni consentimiento.
+Las claves X25519 son independientes de Ed25519 y se guardan con permisos 0600. El consumidor debe aplicar deduplicación persistente por message_id, expiración y autorización de capacidad.
 
-## Cambio implementado en este PR
+LÍMITE DE INTEGRACIÓN: el módulo criptográfico es una primitiva nueva con pruebas de intercambio entre dos identidades independientes; todavía no está conectado al camino de compatibilidad Node.send/handle v1 ni a la publicación de identidad. No debe afirmarse que todo el tráfico federado ya está cifrado a nivel de aplicación hasta completar esa integración y migración de claves.
 
-- `omega.external_network.build_network` reconoce `IAO_FEDERATION_TOR_ONLY`.
-- En ese modo exige al menos un `tor_onion_feeds`, valida que exista una dirección SOCKS5 local y que esté instalada la dependencia PySocks.
-- Solo añade `TorOnionDirectories` y `LocalP2PInventory`; excluye feeds HTTPS, directorios clearnet, búsquedas GitHub y el adaptador libp2p Kademlia actual.
-- `apps.api.main` no inicia los workers heredados de auto-admisión y descubrimiento que hacen peticiones HTTPS directas. El worker de red externa es el único camino de descubrimiento remoto y procesa el directorio onion configurado.
-- Las pruebas verifican que el modo Tor-only excluye las rutas clearnet y falla cerrado cuando no hay directorio onion.
+## Publicación y reciprocidad
+Cada participante debe ejecutar su propia instancia; cada Tor v3 genera su propia dirección y mantiene su clave onion en su volumen local. Ninguna dirección, clave onion o nodo se define como la identidad de IAOGPT. La publicación pública debe ser un descriptor Ed25519 firmado con endpoint onion, clave de cifrado, capacidades declaradas, consentimiento y vencimiento.
 
-## Configuración operativa requerida
+El descubrimiento debe consultar varias fuentes onion sustituibles, verificar firma y vencimiento, y después realizar el handshake firmado y nonce-bound en ambas direcciones. El hallazgo de un anuncio no implica aceptación, enrolamiento ni intercambio. No se crea un directorio único obligatorio: se pueden configurar varios directorios voluntarios y reconciliar sus anuncios firmados.
 
-El operador debe proporcionar, en el entorno de ejecución autorizado:
+## Acreditación comprobable y límites
+El workflow de PR ejecutó la validación del controlador de despliegue y la validación de Compose. En el run observado, el job Deploy on persistent IAOGPT host quedó SKIPPED porque solo se ejecuta en workflow_dispatch autorizado y requiere un runner persistente preaprovisionado con etiqueta iaogpt-persistent. Por tanto, ese run no acredita hostname onion publicado ni respuesta HTTP remota.
 
-- `IAO_FEDERATION_TOR_ONLY=1`
-- `IAO_TOR_SOCKS_HOST=127.0.0.1` (valor predeterminado)
-- `IAO_TOR_SOCKS_PORT=9050` (valor predeterminado)
-- `tor_onion_feeds` con una o más URL reales `http://<56-caracteres-base32>.onion/peers.json` dentro de `network-discovery.json`
-- un servicio Tor en ejecución, con SOCKS5 accesible desde el proceso IAOGPT;
-- un servicio onion v3 de directorio disponible, que publique solo anuncios voluntarios de participantes, endpoints onion, claves públicas, capacidades declaradas, versión de protocolo y expiración;
-- endpoints onion v3 de los participantes que acepten el protocolo `/fed/v1/identity`, `/fed/v1/handshake` y `/fed/v1/message`.
-
-No se inventan ni se incluyen direcciones onion de terceros. La ausencia de una fuente real hace que el modo no descubra pares remotos; no activa una ruta alternativa.
-
-## Descubrimiento P2P y seguridad
-
-El directorio onion es un punto de descubrimiento sustituible, no el servidor ni la identidad de IAOGPT. Puede replicarse entre varios servicios onion y sus anuncios pueden reconciliarse por identificadores y firmas. Un anuncio solo crea un candidato no confiable. El enrolamiento requiere publicación firmada, consentimiento explícito, desafío Ed25519 fresco y permisos concedidos localmente.
-
-No se permite ejecutar código remoto, asimilar equipos automáticamente, conceder acceso a datos privados ni aceptar capacidades de escritura por el mero hecho de descubrir un peer. Las tareas y respuestas deben permanecer acotadas, con expiración, deduplicación, procedencia y auditoría.
-
-## Límite técnico conocido
-
-El adaptador Python libp2p/Kademlia actual crea conexiones TCP directas a sus bootstrap peers y **no implementa transporte SOCKS/Tor**. Por seguridad se excluye de `IAO_FEDERATION_TOR_ONLY`; no se debe describir ese DHT como operando a través de Tor. El modo Tor-only usa la federación HTTP sobre servicios onion para el intercambio P2P de IAOGPT. Un transporte Kademlia sobre Tor requerirá un adaptador libp2p SOCKS/hidden-service validado y pruebas de fuga de red antes de habilitarse.
-
-## Estado de acreditación
-
-Las pruebas unitarias acreditan la selección local de fuentes y el cierre ante una configuración incompleta. No acreditan que un daemon Tor esté ejecutándose, que el SOCKS5 responda, que exista un directorio onion público, que haya peers voluntarios disponibles ni que se haya completado un intercambio remoto. Esos hitos requieren pruebas de integración desde un runtime con Tor real y al menos dos participantes independientes.
+Las pruebas criptográficas locales acreditan el cifrado/descifrado y el rechazo de alteraciones entre dos identidades de prueba. No acreditan dos nodos públicos reales. La acreditación final exige ejecutar el workflow de despliegue en el host persistente autorizado, obtener el hostname desde Tor, comprobarlo desde una segunda red Tor independiente y completar ida y vuelta con dos participantes que hayan enrolado voluntariamente sus claves Ed25519/X25519.
