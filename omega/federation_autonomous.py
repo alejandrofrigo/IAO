@@ -99,10 +99,24 @@ def _validated_llm_manifest(publication: dict[str, Any], origin: str) -> dict[st
         raise ValueError("LLM_ENDPOINT_INVALID")
     parsed = urlsplit(endpoint)
     base = urlsplit(origin)
-    if (parsed.scheme != "https" or parsed.hostname != base.hostname
-            or parsed.port not in (None, 443) or parsed.username or parsed.password
+    public_https = (
+        parsed.scheme == base.scheme == "https"
+        and parsed.hostname == base.hostname
+        and parsed.port in (None, 443)
+    )
+    onion_http = (
+        parsed.scheme == base.scheme == "http"
+        and isinstance(parsed.hostname, str)
+        and parsed.hostname.endswith(".onion")
+        and parsed.hostname == base.hostname
+        and parsed.port in (None, 80)
+    )
+    if (not (public_https or onion_http) or parsed.username or parsed.password
             or parsed.path != "/v1/chat/completions" or parsed.query or parsed.fragment):
         raise ValueError("LLM_ENDPOINT_ORIGIN_MISMATCH")
+    if onion_http:
+        from omega.federation_transport import _parse_onion_url
+        _parse_onion_url(endpoint)
     models = manifest.get("models")
     if (not isinstance(models, list) or not 1 <= len(models) <= 16
             or any(not isinstance(model, str) or not model.strip() or len(model) > 120
