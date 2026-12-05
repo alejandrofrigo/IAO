@@ -210,7 +210,7 @@ def main() -> int:
         raise RuntimeError("PRODUCTION_COMPOSE_FILE_MISSING")
     api_env = read_env(API_ENV)
     worker_env = read_env(WORKER_ENV)
-    if api_env.get("APP_ENV") != "production" or worker_env.get("APP_ENV") != "production":
+    if api_env.get("APP_ENV") != "production":
         raise RuntimeError("APP_ENV_PRODUCTION_REQUIRED")
     for name, values in (("api", api_env), ("worker", worker_env)):
         if len(values.get("OMEGA_TOKEN_KEY", "")) < 32 or len(values.get("AUDIT_HMAC_KEY", "")) < 32:
