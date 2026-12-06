@@ -190,6 +190,21 @@ class _PinnedHTTPConnection(http.client.HTTPConnection):
         )
 
 
+def _validated_auth_headers(headers: dict[str, str] | None) -> dict[str, str]:
+    if headers is None:
+        return {}
+    allowed = {"X-IAO-Node", "X-IAO-Time", "X-IAO-Signature"}
+    if not isinstance(headers, dict) or set(headers) - allowed:
+        raise FederationTransportError("CUSTOM_HEADER_NOT_ALLOWED")
+    result = {}
+    for name, value in headers.items():
+        if (not isinstance(value, str) or not value or len(value) > 256
+                or any(ord(char) < 33 or ord(char) > 126 for char in value)):
+            raise FederationTransportError("CUSTOM_HEADER_VALUE_INVALID")
+        result[name] = value
+    return result
+
+
 def _client_tls_context() -> ssl.SSLContext:
     ca_file = os.environ.get("IAO_TLS_CA_FILE") or None
     try:
@@ -232,6 +247,7 @@ def _request_json(
     max_bytes: int,
     allow_loopback_http: bool,
     allow_public_post: bool = False,
+    extra_headers: dict[str, str] | None = None,
 ) -> tuple[int, object]:
     if not 0 < timeout <= 30 or not 1 <= max_bytes <= MAX_DISCOVERY_BYTES:
         raise FederationTransportError("INVALID_TRANSPORT_LIMIT")
@@ -274,6 +290,7 @@ def _request_json(
             }
             if body is not None:
                 headers["Content-Type"] = "application/json"
+            headers.update(_validated_auth_headers(extra_headers))
             connection.request(method, target, body=body, headers=headers)
             response = connection.getresponse()
             if 300 <= response.status < 400:
@@ -494,18 +511,30 @@ def fetch_tor_https_json(
 def post_tor_https_json(
     url: str, payload: dict, *, timeout: float = 8.0,
     max_bytes: int = 65_536,
+    headers: dict[str, str] | None = None,
 ) -> tuple[int, object]:
-    """POST federation handshakes/messages through Tor; never fall back to clearnet."""
+    """POST allowlisted federation or GPT requests through Tor; never fall back to clearnet."""
     if not 0 < timeout <= 30 or not 1 <= max_bytes <= MAX_DISCOVERY_BYTES:
         raise FederationTransportError("INVALID_TRANSPORT_LIMIT")
     host, _tls_host, _port, target = _parse_https_url(url)
-    if urlsplit(url).path not in {"/fed/v1/handshake", "/fed/v1/message"}:
+    if urlsplit(url).path not in {
+        "/fed/v1/handshake",
+        "/fed/v1/message",
+        "/fed/v1/llm/chat/completions",
+        "/v1/chat/completions",
+        "/chat/completions",
+        "/openai/v1/chat/completions",
+        "/v1/enroll",
+        "/v1/heartbeat",
+        "/v1/tasks",
+    }:
         raise FederationTransportError("TOR_FEDERATION_PATH_NOT_ALLOWED")
     if not isinstance(payload, dict):
         raise FederationTransportError("INVALID_JSON_PAYLOAD")
     body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     if len(body) > max_bytes:
         raise FederationTransportError("REQUEST_TOO_LARGE")
+    validated_headers = _validated_auth_headers(headers)
     proxy_host, proxy_port = _tor_proxy()
     try:
         import socks  # noqa: F401
@@ -519,6 +548,7 @@ def post_tor_https_json(
             "Host": host, "Accept": "application/json",
             "Content-Type": "application/json", "Connection": "close",
             "User-Agent": "IAO-tor-federation/1",
+            **validated_headers,
         })
         response = connection.getresponse()
         if 300 <= response.status < 400:
@@ -708,11 +738,13 @@ def post_public_json(
     *,
     timeout: float = 8.0,
     max_bytes: int = 65_536,
+    headers: dict[str, str] | None = None,
 ) -> tuple[int, object]:
     """POST bounded JSON to a public HTTPS endpoint with pinned DNS and no redirects."""
     return _request_json(
         "POST", url, payload, timeout=timeout, max_bytes=max_bytes,
         allow_loopback_http=False, allow_public_post=True,
+        extra_headers=headers,
     )
 
 

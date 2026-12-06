@@ -8,15 +8,12 @@ import json
 import os
 import sys
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from omega import federation_transport  # noqa: E402
 from omega.federation_assimilation import CandidateRegistry  # noqa: E402
 
 STATE = ROOT / ".state"
@@ -30,14 +27,6 @@ TIMEOUT = 10
 MAX_RESPONSE = 131072
 MIN_INTERVAL = 60
 MAX_INTERVAL = 86400
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-OPENER = urllib.request.build_opener(NoRedirect())
 
 
 def utc():
@@ -70,26 +59,22 @@ def validate_feed(feed):
         raise ValueError("FEED_ID_INVALID")
     if not isinstance(url, str):
         raise ValueError("FEED_URL_INVALID")
-    parsed = urlsplit(url)
-    if (parsed.scheme != "https" or not parsed.hostname
-            or parsed.username or parsed.password
-            or parsed.query or parsed.fragment):
-        raise ValueError("FEED_URL_REJECTED")
+    try:
+        federation_transport.validate_discovery_url(url)
+    except federation_transport.FederationTransportError as exc:
+        raise ValueError("FEED_URL_REJECTED:" + exc.code) from exc
     return feed_id, url
 
 
 def fetch_feed(url):
-    req = urllib.request.Request(
-        url, headers={"Accept": "application/json"},
-        method="GET"
+    tor_only = os.environ.get("IAO_FEDERATION_TOR_ONLY", "").strip().lower() in {
+        "1", "true", "yes",
+    }
+    fetch = (
+        federation_transport.fetch_tor_https_json
+        if tor_only else federation_transport.fetch_public_json
     )
-    with OPENER.open(req, timeout=TIMEOUT) as response:
-        if response.geturl() != url:
-            raise ValueError("FEED_REDIRECT_REFUSED")
-        raw = response.read(MAX_RESPONSE + 1)
-    if len(raw) > MAX_RESPONSE:
-        raise ValueError("FEED_TOO_LARGE")
-    data = json.loads(raw.decode("utf-8"))
+    data = fetch(url, timeout=TIMEOUT, max_bytes=MAX_RESPONSE)
     if isinstance(data, dict):
         data = data.get("endpoints")
     if not isinstance(data, list):

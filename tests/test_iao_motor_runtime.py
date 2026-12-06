@@ -32,7 +32,7 @@ def test_production_compose_runs_five_motors_with_persistent_state():
     assert "IAO_NODE_NETWORK_CONFIG: /var/lib/iao/node-network/node-network.json" in compose
     assert "IAO_NODE_NETWORK_DATA: /var/lib/iao/node-network" in compose
     assert "IAO_WATCHDOG_MODE: observe" in compose
-    assert "IAO_WATCHDOG_URL: http://api:8080/health/live" in compose
+    assert "IAO_WATCHDOG_URL: http://127.0.0.1:8080/health/live" in compose
     assert "- iao-state:/var/lib/iao" in compose
     assert "- iao-state:/app/.state" in compose
     assert "- iao-state:/app/logs" in compose

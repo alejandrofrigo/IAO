@@ -56,6 +56,7 @@ services:
     image: iao-worker:production
     command: ["python", "tools/iao_five_motor_supervisor.py", "start"]
     restart: unless-stopped
+    network_mode: "service:api"
     env_file:
       - /etc/iao/worker.env
     environment:
@@ -66,8 +67,11 @@ services:
       IAO_LLM_ROUTER: "true"
       IAO_NODE_NETWORK_CONFIG: /var/lib/iao/node-network/node-network.json
       IAO_NODE_NETWORK_DATA: /var/lib/iao/node-network
+      IAO_FEDERATION_TOR_ONLY: "true"
+      IAO_TOR_SOCKS_HOST: 127.0.0.1
+      IAO_TOR_SOCKS_PORT: "9050"
       IAO_WATCHDOG_MODE: observe
-      IAO_WATCHDOG_URL: http://api:8080/health/live
+      IAO_WATCHDOG_URL: http://127.0.0.1:8080/health/live
     volumes:
       - iao-state:/var/lib/iao
       - iao-state:/app/.state
@@ -75,6 +79,8 @@ services:
       - /etc/iao/llm-providers.json:/home/iao/.config/iao/llm-providers.json:ro
     depends_on:
       api:
+        condition: service_healthy
+      tor:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "tools/iao_five_motor_supervisor.py", "status"]
@@ -87,6 +93,7 @@ services:
     cap_drop: [ALL]
   worker:
     profiles: [worker]
+    network_mode: "service:api"
     build:
       context: .
       dockerfile: Dockerfile.worker
@@ -100,11 +107,16 @@ services:
       OMEGA_CORPUS_DIR: /app/knowledge
       IAO_IDENTITY_ROLLBACK_DIR: /var/lib/iao/identity-trust
       IAO_LLM_ROUTER: "true"
+      IAO_FEDERATION_TOR_ONLY: "true"
+      IAO_TOR_SOCKS_HOST: 127.0.0.1
+      IAO_TOR_SOCKS_PORT: "9050"
     volumes:
       - iao-state:/var/lib/iao
       - /etc/iao/llm-providers.json:/home/iao/.config/iao/llm-providers.json:ro
     depends_on:
       api:
+        condition: service_healthy
+      tor:
         condition: service_healthy
     security_opt:
       - no-new-privileges:true

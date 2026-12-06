@@ -12,10 +12,16 @@ import threading
 import time
 import uuid
 import urllib.parse
-import urllib.request
 
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from omega import federation_transport
 
 DATA = Path(os.environ.get(
     "IAO_NODE_NETWORK_DATA",
@@ -178,30 +184,39 @@ def signature(key, stamp, body):
     ).hexdigest()
 
 def http_request(url, method="GET", body=None, key=None, node_id=None):
-    data = None
-    headers = {"User-Agent": "IAO-Node-Network/" + VERSION}
+    tor_only = os.environ.get("IAO_FEDERATION_TOR_ONLY", "").strip().lower() in {
+        "1", "true", "yes",
+    }
+    if method == "GET" and body is None:
+        fetch = (
+            federation_transport.fetch_tor_https_json
+            if tor_only else federation_transport.fetch_public_json
+        )
+        return 200, fetch(url, timeout=15, max_bytes=1_000_000)
 
-    if body is not None:
-        data = json.dumps(
-            body, separators=(",", ":")
-        ).encode()
-        headers["Content-Type"] = "application/json"
+    if method != "POST" or not isinstance(body, dict):
+        raise ValueError("NODE_NETWORK_REQUEST_INVALID")
 
+    auth_headers = {}
     if key:
         stamp = str(now())
-        headers["X-IAO-Node"] = node_id
-        headers["X-IAO-Time"] = stamp
-        headers["X-IAO-Signature"] = signature(
-            key, stamp, data
-        )
+        body_bytes = json.dumps(
+            body, sort_keys=True, separators=(",", ":")
+        ).encode()
+        auth_headers = {
+            "X-IAO-Node": str(node_id or ""),
+            "X-IAO-Time": stamp,
+            "X-IAO-Signature": signature(key, stamp, body_bytes),
+        }
 
-    req = urllib.request.Request(
-        url, data=data, headers=headers, method=method
+    post = (
+        federation_transport.post_tor_https_json
+        if tor_only else federation_transport.post_public_json
     )
-
-    with urllib.request.urlopen(req, timeout=15) as response:
-        raw = response.read(1024 * 1024)
-        return response.status, json.loads(raw or b"{}")
+    return post(
+        url, body, timeout=15, max_bytes=1_000_000,
+        headers=auth_headers,
+    )
 
 def register_directory(url):
     if not valid_https(url):

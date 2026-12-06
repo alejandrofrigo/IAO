@@ -5,10 +5,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import secrets
 import sys
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -25,14 +24,6 @@ PIN_FILE = STATE / "iao-federation-expected.json"
 REPORT = STATE / "iao-federation-candidate-verification.json"
 TIMEOUT = 8
 MAX_RESPONSE = 65536
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-OPENER = urllib.request.build_opener(NoRedirect())
 
 
 def load_pins() -> dict[str, str]:
@@ -62,25 +53,32 @@ def load_pins() -> dict[str, str]:
 
 
 def request_json(url: str, method: str = "GET", body: dict | None = None) -> dict:
-    data = None if body is None else json.dumps(
-        body, separators=(",", ":"), sort_keys=True
-    ).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=data,
-        method=method,
-        headers={
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-        },
-    )
-    with OPENER.open(req, timeout=TIMEOUT) as response:
-        if response.geturl() != url:
-            raise ValueError("REDIRECT_OR_URL_CHANGE_REFUSED")
-        raw = response.read(MAX_RESPONSE + 1)
-        if len(raw) > MAX_RESPONSE:
-            raise ValueError("RESPONSE_TOO_LARGE")
-    value = json.loads(raw.decode("utf-8"))
+    """Use Tor SOCKS for all federation probes when production Tor-only is enabled."""
+    from omega import federation_transport
+
+    tor_only = os.environ.get("IAO_FEDERATION_TOR_ONLY", "").strip().lower() in {
+        "1", "true", "yes",
+    }
+    if method == "GET":
+        fetch = (
+            federation_transport.fetch_tor_https_json
+            if tor_only else federation_transport.fetch_public_json
+        )
+        value = fetch(url, timeout=TIMEOUT, max_bytes=MAX_RESPONSE)
+    elif method == "POST" and body is not None:
+        post = (
+            federation_transport.post_tor_https_json
+            if tor_only else federation_transport.post_public_federation_handshake
+        )
+        status, value = post(
+            url, body, timeout=TIMEOUT, max_bytes=MAX_RESPONSE,
+        )
+        if status != 200:
+            raise federation_transport.FederationTransportError(
+                "FEDERATION_HTTP_STATUS_NOT_OK"
+            )
+    else:
+        raise ValueError("FEDERATION_REQUEST_METHOD_INVALID")
     if not isinstance(value, dict):
         raise ValueError("INVALID_JSON_OBJECT")
     return value
@@ -163,22 +161,19 @@ def verify_candidate(candidate: dict, expected_id: str, registry: CandidateRegis
                 "verdict": "IDENTITY_REJECTED",
                 "reason": checked.get("error", "VERIFICATION_FAILED"),
             })
-    except urllib.error.HTTPError as exc:
-        result.update({
-            "verdict": "HTTP_ERROR",
-            "http_status": exc.code,
-        })
-    except urllib.error.URLError as exc:
-        result.update({
-            "verdict": "UNREACHABLE",
-            "error_class": type(exc.reason).__name__,
-        })
     except Exception as exc:
-        result.update({
-            "verdict": "FAILED",
-            "error_class": type(exc).__name__,
-            "reason": str(exc)[:160],
-        })
+        from omega.federation_transport import FederationTransportError
+        if isinstance(exc, FederationTransportError):
+            result.update({
+                "verdict": "TRANSPORT_REJECTED",
+                "reason": exc.code,
+            })
+        else:
+            result.update({
+                "verdict": "FAILED",
+                "error_class": type(exc).__name__,
+                "reason": str(exc)[:160],
+            })
     return result
 
 
