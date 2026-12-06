@@ -177,55 +177,72 @@ print(json.dumps({
 
 
 def onion_health_check(hostname: str) -> None:
-    # Verify the actual v3 onion endpoint through Tor's SOCKS5 proxy, not merely
-    # the local API port or the existence of the hostname file.
+    """Verify liveness, public chat HTML and same-origin API config over Tor SOCKS5."""
     probe = r'''
 import socket, sys
 host = sys.argv[1]
-s = socket.create_connection(("127.0.0.1", 9050), timeout=30)
-s.settimeout(120)
-def recv_exact(count):
+
+def recv_exact(sock, count):
     data = b""
     while len(data) < count:
-        chunk = s.recv(count - len(data))
+        chunk = sock.recv(count - len(data))
         if not chunk:
             raise SystemExit("TOR_SOCKS_EARLY_DISCONNECT")
         data += chunk
     return data
-s.sendall(b"\x05\x01\x00")
-if recv_exact(2) != b"\x05\x00":
-    raise SystemExit("TOR_SOCKS_NEGOTIATION_FAILED")
-name = host.encode("ascii")
-s.sendall(b"\x05\x01\x00\x03" + bytes([len(name)]) + name + b"\x00\x50")
-head = recv_exact(4)
-if head[1] != 0:
-    raise SystemExit("TOR_ONION_CONNECT_FAILED")
-atyp = head[3]
-if atyp == 1:
-    recv_exact(4)
-elif atyp == 3:
-    n = recv_exact(1)[0]
-    recv_exact(n)
-elif atyp == 4:
-    recv_exact(16)
-recv_exact(2)
-s.sendall(("GET /health/live HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n").encode("ascii"))
-response = b""
-while len(response) < 4096:
-    chunk = s.recv(1024)
-    if not chunk:
-        break
-    response += chunk
-s.close()
-line = response.split(b"\r\n", 1)[0]
-if b" 200 " not in line:
-    raise SystemExit("ONION_HTTP_LIVENESS_FAILED:" + line.decode("ascii", "replace"))
-print(line.decode("ascii"))
+
+def get(path):
+    sock = socket.create_connection(("127.0.0.1", 9050), timeout=30)
+    sock.settimeout(120)
+    sock.sendall(b"\x05\x01\x00")
+    if recv_exact(sock, 2) != b"\x05\x00":
+        raise SystemExit("TOR_SOCKS_NEGOTIATION_FAILED")
+    name = host.encode("ascii")
+    sock.sendall(b"\x05\x01\x00\x03" + bytes([len(name)]) + name + b"\x00\x50")
+    head = recv_exact(sock, 4)
+    if head[1] != 0:
+        raise SystemExit("TOR_ONION_CONNECT_FAILED")
+    atyp = head[3]
+    if atyp == 1:
+        recv_exact(sock, 4)
+    elif atyp == 3:
+        recv_exact(sock, recv_exact(sock, 1)[0])
+    elif atyp == 4:
+        recv_exact(sock, 16)
+    recv_exact(sock, 2)
+    request = (
+        "GET " + path + " HTTP/1.1\r\nHost: " + host
+        + "\r\nConnection: close\r\n\r\n"
+    )
+    sock.sendall(request.encode("ascii"))
+    response = b""
+    while len(response) < 131072:
+        chunk = sock.recv(4096)
+        if not chunk:
+            break
+        response += chunk
+    sock.close()
+    headers, separator, body = response.partition(b"\r\n\r\n")
+    status = headers.split(b"\r\n", 1)[0]
+    if not separator or b" 200 " not in status:
+        raise SystemExit("ONION_HTTP_REQUEST_FAILED:" + path + ":" + status.decode("ascii", "replace"))
+    return body
+
+get("/health/live")
+page = get("/")
+if b"Chat p" not in page:
+    raise SystemExit("ONION_PUBLIC_CHAT_HTML_MISSING")
+config = get("/api-config.js")
+if b"SAME_ORIGIN" not in config or b"window.location.origin" not in config:
+    raise SystemExit("ONION_SAME_ORIGIN_API_CONFIG_MISSING")
+print("ONION_LIVENESS_PASS")
+print("ONION_PUBLIC_CHAT_PASS")
+print("ONION_SAME_ORIGIN_API_CONFIG_PASS")
 '''
     run([
         "docker", "compose", "-p", PROJECT, "-f", str(COMPOSE_FILE),
         "exec", "-T", "api", "python", "-c", probe, hostname,
-    ], timeout=180)
+    ], timeout=240)
 
 
 
@@ -342,6 +359,8 @@ def main() -> int:
         "deployment": "PERSISTENT_PRODUCTION_READY",
         "compose_project": PROJECT,
         "onion_origin": f"http://{hostname}",
+        "public_chat": f"http://{hostname}/",
+        "public_chat_transport": "tor_v3_onion_same_origin",
         "identity": identity,
         "services": {"api": "healthy", "tor": "healthy", "worker": "running", "motors": "healthy"},
         "federation_publication": "enabled_after_identity_verification",
