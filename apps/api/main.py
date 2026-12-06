@@ -1254,7 +1254,6 @@ def same_origin_api_config():
         },
     )
 
-
 _public_ui_mounted = False
 
 
