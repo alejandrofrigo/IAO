@@ -458,16 +458,21 @@ async def federation_enroll_from_publication(request: Request):
             return _federation_json(400, {"error": "INVALID_PUBLICATION_URL"})
         from urllib.parse import urlsplit
         from omega.federation_transport import (
-            fetch_onion_json, fetch_public_json,
-            post_onion_federation_json, post_public_json,
+            fetch_onion_json, fetch_public_json, fetch_tor_https_json,
+            post_onion_federation_json, post_public_json, post_tor_https_json,
         )
         parsed = urlsplit(publication_url)
         if (parsed.username or parsed.password or parsed.query or parsed.fragment
                 or parsed.path != "/fed/v1/publication"):
             return _federation_json(400, {"error": "INVALID_PUBLICATION_URL"})
         onion = parsed.scheme == "http" and bool(parsed.hostname) and parsed.hostname.endswith(".onion")
+        tor_only = os.environ.get("IAO_FEDERATION_TOR_ONLY", "").strip().lower() in {
+            "1", "true", "yes",
+        }
         if onion:
             publication = fetch_onion_json(publication_url)
+        elif tor_only:
+            publication = fetch_tor_https_json(publication_url)
         else:
             publication = fetch_public_json(publication_url)
         node = _get_federation_node()
@@ -493,6 +498,10 @@ async def federation_enroll_from_publication(request: Request):
         )
         if onion:
             status, challenge_response = post_onion_federation_json(
+                handshake_url, challenge_request, timeout=8.0, max_bytes=65536,
+            )
+        elif tor_only:
+            status, challenge_response = post_tor_https_json(
                 handshake_url, challenge_request, timeout=8.0, max_bytes=65536,
             )
         else:
