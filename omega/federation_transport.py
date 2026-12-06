@@ -534,6 +534,7 @@ def post_tor_https_json(
     body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     if len(body) > max_bytes:
         raise FederationTransportError("REQUEST_TOO_LARGE")
+    validated_headers = _validated_auth_headers(headers)
     proxy_host, proxy_port = _tor_proxy()
     try:
         import socks  # noqa: F401
@@ -547,7 +548,7 @@ def post_tor_https_json(
             "Host": host, "Accept": "application/json",
             "Content-Type": "application/json", "Connection": "close",
             "User-Agent": "IAO-tor-federation/1",
-            **_validated_auth_headers(headers),
+            **validated_headers,
         })
         response = connection.getresponse()
         if 300 <= response.status < 400:
