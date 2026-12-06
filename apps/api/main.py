@@ -515,16 +515,17 @@ async def federation_enroll_from_publication(request: Request):
             granted_capabilities=grants,
             rate_limit_per_min=rate,
         )
+        transport_label = "tor" if onion or tor_only else "https"
         service.store.audit(
             principal.subject, "FEDERATION_PEER_ENROLLED", peer_id,
-            granted_capabilities=grants, transport="tor" if onion else "https",
+            granted_capabilities=grants, transport=transport_label,
         )
         return _federation_json(201, {
             "status": "enrolled",
             "peer_id": peer_id,
             "identity_verified": True,
             "proof_of_possession": "ed25519_verified",
-            "transport": "tor" if onion else "https",
+            "transport": transport_label,
         })
     except ApiError as exc:
         return _federation_json(exc.status, {"error": exc.code})
