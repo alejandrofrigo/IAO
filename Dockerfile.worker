@@ -10,6 +10,7 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY apps ./apps
 COPY omega ./omega
+COPY tools ./tools
 COPY docs/corpus ./knowledge
 
 RUN apt-get update \
