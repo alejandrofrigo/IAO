@@ -22,8 +22,22 @@ STOP = Event()
 _CHILDREN: list[subprocess.Popen] = []
 
 
+_SENSITIVE_KEYS = {
+    "token", "secret", "password", "api_key", "authorization", "cookie",
+    "private_key", "credential", "key",
+}
+
+
+def _safe_field(key: str, value: object) -> str:
+    normalized = key.lower().replace("-", "_")
+    if any(marker in normalized for marker in _SENSITIVE_KEYS):
+        return "<redacted>"
+    text = str(value).replace("\\n", " ").replace("\\r", " ")[:160]
+    return text.replace("=", "_")
+
+
 def _log(event: str, **fields: object) -> None:
-    safe = " ".join(f"{key}={str(value)[:160]}" for key, value in fields.items())
+    safe = " ".join(f"{key}={_safe_field(key, value)}" for key, value in fields.items())
     print(f"IAO_SUPERVISOR {event}" + (f" {safe}" if safe else ""), flush=True)
 
 
@@ -80,8 +94,16 @@ def _worker_configuration_valid() -> tuple[bool, str]:
     try:
         if api_state.resolve(strict=False) != worker_state.resolve(strict=False):
             return False, "API_AND_WORKER_STATE_DIR_MISMATCH"
+        if api_state.is_symlink() or worker_state.is_symlink():
+            return False, "STATE_DIR_SYMLINK_REFUSED"
+        api_state.mkdir(parents=True, exist_ok=True)
+        if not api_state.is_dir():
+            return False, "STATE_DIR_NOT_DIRECTORY"
+        probe = api_state / ".supervisor-write-probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
     except OSError:
-        return False, "STATE_DIR_INVALID"
+        return False, "STATE_DIR_NOT_WRITABLE"
     return True, "CONFIGURED"
 
 
