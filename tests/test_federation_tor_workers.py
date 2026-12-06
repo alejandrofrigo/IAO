@@ -159,12 +159,12 @@ def test_packaged_tor_bootstrap_directory_is_explicit_and_contains_no_fabricated
         (ROOT / "config" / "network-discovery.json").read_text(encoding="utf-8")
     )
     directory = json.loads(
-        (ROOT / "docs" / "federation" / "tor-directory.json").read_text(encoding="utf-8")
+        (ROOT / "web" / "federation" / "tor-directory.json").read_text(encoding="utf-8")
     )
 
     assert config["tor_onion_feeds"] == []
     assert config["tor_https_feeds"] == [
-        "https://raw.githubusercontent.com/alejandrofrigo/IAO/main/docs/federation/tor-directory.json"
+        "https://alejandrofrigo.github.io/IAO/federation/tor-directory.json"
     ]
     assert directory == {
         "schema": "iao-tor-peer-directory",
