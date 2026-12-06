@@ -519,3 +519,88 @@ def test_gpt_node_rejection_never_activates_participant(tmp_path):
     else:
         raise AssertionError("A rejected invitation must never enroll")
     assert bridge.inventory() == []
+
+
+
+def test_signed_gpt_resource_catalog_push_and_operator_inventory(monkeypatch, tmp_path):
+    import base64
+    import hashlib
+    import json
+    import time
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from omega.gpt_share import _canonical
+
+    client = configured_client(monkeypatch, tmp_path)
+    root = Ed25519PrivateKey.generate()
+    public_key = root.public_key().public_bytes_raw()
+    monkeypatch.setenv("IAO_GPT_SHARE_ROOT_PUBLIC_KEY", public_key.hex())
+    now = int(time.time())
+    body = {
+        "schema": "iao-gpt-shared-resources",
+        "version": 1,
+        "issuer_id": hashlib.sha256(public_key).hexdigest(),
+        "sequence": 1,
+        "issued_at": now,
+        "expires_at": now + 600,
+        "resources": [{
+            "resource_id": "gpt-node-01",
+            "kind": "node",
+            "endpoint": "https://node.example/fed",
+            "capabilities": ["chat.completions", "models.list"],
+            "consent": True,
+        }],
+        "revocations": [],
+    }
+    catalog = {
+        **body,
+        "signature": base64.b64encode(root.sign(_canonical(body))).decode("ascii"),
+    }
+    pushed = client.post(
+        "/v1/gpt/shared-resources",
+        content=json.dumps(catalog),
+        headers={"Content-Type": "application/json"},
+    )
+    assert pushed.status_code == 202
+    assert pushed.json()["permissions_granted"] is False
+
+    guest = client.post("/v1/public/session", json={})
+    guest_headers = {"Authorization": "Bearer " + guest.json()["access_token"]}
+    denied = client.get("/v1/gpt/shared-resources", headers=guest_headers)
+    assert denied.status_code == 403
+    assert denied.json()["error"] == "OPERATOR_SESSION_REQUIRED"
+
+
+def test_gpt_resource_catalog_rejects_bad_signature_and_oversized_body(monkeypatch, tmp_path):
+    import json
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    client = configured_client(monkeypatch, tmp_path)
+    root = Ed25519PrivateKey.generate()
+    monkeypatch.setenv(
+        "IAO_GPT_SHARE_ROOT_PUBLIC_KEY",
+        root.public_key().public_bytes_raw().hex(),
+    )
+    bad = client.post(
+        "/v1/gpt/shared-resources",
+        content=json.dumps({"schema": "iao-gpt-shared-resources", "signature": "bad"}),
+        headers={"Content-Type": "application/json"},
+    )
+    assert bad.status_code == 400
+    assert bad.json()["error"] == "GPT_SHARE_FIELDS_INVALID"
+    oversized = client.post(
+        "/v1/gpt/shared-resources",
+        content=b"x" * 2_000_001,
+        headers={"Content-Type": "application/json"},
+    )
+    assert oversized.status_code == 413
+
+
+def test_openai_is_an_allowed_production_model_adapter():
+    from omega.config import load_settings
+
+    settings = load_settings({
+        "APP_ENV": "production",
+        "MODEL_ADAPTER": "openai",
+        "MODEL_ID": "gpt-4.1-mini",
+    })
+    assert settings.model_adapter == "openai"
