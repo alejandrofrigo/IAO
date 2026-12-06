@@ -137,6 +137,7 @@ def process_alive(pid):
 
 def status():
     children = read_children()
+    all_enabled_running = True
     configured = adapters()
     print("\nIAO — ESTADO DE LOS CINCO MOTORES")
     print("=" * 48)
@@ -161,6 +162,8 @@ def status():
             state = "STOPPED"
 
         print(f"{name}: {state}")
+        if spec.get("enabled") and spec.get("command") and not alive:
+            all_enabled_running = False
         if alive:
             print(f"  PID={pid}")
         elif spec.get("command"):
@@ -171,6 +174,8 @@ def status():
     print("\nLos cinco motores tienen procesos independientes.")
     print("RUNNING indica proceso vivo; no equivale por sí solo a HEALTHY.")
     print(f"EVENTS={EVENTS}")
+    print("MOTOR_PROCESS_HEALTH=" + ("PASS" if all_enabled_running else "FAIL"))
+    return all_enabled_running
 
 
 def stop_children():
@@ -344,8 +349,7 @@ def main():
     command = sys.argv[1] if len(sys.argv) > 1 else "status"
 
     if command == "status":
-        status()
-        return 0
+        return 0 if status() else 1
     if command == "start":
         return run()
     if command == "stop":
