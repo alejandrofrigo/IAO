@@ -50,6 +50,6 @@ def test_worker_image_contains_motor_entrypoints():
 
 def test_production_motor_container_restart_policy_is_bounded():
     compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
-    motor_block = compose.split("  motors:\\n", 1)[1].split("\n  worker:", 1)[0]
+    motor_block = compose.split("  motors:\n", 1)[1].split("\n  worker:", 1)[0]
     assert 'restart: "on-failure:3"' in motor_block
     assert "restart: unless-stopped" not in motor_block
