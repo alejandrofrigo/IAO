@@ -129,7 +129,7 @@ def test_candidate_handshake_rejects_non_200_status(monkeypatch):
             "https://peer.example/fed/v1/handshake", "POST", {"nonce": "n"}
         )
     except federation_transport.FederationTransportError as exc:
-        assert exc.code == "FEDERATION_HTTP_STATUS_NOT_OK"
+        assert exc.code == "HTTP_STATUS_NOT_OK"
     else:
         raise AssertionError("non-200 federation handshake must fail")
 
