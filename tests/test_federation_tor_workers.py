@@ -63,12 +63,15 @@ def test_candidate_identity_get_uses_tor_and_never_falls_back(monkeypatch):
     monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "true")
     monkeypatch.setattr(
         federation_transport,
-        "fetch_tor_https_json",
-        lambda url, **kwargs: calls.append(("GET", url, kwargs)) or {"node_id": "a" * 16},
+        "fetch_tor_https_json_attested",
+        lambda url, **kwargs: (
+            calls.append(("GET", url, kwargs)) or {"node_id": "a" * 16},
+            {"test_attestation": True},
+        ),
     )
     monkeypatch.setattr(
         federation_transport,
-        "fetch_public_json",
+        "fetch_public_json_attested",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             AssertionError("clearnet fallback forbidden")
         ),
@@ -87,12 +90,15 @@ def test_candidate_handshake_post_uses_tor_and_checks_status(monkeypatch):
     monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "true")
     monkeypatch.setattr(
         federation_transport,
-        "post_tor_https_json",
-        lambda url, body, **kwargs: calls.append((url, body, kwargs)) or (200, {"ok": True}),
+        "post_tor_https_json_attested",
+        lambda url, body, **kwargs: (
+            calls.append((url, body, kwargs)) or {"ok": True},
+            {"test_attestation": True},
+        ),
     )
     monkeypatch.setattr(
         federation_transport,
-        "post_public_federation_handshake",
+        "post_public_federation_handshake_attested",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             AssertionError("clearnet fallback forbidden")
         ),
@@ -112,8 +118,10 @@ def test_candidate_handshake_rejects_non_200_status(monkeypatch):
     monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "true")
     monkeypatch.setattr(
         federation_transport,
-        "post_tor_https_json",
-        lambda *args, **kwargs: (503, {"error": "unavailable"}),
+        "post_tor_https_json_attested",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            federation_transport.FederationTransportError("HTTP_STATUS_NOT_OK")
+        ),
     )
 
     try:
