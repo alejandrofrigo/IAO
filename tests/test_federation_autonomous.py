@@ -405,3 +405,63 @@ def test_https_peer_auto_enrollment_uses_tor_only_transport(monkeypatch, tmp_pat
     assert ("GET", candidate["origin"] + "/fed/v1/contract") in calls
     assert ("POST", candidate["origin"] + "/fed/v1/handshake") in calls
     assert all(url.startswith("https://peer.example.org/") for _, url in calls)
+
+
+def test_discovered_gpt_peer_routes_remote_reasoning_over_tor(monkeypatch, tmp_path):
+    from omega import federation_llm, federation_transport
+
+    capability = federation_llm.CAPABILITY
+    manifest = {
+        "protocol": federation_llm.PROTOCOL,
+        "endpoint": "https://peer.example.org/fed/v1/llm/chat/completions",
+        "models": ["gpt-peer-v1"],
+        "consent": True,
+    }
+    node, registry, candidate, peer_id = setup_peer(
+        monkeypatch, tmp_path,
+        capabilities=(capability,),
+        llm_manifest=manifest,
+    )
+    monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "true")
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    assert result["enrolled"] == 1
+
+    peer_store = tmp_path / "federation-peers.json"
+    peer_store.write_text(json.dumps({
+        "version": 2,
+        "node_id": node.node_id,
+        "peers": list(node.peers.values()),
+    }), encoding="utf-8")
+    providers = federation_llm.providers(
+        registry_path=registry,
+        peer_store_path=peer_store,
+    )
+    assert len(providers) == 1
+    assert providers[0]["id"] == "federated:" + peer_id + ":gpt-peer-v1"
+
+    calls = []
+
+    def tor_chat(url, payload, **kwargs):
+        calls.append((url, payload, kwargs))
+        return 200, {
+            "model": "gpt-peer-v1",
+            "choices": [{"message": {"content": "Remote GPT reasoning verified"}}],
+        }
+
+    monkeypatch.setattr(federation_transport, "post_tor_https_json", tor_chat)
+    monkeypatch.setattr(
+        federation_transport, "post_public_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("federated GPT reasoning must not use clearnet")
+        ),
+    )
+    reply, model = federation_llm.request(
+        providers[0],
+        [{"role": "user", "content": "Reason across this independent peer"}],
+        8,
+    )
+
+    assert reply == "Remote GPT reasoning verified"
+    assert model == "gpt-peer-v1"
+    assert calls[0][0] == manifest["endpoint"]
+    assert calls[0][2] == {"timeout": 8, "max_bytes": 1_000_000}
