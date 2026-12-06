@@ -291,16 +291,23 @@ def run():
     specs = adapters()
     processes = {}
     restart_history = {name: [] for name in specs}
+    fatal_failure = False
 
     event("supervisor_started", pid=os.getpid())
 
     try:
+        startup_failures = []
         for name, spec in specs.items():
             if spec.get("enabled"):
                 proc = launch(name, spec)
                 if proc:
                     processes[name] = proc
+                else:
+                    startup_failures.append(name)
 
+        if startup_failures:
+            event("motor_startup_failed", motors=startup_failures)
+            return 4
         if not processes:
             event("no_motor_started")
             return 3
@@ -321,6 +328,9 @@ def run():
                 if STOP or len(history) >= MAX_RESTARTS:
                     event("restart_limit_or_stop", motor=name)
                     del processes[name]
+                    if not STOP:
+                        fatal_failure = True
+                        STOP = True
                     continue
 
                 history.append(time.time())
@@ -342,7 +352,7 @@ def run():
             pass
         event("supervisor_stopped")
 
-    return 0
+    return 4 if fatal_failure else 0
 
 
 def main():
