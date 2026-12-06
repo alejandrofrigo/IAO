@@ -1,0 +1,6 @@
+{
+  "tor_onion_feeds": [],
+  "tor_https_feeds": [
+    "https://alejandrofrigo.github.io/IAO/federation/tor-directory.json"
+  ]
+}
