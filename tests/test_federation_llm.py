@@ -171,3 +171,34 @@ def test_onion_gpt_uses_tor_remote_dns_transport(monkeypatch):
     assert reply == "Tor GPT response"
     assert model is None
     assert captured["kwargs"] == {"timeout": 8, "max_bytes": 1_000_000}
+
+
+def test_https_gpt_uses_tor_transport_when_tor_only_enabled(monkeypatch):
+    captured = {}
+    monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "true")
+
+    def fake_tor_post(url, payload, **kwargs):
+        captured.update(url=url, payload=payload, kwargs=kwargs)
+        return 200, {
+            "model": "remote-gpt",
+            "choices": [{"message": {"content": "Tor HTTPS GPT response"}}],
+        }
+
+    monkeypatch.setattr(
+        "omega.federation_transport.post_tor_https_json", fake_tor_post,
+    )
+    monkeypatch.setattr(
+        "omega.federation_transport.post_public_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("clearnet GPT fallback forbidden")
+        ),
+    )
+
+    reply, model = federation_llm.request({
+        "url": "https://gpt-node.example/fed/v1/llm/chat/completions",
+        "model": "gpt-node-v1",
+    }, [{"role": "user", "content": "Reason"}], 9)
+
+    assert reply == "Tor HTTPS GPT response"
+    assert model == "remote-gpt"
+    assert captured["kwargs"] == {"timeout": 9, "max_bytes": 1_000_000}
