@@ -422,7 +422,29 @@ def test_discovered_gpt_peer_routes_remote_reasoning_over_tor(monkeypatch, tmp_p
         capabilities=(capability,),
         llm_manifest=manifest,
     )
+    fake_get = federation_transport.fetch_public_json
+    fake_handshake = federation_transport.post_public_json
     monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "true")
+    monkeypatch.setattr(
+        federation_transport, "fetch_tor_https_json",
+        lambda url, **kwargs: fake_get(url, **kwargs),
+    )
+    monkeypatch.setattr(
+        federation_transport, "post_tor_https_json",
+        lambda url, payload, **kwargs: fake_handshake(url, payload, **kwargs),
+    )
+    monkeypatch.setattr(
+        federation_transport, "fetch_public_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Tor-only peer discovery must not use clearnet")
+        ),
+    )
+    monkeypatch.setattr(
+        federation_transport, "post_public_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Tor-only peer handshake must not use clearnet")
+        ),
+    )
     result = autonomous.run_discovered_cycle(node, tmp_path, registry)
     assert result["enrolled"] == 1
 
