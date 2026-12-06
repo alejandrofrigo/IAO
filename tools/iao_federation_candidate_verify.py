@@ -52,8 +52,10 @@ def load_pins() -> dict[str, str]:
     return pins
 
 
-def request_json(url: str, method: str = "GET", body: dict | None = None) -> dict:
-    """Use Tor SOCKS for all federation probes when production Tor-only is enabled."""
+def request_json_with_attestation(
+    url: str, method: str = "GET", body: dict | None = None,
+) -> tuple[dict, dict]:
+    """Return a JSON object and transport-layer MAC bound to the exact exchange."""
     from omega import federation_transport
 
     tor_only = os.environ.get("IAO_FEDERATION_TOR_ONLY", "").strip().lower() in {
@@ -61,26 +63,27 @@ def request_json(url: str, method: str = "GET", body: dict | None = None) -> dic
     }
     if method == "GET":
         fetch = (
-            federation_transport.fetch_tor_https_json
-            if tor_only else federation_transport.fetch_public_json
+            federation_transport.fetch_tor_https_json_attested
+            if tor_only else federation_transport.fetch_public_json_attested
         )
-        value = fetch(url, timeout=TIMEOUT, max_bytes=MAX_RESPONSE)
+        value, attestation = fetch(url, timeout=TIMEOUT, max_bytes=MAX_RESPONSE)
     elif method == "POST" and body is not None:
         post = (
-            federation_transport.post_tor_https_json
-            if tor_only else federation_transport.post_public_federation_handshake
+            federation_transport.post_tor_https_json_attested
+            if tor_only else federation_transport.post_public_federation_handshake_attested
         )
-        status, value = post(
+        value, attestation = post(
             url, body, timeout=TIMEOUT, max_bytes=MAX_RESPONSE,
         )
-        if status != 200:
-            raise federation_transport.FederationTransportError(
-                "FEDERATION_HTTP_STATUS_NOT_OK"
-            )
     else:
         raise ValueError("FEDERATION_REQUEST_METHOD_INVALID")
     if not isinstance(value, dict):
         raise ValueError("INVALID_JSON_OBJECT")
+    return value, attestation
+
+
+def request_json(url: str, method: str = "GET", body: dict | None = None) -> dict:
+    value, _attestation = request_json_with_attestation(url, method, body)
     return value
 
 
@@ -99,7 +102,8 @@ def verify_candidate(candidate: dict, expected_id: str, registry: CandidateRegis
     }
 
     try:
-        identity = request_json(origin + "/fed/v1/identity")
+        identity_url = origin + "/fed/v1/identity"
+        identity, identity_attestation = request_json_with_attestation(identity_url)
         requester_id = secrets.token_hex(8)
         nonce = secrets.token_hex(32)
         request_ts = datetime.now(timezone.utc).timestamp()
@@ -111,10 +115,9 @@ def verify_candidate(candidate: dict, expected_id: str, registry: CandidateRegis
             "nonce": nonce,
             "ts": request_ts,
         }
-        response = request_json(
-            origin + "/fed/v1/handshake",
-            "POST",
-            challenge,
+        handshake_url = origin + "/fed/v1/handshake"
+        response, handshake_attestation = request_json_with_attestation(
+            handshake_url, "POST", challenge,
         )
         checked = verify_binding(
             identity,
@@ -134,8 +137,8 @@ def verify_candidate(candidate: dict, expected_id: str, registry: CandidateRegis
                 "nonce": nonce,
                 "request_ts": request_ts,
                 "transport": {
-                    "https_verified": True,
-                    "redirected": False,
+                    "identity": identity_attestation,
+                    "handshake": handshake_attestation,
                 },
             }
             saved = registry.record_verified_identity(
