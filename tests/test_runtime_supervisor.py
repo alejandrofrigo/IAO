@@ -39,3 +39,24 @@ def test_api_health_url_uses_local_port(monkeypatch):
     monkeypatch.setenv("PORT", "9182")
     monkeypatch.setenv("IAO_SUPERVISOR_HEALTH_HOST", "127.0.0.1")
     assert runtime_supervisor._api_url() == "http://127.0.0.1:9182/health/live"
+
+
+def test_worker_is_blocked_when_state_directory_is_not_writable(monkeypatch, tmp_path):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("OMEGA_TOKEN_KEY", "t" * 32)
+    monkeypatch.setenv("AUDIT_HMAC_KEY", "a" * 32)
+    state = tmp_path / "state-file"
+    state.write_text("not a directory", encoding="utf-8")
+    monkeypatch.setenv("IAO_STATE_DIR", str(state))
+    monkeypatch.setenv("OMEGA_STATE_DIR", str(state))
+    assert runtime_supervisor._worker_configuration_valid() == (
+        False, "STATE_DIR_NOT_DIRECTORY"
+    )
+
+
+def test_supervisor_logs_redact_sensitive_fields(capsys):
+    runtime_supervisor._log("TEST", api_key="super-secret", note="line\\nvalue")
+    output = capsys.readouterr().out
+    assert "super-secret" not in output
+    assert "api_key=<redacted>" in output
+    assert "line value" in output
