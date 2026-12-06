@@ -96,6 +96,8 @@ def _worker_configuration_valid() -> tuple[bool, str]:
             return False, "API_AND_WORKER_STATE_DIR_MISMATCH"
         if api_state.is_symlink() or worker_state.is_symlink():
             return False, "STATE_DIR_SYMLINK_REFUSED"
+        if api_state.exists() and not api_state.is_dir():
+            return False, "STATE_DIR_NOT_DIRECTORY"
         api_state.mkdir(parents=True, exist_ok=True)
         if not api_state.is_dir():
             return False, "STATE_DIR_NOT_DIRECTORY"
