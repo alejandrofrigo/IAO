@@ -12,7 +12,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from omega.service import ApiError
@@ -1231,3 +1232,52 @@ async def api_v1(path: str, request: Request):
             status_code=503,
             content={"error": "IAO_SERVICE_UNAVAILABLE"},
         )
+
+
+@app.get("/api-config.js")
+def same_origin_api_config():
+    """Configure the bundled onion UI to call this same-origin API."""
+    script = (
+        'window.IAO_API_BASE = window.location.origin;\\n'
+        'window.IAO_BACKEND_STATUS = "SAME_ORIGIN";\\n'
+        'window.iaoApiUrl = function (path) {\\n'
+        '  return new URL(String(path).replace(/^\\\\/+/, ""), '
+        'window.IAO_API_BASE + "/").toString();\\n'
+        '};\\n'
+    )
+    return Response(
+        content=script,
+        media_type="application/javascript",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+_public_ui_mounted = False
+
+
+def mount_public_ui(directory: str | Path | None = None) -> bool:
+    """Serve the public chat from the onion origin, keeping API calls same-origin."""
+    global _public_ui_mounted
+    if _public_ui_mounted:
+        return False
+    public_dir = Path(
+        directory or os.environ.get("IAO_PUBLIC_UI_DIR", "/app/public")
+    )
+    if not public_dir.is_dir() or public_dir.is_symlink():
+        return False
+    app.mount(
+        "/",
+        StaticFiles(directory=str(public_dir), html=True, check_dir=True),
+        name="public_ui",
+    )
+    _public_ui_mounted = True
+    return True
+
+
+# The API image includes a curated copy of the public chat assets. Pages uses
+# its own generated api-config.js; the onion origin uses the dynamic same-origin
+# config above and therefore needs no cross-origin HTTPS bridge.
+mount_public_ui()
