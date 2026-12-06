@@ -15,6 +15,7 @@ services:
       IAO_CORPUS_DIR: /app/knowledge
       IAO_TOR_SOCKS_HOST: 127.0.0.1
       IAO_TOR_SOCKS_PORT: "9050"
+      IAO_FEDERATION_TOR_ONLY: "true"
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
