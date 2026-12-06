@@ -495,11 +495,18 @@ def post_tor_https_json(
     url: str, payload: dict, *, timeout: float = 8.0,
     max_bytes: int = 65_536,
 ) -> tuple[int, object]:
-    """POST federation handshakes/messages through Tor; never fall back to clearnet."""
+    """POST allowlisted federation or GPT requests through Tor; never fall back to clearnet."""
     if not 0 < timeout <= 30 or not 1 <= max_bytes <= MAX_DISCOVERY_BYTES:
         raise FederationTransportError("INVALID_TRANSPORT_LIMIT")
     host, _tls_host, _port, target = _parse_https_url(url)
-    if urlsplit(url).path not in {"/fed/v1/handshake", "/fed/v1/message"}:
+    if urlsplit(url).path not in {
+        "/fed/v1/handshake",
+        "/fed/v1/message",
+        "/fed/v1/llm/chat/completions",
+        "/v1/chat/completions",
+        "/chat/completions",
+        "/openai/v1/chat/completions",
+    }:
         raise FederationTransportError("TOR_FEDERATION_PATH_NOT_ALLOWED")
     if not isinstance(payload, dict):
         raise FederationTransportError("INVALID_JSON_PAYLOAD")
