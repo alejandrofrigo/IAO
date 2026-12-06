@@ -511,6 +511,7 @@ def fetch_tor_https_json(
 def post_tor_https_json(
     url: str, payload: dict, *, timeout: float = 8.0,
     max_bytes: int = 65_536,
+    headers: dict[str, str] | None = None,
 ) -> tuple[int, object]:
     """POST allowlisted federation or GPT requests through Tor; never fall back to clearnet."""
     if not 0 < timeout <= 30 or not 1 <= max_bytes <= MAX_DISCOVERY_BYTES:
