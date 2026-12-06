@@ -777,3 +777,18 @@ def test_api_image_contains_only_curated_public_chat_assets():
     assert "COPY web/device-authority.js ./public/device-authority.js" in dockerfile
     assert "COPY web/operator-identity.js ./public/operator-identity.js" in dockerfile
     assert "COPY web/federation ./public/federation" in dockerfile
+
+
+def test_public_chat_is_served_from_same_origin_root(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+    if not main._public_ui_mounted:
+        (tmp_path / "index.html").write_text(
+            "<!doctype html><title>Chat público IAO</title>",
+            encoding="utf-8",
+        )
+        assert main.mount_public_ui(tmp_path)
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "Chat público IAO" in response.text
