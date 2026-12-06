@@ -695,6 +695,8 @@ def test_operator_peer_enrollment_uses_tor_when_production_tor_only(monkeypatch,
             return SimpleNamespace(subject="operator:primary-device")
 
     class StubNode:
+        node_id = "fed-local-node-01"
+
         def verify_publication(self, publication):
             return publication.get("node_id") == "0123456789abcdef"
 
