@@ -52,7 +52,7 @@ def test_production_motor_container_restart_policy_is_bounded():
     import re
 
     compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
-    match = re.search(r"(?ms)^  motors:\\r?\\n(.*?)(?=^  worker:)", compose)
+    match = re.search(r"(?ms)^  motors:\r?\n(.*?)(?=^  worker:)", compose)
     assert match is not None
     motor_block = match.group(1)
     assert 'restart: "on-failure:3"' in motor_block
