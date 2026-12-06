@@ -178,6 +178,22 @@ def _ensure_federation(service):
         return node
 
 
+def _federation_discovery_workers_ready() -> bool:
+    """Evaluate the discovery workers required by the active transport policy.
+
+    Tor-only mode intentionally disables legacy direct-HTTPS workers; the
+    onion-aware external-network worker is then the required discovery path.
+    """
+    tor_only = os.environ.get("IAO_FEDERATION_TOR_ONLY", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+    if tor_only:
+        return _federation_worker_status.get("external_network") is True
+    return all(_federation_worker_status.get(name) is True for name in (
+        "autojoin", "discovery", "external_network",
+    ))
+
+
 def _get_federation_node():
     service = _get_service()
     return _ensure_federation(service)
@@ -1015,7 +1031,7 @@ def ready():
         service.model is not None
         and getattr(service.model, "is_configured", True)
     )
-    federation_workers_running = all(_federation_worker_status.values())
+    federation_workers_running = _federation_discovery_workers_ready()
     try:
         import time
         from omega.federation_llm import providers as federated_gpt_providers
