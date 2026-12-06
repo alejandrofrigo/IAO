@@ -416,14 +416,6 @@ class CandidateRegistry:
 
     def authorize(self, cid: str, operator_id: str | None = None) -> dict[str, Any]:
         """Enroll only after verified transport evidence and explicit operator approval."""
-        if (
-            not isinstance(operator_id, str)
-            or not operator_id.strip()
-            or len(operator_id) > 120
-            or any(ord(char) < 32 for char in operator_id)
-        ):
-            raise AssimilationError("INVALID_OPERATOR_ID")
-
         with self._lock:
             data = self._load() if self.path.exists() else self._empty()
             item = next(
@@ -457,6 +449,13 @@ class CandidateRegistry:
                 )
             ):
                 raise AssimilationError("TRUSTED_TRANSPORT_VERIFIER_NOT_INTEGRATED")
+            if (
+                not isinstance(operator_id, str)
+                or not operator_id.strip()
+                or len(operator_id) > 120
+                or any(ord(char) < 32 for char in operator_id)
+            ):
+                raise AssimilationError("INVALID_OPERATOR_ID")
 
             now = __import__("datetime").datetime.now(
                 __import__("datetime").timezone.utc
