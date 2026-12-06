@@ -30,6 +30,13 @@ def test_valid_https_origin_is_normalized_and_not_claimed_live() -> None:
         "https://api.example.org#fragment",
         "https://api.example.org:8443",
         "//api.example.org",
+        "https://127.0.0.1",
+        "https://10.0.0.8",
+        "https://192.168.1.20",
+        "https://[::1]",
+        "https://localhost",
+        "https://api.local",
+        "https://api.internal",
     ],
 )
 def test_non_origin_or_unsafe_url_is_rejected(value: str) -> None:
