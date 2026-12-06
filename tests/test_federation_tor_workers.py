@@ -128,16 +128,16 @@ def test_candidate_handshake_rejects_non_200_status(monkeypatch):
 
 def test_production_motors_share_api_tor_network_and_wait_for_tor():
     compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
-    motor_block = compose.split("  motors:\\n", 1)[1].split("  worker:\\n", 1)[0]
+    motor_block = compose.split("  motors:\n", 1)[1].split("  worker:\n", 1)[0]
     assert 'network_mode: "service:api"' in motor_block
     assert 'IAO_FEDERATION_TOR_ONLY: "true"' in motor_block
     assert "IAO_TOR_SOCKS_HOST: 127.0.0.1" in motor_block
     assert "IAO_TOR_SOCKS_PORT: \"9050\"" in motor_block
     assert "http://127.0.0.1:8080/health/live" in motor_block
-    assert "tor:\\n        condition: service_healthy" in motor_block
+    assert "tor:\n        condition: service_healthy" in motor_block
 
-    worker_block = compose.split("  worker:\\n", 1)[1].split("volumes:\\n", 1)[0]
+    worker_block = compose.split("  worker:\n", 1)[1].split("volumes:\n", 1)[0]
     assert 'network_mode: "service:api"' in worker_block
     assert 'IAO_FEDERATION_TOR_ONLY: "true"' in worker_block
     assert "IAO_TOR_SOCKS_HOST: 127.0.0.1" in worker_block
-    assert "tor:\\n        condition: service_healthy" in worker_block
+    assert "tor:\n        condition: service_healthy" in worker_block
