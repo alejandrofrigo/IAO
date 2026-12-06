@@ -194,11 +194,11 @@ def recv_exact(sock, count):
 def get(path):
     sock = socket.create_connection(("127.0.0.1", 9050), timeout=30)
     sock.settimeout(120)
-    sock.sendall(b"\\x05\\x01\\x00")
-    if recv_exact(sock, 2) != b"\\x05\\x00":
+    sock.sendall(b"\x05\x01\x00")
+    if recv_exact(sock, 2) != b"\x05\x00":
         raise SystemExit("TOR_SOCKS_NEGOTIATION_FAILED")
     name = host.encode("ascii")
-    sock.sendall(b"\\x05\\x01\\x00\\x03" + bytes([len(name)]) + name + b"\\x00\\x50")
+    sock.sendall(b"\x05\x01\x00\x03" + bytes([len(name)]) + name + b"\x00\x50")
     head = recv_exact(sock, 4)
     if head[1] != 0:
         raise SystemExit("TOR_ONION_CONNECT_FAILED")
@@ -211,8 +211,8 @@ def get(path):
         recv_exact(sock, 16)
     recv_exact(sock, 2)
     request = (
-        "GET " + path + " HTTP/1.1\\r\\nHost: " + host
-        + "\\r\\nConnection: close\\r\\n\\r\\n"
+        "GET " + path + " HTTP/1.1\r\nHost: " + host
+        + "\r\nConnection: close\r\n\r\n"
     )
     sock.sendall(request.encode("ascii"))
     response = b""
@@ -222,8 +222,8 @@ def get(path):
             break
         response += chunk
     sock.close()
-    headers, separator, body = response.partition(b"\\r\\n\\r\\n")
-    status = headers.split(b"\\r\\n", 1)[0]
+    headers, separator, body = response.partition(b"\r\n\r\n")
+    status = headers.split(b"\r\n", 1)[0]
     if not separator or b" 200 " not in status:
         raise SystemExit("ONION_HTTP_REQUEST_FAILED:" + path + ":" + status.decode("ascii", "replace"))
     return body
