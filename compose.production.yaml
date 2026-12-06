@@ -52,6 +52,9 @@ services:
     security_opt:
       - no-new-privileges:true
   motors:
+    # Bound container-level restarts so the supervisor's child restart circuit
+    # cannot be reset forever by Docker's unless-stopped policy.
+    restart: "on-failure:3"
     build:
       context: .
       dockerfile: Dockerfile.worker
