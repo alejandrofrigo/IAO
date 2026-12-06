@@ -458,16 +458,21 @@ async def federation_enroll_from_publication(request: Request):
             return _federation_json(400, {"error": "INVALID_PUBLICATION_URL"})
         from urllib.parse import urlsplit
         from omega.federation_transport import (
-            fetch_onion_json, fetch_public_json,
-            post_onion_federation_json, post_public_json,
+            fetch_onion_json, fetch_public_json, fetch_tor_https_json,
+            post_onion_federation_json, post_public_json, post_tor_https_json,
         )
         parsed = urlsplit(publication_url)
         if (parsed.username or parsed.password or parsed.query or parsed.fragment
                 or parsed.path != "/fed/v1/publication"):
             return _federation_json(400, {"error": "INVALID_PUBLICATION_URL"})
         onion = parsed.scheme == "http" and bool(parsed.hostname) and parsed.hostname.endswith(".onion")
+        tor_only = os.environ.get("IAO_FEDERATION_TOR_ONLY", "").strip().lower() in {
+            "1", "true", "yes",
+        }
         if onion:
             publication = fetch_onion_json(publication_url)
+        elif tor_only:
+            publication = fetch_tor_https_json(publication_url)
         else:
             publication = fetch_public_json(publication_url)
         node = _get_federation_node()
@@ -495,6 +500,10 @@ async def federation_enroll_from_publication(request: Request):
             status, challenge_response = post_onion_federation_json(
                 handshake_url, challenge_request, timeout=8.0, max_bytes=65536,
             )
+        elif tor_only:
+            status, challenge_response = post_tor_https_json(
+                handshake_url, challenge_request, timeout=8.0, max_bytes=65536,
+            )
         else:
             status, challenge_response = post_public_json(
                 handshake_url, challenge_request, timeout=8.0, max_bytes=65536,
@@ -506,16 +515,17 @@ async def federation_enroll_from_publication(request: Request):
             granted_capabilities=grants,
             rate_limit_per_min=rate,
         )
+        transport_label = "tor" if onion or tor_only else "https"
         service.store.audit(
             principal.subject, "FEDERATION_PEER_ENROLLED", peer_id,
-            granted_capabilities=grants, transport="tor" if onion else "https",
+            granted_capabilities=grants, transport=transport_label,
         )
         return _federation_json(201, {
             "status": "enrolled",
             "peer_id": peer_id,
             "identity_verified": True,
             "proof_of_possession": "ed25519_verified",
-            "transport": "tor" if onion else "https",
+            "transport": transport_label,
         })
     except ApiError as exc:
         return _federation_json(exc.status, {"error": exc.code})
