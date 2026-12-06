@@ -362,3 +362,46 @@ def test_tor_only_https_enrollment_uses_tor_get_and_post(monkeypatch):
         200,
         {"routed": "tor", "url": "https://peer.example.org/fed/v1/handshake"},
     )
+
+
+def test_https_peer_auto_enrollment_uses_tor_only_transport(monkeypatch, tmp_path):
+    from omega import federation_transport
+
+    node, registry, candidate, peer_id = setup_peer(monkeypatch, tmp_path)
+    fake_get = federation_transport.fetch_public_json
+    fake_post = federation_transport.post_public_json
+    calls = []
+    monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "true")
+
+    def tor_get(url, *, timeout, max_bytes):
+        calls.append(("GET", url))
+        return fake_get(url, timeout=timeout, max_bytes=max_bytes)
+
+    def tor_post(url, payload, *, timeout, max_bytes):
+        calls.append(("POST", url))
+        return fake_post(url, payload, timeout=timeout, max_bytes=max_bytes)
+
+    monkeypatch.setattr(federation_transport, "fetch_tor_https_json", tor_get)
+    monkeypatch.setattr(federation_transport, "post_tor_https_json", tor_post)
+    monkeypatch.setattr(
+        federation_transport, "fetch_public_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Tor-only peer verification must not use clearnet")
+        ),
+    )
+    monkeypatch.setattr(
+        federation_transport, "post_public_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Tor-only peer handshake must not use clearnet")
+        ),
+    )
+
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+
+    assert result["enrolled"] == 1
+    assert peer_id in node.peers
+    assert ("GET", candidate["origin"] + "/fed/v1/publication") in calls
+    assert ("GET", candidate["origin"] + "/fed/v1/identity") in calls
+    assert ("GET", candidate["origin"] + "/fed/v1/contract") in calls
+    assert ("POST", candidate["origin"] + "/fed/v1/handshake") in calls
+    assert all(url.startswith("https://peer.example.org/") for _, url in calls)
