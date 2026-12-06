@@ -539,12 +539,18 @@ def test_post_tor_https_json_accepts_gpt_chat_endpoint(monkeypatch):
     status, payload = transport.post_tor_https_json(
         "https://gpt-node.example/fed/v1/llm/chat/completions",
         {"model": "gpt-node-v1", "messages": []},
+        headers={
+            "X-IAO-Node": "0123456789abcdef",
+            "X-IAO-Time": "1234567890",
+            "X-IAO-Signature": "a" * 64,
+        },
     )
 
     assert status == 200
     assert payload == {"ok": True}
     assert calls[0] == ("connect", "gpt-node.example", "127.0.0.1", 9050)
     assert calls[1][0:2] == ("POST", "/fed/v1/llm/chat/completions")
+    assert calls[1][3]["X-IAO-Node"] == "0123456789abcdef"
     assert calls[-1] == ("closed",)
 
 
@@ -560,4 +566,16 @@ def test_post_tor_https_json_still_rejects_unlisted_paths(monkeypatch):
         transport.post_tor_https_json(
             "https://gpt-node.example/admin",
             {"command": "not-allowed"},
+        )
+
+
+def test_post_tor_https_json_rejects_unapproved_custom_headers(monkeypatch):
+    with pytest.raises(
+        transport.FederationTransportError,
+        match="CUSTOM_HEADER_NOT_ALLOWED",
+    ):
+        transport.post_tor_https_json(
+            "https://peer.example/v1/heartbeat",
+            {"node_id": "node-a"},
+            headers={"Authorization": "Bearer forbidden"},
         )
