@@ -15,12 +15,14 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE_FILE = ROOT / "compose.production.yaml"
 API_ENV = Path("/etc/iao/api.env")
 WORKER_ENV = Path("/etc/iao/worker.env")
 LLM_CONFIG = Path("/etc/iao/llm-providers.json")
+NETWORK_DISCOVERY_CONFIG = ROOT / "config" / "network-discovery.json"
 PROJECT = os.environ.get("IAOGPT_COMPOSE_PROJECT", "iaogpt")
 API_IMAGE = "iao-api:production"
 
@@ -269,11 +271,28 @@ print(json.dumps({"http_status": status, "payload": payload}))
         + json.dumps({"blocking_gates": blocking, "last_report": payload}, sort_keys=True)
     )
 
+def validate_network_discovery_config() -> None:
+    if NETWORK_DISCOVERY_CONFIG.is_symlink() or not NETWORK_DISCOVERY_CONFIG.is_file():
+        raise RuntimeError("TOR_NETWORK_DISCOVERY_CONFIG_MISSING")
+    config = json.loads(NETWORK_DISCOVERY_CONFIG.read_text(encoding="utf-8"))
+    feeds = config.get("tor_https_feeds") if isinstance(config, dict) else None
+    if not isinstance(feeds, list) or not feeds:
+        raise RuntimeError("TOR_HTTPS_BOOTSTRAP_DIRECTORY_REQUIRED")
+    for value in feeds:
+        parsed = urlsplit(value) if isinstance(value, str) else None
+        if (
+            parsed is None or parsed.scheme != "https" or not parsed.hostname
+            or parsed.username or parsed.password or parsed.query or parsed.fragment
+        ):
+            raise RuntimeError("TOR_HTTPS_BOOTSTRAP_DIRECTORY_INVALID")
+
+
 def main() -> int:
     if os.name != "posix" or not shutil.which("docker"):
         raise RuntimeError("PERSISTENT_LINUX_DOCKER_HOST_REQUIRED")
     if not COMPOSE_FILE.is_file():
         raise RuntimeError("PRODUCTION_COMPOSE_FILE_MISSING")
+    validate_network_discovery_config()
     api_env = read_env(API_ENV)
     worker_env = read_env(WORKER_ENV)
     if api_env.get("APP_ENV") != "production":
