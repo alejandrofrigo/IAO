@@ -296,6 +296,70 @@ class CandidateRegistry:
             return dict(item)
 
 
+    @staticmethod
+    def _validate_verification_evidence(
+        endpoint: str, expected_node_id: str, evidence: object, *,
+        now: int | None = None,
+    ) -> bool:
+        if not isinstance(evidence, dict) or set(evidence) != {
+            "identity", "response", "requester_id", "nonce", "request_ts", "transport",
+        }:
+            return False
+        identity = evidence.get("identity")
+        response = evidence.get("response")
+        requester_id = evidence.get("requester_id")
+        nonce = evidence.get("nonce")
+        request_ts = evidence.get("request_ts")
+        transport = evidence.get("transport")
+        if (
+            not isinstance(identity, dict) or not isinstance(response, dict)
+            or not isinstance(requester_id, str) or not isinstance(nonce, str)
+            or isinstance(request_ts, bool) or not isinstance(request_ts, (int, float))
+            or not isinstance(transport, dict)
+            or set(transport) != {"identity", "handshake"}
+        ):
+            return False
+
+        from omega import federation_transport
+        from omega.federation import verify_identity_challenge
+        parsed = urlsplit(endpoint)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        identity_url = origin + "/fed/v1/identity"
+        handshake_url = origin + "/fed/v1/handshake"
+        challenge = {
+            "v": 1,
+            "from": requester_id,
+            "to": identity.get("node_id"),
+            "nonce": nonce,
+            "ts": float(request_ts),
+        }
+        try:
+            if not federation_transport.verify_transport_attestation(
+                identity_url, "GET", transport["identity"],
+                request_payload=None, response_payload=identity, now=now,
+            ):
+                return False
+            if not federation_transport.verify_transport_attestation(
+                handshake_url, "POST", transport["handshake"],
+                request_payload=challenge, response_payload=response, now=now,
+            ):
+                return False
+            response_ts = response.get("ts")
+            if isinstance(response_ts, bool) or not isinstance(response_ts, (int, float)):
+                return False
+            checked = verify_identity_challenge(
+                identity,
+                response,
+                requester_id=requester_id,
+                nonce=nonce,
+                request_ts=float(request_ts),
+                now=float(response_ts),
+                skew=60.0,
+            )
+            return checked.get("ok") is True and checked.get("peer_id") == expected_node_id
+        except Exception:
+            return False
+
     def record_verified_identity(
         self,
         cid: str,
@@ -303,12 +367,56 @@ class CandidateRegistry:
         expected_node_id: str,
         evidence: dict[str, Any],
     ) -> dict[str, Any]:
-        """Fail closed until evidence is bound to a trusted live TLS transport."""
-        raise AssimilationError("TRUSTED_TRANSPORT_VERIFIER_NOT_INTEGRATED")
+        """Persist a signed identity only after transport and challenge revalidation."""
+        if not isinstance(expected_node_id, str) or not _ID_RE.fullmatch(expected_node_id):
+            raise AssimilationError("EXPECTED_NODE_ID_REQUIRED")
+        with self._lock:
+            data = self._load() if self.path.exists() else self._empty()
+            item = next(
+                (candidate for candidate in data["candidates"]
+                 if candidate["candidate_id"] == cid),
+                None,
+            )
+            if item is None:
+                raise AssimilationError("CANDIDATE_NOT_FOUND")
+            if item["status"] != "DISCOVERED":
+                raise AssimilationError("CANDIDATE_NOT_DISCOVERED")
+            if not self._validate_verification_evidence(
+                item["endpoint"], expected_node_id, evidence,
+            ):
+                raise AssimilationError("TRUSTED_TRANSPORT_VERIFIER_NOT_INTEGRATED")
+
+            digest = hashlib.sha256(json.dumps(
+                evidence, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+            ).encode("utf-8")).hexdigest()
+            now = __import__("datetime").datetime.now(
+                __import__("datetime").timezone.utc
+            ).isoformat()
+            for state in (
+                "PRECHECKED", "TLS_VERIFIED", "PROTOCOL_VERIFIED",
+                "IDENTITY_VERIFIED", "AUTHORIZATION_PENDING",
+            ):
+                item["status"] = state
+                item["updated_at"] = now
+                item["history"].append({"status": state, "at": now})
+            item["node_id"] = expected_node_id
+            item["authorized"] = False
+            item["authorized_by"] = None
+            item["verification_evidence"] = {
+                **evidence,
+                "evidence_sha256": digest,
+            }
+            item["authorization_policy"] = {
+                "id": "IAO_PINNED_IDENTITY_VERIFICATION_V1",
+                "decision": "PENDING_OPERATOR_APPROVAL",
+                "evidence_sha256": digest,
+            }
+            self._save(data)
+            return dict(item)
 
     def authorize(self, cid: str, operator_id: str | None = None) -> dict[str, Any]:
-        """Keep all enrollment paths closed until trusted transport is integrated."""
-        if operator_id is not None and (
+        """Enroll only after verified transport evidence and explicit operator approval."""
+        if (
             not isinstance(operator_id, str)
             or not operator_id.strip()
             or len(operator_id) > 120
@@ -330,5 +438,39 @@ class CandidateRegistry:
             if not item.get("node_id"):
                 raise AssimilationError("VERIFIED_NODE_ID_REQUIRED")
 
-            # Manual approval cannot bypass the missing transport attestation.
-            raise AssimilationError("TRUSTED_TRANSPORT_VERIFIER_NOT_INTEGRATED")
+            stored = item.get("verification_evidence")
+            if not isinstance(stored, dict):
+                raise AssimilationError("TRUSTED_TRANSPORT_VERIFIER_NOT_INTEGRATED")
+            digest = stored.get("evidence_sha256")
+            evidence = {key: value for key, value in stored.items() if key != "evidence_sha256"}
+            actual = hashlib.sha256(json.dumps(
+                evidence, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+            ).encode("utf-8")).hexdigest()
+            policy = item.get("authorization_policy")
+            if (
+                not isinstance(digest, str) or digest != actual
+                or not isinstance(policy, dict)
+                or policy.get("decision") != "PENDING_OPERATOR_APPROVAL"
+                or policy.get("evidence_sha256") != digest
+                or not self._validate_verification_evidence(
+                    item["endpoint"], item["node_id"], evidence,
+                )
+            ):
+                raise AssimilationError("TRUSTED_TRANSPORT_VERIFIER_NOT_INTEGRATED")
+
+            now = __import__("datetime").datetime.now(
+                __import__("datetime").timezone.utc
+            ).isoformat()
+            item["authorized"] = True
+            item["authorized_by"] = operator_id.strip()
+            item["status"] = "ENROLLED"
+            item["updated_at"] = now
+            item["history"].append({
+                "status": "ENROLLED", "at": now,
+                "reason": "EXPLICIT_OPERATOR_APPROVAL",
+            })
+            policy["decision"] = "OPERATOR_APPROVED"
+            policy["approved_by"] = operator_id.strip()
+            policy["approved_at"] = now
+            self._save(data)
+            return dict(item)
