@@ -185,7 +185,22 @@ def test_operator_cannot_enroll_after_transport_attestation_expires(monkeypatch,
 
 def test_production_candidate_registry_rejects_clearnet_attestation(monkeypatch, tmp_path):
     node_id, evidence = _signed_evidence(monkeypatch)
-    evidence["transport"]["identity"]["transport"] = "pinned_https"
+    identity = evidence["identity"]
+    challenge = {
+        "v": 1,
+        "from": evidence["requester_id"],
+        "to": identity["node_id"],
+        "nonce": evidence["nonce"],
+        "ts": float(evidence["request_ts"]),
+    }
+    evidence["transport"]["identity"] = federation_transport._issue_transport_attestation(
+        "https://peer.example/fed/v1/identity", "GET", "pinned_https",
+        None, identity,
+    )
+    evidence["transport"]["handshake"] = federation_transport._issue_transport_attestation(
+        "https://peer.example/fed/v1/handshake", "POST", "pinned_https",
+        challenge, evidence["response"],
+    )
     registry = CandidateRegistry(tmp_path / "candidates.json")
     candidate = registry.discover(
         "https://peer.example/fed/v1/message", "authorized-directory",
