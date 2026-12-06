@@ -14,6 +14,7 @@ from omega.federation_assimilation import (
 
 def _signed_evidence(monkeypatch, endpoint="https://peer.example/fed/v1/message"):
     monkeypatch.setenv("AUDIT_HMAC_KEY", "a" * 64)
+    monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "true")
     key = Ed25519PrivateKey.generate()
     public = key.public_key().public_bytes(
         serialization.Encoding.Raw, serialization.PublicFormat.Raw,
@@ -180,3 +181,23 @@ def test_operator_cannot_enroll_after_transport_attestation_expires(monkeypatch,
         assert str(exc) == "TRUSTED_TRANSPORT_VERIFIER_NOT_INTEGRATED"
     else:
         raise AssertionError("expired transport attestation must be rejected")
+
+
+def test_production_candidate_registry_rejects_clearnet_attestation(monkeypatch, tmp_path):
+    node_id, evidence = _signed_evidence(monkeypatch)
+    evidence["transport"]["identity"]["transport"] = "pinned_https"
+    registry = CandidateRegistry(tmp_path / "candidates.json")
+    candidate = registry.discover(
+        "https://peer.example/fed/v1/message", "authorized-directory",
+    )["candidate"]
+
+    try:
+        registry.record_verified_identity(
+            candidate["candidate_id"],
+            expected_node_id=node_id,
+            evidence=evidence,
+        )
+    except AssimilationError as exc:
+        assert str(exc) == "TRUSTED_TRANSPORT_VERIFIER_NOT_INTEGRATED"
+    else:
+        raise AssertionError("production Tor-only policy must reject clearnet evidence")
