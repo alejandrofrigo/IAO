@@ -298,7 +298,7 @@ def main() -> int:
     if configured_state_volume != state_volume:
         raise RuntimeError("COMPOSE_STATE_VOLUME_DOES_NOT_MATCH_EXPLICIT_IDENTITY_VOLUME")
     run(["docker", "volume", "inspect", state_volume], timeout=30)
-    compose("build", "api", "worker", "tor", "motors", timeout=1800)
+    compose("build", "api", "worker", "tor", timeout=1800)
 
     identity = verify_existing_state(state_volume)
     # Existing IAOGPT identity is now verified. Only now may services start.
