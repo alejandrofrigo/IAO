@@ -1,6 +1,9 @@
+import json
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
-from omega import federation_transport
+from omega import external_network, federation_transport
 from tools import iao_federation_autonomy, iao_federation_candidate_verify
 
 
@@ -149,3 +152,51 @@ def test_production_motors_share_api_tor_network_and_wait_for_tor():
     assert 'IAO_FEDERATION_TOR_ONLY: "true"' in worker_block
     assert "IAO_TOR_SOCKS_HOST: 127.0.0.1" in worker_block
     assert "tor:\n        condition: service_healthy" in worker_block
+
+
+def test_packaged_tor_bootstrap_directory_is_explicit_and_contains_no_fabricated_peers():
+    config = json.loads(
+        (ROOT / "config" / "network-discovery.json").read_text(encoding="utf-8")
+    )
+    directory = json.loads(
+        (ROOT / "docs" / "federation" / "tor-directory.json").read_text(encoding="utf-8")
+    )
+
+    assert config["tor_onion_feeds"] == []
+    assert config["tor_https_feeds"] == [
+        "https://raw.githubusercontent.com/alejandrofrigo/IAO/main/docs/federation/tor-directory.json"
+    ]
+    assert directory == {
+        "schema": "iao-tor-peer-directory",
+        "version": 1,
+        "peers": [],
+    }
+
+
+def test_tor_only_external_network_starts_with_packaged_https_directory(monkeypatch, tmp_path):
+    config_path = tmp_path / "network-discovery.json"
+    config_path.write_text(json.dumps({
+        "tor_onion_feeds": [],
+        "tor_https_feeds": ["https://directory.example/peers.json"],
+    }), encoding="utf-8")
+    monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "true")
+    monkeypatch.setenv("IAO_NETWORK_DISCOVERY_CONFIG", str(config_path))
+    monkeypatch.setattr(
+        federation_transport, "_tor_proxy", lambda: ("127.0.0.1", 9050),
+    )
+    monkeypatch.setitem(sys.modules, "socks", SimpleNamespace())
+
+    network = external_network.build_network(tmp_path / "state")
+
+    assert [source.name for source in network.sources] == [
+        "tor_https_directories", "local_p2p_inventory",
+    ]
+
+
+def test_production_api_image_and_compose_include_tor_discovery_config():
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
+    assert "IAO_NETWORK_DISCOVERY_CONFIG=/app/config/network-discovery.json" in dockerfile
+    assert "COPY config/network-discovery.json ./config/network-discovery.json" in dockerfile
+    api_block = compose.split("  api:\\n", 1)[1].split("  tor:\\n", 1)[0]
+    assert "IAO_NETWORK_DISCOVERY_CONFIG: /app/config/network-discovery.json" in api_block
