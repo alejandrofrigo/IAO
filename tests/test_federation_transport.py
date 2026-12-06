@@ -499,3 +499,65 @@ def test_post_tor_https_json_rejects_non_federation_paths(monkeypatch):
         transport.post_tor_https_json(
             "https://peer.example.org/admin", {"command": "anything"}
         )
+
+
+def test_post_tor_https_json_accepts_gpt_chat_endpoint(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(sys.modules, "socks", SimpleNamespace(SOCKS5=2))
+    monkeypatch.setenv("IAO_TOR_SOCKS_HOST", "127.0.0.1")
+    monkeypatch.setenv("IAO_TOR_SOCKS_PORT", "9050")
+    calls = []
+
+    class Response:
+        status = 200
+
+        def getheader(self, name):
+            return {
+                "Content-Type": "application/json",
+                "Content-Length": "11",
+            }.get(name)
+
+        def read(self, size=-1):
+            return b'{"ok":true}'
+
+    class Connection:
+        def __init__(self, hostname, *, timeout, proxy_host, proxy_port):
+            calls.append(("connect", hostname, proxy_host, proxy_port))
+
+        def request(self, method, target, body=None, headers=None):
+            calls.append((method, target, body, headers))
+
+        def getresponse(self):
+            return Response()
+
+        def close(self):
+            calls.append(("closed",))
+
+    monkeypatch.setattr(transport, "_TorHTTPSConnection", Connection)
+    status, payload = transport.post_tor_https_json(
+        "https://gpt-node.example/fed/v1/llm/chat/completions",
+        {"model": "gpt-node-v1", "messages": []},
+    )
+
+    assert status == 200
+    assert payload == {"ok": True}
+    assert calls[0] == ("connect", "gpt-node.example", "127.0.0.1", 9050)
+    assert calls[1][0:2] == ("POST", "/fed/v1/llm/chat/completions")
+    assert calls[-1] == ("closed",)
+
+
+def test_post_tor_https_json_still_rejects_unlisted_paths(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(sys.modules, "socks", SimpleNamespace(SOCKS5=2))
+    with pytest.raises(
+        transport.FederationTransportError,
+        match="TOR_FEDERATION_PATH_NOT_ALLOWED",
+    ):
+        transport.post_tor_https_json(
+            "https://gpt-node.example/admin",
+            {"command": "not-allowed"},
+        )
