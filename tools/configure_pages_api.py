@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -35,6 +36,19 @@ def normalize_origin(value: str) -> str:
     if any(char in hostname for char in ("\\", "%", " ")):
         raise ValueError("IAO_API_BASE_URL_INVALID_HOST")
     host = hostname.encode("idna").decode("ascii").lower()
+    # A browser-facing public API must never be pointed at loopback, private,
+    # link-local, multicast, reserved, or otherwise non-global IP literals.
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None and not address.is_global:
+        raise ValueError("IAO_API_BASE_URL_HOST_MUST_BE_PUBLIC")
+    if address is None and (
+        "." not in host
+        or host.endswith((".localhost", ".local", ".internal", ".test", ".invalid", ".example"))
+    ):
+        raise ValueError("IAO_API_BASE_URL_HOST_MUST_BE_PUBLIC")
     if ":" in host:
         host = f"[{host}]"
     return f"https://{host}"
