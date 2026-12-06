@@ -60,11 +60,12 @@ services:
       - /etc/iao/worker.env
     environment:
       APP_ENV: production
-      HOME: /var/lib/iao/home
       OMEGA_STATE_DIR: /var/lib/iao
       OMEGA_CORPUS_DIR: /app/knowledge
       IAO_IDENTITY_ROLLBACK_DIR: /var/lib/iao/identity-trust
       IAO_LLM_ROUTER: "true"
+      IAO_NODE_NETWORK_CONFIG: /var/lib/iao/node-network/node-network.json
+      IAO_NODE_NETWORK_DATA: /var/lib/iao/node-network
       IAO_WATCHDOG_MODE: observe
       IAO_WATCHDOG_URL: http://api:8080/health/live
     volumes:
