@@ -1238,12 +1238,12 @@ async def api_v1(path: str, request: Request):
 def same_origin_api_config():
     """Configure the bundled onion UI to call this same-origin API."""
     script = (
-        'window.IAO_API_BASE = window.location.origin;\\n'
-        'window.IAO_BACKEND_STATUS = "SAME_ORIGIN";\\n'
-        'window.iaoApiUrl = function (path) {\\n'
-        '  return new URL(String(path).replace(/^\\\\/+/, ""), '
-        'window.IAO_API_BASE + "/").toString();\\n'
-        '};\\n'
+        'window.IAO_API_BASE = window.location.origin;\n'
+        'window.IAO_BACKEND_STATUS = "SAME_ORIGIN";\n'
+        'window.iaoApiUrl = function (path) {\n'
+        '  return new URL(String(path).replace(/^\\/+/, ""), '
+        'window.IAO_API_BASE + "/").toString();\n'
+        '};\n'
     )
     return Response(
         content=script,
