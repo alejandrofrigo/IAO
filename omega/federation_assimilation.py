@@ -322,6 +322,16 @@ class CandidateRegistry:
 
         from omega import federation_transport
         from omega.federation import verify_identity_challenge
+        tor_only = os.environ.get("IAO_FEDERATION_TOR_ONLY", "").strip().lower() in {
+            "1", "true", "yes",
+        }
+        required_transport = "tor_socks5_https" if tor_only else "pinned_https"
+        if any(
+            not isinstance(transport.get(name), dict)
+            or transport[name].get("transport") != required_transport
+            for name in ("identity", "handshake")
+        ):
+            return False
         parsed = urlsplit(endpoint)
         origin = f"{parsed.scheme}://{parsed.netloc}"
         identity_url = origin + "/fed/v1/identity"
