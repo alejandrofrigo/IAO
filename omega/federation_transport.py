@@ -6,6 +6,8 @@ HTTP is restricted to literal loopback addresses for local integration tests.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import http.client
 import ipaddress
 import json
@@ -13,6 +15,7 @@ import os
 import socket
 import ssl
 import stat
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -25,6 +28,84 @@ class FederationTransportError(RuntimeError):
     def __init__(self, code: str):
         self.code = code
         super().__init__(code)
+
+
+def _attestation_key() -> bytes:
+    raw = os.environ.get("AUDIT_HMAC_KEY", "")
+    if not isinstance(raw, str) or len(raw.encode("utf-8")) < 32:
+        raise FederationTransportError("TRANSPORT_ATTESTATION_KEY_NOT_CONFIGURED")
+    return hmac.new(
+        raw.encode("utf-8"),
+        b"IAO_FEDERATION_TRANSPORT_ATTESTATION_V1",
+        hashlib.sha256,
+    ).digest()
+
+
+def _payload_digest(value: object) -> str:
+    raw = b"" if value is None else json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _issue_transport_attestation(
+    url: str, method: str, transport: str, request_payload: object,
+    response_payload: object,
+) -> dict:
+    if transport not in {"pinned_https", "tor_socks5_https"}:
+        raise FederationTransportError("TRANSPORT_ATTESTATION_MODE_INVALID")
+    payload = {
+        "version": 1,
+        "url_sha256": hashlib.sha256(url.encode("utf-8")).hexdigest(),
+        "method": method,
+        "transport": transport,
+        "status": 200,
+        "request_sha256": _payload_digest(request_payload),
+        "response_sha256": _payload_digest(response_payload),
+        "issued_at": int(time.time()),
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    payload["mac"] = hmac.new(_attestation_key(), canonical, hashlib.sha256).hexdigest()
+    return payload
+
+
+def verify_transport_attestation(
+    url: str, method: str, attestation: object, *,
+    request_payload: object, response_payload: object,
+    now: int | None = None, max_age_seconds: int = 86400,
+) -> bool:
+    if not isinstance(attestation, dict):
+        return False
+    required = {
+        "version", "url_sha256", "method", "transport", "status",
+        "request_sha256", "response_sha256", "issued_at", "mac",
+    }
+    if set(attestation) != required:
+        return False
+    if (
+        attestation.get("version") != 1
+        or attestation.get("url_sha256") != hashlib.sha256(url.encode("utf-8")).hexdigest()
+        or attestation.get("method") != method
+        or attestation.get("transport") not in {"pinned_https", "tor_socks5_https"}
+        or attestation.get("status") != 200
+        or attestation.get("request_sha256") != _payload_digest(request_payload)
+        or attestation.get("response_sha256") != _payload_digest(response_payload)
+        or not isinstance(attestation.get("issued_at"), int)
+        or isinstance(attestation.get("issued_at"), bool)
+        or not isinstance(attestation.get("mac"), str)
+    ):
+        return False
+    current = int(time.time()) if now is None else int(now)
+    age = current - attestation["issued_at"]
+    if age < -60 or age > max_age_seconds:
+        return False
+    unsigned = {key: value for key, value in attestation.items() if key != "mac"}
+    canonical = json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode()
+    try:
+        expected = hmac.new(_attestation_key(), canonical, hashlib.sha256).hexdigest()
+    except FederationTransportError:
+        return False
+    return hmac.compare_digest(attestation["mac"], expected)
 
 
 def _parse_https_url(url: str) -> tuple[str, str, int, str]:
@@ -652,6 +733,29 @@ def post_onion_federation_json(
 
 
 
+def fetch_tor_https_json_attested(
+    url: str, *, timeout: float = 15.0, max_bytes: int = MAX_DISCOVERY_BYTES,
+):
+    value = fetch_tor_https_json(url, timeout=timeout, max_bytes=max_bytes)
+    return value, _issue_transport_attestation(
+        url, "GET", "tor_socks5_https", None, value,
+    )
+
+
+def post_tor_https_json_attested(
+    url: str, payload: dict, *, timeout: float = 8.0,
+    max_bytes: int = 65_536,
+):
+    status, value = post_tor_https_json(
+        url, payload, timeout=timeout, max_bytes=max_bytes,
+    )
+    if status != 200:
+        raise FederationTransportError("HTTP_STATUS_NOT_OK")
+    return value, _issue_transport_attestation(
+        url, "POST", "tor_socks5_https", payload, value,
+    )
+
+
 def post_onion_json(
     url: str,
     payload: dict,
@@ -730,6 +834,29 @@ def fetch_public_json(
     if status != 200:
         raise FederationTransportError("HTTP_STATUS_NOT_OK")
     return data
+
+
+def fetch_public_json_attested(
+    url: str, *, timeout: float = 8.0, max_bytes: int = MAX_DISCOVERY_BYTES,
+):
+    value = fetch_public_json(url, timeout=timeout, max_bytes=max_bytes)
+    return value, _issue_transport_attestation(
+        url, "GET", "pinned_https", None, value,
+    )
+
+
+def post_public_federation_handshake_attested(
+    url: str, payload: dict, *, timeout: float = 8.0,
+    max_bytes: int = 65_536,
+):
+    status, value = post_public_federation_handshake(
+        url, payload, timeout=timeout, max_bytes=max_bytes,
+    )
+    if status != 200:
+        raise FederationTransportError("HTTP_STATUS_NOT_OK")
+    return value, _issue_transport_attestation(
+        url, "POST", "pinned_https", payload, value,
+    )
 
 
 def post_public_json(
