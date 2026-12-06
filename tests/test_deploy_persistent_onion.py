@@ -24,3 +24,26 @@ def test_write_public_origin_enables_tor_only_federation(tmp_path, monkeypatch):
     assert values["IAO_FEDERATION_PUBLIC_ORIGIN"] == f"http://{'a' * 56}.onion"
     assert values["IAO_FEDERATION_PUBLIC_PEERING"] == "true"
     assert values["IAO_FEDERATION_TOR_ONLY"] == "true"
+
+
+def test_deployment_starts_worker_then_five_motor_service(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        deploy_persistent_onion,
+        "compose",
+        lambda *args, **kwargs: calls.append(("compose", args)),
+    )
+    monkeypatch.setattr(
+        deploy_persistent_onion,
+        "wait_health",
+        lambda service: calls.append(("health", service)),
+    )
+
+    deploy_persistent_onion.start_worker_and_motors()
+
+    assert calls == [
+        ("compose", ("--profile", "worker", "up", "-d", "worker")),
+        ("health", "worker"),
+        ("compose", ("up", "-d", "motors")),
+        ("health", "motors"),
+    ]

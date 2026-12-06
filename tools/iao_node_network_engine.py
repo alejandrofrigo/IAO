@@ -17,8 +17,14 @@ import urllib.request
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-CFG = Path.home() / ".config/iao/node-network.json"
-DATA = Path.home() / ".local/share/iao/node-network"
+DATA = Path(os.environ.get(
+    "IAO_NODE_NETWORK_DATA",
+    str(Path.home() / ".local/share/iao/node-network"),
+))
+CFG = Path(os.environ.get(
+    "IAO_NODE_NETWORK_CONFIG",
+    str(Path.home() / ".config/iao/node-network.json"),
+))
 DB = DATA / "network.sqlite3"
 REPORT = DATA / "autobuilder-report.json"
 

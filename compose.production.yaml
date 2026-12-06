@@ -49,6 +49,42 @@ services:
       start_period: 90s
     security_opt:
       - no-new-privileges:true
+  motors:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    image: iao-worker:production
+    command: ["python", "tools/iao_five_motor_supervisor.py", "start"]
+    restart: unless-stopped
+    env_file:
+      - /etc/iao/worker.env
+    environment:
+      APP_ENV: production
+      OMEGA_STATE_DIR: /var/lib/iao
+      OMEGA_CORPUS_DIR: /app/knowledge
+      IAO_IDENTITY_ROLLBACK_DIR: /var/lib/iao/identity-trust
+      IAO_LLM_ROUTER: "true"
+      IAO_NODE_NETWORK_CONFIG: /var/lib/iao/node-network/node-network.json
+      IAO_NODE_NETWORK_DATA: /var/lib/iao/node-network
+      IAO_WATCHDOG_MODE: observe
+      IAO_WATCHDOG_URL: http://api:8080/health/live
+    volumes:
+      - iao-state:/var/lib/iao
+      - iao-state:/app/.state
+      - iao-state:/app/logs
+      - /etc/iao/llm-providers.json:/home/iao/.config/iao/llm-providers.json:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "tools/iao_five_motor_supervisor.py", "status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
   worker:
     profiles: [worker]
     build:

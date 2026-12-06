@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / ".state"
 PIDFILE = STATE / "iao-watchdog.pid"
 LOG = STATE / "iao-watchdog.log"
-URL = "http://127.0.0.1:8080/"
+URL = os.environ.get("IAO_WATCHDOG_URL", "http://127.0.0.1:8080/")
 INTERVAL = 10
 
 def log(msg):
@@ -34,6 +34,15 @@ def healthy():
     except Exception:
         return False
 
+def observe_remote_once():
+    """Observe a separately hosted API without trying to start a local duplicate."""
+    if healthy():
+        log("HEALTH=PASS remote_api=200 action=observe_only")
+        return True
+    log("HEALTH=FAIL remote_api action=observe_only_no_local_restart")
+    return False
+
+
 def self_test():
     assert ROOT.is_dir()
     assert (ROOT / "omega" / "supervisor.py").is_file(), "omega/supervisor.py missing"
@@ -47,9 +56,14 @@ def daemon():
     PIDFILE.write_text(str(os.getpid()) + "\n", encoding="utf-8")
     child = None
     delay = 10
+    observe_only = os.environ.get("IAO_WATCHDOG_MODE", "").strip().lower() == "observe"
     log("WATCHDOG_STARTED pid=" + str(os.getpid()))
     try:
         while True:
+            if observe_only:
+                observe_remote_once()
+                time.sleep(INTERVAL)
+                continue
             if healthy():
                 log("HEALTH=PASS http=200")
                 delay = 10

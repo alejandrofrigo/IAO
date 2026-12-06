@@ -115,6 +115,13 @@ def wait_health(service: str, timeout: int = 900) -> None:
     raise RuntimeError(f"SERVICE_HEALTH_TIMEOUT:{service}:{logs[-5000:]}")
 
 
+def start_worker_and_motors() -> None:
+    compose("--profile", "worker", "up", "-d", "worker", timeout=600)
+    wait_health("worker")
+    compose("up", "-d", "motors", timeout=600)
+    wait_health("motors")
+
+
 def verify_existing_state(volume_name: str) -> dict:
     # The container uses the built API image and checks the exact mounted volume.
     # It verifies the HMAC rollback anchor against the live SQLite identity ledgers.
@@ -308,8 +315,7 @@ def main() -> int:
     compose("up", "-d", "--force-recreate", "api", "tor", timeout=600)
     wait_health("api")
     wait_health("tor")
-    compose("--profile", "worker", "up", "-d", "worker", timeout=600)
-    wait_health("worker")
+    start_worker_and_motors()
     onion_health_check(hostname)
     readiness = wait_production_readiness()
 
@@ -318,7 +324,7 @@ def main() -> int:
         "compose_project": PROJECT,
         "onion_origin": f"http://{hostname}",
         "identity": identity,
-        "services": {"api": "healthy", "tor": "healthy", "worker": "running"},
+        "services": {"api": "healthy", "tor": "healthy", "worker": "running", "motors": "healthy"},
         "federation_publication": "enabled_after_identity_verification",
         "readiness": readiness,
     }
