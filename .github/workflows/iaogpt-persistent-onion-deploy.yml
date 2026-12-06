@@ -44,7 +44,7 @@ jobs:
         run: docker compose -p iaogpt-ci -f compose.production.yaml config --no-env-resolution --quiet
 
   deploy:
-    if: github.event_name == 'workflow_dispatch' && inputs.authorize_production_deploy == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.authorize_production_deploy == true
     needs: validate-deployment
     name: Deploy through GitHub-hosted runner and pinned SSH host
     runs-on: ubuntu-latest
