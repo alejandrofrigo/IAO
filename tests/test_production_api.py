@@ -675,3 +675,79 @@ def test_openai_adapter_reaches_public_chat_and_persists_reply(monkeypatch, tmp_
     assert messages.json()["messages"][-1]["content"] == (
         "Respuesta OpenAI validada en el chat público de IAOGPT."
     )
+
+
+def test_operator_peer_enrollment_uses_tor_when_production_tor_only(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    client = configured_client(monkeypatch, tmp_path)
+    monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "true")
+    calls = []
+
+    class StubStore:
+        def audit(self, *args, **kwargs):
+            calls.append(("audit", args, kwargs))
+
+    class StubService:
+        store = StubStore()
+
+        def _auth(self, _headers):
+            return SimpleNamespace(subject="operator:primary-device")
+
+    class StubNode:
+        def verify_publication(self, publication):
+            return publication.get("node_id") == "0123456789abcdef"
+
+        def clock(self):
+            return 1_800_000_000
+
+        def enroll_verified_publication(
+            self, publication, challenge_request, challenge_response,
+            *, granted_capabilities, rate_limit_per_min,
+        ):
+            assert publication["node_id"] == "0123456789abcdef"
+            assert challenge_response == {"accepted": True}
+            assert granted_capabilities == ["knowledge.search"]
+            return publication["node_id"]
+
+    monkeypatch.setattr(main, "_get_service", lambda: StubService())
+    monkeypatch.setattr(main, "_get_federation_node", lambda: StubNode())
+    monkeypatch.setattr(
+        "omega.federation_transport.fetch_tor_https_json",
+        lambda url, **kwargs: calls.append(("tor_get", url)) or {
+            "node_id": "0123456789abcdef",
+            "endpoint": "https://peer.example/fed/v1/message",
+        },
+    )
+    monkeypatch.setattr(
+        "omega.federation_transport.fetch_public_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Tor-only peer enrollment must not use clearnet")
+        ),
+    )
+    monkeypatch.setattr(
+        "omega.federation_transport.post_tor_https_json",
+        lambda url, payload, **kwargs: calls.append(("tor_post", url)) or (200, {"accepted": True}),
+    )
+    monkeypatch.setattr(
+        "omega.federation_transport.post_public_json",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Tor-only peer enrollment must not use clearnet")
+        ),
+    )
+
+    response = client.post(
+        "/fed/v1/peers/enroll",
+        headers={"Authorization": "Bearer operator-session"},
+        json={
+            "publication_url": "https://peer.example/fed/v1/publication",
+            "granted_capabilities": ["knowledge.search"],
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["transport"] == "tor"
+    assert ("tor_get", "https://peer.example/fed/v1/publication") in calls
+    assert ("tor_post", "https://peer.example/fed/v1/handshake") in calls
+    assert not any(item[0] in {"public_get", "public_post"} for item in calls)
+    assert any(item[0] == "audit" and item[2]["transport"] == "tor" for item in calls)
