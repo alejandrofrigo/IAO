@@ -340,6 +340,8 @@ def run():
                     processes[name] = replacement
                 else:
                     del processes[name]
+                    fatal_failure = True
+                    STOP = True
 
             time.sleep(CHECK_INTERVAL)
 
