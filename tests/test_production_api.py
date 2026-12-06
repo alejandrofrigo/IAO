@@ -33,6 +33,28 @@ def test_liveness_does_not_require_database_or_model() -> None:
     assert response.json() == {"status": "live"}
 
 
+def test_tor_only_readiness_uses_only_tor_compatible_discovery_worker(monkeypatch) -> None:
+    monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "true")
+    monkeypatch.setattr(main, "_federation_worker_status", {
+        "autojoin": False, "discovery": False, "external_network": True,
+    })
+    assert main._federation_discovery_workers_ready() is True
+
+    main._federation_worker_status["external_network"] = False
+    assert main._federation_discovery_workers_ready() is False
+
+
+def test_non_tor_readiness_requires_all_discovery_workers(monkeypatch) -> None:
+    monkeypatch.delenv("IAO_FEDERATION_TOR_ONLY", raising=False)
+    monkeypatch.setattr(main, "_federation_worker_status", {
+        "autojoin": True, "discovery": False, "external_network": True,
+    })
+    assert main._federation_discovery_workers_ready() is False
+
+    main._federation_worker_status["discovery"] = True
+    assert main._federation_discovery_workers_ready() is True
+
+
 def test_readiness_never_claims_full_production_before_security_gates(monkeypatch, tmp_path) -> None:
     client = configured_client(monkeypatch, tmp_path)
     response = client.get("/health/ready")
