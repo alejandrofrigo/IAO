@@ -604,3 +604,74 @@ def test_openai_is_an_allowed_production_model_adapter():
         "MODEL_ID": "gpt-4.1-mini",
     })
     assert settings.model_adapter == "openai"
+
+
+
+def test_openai_adapter_reaches_public_chat_and_persists_reply(monkeypatch, tmp_path):
+    import json
+    from omega.adapters.model import AdapterLimits, HttpsModelAdapter
+
+    client = configured_client(monkeypatch, tmp_path)
+    service = main._get_service()
+    upstream_calls = []
+
+    def fake_transport(url, headers, body, timeout):
+        upstream_calls.append((url, headers, json.loads(body), timeout))
+        response = {
+            "choices": [{
+                "message": {
+                    "content": "Respuesta OpenAI validada en el chat público de IAOGPT.",
+                },
+            }],
+        }
+        return 200, json.dumps(response).encode("utf-8")
+
+    service.model = HttpsModelAdapter(
+        "openai",
+        "gpt-4.1-mini",
+        "test-openai-key",
+        AdapterLimits(),
+        transport=fake_transport,
+    )
+
+    session = client.post("/v1/public/session", json={})
+    headers = {"Authorization": "Bearer " + session.json()["access_token"]}
+    created = client.post(
+        "/v1/conversations",
+        headers=headers,
+        json={"title": "OpenAI public chat E2E"},
+    )
+    conversation_id = created.json()["conversation_id"]
+
+    response = client.post(
+        "/v1/chat",
+        headers=headers,
+        json={
+            "conversation_id": conversation_id,
+            "message": "Verifica la integración de OpenAI en IAOGPT.",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["reply"] == (
+        "Respuesta OpenAI validada en el chat público de IAOGPT."
+    )
+    assert response.json()["authority"] == "NON_AUTHORITATIVE_MODEL_OUTPUT"
+    assert len(upstream_calls) == 1
+    url, request_headers, payload, timeout = upstream_calls[0]
+    assert url == "https://api.openai.com/v1/chat/completions"
+    assert request_headers["Authorization"] == "Bearer test-openai-key"
+    assert payload["model"] == "gpt-4.1-mini"
+    assert payload["messages"][-1] == {
+        "role": "user",
+        "content": "Verifica la integración de OpenAI en IAOGPT.",
+    }
+    assert timeout > 0
+
+    messages = client.get(
+        f"/v1/conversations/{conversation_id}/messages",
+        headers=headers,
+    )
+    assert messages.status_code == 200
+    assert messages.json()["messages"][-1]["content"] == (
+        "Respuesta OpenAI validada en el chat público de IAOGPT."
+    )
