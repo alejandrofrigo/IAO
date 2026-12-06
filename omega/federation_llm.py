@@ -124,11 +124,21 @@ def providers(*, registry_path: Path | None = None,
 def request(provider: dict, messages: list[dict], timeout: float):
     """Call a federated peer using pinned DNS, TLS hostname validation and no redirects."""
     from urllib.parse import urlsplit
-    from omega.federation_transport import post_onion_json, post_public_json
+    from omega.federation_transport import (
+        post_onion_json, post_public_json, post_tor_https_json,
+    )
 
     payload = {"model": provider["model"], "messages": messages, "stream": False}
-    if (urlsplit(provider["url"]).hostname or "").endswith(".onion"):
+    hostname = urlsplit(provider["url"]).hostname or ""
+    tor_only = os.environ.get("IAO_FEDERATION_TOR_ONLY", "").strip().lower() in {
+        "1", "true", "yes",
+    }
+    if hostname.endswith(".onion"):
         status, data = post_onion_json(
+            provider["url"], payload, timeout=timeout, max_bytes=1_000_000,
+        )
+    elif tor_only:
+        status, data = post_tor_https_json(
             provider["url"], payload, timeout=timeout, max_bytes=1_000_000,
         )
     else:
