@@ -37,6 +37,11 @@ def test_valid_https_origin_is_normalized_and_not_claimed_live() -> None:
         "https://localhost",
         "https://api.local",
         "https://api.internal",
+        "https://127.1",
+        "https://0177.0.0.1",
+        "https://2130706433",
+        "https://0x7f000001",
+        "https://0x7f.0x1",
     ],
 )
 def test_non_origin_or_unsafe_url_is_rejected(value: str) -> None:
