@@ -76,8 +76,8 @@ services:
       IAO_WATCHDOG_URL: http://127.0.0.1:8080/health/live
     volumes:
       - iao-state:/var/lib/iao
-      - iao-state:/app/.state
-      - iao-state:/app/logs
+      - iao-motor-state:/app/.state
+      - iao-logs:/app/logs
       - /etc/iao/llm-providers.json:/home/iao/.config/iao/llm-providers.json:ro
     depends_on:
       api:
@@ -127,5 +127,9 @@ volumes:
   iao-state:
     external: true
     name: ${IAOGPT_STATE_VOLUME:-iao-state}
+  iao-motor-state:
+    name: ${IAOGPT_MOTOR_STATE_VOLUME:-iaogpt-motor-state}
+  iao-logs:
+    name: ${IAOGPT_LOGS_VOLUME:-iaogpt-logs}
   iao-tor-state:
     name: ${IAOGPT_TOR_VOLUME:-iaogpt-tor-state}
