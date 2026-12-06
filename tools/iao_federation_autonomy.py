@@ -10,13 +10,10 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
-
-from omega import federation_transport
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from omega import federation_transport  # noqa: E402
 from omega.federation_assimilation import CandidateRegistry  # noqa: E402
 
 STATE = ROOT / ".state"
