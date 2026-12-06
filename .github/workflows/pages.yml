@@ -2,6 +2,8 @@ name: Publish IAO Pages
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,10 +23,15 @@ jobs:
           test -f web/index.html
           mkdir -p _site
           cp -a web/. _site/
+      - name: Configure validated API origin
+        env:
+          IAO_API_BASE_URL: ${{ vars.IAO_API_BASE_URL }}
+        run: python tools/configure_pages_api.py --output _site/api-config.js
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
   deploy:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
