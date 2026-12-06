@@ -257,6 +257,67 @@ def _federation_json(status: int, payload: dict):
     )
 
 
+
+@app.post("/v1/gpt/shared-resources")
+async def receive_gpt_shared_resources(request: Request):
+    """Accept only a catalog signed by the separately provisioned GPT trust root."""
+    if request.headers.get("transfer-encoding"):
+        return _federation_json(400, {"error": "INVALID_TRANSFER_ENCODING"})
+    raw_length = request.headers.get("content-length")
+    try:
+        length = int(raw_length) if raw_length is not None else -1
+    except ValueError:
+        length = -1
+    if length < 0:
+        return _federation_json(411, {"error": "CONTENT_LENGTH_REQUIRED"})
+    if length > 2_000_000:
+        return _federation_json(413, {"error": "PAYLOAD_TOO_LARGE"})
+    raw = await request.body()
+    if len(raw) != length:
+        return _federation_json(400, {"error": "INCOMPLETE_BODY"})
+    try:
+        catalog = __import__("json").loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return _federation_json(400, {"error": "INVALID_JSON"})
+    try:
+        service = _get_service()
+        from omega.gpt_share import configured_registry
+        result = configured_registry().accept(catalog)
+    except (ValueError, RuntimeError):
+        return _federation_json(503, {"error": "GPT_SHARE_RECEIVER_NOT_CONFIGURED"})
+    except Exception:
+        return _federation_json(503, {"error": "GPT_SHARE_RECEIVER_UNAVAILABLE"})
+    if result.get("ok") is not True:
+        return _federation_json(400, result)
+    service.store.audit(
+        "system", "GPT_SHARE_CATALOG_ACCEPTED", str(result.get("sequence", "")),
+        shared_count=result.get("shared_count", 0),
+        revoked_count=result.get("revoked_count", 0),
+        permissions_granted=False,
+    )
+    return _federation_json(202, result)
+
+
+@app.get("/v1/gpt/shared-resources")
+def gpt_shared_resources_status(request: Request):
+    """Expose the signed resource inventory only to an authenticated operator."""
+    try:
+        service = _get_service()
+        principal = service._auth({key.lower(): value for key, value in request.headers.items()})
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        from omega.gpt_share import configured_registry, priority_providers
+        inventory = configured_registry().status()
+        inventory["priority_providers"] = priority_providers()
+        return _federation_json(200, inventory)
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except (ValueError, RuntimeError):
+        return _federation_json(503, {"error": "GPT_SHARE_RECEIVER_NOT_CONFIGURED"})
+    except Exception:
+        return _federation_json(503, {"error": "GPT_SHARE_STATUS_UNAVAILABLE"})
+
+
 async def _federation_body(request: Request):
     if request.headers.get("transfer-encoding"):
         return None, _federation_json(400, {"error": "INVALID_TRANSFER_ENCODING"})
