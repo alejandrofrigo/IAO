@@ -34,8 +34,12 @@ def test_production_compose_runs_five_motors_with_persistent_state():
     assert "IAO_WATCHDOG_MODE: observe" in compose
     assert "IAO_WATCHDOG_URL: http://127.0.0.1:8080/health/live" in compose
     assert "- iao-state:/var/lib/iao" in compose
-    assert "- iao-state:/app/.state" in compose
-    assert "- iao-state:/app/logs" in compose
+    assert "- iao-motor-state:/app/.state" in compose
+    assert "- iao-logs:/app/logs" in compose
+    assert "IAOGPT_MOTOR_STATE_VOLUME" in compose
+    assert "IAOGPT_LOGS_VOLUME" in compose
+    assert "- iao-state:/app/.state" not in compose
+    assert "- iao-state:/app/logs" not in compose
     assert "condition: service_healthy" in compose
 
 
