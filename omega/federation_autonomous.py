@@ -71,17 +71,31 @@ def _origin(value: Any) -> str:
     return "https://" + parsed.netloc
 
 
+def _tor_only_enabled() -> bool:
+    return os.environ.get("IAO_FEDERATION_TOR_ONLY", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
 def _fetch_peer_json(url: str, *, timeout: float, max_bytes: int):
-    from omega.federation_transport import fetch_onion_json, fetch_public_json
+    from omega.federation_transport import (
+        fetch_onion_json, fetch_public_json, fetch_tor_https_json,
+    )
     if (urlsplit(url).hostname or "").endswith(".onion"):
         return fetch_onion_json(url, timeout=timeout, max_bytes=max_bytes)
+    if _tor_only_enabled():
+        return fetch_tor_https_json(url, timeout=timeout, max_bytes=max_bytes)
     return fetch_public_json(url, timeout=timeout, max_bytes=max_bytes)
 
 
 def _post_peer_json(url: str, payload: dict, *, timeout: float, max_bytes: int):
-    from omega.federation_transport import post_federation_json, post_public_json
+    from omega.federation_transport import (
+        post_federation_json, post_public_json, post_tor_https_json,
+    )
     if (urlsplit(url).hostname or "").endswith(".onion"):
         return post_federation_json(url, payload, timeout=timeout, max_bytes=max_bytes)
+    if _tor_only_enabled():
+        return post_tor_https_json(url, payload, timeout=timeout, max_bytes=max_bytes)
     return post_public_json(url, payload, timeout=timeout, max_bytes=max_bytes)
 
 

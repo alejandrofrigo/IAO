@@ -68,6 +68,9 @@ def write_public_origin(hostname: str) -> None:
     updates = {
         "IAO_FEDERATION_PUBLIC_ORIGIN": f"http://{hostname}",
         "IAO_FEDERATION_PUBLIC_PEERING": "true",
+        # The PR's Tor-only federation transport must be enabled in the
+        # production API environment, not merely available as dormant code.
+        "IAO_FEDERATION_TOR_ONLY": "true",
     }
     seen: set[str] = set()
     output: list[str] = []
