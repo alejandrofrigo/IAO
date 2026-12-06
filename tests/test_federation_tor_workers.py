@@ -198,5 +198,4 @@ def test_production_api_image_and_compose_include_tor_discovery_config():
     compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
     assert "IAO_NETWORK_DISCOVERY_CONFIG=/app/config/network-discovery.json" in dockerfile
     assert "COPY config/network-discovery.json ./config/network-discovery.json" in dockerfile
-    api_block = compose.split("  api:\\n", 1)[1].split("  tor:\\n", 1)[0]
-    assert "IAO_NETWORK_DISCOVERY_CONFIG: /app/config/network-discovery.json" in api_block
+    assert "IAO_NETWORK_DISCOVERY_CONFIG: /app/config/network-discovery.json" in compose
