@@ -2,6 +2,7 @@
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
+from pathlib import Path
 
 from apps.api import main
 
@@ -753,3 +754,41 @@ def test_operator_peer_enrollment_uses_tor_when_production_tor_only(monkeypatch,
     assert ("tor_post", "https://peer.example/fed/v1/handshake") in calls
     assert not any(item[0] in {"public_get", "public_post"} for item in calls)
     assert any(item[0] == "audit" and item[2]["transport"] == "tor" for item in calls)
+
+
+def test_onion_public_chat_api_config_uses_same_origin(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+
+    response = client.get("/api-config.js")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/javascript")
+    assert response.headers["cache-control"] == "no-store"
+    assert 'window.IAO_API_BASE = window.location.origin;' in response.text
+    assert 'window.IAO_BACKEND_STATUS = "SAME_ORIGIN";' in response.text
+    assert 'replace(/^\\/+/, "")' in response.text
+
+
+def test_api_image_contains_only_curated_public_chat_assets():
+    dockerfile = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(
+        encoding="utf-8"
+    )
+    assert "COPY web/index.html ./public/index.html" in dockerfile
+    assert "COPY web/device-authority.js ./public/device-authority.js" in dockerfile
+    assert "COPY web/operator-identity.js ./public/operator-identity.js" in dockerfile
+    assert "COPY web/federation ./public/federation" in dockerfile
+
+
+def test_public_chat_is_served_from_same_origin_root(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+    if not main._public_ui_mounted:
+        (tmp_path / "index.html").write_text(
+            "<!doctype html><title>Chat público IAO</title>",
+            encoding="utf-8",
+        )
+        assert main.mount_public_ui(tmp_path)
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "Chat público IAO" in response.text

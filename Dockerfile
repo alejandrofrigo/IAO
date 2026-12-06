@@ -17,6 +17,10 @@ COPY apps ./apps
 COPY omega ./omega
 COPY docs/corpus ./knowledge
 COPY config/network-discovery.json ./config/network-discovery.json
+COPY web/index.html ./public/index.html
+COPY web/device-authority.js ./public/device-authority.js
+COPY web/operator-identity.js ./public/operator-identity.js
+COPY web/federation ./public/federation
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential libgmp-dev libgmp10 \
