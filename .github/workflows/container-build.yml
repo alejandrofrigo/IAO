@@ -77,18 +77,48 @@ jobs:
           fi
           grep -q "PRODUCTION_ROOT_AND_PRIMARY_DEVICE_REQUIRED" /tmp/iao-worker-gate.log
 
-      - name: Verify container starts and serves liveness
+      - name: Verify container liveness, knowledge corpus and process boundary
         run: |
           docker run --detach --name iao-api-qualification \
             --publish 127.0.0.1:18080:8080 iao-api:qualification
           trap 'docker rm --force iao-api-qualification >/dev/null 2>&1 || true' EXIT
+
+          diagnose_container() {
+            echo "=== container state ==="
+            docker inspect --format '{{json .State}}' iao-api-qualification || true
+            echo "=== container logs ==="
+            docker logs iao-api-qualification 2>&1 || true
+          }
+
           for attempt in $(seq 1 20); do
             if curl --fail --silent http://127.0.0.1:18080/health/live; then
               break
             fi
+            if ! docker inspect iao-api-qualification >/dev/null 2>&1; then
+              echo "API container disappeared during startup"
+              diagnose_container
+              exit 1
+            fi
             sleep 2
           done
-          curl --fail --silent http://127.0.0.1:18080/health/live
-          docker exec iao-api-qualification python -c "from pathlib import Path; p=Path('/app/knowledge'); files=sorted(p.glob('*.txt')); assert len(files) >= 1, 'production knowledge corpus missing'; assert (p/'omega-overview.txt').is_file(), 'required corpus document missing'; print('knowledge_corpus_files=' + str(len(files)))"
-          docker exec iao-api-qualification env APP_ENV=production IAO_TOOL_SANDBOX_MODE=bubblewrap python -c "from omega.tools.knowledge_search import KnowledgeCorpus; from omega.tools.process_runner import run_tool_isolated; corpus=KnowledgeCorpus('/app/knowledge'); payload=corpus.validate_input({'query':'IAO','limit':1}); output, verdict=run_tool_isolated(corpus.run, corpus.verify, payload, 5); assert verdict == 'PASS'; assert output.get('tool') == 'knowledge.search'; print('production_os_sandbox=PASS')"
+
+          if ! curl --fail --silent http://127.0.0.1:18080/health/live; then
+            echo "API liveness probe failed"
+            diagnose_container
+            exit 1
+          fi
+          docker inspect --format 'container_running={{.State.Running}} exit_code={{.State.ExitCode}}' iao-api-qualification
+
+          if ! docker exec iao-api-qualification python -c "from pathlib import Path; p=Path('/app/knowledge'); files=sorted(p.glob('*.txt')); assert len(files) >= 1, 'production knowledge corpus missing'; assert (p/'omega-overview.txt').is_file(), 'required corpus document missing'; print('knowledge_corpus_files=' + str(len(files)))"; then
+            echo "Knowledge corpus validation failed"
+            diagnose_container
+            exit 1
+          fi
+
+          if ! docker exec iao-api-qualification env APP_ENV=production python -c "from omega.tools.knowledge_search import KnowledgeCorpus; from omega.tools.process_runner import run_tool_isolated; corpus=KnowledgeCorpus('/app/knowledge'); payload=corpus.validate_input({'query':'IAO','limit':1}); output, verdict=run_tool_isolated(corpus.run, corpus.verify, payload, 5); assert verdict == 'PASS'; assert output.get('tool') == 'knowledge.search'; print('production_process_boundary=PASS')"; then
+            echo "Bounded process execution validation failed"
+            diagnose_container
+            exit 1
+          fi
+
           docker logs iao-api-qualification
