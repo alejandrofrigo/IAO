@@ -187,7 +187,8 @@ class EdgeRewardIssuer:
             }
             if "storage_limit_bytes" not in columns:
                 db.execute(
-                    "ALTER TABLE participants ADD COLUMN storage_limit_bytes INTEGER NOT NULL DEFAULT 0"
+                    "ALTER TABLE participants ADD COLUMN storage_limit_bytes "
+                    "INTEGER NOT NULL DEFAULT 0"
                 )
 
     def register_offer(self, offer: Any) -> dict[str, Any]:
