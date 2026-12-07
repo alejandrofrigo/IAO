@@ -152,7 +152,8 @@ async def _write_frame(stream: Any, value: dict[str, Any]) -> None:
 
 
 def _hello(key: Ed25519PrivateKey, libp2p_peer_id: str,
-           capabilities: list[str], nonce: str, *, challenge: str | None = None) -> dict[str, Any]:
+           capabilities: list[str], nonce: str, *, challenge: str | None = None,
+           consent: bool = True) -> dict[str, Any]:
     node_id, public_key = _node_identity(key)
     document = {
         "protocol": "iaogpt-federation",
@@ -162,7 +163,7 @@ def _hello(key: Ed25519PrivateKey, libp2p_peer_id: str,
         "libp2p_peer_id": libp2p_peer_id,
         "nonce": nonce,
         "timestamp": time.time(),
-        "consent": True,
+        "consent": consent is True,
         "capabilities": _validated_capabilities(capabilities),
         "lease_seconds": 3600,
     }
@@ -172,14 +173,16 @@ def _hello(key: Ed25519PrivateKey, libp2p_peer_id: str,
 
 
 async def open_verified_stream(host: Any, peer_id: Any, key: Ed25519PrivateKey,
-                               capabilities: list[str]) -> tuple[Any, dict[str, Any]]:
+                               capabilities: list[str], *, consent: bool = False) -> tuple[Any, dict[str, Any]]:
     """Open native stream and mutually verify signed identities and consent."""
+    if consent is not True:
+        raise ValueError("P2P_LOCAL_CONSENT_REQUIRED")
     stream = await host.new_stream(peer_id, [PROTOCOL_ID])
     try:
         local_peer_id = _peer_text(host.get_id())
         nonce = secrets.token_hex(32)
         await _write_frame(stream, _hello(
-            key, local_peer_id, capabilities, nonce,
+            key, local_peer_id, capabilities, nonce, consent=True,
         ))
         response = await _read_frame(stream)
         remote_transport_id = _peer_text(stream.muxed_conn.peer_id)
@@ -203,7 +206,7 @@ async def open_verified_stream(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 
 
 def make_stream_handler(host: Any, key: Ed25519PrivateKey,
-                        capabilities: list[str], *,
+                        capabilities: list[str], *, consent: bool = False,
                         reasoning_handler: ReasoningHandler | None = None):
     """Build the inbound handler; callers register it with host.set_stream_handler."""
     local_capabilities = _validated_capabilities(capabilities)
@@ -213,12 +216,15 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
             remote_transport_id = _peer_text(stream.muxed_conn.peer_id)
             hello = await _read_frame(stream)
             remote = _verify_document(hello, expected_peer_id=remote_transport_id)
+            if consent is not True:
+                await _write_frame(stream, {"type": "error", "code": "LOCAL_CONSENT_DISABLED"})
+                return
             nonce = secrets.token_hex(32)
             local_peer_id = _peer_text(host.get_id())
             negotiated = sorted(set(local_capabilities) & set(remote["capabilities"]))
             await _write_frame(stream, _hello(
                 key, local_peer_id, local_capabilities, nonce,
-                challenge=hello["nonce"],
+                challenge=hello["nonce"], consent=True,
             ))
             # A reasoning task is a separate, bounded frame and only runs
             # through the explicitly supplied local handler.
@@ -276,14 +282,16 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
 
 
 async def request_reasoning(host: Any, peer_id: Any, key: Ed25519PrivateKey,
-                            capabilities: list[str], *, prompt: str,
+                            capabilities: list[str], *, prompt: str, consent: bool = False,
                             model: str = "", capability: str = "llm.reasoning") -> dict[str, Any]:
     """Request one bounded reasoning operation from a mutually verified peer."""
     if not isinstance(prompt, str) or not 1 <= len(prompt) <= 16000:
         raise ValueError("P2P_REASONING_PROMPT_INVALID")
     if capability not in REASONING_CAPABILITIES:
         raise ValueError("P2P_REASONING_CAPABILITY_INVALID")
-    stream, attestation = await open_verified_stream(host, peer_id, key, capabilities)
+    stream, attestation = await open_verified_stream(
+        host, peer_id, key, capabilities, consent=consent,
+    )
     try:
         if capability not in attestation["negotiated_capabilities"]:
             raise ValueError("P2P_REASONING_CAPABILITY_NOT_NEGOTIATED")
@@ -309,12 +317,13 @@ async def request_reasoning(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 
 
 def register_protocol(host: Any, key: Ed25519PrivateKey,
-                      capabilities: list[str], *,
+                      capabilities: list[str], *, consent: bool = False,
                       reasoning_handler: ReasoningHandler | None = None) -> None:
     """Register /iao/federation/1.0.0 on a running libp2p host."""
     host.set_stream_handler(
         PROTOCOL_ID,
         make_stream_handler(
-            host, key, capabilities, reasoning_handler=reasoning_handler,
+            host, key, capabilities, consent=consent,
+            reasoning_handler=reasoning_handler,
         ),
     )
