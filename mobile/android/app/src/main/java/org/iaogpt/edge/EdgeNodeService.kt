@@ -46,6 +46,10 @@ class EdgeNodeService : Service() {
                 publishStatus()
                 return START_STICKY
             }
+            ACTION_STATUS_QUERY -> {
+                publishStatus()
+                return START_NOT_STICKY
+            }
             ACTION_DIAL -> {
                 if (!::participation.isInitialized || !participation.isOwnerConsentActive()) {
                     publishStatus(error = "EDGE_OWNER_CONSENT_REQUIRED")
@@ -123,6 +127,7 @@ class EdgeNodeService : Service() {
         const val ACTION_DIAL = "org.iaogpt.edge.action.DIAL"
         const val ACTION_STOP = "org.iaogpt.edge.action.STOP"
         const val ACTION_STATUS = "org.iaogpt.edge.action.STATUS"
+        const val ACTION_STATUS_QUERY = "org.iaogpt.edge.action.STATUS_QUERY"
         const val EXTRA_MULTIADDRESS = "multiaddress"
         const val EXTRA_MESSAGE = "message"
         const val EXTRA_ERROR = "error"
@@ -144,6 +149,10 @@ class EdgeNodeService : Service() {
                     .setAction(ACTION_DIAL)
                     .putExtra(EXTRA_MULTIADDRESS, multiaddress)
             )
+        }
+
+        fun requestStatus(context: Context) {
+            context.startService(Intent(context, EdgeNodeService::class.java).setAction(ACTION_STATUS_QUERY))
         }
 
         fun stop(context: Context) {
