@@ -10,17 +10,20 @@ use std::{
 
 use futures::StreamExt;
 use libp2p::{
-    identify, identity, noise, ping,
+    identify, identity, noise, ping, request_response,
     swarm::{NetworkBehaviour, SwarmEvent},
-    tcp, yamux, Multiaddr, Swarm,
+    tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
 use tokio::sync::mpsc as tokio_mpsc;
 use zeroize::{Zeroize, Zeroizing};
+use std::path::PathBuf;
+use crate::{protocol::{EdgeCodec, EDGE_FEDERATION_PROTOCOL}, shard_store::ShardStore};
 
 #[derive(NetworkBehaviour)]
 struct EdgeBehaviour {
     identify: identify::Behaviour,
     ping: ping::Behaviour,
+    edge: request_response::Behaviour<EdgeCodec>,
 }
 
 enum HostCommand {
@@ -64,6 +67,8 @@ pub enum EdgeNodeError {
     DialFailed,
     #[error("EDGE_NODE_IDENTITY_SEED_INVALID")]
     InvalidIdentitySeed,
+    #[error("EDGE_STORAGE_POLICY_REJECTED")]
+    StoragePolicyRejected,
 }
 
 #[derive(uniffi::Record, Clone, Debug)]
@@ -78,7 +83,11 @@ pub struct EdgeNodeStatus {
 pub struct EdgeNode {
     state: Mutex<RuntimeState>,
     identity_seed: Zeroizing<Vec<u8>>,
+    storage: Arc<Mutex<Option<StorageConfig>>>,
 }
+
+#[derive(Clone)]
+struct StorageConfig { root: PathBuf, offered_bytes: u64, trusted_manifest_key: [u8; 32] }
 
 #[uniffi::export]
 impl EdgeNode {
@@ -94,6 +103,7 @@ impl EdgeNode {
         Ok(Self {
             state: Mutex::new(RuntimeState::default()),
             identity_seed: Zeroizing::new(identity_seed),
+            storage: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -112,6 +122,7 @@ impl EdgeNode {
         let active_connections = Arc::clone(&state.active_connections);
         let thread_active_connections = Arc::clone(&active_connections);
         let identity_seed = Zeroizing::new(self.identity_seed.to_vec());
+        let storage = Arc::clone(&self.storage);
         let join = thread::Builder::new()
             .name("iaogpt-libp2p-swarm".into())
             .spawn(move || {
@@ -131,6 +142,7 @@ impl EdgeNode {
                     ready_tx,
                     identity_seed,
                     thread_active_connections,
+                    storage,
                 ));
             })
             .map_err(|_| EdgeNodeError::StartFailed)?;
@@ -165,6 +177,24 @@ impl EdgeNode {
             listen_address: state.listen_address.clone(),
             active_connections: state.active_connections.load(Ordering::SeqCst),
         })
+    }
+
+    /// Enables inbound ciphertext storage after explicit owner consent.
+    pub fn enable_storage(&self, root: String, offered_bytes: u64, trusted_manifest_key_hex: String) -> Result<(), EdgeNodeError> {
+        if offered_bytes == 0 || offered_bytes > crate::MAX_DEVICE_STORAGE_BYTES {
+            return Err(EdgeNodeError::StoragePolicyRejected);
+        }
+        let bytes = decode_hex_key(&trusted_manifest_key_hex).ok_or(EdgeNodeError::StoragePolicyRejected)?;
+        let key: [u8; 32] = bytes.try_into().map_err(|_| EdgeNodeError::StoragePolicyRejected)?;
+        std::fs::create_dir_all(&root).map_err(|_| EdgeNodeError::StoragePolicyRejected)?;
+        *self.storage.lock().map_err(|_| EdgeNodeError::StoragePolicyRejected)? =
+            Some(StorageConfig { root: PathBuf::from(root), offered_bytes, trusted_manifest_key: key });
+        Ok(())
+    }
+
+    pub fn disable_storage(&self) -> Result<(), EdgeNodeError> {
+        *self.storage.lock().map_err(|_| EdgeNodeError::StoragePolicyRejected)? = None;
+        Ok(())
     }
 
     /// Dials a peer using a complete libp2p multiaddress.
@@ -219,10 +249,14 @@ fn build_swarm(identity_seed: Vec<u8>) -> Result<Swarm<EdgeBehaviour>, ()> {
         .with_quic()
         .with_behaviour(|key| EdgeBehaviour {
             identify: identify::Behaviour::new(identify::Config::new(
-                "/iao/federation/1.0.0".into(),
-                key.public(),
+                "/iao/federation/1.0.0".into(), key.public(),
             )),
             ping: ping::Behaviour::default(),
+            edge: request_response::Behaviour::with_codec(
+                EdgeCodec,
+                [(StreamProtocol::new(EDGE_FEDERATION_PROTOCOL), request_response::ProtocolSupport::Full)],
+                request_response::Config::default(),
+            ),
         })
         .map_err(|_| ())?
         .build();
@@ -234,6 +268,7 @@ async fn run_swarm(
     ready_tx: mpsc::SyncSender<Result<(String, String), ()>>,
     identity_seed: Zeroizing<Vec<u8>>,
     active_connections: Arc<AtomicU32>,
+    storage: Arc<Mutex<Option<StorageConfig>>>,
 ) {
     let mut swarm = match build_swarm(identity_seed.to_vec()) {
         Ok(swarm) => swarm,
@@ -320,6 +355,12 @@ async fn run_swarm(
             }
             event = swarm.select_next_some() => {
                 match event {
+                    SwarmEvent::Behaviour(request_response::Event::Message {
+                        peer, message: request_response::Message::Request { request, channel, .. }
+                    }) => {
+                        let response = handle_edge_request(request, &peer, &identity_seed, &storage);
+                        let _ = swarm.behaviour_mut().edge.send_response(channel, response);
+                    }
                     SwarmEvent::ConnectionEstablished { .. } => {
                         active_connections.fetch_add(1, Ordering::SeqCst);
                     }
