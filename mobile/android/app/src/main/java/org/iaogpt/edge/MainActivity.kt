@@ -85,9 +85,13 @@ class MainActivity : Activity() {
         }
         peerStatus = TextView(this).apply { textSize = 13f }
         fun refreshPeerStatus() {
-            if (participation.isOwnerConsentActive()) {
+            val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (participation.isOwnerConsentActive() && notificationsAllowed) {
                 peerStatus.text = "Consultando estado del servicio P2P…"
                 EdgeNodeService.requestStatus(this)
+            } else if (participation.isOwnerConsentActive()) {
+                peerStatus.text = "Nodo pausado: concede permiso de notificaciones para reanudar el servicio visible."
             } else {
                 peerStatus.text = "Servicio detenido. Activa primero la participación voluntaria."
             }
@@ -263,7 +267,9 @@ class MainActivity : Activity() {
     }
 
     private fun refreshServiceStatusIfPossible() {
-        if (::participation.isInitialized && participation.isOwnerConsentActive()) {
+        val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (::participation.isInitialized && participation.isOwnerConsentActive() && notificationsAllowed) {
             EdgeNodeService.requestStatus(this)
         }
     }
