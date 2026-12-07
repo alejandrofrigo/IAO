@@ -32,11 +32,15 @@ public final class EdgeParticipationController {
             appropriateFor: nil,
             create: true
         ).standardizedFileURL.resolvingSymlinksInPath()
+        let requestedRoot = storageRoot.standardizedFileURL
+        guard requestedRoot.path.hasPrefix(support.path + "/") else {
+            throw EdgeClientError.unsafePath
+        }
         try FileManager.default.createDirectory(
-            at: storageRoot, withIntermediateDirectories: true,
+            at: requestedRoot, withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        let canonicalRoot = storageRoot.standardizedFileURL.resolvingSymlinksInPath()
+        let canonicalRoot = requestedRoot.resolvingSymlinksInPath()
         guard canonicalRoot.path.hasPrefix(support.path + "/") else {
             throw EdgeClientError.unsafePath
         }
