@@ -27,9 +27,12 @@ Render, Cloudflare, or a hosted application platform.
   and separately set `IAO_EXTERNAL_NETWORK_ENABLED=true` in the API unit only
   after validating the directory signing keys and Tor SOCKS connectivity.
 - Tor publishes an onion hostname in
-  `/var/lib/tor/iaogpt/hostname`. Configure that value in
-  `IAO_P2P_PUBLIC_MULTIADDR` after independently checking the PeerID and
-  onion hostname. Never advertise an unverified endpoint as a bootstrap peer.
+  `/var/lib/tor/iaogpt/hostname`. A root-owned oneshot unit copies only this
+  public hostname to `/etc/iaogpt/onion-hostname`; the Rust node includes a
+  `tor://<onion>/<PeerID>` value in `/fed/v1/identity` after validating the
+  v3 hostname. Android owners can dial that value through Orbot SOCKS5. The
+  identity endpoint is informational; peer identity is still authenticated
+  by libp2p Noise.
 
 ## Bootstrap peer format
 
@@ -67,7 +70,7 @@ ports 8080, 8081, or 4001 directly to the public Internet for this Tor-only prof
    `%include /etc/tor/torrc.d/iaogpt.conf` to `/etc/tor/torrc`, make the hidden
    service directory owned by debian-tor with mode 0700, and validate using
    `tor --verify-config -f /etc/tor/torrc`.
-5. Install the three unit files from `deploy/systemd/` into
+5. Install the four unit files from `deploy/systemd/` into
    `/etc/systemd/system/` and run `systemctl daemon-reload`. The installer
    deliberately leaves all services disabled and stopped. Only after secrets,
    network consent, storage consent, Tor configuration and verified bootstrap
@@ -79,6 +82,7 @@ ports 8080, 8081, or 4001 directly to the public Internet for this Tor-only prof
 CI can validate the SOCKS5 protocol, config validation, Rust swarm and
 container build. It cannot prove a real onion hostname, public TCP reachability,
 two independent Tor clients, persistent disk survival, or a real Android
-phone-to-phone transfer. Those require a provisioned host and two independently
+phone-to-phone transfer. Android onion dialing additionally requires Orbot
+running locally with its SOCKS5 listener on 127.0.0.1:9050. Those require a provisioned host and two independently
 networked devices. The storage node remains not-ready until its local signed
 storage opt-in and trusted manifest key are configured.
