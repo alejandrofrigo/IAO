@@ -64,9 +64,14 @@ def run_engine(name, args):
 
 def save_report(cycle, results):
     autojoin_report = {}
+    autojoin_ok = any(
+        item.get("engine") == "FEDERATION_DISCOVERY_AND_AUTOJOIN"
+        and item.get("status") == "PASS"
+        for item in results if isinstance(item, dict)
+    )
     autojoin_path = STATE / "iao-federation-autojoin-report.json"
     try:
-        if autojoin_path.is_file() and not autojoin_path.is_symlink():
+        if autojoin_ok and autojoin_path.is_file() and not autojoin_path.is_symlink():
             autojoin_report = json.loads(autojoin_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         autojoin_report = {}
