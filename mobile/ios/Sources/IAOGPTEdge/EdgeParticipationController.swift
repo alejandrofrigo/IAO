@@ -24,7 +24,6 @@ public final class EdgeParticipationController {
     ) throws {
         self.consent = consent
         self.transport = transport
-        self.storageRoot = storageRoot
         self.identityStore = identityStore
         self.defaults = defaults
         let support = try FileManager.default.url(
@@ -32,7 +31,16 @@ public final class EdgeParticipationController {
             in: .userDomainMask,
             appropriateFor: nil,
             create: true
+        ).standardizedFileURL.resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(
+            at: storageRoot, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
         )
+        let canonicalRoot = storageRoot.standardizedFileURL.resolvingSymlinksInPath()
+        guard canonicalRoot.path.hasPrefix(support.path + "/") else {
+            throw EdgeClientError.unsafePath
+        }
+        self.storageRoot = canonicalRoot
         self.offerURL = support.appendingPathComponent("iaogpt-edge-resource-offer.json")
     }
 
