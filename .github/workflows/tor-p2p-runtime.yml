@@ -1,0 +1,63 @@
+name: IAOGPT native P2P and Tor runtime
+
+on:
+  pull_request:
+    paths:
+      - "deploy/tor/**"
+      - "deploy/systemd/**"
+      - "scripts/tor_peer_tunnel.py"
+      - "tests/test_tor_peer_tunnel.py"
+      - "tests/test_tor_deployment_config.py"
+      - "mobile/rust/edge-core/**"
+      - ".github/workflows/tor-p2p-runtime.yml"
+  push:
+    branches: [main, "feat/**"]
+    paths:
+      - "deploy/tor/**"
+      - "deploy/systemd/**"
+      - "scripts/tor_peer_tunnel.py"
+      - "tests/test_tor_peer_tunnel.py"
+      - "tests/test_tor_deployment_config.py"
+      - "mobile/rust/edge-core/**"
+      - ".github/workflows/tor-p2p-runtime.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  tor-config-and-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev,p2p,tor]"
+      - run: python -m pytest -q tests/test_tor_peer_tunnel.py tests/test_tor_deployment_config.py
+      - run: python -m compileall -q scripts/tor_peer_tunnel.py
+      - name: Validate systemd unit syntax
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y systemd
+          systemd-analyze verify deploy/systemd/iaogpt-api.service deploy/systemd/iaogpt-worker.service deploy/systemd/iaogpt-edge-node.service
+      - name: Validate Tor v3 configuration syntax
+        run: |
+          sudo apt-get install -y tor
+          sudo mkdir -p /var/lib/tor/iaogpt
+          sudo chown "$(id -u):$(id -g)" /var/lib/tor/iaogpt
+          sudo chmod 700 /var/lib/tor/iaogpt
+          tor --verify-config -f deploy/tor/torrc.d/iaogpt.conf
+      - name: Check installer shell syntax
+        run: sh -n deploy/tor/install.sh
+
+  rust-edge-daemon:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/rust/edge-core
+      - run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
+      - run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets
+      - run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node
