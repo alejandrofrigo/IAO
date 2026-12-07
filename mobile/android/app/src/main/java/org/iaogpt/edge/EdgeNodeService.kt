@@ -111,7 +111,7 @@ class EdgeNodeService : Service() {
             putExtra(EXTRA_ERROR, error)
             putExtra(EXTRA_PEER_ID, status?.peerId?.toString())
             putExtra(EXTRA_LISTEN_ADDRESS, status?.listenAddress?.toString())
-            putExtra(EXTRA_CONNECTIONS, status?.activeConnections ?: 0)
+            putExtra(EXTRA_CONNECTIONS, status?.activeConnections?.toInt() ?: 0)
             putStringArrayListExtra(EXTRA_CONNECTED_PEERS, ArrayList(status?.connectedPeerIds ?: emptyList()))
         })
     }
