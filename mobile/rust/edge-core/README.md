@@ -18,12 +18,15 @@ UniFFI exposes the common protocol and node lifecycle to Kotlin and Swift.
 
 ## Explicitly not yet implemented
 
-The current Swarm does not yet include Kademlia/DHT or rendezvous discovery,
-relay reservations, AutoNAT/DCUtR hole punching, the IAO shard-transfer
-request/response protocol, or integration into the existing Android and iOS
-screens. A reported listen address is local listener evidence, not proof of
-public reachability or a connected peer. A phone must not be marked connected
-or assimilated from this status alone.
+The current Swarm includes Kademlia bootstrap and a shard-transfer
+request/response protocol, but it does not yet publish/query provider records
+or implement rendezvous discovery, relay reservations, AutoNAT/DCUtR hole
+punching, or production background lifecycle integration. Android compiles
+against generated UniFFI bindings; iOS still needs the generated Rust bindings
+and native library linked into its application target. A reported listen
+address is local listener evidence, not proof of public reachability or a
+connected peer. A phone must not be marked connected or assimilated from this
+status alone.
 
 ## Build and test
 
@@ -58,6 +61,7 @@ Keychain.
 - The receiver verifies the signed AES-256-GCM manifest and its no-code/no-private-data policy, checks ciphertext length and SHA-256, writes atomically, persists manifest metadata, and returns a peer-signed Ed25519 replica receipt.
 - `edge.shard.fetch` retrieves the stored opaque ciphertext and checks it against the persisted manifest digest and length. It never decrypts or executes content.
 - The UniFFI host exposes outbound store/fetch operations; Android's transport wrapper exposes those operations and explicit storage enable/disable.
+- A two-Swarm TCP loopback integration test exercises authenticated connection, remote store, signed receipt verification and remote fetch. CI must pass this test before the implementation is treated as qualified.
 - These handlers are an interoperability implementation under CI validation. No real peer-to-peer phone transfer or NAT traversal is claimed yet; discovery, relay, hole punching, background scheduling, and remote lease revocation remain separate work.
 
 
