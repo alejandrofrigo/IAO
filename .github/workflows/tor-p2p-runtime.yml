@@ -39,7 +39,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y systemd tor
-          sudo mkdir -p /opt/iaogpt/.venv/bin /opt/iaogpt/scripts /opt/iaogpt/bin /etc/iaogpt
+          sudo mkdir -p /opt/iaogpt/.venv/bin /opt/iaogpt/scripts /opt/iaogpt/bin /etc/iaogpt /var/lib/iao /var/lib/iao-edge
+          sudo useradd --system --no-create-home iao
           sudo touch /opt/iaogpt/.venv/bin/uvicorn /opt/iaogpt/.venv/bin/python /opt/iaogpt/scripts/tor_peer_tunnel.py /opt/iaogpt/bin/iaogpt-edge-node
           sudo chmod 755 /opt/iaogpt/.venv/bin/uvicorn /opt/iaogpt/.venv/bin/python /opt/iaogpt/scripts/tor_peer_tunnel.py /opt/iaogpt/bin/iaogpt-edge-node
           sudo touch /etc/iaogpt/runtime.env /etc/iaogpt/edge-node.env
