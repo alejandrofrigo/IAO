@@ -74,6 +74,8 @@ class EdgeRewardIssuer:
         self.credits_per_placement = credits_per_placement
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self.issuer_key_path.parent.mkdir(parents=True, exist_ok=True)
+        if self.database_path.is_symlink() or self.issuer_key_path.is_symlink():
+            raise RuntimeError("REWARD_STATE_PATH_UNSAFE")
         self.key = self._load_or_create_issuer_key()
         self._initialize()
 
@@ -99,6 +101,14 @@ class EdgeRewardIssuer:
                 stream.write(raw)
                 stream.flush()
                 os.fsync(stream.fileno())
+            try:
+                directory_fd = os.open(path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+            except OSError:
+                pass
         except Exception:
             try:
                 path.unlink()
@@ -118,6 +128,7 @@ class EdgeRewardIssuer:
         db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
+            os.chmod(self.database_path, 0o600)
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=FULL")
             db.execute("PRAGMA foreign_keys=ON")
