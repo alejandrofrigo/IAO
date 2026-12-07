@@ -12,6 +12,7 @@ test hosts.
 - The controller persists the signed offer, storage quota and publisher pin. Recovery validates the saved offer and restores only an earlier consent decision.
 - Pause/revoke clears the persisted consent, disables storage and stops the native Swarm. Remote acknowledgement and deletion of remote replicas are not implied.
 - The per-device storage ceiling is 500,000 bytes. Compute, CPU and memory participation remain disabled.
+- The current iOS package has no Tor SOCKS/onion dialer. Its libp2p TCP/QUIC transport remains direct; do not describe iOS traffic as Tor-routed until an iOS Tor transport and physical test are implemented.
 
 ## Rust linking and tests
 
