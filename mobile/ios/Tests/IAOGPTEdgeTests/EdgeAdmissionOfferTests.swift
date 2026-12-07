@@ -3,7 +3,7 @@ import XCTest
 
 final class EdgeAdmissionOfferTests: XCTestCase {
     func testOwnerSignedStorageOfferVerifiesAndCapsQuota() throws {
-        let seed = Data((0..<32).map(UInt8.init))
+        let seed = Data((0..<32).map { UInt8($0) })
         let offer = try EdgeResourceOffer.createStorageOffer(
             seed: seed,
             nowSeconds: 1_800_000_000,
