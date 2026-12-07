@@ -73,7 +73,7 @@ def test_replica_store_rejects_untrusted_signer_and_bad_ciphertext(tmp_path):
         signer_trust={Ed25519PrivateKey.generate().public_key().public_bytes_raw()},
     )
     with pytest.raises(ValueError, match="SIGNER_NOT_TRUSTED"):
-        registry.store_replica(manifest, 0, shards[0], peer_id="peer-A")
+        registry.store_local_replica(manifest, 0, shards[0], local_peer_id=libp2p_peer_id_from_public_key(public))
     trusted = EdgeShardReplicationRegistry(
         tmp_path / "trusted", max_bytes=2_000_000, max_shards=100,
         signer_trust={public},
@@ -155,7 +155,7 @@ def test_persistent_replication_job_runs_and_records_signed_remote_receipts(tmp_
     async def send(peer, _manifest, index, shard):
         key = remote_keys[peer]
         remote_public = key.public_key().public_bytes_raw()
-        node_id = hashlib.sha256(remote_public).hexdigest()[:16]
+        node_id = libp2p_peer_id_from_public_key(remote_public)
         receipt = create_replica_receipt(
             key, manifest_id=manifest_id, shard_index=index,
             shard_sha256=hashlib.sha256(shard).hexdigest(), peer_id=node_id,
