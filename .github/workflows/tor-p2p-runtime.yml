@@ -45,7 +45,7 @@ jobs:
           sudo chmod 755 /opt/iaogpt/.venv/bin/uvicorn /opt/iaogpt/.venv/bin/python /opt/iaogpt/scripts/tor_peer_tunnel.py /opt/iaogpt/bin/iaogpt-edge-node
           sudo touch /etc/iaogpt/runtime.env /etc/iaogpt/edge-node.env
       - name: Validate systemd unit syntax
-        run: systemd-analyze verify deploy/systemd/iaogpt-api.service deploy/systemd/iaogpt-worker.service deploy/systemd/iaogpt-edge-node.service
+        run: systemd-analyze verify deploy/systemd/iaogpt-api.service deploy/systemd/iaogpt-worker.service deploy/systemd/iaogpt-onion-publish.service deploy/systemd/iaogpt-edge-node.service
       - name: Validate Tor v3 configuration syntax
         run: |
           mkdir -p /tmp/iaogpt-tor-data /tmp/iaogpt-tor-hidden-service
