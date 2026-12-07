@@ -9,6 +9,7 @@ continuous storage; audits/retrievals must be repeated for durability claims.
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -83,6 +84,7 @@ class EdgeRewardIssuer:
             key = serialization.load_pem_private_key(path.read_bytes(), password=None)
             if not isinstance(key, Ed25519PrivateKey):
                 raise RuntimeError("REWARD_ISSUER_KEY_TYPE_INVALID")
+            os.chmod(path, 0o600)
             return key
         key = Ed25519PrivateKey.generate()
         raw = key.private_bytes(
@@ -110,13 +112,17 @@ class EdgeRewardIssuer:
             serialization.Encoding.Raw, serialization.PublicFormat.Raw
         ).hex()
 
-    def _db(self) -> sqlite3.Connection:
+    @contextmanager
+    def _db(self):
         db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
         db.row_factory = sqlite3.Row
-        db.execute("PRAGMA journal_mode=WAL")
-        db.execute("PRAGMA synchronous=FULL")
-        db.execute("PRAGMA foreign_keys=ON")
-        return db
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("PRAGMA foreign_keys=ON")
+            yield db
+        finally:
+            db.close()
 
     def _initialize(self) -> None:
         with self._db() as db:
@@ -370,7 +376,6 @@ class EdgeRewardIssuer:
             if participant is None or participant["active"] != 1 or participant["offer_expires_at"] <= now:
                 db.rollback()
                 raise RewardProtocolError("VERIFIER_NOT_ACTIVE")
-            body = {key: challenge[key] for key in ()}  # explicit body below
             signed_body = {
                 "assignment_id": proof["assignment_id"],
                 "challenge_id": proof["challenge_id"],
