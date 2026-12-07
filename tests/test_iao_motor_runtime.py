@@ -46,3 +46,14 @@ def test_production_compose_runs_five_motors_with_persistent_state():
 def test_worker_image_contains_motor_entrypoints():
     dockerfile = (ROOT / "Dockerfile.worker").read_text(encoding="utf-8")
     assert "COPY tools ./tools" in dockerfile
+
+
+def test_production_motor_container_restart_policy_is_bounded():
+    import re
+
+    compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
+    match = re.search(r"(?ms)^  motors:\r?\n(.*?)(?=^  worker:)", compose)
+    assert match is not None
+    motor_block = match.group(1)
+    assert 'restart: "on-failure:3"' in motor_block
+    assert "restart: unless-stopped" not in motor_block

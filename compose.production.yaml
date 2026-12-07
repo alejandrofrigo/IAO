@@ -52,12 +52,14 @@ services:
     security_opt:
       - no-new-privileges:true
   motors:
+    # Bound container-level restarts so the supervisor's child restart circuit
+    # cannot be reset forever by Docker's unless-stopped policy.
+    restart: "on-failure:3"
     build:
       context: .
       dockerfile: Dockerfile.worker
     image: iao-worker:production
     command: ["python", "tools/iao_five_motor_supervisor.py", "start"]
-    restart: unless-stopped
     network_mode: "service:api"
     env_file:
       - /etc/iao/worker.env
