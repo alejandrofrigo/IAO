@@ -157,7 +157,7 @@ class EdgeNodeWorker(
         if (!consent.enabled()) return Result.success()
         val battery = applicationContext.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         val percent = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-        if (percent in 0..34) return Result.retry()
+        if (percent < 35) return Result.retry()
 
         // No network service is started until a concrete native libp2p transport
         // is installed. This fail-closed state avoids claiming fake participation.
