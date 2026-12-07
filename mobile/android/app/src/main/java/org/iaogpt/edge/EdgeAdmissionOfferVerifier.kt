@@ -9,7 +9,7 @@ import java.security.MessageDigest
 data class VerifiedStorageAdmission internal constructor(
     val nodeId: String,
     val storageBytes: Long,
-    val publisherNodePublicKeyHex: String,
+    val publisherPublicKeyHex: String,
     val expiresAt: Long,
 )
 
