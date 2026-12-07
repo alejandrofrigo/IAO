@@ -118,6 +118,12 @@ class MainActivity : Activity() {
             setOnClickListener {
                 var seed: ByteArray? = null
                 try {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+                        refresh("Para mantener el nodo visible, concede permiso de notificaciones y vuelve a pulsar activar.")
+                        return@setOnClickListener
+                    }
                     val pinnedPublisherKey = publisherKey.text.toString().trim().lowercase()
                     require(pinnedPublisherKey.matches(Regex("^[a-f0-9]{64}$"))) {
                         "Introduce la clave pública Ed25519 de confianza del publicador (64 caracteres hex)."
@@ -206,11 +212,31 @@ class MainActivity : Activity() {
         refresh(if (restored) {
             "Consentimiento previo detectado. Restaurando el nodo mediante servicio foreground visible."
         } else null)
-        if (restored) EdgeNodeService.start(this)
-        refreshPeerStatus()
-        if (Build.VERSION.SDK_INT >= 33 &&
+        if (restored) {
+            if (Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+                EdgeNodeService.start(this)
+            } else {
+                refresh("Consentimiento anterior detectado. Concede permiso de notificaciones para reanudar el nodo visible.")
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            }
+        } else if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+        }
+        refreshPeerStatus()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_NOTIFICATIONS) return
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            if (::participation.isInitialized && participation.isOwnerConsentActive()) {
+                EdgeNodeService.start(this)
+                refresh("Permiso de notificaciones concedido. Reanudando el servicio P2P con consentimiento previo.")
+            }
+        } else {
+            refresh("Notificaciones denegadas: el nodo permanece detenido hasta que concedas permiso y vuelvas a activar la participación.")
         }
     }
 
