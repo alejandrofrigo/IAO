@@ -16,6 +16,7 @@ services:
       IAO_TOR_SOCKS_HOST: 127.0.0.1
       IAO_TOR_SOCKS_PORT: "9050"
       IAO_FEDERATION_TOR_ONLY: "true"
+      IAO_LIBP2P_CONSENT: "true"
       IAO_NETWORK_DISCOVERY_CONFIG: /app/config/network-discovery.json
     ports:
       - "127.0.0.1:8080:8080"
