@@ -107,7 +107,7 @@ def test_replication_fanout_collects_receipts_and_reports_underreplication():
     async def fetch(peer, _manifest_id, index):
         if peer == "offline":
             raise OSError("replica unavailable")
-        return {"attestation": {"node_id": peer}, "ciphertext": shards[index]}
+        return {"attestation": {"node_id": peer, "verified": True, "transport": "libp2p"}, "ciphertext": shards[index]}
     retrieved = asyncio.run(retrieve_shard_from_peers(
         manifest, 0, ["offline", "peer-1"], fetch_shard=fetch,
     ))
