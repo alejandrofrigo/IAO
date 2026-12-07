@@ -19,6 +19,10 @@ Render, Cloudflare, or a hosted application platform.
   an identity credential.
 - The API, worker, and P2P node are independent systemd services. API and
   worker share `/var/lib/iao`; the P2P node uses `/var/lib/iao-edge`.
+- Legacy direct-HTTPS discovery and automatic federation admission are disabled
+  in this Tor-only profile. The API's external discovery worker remains disabled
+  until an operator pins at least one independently verified onion directory;
+  the P2P node dials only the explicit onion/PeerID bootstrap list.
 - Tor publishes an onion hostname in
   `/var/lib/tor/iaogpt/hostname`. Configure that value in
   `IAO_P2P_PUBLIC_MULTIADDR` after independently checking the PeerID and
