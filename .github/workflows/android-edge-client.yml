@@ -34,7 +34,7 @@ jobs:
       - name: Assemble native Android client
         working-directory: mobile/android
         run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
-      - name: Publish installable debug APK for opt-in device qualification
+      - name: Publish opt-in Android debug APK for physical-device qualification
         uses: actions/upload-artifact@v4
         with:
           name: iaogpt-android-edge-debug
