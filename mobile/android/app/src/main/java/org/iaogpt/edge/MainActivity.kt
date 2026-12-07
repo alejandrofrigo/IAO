@@ -103,23 +103,9 @@ class MainActivity : Activity() {
                     seed = identity.loadOrCreateSeed()
                     val signedOffer = EdgeResourceOffer.createStorageOffer(seed)
                     val encodedOffer = EdgeResourceOffer.encodeOffer(signedOffer)
-                    val verifiedOffer = EdgeAdmissionOfferVerifier.verifyStorageOffer(encodedOffer)
-
-                    val temp = File.createTempFile(".iao-offer-", ".tmp", offerFile.parentFile)
-                    try {
-                        temp.outputStream().use { output ->
-                            output.write(encodedOffer)
-                            output.flush()
-                            output.fd.sync()
-                        }
-                        check(temp.renameTo(offerFile)) { "EDGE_OFFER_ATOMIC_WRITE_FAILED" }
-                    } finally {
-                        temp.delete()
-                    }
-
                     participation.enableByOwnerAction(
                         File(filesDir, "iaogpt-edge-shards"),
-                        verifiedOffer.storageBytes,
+                        encodedOffer,
                         pinnedPublisherKey,
                     )
                     refreshPeerStatus()
