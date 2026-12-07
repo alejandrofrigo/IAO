@@ -246,7 +246,9 @@ async def replicate_to_peers(
                 result = await send_shard(peer, manifest, index, shard)
                 attestation = result.get("attestation") if isinstance(result, dict) else None
                 receipt = result.get("receipt") if isinstance(result, dict) else None
-                if not isinstance(attestation, dict) or not isinstance(receipt, dict):
+                if (not isinstance(attestation, dict) or attestation.get("verified") is not True
+                        or attestation.get("transport") != "libp2p"
+                        or not isinstance(receipt, dict)):
                     continue
                 node_id = attestation.get("node_id")
                 public_hex = attestation.get("public_key")
