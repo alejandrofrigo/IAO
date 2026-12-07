@@ -1,4 +1,5 @@
 import Foundation
+import iaogpt_mobile_edge_coreFFI
 
 /// iOS owner-consent lifecycle for the shared Rust/libp2p edge node.
 /// No automatic enrollment occurs: enableByOwnerAction must be called by an owner-facing UI action.
@@ -44,12 +45,16 @@ public final class EdgeParticipationController {
               trustedManifestKeyHex.isLowerHex(count: 64) else {
             throw EdgeClientError.quotaExceeded
         }
-        let seed = try identityStore.loadOrCreateSeed()
+        var seed = try identityStore.loadOrCreateSeed()
+        defer { seed.resetBytes(in: 0..<seed.count) }
         let signedOffer = try EdgeResourceOffer.createStorageOffer(
             seed: seed,
             storageBytes: offeredBytes
         )
         let verified = try EdgeResourceOffer.verifyStorageOffer(signedOffer)
+        guard verified.ownerPublicKeyHex == (try EdgeResourceOffer.publicKeyHex(seed: seed)) else {
+            throw EdgeAdmissionOfferError.invalidIdentity
+        }
         try signedOffer.write(to: offerURL, options: [.atomic])
         defaults.set(Int64(offeredBytes), forKey: quotaKey)
         defaults.set(trustedManifestKeyHex, forKey: publisherKey)
@@ -74,21 +79,29 @@ public final class EdgeParticipationController {
         }
     }
 
-    /// Restores only a previously signed, unexpired offer and its exact pinned publisher key.
+    /// Restores only a previously signed, unexpired offer bound to this Keychain identity.
     public func resumePreviouslyConsentedNode() -> Bool {
         guard defaults.bool(forKey: activeKey),
               let quota = defaults.object(forKey: quotaKey) as? Int64,
               quota > 0, quota <= 500_000,
               let publisher = defaults.string(forKey: publisherKey),
-              publisher.isLowerHex(count: 64),
-              let offer = try? Data(contentsOf: offerURL),
-              let verified = try? EdgeResourceOffer.verifyStorageOffer(offer),
-              verified.storageBytes == UInt64(quota) else {
+              publisher.isLowerHex(count: 64) else {
             failClosed()
             return false
         }
-        consent.enableByOwnerAction()
+
+        var seed: Data?
+        defer { seed?.resetBytes(in: 0..<(seed?.count ?? 0)) }
         do {
+            let offer = try Data(contentsOf: offerURL)
+            let verified = try EdgeResourceOffer.verifyStorageOffer(offer)
+            seed = try identityStore.loadOrCreateSeed()
+            guard verified.storageBytes == UInt64(quota),
+                  verified.ownerPublicKeyHex == (try EdgeResourceOffer.publicKeyHex(seed: seed!)) else {
+                failClosed()
+                return false
+            }
+            consent.enableByOwnerAction()
             try transport.start()
             try transport.enableStorageAfterOwnerConsent(
                 offeredBytes: UInt64(quota),
