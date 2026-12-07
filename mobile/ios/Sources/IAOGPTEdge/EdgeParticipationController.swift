@@ -130,6 +130,10 @@ public final class EdgeParticipationController {
                 failClosed()
                 return false
             }
+            guard batteryAboveMinimum(verified.batteryMinPercent) else {
+                try? transport.pauseForBatteryLimit()
+                return false
+            }
             consent.enableByOwnerAction()
             try transport.start()
             try transport.enableStorageAfterOwnerConsent(
