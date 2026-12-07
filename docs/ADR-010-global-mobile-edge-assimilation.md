@@ -71,3 +71,15 @@ The network must not publish secret keys, API credentials, operator identity mat
 ## Current repository boundary
 
 The existing repository already has unverified DHT discovery, Ed25519 libp2p handshake, signed GPT capability manifests, and explicit-consent federation paths. Those are useful foundations, but they do not yet constitute this mobile shard protocol. There is no verified Android/iOS edge-node application, encrypted shard data plane, global automatic admission across public nodes, or measured million-node network. This ADR defines the target contract and the evidence required to claim it.
+
+
+## Implementation status (PR #80)
+
+The repository branch now includes an initial executable protocol slice:
+- `omega/edge_shards.py`: AES-256-GCM chunk encryption, signed manifests, opaque quota-limited storage, and key-holder-only authenticated reconstruction. Callers can pin the expected Ed25519 signer key; a self-signature alone is not treated as a trust root.
+- `omega/edge_admission.py`: signed resource offers, explicit storage/compute opt-in, hard resource ceilings, persistent SQLite admission, nonce replay rejection, leases, and revocation.
+- `omega/libp2p_federation.py`: the `edge.resource.offer` capability and offer exchange over an already mutually authenticated libp2p stream; remote offer public key must match the transport-bound application identity.
+- `tools/iao_libp2p_federation_node.py`: persistent admission registry is wired into the live node entrypoint only when both `IAO_LIBP2P_CONSENT=true` and the separate `IAO_EDGE_ADMISSION_ENABLED=true` are explicitly set. Both default to disabled.
+- Unit tests cover shard reconstruction, signer pinning, resource offer validation, admission persistence, replay rejection, lease expiry, revocation, and protocol registration.
+
+This does **not** yet provide a native Android/iOS application, a mobile background-service implementation, distributed shard retrieval/replication or repair, multi-platform device permission/battery enforcement, or a measured public network. Those remain acceptance gates; browser integration tests are not evidence of native mobile deployment. The runtime does not silently opt devices in.
