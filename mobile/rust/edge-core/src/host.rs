@@ -748,6 +748,81 @@ mod tests {
     }
 
     #[test]
+    fn two_independent_swarms_store_verify_and_fetch_ciphertext_over_loopback() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use ed25519_dalek::{Signer, SigningKey};
+        use sha2::{Digest, Sha256};
+
+        let publisher = SigningKey::from_bytes(&[31u8; 32]);
+        let publisher_public = publisher.verifying_key().to_bytes();
+        let publisher_hex = publisher_public.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let ciphertext = b"two-node encrypted opaque shard";
+        let shard_hash = format!("{:x}", Sha256::digest(ciphertext));
+        let unsigned = serde_json::json!({
+            "schema":"iaogpt-encrypted-shards","version":1,"model_version":"loopback-test-v1",
+            "algorithm":"AES-256-GCM","signing_public_key":publisher_hex,
+            "payload_sha256":"a".repeat(64),"payload_bytes":ciphertext.len(),
+            "shard_count":1,
+            "shards":[{"index":0,"sha256":shard_hash,"bytes":ciphertext.len(),
+                "plaintext_bytes":1,"aad":"loopback-fixture"}],
+            "remote_code_execution":false,"private_data_access":false
+        });
+        let canonical = serde_json::to_vec(&unsigned).unwrap();
+        let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\\0".to_vec();
+        signed.extend_from_slice(&canonical);
+        let mut manifest = unsigned;
+        manifest["signature"] = serde_json::Value::String(STANDARD.encode(publisher.sign(&signed).to_bytes()));
+        let manifest_json = serde_json::to_string(&manifest).unwrap();
+        let manifest_id = format!("{:x}", Sha256::digest(&canonical));
+
+        let root = std::env::temp_dir().join(format!(
+            "iaogpt-two-swarm-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let receiver = EdgeNode::new(vec![23; 32]).unwrap();
+        let receiver_status = receiver.start().expect("receiver Swarm starts");
+        receiver.enable_storage(root.to_string_lossy().into_owned(), 500_000, publisher_hex.clone())
+            .expect("receiver owner explicitly enables storage");
+
+        let sender = EdgeNode::new(vec![17; 32]).unwrap();
+        sender.start().expect("sender Swarm starts");
+        let receiver_tcp = receiver_status.listen_address.split(" ; ").next().unwrap();
+        let dial_address = format!(
+            "{}\\/p2p/{}",
+            receiver_tcp.replace("/ip4/0.0.0.0", "/ip4/127.0.0.1"),
+            receiver_status.peer_id
+        ).replace("\\/", "/");
+        sender.dial(dial_address).expect("sender dials receiver");
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while sender.status().active_connections == 0 && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(sender.status().active_connections > 0, "two S warms establish an authenticated connection");
+
+        let receipt = sender.store_shard_on_peer(
+            receiver_status.peer_id.clone(), manifest_json, 0, ciphertext.to_vec()
+        ).expect("remote store must return a cryptographically verified receipt");
+        let receiver_seed = [23u8; 32];
+        let receiver_key = SigningKey::from_bytes(&receiver_seed);
+        let receiver_public = receiver_key.verifying_key().to_bytes();
+        let receiver_public_hex = receiver_public.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert!(crate::verify_replica_receipt(
+            receipt, receiver_public_hex, manifest_id.clone(), 0, shard_hash.clone(),
+            receiver_status.peer_id.clone()
+        ));
+
+        let fetched = sender.fetch_shard_from_peer(
+            receiver_status.peer_id.clone(), manifest_id, 0, shard_hash, ciphertext.len() as u64
+        ).expect("sender fetches and verifies ciphertext from remote receiver");
+        assert_eq!(fetched, ciphertext);
+
+        sender.stop().unwrap();
+        receiver.stop().unwrap();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn constructor_rejects_invalid_seed_length() {
         assert!(matches!(
             EdgeNode::new(vec![1; 31]),
