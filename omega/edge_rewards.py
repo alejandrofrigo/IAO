@@ -385,6 +385,13 @@ class EdgeRewardIssuer:
             if participant is None or participant["active"] != 1 or participant["offer_expires_at"] <= now:
                 db.rollback()
                 raise RewardProtocolError("VERIFIER_NOT_ACTIVE")
+            target = db.execute(
+                "SELECT active,offer_expires_at FROM participants WHERE node_id=?",
+                (challenge["target_node_id"],),
+            ).fetchone()
+            if target is None or target["active"] != 1 or target["offer_expires_at"] <= now:
+                db.rollback()
+                raise RewardProtocolError("STORAGE_PARTICIPANT_NOT_ACTIVE")
             signed_body = {
                 "assignment_id": proof["assignment_id"],
                 "challenge_id": proof["challenge_id"],
