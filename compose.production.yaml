@@ -96,7 +96,26 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
-  p2p-node:
+  worker:
+    profiles: [worker]
+    network_mode: "service:api"
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    image: iao-worker:production
+    restart: unless-stopped
+    env_file:
+      - /etc/iao/worker.env
+    environment:
+      APP_ENV: production
+      OMEGA_STATE_DIR: /var/lib/iao
+      OMEGA_CORPUS_DIR: /app/knowledge
+      IAO_IDENTITY_ROLLBACK_DIR: /var/lib/iao/identity-trust
+      IAO_LLM_ROUTER: "true"
+      IAO_FEDERATION_TOR_ONLY: "true"
+      IAO_TOR_SOCKS_HOST: 127.0.0.1
+      IAO_TOR_SOCKS_PORT: "9050"
+      p2p-node:
     # Independent libp2p DHT participant. This is a peer, not the API coordinator.
     build:
       context: .
@@ -127,26 +146,7 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
-  worker:
-    profiles: [worker]
-    network_mode: "service:api"
-    build:
-      context: .
-      dockerfile: Dockerfile.worker
-    image: iao-worker:production
-    restart: unless-stopped
-    env_file:
-      - /etc/iao/worker.env
-    environment:
-      APP_ENV: production
-      OMEGA_STATE_DIR: /var/lib/iao
-      OMEGA_CORPUS_DIR: /app/knowledge
-      IAO_IDENTITY_ROLLBACK_DIR: /var/lib/iao/identity-trust
-      IAO_LLM_ROUTER: "true"
-      IAO_FEDERATION_TOR_ONLY: "true"
-      IAO_TOR_SOCKS_HOST: 127.0.0.1
-      IAO_TOR_SOCKS_PORT: "9050"
-    volumes:
+volumes:
       - iao-state:/var/lib/iao
       - /etc/iao/llm-providers.json:/home/iao/.config/iao/llm-providers.json:ro
     depends_on:
