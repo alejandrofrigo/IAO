@@ -170,6 +170,7 @@ async def _run():
                             "capabilities": attestation["capabilities"],
                             "negotiated_capabilities": attestation["negotiated_capabilities"],
                             "consent": True,
+                            "lease_expires_at": time.time() + attestation["lease_seconds"],
                             "last_verified": _now(),
                             "enrollment_performed": False,
                             "reasoning_verified": False,
