@@ -5,7 +5,6 @@
 //! IAO_EDGE_STORAGE_CONSENT=true and pins a trusted manifest publisher key.
 use iaogpt_mobile_edge_core::EdgeNode;
 use serde_json::json;
-use zeroize::Zeroizing;
 use std::{
     env,
     fs,
@@ -97,7 +96,7 @@ fn serve_health(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let seed = Zeroizing::new(decode_hex(&required("IAO_NODE_IDENTITY_SEED_HEX")?)?);
+    let seed = decode_hex(&required("IAO_NODE_IDENTITY_SEED_HEX")?)?;
     if seed.len() != 32 {
         return Err("IDENTITY_SEED_MUST_BE_32_BYTES".into());
     }
@@ -137,7 +136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or_else(|_| "/ip4/0.0.0.0/udp/4001/quic-v1".into()),
     );
 
-    let node = Arc::new(EdgeNode::new(seed.to_vec())?);
+    let node = Arc::new(EdgeNode::new(seed)?);
     let status = node.start_node()?;
     if storage_enabled {
         if quota == 0 || quota > 500_000 {
@@ -154,34 +153,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let bootstrap = env::var("IAO_BOOTSTRAP_PEERS").unwrap_or_default();
-    let bootstrap_peers: Vec<String> = bootstrap
-        .split(',')
-        .map(str::trim)
-        .filter(|address| !address.is_empty())
-        .map(str::to_owned)
-        .collect();
-    for address in &bootstrap_peers {
-        node.bootstrap_peer(address.clone())?;
-    }
-    // Retry pinned Tor bootstrap peers. A temporary onion outage must not
-    // permanently strand a node after its one initial dial attempt.
-    if !bootstrap_peers.is_empty() {
-        let retry_node = Arc::clone(&node);
-        std::thread::Builder::new()
-            .name("iaogpt-tor-bootstrap-retry".into())
-            .spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(30));
-                for address in &bootstrap_peers {
-                    let _ = retry_node.bootstrap_peer(address.clone());
-                }
-            })?;
+    for address in bootstrap.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        node.bootstrap_peer(address.to_owned())?;
     }
 
     let port = env::var("PORT").unwrap_or_else(|_| "8080".into());
-    let health_bind = env::var("IAO_HEALTH_BIND").unwrap_or_else(|_| "127.0.0.1".into());
-    let health_ip = health_bind.parse::<std::net::IpAddr>()
-        .map_err(|_| "IAO_HEALTH_BIND_MUST_BE_AN_IP_ADDRESS")?;
-    let listener = TcpListener::bind((health_ip, port.parse::<u16>()?))?;
+    let listener = TcpListener::bind(format!("0.0.0.0:{port}"))?;
     let advertised = env::var("IAO_P2P_PUBLIC_MULTIADDR").unwrap_or_default();
     eprintln!(
         "IAOGPT_EDGE_NODE_STARTED peer_id={} listen_addresses={} storage_enabled={} http_port={}",
