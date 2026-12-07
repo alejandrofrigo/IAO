@@ -1,0 +1,182 @@
+//! Standalone IAOGPT storage-node daemon.
+//!
+//! The libp2p listener is separate from the small HTTP health/identity listener.
+//! Storage remains disabled unless the operator explicitly sets
+//! IAO_EDGE_STORAGE_CONSENT=true and pins a trusted manifest publisher key.
+use iaogpt_mobile_edge_core::EdgeNode;
+use serde_json::json;
+use std::{
+    env,
+    fs,
+    io::{Read, Write},
+    net::{TcpListener, TcpStream},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
+
+fn required(name: &str) -> Result<String, String> {
+    env::var(name).map_err(|_| format!("MISSING_REQUIRED_CONFIG:{name}"))
+}
+
+fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
+    if value.len() % 2 != 0 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("IDENTITY_SEED_HEX_INVALID".into());
+    }
+    (0..value.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&value[i..i + 2], 16).map_err(|_| "IDENTITY_SEED_HEX_INVALID".into()))
+        .collect()
+}
+
+fn truthy(value: &str) -> bool {
+    matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
+}
+
+fn response(stream: &mut TcpStream, status: &str, body: &str) {
+    let bytes = body.as_bytes();
+    let header = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n",
+        bytes.len()
+    );
+    let _ = stream.write_all(header.as_bytes());
+    let _ = stream.write_all(bytes);
+}
+
+fn serve_health(
+    mut stream: TcpStream,
+    node: &EdgeNode,
+    storage_enabled: bool,
+    quota: u64,
+    advertised: String,
+) {
+    // A public health socket must not let idle clients pin handler threads.
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut request = [0u8; 2048];
+    let size = stream.read(&mut request).unwrap_or(0);
+    let first_line = String::from_utf8_lossy(&request[..size])
+        .lines().next().unwrap_or("").to_owned();
+    let path = first_line.split_whitespace().nth(1).unwrap_or("/");
+    let status = node.status();
+    let identity = json!({
+        "schema": "iaogpt-edge-node-identity",
+        "version": 1,
+        "role": "storage-peer",
+        "peer_id": status.peer_id.clone(),
+        "listen_addresses": status.listen_address.split(" ; ").collect::<Vec<_>>(),
+        "advertised_multiaddr": advertised,
+        "active_connections": status.active_connections,
+        "connected_peer_ids": status.connected_peer_ids,
+        "storage_enabled": storage_enabled,
+        "storage_quota_bytes": if storage_enabled { quota } else { 0 },
+        "code_execution": false,
+        "private_data_access": false
+    });
+    match path {
+        "/health/live" => response(
+            &mut stream,
+            if status.running { "200 OK" } else { "503 Service Unavailable" },
+            &json!({"status":if status.running {"live"} else {"stopped"}}).to_string(),
+        ),
+        "/health/ready" => {
+            let ready = status.running && storage_enabled && !status.peer_id.is_empty();
+            response(
+                &mut stream,
+                if ready { "200 OK" } else { "503 Service Unavailable" },
+                &json!({
+                    "ready": ready,
+                    "storage_enabled": storage_enabled,
+                    "peer_id_present": !status.peer_id.is_empty()
+                }).to_string(),
+            );
+        }
+        "/fed/v1/identity" => response(&mut stream, "200 OK", &identity.to_string()),
+        _ => response(&mut stream, "404 Not Found", &json!({"error":"NOT_FOUND"}).to_string()),
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let seed = decode_hex(&required("IAO_NODE_IDENTITY_SEED_HEX")?)?;
+    if seed.len() != 32 {
+        return Err("IDENTITY_SEED_MUST_BE_32_BYTES".into());
+    }
+
+    // Opening a public P2P listener is a separate operator permission from
+    // allowing this node to store encrypted shards.
+    let network_enabled = env::var("IAO_EDGE_NETWORK_CONSENT")
+        .map(|value| truthy(&value))
+        .unwrap_or(false);
+    if !network_enabled {
+        return Err("EDGE_NETWORK_CONSENT_REQUIRED".into());
+    }
+
+    let state_dir = PathBuf::from(
+        env::var("IAO_STATE_DIR").unwrap_or_else(|_| "/var/lib/iao-edge".into()),
+    );
+    fs::create_dir_all(&state_dir)?;
+    let storage_enabled = env::var("IAO_EDGE_STORAGE_CONSENT")
+        .map(|value| truthy(&value))
+        .unwrap_or(false);
+    let quota = env::var("IAO_EDGE_STORAGE_QUOTA_BYTES")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    let trusted_key = env::var("IAO_EDGE_TRUSTED_MANIFEST_KEY_HEX").unwrap_or_default();
+
+    // Stable ports are for server/VPS/container nodes. Mobile apps retain the
+    // ephemeral defaults unless these process variables are explicitly set.
+    env::set_var(
+        "IAO_P2P_TCP_LISTEN",
+        env::var("IAO_P2P_TCP_LISTEN")
+            .unwrap_or_else(|_| "/ip4/0.0.0.0/tcp/4001".into()),
+    );
+    env::set_var(
+        "IAO_P2P_QUIC_LISTEN",
+        env::var("IAO_P2P_QUIC_LISTEN")
+            .unwrap_or_else(|_| "/ip4/0.0.0.0/udp/4001/quic-v1".into()),
+    );
+
+    let node = Arc::new(EdgeNode::new(seed)?);
+    let status = node.start_node()?;
+    if storage_enabled {
+        if quota == 0 || quota > 500_000 {
+            return Err("EDGE_STORAGE_QUOTA_MUST_BE_1_TO_500000".into());
+        }
+        if trusted_key.len() != 64 {
+            return Err("EDGE_TRUSTED_MANIFEST_KEY_REQUIRED".into());
+        }
+        node.enable_storage(
+            state_dir.join("replicas").to_string_lossy().to_string(),
+            quota,
+            trusted_key,
+        )?;
+    }
+
+    let bootstrap = env::var("IAO_BOOTSTRAP_PEERS").unwrap_or_default();
+    for address in bootstrap.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        node.bootstrap_peer(address.to_owned())?;
+    }
+
+    let port = env::var("PORT").unwrap_or_else(|_| "8080".into());
+    let listener = TcpListener::bind(format!("0.0.0.0:{port}"))?;
+    let advertised = env::var("IAO_P2P_PUBLIC_MULTIADDR").unwrap_or_default();
+    eprintln!(
+        "IAOGPT_EDGE_NODE_STARTED peer_id={} listen_addresses={} storage_enabled={} http_port={}",
+        status.peer_id, status.listen_address, storage_enabled, port
+    );
+
+    for incoming in listener.incoming() {
+        match incoming {
+            Ok(stream) => {
+                // Health/identity requests are small and infrequent. Serve them
+                // sequentially with a bounded read timeout rather than spawning
+                // an unbounded thread for every inbound connection.
+                serve_health(stream, &node, storage_enabled, quota, advertised.clone());
+            }
+            Err(error) => {
+                eprintln!("IAOGPT_EDGE_NODE_HTTP_ACCEPT_ERROR type={}", error.kind())
+            }
+        }
+    }
+    Ok(())
+}
