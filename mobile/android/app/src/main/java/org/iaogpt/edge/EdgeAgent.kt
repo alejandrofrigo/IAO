@@ -42,7 +42,8 @@ class EdgeShardVault(context: Context) {
     }
 
     @Synchronized
-    fun store(expectedSha256: String, ciphertext: ByteArray): Boolean {
+    fun store(expectedSha256: String, ciphertext: ByteArray, consent: EdgeConsentStore): Boolean {
+        require(consent.enabled()) { "EDGE_OWNER_CONSENT_REQUIRED" }
         require(expectedSha256.matches(Regex("^[a-f0-9]{64}$"))) { "EDGE_SHARD_ID_INVALID" }
         require(ciphertext.size in 33..(256 * 1024 + 64)) { "EDGE_CIPHERTEXT_SIZE_INVALID" }
         val actual = MessageDigest.getInstance("SHA-256")
