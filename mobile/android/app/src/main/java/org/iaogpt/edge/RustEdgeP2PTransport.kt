@@ -22,7 +22,7 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
     fun start(): EdgeNodeStatus {
         node?.let { return it.status() }
         val seed = identity.loadOrCreateSeed()
-        val host = EdgeNode(seed.map { it.toUByte() })
+        val host = EdgeNode(seed)
         return try {
             host.startNode().also { node = host }
         } catch (error: Exception) {
@@ -56,7 +56,7 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
     @Synchronized
     fun storeShard(peerId: String, manifestJson: String, shardIndex: UInt, ciphertext: ByteArray): String =
         checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.storeShardOnPeer(
-            peerId, manifestJson, shardIndex, ciphertext.map { it.toUByte() }
+            peerId, manifestJson, shardIndex, ciphertext
         )
 
     @Synchronized
@@ -68,11 +68,10 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
         expectedBytes: ULong,
     ): ByteArray = checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.fetchShardFromPeer(
         peerId, manifestId, shardIndex, expectedSha256, expectedBytes
-    ).map { it.toByte() }.toByteArray()
+    )
 
     @Synchronized
     fun status(): EdgeNodeStatus? = node?.status()
-
 
     /**
      * Accepts a replica only when its Ed25519 receipt matches the peer key
