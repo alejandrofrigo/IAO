@@ -11,6 +11,7 @@ public enum EdgeClientError: Error {
     case invalidFrame
     case transportNotRunning
     case identityUnavailable
+    case batteryLimitNotMet
 }
 
 /// Consent is local and explicit; absence of the preference means disabled.
