@@ -1,5 +1,6 @@
 import unittest
 
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.edge_peer_binding import (
@@ -16,9 +17,12 @@ class EdgePeerBindingTests(unittest.TestCase):
         self.nonce = "ab" * 32
 
     def test_derives_libp2p_peer_id_from_ed25519_public_key(self):
-        public = self.key.public_key().public_bytes_raw()
+        public = self.key.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw
+        )
         peer_id = derive_libp2p_peer_id(public)
         self.assertTrue(peer_id.startswith("12D3KooW"))
+        self.assertEqual(len(peer_id), 52)
         self.assertEqual(peer_id, derive_libp2p_peer_id(public))
 
     def test_signed_binding_verifies_and_binds_both_identities(self):
