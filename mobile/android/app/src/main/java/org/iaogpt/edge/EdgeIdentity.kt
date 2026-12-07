@@ -82,7 +82,7 @@ object EdgeResourceOffer {
         null -> "null"
         is Boolean -> if (value) "true" else "false"
         is Number -> value.toString()
-        is String -> JSONObject.quote(value)
+        is String -> quoteJsonString(value)
         is Map<*, *> -> value.entries
             .associate { (key, item) -> (key as String) to item }
             .toSortedMap()
@@ -91,6 +91,23 @@ object EdgeResourceOffer {
             }
         is List<*> -> value.joinToString(",", "[", "]") { canonicalJson(it) }
         else -> error("EDGE_CANONICAL_JSON_TYPE_UNSUPPORTED")
+    }
+
+    private fun quoteJsonString(value: String): String = buildString {
+        append('"')
+        value.forEach { ch ->
+            when (ch) {
+                '"' -> append("\\\"")
+                '\\\\' -> append("\\\\\\\\")
+                '\\b' -> append("\\\\b")
+                '\\u000c' -> append("\\\\f")
+                '\\n' -> append("\\\\n")
+                '\\r' -> append("\\\\r")
+                '\\t' -> append("\\\\t")
+                else -> if (ch.code < 0x20) append("\\\\u%04x".format(ch.code)) else append(ch)
+            }
+        }
+        append('"')
     }
 
     fun createStorageOffer(
