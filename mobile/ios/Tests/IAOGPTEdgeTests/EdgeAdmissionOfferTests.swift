@@ -9,7 +9,9 @@ final class EdgeAdmissionOfferTests: XCTestCase {
             nowSeconds: 1_800_000_000,
             leaseSeconds: 3600,
             storageBytes: 500_000,
-            batteryMinPercent: 35
+            batteryMinPercent: 35,
+            bandwidthBps: 1_000_000,
+            batteryOptIn: true
         )
         let verified = try EdgeResourceOffer.verifyStorageOffer(
             offer,
@@ -18,6 +20,9 @@ final class EdgeAdmissionOfferTests: XCTestCase {
         XCTAssertEqual(verified.storageBytes, 500_000)
         XCTAssertEqual(verified.expiresAt, 1_800_003_600)
         XCTAssertEqual(verified.nodeID.count, 64)
+        XCTAssertEqual(verified.bandwidthBps, 1_000_000)
+        XCTAssertTrue(verified.batteryOptIn)
+        XCTAssertEqual(verified.batteryMinPercent, 35)
     }
 
     func testTamperedAndExpiredOffersAreRejected() throws {
