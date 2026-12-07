@@ -15,7 +15,7 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
- * Storage-only edge participant. It accepts opaque ciphertext, never plaintext
+ * Storage-only edge participant. Its hard total IAOGPT allocation is 500,000 bytes (0.5 MB decimal). It accepts opaque ciphertext, never plaintext
  * model content, never executes received data, and has no access to personal
  * media, contacts, messages, location or microphone.
  */
@@ -33,7 +33,7 @@ class EdgeConsentStore(context: Context) {
 
 class EdgeShardVault(context: Context) {
     private val root = File(context.noBackupFilesDir, "iaogpt-edge-ciphertext")
-    private val maxBytes = 64L * 1024L * 1024L
+    private val maxBytes = 500_000L
     private val maxObjects = 256
 
     init {
@@ -93,14 +93,14 @@ class EdgeShardVault(context: Context) {
 }
 
 data class EdgeResourceLimits(
-    val maxStorageBytes: Long = 64L * 1024L * 1024L,
+    val maxStorageBytes: Long = 500_000L,
     val maxObjects: Int = 256,
     val minBatteryPercent: Int = 35,
     val maxCpuPercent: Int = 0,
     val computeOptIn: Boolean = false,
 ) {
     init {
-        require(maxStorageBytes in 0..(64L * 1024L * 1024L))
+        require(maxStorageBytes in 0..500_000L)
         require(maxObjects in 0..256)
         require(minBatteryPercent in 0..100)
         require(maxCpuPercent == 0 && !computeOptIn) {
