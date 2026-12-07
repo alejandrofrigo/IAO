@@ -32,6 +32,7 @@ enum HostCommand {
     Dial(String),
     Bootstrap(String),
     Request { peer_id: String, request: serde_json::Value, reply: mpsc::SyncSender<Result<(String, serde_json::Value), ()>> },
+    FindProviders { key: String, reply: mpsc::SyncSender<Result<Vec<String>, ()>> },
     Stop,
 }
 
@@ -208,6 +209,23 @@ impl EdgeNode {
         let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
         state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?
             .send(HostCommand::Bootstrap(multiaddr)).map_err(|_| EdgeNodeError::DialFailed)
+    }
+
+    /// Find authenticated libp2p providers advertising a manifest shard in the DHT.
+    pub fn find_shard_providers(&self, manifest_id: String, shard_index: u32) -> Result<Vec<String>, EdgeNodeError> {
+        if manifest_id.len() != 64 || !manifest_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let tx = {
+            let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+            state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
+        };
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        tx.send(HostCommand::FindProviders { key: shard_provider_key(&manifest_id, shard_index), reply: reply_tx })
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+        reply_rx.recv_timeout(Duration::from_secs(30))
+            .map_err(|_| EdgeNodeError::DialFailed)?
+            .map_err(|_| EdgeNodeError::DialFailed)
     }
 
     pub fn dial(&self, multiaddr: String) -> Result<(), EdgeNodeError> {
@@ -468,6 +486,10 @@ fn handle_edge_request(
     }
 }
 
+fn shard_provider_key(manifest_id: &str, shard_index: u32) -> String {
+    format!("/iao/shard/{manifest_id}/{shard_index}")
+}
+
 fn decode_hex_key(value: &str) -> Option<Vec<u8>> {
     if value.len() % 2 != 0 { return None; }
     (0..value.len()).step_by(2).map(|i| u8::from_str_radix(&value[i..i+2],16).ok()).collect()
@@ -546,6 +568,7 @@ async fn run_swarm(
     }
 
     let mut pending: HashMap<request_response::OutboundRequestId, (PeerId, mpsc::SyncSender<Result<(String, serde_json::Value), ()>>)> = HashMap::new();
+    let mut provider_queries: HashMap<kad::QueryId, mpsc::SyncSender<Result<Vec<String>, ()>>> = HashMap::new();
     let mut addresses = Vec::new();
     let listen_address = loop {
         tokio::select! {
@@ -575,6 +598,10 @@ async fn run_swarm(
                         if let Ok(peer) = PeerId::from_str(&peer_id) {
                             pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
                         } else { let _ = reply.send(Err(())); }
+                    }
+                    Some(HostCommand::FindProviders { key, reply }) => {
+                        let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
+                        provider_queries.insert(query, reply);
                     }
                 }
             }
@@ -634,6 +661,15 @@ async fn run_swarm(
                         peer, message: request_response::Message::Request { request, channel, .. }, ..
                     })) => {
                         let response = handle_edge_request(request, &peer, &identity_seed, &storage);
+                        if response.get("type").and_then(|v| v.as_str()) == Some("edge.shard.receipt") {
+                            if let (Some(manifest_id), Some(index)) = (
+                                response.get("receipt").and_then(|v| v.get("manifest_id")).and_then(|v| v.as_str()),
+                                response.get("receipt").and_then(|v| v.get("shard_index")).and_then(|v| v.as_u64()),
+                            ) {
+                                let key = kad::RecordKey::new(&shard_provider_key(manifest_id, index as u32));
+                                let _ = swarm.behaviour_mut().dht.start_providing(key);
+                            }
+                        }
                         let _ = swarm.behaviour_mut().edge.send_response(channel, response);
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
@@ -649,6 +685,22 @@ async fn run_swarm(
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::OutboundFailure { request_id, .. })) => {
                         if let Some((_peer, reply)) = pending.remove(&request_id) { let _ = reply.send(Err(())); }
+                    }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
+                        id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FoundProviders { providers, .. })), step, ..
+                    })) => {
+                        if step.last {
+                            if let Some(reply) = provider_queries.remove(&id) {
+                                let mut peers = providers.into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
+                                peers.sort();
+                                let _ = reply.send(Ok(peers));
+                            }
+                        }
+                    }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
+                        id, result: kad::QueryResult::GetProviders(Err(_)), ..
+                    })) => {
+                        if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
                     }
                     SwarmEvent::ConnectionEstablished { .. } => {
                         active_connections.fetch_add(1, Ordering::SeqCst);
@@ -671,6 +723,13 @@ async fn run_swarm(
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn dht_provider_keys_are_stable_and_shard_scoped() {
+        let manifest = "ab".repeat(32);
+        assert_eq!(shard_provider_key(&manifest, 0), format!("/iao/shard/{manifest}/0"));
+        assert_ne!(shard_provider_key(&manifest, 0), shard_provider_key(&manifest, 1));
+    }
 
     #[test]
     fn signed_store_receipt_and_fetch_round_trip_enforce_owner_quota() {
