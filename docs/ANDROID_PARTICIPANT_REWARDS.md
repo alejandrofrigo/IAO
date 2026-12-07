@@ -68,10 +68,11 @@ Implemented in the Android/backend branch:
 - Local bounded JSONL receipt ledger with duplicate rejection, fail-closed parsing and signature re-verification before totals are displayed.
 - Backend opt-in registry verifies the Android storage offer against the participant's Ed25519 public key and enforces storage-only consent (500,000-byte cap, no CPU, compute, private-data access or code execution).
 - Persistent Ed25519 reward issuer key and SQLite ledger stored under the configured persistent `IAO_STATE_DIR`.
-- Coordinator/operator-only assignment API binds one target node, one ciphertext hash/size and at least two distinct enrolled verifier nodes.
+- Coordinator/operator-only assignment API binds one target node, one ciphertext hash/size and at least two distinct enrolled verifier nodes; aggregate allocations cannot exceed the participant's signed 500,000-byte storage offer.
 - One-time, expiring challenges bind each verifier to the exact assignment and ciphertext.
 - Receipt issuance occurs only after two distinct enrolled verifier keys submit valid challenge-bound Ed25519 retrieval attestations. Receipts use the same canonical payload and domain separator as the Android verifier.
 - Android signing helper hashes the bytes actually retrieved by a verifier and refuses to sign if the ciphertext hash or byte length differs from the assignment.
+- Owner-signed remote revocation endpoint deactivates the exact Ed25519 participant identity and cancels pending assignments involving that node; local pause remains immediate even while offline.
 - Python tests cover two-verifier issuance, self-verification rejection, tampering, replay, consent policy and issuer-key persistence.
 
 Not yet implemented or accredited:
