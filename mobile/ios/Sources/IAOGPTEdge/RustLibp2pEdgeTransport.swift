@@ -99,6 +99,13 @@ public final class RustLibp2pEdgeTransport: EdgeP2PTransport {
         // Serving is performed by the Rust Swarm; no extra compute loop is started.
     }
 
+    public func pauseForBatteryLimit() throws {
+        try node.disableStorage()
+        if node.status().running {
+            try node.stopNode()
+        }
+    }
+
     public func pauseAndRevoke() throws {
         try node.disableStorage()
         consent.pauseAndRevoke()
