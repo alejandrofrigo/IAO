@@ -246,8 +246,8 @@ impl EdgeNode {
         let manifest: serde_json::Value = serde_json::from_str(&manifest_json)
             .map_err(|_| EdgeNodeError::DialFailed)?;
         let request = serde_json::json!({
-            "type":"edge.shard.store","manifest":manifest,"shard_index":shard_index,
-            "ciphertext":STANDARD.encode(ciphertext)
+            "type":"edge.shard.store","manifest":manifest.clone(),"shard_index":shard_index,
+            "ciphertext":STANDARD.encode(&ciphertext)
         });
         let (authenticated_peer_id, response_json) = self.request_peer(peer_id, request.to_string())?;
         let response: serde_json::Value = serde_json::from_str(&response_json)
@@ -686,7 +686,7 @@ mod tests {
             "algorithm":"AES-256-GCM","signing_public_key":public_hex,
             "payload_sha256":"a".repeat(64),"payload_bytes":ciphertext.len(),
             "shard_count":1,
-            "shards":[{"index":0,"sha256":shard_hash,"bytes":ciphertext.len(),
+            "shards":[{"index":0,"sha256":shard_hash.clone(),"bytes":ciphertext.len(),
                 "plaintext_bytes":1,"aad":"fixture"}],
             "remote_code_execution":false,"private_data_access":false
         });
@@ -760,7 +760,7 @@ mod tests {
         let shard_hash = format!("{:x}", Sha256::digest(ciphertext));
         let unsigned = serde_json::json!({
             "schema":"iaogpt-encrypted-shards","version":1,"model_version":"loopback-test-v1",
-            "algorithm":"AES-256-GCM","signing_public_key":publisher_hex,
+            "algorithm":"AES-256-GCM","signing_public_key":publisher_hex.clone(),
             "payload_sha256":"a".repeat(64),"payload_bytes":ciphertext.len(),
             "shard_count":1,
             "shards":[{"index":0,"sha256":shard_hash,"bytes":ciphertext.len(),
