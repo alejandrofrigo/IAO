@@ -18,6 +18,7 @@ internal class EdgeParticipationController(
 ) {
     private val appContext = context.applicationContext
     private val appPrivateRoot: File = context.filesDir.canonicalFile
+    private val approvedShardRoot: File = File(appPrivateRoot, "iaogpt-edge-shards").canonicalFile
     private val identity = EdgeIdentityStore(context)
     private val offerFile = File(context.filesDir, "iaogpt-edge-resource-offer.json")
     private val prefs: SharedPreferences = context.getSharedPreferences(
@@ -42,7 +43,7 @@ internal class EdgeParticipationController(
             require(verified.bandwidthBps > 0) { "EDGE_NETWORK_OPT_IN_REQUIRED" }
             require(verified.batteryOptIn) { "EDGE_BATTERY_OPT_IN_REQUIRED" }
             val root = storageRoot.canonicalFile
-            require(isInsideAppPrivateStorage(root)) { "EDGE_STORAGE_OUTSIDE_PRIVATE_APP_AREA" }
+            require(isApprovedShardStorageRoot(root)) { "EDGE_STORAGE_PATH_NOT_APPROVED" }
             require(root.isDirectory || root.mkdirs()) { "EDGE_STORAGE_DIRECTORY_UNAVAILABLE" }
 
             val tempOffer = File.createTempFile(".iao-owner-offer-", ".tmp", offerFile.parentFile)
@@ -110,7 +111,7 @@ internal class EdgeParticipationController(
 
             if (!batteryAllowsParticipation()) return false
             val root = File(rootPath).canonicalFile
-            if (!isInsideAppPrivateStorage(root) || !root.isDirectory || !root.canWrite()) return failClosed()
+            if (!isApprovedShardStorageRoot(root) || !root.isDirectory || !root.canWrite()) return failClosed()
             transport.start()
             transport.enableStorage(root.absolutePath, offeredBytes.toULong(), publisherKey)
             true
@@ -175,18 +176,14 @@ internal class EdgeParticipationController(
     private fun deleteLocalStorage(rootPath: String?) {
         if (rootPath.isNullOrBlank()) return
         val candidate = File(rootPath).canonicalFile
-        check(isInsideAppPrivateStorage(candidate)) { "EDGE_STORAGE_DELETE_PATH_REJECTED" }
+        check(isApprovedShardStorageRoot(candidate)) { "EDGE_STORAGE_DELETE_PATH_REJECTED" }
         check(candidate.deleteRecursively() || !candidate.exists()) {
             "EDGE_LOCAL_CIPHERTEXT_DELETE_FAILED"
         }
     }
 
-    private fun isInsideAppPrivateStorage(candidate: File): Boolean {
-        val root = appPrivateRoot.absolutePath
-        val path = candidate.absolutePath
-        // The app root itself is never an acceptable storage/deletion target.
-        return path.startsWith(root + File.separator)
-    }
+    private fun isApprovedShardStorageRoot(candidate: File): Boolean =
+        candidate.canonicalFile == approvedShardRoot
 
     private fun revokePreference(): Boolean = prefs.edit().clear().commit()
 
