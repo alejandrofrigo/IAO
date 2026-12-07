@@ -1,0 +1,67 @@
+# ADR-017: Shared Rust libp2p runtime for Android and iOS
+
+Status: accepted implementation direction; no mobile host is connected yet.
+
+Supersedes the platform-library selection in ADR-012. ADR-012's protocol requirements and verification gates remain in force unless explicitly refined below.
+
+## Decision
+
+Use the official `libp2p/rust-libp2p` implementation as the shared native networking engine for Android and iOS. Expose a narrow, asynchronous C ABI / UniFFI boundary to Kotlin and Swift. Do not build two independent networking stacks and do not silently substitute HTTP/WebSocket client-server transport for P2P.
+
+Rationale:
+
+- Rust libp2p is the canonical implementation maintained in the libp2p project and includes maintained protocol crates for TCP, QUIC, Noise, relay v2, DCUtR hole punching, AutoNAT, Kademlia, rendezvous, identify, request-response and connection management.
+- The official JVM implementation's own compatibility table still lists key mobile connectivity components such as relay v2, AutoNAT and WebSocket as prototype/beta, hole punching and Kademlia as not implemented, and says the maintainers are unaware of production Android use.
+- The official Swift libp2p project still explicitly warns against experimental/production use before 1.0; its documented transport and discovery gaps do not establish the full mobile NAT-traversal path required here.
+- One shared Rust implementation gives Android, iOS and the existing Python federation node a single libp2p wire implementation to qualify, while Kotlin and Swift retain ownership of OS lifecycle, notifications, secure key storage and user consent.
+
+## Runtime boundary
+
+The Rust runtime owns:
+
+- libp2p host lifecycle, PeerID and authenticated encrypted connections;
+- protocol negotiation for `/iao/federation/1.0.0`;
+- peer discovery, address reachability, relay reservations and direct-connection upgrade;
+- bounded request/response transport for signed admission, encrypted shard store/fetch and receipts;
+- connection/resource limits, cancellation, reconnect and structured evidence events.
+
+The native platform apps own:
+
+- Android Keystore / Apple Keychain identity-seed protection and owner consent UI;
+- OS-specific network availability, foreground/background scheduling and user-visible pause/revoke;
+- the hard storage quota and ciphertext-only vault;
+- explicit lifecycle calls into the Rust runtime.
+
+The FFI surface must be narrow and versioned. It must not expose raw private keys to Kotlin/Swift, arbitrary filesystem access, arbitrary code execution, or unrestricted shell/network capabilities. The Rust runtime receives only the minimum identity material needed for the libp2p host, with platform-backed key signing preferred where supported. Any seed export/import needed by a libp2p identity adapter must remain inside a reviewed secure boundary and must never be logged.
+
+## Decentralization and trust
+
+- No central enrollment service, mandatory coordinator, cloud database or single bootstrap host is introduced.
+- Bootstrap and relay peers are replaceable, independently operated peers. They provide reachability/discovery assistance, not admission authority or truth.
+- Peer trust derives from authenticated libp2p identity, signed owner consent, signed admission/replica receipts, leases and local policy—not from a URL, IP address, relay, rendezvous server or bootstrap list.
+- DHT/rendezvous records are untrusted hints and must be verified against cryptographic identity and protocol evidence.
+- Relay usage is bounded by bytes, sessions and lease time. A peer can use another volunteer peer as relay; no single relay is mandatory.
+- The mobile storage profile remains storage-only: at most 500,000 bytes per device, opaque ciphertext only, no received-code execution, no private-data access, and zero compute permission by default.
+
+## Implementation sequence
+
+1. Add a shared Rust workspace crate with a pinned libp2p release, a versioned UniFFI boundary and deterministic protocol tests.
+2. Build the Rust library for Android ABIs and iOS device/simulator targets in CI; generate and compile Kotlin/Swift bindings.
+3. Implement a minimal native host with Noise, TCP/QUIC where supported, identify, ping and `/iao/federation/1.0.0`; bind the authenticated PeerID to the existing Ed25519 admission identity.
+4. Add relay v2 client/server behavior, AutoNAT, DCUtR and decentralized discovery. Fail closed if a platform build lacks a required capability; never report connected when only discovery succeeded.
+5. Wire Android and iOS app lifecycle to the Rust host, then run real device-to-device store/fetch/receipt tests across independent networks.
+6. Only after cross-platform physical-device qualification, enable automatic shard exchange for opted-in devices.
+
+## Required CI and device gates
+
+- Pin Rust toolchain, libp2p and UniFFI versions; commit Cargo.lock.
+- Compile and test host-native Rust code.
+- Cross-compile Android `arm64-v8a` and `x86_64` plus iOS `arm64` and simulator `arm64` (and simulator x86_64 if the supported Xcode toolchain permits it).
+- Compile generated Kotlin and Swift bindings in the existing Android and iOS workflows.
+- Test cancellation, lifecycle restart, network changes, bounded queues, malformed frames, identity mismatch, signed offer/revocation/receipt interoperability and quota enforcement.
+- Physical device matrix: Android↔Android, iOS↔iOS and Android↔iOS across Wi-Fi and cellular on different carrier networks; verify relay fallback and DCUtR where network conditions permit.
+- A successful build, a local loopback test, a rendezvous record, or a relay connection alone is not proof of global mobile connectivity or stored replicas.
+
+## Evidence boundary
+
+This ADR selects the shared implementation direction; it does not add a libp2p host, does not deliver shards to phones and does not activate a global network. Production status requires the implementation and physical-device gates above.
