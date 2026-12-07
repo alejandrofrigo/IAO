@@ -36,7 +36,7 @@ class MainActivity : Activity() {
             val remotePeers = intent.getStringArrayListExtra(EdgeNodeService.EXTRA_CONNECTED_PEERS).orEmpty()
             peerStatus.text = when {
                 error != null -> error
-                peerId != null -> "PeerID local: $peerId\nDirección de escucha: $listen\nConexiones autenticadas: $connections"
+                peerId != null -> "PeerID local: $peerId\nDirección de escucha: $listen\nConexiones autenticadas: $connections\nPeerIDs remotos autenticados: ${remotePeers.joinToString().ifBlank { "ninguno" }}"
                 else -> message ?: "Servicio P2P activo; esperando estado del Swarm."
             }
         }
