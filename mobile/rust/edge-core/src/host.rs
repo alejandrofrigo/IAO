@@ -234,6 +234,138 @@ impl EdgeNode {
     }
 }
 
+fn handle_edge_request(
+    request: serde_json::Value,
+    _remote_peer: &PeerId,
+    identity_seed: &[u8],
+    storage: &Arc<Mutex<Option<StorageConfig>>>,
+) -> serde_json::Value {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use ed25519_dalek::{Signer, SigningKey, Signature, Verifier, VerifyingKey};
+    use sha2::{Digest, Sha256};
+
+    let Some(config) = storage.lock().ok().and_then(|v| v.clone()) else {
+        return serde_json::json!({"type":"error","code":"EDGE_REPLICATION_UNAVAILABLE"});
+    };
+    let Ok(seed) = <[u8; 32]>::try_from(identity_seed) else {
+        return serde_json::json!({"type":"error","code":"EDGE_IDENTITY_INVALID"});
+    };
+    let own_key = SigningKey::from_bytes(&seed);
+    let own_public = own_key.verifying_key().to_bytes();
+    let own_node_id = format!("{:x}", Sha256::digest(own_public));
+    let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) else {
+        return serde_json::json!({"type":"error","code":"EDGE_STORAGE_UNAVAILABLE"});
+    };
+    match request.get("type").and_then(|v| v.as_str()) {
+        Some("edge.shard.store") => {
+            let Some(manifest) = request.get("manifest").cloned() else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
+            };
+            let Some(index) = request.get("shard_index").and_then(|v| v.as_u64()) else {
+                return serde_json::json!({"type":"error","code":"EDGE_SHARD_INDEX_INVALID"});
+            };
+            let Some(encoded) = request.get("ciphertext").and_then(|v| v.as_str()) else {
+                return serde_json::json!({"type":"error","code":"EDGE_SHARD_CIPHERTEXT_INVALID"});
+            };
+            let Some(public_hex) = manifest.get("signing_public_key").and_then(|v| v.as_str()) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
+            };
+            let Some(publisher_bytes) = decode_hex_key(public_hex) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
+            };
+            if publisher_bytes.as_slice() != config.trusted_manifest_key {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_SIGNER_NOT_TRUSTED"});
+            }
+            let Some(signature_b64) = manifest.get("signature").and_then(|v| v.as_str()) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_SIGNATURE_INVALID"});
+            };
+            let (Ok(signature_raw), Ok(publisher_array)) = (
+                STANDARD.decode(signature_b64),
+                <[u8;32]>::try_from(publisher_bytes.as_slice())
+            ) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_SIGNATURE_INVALID"});
+            };
+            let (Ok(signature), Ok(publisher)) = (
+                Signature::from_slice(&signature_raw),
+                VerifyingKey::from_bytes(&publisher_array)
+            ) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_SIGNATURE_INVALID"});
+            };
+            let mut unsigned = manifest.clone();
+            let Some(object) = unsigned.as_object_mut() else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
+            };
+            object.remove("signature");
+            let Ok(canonical) = serde_json::to_vec(&unsigned) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
+            };
+            let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\0".to_vec();
+            signed.extend_from_slice(&canonical);
+            if publisher.verify(&signed, &signature).is_err()
+                || manifest.get("schema").and_then(|v|v.as_str()) != Some("iaogpt-encrypted-shards")
+                || manifest.get("version").and_then(|v|v.as_u64()) != Some(1)
+                || manifest.get("algorithm").and_then(|v|v.as_str()) != Some("AES-256-GCM")
+                || manifest.get("remote_code_execution").and_then(|v|v.as_bool()) != Some(false)
+                || manifest.get("private_data_access").and_then(|v|v.as_bool()) != Some(false) {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_SIGNATURE_INVALID"});
+            }
+            let Some(shards) = manifest.get("shards").and_then(|v|v.as_array()) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
+            };
+            let Some(entry) = shards.get(index as usize) else {
+                return serde_json::json!({"type":"error","code":"EDGE_SHARD_INDEX_INVALID"});
+            };
+            let (Some(hash), Some(size)) = (
+                entry.get("sha256").and_then(|v|v.as_str()),
+                entry.get("bytes").and_then(|v|v.as_u64())
+            ) else { return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"}); };
+            let Ok(ciphertext) = STANDARD.decode(encoded) else {
+                return serde_json::json!({"type":"error","code":"EDGE_SHARD_CIPHERTEXT_INVALID"});
+            };
+            let manifest_id = format!("{:x}", Sha256::digest(&canonical));
+            if store.put(&manifest_id, index as u32, hash, size, &ciphertext).is_err() {
+                return serde_json::json!({"type":"error","code":"EDGE_SHARD_STORE_REJECTED"});
+            }
+            let mut receipt = serde_json::json!({
+                "schema":"iaogpt-edge-replica-receipt", "version":1,
+                "manifest_id":manifest_id, "shard_index":index,
+                "shard_sha256":hash, "peer_id":own_node_id,
+                "public_key":own_public.iter().map(|b|format!("{b:02x}")).collect::<String>(),
+                "stored_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
+            });
+            let canonical_receipt = serde_json::to_vec(&receipt).unwrap_or_default();
+            let mut message = b"IAOGPT_EDGE_REPLICA_RECEIPT_V1\0".to_vec();
+            message.extend_from_slice(&canonical_receipt);
+            let signature = own_key.sign(&message);
+            receipt["signature"] = serde_json::Value::String(
+                signature.to_bytes().iter().map(|b|format!("{b:02x}")).collect()
+            );
+            serde_json::json!({"type":"edge.shard.receipt","status":"AVAILABLE","receipt":receipt})
+        }
+        Some("edge.shard.fetch") => {
+            let (Some(manifest_id),Some(index),Some(hash),Some(size)) = (
+                request.get("manifest_id").and_then(|v|v.as_str()),
+                request.get("shard_index").and_then(|v|v.as_u64()),
+                request.get("shard_sha256").and_then(|v|v.as_str()),
+                request.get("bytes").and_then(|v|v.as_u64())
+            ) else { return serde_json::json!({"type":"error","code":"EDGE_SHARD_METADATA_REQUIRED"}); };
+            match store.get(manifest_id,index as u32,hash,size) {
+                Ok(ciphertext) => serde_json::json!({
+                    "type":"edge.shard.data","manifest_id":manifest_id,"shard_index":index,
+                    "ciphertext":STANDARD.encode(ciphertext)
+                }),
+                Err(_) => serde_json::json!({"type":"error","code":"EDGE_SHARD_NOT_FOUND_OR_INVALID"})
+            }
+        }
+        _ => serde_json::json!({"type":"error","code":"UNSUPPORTED_MESSAGE"})
+    }
+}
+
+fn decode_hex_key(value: &str) -> Option<Vec<u8>> {
+    if value.len() % 2 != 0 { return None; }
+    (0..value.len()).step_by(2).map(|i| u8::from_str_radix(&value[i..i+2],16).ok()).collect()
+}
+
 fn build_swarm(identity_seed: Vec<u8>) -> Result<Swarm<EdgeBehaviour>, ()> {
     let mut seed = Zeroizing::new(identity_seed);
     let keypair = identity::Keypair::ed25519_from_bytes(&mut seed).map_err(|_| ())?;
