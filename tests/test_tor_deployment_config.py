@@ -36,6 +36,7 @@ def test_install_script_does_not_start_services_or_generate_secrets():
     script = (ROOT / "deploy/tor/install.sh").read_text()
     assert "systemctl enable" not in script
     assert "%include /etc/tor/torrc.d/iaogpt.conf" in script
+    assert "install -d -o root -g iao -m 0750 /etc/iaogpt" in script
     assert "systemctl start" not in script
     assert "IAO_TOR_RUNTIME_INSTALLED_SERVICES_DISABLED_NOT_STARTED" in script
     assert "openssl rand" not in script
