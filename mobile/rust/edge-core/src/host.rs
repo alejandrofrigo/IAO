@@ -646,7 +646,7 @@ mod tests {
             "remote_code_execution":false,"private_data_access":false
         });
         let canonical = serde_json::to_vec(&unsigned).unwrap();
-        let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\\0".to_vec();
+        let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\0".to_vec();
         signed.extend_from_slice(&canonical);
         let mut manifest = unsigned;
         manifest["signature"] = serde_json::Value::String(STANDARD.encode(publisher.sign(&signed).to_bytes()));
