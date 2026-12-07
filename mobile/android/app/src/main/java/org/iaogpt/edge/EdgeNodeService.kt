@@ -11,7 +11,6 @@ import java.util.ArrayList
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.os.BatteryManager
 import androidx.core.content.ContextCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
