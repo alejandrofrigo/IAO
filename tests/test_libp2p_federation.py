@@ -367,7 +367,7 @@ def test_authenticated_libp2p_stream_stores_and_fetches_opaque_shard(tmp_path, m
     })
     asyncio.run(handler(store_stream))
     receipt = json.loads(store_stream.writes[-1][4:])
-    assert receipt["type"] == "edge.shard.receipt"
+    assert receipt["type"] == "edge.shard.receipt", f"storage rejected: {receipt}"
     assert receipt["status"] == "AVAILABLE"
     manifest_id = registry.manifest_id(manifest)
 
