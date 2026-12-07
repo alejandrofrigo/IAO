@@ -23,6 +23,7 @@ from omega.libp2p_discovery import (
 )
 from omega.libp2p_federation import (
     PROTOCOL_ID,
+    is_public_dialable_multiaddr,
     open_verified_stream,
     register_protocol,
 )
@@ -146,7 +147,14 @@ async def _run():
                             break
                         record = _peer_record(peer_id, host.get_peerstore().addrs(peer_id))
                         if record:
-                            discovered[record["peer_id"]] = (peer_id, record)
+                            record["multiaddrs"] = [
+                                address for address in record["multiaddrs"]
+                                if is_public_dialable_multiaddr(
+                                    address, expected_peer_id=record["peer_id"],
+                                )
+                            ]
+                            if record["multiaddrs"]:
+                                discovered[record["peer_id"]] = (peer_id, record)
                 persist_discovered_peers(
                     [item[1] for item in discovered.values()], state_dir=p2p_state,
                 )
