@@ -158,7 +158,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let port = env::var("PORT").unwrap_or_else(|_| "8080".into());
-    let listener = TcpListener::bind(format!("0.0.0.0:{port}"))?;
+    let health_bind = env::var("IAO_HEALTH_BIND").unwrap_or_else(|_| "127.0.0.1".into());
+    let health_ip = health_bind.parse::<std::net::IpAddr>()
+        .map_err(|_| "IAO_HEALTH_BIND_MUST_BE_AN_IP_ADDRESS")?;
+    let listener = TcpListener::bind((health_ip, port.parse::<u16>()?))?;
     let advertised = env::var("IAO_P2P_PUBLIC_MULTIADDR").unwrap_or_default();
     eprintln!(
         "IAOGPT_EDGE_NODE_STARTED peer_id={} listen_addresses={} storage_enabled={} http_port={}",
