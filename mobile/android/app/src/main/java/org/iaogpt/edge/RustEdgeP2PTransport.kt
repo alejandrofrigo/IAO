@@ -6,8 +6,8 @@ import uniffi.iaogpt_mobile_edge_core.verifyReplicaReceipt as verifyReplicaRecei
 
 /**
  * Android bridge to the shared Rust libp2p Swarm.
- * It exposes host lifecycle and dialing only; shard serving/replication is not
- * enabled until the authenticated edge-resource protocol is implemented.
+ * It exposes native Swarm lifecycle, consent-gated storage and shard transfer.
+ * Storage remains disabled until the owner explicitly calls enableStorage.
  */
 class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
     companion object {
@@ -37,6 +37,28 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
     fun dial(multiaddress: String) {
         checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.dial(multiaddress)
     }
+
+    @Synchronized
+    fun enableStorage(root: String, offeredBytes: ULong, trustedManifestKeyHex: String) {
+        checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.enableStorage(root, offeredBytes, trustedManifestKeyHex)
+    }
+
+    @Synchronized
+    fun disableStorage() {
+        checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.disableStorage()
+    }
+
+    @Synchronized
+    fun storeShard(peerId: String, manifestJson: String, shardIndex: UInt, ciphertext: ByteArray): String =
+        checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.storeShardOnPeer(
+            peerId, manifestJson, shardIndex, ciphertext.map { it.toUByte() }
+        )
+
+    @Synchronized
+    fun fetchShard(peerId: String, manifestId: String, shardIndex: UInt): ByteArray =
+        checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.fetchShardFromPeer(
+            peerId, manifestId, shardIndex
+        ).map { it.toByte() }.toByteArray()
 
     @Synchronized
     fun status(): EdgeNodeStatus? = node?.status()
