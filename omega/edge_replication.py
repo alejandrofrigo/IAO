@@ -394,12 +394,21 @@ async def run_replication_job(
     if row is None:
         raise KeyError("EDGE_REPLICATION_JOB_UNKNOWN")
     desired = row["desired_replicas"]
+    remote_target = max(0, desired - 1)  # The publisher's durable local copy counts as one replica.
     registry.update_job(manifest_id, status="RUNNING")
     try:
-        shards = [registry.fetch_local(manifest_id, index) for index in range(manifest["shard_count"])]
-        result = await replicate_to_peers(
-            manifest, shards, peers, send_shard=send_shard, desired_replicas=desired,
-        )
+        if remote_target == 0:
+            result = {
+                "manifest_id": manifest_id, "desired_replicas": desired,
+                "shards": [{"shard_index": i, "replicas": [], "healthy": True}
+                           for i in range(manifest["shard_count"])],
+                "healthy": True,
+            }
+        else:
+            shards = [registry.fetch_local(manifest_id, index) for index in range(manifest["shard_count"])]
+            result = await replicate_to_peers(
+                manifest, shards, peers, send_shard=send_shard, desired_replicas=remote_target,
+            )
         for shard in result["shards"]:
             for replica in shard["replicas"]:
                 receipt = replica["receipt"]
