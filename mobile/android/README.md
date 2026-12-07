@@ -11,7 +11,7 @@ storage-only edge participation.
 - The controller synchronously persists the owner decision, private storage directory, quota and publisher-key pin before starting the native host. Invalid or missing state fails closed.
 - On process recovery, only the previously accepted, still-valid signed offer and exact publisher pin are restored; no new enrollment occurs.
 - Pause/revoke clears local consent first, disables serving and stops the native host. A signed revocation notice is queued locally; remote receipt or deletion is not presumed.
-- The screen exposes the local PeerID/listener address and accepts a complete peer multiaddress for direct dialing/bootstrap. A connection is not counted as a replica or admitted device.
+- The screen exposes the local PeerID/listener address, authenticated remote PeerIDs and connection count, and accepts a complete peer multiaddress for direct dialing/bootstrap. A connection is not counted as a replica or admitted device.
 
 ## Resource and data policy
 
@@ -26,7 +26,7 @@ storage-only edge participation.
 
 ## Native bridge
 
-`RustEdgeP2PTransport` calls the UniFFI-generated Rust API for start, direct dial/bootstrap, status, storage enable/disable, shard store/fetch and signed receipt verification. CI generates Kotlin bindings, cross-compiles `arm64-v8a` and `x86_64`, and assembles the Android app.
+`RustEdgeP2PTransport` calls the UniFFI-generated Rust API for start, direct dial/bootstrap, status, storage enable/disable, shard store/fetch and signed receipt verification. CI generates Kotlin bindings, cross-compiles `arm64-v8a` and `x86_64`, verifies both native libraries are packaged in the APK, and assembles the Android app.
 
 Build with Gradle 8.9 and JDK 17:
 `gradle :app:assembleDebug :app:testDebugUnitTest`.
