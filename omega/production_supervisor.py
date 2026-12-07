@@ -36,6 +36,9 @@ def main() -> int:
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     if not state_dir.is_dir() or state_dir.is_symlink():
         raise RuntimeError("IAO_STATE_DIR_MUST_BE_A_REAL_DIRECTORY")
+    # Ensure both child processes resolve exactly the directory selected above,
+    # including when the production default or legacy fallback was used.
+    os.environ["IAO_STATE_DIR"] = str(state_dir)
 
     stopping = False
 
@@ -51,6 +54,7 @@ def main() -> int:
         "--host", "0.0.0.0", "--port", os.environ.get("PORT", "10000"),
     ])
     worker: subprocess.Popen | None = None
+    worker_started_at: float | None = None
     next_worker_start = 0.0
     restart_delay = 2.0
     try:
@@ -60,16 +64,19 @@ def main() -> int:
             now = time.monotonic()
             if worker is None or worker.poll() is not None:
                 if worker is not None:
+                    # Reset only after a sustained run; resetting immediately
+                    # after Popen defeats exponential backoff on crash loops.
+                    if worker_started_at is not None and now - worker_started_at >= 300.0:
+                        restart_delay = 2.0
                     worker = None
+                    worker_started_at = None
                     next_worker_start = now + restart_delay
                     restart_delay = min(restart_delay * 2.0, 60.0)
                 if worker is None and now >= next_worker_start:
                     worker = subprocess.Popen([
                         sys.executable, "-m", "omega.task_worker",
                     ])
-                    # A live worker heartbeat, not process creation, is what
-                    # readiness checks; reset backoff after it stays alive.
-                    restart_delay = 2.0
+                    worker_started_at = now
             time.sleep(1.0)
     finally:
         if worker is not None:
