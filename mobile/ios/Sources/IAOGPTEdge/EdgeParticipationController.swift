@@ -51,9 +51,13 @@ public final class EdgeParticipationController {
     @discardableResult
     public func enableByOwnerAction(
         offeredBytes: UInt64 = 500_000,
+        bandwidthBps: UInt64,
+        batteryOptIn: Bool,
         trustedManifestKeyHex: String
     ) throws -> VerifiedStorageAdmission {
         guard offeredBytes > 0, offeredBytes <= 500_000,
+              bandwidthBps > 0, bandwidthBps <= 10_000_000_000,
+              batteryOptIn,
               trustedManifestKeyHex.isLowerHex(count: 64) else {
             throw EdgeClientError.quotaExceeded
         }
@@ -61,7 +65,9 @@ public final class EdgeParticipationController {
         defer { seed.resetBytes(in: 0..<seed.count) }
         let signedOffer = try EdgeResourceOffer.createStorageOffer(
             seed: seed,
-            storageBytes: offeredBytes
+            storageBytes: offeredBytes,
+            bandwidthBps: bandwidthBps,
+            batteryOptIn: batteryOptIn
         )
         let verified = try EdgeResourceOffer.verifyStorageOffer(signedOffer)
         guard verified.ownerPublicKeyHex == (try EdgeResourceOffer.publicKeyHex(seed: seed)) else {
@@ -110,6 +116,7 @@ public final class EdgeParticipationController {
             let verified = try EdgeResourceOffer.verifyStorageOffer(offer)
             seed = try identityStore.loadOrCreateSeed()
             guard verified.storageBytes == UInt64(quota),
+                  verified.bandwidthBps > 0, verified.batteryOptIn,
                   verified.ownerPublicKeyHex == (try EdgeResourceOffer.publicKeyHex(seed: seed!)) else {
                 failClosed()
                 return false
