@@ -62,17 +62,23 @@ Use append-only, idempotent reward events with event ID, pseudonymous device ID,
 
 ## Implementation snapshot (2026-12-07)
 
-Implemented in the Android client branch:
-- Native offer copy and a wallet panel that clearly labels the founding badge as provisional and shows verified credits as zero until a valid issuer receipt is accepted.
-- Ed25519 reward-receipt verification with a domain-separated canonical payload and strict field validation.
-- Local append-only JSONL receipt ledger with duplicate event rejection and atomic file replacement.
-- Unit tests for valid issuer signatures, tamper rejection and malformed receipts.
+Implemented in the Android/backend branch:
+- Native Android offer and wallet UI; founding badge remains provisional and the wallet remains zero without trusted signed receipts.
+- Ed25519 reward receipt verification with a domain-separated canonical payload and strict field validation.
+- Local bounded JSONL receipt ledger with duplicate rejection, fail-closed parsing and signature re-verification before totals are displayed.
+- Backend opt-in registry verifies the Android storage offer against the participant's Ed25519 public key and enforces storage-only consent (500,000-byte cap, no CPU, compute, private-data access or code execution).
+- Persistent Ed25519 reward issuer key and SQLite ledger stored under the configured persistent `IAO_STATE_DIR`.
+- Coordinator/operator-only assignment API binds one target node, one ciphertext hash/size and at least two distinct enrolled verifier nodes.
+- One-time, expiring challenges bind each verifier to the exact assignment and ciphertext.
+- Receipt issuance occurs only after two distinct enrolled verifier keys submit valid challenge-bound Ed25519 retrieval attestations. Receipts use the same canonical payload and domain separator as the Android verifier.
+- Android signing helper hashes the bytes actually retrieved by a verifier and refuses to sign if the ciphertext hash or byte length differs from the assignment.
+- Python tests cover two-verifier issuance, self-verification rejection, tampering, replay, consent policy and issuer-key persistence.
 
 Not yet implemented or accredited:
-- No trusted reward-issuer public key is provisioned in the Android app.
-- No backend endpoint issues signed reward receipts after verified shard placement.
-- No real credits are issued, funded or redeemable; the wallet must remain at zero.
-- No Android device build, emulator run or physical-device test has completed in this change.
-- P2P transport and remote shard-placement receipts remain unavailable in the current Android client.
+- The Android P2P transport remains an interface seam; the current worker deliberately does not claim network participation. A real libp2p transport must deliver ciphertext to target nodes and retrieve it from them for independent verification.
+- Peer attestations are cryptographically attributable, challenge-bound statements by two enrolled peers; they are not hardware-backed proof of continuous storage. Durability requires repeated independent retrieval audits.
+- The reward issuer key is generated on first boot and must remain on persistent protected storage. Operators must securely pin the published issuer public key in Android before accepting receipts; automatic key bootstrap over an unauthenticated channel is not trusted.
+- Credits are non-monetary, unfunded service points in this release; redemption remains disabled.
+- No Android device build, emulator run or physical-device P2P test has yet been accredited.
 
-The client must not award credits based on local consent, locally generated offers, or self-reported storage. Only a receipt signed by a separately provisioned trusted issuer may be recorded.
+The client must not award credits based on local consent or a storage-node self-claim. The backend issues a signed receipt only after an operator-authorized assignment and two independent, active verifier identities submit valid retrieval attestations.
