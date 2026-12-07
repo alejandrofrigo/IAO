@@ -93,7 +93,9 @@ public final class RustLibp2pEdgeTransport: EdgeP2PTransport {
     public func pauseAndRevoke() throws {
         try node.disableStorage()
         consent.pauseAndRevoke()
-        try node.stopNode()
+        if node.status().running {
+            try node.stopNode()
+        }
     }
 }
 
