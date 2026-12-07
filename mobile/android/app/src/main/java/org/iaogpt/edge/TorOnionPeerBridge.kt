@@ -27,7 +27,6 @@ internal class TorOnionPeerBridge(
     internal data class Target(val onion: String, val peerId: String)
 
     private data class LocalBridge(
-        val key: String,
         val server: ServerSocket,
         val running: AtomicBoolean,
         val executor: ExecutorService,
@@ -51,7 +50,7 @@ internal class TorOnionPeerBridge(
         preflightSocks()
         val key = "${target.onion}/${target.peerId}"
         val bridge = bridges[key] ?: run {
-            val created = createBridge(key, target)
+            val created = createBridge(target)
             val previous = bridges.putIfAbsent(key, created)
             if (previous != null) {
                 created.close()
@@ -70,7 +69,7 @@ internal class TorOnionPeerBridge(
         return bridge.multiaddress
     }
 
-    private fun createBridge(key: String, target: Target): LocalBridge {
+    private fun createBridge(target: Target): LocalBridge {
         val server = ServerSocket()
         server.reuseAddress = false
         server.bind(InetSocketAddress("127.0.0.1", 0), 8)
@@ -84,7 +83,7 @@ internal class TorOnionPeerBridge(
                     val local = server.accept()
                     clients.add(local)
                     try {
-                        executor.execute { relay(local, target.onion, running, clients) }
+                        executor.execute { relay(local, target.onion, clients) }
                     } catch (_: Exception) {
                         clients.remove(local)
                         runCatching { local.close() }
@@ -96,7 +95,7 @@ internal class TorOnionPeerBridge(
                 }
             }
         }, "iaogpt-tor-onion-accept").apply { isDaemon = true }
-        val bridge = LocalBridge(key, server, running, executor, clients, acceptThread, multiaddress)
+        val bridge = LocalBridge(server, running, executor, clients, acceptThread, multiaddress)
         acceptThread.start()
         return bridge
     }
@@ -121,7 +120,6 @@ internal class TorOnionPeerBridge(
     private fun relay(
         local: Socket,
         onion: String,
-        running: AtomicBoolean,
         clients: MutableSet<Socket>,
     ) {
         var remote: Socket? = null
@@ -170,9 +168,10 @@ internal class TorOnionPeerBridge(
         } finally {
             clients.remove(local)
             runCatching { local.close() }
-            if (remote != null) {
-                clients.remove(remote)
-                runCatching { remote.close() }
+            val remoteToClose = remote
+            if (remoteToClose != null) {
+                clients.remove(remoteToClose)
+                runCatching { remoteToClose.close() }
             }
         }
     }
