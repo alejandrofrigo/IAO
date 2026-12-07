@@ -103,5 +103,5 @@ def test_decrypt_rejects_untrusted_signer_wrong_key_and_reordered_shards():
     with pytest.raises(ValueError, match="AUTHENTICATION_FAILED"):
         decrypt_and_reassemble(manifest, shards, encryption_key=b"T" * 32)
     if len(shards) > 1:
-        with pytest.raises(ValueError, match="HASH_MISMATCH"):
+        with pytest.raises(ValueError, match="EDGE_SHARD_(?:SIZE|HASH)_MISMATCH"):
             decrypt_and_reassemble(manifest, list(reversed(shards)), encryption_key=b"S" * 32)
