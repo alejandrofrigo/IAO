@@ -17,7 +17,7 @@ public final class RustLibp2pEdgeTransport: EdgeP2PTransport {
     ) throws {
         self.consent = consent
         self.storageRoot = storageRoot
-        self.node = try EdgeNode(identitySeed: identityStore.loadOrCreateSeed())
+        self.node = try EdgeNode(identitySeed: Array(identityStore.loadOrCreateSeed()))
     }
 
     @discardableResult
