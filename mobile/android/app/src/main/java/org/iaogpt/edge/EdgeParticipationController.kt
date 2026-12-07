@@ -39,7 +39,8 @@ internal class EdgeParticipationController(
             .putString(KEY_ROOT, root.absolutePath)
             .putLong(KEY_OFFERED_BYTES, offeredBytes)
             .putString(KEY_PUBLISHER_KEY, trustedManifestKeyHex)
-            .apply()
+            .commit()
+            .also { check(it) { "EDGE_CONSENT_PERSISTENCE_FAILED" } }
         try {
             transport.start()
             transport.enableStorage(root.absolutePath, offeredBytes.toULong(), trustedManifestKeyHex)
