@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import java.util.ArrayList
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -111,6 +112,7 @@ class EdgeNodeService : Service() {
             putExtra(EXTRA_PEER_ID, status?.peerId)
             putExtra(EXTRA_LISTEN_ADDRESS, status?.listenAddress)
             putExtra(EXTRA_CONNECTIONS, status?.activeConnections ?: 0)
+            putStringArrayListExtra(EXTRA_CONNECTED_PEERS, ArrayList(status?.connectedPeerIds ?: emptyList()))
         })
     }
 
@@ -148,6 +150,7 @@ class EdgeNodeService : Service() {
         const val EXTRA_PEER_ID = "peer_id"
         const val EXTRA_LISTEN_ADDRESS = "listen_address"
         const val EXTRA_CONNECTIONS = "connections"
+        const val EXTRA_CONNECTED_PEERS = "connected_peer_ids"
         private const val CHANNEL_ID = "iaogpt_edge_node"
         private const val NOTIFICATION_ID = 8701
 
