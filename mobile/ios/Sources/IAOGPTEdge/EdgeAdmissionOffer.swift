@@ -21,6 +21,11 @@ public enum EdgeAdmissionOfferError: Error {
 public enum EdgeResourceOffer {
     private static let domain = Data("IAOGPT_EDGE_RESOURCE_OFFER_V1\0".utf8)
 
+    public static func publicKeyHex(seed: Data) throws -> String {
+        guard seed.count == 32 else { throw EdgeAdmissionOfferError.invalidIdentity }
+        return try Curve25519.Signing.PrivateKey(rawRepresentation: seed).publicKey.rawRepresentation.hexString
+    }
+
     public static func createStorageOffer(
         seed: Data,
         nowSeconds: Int64 = Int64(Date().timeIntervalSince1970),
