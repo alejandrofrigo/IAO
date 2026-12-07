@@ -54,7 +54,6 @@ object EdgeAdmissionOfferVerifier {
         require(long("memory_bytes") == 0L && long("cpu_percent") == 0L) {
             "EDGE_OFFER_STORAGE_SCOPE_INVALID"
         }
-        require(long("bandwidth_bps") == 0L) { "EDGE_OFFER_NETWORK_RESOURCE_NOT_OPTED_IN" }
         val bandwidthBps = long("bandwidth_bps")
         require(bandwidthBps in 0..10_000_000_000L) { "EDGE_OFFER_BANDWIDTH_LIMIT_INVALID" }
         val batteryOptIn = bool("battery_opt_in")
