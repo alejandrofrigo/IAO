@@ -158,3 +158,39 @@ object EdgeResourceOffer {
 
     private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
 }
+
+
+/** Owner-signed revocation document compatible with omega.libp2p_federation. */
+object EdgeResourceRevocation {
+    private val domain = "IAOGPT_EDGE_RESOURCE_REVOCATION_V1\u0000".toByteArray(Charsets.UTF_8)
+
+    fun create(
+        seed: ByteArray,
+        nowSeconds: Long = System.currentTimeMillis() / 1000,
+        requestId: String = ByteArray(16).also(SecureRandom()::nextBytes).hex(),
+        nonce: String = ByteArray(32).also(SecureRandom()::nextBytes).hex(),
+    ): Map<String, Any> {
+        require(seed.size == 32) { "EDGE_IDENTITY_SEED_INVALID" }
+        require(requestId.matches(Regex("^[a-f0-9]{32}$"))) { "EDGE_REVOCATION_REQUEST_ID_INVALID" }
+        require(nonce.matches(Regex("^[a-f0-9]{64}$"))) { "EDGE_REVOCATION_NONCE_INVALID" }
+        val privateKey = Ed25519PrivateKeyParameters(seed, 0)
+        val publicKey = privateKey.generatePublicKey().encoded
+        val body = sortedMapOf<String, Any>(
+            "schema" to "iaogpt-edge-resource-revocation",
+            "version" to 1,
+            "node_id" to MessageDigest.getInstance("SHA-256").digest(publicKey).hex(),
+            "public_key" to publicKey.hex(),
+            "request_id" to requestId,
+            "issued_at" to nowSeconds,
+            "nonce" to nonce,
+        )
+        val signer = Ed25519Signer()
+        signer.init(true, privateKey)
+        signer.update(domain, 0, domain.size)
+        val canonical = EdgeResourceOffer.canonicalJson(body).toByteArray(Charsets.UTF_8)
+        signer.update(canonical, 0, canonical.size)
+        return body + ("signature" to signer.generateSignature().hex())
+    }
+
+    private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
+}
