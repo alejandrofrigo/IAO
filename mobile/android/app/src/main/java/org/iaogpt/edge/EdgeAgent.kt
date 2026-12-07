@@ -37,8 +37,13 @@ class EdgeShardVault(context: Context) {
     private val maxObjects = 256
 
     init {
+        require(!root.exists() || !root.isSymbolicLinkCompat()) {
+            "EDGE_VAULT_PATH_UNSAFE"
+        }
         if (!root.exists() && !root.mkdirs()) error("EDGE_VAULT_CREATE_FAILED")
-        require(root.canonicalPath.startsWith(context.noBackupFilesDir.canonicalPath))
+        require(root.canonicalFile.parentFile == context.noBackupFilesDir.canonicalFile) {
+            "EDGE_VAULT_PATH_UNSAFE"
+        }
     }
 
     @Synchronized
@@ -79,6 +84,20 @@ class EdgeShardVault(context: Context) {
         } finally {
             temp.delete()
         }
+    }
+
+    @Synchronized
+    fun clearAll(): Int {
+        val entries = root.listFiles() ?: return 0
+        var removed = 0
+        entries.forEach { entry ->
+            require(entry.isFile && !entry.isSymbolicLinkCompat()) {
+                "EDGE_VAULT_ENTRY_UNSAFE"
+            }
+            require(entry.delete()) { "EDGE_VAULT_DELETE_FAILED" }
+            removed += 1
+        }
+        return removed
     }
 
     @Synchronized
