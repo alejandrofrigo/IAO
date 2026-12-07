@@ -1010,6 +1010,9 @@ mod tests {
             thread::sleep(Duration::from_millis(25));
         }
         assert!(sender.status().active_connections >= 2, "three Swarms establish two authenticated peer connections");
+        let connected = sender.status().connected_peer_ids;
+        assert!(connected.contains(&receiver_status.peer_id), "status exposes authenticated receiver PeerID");
+        assert!(connected.contains(&backup_status.peer_id), "status exposes authenticated independent backup PeerID");
 
         let receipt = sender.store_shard_on_peer(
             receiver_status.peer_id.clone(), manifest_json.clone(), 0, ciphertext.to_vec()
