@@ -41,7 +41,7 @@ if [ ! -f /etc/iaogpt/network-discovery.json ]; then
 fi
 
 install -o root -g root -m 0644 /opt/iaogpt/deploy/tor/torrc.d/iaogpt.conf /etc/tor/torrc.d/iaogpt.conf
-if ! grep -Fqx 'Include /etc/tor/torrc.d/iaogpt.conf' /etc/tor/torrc; then
+if ! grep -Fqx '%include /etc/tor/torrc.d/iaogpt.conf' /etc/tor/torrc; then
   printf '\nInclude /etc/tor/torrc.d/iaogpt.conf\n' >> /etc/tor/torrc
 fi
 if id debian-tor >/dev/null 2>&1; then
