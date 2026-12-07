@@ -26,14 +26,57 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Install Android NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ndk;27.2.12479018
+      - name: Install Rust host and Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu,aarch64-linux-android,x86_64-linux-android
       - name: Build host library and generate Kotlin UniFFI bindings
         working-directory: mobile/rust/edge-core
         run: |
           cargo build --lib
           cargo run --bin uniffi-bindgen -- generate --library target/debug/libiaogpt_mobile_edge_core.so --language kotlin --out-dir ../../../mobile/android/app/src/main/java
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build Android arm64 and x86_64 native libraries
+        working-directory: mobile/rust/edge-core
+        run: cargo ndk -t arm64-v8a -t x86_64 -o ../../../mobile/android/app/src/main/jniLibs build --release --lib
       - name: Assemble native Android client
         working-directory: mobile/android
         run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
+      - name: Install and launch APK in Android 15 emulator
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
+            adb shell am start -n org.iaogpt.edge/.MainActivity
+            sleep 5
+            adb shell pidof org.iaogpt.edge
+            if adb shell dumpsys activity services org.iaogpt.edge | grep -Fq "org.iaogpt.edge.EdgeNodeService"; then
+              echo "P2P foreground service must remain stopped without prior owner consent"
+              false
+            fi
+            if adb logcat -d | grep -A 12 "FATAL EXCEPTION" | grep -Fq "Process: org.iaogpt.edge"; then
+              echo "Android client crashed during launch"
+              false
+            fi
+            if adb logcat -d | grep -Fq "UnsatisfiedLinkError"; then
+              echo "Android client failed to load a Rust native library"
+              false
+            fi
+      - name: Verify native P2P libraries are packaged for both Android ABIs
+        working-directory: mobile/android
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$APK" | grep -F "lib/arm64-v8a/libiaogpt_mobile_edge_core.so"
+          unzip -l "$APK" | grep -F "lib/x86_64/libiaogpt_mobile_edge_core.so"
       - name: Publish opt-in Android debug APK for physical-device qualification
         uses: actions/upload-artifact@v4
         with:
