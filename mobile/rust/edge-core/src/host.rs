@@ -31,7 +31,7 @@ struct EdgeBehaviour {
 enum HostCommand {
     Dial(String),
     Bootstrap(String),
-    Request { peer_id: String, request: serde_json::Value, reply: mpsc::SyncSender<Result<serde_json::Value, ()>> },
+    Request { peer_id: String, request: serde_json::Value, reply: mpsc::SyncSender<Result<(String, serde_json::Value), ()>> },
     Stop,
 }
 
@@ -219,7 +219,7 @@ impl EdgeNode {
     }
 
 
-    fn request_peer(&self, peer_id: String, request_json: String) -> Result<String, EdgeNodeError> {
+    fn request_peer(&self, peer_id: String, request_json: String) -> Result<(String, String), EdgeNodeError> {
         let request: serde_json::Value = serde_json::from_str(&request_json)
             .map_err(|_| EdgeNodeError::DialFailed)?;
         let tx = {
@@ -232,7 +232,8 @@ impl EdgeNode {
         let response = reply_rx.recv_timeout(Duration::from_secs(45))
             .map_err(|_| EdgeNodeError::DialFailed)?
             .map_err(|_| EdgeNodeError::DialFailed)?;
-        serde_json::to_string(&response).map_err(|_| EdgeNodeError::DialFailed)
+        let (authenticated_peer_id, response) = response;
+        Ok((authenticated_peer_id, serde_json::to_string(&response).map_err(|_| EdgeNodeError::DialFailed)?))
     }
 
     pub fn store_shard_on_peer(
@@ -248,9 +249,9 @@ impl EdgeNode {
             "type":"edge.shard.store","manifest":manifest,"shard_index":shard_index,
             "ciphertext":STANDARD.encode(ciphertext)
         });
-        let response: serde_json::Value = serde_json::from_str(
-            &self.request_peer(peer_id, request.to_string())?
-        ).map_err(|_| EdgeNodeError::DialFailed)?;
+        let (authenticated_peer_id, response_json) = self.request_peer(peer_id, request.to_string())?;
+        let response: serde_json::Value = serde_json::from_str(&response_json)
+            .map_err(|_| EdgeNodeError::DialFailed)?;
         if response.get("type").and_then(|v|v.as_str()) != Some("edge.shard.receipt")
             || response.get("status").and_then(|v|v.as_str()) != Some("AVAILABLE") {
             return Err(EdgeNodeError::DialFailed);
@@ -266,9 +267,10 @@ impl EdgeNode {
         let request = serde_json::json!({
             "type":"edge.shard.fetch","manifest_id":manifest_id,"shard_index":shard_index
         });
-        let response: serde_json::Value = serde_json::from_str(
-            &self.request_peer(peer_id, request.to_string())?
-        ).map_err(|_| EdgeNodeError::DialFailed)?;
+        let (authenticated_peer_id, response_json) = self.request_peer(peer_id.clone(), request.to_string())?;
+        if authenticated_peer_id != peer_id { return Err(EdgeNodeError::DialFailed); }
+        let response: serde_json::Value = serde_json::from_str(&response_json)
+            .map_err(|_| EdgeNodeError::DialFailed)?;
         if response.get("type").and_then(|v|v.as_str()) != Some("edge.shard.data") {
             return Err(EdgeNodeError::DialFailed);
         }
@@ -330,7 +332,12 @@ fn handle_edge_request(
     };
     let own_key = SigningKey::from_bytes(&seed);
     let own_public = own_key.verifying_key().to_bytes();
-    let own_node_id = format!("{:x}", Sha256::digest(own_public));
+    let mut libp2p_seed = seed;
+    let Ok(libp2p_keypair) = identity::Keypair::ed25519_from_bytes(&mut libp2p_seed) else {
+        return serde_json::json!({"type":"error","code":"EDGE_IDENTITY_INVALID"});
+    };
+    libp2p_seed.zeroize();
+    let own_node_id = libp2p_keypair.public().to_peer_id().to_string();
     let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) else {
         return serde_json::json!({"type":"error","code":"EDGE_STORAGE_UNAVAILABLE"});
     };
@@ -519,7 +526,7 @@ async fn run_swarm(
         return;
     }
 
-    let mut pending: HashMap<request_response::OutboundRequestId, mpsc::SyncSender<Result<serde_json::Value, ()>>> = HashMap::new();
+    let mut pending: HashMap<request_response::OutboundRequestId, (PeerId, mpsc::SyncSender<Result<(String, serde_json::Value), ()>>)> = HashMap::new();
     let mut addresses = Vec::new();
     let listen_address = loop {
         tokio::select! {
@@ -547,7 +554,7 @@ async fn run_swarm(
                     }
                     Some(HostCommand::Request { peer_id, request, reply }) => {
                         if let Ok(peer) = PeerId::from_str(&peer_id) {
-                            pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), reply);
+                            pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
                         } else { let _ = reply.send(Err(())); }
                     }
                 }
@@ -611,9 +618,15 @@ async fn run_swarm(
                         let _ = swarm.behaviour_mut().edge.send_response(channel, response);
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
-                        message: request_response::Message::Response { request_id, response }, ..
+                        peer, message: request_response::Message::Response { request_id, response }, ..
                     })) => {
-                        if let Some(reply) = pending.remove(&request_id) { let _ = reply.send(Ok(response)); }
+                        if let Some((expected_peer, reply)) = pending.remove(&request_id) {
+                            if peer == expected_peer {
+                                let _ = reply.send(Ok((peer.to_string(), response)));
+                            } else {
+                                let _ = reply.send(Err(()));
+                            }
+                        }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::OutboundFailure { request_id, .. })) => {
                         if let Some(reply) = pending.remove(&request_id) { let _ = reply.send(Err(())); }
