@@ -1,5 +1,4 @@
 use std::{
-    net::SocketAddr,
     str::FromStr,
     sync::{mpsc, Mutex},
     thread::{self, JoinHandle},
@@ -22,11 +21,11 @@ struct EdgeBehaviour {
 
 enum HostCommand {
     Dial(String),
+    Stop,
 }
 
 struct RuntimeState {
     command_tx: Option<tokio_mpsc::UnboundedSender<HostCommand>>,
-    stop_tx: Option<oneshot::Sender<()>>,
     join: Option<JoinHandle<()>>,
     peer_id: String,
     listen_address: String,
@@ -92,7 +91,6 @@ impl EdgeNode {
         }
 
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
-        let (stop_tx, stop_rx) = oneshot::channel();
         let (command_tx, command_rx) = tokio_mpsc::unbounded_channel();
 
         let join = thread::Builder::new()
@@ -110,7 +108,7 @@ impl EdgeNode {
                 };
 
                 runtime.block_on(async move {
-                    let result = run_swarm(stop_rx, command_rx, ready_tx).await;
+                    let result = run_swarm(command_rx, ready_tx).await;
                     let _ = result;
                 });
             })
@@ -119,10 +117,13 @@ impl EdgeNode {
         let (peer_id, listen_address) = match ready_rx.recv_timeout(Duration::from_secs(15)) {
             Ok(Ok(value)) => value,
             Ok(Err(())) => {
+                let _ = command_tx.send(HostCommand::Stop);
+                let _ = command_tx.send(HostCommand::Stop);
                 let _ = join.join();
                 return Err(EdgeNodeError::StartFailed);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
+                let _ = command_tx.send(HostCommand::Stop);
                 let _ = join.join();
                 return Err(EdgeNodeError::StartTimeout);
             }
@@ -136,7 +137,6 @@ impl EdgeNode {
         state.listen_address = listen_address;
         state.connected_peers = 0;
         state.command_tx = Some(command_tx);
-        state.stop_tx = Some(stop_tx);
         state.join = Some(join);
 
         Ok(EdgeNodeStatus {
@@ -159,12 +159,11 @@ impl EdgeNode {
     pub fn stop(&self) -> Result<(), EdgeNodeError> {
         let (stop_tx, join) = {
             let mut state = self.state.lock().map_err(|_| EdgeNodeError::StartFailed)?;
-            let stop_tx = state.stop_tx.take().ok_or(EdgeNodeError::NotRunning)?;
+            let command_tx = state.command_tx.take().ok_or(EdgeNodeError::NotRunning)?;
             let join = state.join.take().ok_or(EdgeNodeError::NotRunning)?;
-            state.command_tx = None;
-            (stop_tx, join)
+            (command_tx, join)
         };
-        let _ = stop_tx.send(());
+        let _ = command_tx.send(HostCommand::Stop);
         join.join().map_err(|_| EdgeNodeError::StartFailed)?;
         let mut state = self.state.lock().map_err(|_| EdgeNodeError::StartFailed)?;
         state.peer_id.clear();
@@ -185,11 +184,10 @@ impl EdgeNode {
 }
 
 async fn run_swarm(
-    mut stop_rx: oneshot::Receiver<()>,
     mut command_rx: tokio_mpsc::UnboundedReceiver<HostCommand>,
     ready_tx: mpsc::SyncSender<Result<(String, String), ()>>,
 ) -> Result<(), ()> {
-    let mut swarm = libp2p::SwarmBuilder::with_new_identity()
+    let swarm_result = libp2p::SwarmBuilder::with_new_identity()
         .with_tokio()
         .with_tcp(tcp::Config::default(), noise::Config::new, yamux::Config::default)
         .map_err(|_| ())?
@@ -203,15 +201,34 @@ async fn run_swarm(
         })
         .map_err(|_| ())?
         .build();
+    let mut swarm = match swarm_result {
+        Ok(swarm) => swarm,
+        Err(_) => {
+            let _ = ready_tx.send(Err(()));
+            return Err(());
+        }
+    };
 
     let peer_id = swarm.local_peer_id().to_string();
-    let listen_addr: Multiaddr = "/ip4/0.0.0.0/tcp/0".parse().map_err(|_| ())?;
-    swarm.listen_on(listen_addr).map_err(|_| ())?;
+    let listen_addr: Multiaddr = match "/ip4/0.0.0.0/tcp/0".parse() {
+        Ok(addr) => addr,
+        Err(_) => { let _ = ready_tx.send(Err(())); return Err(()); }
+    };
+    if swarm.listen_on(listen_addr).is_err() {
+        let _ = ready_tx.send(Err(()));
+        return Err(());
+    }
 
     // QUIC is enabled as a second transport. A separate listener allows
     // platforms and networks to use whichever transport is reachable.
-    let quic_addr: Multiaddr = "/ip4/0.0.0.0/udp/0/quic-v1".parse().map_err(|_| ())?;
-    swarm.listen_on(quic_addr).map_err(|_| ())?;
+    let quic_addr: Multiaddr = match "/ip4/0.0.0.0/udp/0/quic-v1".parse() {
+        Ok(addr) => addr,
+        Err(_) => { let _ = ready_tx.send(Err(())); return Err(()); }
+    };
+    if swarm.listen_on(quic_addr).is_err() {
+        let _ = ready_tx.send(Err(()));
+        return Err(());
+    }
 
     let mut addresses = Vec::new();
     let listen_address = loop {
@@ -234,15 +251,14 @@ async fn run_swarm(
 
     loop {
         tokio::select! {
-            _ = &mut stop_rx => break,
             command = command_rx.recv() => {
                 match command {
+                    Some(HostCommand::Stop) | None => break,
                     Some(HostCommand::Dial(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) {
                             let _ = swarm.dial(address);
                         }
                     }
-                    None => break,
                 }
             }
             event = swarm.select_next_some() => {
