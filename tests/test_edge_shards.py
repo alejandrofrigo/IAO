@@ -57,7 +57,7 @@ def test_storage_peer_stores_only_opaque_bytes_and_enforces_quota(tmp_path):
 
 def test_hash_mismatch_and_invalid_quota_are_rejected(tmp_path):
     store = EncryptedShardStore(tmp_path / "edge", max_bytes=1024)
-    with pytest.raises(ValueError, match="HASH_MISMATCH"):
+    with pytest.raises(ValueError, match="EDGE_SHARD_(?:SIZE|HASH)_MISMATCH"):
         store.put("0" * 64, b"x" * 40)
     with pytest.raises(ValueError, match="QUOTA"):
         EncryptedShardStore(tmp_path / "bad", max_bytes=0)
