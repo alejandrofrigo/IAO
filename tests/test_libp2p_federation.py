@@ -181,7 +181,7 @@ def test_authenticated_libp2p_stream_admits_signed_resource_offer(tmp_path):
 
 
 
-def test_edge_revocation_is_signed_bound_and_replay_safe():
+def test_edge_revocation_is_signed_bound_and_tamper_resistant():
     from omega.libp2p_federation import (
         create_edge_revocation, verify_edge_revocation,
     )
