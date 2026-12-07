@@ -26,18 +26,12 @@ Render, Cloudflare, or a hosted application platform.
 
 ## Bootstrap peer format
 
-Set `IAO_TOR_BOOTSTRAP_PEERS` to a JSON array in
-`/etc/iaogpt/edge-node.env`, for example:
+Set `IAO_TOR_BOOTSTRAP_PEERS` to a single-line JSON array in
+`/etc/iaogpt/edge-node.env` (EnvironmentFile does not support multiline JSON),
+for example:
 
-```json
-[
-  {
-    "onion": "<56-character-v3-onion-hostname>.onion",
-    "peer_id": "<verified-libp2p-peer-id>",
-    "local_port": 4101,
-    "remote_port": 4001
-  }
-]
+```ini
+IAO_TOR_BOOTSTRAP_PEERS='[{"onion":"<56-character-v3-onion-hostname>.onion","peer_id":"<verified-libp2p-peer-id>","local_port":4101,"remote_port":4001}]'
 ```
 
 The example is a schema only; it is not a real peer address. Each local port
@@ -49,9 +43,9 @@ the Rust daemon. No peer is dialed if the list is empty.
 
 The operator-controlled host must provide Debian/Ubuntu, systemd, Tor with
 `tor@default.service`, Python 3.12, Rust 1.83+, a persistent filesystem, and
-inbound TCP 4001 to the Tor service only. The API and health listeners remain
-loopback-only. Do not expose port 8080 or 4001 directly to the public Internet
-for this Tor-only profile.
+outbound Tor connectivity. No public inbound TCP/UDP port is required for the
+onion service. The API and health listeners remain loopback-only. Do not expose
+ports 8080, 8081, or 4001 directly to the public Internet for this Tor-only profile.
 
 1. Install the repository at `/opt/iaogpt` and build the server node:
    `cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node`.
