@@ -28,6 +28,17 @@ storage-only edge participation.
 Build with Gradle 8.9 and JDK 17:
 `gradle :app:assembleDebug :app:testDebugUnitTest`.
 
+## Installable qualification artifact
+
+The `IAOGPT Android edge client` GitHub Actions workflow uploads the generated
+`app-debug.apk` as a 30-day workflow artifact after the Android build and unit
+tests pass. Download that artifact from the successful workflow run to install
+on owner-controlled test phones. This is a debug/testing package, not a
+production-signed release and not a Google Play publication. A production
+release still requires a protected signing key, verified release process,
+store/distribution review, and physical-device qualification; signing secrets
+must never be committed to this repository.
+
 ## Independent-network qualification
 
 See [ADR-018](../../docs/ADR-018-two-device-independent-network-qualification.md). The app now exposes the owner-consent and peer-dial controls needed to conduct the test. No physical two-phone result, public reachability, relay/NAT traversal or global mesh population is claimed until the signed evidence bundle is produced.
