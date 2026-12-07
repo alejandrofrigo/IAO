@@ -653,6 +653,10 @@ async fn run_swarm(
                             pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
                         } else { let _ = reply.send(Err(())); }
                     }
+                    Some(HostCommand::FindProviders { key, reply }) => {
+                        let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
+                        provider_queries.insert(query, reply);
+                    }
                 }
             }
             event = swarm.select_next_some() => {
