@@ -15,7 +15,7 @@ def test_native_provider_requires_verified_consent_and_reasoning_capability(tmp_
         "local_consent_enabled": True,
         "peers": [{
             "peer_id": "12D3KooWPeerA",
-            "multiaddrs": ["/ip4/203.0.113.10/tcp/4001"],
+            "multiaddrs": ["/ip4/8.8.8.8/tcp/4001"],
             "status": "PROTOCOL_VERIFIED",
             "consent": True,
             "negotiated_capabilities": ["llm.reasoning"],
@@ -36,14 +36,14 @@ def test_native_provider_rejects_unverified_or_expired_peer(tmp_path, monkeypatc
         "local_consent_enabled": True,
         "peers": [{
             "peer_id": "12D3KooWPeerB",
-            "multiaddrs": ["/ip4/203.0.113.11/tcp/4001"],
+            "multiaddrs": ["/ip4/8.8.4.4/tcp/4001"],
             "status": "DISCOVERED_UNVERIFIED",
             "consent": True,
             "negotiated_capabilities": ["llm.reasoning"],
             "lease_expires_at": time.time() + 3600,
         }, {
             "peer_id": "12D3KooWPeerC",
-            "multiaddrs": ["/ip4/203.0.113.12/tcp/4001"],
+            "multiaddrs": ["/ip4/1.1.1.1/tcp/4001"],
             "status": "PROTOCOL_VERIFIED",
             "consent": True,
             "negotiated_capabilities": ["llm.reasoning"],
@@ -70,7 +70,7 @@ def test_native_provider_does_not_route_peer_without_reasoning_capability(
         "local_consent_enabled": True,
         "peers": [{
             "peer_id": "12D3KooWPeerD",
-            "multiaddrs": ["/ip4/203.0.113.13/tcp/4001"],
+            "multiaddrs": ["/ip4/1.0.0.1/tcp/4001"],
             "status": "PROTOCOL_VERIFIED",
             "consent": True,
             "negotiated_capabilities": ["federation.identity"],
@@ -125,7 +125,7 @@ def test_stale_native_peer_report_is_not_routable(tmp_path, monkeypatch):
         "local_consent_enabled": True,
         "peers": [{
             "peer_id": "12D3KooWPeerF",
-            "multiaddrs": ["/ip4/203.0.113.14/tcp/4001"],
+            "multiaddrs": ["/ip4/9.9.9.9/tcp/4001"],
             "status": "PROTOCOL_VERIFIED",
             "consent": True,
             "negotiated_capabilities": ["llm.reasoning"],
@@ -135,3 +135,20 @@ def test_stale_native_peer_report_is_not_routable(tmp_path, monkeypatch):
     stale = time.time() - 901
     os.utime(report, (stale, stale))
     assert federation_libp2p_llm.providers(report_path=report) == []
+
+
+def test_public_multiaddr_filter_rejects_private_dns_and_mismatched_peer_ids():
+    from omega.libp2p_federation import is_public_dialable_multiaddr
+
+    assert is_public_dialable_multiaddr("/ip4/8.8.8.8/tcp/4001")
+    assert is_public_dialable_multiaddr(
+        "/ip4/8.8.8.8/tcp/4001/p2p/12D3KooWPeerA",
+        expected_peer_id="12D3KooWPeerA",
+    )
+    assert not is_public_dialable_multiaddr("/ip4/127.0.0.1/tcp/4001")
+    assert not is_public_dialable_multiaddr("/ip4/10.0.0.2/tcp/4001")
+    assert not is_public_dialable_multiaddr("/dns4/internal.example/tcp/4001")
+    assert not is_public_dialable_multiaddr(
+        "/ip4/8.8.8.8/tcp/4001/p2p/other-peer",
+        expected_peer_id="12D3KooWPeerA",
+    )
