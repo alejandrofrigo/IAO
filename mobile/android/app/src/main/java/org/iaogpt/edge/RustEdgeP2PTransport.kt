@@ -24,9 +24,9 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
         val seed = identity.loadOrCreateSeed()
         val host = EdgeNode(seed.map { it.toUByte() })
         return try {
-            host.start().also { node = host }
+            host.startNode().also { node = host }
         } catch (error: Exception) {
-            runCatching { host.stop() }
+            runCatching { host.stopNode() }
             throw error
         } finally {
             seed.fill(0)
@@ -98,7 +98,7 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
     fun stop() {
         val current = node ?: return
         try {
-            current.stop()
+            current.stopNode()
         } finally {
             node = null
         }
