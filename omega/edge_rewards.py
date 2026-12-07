@@ -131,6 +131,7 @@ class EdgeRewardIssuer:
                 CREATE TABLE IF NOT EXISTS participants(
                     node_id TEXT PRIMARY KEY,
                     public_key BLOB NOT NULL,
+                    storage_limit_bytes INTEGER NOT NULL DEFAULT 0,
                     offer_expires_at REAL NOT NULL,
                     registered_at REAL NOT NULL,
                     active INTEGER NOT NULL CHECK(active IN (0,1))
@@ -174,6 +175,13 @@ class EdgeRewardIssuer:
                     receipt_json TEXT NOT NULL
                 );
             """)
+            columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(participants)").fetchall()
+            }
+            if "storage_limit_bytes" not in columns:
+                db.execute(
+                    "ALTER TABLE participants ADD COLUMN storage_limit_bytes INTEGER NOT NULL DEFAULT 0"
+                )
 
     def register_offer(self, offer: Any) -> dict[str, Any]:
         if not isinstance(offer, dict):
@@ -232,13 +240,25 @@ class EdgeRewardIssuer:
         ):
             raise RewardProtocolError("STORAGE_OFFER_POLICY_REJECTED")
         with self._db() as db:
+            reserved = db.execute(
+                """SELECT COALESCE(SUM(size_bytes),0) FROM assignments
+                   WHERE target_node_id=? AND status!='REVOKED'""",
+                (offer["node_id"],),
+            ).fetchone()[0]
+            if reserved > offer["storage_bytes"]:
+                raise RewardProtocolError("STORAGE_LIMIT_BELOW_CURRENT_ALLOCATION")
             db.execute(
-                """INSERT INTO participants(node_id,public_key,offer_expires_at,registered_at,active)
-                   VALUES(?,?,?,?,1)
+                """INSERT INTO participants(
+                       node_id,public_key,storage_limit_bytes,offer_expires_at,registered_at,active
+                   ) VALUES(?,?,?,?,?,1)
                    ON CONFLICT(node_id) DO UPDATE SET public_key=excluded.public_key,
-                   offer_expires_at=excluded.offer_expires_at, registered_at=excluded.registered_at,
-                   active=1""",
-                (offer["node_id"], public_raw, offer["expires_at"], now),
+                   storage_limit_bytes=excluded.storage_limit_bytes,
+                   offer_expires_at=excluded.offer_expires_at,
+                   registered_at=excluded.registered_at, active=1""",
+                (
+                    offer["node_id"], public_raw, offer["storage_bytes"],
+                    offer["expires_at"], now,
+                ),
             )
         return {"ok": True, "node_id": offer["node_id"], "status": "OPTED_IN_UNVERIFIED"}
 
@@ -272,6 +292,15 @@ class EdgeRewardIssuer:
             if active != set(ids):
                 db.rollback()
                 raise RewardProtocolError("ASSIGNMENT_PARTICIPANT_NOT_ACTIVE")
+            target_row = next(row for row in rows if row["node_id"] == target_node_id)
+            reserved = db.execute(
+                """SELECT COALESCE(SUM(size_bytes),0) FROM assignments
+                   WHERE target_node_id=? AND status!='REVOKED'""",
+                (target_node_id,),
+            ).fetchone()[0]
+            if reserved + size_bytes > target_row["storage_limit_bytes"]:
+                db.rollback()
+                raise RewardProtocolError("STORAGE_ALLOCATION_QUOTA_EXCEEDED")
             db.execute(
                 "INSERT INTO assignments VALUES(?,?,?,?,?,?)",
                 (assignment_id, target_node_id, shard_sha256, size_bytes, now, "AWAITING_VERIFICATION"),
