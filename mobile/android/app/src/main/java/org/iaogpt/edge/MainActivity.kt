@@ -118,6 +118,7 @@ class MainActivity : Activity() {
                     runCatching { participation.pauseAndRevoke() }
                     offerFile.delete()
                     refresh("Activación rechazada; el nodo permanece desactivado. Motivo: ${failure.message ?: "error de verificación"}")
+                    refreshPeerStatus()
                 } finally {
                     seed?.fill(0)
                 }
