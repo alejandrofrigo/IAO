@@ -80,3 +80,34 @@ def test_native_dial_requires_explicit_local_consent():
 
     with pytest.raises(ValueError, match="P2P_LOCAL_CONSENT_REQUIRED"):
         asyncio.run(attempt())
+
+
+
+def test_protocol_registration_wires_persistent_edge_admission_registry(tmp_path):
+    from omega.edge_admission import EdgeAdmissionRegistry
+    from omega.libp2p_federation import register_protocol
+
+    class Host:
+        def set_stream_handler(self, protocol, handler):
+            self.protocol = protocol
+            self.handler = handler
+
+    host = Host()
+    registry = EdgeAdmissionRegistry(tmp_path / "nodes.sqlite3")
+    register_protocol(
+        host, Ed25519PrivateKey.generate(),
+        ["edge.resource.offer"], consent=True,
+        admission_registry=registry,
+    )
+    assert host.protocol == PROTOCOL_ID
+    assert callable(host.handler)
+
+
+def test_resource_offer_sender_requires_local_consent():
+    from omega.libp2p_federation import submit_resource_offer
+
+    with pytest.raises(ValueError, match="CONSENT_REQUIRED"):
+        asyncio.run(submit_resource_offer(
+            None, None, Ed25519PrivateKey.generate(), [],
+            {"consent": False}, consent=False,
+        ))
