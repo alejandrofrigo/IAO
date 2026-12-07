@@ -48,11 +48,13 @@ jobs:
         run: systemd-analyze verify deploy/systemd/iaogpt-api.service deploy/systemd/iaogpt-worker.service deploy/systemd/iaogpt-edge-node.service
       - name: Validate Tor v3 configuration syntax
         run: |
-          sudo mkdir -p /var/lib/tor/iaogpt
-          sudo mkdir -p /var/lib/tor/iaogpt
-          sudo chown "$(id -u):$(id -g)" /var/lib/tor/iaogpt
-          sudo chmod 700 /var/lib/tor/iaogpt
-          tor --verify-config -f deploy/tor/torrc.d/iaogpt.conf
+          mkdir -p /tmp/iaogpt-tor-data /tmp/iaogpt-tor-hidden-service
+          chmod 700 /tmp/iaogpt-tor-hidden-service
+          {
+            printf 'DataDirectory /tmp/iaogpt-tor-data\\nSocksPort 9050\\n'
+            cat deploy/tor/torrc.d/iaogpt.conf
+          } > /tmp/iaogpt-torrc
+          tor --verify-config -f /tmp/iaogpt-torrc
       - name: Check installer shell syntax
         run: sh -n deploy/tor/install.sh
 
