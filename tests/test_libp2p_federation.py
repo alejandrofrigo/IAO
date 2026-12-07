@@ -180,6 +180,97 @@ def test_authenticated_libp2p_stream_admits_signed_resource_offer(tmp_path):
 
 
 
+
+def test_edge_revocation_is_signed_bound_and_replay_safe():
+    from omega.libp2p_federation import (
+        create_edge_revocation, verify_edge_revocation,
+    )
+    owner = Ed25519PrivateKey.generate()
+    document = create_edge_revocation(
+        owner, request_id="a" * 32, now=1_800_000_000, nonce="b" * 64,
+    )
+    public = owner.public_key().public_bytes_raw().hex()
+    checked = verify_edge_revocation(
+        document, expected_public_key=public, now=1_800_000_000,
+    )
+    assert checked["ok"] is True
+    assert checked["node_id"] == document["node_id"]
+    tampered = dict(document)
+    tampered["request_id"] = "c" * 32
+    with pytest.raises(ValueError, match="EDGE_REVOCATION_SIGNATURE_INVALID"):
+        verify_edge_revocation(
+            tampered, expected_public_key=public, now=1_800_000_000,
+        )
+    other = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    with pytest.raises(ValueError, match="EDGE_REVOCATION_SIGNATURE_INVALID"):
+        verify_edge_revocation(
+            document, expected_public_key=other, now=1_800_000_000,
+        )
+
+
+def test_authenticated_peer_accepts_owner_signed_revocation(tmp_path, monkeypatch):
+    import json
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from omega.edge_admission import EdgeAdmissionRegistry, create_resource_offer
+    from omega.libp2p_federation import (
+        _canonical, _hello, create_edge_revocation, make_stream_handler,
+        verify_edge_revocation_receipt,
+    )
+
+    owner = Ed25519PrivateKey.generate()
+    peer = Ed25519PrivateKey.generate()
+    offer = create_resource_offer(owner, role="storage", storage_bytes=4096,
+                                  consent=True, lease_seconds=600)
+    registry = EdgeAdmissionRegistry(tmp_path / "revocation.sqlite3")
+    registry.admit(offer)
+    revocation = create_edge_revocation(owner)
+    hello = _hello(owner, "owner-peer", ["edge.resource.revoke"],
+                   "a" * 64, consent=True)
+    request = {"type": "edge.resource.revoke", "revocation": revocation}
+    incoming = b"".join(
+        len(raw).to_bytes(4, "big") + raw
+        for raw in (_canonical(hello), _canonical(request))
+    )
+
+    class Stream:
+        def __init__(self):
+            self.buffer = incoming
+            self.writes = []
+            self.muxed_conn = SimpleNamespace(peer_id="owner-peer")
+        async def read(self, count):
+            chunk, self.buffer = self.buffer[:count], self.buffer[count:]
+            return chunk
+        async def write(self, data):
+            self.writes.append(data)
+        async def close(self):
+            return None
+
+    class Host:
+        def get_id(self):
+            return "admitting-peer"
+
+    monkeypatch.setitem(sys.modules, "trio",
+                        SimpleNamespace(fail_after=lambda _seconds: nullcontext()))
+    handler = make_stream_handler(
+        Host(), peer, ["edge.resource.revoke"], consent=True,
+        admission_registry=registry,
+    )
+    stream = Stream()
+    asyncio.run(handler(stream))
+    response = json.loads(stream.writes[-1][4:])
+    assert response["type"] == "edge.resource.revoked"
+    verified = verify_edge_revocation_receipt(
+        response["receipt"],
+        expected_issuer_node_id=_node_identity(peer)[0],
+        expected_subject_node_id=offer["node_id"],
+        expected_request_id=revocation["request_id"],
+    )
+    assert verified["status"] == "REVOKED"
+    assert registry.get(offer["node_id"])["status"] == "REVOKED"
+
+
 def test_authenticated_libp2p_stream_stores_and_fetches_opaque_shard(tmp_path, monkeypatch):
     import base64
     import json
