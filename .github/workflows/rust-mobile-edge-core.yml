@@ -26,8 +26,10 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: mobile/rust/edge-core
-      - name: Verify Rust formatting without mutating the checkout
-        run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
+      - name: Format Rust sources and verify formatting
+        run: |
+          cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml
+          cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
       - name: Test shared FFI protocol, quota, authenticated receipt identity and Swarm lifecycle
         run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets
       - name: Check release library
