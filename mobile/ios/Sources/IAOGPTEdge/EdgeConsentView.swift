@@ -1,7 +1,7 @@
 #if canImport(SwiftUI)
 import SwiftUI
 
-/// Minimal native consent surface; enabling storage is always an owner action.
+/// Native IAOGPT Edge update/participation surface. Activation is an owner action.
 public struct EdgeConsentView: View {
     private let store: EdgeConsentStore
     @State private var enabled: Bool
@@ -13,10 +13,13 @@ public struct EdgeConsentView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("IAOGPT Edge node").font(.title)
-            Text("This device may store opaque encrypted fragments only. It will not execute received content or access personal data.")
-            Text(enabled ? "Storage participation is enabled on this device." : "Participation is disabled.")
-            Button(enabled ? "Pause and revoke" : "Enable voluntary storage") {
+            Text("IAOGPT — actualización ligera del nodo").font(.title2).bold()
+            Text("IAOGPT solicita habilitar su módulo de almacenamiento descentralizado. Tras activarlo una vez, este dispositivo podrá conservar automáticamente fragmentos cifrados de IAOGPT, con un máximo total de 0,5 MB (500.000 bytes).")
+            Text("Los fragmentos son opacos, no se ejecutan y no permiten acceder a tus archivos personales. Este módulo no utiliza CPU para procesar IA. La instalación y las actualizaciones de la aplicación usan los mecanismos oficiales de esta plataforma.")
+            Text(enabled ? "Participación activada. Cuota máxima: 500.000 bytes. El transporte P2P nativo todavía no está disponible en esta compilación." : "Participación desactivada. No se almacena ningún fragmento ni se inicia participación de red.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Button(enabled ? "Pausar y revocar participación" : "Activar almacenamiento IAOGPT") {
                 enabled.toggle()
                 if enabled {
                     store.enableByOwnerAction()
