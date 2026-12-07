@@ -185,7 +185,7 @@ mod tests {
             "stored_at": 1_800_000_000i64
         });
         let canonical = serde_json::to_vec(&body).unwrap();
-        let mut message = b"IAOGPT_EDGE_REPLICA_RECEIPT_V1\\0".to_vec();
+        let mut message = b"IAOGPT_EDGE_REPLICA_RECEIPT_V1\0".to_vec();
         message.extend_from_slice(&canonical);
         let signature = signing.sign(&message);
         let mut receipt = body;
