@@ -68,10 +68,11 @@ ports 8080, 8081, or 4001 directly to the public Internet for this Tor-only prof
    service directory owned by debian-tor with mode 0700, and validate using
    `tor --verify-config -f /etc/tor/torrc`.
 5. Install the three unit files from `deploy/systemd/` into
-   `/etc/systemd/system/`, run `systemctl daemon-reload`, then enable/start
-   `tor@default iaogpt-api iaogpt-worker iaogpt-edge-node` after reviewing
-   secrets and consent. The repository does not start services or provision
-   a host automatically.
+   `/etc/systemd/system/` and run `systemctl daemon-reload`. The installer
+   deliberately leaves all services disabled and stopped. Only after secrets,
+   network consent, storage consent, Tor configuration and verified bootstrap
+   peers are reviewed should the operator enable/start the four services.
+   The repository does not provision a host or generate credentials.
 
 ## Qualification boundaries
 
