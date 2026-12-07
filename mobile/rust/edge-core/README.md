@@ -18,15 +18,16 @@ UniFFI exposes the common protocol and node lifecycle to Kotlin and Swift.
 
 ## Explicitly not yet implemented
 
-The current Swarm includes Kademlia bootstrap and a shard-transfer
-request/response protocol, but it does not yet publish/query provider records
-or implement rendezvous discovery, relay reservations, AutoNAT/DCUtR hole
-punching, or production background lifecycle integration. Android compiles
-against generated UniFFI bindings; iOS still needs the generated Rust bindings
-and native library linked into its application target. A reported listen
-address is local listener evidence, not proof of public reachability or a
-connected peer. A phone must not be marked connected or assimilated from this
-status alone.
+The current Swarm includes Kademlia bootstrap, provider-record publish/query,
+and a shard-transfer request/response protocol. Provider records use an
+in-memory Kademlia store and are not durable global DHT state. Rendezvous
+discovery and verified public bootstrap infrastructure are not yet deployed;
+relay/AutoNAT/DCUtR behaviours are present but independent-network reachability
+is not qualified. Android has a foreground service with an owner-signed
+consent and battery floor; iOS still lacks a persistent background node
+lifecycle. A reported listen address is local listener evidence, not proof of
+public reachability or a connected peer. A phone must not be marked connected
+or assimilated from this status alone.
 
 ## Build and test
 
@@ -58,7 +59,9 @@ Keychain.
 
 - The Rust Swarm now advertises `/iao/federation/1.0.0` as a libp2p request-response protocol and uses the same four-byte big-endian JSON framing as the Python federation stream.
 - Inbound `edge.shard.store` is disabled by default. It requires explicit local storage enablement, an owner-selected storage directory, a quota no greater than 500,000 bytes, and a pinned manifest publisher key.
-- The receiver verifies the signed AES-256-GCM manifest and its no-code/no-private-data policy, checks ciphertext length and SHA-256, writes atomically, persists manifest metadata, and returns a peer-signed Ed25519 replica receipt.
+- The receiver verifies the signed AES-256-GCM manifest and its no-code/no-private-data policy, checks ciphertext length and SHA-256, writes atomically under a serialized 500,000-byte quota, persists manifest metadata, and returns a peer-signed Ed25519 replica receipt.
+- Verified local shards are announced as Kademlia providers after storage opt-in, after an existing peer connection, and after restart recovery. Provider queries return PeerIDs; actual fetch still reauthenticates the peer and validates ciphertext digest/length.
+- The storage writer uses atomic temporary files, crash-leftover cleanup, process-wide write serialization, and owner-only Unix directory/file permissions.
 - `edge.shard.fetch` retrieves the stored opaque ciphertext and checks it against the persisted manifest digest and length. It never decrypts or executes content.
 - The UniFFI host exposes outbound store/fetch operations; Android's transport wrapper exposes those operations and explicit storage enable/disable.
 - A two-Swarm TCP loopback integration test exercises authenticated connection, remote store, signed receipt verification and remote fetch. CI must pass this test before the implementation is treated as qualified.
@@ -67,7 +70,7 @@ Keychain.
 
 ## Decentralized DHT bootstrap
 
-The native Rust Swarm now includes libp2p Kademlia and accepts an explicit bootstrap multiaddress containing a peer ID. It adds that peer to the routing table and starts DHT bootstrap. Android exposes this operation. The list of bootstrap peers is configuration, not a centralized service; operators can supply multiple independent peers. This does not yet implement provider records, rendezvous, relay reservations, AutoNAT or hole punching.
+The native Rust Swarm includes libp2p Kademlia and accepts an explicit bootstrap multiaddress containing a peer ID. It adds that peer to the routing table and starts DHT bootstrap. Android exposes this operation. The runtime can publish/query provider records for verified local shards, but Kademlia uses MemoryStore: records disappear when peers restart and are republished only by peers that reconnect. No verified public bootstrap list is currently configured, and no global rendezvous/relay mesh is accredited.
 
 ## Standalone server node daemon
 
@@ -77,10 +80,12 @@ mobile runtime. Stable TCP/QUIC listener multiaddresses can be configured with
 `IAO_P2P_TCP_LISTEN` and `IAO_P2P_QUIC_LISTEN`; mobile defaults remain ephemeral.
 
 The daemon requires an externally provisioned 32-byte Ed25519 seed in
-`IAO_NODE_IDENTITY_SEED_HEX`. It never generates or logs the seed. Inbound
-storage is disabled unless `IAO_EDGE_STORAGE_CONSENT=true`, a trusted publisher
-key is pinned, and the quota is explicitly set between 1 and 500,000 bytes.
-It provides HTTP liveness/readiness/identity endpoints on `PORT`.
+`IAO_NODE_IDENTITY_SEED_HEX`. It never generates or logs the seed. Opening
+public TCP/QUIC listeners requires the separate operator permission
+`IAO_EDGE_NETWORK_CONSENT=true`; inbound storage additionally requires
+`IAO_EDGE_STORAGE_CONSENT=true`, a trusted publisher key, and a quota between
+1 and 500,000 bytes. It provides HTTP liveness/readiness/identity endpoints on
+`PORT`.
 
 Build its container from the repository root with
 `docker build -f mobile/rust/edge-core/Dockerfile.node .`. The host must expose
@@ -88,6 +93,13 @@ the libp2p TCP and UDP ports and mount persistent storage. The existing Render
 web-service deployment path is HTTP-facing and is not qualified for raw
 libp2p ingress; do not count it as a P2P node. See
 [ADR-019](../../../docs/ADR-019-standalone-p2p-node-runtime.md).
+
+Mobile owner-signed offers require an independent non-zero
+`bandwidth_bps` grant for network traffic and a separate
+`battery_opt_in=true` grant. Android pauses the foreground node automatically
+below the signed battery threshold and resumes it when the threshold is met.
+The declared bandwidth value is not yet a transport-level rate limiter; no
+strict traffic ceiling is claimed. CPU and memory grants remain zero.
 
 The daemon source is not an external deployment. A real network claim still
 requires two independently hosted nodes, authenticated PeerIDs, successful
