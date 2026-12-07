@@ -13,6 +13,8 @@ UniFFI exposes the common protocol and node lifecycle to Kotlin and Swift.
 - Reuse the owner's existing 32-byte Ed25519 seed so the libp2p PeerId is cryptographically bound to the signed storage offer.
 - Identify and Ping behaviours, peer identity reporting, multiaddress dialing, and clean stop/join.
 - Unit tests for framing, quota boundaries and Swarm start/stop lifecycle.
+- CI generation of Kotlin and Swift UniFFI bindings, with downloadable artifacts.
+- Android `arm64-v8a` / `x86_64` and iOS device / simulator cross-build jobs.
 
 ## Explicitly not yet implemented
 
