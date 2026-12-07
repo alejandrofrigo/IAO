@@ -58,12 +58,38 @@ def test_replica_registry_counts_only_local_copy_and_signed_remote_receipts(tmp_
         )
     assert registry.fetch_local(manifest_id, 0) == shards[0]
     assert registry.repair_plan(manifest_id, desired_replicas=2)["healthy"] is True
+    assert len(registry.receipt_evidence(manifest_id)) == len(shards)
 
     reopened = EdgeShardReplicationRegistry(
         tmp_path / "node", max_bytes=2_000_000, max_shards=100,
         signer_trust={public},
     )
     assert len(reopened.locations(manifest_id)) == len(shards) * 2
+
+
+def test_unreceipted_remote_claim_never_counts_toward_mesh_health(tmp_path):
+    _, public, manifest, shards = make_bundle()
+    registry = EdgeShardReplicationRegistry(
+        tmp_path / "node", max_bytes=2_000_000, max_shards=100,
+        signer_trust={public},
+    )
+    local_key = Ed25519PrivateKey.generate()
+    local_peer = libp2p_peer_id_from_public_key(local_key.public_key().public_bytes_raw())
+    manifest_id = registry.enqueue_bundle(
+        manifest, shards, local_peer_id=local_peer, desired_replicas=2,
+    )
+    fake_key = Ed25519PrivateKey.generate()
+    fake_peer = libp2p_peer_id_from_public_key(fake_key.public_key().public_bytes_raw())
+    with registry._connect() as db, db:
+        for index, shard in enumerate(shards):
+            db.execute(
+                "INSERT INTO replicas VALUES (?, ?, ?, ?, 'AVAILABLE', ?)",
+                (manifest_id, index, hashlib.sha256(shard).hexdigest(), fake_peer, 1),
+            )
+    plan = registry.repair_plan(manifest_id, desired_replicas=2)
+    assert plan["healthy"] is False
+    assert all(item["available_replicas"] == 1 for item in plan["deficits"])
+    assert registry.receipt_evidence(manifest_id) == []
 
 
 def test_replica_store_rejects_untrusted_signer_and_bad_ciphertext(tmp_path):
