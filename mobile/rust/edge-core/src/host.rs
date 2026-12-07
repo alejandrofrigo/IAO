@@ -791,11 +791,11 @@ async fn run_swarm(
                         if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, .. } => {
-                        active_connections.fetch_add(1, Ordering::SeqCst);
                         if let Ok(mut peers) = connected_peer_ids.lock() {
                             let peer = peer_id.to_string();
                             if !peers.contains(&peer) { peers.push(peer); }
                         }
+                        active_connections.fetch_add(1, Ordering::SeqCst);
                         // Re-announce only shards whose persisted ciphertext still
                         // matches their signed manifest metadata after a restart.
                         let config = storage.lock().ok().and_then(|guard| guard.clone());
