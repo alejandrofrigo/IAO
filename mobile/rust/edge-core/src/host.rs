@@ -863,7 +863,7 @@ mod tests {
     }
 
     #[test]
-    fn two_independent_swarms_store_verify_and_fetch_ciphertext_over_loopback() {
+    fn two_independent_swarms_store_fetch_and_recover_after_receiver_restart_over_loopback() {
         use base64::{engine::general_purpose::STANDARD, Engine};
         use ed25519_dalek::{Signer, SigningKey};
         use sha2::{Digest, Sha256};
@@ -928,9 +928,45 @@ mod tests {
         ));
 
         let fetched = sender.fetch_shard_from_peer(
-            receiver_status.peer_id.clone(), manifest_id, 0, shard_hash, ciphertext.len() as u64
+            receiver_status.peer_id.clone(), manifest_id.clone(), 0, shard_hash.clone(), ciphertext.len() as u64
         ).expect("sender fetches and verifies ciphertext from remote receiver");
         assert_eq!(fetched, ciphertext);
+
+        // Simulate receiver process loss: its durable shard store survives while
+        // the Rust Swarm and in-memory Kademlia provider cache are discarded.
+        receiver.stop_node().unwrap();
+        let restarted_status = receiver.start_node().expect("receiver restarts with the same identity");
+        assert_eq!(restarted_status.peer_id, receiver_status.peer_id);
+        receiver.enable_storage(root.to_string_lossy().into_owned(), 500_000, publisher_hex.clone())
+            .expect("owner's persisted storage consent is restored explicitly");
+
+        sender.stop_node().unwrap();
+        sender.start_node().expect("sender Swarm restarts");
+        let restarted_tcp = restarted_status.listen_address.split(" ; ")
+            .find(|address| address.contains("/tcp/"))
+            .expect("restarted TCP listener address exists");
+        let restarted_address = format!(
+            "{}/p2p/{}",
+            restarted_tcp.replace("/ip4/0.0.0.0", "/ip4/127.0.0.1"),
+            restarted_status.peer_id
+        );
+        sender.dial(restarted_address).expect("sender reconnects to restarted receiver");
+        let recovery_deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while sender.status().active_connections == 0 && std::time::Instant::now() < recovery_deadline {
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(sender.status().active_connections > 0, "peer reconnects after receiver restart");
+        let recovered = sender.fetch_shard_from_peer(
+            restarted_status.peer_id.clone(), manifest_id.clone(), 0, shard_hash.clone(), ciphertext.len() as u64
+        ).expect("persisted ciphertext is fetchable after receiver restart");
+        assert_eq!(recovered, ciphertext, "recovered ciphertext must match exactly");
+
+        // Revocation removes the serving configuration immediately. Existing
+        // bytes may remain locally, but the revoked node must no longer serve them.
+        receiver.disable_storage().unwrap();
+        assert!(sender.fetch_shard_from_peer(
+            restarted_status.peer_id, manifest_id, 0, shard_hash, ciphertext.len() as u64
+        ).is_err(), "revoked node must stop serving ciphertext");
 
         sender.stop_node().unwrap();
         receiver.stop_node().unwrap();
