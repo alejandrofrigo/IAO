@@ -99,9 +99,7 @@ internal class EdgeParticipationController(
         return path == root || path.startsWith(root + File.separator)
     }
 
-    private fun revokePreference() {
-        check(prefs.edit().clear().commit()) { "EDGE_CONSENT_REVOCATION_PERSISTENCE_FAILED" }
-    }
+    private fun revokePreference(): Boolean = prefs.edit().clear().commit()
 
     private companion object {
         const val PREFS_NAME = "iaogpt_edge_participation_v1"
