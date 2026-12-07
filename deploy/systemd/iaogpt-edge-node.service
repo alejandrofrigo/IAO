@@ -15,7 +15,7 @@ Environment=IAO_STATE_DIR=/var/lib/iao-edge
 Environment=IAO_P2P_TCP_LISTEN=/ip4/127.0.0.1/tcp/4001
 Environment=IAO_P2P_QUIC_LISTEN=/ip4/127.0.0.1/udp/4001/quic-v1
 Environment=IAO_HEALTH_BIND=127.0.0.1
-Environment=PORT=8080
+Environment=PORT=8081
 ExecStart=/opt/iaogpt/.venv/bin/python /opt/iaogpt/scripts/tor_peer_tunnel.py -- /opt/iaogpt/bin/iaogpt-edge-node
 Restart=on-failure
 RestartSec=5
