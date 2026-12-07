@@ -77,3 +77,40 @@ def test_native_provider_does_not_route_peer_without_reasoning_capability(
         }],
     }), encoding="utf-8")
     assert federation_libp2p_llm.providers(report_path=report) == []
+
+
+def test_llm_router_dispatches_native_peer_over_libp2p(monkeypatch):
+    from omega import llm_router
+
+    called = {}
+
+    def fake_request(provider, messages, timeout):
+        called.update(provider=provider, messages=messages, timeout=timeout)
+        return "native answer", "IAOGPT-native-reasoning"
+
+    monkeypatch.setattr("omega.federation_libp2p_llm.request", fake_request)
+    provider = {
+        "transport": "federation-libp2p",
+        "peer_id": "12D3KooWPeerE",
+        "model": "IAOGPT-native-reasoning",
+    }
+    result = llm_router._request(
+        provider, [{"role": "user", "content": "question"}], 12,
+    )
+    assert result == ("native answer", "IAOGPT-native-reasoning")
+    assert called["provider"]["peer_id"] == "12D3KooWPeerE"
+    assert called["timeout"] == 12
+
+
+def test_router_provider_catalog_includes_native_verified_peers(monkeypatch):
+    from omega import llm_router
+
+    monkeypatch.setattr(llm_router, "_read_json", lambda *_args: {"providers": []})
+    monkeypatch.setattr("omega.federation_llm.providers", lambda: [])
+    monkeypatch.setattr(
+        "omega.federation_libp2p_llm.providers",
+        lambda: [{"id": "libp2p:peer:reasoning", "transport": "federation-libp2p"}],
+    )
+    assert llm_router.providers() == [
+        {"id": "libp2p:peer:reasoning", "transport": "federation-libp2p"}
+    ]
