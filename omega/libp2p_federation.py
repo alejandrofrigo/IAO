@@ -8,6 +8,7 @@ It never executes code supplied by a remote peer.
 from __future__ import annotations
 
 import inspect
+import ipaddress
 import json
 import re
 import secrets
@@ -31,6 +32,36 @@ REASONING_CAPABILITIES = frozenset({
     "llm.openai_compatible.chat_completions",
 })
 ReasoningHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+
+def is_public_dialable_multiaddr(value: Any, *, expected_peer_id: str | None = None) -> bool:
+    """Allow only public IP/TCP addresses; reject DNS, private nets and relays."""
+    if not isinstance(value, str) or not 1 <= len(value) <= 512:
+        return False
+    parts = value.strip("/").split("/")
+    if len(parts) not in (4, 6):
+        return False
+    protocol, host, transport, port_text = parts[:4]
+    if protocol not in {"ip4", "ip6"} or transport != "tcp":
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+        port = int(port_text)
+    except ValueError:
+        return False
+    if ((protocol == "ip4" and address.version != 4)
+            or (protocol == "ip6" and address.version != 6)
+            or not address.is_global or address.is_multicast
+            or address.is_reserved or address.is_unspecified
+            or not 1 <= port <= 65535):
+        return False
+    if len(parts) == 6:
+        if parts[4] != "p2p" or not parts[5]:
+            return False
+        if expected_peer_id is not None and parts[5] != expected_peer_id:
+            return False
+    return True
 
 
 def _canonical(value: dict[str, Any]) -> bytes:
