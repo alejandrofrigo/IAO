@@ -208,6 +208,53 @@ impl EdgeNode {
             .map_err(|_| EdgeNodeError::DialFailed)
     }
 
+
+    fn request_peer(&self, peer_id: String, request: serde_json::Value) -> Result<serde_json::Value, EdgeNodeError> {
+        let tx = {
+            let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+            state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
+        };
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        tx.send(HostCommand::Request { peer_id, request, reply: reply_tx })
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+        reply_rx.recv_timeout(Duration::from_secs(45))
+            .map_err(|_| EdgeNodeError::DialFailed)?
+            .map_err(|_| EdgeNodeError::DialFailed)
+    }
+
+    pub fn store_shard_on_peer(
+        &self, peer_id: String, manifest_json: String, shard_index: u32, ciphertext: Vec<u8>,
+    ) -> Result<String, EdgeNodeError> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        if ciphertext.is_empty() || ciphertext.len() > crate::MAX_FRAME_BYTES / 2 {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let manifest: serde_json::Value = serde_json::from_str(&manifest_json).map_err(|_| EdgeNodeError::DialFailed)?;
+        let response = self.request_peer(peer_id, serde_json::json!({
+            "type":"edge.shard.store","manifest":manifest,"shard_index":shard_index,
+            "ciphertext":STANDARD.encode(ciphertext)
+        }))?;
+        if response.get("type").and_then(|v|v.as_str()) != Some("edge.shard.receipt")
+            || response.get("status").and_then(|v|v.as_str()) != Some("AVAILABLE") {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        serde_json::to_string(&response["receipt"]).map_err(|_| EdgeNodeError::DialFailed)
+    }
+
+    pub fn fetch_shard_from_peer(
+        &self, peer_id: String, manifest_id: String, shard_index: u32,
+    ) -> Result<Vec<u8>, EdgeNodeError> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let response = self.request_peer(peer_id, serde_json::json!({
+            "type":"edge.shard.fetch","manifest_id":manifest_id,"shard_index":shard_index
+        }))?;
+        if response.get("type").and_then(|v|v.as_str()) != Some("edge.shard.data") {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let encoded = response.get("ciphertext").and_then(|v|v.as_str()).ok_or(EdgeNodeError::DialFailed)?;
+        STANDARD.decode(encoded).map_err(|_| EdgeNodeError::DialFailed)
+    }
+
     /// Stops the Swarm and joins its runtime thread.
     pub fn stop(&self) -> Result<(), EdgeNodeError> {
         let (command_tx, join) = {
@@ -442,6 +489,7 @@ async fn run_swarm(
         return;
     }
 
+    let mut pending: HashMap<request_response::OutboundRequestId, mpsc::SyncSender<Result<serde_json::Value, ()>>> = HashMap::new();
     let mut addresses = Vec::new();
     let listen_address = loop {
         tokio::select! {
@@ -481,7 +529,6 @@ async fn run_swarm(
 
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
 
-    let mut pending: HashMap<request_response::OutboundRequestId, mpsc::SyncSender<Result<serde_json::Value, ()>>> = HashMap::new();
     loop {
         tokio::select! {
             command = command_rx.recv() => {
