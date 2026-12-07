@@ -56,7 +56,6 @@ for unit in iaogpt-api.service iaogpt-worker.service iaogpt-edge-node.service; d
 done
 tor --verify-config -f /etc/tor/torrc
 systemctl daemon-reload
-systemctl enable tor@default.service iaogpt-api.service iaogpt-worker.service iaogpt-edge-node.service
 
-echo "IAOGPT_TOR_RUNTIME_INSTALLED_SERVICES_ENABLED_NOT_STARTED"
+echo "IAOGPT_TOR_RUNTIME_INSTALLED_SERVICES_DISABLED_NOT_STARTED"
 echo "Configure both /etc/iaogpt/*.env files with owner-approved secrets and consent, then start the services."
