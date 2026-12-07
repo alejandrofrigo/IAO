@@ -718,6 +718,21 @@ async fn run_swarm(
                     }
                     SwarmEvent::ConnectionEstablished { .. } => {
                         active_connections.fetch_add(1, Ordering::SeqCst);
+                        // Re-announce only shards whose persisted ciphertext still
+                        // matches their signed manifest metadata after a restart.
+                        let config = storage.lock().ok().and_then(|guard| guard.clone());
+                        if let Some(config) = config {
+                            if let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) {
+                                if let Ok(shards) = store.verified_shards() {
+                                    for (manifest_id, shard_index) in shards {
+                                        let key = kad::RecordKey::new(
+                                            &shard_provider_key(&manifest_id, shard_index)
+                                        );
+                                        let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                    }
+                                }
+                            }
+                        }
                     }
                     SwarmEvent::ConnectionClosed { .. } => {
                         let _ = active_connections.fetch_update(
