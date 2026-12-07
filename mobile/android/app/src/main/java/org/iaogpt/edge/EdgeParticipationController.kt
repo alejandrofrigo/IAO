@@ -108,27 +108,47 @@ internal class EdgeParticipationController(
     /** Revoke locally first, then stop serving and terminate the native host. */
     @Synchronized
     fun pauseAndRevoke() {
+        // Preserve the authorized path until the node is stopped, then erase
+        // only its private ciphertext store. Never delete the app root or an
+        // arbitrary path from corrupted preferences.
+        val rootPath = prefs.getString(KEY_ROOT, null)
         revokePreference()
         offerFile.delete()
         runCatching { transport.disableStorage() }
-        transport.stop()
+        try {
+            transport.stop()
+        } finally {
+            deleteLocalStorage(rootPath)
+        }
     }
 
     @Synchronized
     fun isOwnerConsentActive(): Boolean = prefs.getBoolean(KEY_ENABLED, false)
 
     private fun failClosed(): Boolean {
+        val rootPath = prefs.getString(KEY_ROOT, null)
         revokePreference()
         offerFile.delete()
         runCatching { transport.disableStorage() }
         runCatching { transport.stop() }
+        runCatching { deleteLocalStorage(rootPath) }
         return false
+    }
+
+    private fun deleteLocalStorage(rootPath: String?) {
+        if (rootPath.isNullOrBlank()) return
+        val candidate = File(rootPath).canonicalFile
+        check(isInsideAppPrivateStorage(candidate)) { "EDGE_STORAGE_DELETE_PATH_REJECTED" }
+        check(candidate.deleteRecursively() || !candidate.exists()) {
+            "EDGE_LOCAL_CIPHERTEXT_DELETE_FAILED"
+        }
     }
 
     private fun isInsideAppPrivateStorage(candidate: File): Boolean {
         val root = appPrivateRoot.absolutePath
         val path = candidate.absolutePath
-        return path == root || path.startsWith(root + File.separator)
+        // The app root itself is never an acceptable storage/deletion target.
+        return path.startsWith(root + File.separator)
     }
 
     private fun revokePreference(): Boolean = prefs.edit().clear().commit()
