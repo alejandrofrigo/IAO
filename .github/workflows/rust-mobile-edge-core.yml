@@ -123,5 +123,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Test iOS edge client and signed receipt verification
+      - name: Install Rust Apple targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios,aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build and link Rust XCFramework
+        run: bash mobile/ios/scripts/build-rust-xcframework.sh
+      - name: Test iOS edge client against linked Rust core
         run: swift test --package-path mobile/ios
