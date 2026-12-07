@@ -72,3 +72,23 @@ def test_spool_publisher_ignores_non_ready_files(tmp_path):
         "status": "IGNORED",
         "reason": "NOT_READY_SUFFIX",
     }
+
+
+def test_spool_publisher_reuses_prepared_ciphertext_after_queue_ledger_crash(tmp_path):
+    publisher, registry, inbox = make_publisher(tmp_path)
+    (inbox / "model-v2.ready").write_bytes(b"same payload after simulated crash" * 4)
+
+    first = publisher.scan_once()[0]
+    assert first["status"] == "QUEUED"
+    manifest_id = first["manifest_id"]
+
+    # Simulate a crash after durable queue insertion but before the publisher
+    # ledger commit. The retry must reuse the prepared manifest/ciphertext.
+    with publisher._connect() as db:
+        db.execute("DELETE FROM published_payloads")
+        db.commit()
+
+    retry = publisher.scan_once()[0]
+    assert retry["status"] == "QUEUED"
+    assert retry["manifest_id"] == manifest_id
+    assert len(registry.pending_jobs(limit=8)) == 1
