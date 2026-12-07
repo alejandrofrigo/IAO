@@ -6,6 +6,7 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.io.File
 
 class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,9 +37,19 @@ class MainActivity : Activity() {
         val enable = Button(this).apply {
             text = "Activar almacenamiento IAOGPT"
             setOnClickListener {
-                consent.setEnabled(true)
-                EdgeNodeScheduler.update(this@MainActivity, true)
-                refresh()
+                try {
+                    val seed = EdgeIdentityStore(this@MainActivity).loadOrCreateSeed()
+                    val offer = EdgeResourceOffer.createStorageOffer(seed)
+                    File(filesDir, "iaogpt-edge-resource-offer.json")
+                        .writeBytes(EdgeResourceOffer.encodeOffer(offer))
+                    consent.setEnabled(true)
+                    EdgeNodeScheduler.update(this@MainActivity, true)
+                    refresh()
+                    status.text = status.text.toString() + " Oferta de consentimiento Ed25519 creada y almacenada localmente."
+                } catch (_: Exception) {
+                    consent.setEnabled(false)
+                    status.text = "No se pudo crear la identidad criptográfica. La participación permanece desactivada."
+                }
             }
         }
         val disable = Button(this).apply {
