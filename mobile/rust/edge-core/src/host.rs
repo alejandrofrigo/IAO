@@ -627,7 +627,7 @@ async fn run_swarm(
         }
     };
 
-    let local_peer_id = peer_id.clone();
+    let local_peer_id = PeerId::from_str(&peer_id).expect("local swarm peer id must be valid");
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
 
     loop {
