@@ -34,7 +34,7 @@ public final class EdgeShardVault {
     private let maxObjects: Int
 
     public init(root: URL, maxBytes: Int = 500_000, maxObjects: Int = 256) throws {
-        guard maxBytes > 0, maxObjects > 0 else { throw EdgeClientError.quotaExceeded }
+        guard maxBytes > 0, maxBytes <= 500_000, maxObjects > 0 else { throw EdgeClientError.quotaExceeded }
         self.root = root
         self.maxBytes = maxBytes
         self.maxObjects = maxObjects
