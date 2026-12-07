@@ -155,6 +155,7 @@ def verify_resource_offer(offer: Any, *, now: int | None = None) -> dict[str, An
             "cpu_percent": offer["cpu_percent"], "bandwidth_bps": offer["bandwidth_bps"],
             "battery_min_percent": offer["battery_min_percent"],
             "battery_opt_in": battery_opt_in,
+            "network_opt_in": offer["bandwidth_bps"] > 0,
         },
         "compute_opt_in": offer["compute_opt_in"],
     }
