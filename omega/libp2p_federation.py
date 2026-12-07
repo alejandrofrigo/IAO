@@ -649,12 +649,34 @@ async def submit_edge_revocation(
             pass
 
 
+def require_active_storage_peer(attestation: dict[str, Any], admission_registry: Any) -> dict[str, Any]:
+    """Fail closed unless this exact authenticated peer has an active storage lease."""
+    if admission_registry is None:
+        raise ValueError("P2P_EDGE_PEER_ADMISSION_REQUIRED")
+    try:
+        public = bytes.fromhex(attestation["public_key"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("P2P_EDGE_PEER_IDENTITY_INVALID") from exc
+    if len(public) != 32:
+        raise ValueError("P2P_EDGE_PEER_IDENTITY_INVALID")
+    node_id = hashlib.sha256(public).hexdigest()
+    admission = admission_registry.get(node_id)
+    if (not isinstance(admission, dict)
+            or admission.get("node_id") != node_id
+            or admission.get("status") != "ACTIVE_LIMITED"
+            or admission.get("role") != "storage"
+            or admission.get("granted_resources", {}).get("storage_bytes", 0) <= 0):
+        raise ValueError("P2P_EDGE_PEER_NOT_AUTHORIZED_FOR_STORAGE")
+    return admission
+
+
 async def store_shard_on_peer(
     host: Any, peer_id: Any, key: Ed25519PrivateKey,
     capabilities: list[str], manifest: dict[str, Any],
     shard_index: int, ciphertext: bytes, *, consent: bool = False,
+    admission_registry: Any | None = None,
 ) -> dict[str, Any]:
-    """Send opaque ciphertext to a mutually authenticated peer and return its signed receipt."""
+    """Send ciphertext only to a peer with a current, locally recorded storage lease."""
     if not isinstance(ciphertext, bytes) or len(ciphertext) > MAX_FRAME:
         raise ValueError("P2P_EDGE_SHARD_SIZE_INVALID")
     stream, attestation = await open_verified_stream(
@@ -663,6 +685,9 @@ async def store_shard_on_peer(
     try:
         if "edge.shard.store" not in attestation["negotiated_capabilities"]:
             raise ValueError("P2P_EDGE_SHARD_STORE_NOT_NEGOTIATED")
+        admission = require_active_storage_peer(attestation, admission_registry)
+        if len(ciphertext) > admission["granted_resources"]["storage_bytes"]:
+            raise ValueError("P2P_EDGE_PEER_STORAGE_OFFER_TOO_SMALL")
         await _write_frame(stream, {
             "type": "edge.shard.store", "manifest": manifest,
             "shard_index": shard_index,
