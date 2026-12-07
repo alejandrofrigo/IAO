@@ -44,6 +44,10 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
     }
 
     @Synchronized
+    fun findShardProviders(manifestId: String, shardIndex: UInt): List<String> =
+        checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.findShardProviders(manifestId, shardIndex)
+
+    @Synchronized
     fun enableStorage(root: String, offeredBytes: ULong, trustedManifestKeyHex: String) {
         checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.enableStorage(root, offeredBytes, trustedManifestKeyHex)
     }
