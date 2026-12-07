@@ -78,8 +78,7 @@ internal class TorOnionPeerBridge(
         val executor = Executors.newFixedThreadPool(4)
         val clients = ConcurrentHashMap.newKeySet<Socket>()
         val multiaddress = "/ip4/127.0.0.1/tcp/${server.localPort}/p2p/${target.peerId}"
-        lateinit var acceptThread: Thread
-        acceptThread = Thread({
+        val acceptThread = Thread({
             while (running.get()) {
                 try {
                     val local = server.accept()
@@ -127,12 +126,13 @@ internal class TorOnionPeerBridge(
     ) {
         var remote: Socket? = null
         try {
-            remote = Socket()
-            remote.connect(InetSocketAddress(socksHost, socksPort), 10_000)
-            remote.soTimeout = 15_000
-            clients.add(remote)
-            val input = remote.getInputStream()
-            val output = remote.getOutputStream()
+            val remoteSocket = Socket()
+            remote = remoteSocket
+            remoteSocket.connect(InetSocketAddress(socksHost, socksPort), 10_000)
+            remoteSocket.soTimeout = 15_000
+            clients.add(remoteSocket)
+            val input = remoteSocket.getInputStream()
+            val output = remoteSocket.getOutputStream()
             output.write(byteArrayOf(5, 1, 0))
             output.flush()
             val greeting = readExact(input, 2)
@@ -156,9 +156,9 @@ internal class TorOnionPeerBridge(
                 else -> error("TOR_SOCKS5_ADDRESS_TYPE_INVALID")
             }
             local.soTimeout = 0
-            remote.soTimeout = 0
-            val up = Thread({ copy(local.getInputStream(), remote.getOutputStream(), remote) }, "iaogpt-tor-up")
-            val down = Thread({ copy(remote.getInputStream(), local.getOutputStream(), local) }, "iaogpt-tor-down")
+            remoteSocket.soTimeout = 0
+            val up = Thread({ copy(local.getInputStream(), remoteSocket.getOutputStream(), remoteSocket) }, "iaogpt-tor-up")
+            val down = Thread({ copy(remoteSocket.getInputStream(), local.getOutputStream(), local) }, "iaogpt-tor-down")
             up.isDaemon = true
             down.isDaemon = true
             up.start()
