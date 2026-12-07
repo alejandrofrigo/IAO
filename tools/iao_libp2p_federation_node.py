@@ -93,10 +93,25 @@ async def _run():
         capabilities.append("edge.resource.offer")
     replication_registry = None
     if CONSENT and EDGE_REPLICATION_OPT_IN:
-        trust_values = [value.strip() for value in os.environ.get("IAO_EDGE_SIGNER_TRUST_KEYS", "").split(",") if value.strip()]
-        trusted_keys = {bytes.fromhex(value) for value in trust_values}
-        if not trusted_keys or any(len(value) != 32 for value in trusted_keys):
-            raise RuntimeError("EDGE_REPLICATION_REQUIRES_PINNED_SIGNER_TRUST_KEYS")
+        # The local publisher and this node share the same persistent signer.
+        # Trust that local identity automatically; remote publisher keys remain
+        # explicit, out-of-band pins supplied by the operator.
+        trusted_keys = {
+            app_key.public_key().public_bytes_raw(),
+        }
+        trust_values = [
+            value.strip()
+            for value in os.environ.get("IAO_EDGE_SIGNER_TRUST_KEYS", "").split(",")
+            if value.strip()
+        ]
+        for value in trust_values:
+            try:
+                public_key = bytes.fromhex(value)
+            except ValueError as exc:
+                raise RuntimeError("EDGE_SIGNER_TRUST_KEY_INVALID_HEX") from exc
+            if len(public_key) != 32:
+                raise RuntimeError("EDGE_SIGNER_TRUST_KEY_INVALID_LENGTH")
+            trusted_keys.add(public_key)
         replication_registry = EdgeShardReplicationRegistry(
             state_root / "federation" / "edge-replicas",
             max_bytes=max(1, int(os.environ.get("IAO_EDGE_STORAGE_QUOTA_BYTES", str(512 * 1024 * 1024)))),

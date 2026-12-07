@@ -126,6 +126,31 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+  edge-publisher:
+    # Optional continuous inbox publisher. Enable only after the operator has
+    # staged approved IAOGPT payloads and configured the encryption key.
+    profiles: [edge-publisher]
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    image: iao-worker:production
+    command: ["python", "tools/iao_edge_spool_publisher.py"]
+    restart: unless-stopped
+    env_file:
+      - /etc/iao/edge-publisher.env
+    environment:
+      APP_ENV: production
+      IAO_STATE_DIR: /var/lib/iao
+      IAO_EDGE_PUBLISH_ENABLED: "true"
+      IAO_EDGE_SOURCE_DIR: /var/lib/iao/edge-publish/inbox
+    volumes:
+      - iao-state:/var/lib/iao
+    depends_on:
+      p2p-node:
+        condition: service_started
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
   p2p-node:
     # Independent libp2p DHT participant. This is a peer, not the API coordinator.
     build:
