@@ -193,11 +193,20 @@ def create_replica_receipt(
 def verify_replica_receipt(receipt: Any, *, expected_public_key: bytes) -> bool:
     if not isinstance(receipt, dict) or not isinstance(expected_public_key, bytes) or len(expected_public_key) != 32:
         return False
-    if receipt.get("public_key") != expected_public_key.hex():
+    required = {"schema", "version", "manifest_id", "shard_index", "shard_sha256",
+                "peer_id", "public_key", "stored_at", "signature"}
+    if set(receipt) != required or receipt.get("public_key") != expected_public_key.hex():
         return False
     body = {k: v for k, v in receipt.items() if k != "signature"}
     try:
-        if body.get("schema") != "iaogpt-edge-replica-receipt" or body.get("version") != 1:
+        if (body.get("schema") != "iaogpt-edge-replica-receipt"
+                or body.get("version") != 1
+                or not isinstance(body.get("manifest_id"), str) or not _NODE.fullmatch(body["manifest_id"])
+                or not isinstance(body.get("shard_sha256"), str) or not _NODE.fullmatch(body["shard_sha256"])
+                or not isinstance(body.get("shard_index"), int) or isinstance(body.get("shard_index"), bool)
+                or body["shard_index"] < 0
+                or not isinstance(body.get("peer_id"), str) or not _PEER.fullmatch(body["peer_id"])
+                or not isinstance(body.get("stored_at"), int) or isinstance(body.get("stored_at"), bool)):
             return False
         Ed25519PublicKey.from_public_bytes(expected_public_key).verify(
             bytes.fromhex(receipt["signature"]), RECEIPT_DOMAIN + canonical(body))
@@ -280,7 +289,10 @@ async def retrieve_shard_from_peers(
             result = await fetch_shard(peer, EdgeShardReplicationRegistry.manifest_id(manifest), shard_index)
             attestation = result.get("attestation") if isinstance(result, dict) else None
             ciphertext = result.get("ciphertext") if isinstance(result, dict) else None
-            if (not isinstance(attestation, dict) or not isinstance(ciphertext, bytes)
+            if (not isinstance(attestation, dict) or attestation.get("verified") is not True
+                    or attestation.get("transport") != "libp2p"
+                    or not isinstance(attestation.get("node_id"), str)
+                    or not isinstance(ciphertext, bytes)
                     or len(ciphertext) != entry["bytes"]
                     or hashlib.sha256(ciphertext).hexdigest() != entry["sha256"]):
                 failures.append(str(peer))
