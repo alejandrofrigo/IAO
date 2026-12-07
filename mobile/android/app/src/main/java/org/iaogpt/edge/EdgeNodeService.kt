@@ -83,7 +83,12 @@ class EdgeNodeService : Service() {
             }
             ACTION_STOP -> {
                 nodeReady = false
-                if (::participation.isInitialized) runCatching { participation.pauseAndRevoke() }
+                val revoked = runCatching { participation.pauseAndRevoke() }
+                if (revoked.isSuccess) {
+                    publishStatus(message = "Consentimiento revocado; servicio detenido y almacenamiento cifrado local eliminado.")
+                } else {
+                    publishStatus(error = "REVOCATION_LOCAL_CLEANUP_FAILED: ${revoked.exceptionOrNull()?.message ?: "unknown"}")
+                }
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
                 return START_NOT_STICKY
