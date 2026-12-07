@@ -15,6 +15,7 @@ internal class EdgeParticipationController(
     context: Context,
     private val transport: RustEdgeP2PTransport,
 ) {
+    private val appPrivateRoot: File = context.filesDir.canonicalFile
     private val prefs: SharedPreferences = context.getSharedPreferences(
         PREFS_NAME, Context.MODE_PRIVATE
     )
@@ -30,6 +31,7 @@ internal class EdgeParticipationController(
             "EDGE_TRUSTED_PUBLISHER_KEY_INVALID"
         }
         val root = storageRoot.canonicalFile
+        require(isInsideAppPrivateStorage(root)) { "EDGE_STORAGE_OUTSIDE_PRIVATE_APP_AREA" }
         require(root.isDirectory || root.mkdirs()) { "EDGE_STORAGE_DIRECTORY_UNAVAILABLE" }
 
         // Persist consent before starting so a process death cannot accidentally
@@ -64,7 +66,7 @@ internal class EdgeParticipationController(
 
         return try {
             val root = File(rootPath).canonicalFile
-            if (!root.isDirectory || !root.canWrite()) return failClosed()
+            if (!isInsideAppPrivateStorage(root) || !root.isDirectory || !root.canWrite()) return failClosed()
             transport.start()
             transport.enableStorage(root.absolutePath, offeredBytes.toULong(), publisherKey)
             true
@@ -91,8 +93,14 @@ internal class EdgeParticipationController(
         return false
     }
 
+    private fun isInsideAppPrivateStorage(candidate: File): Boolean {
+        val root = appPrivateRoot.absolutePath
+        val path = candidate.absolutePath
+        return path == root || path.startsWith(root + File.separator)
+    }
+
     private fun revokePreference() {
-        prefs.edit().clear().commit()
+        check(prefs.edit().clear().commit()) { "EDGE_CONSENT_REVOCATION_PERSISTENCE_FAILED" }
     }
 
     private companion object {
