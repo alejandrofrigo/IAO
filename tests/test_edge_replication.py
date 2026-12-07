@@ -213,3 +213,19 @@ def test_peer_id_derivation_matches_libp2p_ed25519_vector():
     assert libp2p_peer_id_from_public_key(public) == (
         "12D3KooWPqT2nMDSiXUSx5D7fasaxhxKigVhcqfkKqrLghCq9jxz"
     )
+
+
+def test_replica_receipt_rejects_peer_id_substitution():
+    node = Ed25519PrivateKey.generate()
+    public = node.public_key().public_bytes_raw()
+    peer_id = libp2p_peer_id_from_public_key(public)
+    receipt = create_replica_receipt(
+        node, manifest_id="c" * 64, shard_index=0,
+        shard_sha256="d" * 64, peer_id=peer_id, stored_at=200,
+    )
+    assert verify_replica_receipt(receipt, expected_public_key=public)
+    substituted = dict(receipt)
+    substituted["peer_id"] = libp2p_peer_id_from_public_key(
+        Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+    )
+    assert not verify_replica_receipt(substituted, expected_public_key=public)
