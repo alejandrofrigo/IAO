@@ -39,3 +39,11 @@ The adapter exposes explicit `start`, `dial`, `status`, and `stop` operations.
 It does not yet serve or replicate edge shards; no active federation participation
 is claimed until the authenticated shard protocol and signed receipt flow are
 connected.
+
+
+## Explicit-consent lifecycle controller (2026-12-07)
+
+- Added `EdgeParticipationController` to persist an owner-approved storage offer (directory, byte quota and pinned Ed25519 publisher key) before native activation.
+- The controller rejects quotas above 500,000 bytes and malformed publisher-key pins. A missing, incomplete or invalid preference is treated as disabled.
+- On process recovery it restores only the previously persisted offer; it does not enroll a new device. Native activation failures clear consent and stop the host. Pause/revoke clears local consent before disabling storage and stopping the host.
+- The controller is an integration component, not yet wired to a shipped Android screen or WorkManager background schedule. The application must call `enableByOwnerAction` only from a deliberate owner action after validating the signed admission offer. Physical-device lifecycle and reboot tests remain required.
