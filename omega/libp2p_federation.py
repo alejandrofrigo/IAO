@@ -8,6 +8,7 @@ It never executes code supplied by a remote peer.
 from __future__ import annotations
 
 import inspect
+import base64
 import ipaddress
 import json
 import re
@@ -23,7 +24,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 
 PROTOCOL_ID = "/iao/federation/1.0.0"
 DOMAIN = b"IAOGPT_LIBP2P_FEDERATION_V1\x00"
-MAX_FRAME = 32 * 1024
+MAX_FRAME = 1024 * 1024
 MAX_CLOCK_SKEW = 180
 MAX_CAPABILITIES = 32
 CAPABILITY_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,95}$")
@@ -239,7 +240,7 @@ async def open_verified_stream(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         capabilities: list[str], *, consent: bool = False,
                         reasoning_handler: ReasoningHandler | None = None,
-                        admission_registry: Any | None = None):
+                        admission_registry: Any | None = None,\n                        replication_registry: Any | None = None):
     """Build the inbound handler; callers register it with host.set_stream_handler."""
     local_capabilities = _validated_capabilities(capabilities)
 
@@ -269,6 +270,45 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 if str(exc) == "P2P_STREAM_EOF":
                     return
                 raise
+            if request.get("type") in {"edge.shard.store", "edge.shard.fetch"}:
+                operation = request.get("type")
+                required_capability = "edge.shard.store" if operation.endswith("store") else "edge.shard.fetch"
+                if (required_capability not in negotiated
+                        or required_capability not in local_capabilities
+                        or replication_registry is None):
+                    await _write_frame(stream, {"type": "error", "code": "EDGE_REPLICATION_UNAVAILABLE"})
+                    return
+                if operation == "edge.shard.store":
+                    manifest = request.get("manifest")
+                    index = request.get("shard_index")
+                    encoded = request.get("ciphertext")
+                    if not isinstance(encoded, str):
+                        raise ValueError("EDGE_SHARD_CIPHERTEXT_INVALID")
+                    ciphertext = base64.b64decode(encoded, validate=True)
+                    stored = replication_registry.store_replica(
+                        manifest, index, ciphertext, peer_id=remote["node_id"],
+                    )
+                    from omega.edge_replication import create_replica_receipt
+                    receipt = create_replica_receipt(
+                        key, manifest_id=stored["manifest_id"],
+                        shard_index=stored["shard_index"],
+                        shard_sha256=stored["shard_sha256"],
+                        peer_id=stored["peer_id"],
+                    )
+                    await _write_frame(stream, {
+                        "type": "edge.shard.receipt", "status": "AVAILABLE",
+                        "receipt": receipt,
+                    })
+                    return
+                manifest_id = request.get("manifest_id")
+                index = request.get("shard_index")
+                ciphertext = replication_registry.fetch_local(manifest_id, index)
+                await _write_frame(stream, {
+                    "type": "edge.shard.data", "manifest_id": manifest_id,
+                    "shard_index": index,
+                    "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
+                })
+                return
             if request.get("type") == "edge.resource.offer":
                 if ("edge.resource.offer" not in negotiated
                         or "edge.resource.offer" not in local_capabilities
@@ -412,6 +452,64 @@ async def submit_resource_offer(
         if response.get("type") != "edge.resource.admitted":
             raise ValueError(str(response.get("code", "P2P_EDGE_ADMISSION_FAILED")))
         return {"attestation": attestation, "admission": response}
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
+
+
+async def store_shard_on_peer(
+    host: Any, peer_id: Any, key: Ed25519PrivateKey,
+    capabilities: list[str], manifest: dict[str, Any],
+    shard_index: int, ciphertext: bytes, *, consent: bool = False,
+) -> dict[str, Any]:
+    """Send opaque ciphertext to a mutually authenticated peer and return its signed receipt."""
+    if not isinstance(ciphertext, bytes) or len(ciphertext) > MAX_FRAME:
+        raise ValueError("P2P_EDGE_SHARD_SIZE_INVALID")
+    stream, attestation = await open_verified_stream(
+        host, peer_id, key, capabilities, consent=consent,
+    )
+    try:
+        if "edge.shard.store" not in attestation["negotiated_capabilities"]:
+            raise ValueError("P2P_EDGE_SHARD_STORE_NOT_NEGOTIATED")
+        await _write_frame(stream, {
+            "type": "edge.shard.store", "manifest": manifest,
+            "shard_index": shard_index,
+            "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
+        })
+        response = await _read_frame(stream)
+        if response.get("type") != "edge.shard.receipt" or response.get("status") != "AVAILABLE":
+            raise ValueError(str(response.get("code", "P2P_EDGE_SHARD_STORE_FAILED")))
+        return {"attestation": attestation, "receipt": response["receipt"]}
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
+
+
+async def fetch_shard_from_peer(
+    host: Any, peer_id: Any, key: Ed25519PrivateKey,
+    capabilities: list[str], manifest_id: str, shard_index: int, *,
+    consent: bool = False,
+) -> dict[str, Any]:
+    """Fetch one ciphertext replica; this operation never decrypts the shard."""
+    stream, attestation = await open_verified_stream(
+        host, peer_id, key, capabilities, consent=consent,
+    )
+    try:
+        if "edge.shard.fetch" not in attestation["negotiated_capabilities"]:
+            raise ValueError("P2P_EDGE_SHARD_FETCH_NOT_NEGOTIATED")
+        await _write_frame(stream, {
+            "type": "edge.shard.fetch", "manifest_id": manifest_id,
+            "shard_index": shard_index,
+        })
+        response = await _read_frame(stream)
+        if response.get("type") != "edge.shard.data":
+            raise ValueError(str(response.get("code", "P2P_EDGE_SHARD_FETCH_FAILED")))
+        ciphertext = base64.b64decode(response["ciphertext"], validate=True)
+        return {"attestation": attestation, "ciphertext": ciphertext}
     finally:
         try:
             await stream.close()
