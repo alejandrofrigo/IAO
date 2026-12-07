@@ -56,10 +56,14 @@ jobs:
       - name: Build signed Android release bundle and APK
         working-directory: mobile/android
         run: gradle --no-daemon :app:bundleRelease :app:assembleRelease :app:testReleaseUnitTest
-      - name: Verify release signatures
+      - name: Verify release signatures and native P2P ABIs
         run: |
           "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify --verbose mobile/android/app/build/outputs/apk/release/app-release.apk
           jarsigner -verify -certs mobile/android/app/build/outputs/bundle/release/app-release.aab
+          unzip -l mobile/android/app/build/outputs/apk/release/app-release.apk | grep -F "lib/arm64-v8a/libiaogpt_mobile_edge_core.so"
+          unzip -l mobile/android/app/build/outputs/apk/release/app-release.apk | grep -F "lib/x86_64/libiaogpt_mobile_edge_core.so"
+          unzip -l mobile/android/app/build/outputs/bundle/release/app-release.aab | grep -F "base/lib/arm64-v8a/libiaogpt_mobile_edge_core.so"
+          unzip -l mobile/android/app/build/outputs/bundle/release/app-release.aab | grep -F "base/lib/x86_64/libiaogpt_mobile_edge_core.so"
       - name: Publish signed qualification artifacts
         uses: actions/upload-artifact@v4
         with:
