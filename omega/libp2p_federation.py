@@ -533,9 +533,12 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 "usage": result.get("usage") if isinstance(result.get("usage"), dict) else {},
             }
             await _write_frame(stream, safe_result)
-        except Exception:
+        except Exception as exc:
+            # Surface stable protocol error codes for diagnosis without exposing
+            # exception text, filesystem paths, or implementation details.
+            code = str(exc) if isinstance(exc, ValueError) and re.fullmatch(r"[A-Z0-9_]{1,96}", str(exc)) else "PEER_PROTOCOL_REJECTED"
             try:
-                await _write_frame(stream, {"type": "error", "code": "PEER_PROTOCOL_REJECTED"})
+                await _write_frame(stream, {"type": "error", "code": code})
             except Exception:
                 pass
         finally:
