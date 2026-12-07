@@ -477,6 +477,13 @@ class TaskWorker:
                 self._stop.wait(self.poll_seconds)
 
 
+def _worker_state_dir(production: bool) -> Path:
+    """Use the exact state volume shared with the API and readiness probe."""
+    configured = os.environ.get("IAO_STATE_DIR") or os.environ.get("OMEGA_STATE_DIR")
+    default = "/var/lib/iao" if production else ".state"
+    return Path(configured or default)
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     load_env_files((root / ".env", Path.home() / ".iao-runtime.env"))
@@ -493,7 +500,7 @@ def main() -> None:
         raise RuntimeError(f"{required_name} is required")
     if production and len(os.environ.get("AUDIT_HMAC_KEY", "")) < 32:
         raise RuntimeError("AUDIT_HMAC_KEY is required in production")
-    state_dir = Path(os.environ.get("OMEGA_STATE_DIR", ".state"))
+    state_dir = _worker_state_dir(production)
     if production:
         # Keep the anti-rollback trust anchor on the same persistent state volume.
         os.environ.setdefault(
