@@ -1,0 +1,61 @@
+package org.iaogpt.edge
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class EdgeAdmissionOfferVerifierTest {
+    @Test fun verifiesOwnerSignedStorageOffer() {
+        val offer = EdgeResourceOffer.createStorageOffer(
+            ByteArray(32) { it.toByte() },
+            nowSeconds = 1_800_000_000,
+            leaseSeconds = 3600,
+            storageBytes = 500_000,
+            nonce = "11".repeat(32),
+        )
+        val verified = EdgeAdmissionOfferVerifier.verifyStorageOffer(
+            EdgeResourceOffer.encodeOffer(offer), nowSeconds = 1_800_000_001
+        )
+        assertEquals(500_000L, verified.storageBytes)
+        assertEquals(1_800_003_600L, verified.expiresAt)
+        assertEquals(64, verified.nodeId.length)
+    }
+
+    @Test fun rejectsTamperedOfferAndExpiredLease() {
+        val offer = EdgeResourceOffer.createStorageOffer(
+            ByteArray(32) { it.toByte() },
+            nowSeconds = 1_800_000_000,
+            nonce = "22".repeat(32),
+        ).toMutableMap()
+        offer["storage_bytes"] = 500_001L
+        assertThrows(IllegalArgumentException::class.java) {
+            EdgeAdmissionOfferVerifier.verifyStorageOffer(
+                EdgeResourceOffer.encodeOffer(offer), nowSeconds = 1_800_000_001
+            )
+        }
+        val valid = EdgeResourceOffer.createStorageOffer(
+            ByteArray(32) { it.toByte() },
+            nowSeconds = 1_800_000_000,
+            nonce = "33".repeat(32),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            EdgeAdmissionOfferVerifier.verifyStorageOffer(
+                EdgeResourceOffer.encodeOffer(valid), nowSeconds = 1_800_100_000
+            )
+        }
+    }
+
+    @Test fun rejectsOffersWithComputeOrPrivateDataPolicy() {
+        val offer = EdgeResourceOffer.createStorageOffer(
+            ByteArray(32) { it.toByte() },
+            nowSeconds = 1_800_000_000,
+            nonce = "44".repeat(32),
+        ).toMutableMap()
+        offer["private_data_access"] = true
+        assertThrows(IllegalArgumentException::class.java) {
+            EdgeAdmissionOfferVerifier.verifyStorageOffer(
+                EdgeResourceOffer.encodeOffer(offer), nowSeconds = 1_800_000_001
+            )
+        }
+    }
+}
