@@ -323,7 +323,8 @@ fn handle_edge_request(
                 return serde_json::json!({"type":"error","code":"EDGE_SHARD_CIPHERTEXT_INVALID"});
             };
             let manifest_id = format!("{:x}", Sha256::digest(&canonical));
-            if store.put(&manifest_id, index as u32, hash, size, &ciphertext).is_err() {
+            if store.put(&manifest_id, index as u32, hash, size, &ciphertext).is_err()
+                || store.put_manifest(&manifest_id, &serde_json::to_string(&manifest).unwrap_or_default()).is_err() {
                 return serde_json::json!({"type":"error","code":"EDGE_SHARD_STORE_REJECTED"});
             }
             let mut receipt = serde_json::json!({
@@ -343,13 +344,15 @@ fn handle_edge_request(
             serde_json::json!({"type":"edge.shard.receipt","status":"AVAILABLE","receipt":receipt})
         }
         Some("edge.shard.fetch") => {
-            let (Some(manifest_id),Some(index),Some(hash),Some(size)) = (
+            let (Some(manifest_id),Some(index)) = (
                 request.get("manifest_id").and_then(|v|v.as_str()),
-                request.get("shard_index").and_then(|v|v.as_u64()),
-                request.get("shard_sha256").and_then(|v|v.as_str()),
-                request.get("bytes").and_then(|v|v.as_u64())
+                request.get("shard_index").and_then(|v|v.as_u64())
             ) else { return serde_json::json!({"type":"error","code":"EDGE_SHARD_METADATA_REQUIRED"}); };
-            match store.get(manifest_id,index as u32,hash,size) {
+            let (hash,size) = match store.get_metadata(manifest_id,index as u32) {
+                Ok(metadata) => metadata,
+                Err(_) => return serde_json::json!({"type":"error","code":"EDGE_SHARD_NOT_FOUND_OR_INVALID"})
+            };
+            match store.get(manifest_id,index as u32,&hash,size) {
                 Ok(ciphertext) => serde_json::json!({
                     "type":"edge.shard.data","manifest_id":manifest_id,"shard_index":index,
                     "ciphertext":STANDARD.encode(ciphertext)
