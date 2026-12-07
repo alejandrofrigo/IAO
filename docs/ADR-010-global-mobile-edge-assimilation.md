@@ -4,9 +4,18 @@ Status: proposed protocol contract; implementation and worldwide operation are n
 
 ## Objective
 
+The federation has no fixed global ceiling on the number of nodes, devices, regions, or aggregate storage. Capacity must grow with participating peers; per-device resource offers and local safety controls remain enforced.
+
 IAOGPT must continuously discover and automatically assimilate compatible nodes across a heterogeneous peer-to-peer network: Android and iOS phones, desktops, laptops, home servers, and other voluntarily participating devices. There is no mandatory central registry or central admission authority.
 
-"Automatic assimilation" means that the network performs discovery, protocol negotiation, cryptographic verification, quota negotiation, and provisional membership without a human approving each peer one by one. It does not mean silently taking storage, battery, CPU, bandwidth, files, or compute from a device. Each device's owner/operator enables the node client once and publishes a signed, revocable resource offer. Thereafter compatible peers can be admitted automatically under that offer.
+"Automatic assimilation" means that the network performs discovery, protocol negotiation, cryptographic verification, quota negotiation, and provisional membership without a human approving each peer one by one. The target is 100% reconciliation of all eligible, reachable, compatible devices whose clients are installed and whose signed participation offers are active. A device must never disappear silently from the process: it must be admitted or carry an auditable retry/terminal reason. This is a measurable engineering objective, not a guarantee that every phone worldwide can be forced online, made compatible, or enrolled. It does not mean silently taking storage, battery, CPU, bandwidth, files, or compute from a device. Each device's owner/operator enables the node client once and publishes a signed, revocable resource offer. Thereafter compatible peers can be admitted automatically under that offer.
+
+## Global scale and assimilation completion
+
+- No hard-coded maximum for global node count, device count, geographic spread, or aggregate storage.
+- Use sharded/partitionable peer inventories, bounded local queues, idempotent jobs, retry with backoff, resumable transfers, and reconciliation across restarts.
+- Measure completion as admitted-and-receipted eligible devices divided by all eligible devices discovered or registered during the measurement window, with explicit exclusions and terminal reasons. Target 100%; do not claim it without complete denominator reconciliation.
+- Local per-device quotas, abuse controls, and backpressure do not constitute a global network-size cap.
 
 ## Membership state machine
 
