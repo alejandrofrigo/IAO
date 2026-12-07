@@ -5,6 +5,7 @@
 //! IAO_EDGE_STORAGE_CONSENT=true and pins a trusted manifest publisher key.
 use iaogpt_mobile_edge_core::EdgeNode;
 use serde_json::json;
+use zeroize::Zeroizing;
 use std::{
     env,
     fs,
@@ -96,7 +97,7 @@ fn serve_health(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let seed = decode_hex(&required("IAO_NODE_IDENTITY_SEED_HEX")?)?;
+    let seed = Zeroizing::new(decode_hex(&required("IAO_NODE_IDENTITY_SEED_HEX")?)?);
     if seed.len() != 32 {
         return Err("IDENTITY_SEED_MUST_BE_32_BYTES".into());
     }
@@ -136,7 +137,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or_else(|_| "/ip4/0.0.0.0/udp/4001/quic-v1".into()),
     );
 
-    let node = Arc::new(EdgeNode::new(seed)?);
+    let node = Arc::new(EdgeNode::new(seed.to_vec())?);
     let status = node.start_node()?;
     if storage_enabled {
         if quota == 0 || quota > 500_000 {
