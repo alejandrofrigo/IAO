@@ -58,8 +58,9 @@ object EdgeAdmissionOfferVerifier {
         val bandwidthBps = long("bandwidth_bps")
         require(bandwidthBps in 0..10_000_000_000L) { "EDGE_OFFER_BANDWIDTH_LIMIT_INVALID" }
         val batteryOptIn = bool("battery_opt_in")
-        val batteryMinPercent = long("battery_min_percent").toInt()
-        require(batteryMinPercent in 0..100) { "EDGE_OFFER_BATTERY_LIMIT_INVALID" }
+        val batteryMinLong = long("battery_min_percent")
+        require(batteryMinLong in 0..100) { "EDGE_OFFER_BATTERY_LIMIT_INVALID" }
+        val batteryMinPercent = batteryMinLong.toInt()
 
         val issuedAt = long("issued_at")
         val expiresAt = long("expires_at")
