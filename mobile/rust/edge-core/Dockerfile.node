@@ -1,0 +1,18 @@
+# Standalone IAOGPT libp2p storage peer. Requires a host that can expose raw
+# TCP/UDP P2P ports; an HTTP-only reverse proxy is not sufficient.
+FROM rust:1.83-bookworm AS build
+WORKDIR /src
+COPY mobile/rust/edge-core ./mobile/rust/edge-core
+WORKDIR /src/mobile/rust/edge-core
+RUN cargo build --release --bin iaogpt-edge-node
+
+FROM debian:bookworm-slim
+RUN useradd --system --uid 10001 --create-home iaogpt
+WORKDIR /app
+COPY --from=build /src/mobile/rust/edge-core/target/release/iaogpt-edge-node /usr/local/bin/iaogpt-edge-node
+RUN mkdir -p /var/lib/iao-edge && chown -R iaogpt:iaogpt /var/lib/iao-edge
+USER iaogpt
+ENV PORT=8080 IAO_STATE_DIR=/var/lib/iao-edge
+VOLUME ["/var/lib/iao-edge"]
+EXPOSE 8080/tcp 4001/tcp 4001/udp
+ENTRYPOINT ["/usr/local/bin/iaogpt-edge-node"]
