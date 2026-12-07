@@ -1,5 +1,7 @@
 use sha2::{Digest, Sha256};
 use std::{fs, io::{self, Write}, path::{Path, PathBuf}, sync::Mutex};
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 pub const MAX_DEVICE_STORAGE_BYTES: u64 = 500_000;
 
@@ -17,6 +19,9 @@ impl ShardStore {
         if offered_bytes == 0 { return Err(StoreError::Disabled); }
         if offered_bytes > MAX_DEVICE_STORAGE_BYTES { return Err(StoreError::Quota); }
         fs::create_dir_all(root.as_ref()).map_err(|_| StoreError::Io)?;
+        #[cfg(unix)]
+        fs::set_permissions(root.as_ref(), fs::Permissions::from_mode(0o700))
+            .map_err(|_| StoreError::Io)?;
         {
             let _guard = STORE_WRITE_LOCK.lock().map_err(|_| StoreError::Io)?;
             // Remove crash leftovers before they can accumulate outside the quota.
@@ -153,11 +158,11 @@ impl ShardStore {
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     let temp = path.with_extension("part");
     let result = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)
-            .map_err(|_| StoreError::Io)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(&temp).map_err(|_| StoreError::Io)?;
         file.write_all(bytes).map_err(|_| StoreError::Io)?;
         file.sync_all().map_err(|_| StoreError::Io)?;
         fs::rename(&temp, path).map_err(|_| StoreError::Io)?;
