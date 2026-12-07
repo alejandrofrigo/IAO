@@ -32,6 +32,8 @@ STOP = False
 INTERVAL = max(60, min(int(os.environ.get("IAO_LIBP2P_INTERVAL_SECONDS", "300")), 3600))
 PORT = max(1024, min(int(os.environ.get("IAO_LIBP2P_PORT", "4001")), 65535))
 MAX_PEERS = 100
+MAX_HANDSHAKES_PER_CYCLE = 12
+CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _now() -> str:
@@ -80,7 +82,7 @@ async def _run():
     # reasoning provider is configured and connected to a bounded handler.
     capabilities = ["federation.identity", "federation.capabilities"]
     host = new_host(key_pair=key_pair)
-    register_protocol(host, app_key, capabilities)
+    register_protocol(host, app_key, capabilities, consent=CONSENT)
 
     bootstrap_connected = 0
     verified = {}
@@ -118,7 +120,7 @@ async def _run():
                 )
                 cycle_verified = 0
                 cycle_failed = 0
-                for peer_text, (peer_id, record) in discovered.items():
+                for peer_text, (peer_id, record) in list(discovered.items())[:MAX_HANDSHAKES_PER_CYCLE]:
                     if STOP:
                         break
                     if peer_text == str(host.get_id()):
@@ -126,7 +128,7 @@ async def _run():
                     try:
                         with trio.fail_after(15):
                             stream, attestation = await open_verified_stream(
-                                host, peer_id, app_key, capabilities,
+                                host, peer_id, app_key, capabilities, consent=CONSENT,
                             )
                             await stream.close()
                         verified[peer_text] = {
@@ -163,6 +165,7 @@ async def _run():
                     "verified_this_cycle": cycle_verified,
                     "peers": list(verified.values())[-MAX_PEERS:],
                     "unverified": failed,
+                    "local_consent_enabled": CONSENT,
                     "automatic_enrollment": False,
                     "reasoning_exchange_verified": False,
                     "remote_code_execution": False,
