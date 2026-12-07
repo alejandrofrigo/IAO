@@ -16,12 +16,7 @@ storage-only edge participation.
 - Background work is constrained to unmetered connectivity and a non-low battery.
 - The JSON frame codec matches the IAOGPT libp2p framing convention.
 
-**Not yet a connected P2P node:** the Kotlin `EdgeP2PTransport` interface is a
-transport boundary only. This build does not embed a libp2p implementation or
-perform network shard exchange. The worker deliberately fails closed instead
-of pretending to be enrolled. A compatible native libp2p Android transport,
-Ed25519 identity/trust provisioning, and device-level integration tests remain
-required before this app can join the live overlay.
+**Integration status:** the shared Rust/libp2p host and Kotlin UniFFI adapter now provide native start/dial/status, consent-gated ciphertext store/fetch, signed-receipt verification and DHT provider lookup. The Android app's current `MainActivity` still uses the earlier local offer flow; it does not yet invoke `EdgeParticipationController` or connect the owner-facing screen to the Rust host. Therefore this package is not yet a qualified, live P2P phone node. Independent-network physical-device tests, relay/NAT traversal and signed admission-offer verification remain required.
 
 Build with Gradle 8.9 and JDK 17:
 `gradle :app:assembleDebug`.
@@ -47,3 +42,8 @@ connected.
 - The controller rejects quotas above 500,000 bytes and malformed publisher-key pins. A missing, incomplete or invalid preference is treated as disabled.
 - On process recovery it restores only the previously persisted offer; it does not enroll a new device. Native activation failures clear consent and stop the host. Pause/revoke clears local consent before disabling storage and stopping the host.
 - The controller is an integration component, not yet wired to a shipped Android screen or WorkManager background schedule. The application must call `enableByOwnerAction` only from a deliberate owner action after validating the signed admission offer. Physical-device lifecycle and reboot tests remain required.
+
+
+## Independent-network qualification
+
+See [ADR-018](../../docs/ADR-018-two-device-independent-network-qualification.md) for the reproducible two-device handshake, consent-gated store/receipt/fetch, restart, revocation and multi-peer mesh acceptance protocol. The protocol is prepared; no physical-device result is claimed.
