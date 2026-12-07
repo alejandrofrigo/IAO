@@ -26,14 +26,14 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: mobile/rust/edge-core
-      - name: Format Rust sources and verify formatting
-        run: |
-          cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml
-          cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
+      - name: Verify Rust formatting without mutating the checkout
+        run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
       - name: Test shared FFI protocol, quota, authenticated receipt identity and Swarm lifecycle
         run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets
       - name: Check release library
         run: cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release
+      - name: Build standalone server node daemon
+        run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node
       - name: Build UniFFI host library
         run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --lib
       - name: Generate Kotlin and Swift UniFFI bindings
@@ -79,7 +79,7 @@ jobs:
         run: cargo install cargo-ndk --locked
       - name: Build Android arm64 and x86_64 libraries
         working-directory: mobile/rust/edge-core
-        run: cargo ndk -t arm64-v8a -t x86_64 -o ../../../mobile/android/app/src/main/jniLibs build --release
+        run: cargo ndk -t arm64-v8a -t x86_64 -o ../../../mobile/android/app/src/main/jniLibs build --release --lib
       - name: Compile Android application with generated UniFFI bridge
         run: gradle -p mobile/android :app:assembleDebug
       - name: Upload Android native libraries
