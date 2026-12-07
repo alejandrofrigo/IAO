@@ -13,7 +13,8 @@ final class EdgeIdentityTests: XCTestCase {
         let offer = try store.createStorageOffer(
             consent: consent, now: 1_800_000_000, leaseSeconds: 3600,
             storageBytes: 500_000, batteryMinPercent: 35,
-            nonce: String(repeating: "11", count: 32)
+            nonce: String(repeating: "11", count: 32),
+            privateKey: try Curve25519.Signing.PrivateKey(rawRepresentation: Data((0..<32).map { UInt8($0) }))
         )
         XCTAssertEqual(offer["schema"] as? String, "iaogpt-edge-resource-offer")
         XCTAssertEqual(offer["role"] as? String, "storage")
@@ -24,7 +25,7 @@ final class EdgeIdentityTests: XCTestCase {
         XCTAssertEqual(offer["remote_code_execution"] as? Bool, false)
         XCTAssertEqual(offer["private_data_access"] as? Bool, false)
 
-        let key = try store.loadOrCreatePrivateKey()
+        let key = try Curve25519.Signing.PrivateKey(rawRepresentation: Data((0..<32).map { UInt8($0) }))
         let signatureHex = try XCTUnwrap(offer["signature"] as? String)
         let signature = Data(stride(from: 0, to: signatureHex.count, by: 2).map {
             let start = signatureHex.index(signatureHex.startIndex, offsetBy: $0)
