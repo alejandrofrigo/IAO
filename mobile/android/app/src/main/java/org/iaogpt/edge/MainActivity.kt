@@ -67,8 +67,11 @@ class MainActivity : Activity() {
                     val revocation = EdgeResourceRevocation.create(seed)
                     val temp = File.createTempFile(".iao-revoke-", ".tmp", revocationOutbox.parentFile)
                     try {
-                        temp.writeText(EdgeResourceOffer.canonicalJson(revocation))
-                        temp.outputStream().use { it.fd.sync() }
+                        val encoded = EdgeResourceOffer.canonicalJson(revocation).toByteArray(Charsets.UTF_8)
+                        temp.outputStream().use { output ->
+                            output.write(encoded)
+                            output.fd.sync()
+                        }
                         check(temp.renameTo(revocationOutbox)) { "EDGE_REVOCATION_OUTBOX_WRITE_FAILED" }
                     } finally {
                         temp.delete()
