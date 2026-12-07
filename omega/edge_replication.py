@@ -339,7 +339,8 @@ async def replicate_to_peers(
                         or not verify_replica_receipt(receipt, expected_public_key=public)):
                     continue
                 seen_nodes.add(node_id)
-                successful.append({"peer": str(peer), "node_id": node_id, "receipt": receipt})
+                successful.append({"peer": str(peer), "node_id": node_id,
+                                   "public_key": public_hex, "receipt": receipt})
                 if len(successful) >= desired_replicas:
                     break
             except Exception:
@@ -413,7 +414,7 @@ async def run_replication_job(
             for replica in shard["replicas"]:
                 receipt = replica["receipt"]
                 registry.record_replica_receipt(
-                    receipt, expected_public_key=bytes.fromhex(receipt["public_key"]),
+                    receipt, expected_public_key=bytes.fromhex(replica["public_key"]),
                     expected_node_id=replica["node_id"],
                 )
         registry.update_job(manifest_id, status="COMPLETE" if result["healthy"] else "DEGRADED")
