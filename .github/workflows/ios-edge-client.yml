@@ -5,7 +5,7 @@ on:
       - "mobile/ios/**"
       - ".github/workflows/ios-edge-client.yml"
   push:
-    branches: [main]
+    branches: [main, 'feat/**']
     paths:
       - "mobile/ios/**"
       - ".github/workflows/ios-edge-client.yml"
