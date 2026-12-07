@@ -81,3 +81,10 @@ This ADR selects the shared implementation direction; it does not add a libp2p h
 - Android exposes the shared Rust verifier from its native transport wrapper.
 - Rust identity seed copies are held in zeroizing buffers and wiped after libp2p identity derivation.
 - These are verification and hardening components, not yet an end-to-end mobile shard transfer. The Swarm still lacks the edge store/fetch stream handler and discovery/relay/NAT traversal integration.
+
+
+## Native shard exchange implementation (2026-12-07)
+
+The shared Rust Swarm now has a custom request-response codec on `/iao/federation/1.0.0`, deliberately using the existing Python federation four-byte big-endian JSON framing so both runtimes can interoperate without a central gateway. The host implements inbound store/fetch, outbound store/fetch calls, a durable ciphertext-only store, signed-manifest verification against an owner-pinned publisher key, a strict local 500,000-byte consent quota, hash verification, and Ed25519 receipts. Storage is disabled until explicitly enabled by the device owner.
+
+This is still not an end-to-end production proof: CI must pass, Android/iOS bindings must be wired and built, and a real two-device test must prove handshake, store, signed receipt verification and fetch on separate networks. DHT/rendezvous, relay v2, AutoNAT/hole punching, mobile background lifecycle and signed lease exchange remain outstanding.
