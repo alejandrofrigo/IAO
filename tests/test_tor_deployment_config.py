@@ -22,6 +22,7 @@ def test_systemd_api_worker_and_p2p_share_persistent_state_contract():
     assert "IAO_STATE_DIR=/var/lib/iao-edge" in edge
     assert "IAO_FEDERATION_TOR_ONLY=true" in api
     assert "IAO_EXTERNAL_NETWORK_ENABLED=false" in api
+    assert "IAO_NETWORK_DISCOVERY_CONFIG=/etc/iaogpt/network-discovery.json" in api
     assert "After=network-online.target tor@default.service" in api
     assert "IAO_P2P_TCP_LISTEN=/ip4/127.0.0.1/tcp/4001" in edge
     assert "IAO_HEALTH_BIND=127.0.0.1" in edge
