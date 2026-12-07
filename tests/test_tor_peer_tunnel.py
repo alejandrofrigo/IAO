@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from scripts.tor_peer_tunnel import open_tor_stream, parse_peer_map
+from scripts.tor_peer_tunnel import open_tor_stream, parse_peer_map, run
 
 
 ONION = "a" * 56 + ".onion"
@@ -73,5 +73,15 @@ def test_socks5_uses_domain_atyp_for_onion_remote_resolution():
         finally:
             server.close()
             await server.wait_closed()
+
+    asyncio.run(scenario())
+
+
+def test_tor_socks_proxy_must_be_loopback(monkeypatch):
+    monkeypatch.setenv("IAO_TOR_SOCKS_HOST", "8.8.8.8")
+
+    async def scenario():
+        with pytest.raises(ValueError, match="MUST_BE_LOOPBACK"):
+            await run(["/bin/true"])
 
     asyncio.run(scenario())
