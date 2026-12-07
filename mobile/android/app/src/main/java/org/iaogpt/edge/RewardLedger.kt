@@ -61,7 +61,10 @@ class RewardLedger(context: Context) {
     private val maxLedgerBytes = 4L * 1024L * 1024L
 
     private fun validatePath() {
-        require(file.parentFile?.canonicalFile == directory && (!file.exists() || file.isFile)) {
+        require(
+            file.parentFile?.canonicalFile == directory
+                && (!file.exists() || file.isFile && file.canonicalFile == file.absoluteFile)
+        ) {
             "IAOGPT_REWARD_LEDGER_PATH_UNSAFE"
         }
     }
