@@ -14,31 +14,29 @@ class MainActivity : Activity() {
         val consent = EdgeConsentStore(this)
         val offerFile = File(filesDir, "iaogpt-edge-resource-offer.json")
         val revocationOutbox = File(noBackupFilesDir, "iaogpt-edge-revocation-outbox.json")
-        val title = TextView(this).apply {
-            text = "IAOGPT — actualización ligera del nodo"
-            textSize = 22f
-        }
+        val rewards = RewardLedger(this)
+        val title = TextView(this).apply { text = "IAOGPT — nodo Android y recompensas"; textSize = 22f }
+        val offerTitle = TextView(this).apply { text = "Tu participación puede obtener beneficios"; textSize = 18f }
         val details = TextView(this).apply {
-            text = "IAOGPT solicita habilitar su módulo de almacenamiento descentralizado. " +
-                "Tras activarlo una vez, este dispositivo podrá conservar automáticamente " +
-                "fragmentos cifrados de IAOGPT, con un máximo total de 0,5 MB (500.000 bytes). " +
-                "Los fragmentos son opacos, no se ejecutan y no permiten acceder a tus archivos personales. " +
-                "Este módulo no utiliza CPU para procesar IA. La instalación y las actualizaciones " +
-                "de la aplicación se realizan mediante los mecanismos oficiales de esta plataforma."
-            textSize = 16f
+            text = "Al participar voluntariamente, puedes optar a la insignia de miembro fundador y a créditos de servicios IAOGPT cuando exista un programa financiado y el almacenamiento sea verificado. " +
+                "Los créditos no tienen valor monetario ni se pueden canjear en esta versión. No prometemos ingresos ni recompensas todavía disponibles. " +
+                "IAOGPT solicita únicamente almacenamiento de fragmentos cifrados, con un máximo total de 500.000 bytes (0,5 MB). Los fragmentos no se ejecutan y no permiten acceder a tus archivos personales. No se utiliza CPU para procesar IA."
+            textSize = 15f
         }
+        val wallet = TextView(this).apply { textSize = 16f }
         val status = TextView(this).apply { textSize = 14f }
         fun refresh() {
+            val credits = rewards.totalVerifiedCredits()
+            val badge = if (consent.enabled()) "participación activada (provisional)" else "sin activar"
+            wallet.text = "Cartera IAOGPT\\nCréditos verificados: $credits\\nInsignia: $badge\\nCanjes: todavía no disponibles"
             status.text = if (consent.enabled()) {
-                "Consentimiento local activado. Cuota máxima: 500.000 bytes. " +
-                    "El transporte P2P nativo todavía no está disponible en esta compilación; " +
-                    "este dispositivo aún no está conectado a la federación."
+                "Consentimiento local activado. Cuota máxima: 500.000 bytes. La oferta Ed25519 se guarda localmente. El transporte P2P y el emisor de recompensas aún no están conectados; no se han acreditado créditos."
             } else {
                 "Participación desactivada. No se almacena ningún fragmento ni se inicia participación de red."
             }
         }
         val enable = Button(this).apply {
-            text = "Activar almacenamiento IAOGPT"
+            text = "Aceptar y activar almacenamiento"
             setOnClickListener {
                 try {
                     val seed = EdgeIdentityStore(this@MainActivity).loadOrCreateSeed()
@@ -47,7 +45,7 @@ class MainActivity : Activity() {
                     consent.setEnabled(true)
                     EdgeNodeScheduler.update(this@MainActivity, true)
                     refresh()
-                    status.text = status.text.toString() + " Oferta Ed25519 creada y almacenada localmente; todavía no enviada a ningún nodo."
+                    status.text = status.text.toString() + " Oferta firmada guardada en el dispositivo; aún no enviada a la red."
                 } catch (_: Exception) {
                     consent.setEnabled(false)
                     offerFile.delete()
@@ -68,21 +66,14 @@ class MainActivity : Activity() {
                     val temp = File.createTempFile(".iao-revoke-", ".tmp", revocationOutbox.parentFile)
                     try {
                         val encoded = EdgeResourceOffer.canonicalJson(revocation).toByteArray(Charsets.UTF_8)
-                        temp.outputStream().use { output ->
-                            output.write(encoded)
-                            output.fd.sync()
-                        }
+                        temp.outputStream().use { output -> output.write(encoded); output.fd.sync() }
                         check(temp.renameTo(revocationOutbox)) { "EDGE_REVOCATION_OUTBOX_WRITE_FAILED" }
-                    } finally {
-                        temp.delete()
-                    }
+                    } finally { temp.delete() }
                     refresh()
-                    status.text = status.text.toString() +
-                        " Revocación firmada guardada en cola local; se enviará cuando exista transporte P2P. La revocación remota aún no está confirmada."
+                    status.text = status.text.toString() + " Revocación firmada guardada en cola local; se enviará cuando exista transporte P2P. La revocación remota aún no está confirmada."
                 } catch (_: Exception) {
                     refresh()
-                    status.text = status.text.toString() +
-                        " No se pudo guardar la revocación firmada; la pausa local sí está aplicada, pero ningún peer remoto ha sido notificado."
+                    status.text = status.text.toString() + " No se pudo guardar la revocación firmada; la pausa local sí está aplicada, pero ningún peer remoto ha sido notificado."
                 }
             }
         }
@@ -90,11 +81,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(32, 32, 32, 32)
-            addView(title)
-            addView(details)
-            addView(status)
-            addView(enable)
-            addView(disable)
+            addView(title); addView(offerTitle); addView(details); addView(wallet); addView(status); addView(enable); addView(disable)
         }
         setContentView(layout)
         refresh()
