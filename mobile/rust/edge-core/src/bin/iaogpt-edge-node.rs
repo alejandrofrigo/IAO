@@ -101,6 +101,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("IDENTITY_SEED_MUST_BE_32_BYTES".into());
     }
 
+    // Opening a public P2P listener is a separate operator permission from
+    // allowing this node to store encrypted shards.
+    let network_enabled = env::var("IAO_EDGE_NETWORK_CONSENT")
+        .map(|value| truthy(&value))
+        .unwrap_or(false);
+    if !network_enabled {
+        return Err("EDGE_NETWORK_CONSENT_REQUIRED".into());
+    }
+
     let state_dir = PathBuf::from(
         env::var("IAO_STATE_DIR").unwrap_or_else(|_| "/var/lib/iao-edge".into()),
     );
