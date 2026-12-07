@@ -113,7 +113,7 @@ impl EdgeNode {
 
     /// Starts a TCP/QUIC libp2p Swarm with Noise authentication,
     /// Yamux multiplexing, Identify and Ping on a dedicated Tokio thread.
-    pub fn start(&self) -> Result<EdgeNodeStatus, EdgeNodeError> {
+    pub fn start_node(&self) -> Result<EdgeNodeStatus, EdgeNodeError> {
         let mut state = self.state.lock().map_err(|_| EdgeNodeError::StartFailed)?;
         if state.join.is_some() {
             return Err(EdgeNodeError::AlreadyRunning);
@@ -306,7 +306,7 @@ impl EdgeNode {
     }
 
     /// Stops the Swarm and joins its runtime thread.
-    pub fn stop(&self) -> Result<(), EdgeNodeError> {
+    pub fn stop_node(&self) -> Result<(), EdgeNodeError> {
         let (command_tx, join) = {
             let mut state = self.state.lock().map_err(|_| EdgeNodeError::StartFailed)?;
             let command_tx = state.command_tx.take().ok_or(EdgeNodeError::NotRunning)?;
@@ -734,11 +734,11 @@ mod tests {
     #[test]
     fn host_starts_reports_identity_and_stops_cleanly() {
         let node = EdgeNode::new(vec![7; 32]).expect("valid Ed25519 seed");
-        let status = node.start().expect("Swarm should start");
+        let status = node.start_node().expect("Swarm should start");
         assert!(status.running);
         assert!(!status.peer_id.is_empty());
         assert!(status.listen_address.contains("/tcp/"));
-        node.stop().expect("Swarm should stop");
+        node.stop_node().expect("Swarm should stop");
         assert!(!node.status().running);
     }
 
@@ -783,12 +783,12 @@ mod tests {
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ));
         let receiver = EdgeNode::new(vec![23; 32]).unwrap();
-        let receiver_status = receiver.start().expect("receiver Swarm starts");
+        let receiver_status = receiver.start_node().expect("receiver Swarm starts");
         receiver.enable_storage(root.to_string_lossy().into_owned(), 500_000, publisher_hex.clone())
             .expect("receiver owner explicitly enables storage");
 
         let sender = EdgeNode::new(vec![17; 32]).unwrap();
-        sender.start().expect("sender Swarm starts");
+        sender.start_node().expect("sender Swarm starts");
         let receiver_tcp = receiver_status.listen_address.split(" ; ").find(|address| address.contains("/tcp/")).expect("TCP listener address exists");
         let dial_address = format!(
             "{}/p2p/{}",
@@ -819,8 +819,8 @@ mod tests {
         ).expect("sender fetches and verifies ciphertext from remote receiver");
         assert_eq!(fetched, ciphertext);
 
-        sender.stop().unwrap();
-        receiver.stop().unwrap();
+        sender.stop_node().unwrap();
+        receiver.stop_node().unwrap();
         let _ = std::fs::remove_dir_all(root);
     }
 
