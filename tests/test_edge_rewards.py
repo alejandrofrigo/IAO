@@ -143,3 +143,32 @@ def test_issuer_key_survives_restart(tmp_path):
         tmp_path / "rewards.sqlite3", tmp_path / "issuer.pem", clock=clock
     )
     assert restarted.public_key_hex == public
+
+def test_owner_signed_revocation_cancels_pending_assignments(tmp_path):
+    clock, issuer, target, va, vb, offers = setup(tmp_path)
+    target_id, va_id, vb_id = [item["node_id"] for item in offers]
+    assignment = issuer.create_assignment(target_id, "cd" * 32, 512, [va_id, vb_id])
+    challenge = issuer.create_challenge(assignment["assignment_id"], va_id)
+    public = target.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+    body = {
+        "schema": "iaogpt-edge-resource-revocation",
+        "version": 1,
+        "node_id": target_id,
+        "public_key": public.hex(),
+        "request_id": "ef" * 16,
+        "issued_at": int(clock()),
+        "nonce": "12" * 32,
+    }
+    revocation = {
+        **body,
+        "signature": target.sign(
+            b"IAOGPT_EDGE_RESOURCE_REVOCATION_V1\\0" + canonical_json(body)
+        ).hex(),
+    }
+    assert issuer.revoke_participant(revocation)["status"] == "REVOKED"
+    assert issuer.assignment_status(assignment["assignment_id"])["status"] == "REVOKED"
+    with pytest.raises(RewardProtocolError, match="ASSIGNMENT_NOT_PENDING"):
+        issuer.create_challenge(assignment["assignment_id"], vb_id)
+    assert issuer.receipts_for(target_id) == []
