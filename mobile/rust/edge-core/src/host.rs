@@ -1214,6 +1214,61 @@ mod tests {
     }
 
     #[test]
+    fn bootstrap_cache_persists_deduplicated_peer_hints() {
+        let root = std::env::temp_dir().join(format!(
+            "iaogpt-bootstrap-cache-test-{}", std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("peers.txt");
+        let mut seed = [7u8; 32];
+        let key = identity::Keypair::ed25519_from_bytes(&mut seed).unwrap();
+        let peer_id = key.public().to_peer_id();
+        let address = format!("/ip4/127.0.0.1/tcp/4001/p2p/{peer_id}");
+
+        assert!(persist_bootstrap_address(&path, &address));
+        assert!(persist_bootstrap_address(&path, &address));
+        assert_eq!(load_bootstrap_cache(&path), vec![address]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn bootstrap_cache_rejects_addresses_without_peer_identity() {
+        assert!(canonical_bootstrap_address("/ip4/127.0.0.1/tcp/4001").is_none());
+        assert!(canonical_bootstrap_address("/dns4/example.org/tcp/4001/p2p/not-a-peer-id").is_none());
+    }
+
+    #[test]
+    fn bootstrap_cache_caps_entries_and_ignores_corrupt_lines() {
+        let root = std::env::temp_dir().join(format!(
+            "iaogpt-bootstrap-cache-cap-test-{}", std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("peers.txt");
+        let mut contents = String::from("invalid-line\n");
+        let mut addresses = Vec::new();
+        for index in 0..MAX_CACHED_BOOTSTRAP_PEERS {
+            let mut seed = [0u8; 32];
+            seed[0] = (index + 1) as u8;
+            let key = identity::Keypair::ed25519_from_bytes(&mut seed).unwrap();
+            let peer_id = key.public().to_peer_id();
+            let address = format!("/ip4/127.0.0.1/tcp/{}/p2p/{peer_id}", 4001 + index);
+            addresses.push(address.clone());
+            contents.push_str(&address);
+            contents.push('\n');
+        }
+        fs::write(&path, contents).unwrap();
+        assert_eq!(load_bootstrap_cache(&path).len(), MAX_CACHED_BOOTSTRAP_PEERS);
+        let mut extra_seed = [99u8; 32];
+        let extra_key = identity::Keypair::ed25519_from_bytes(&mut extra_seed).unwrap();
+        let extra = format!("/ip4/127.0.0.1/tcp/4999/p2p/{}", extra_key.public().to_peer_id());
+        assert!(!persist_bootstrap_address(&path, &extra));
+        assert_eq!(load_bootstrap_cache(&path).len(), MAX_CACHED_BOOTSTRAP_PEERS);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn constructor_rejects_invalid_seed_length() {
         assert!(matches!(
             EdgeNode::new(vec![1; 31]),
