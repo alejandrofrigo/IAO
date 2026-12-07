@@ -10,6 +10,7 @@ from omega.edge_replication import (
     EdgeShardReplicationRegistry,
     create_replica_receipt,
     replicate_to_peers,
+    retrieve_shard_from_peers,
     verify_replica_receipt,
 )
 from omega.edge_shards import build_encrypted_shards
@@ -79,14 +80,36 @@ def test_replica_receipt_requires_pinned_node_key():
 
 def test_replication_fanout_collects_receipts_and_reports_underreplication():
     _, _, manifest, shards = make_bundle()
+    peers = {
+        "peer-1": Ed25519PrivateKey.generate(),
+        "peer-2": Ed25519PrivateKey.generate(),
+    }
     async def send(peer, _manifest, index, shard):
         if peer == "offline":
             raise OSError("offline")
-        return {"status": "AVAILABLE", "peer": peer,
-                "digest": hashlib.sha256(shard).hexdigest(), "index": index}
+        key = peers[peer]
+        public = key.public_key().public_bytes_raw()
+        node_id = hashlib.sha256(public).hexdigest()[:16]
+        receipt = create_replica_receipt(
+            key, manifest_id=EdgeShardReplicationRegistry.manifest_id(manifest),
+            shard_index=index, shard_sha256=hashlib.sha256(shard).hexdigest(),
+            peer_id=node_id,
+        )
+        return {"attestation": {"node_id": node_id, "public_key": public.hex()},
+                "receipt": receipt}
     result = asyncio.run(replicate_to_peers(
         manifest, shards, ["offline", "peer-1", "peer-2"],
         send_shard=send, desired_replicas=2,
     ))
     assert result["healthy"] is True
     assert all(len(item["replicas"]) == 2 for item in result["shards"])
+
+    async def fetch(peer, _manifest_id, index):
+        if peer == "offline":
+            raise OSError("replica unavailable")
+        return {"attestation": {"node_id": peer}, "ciphertext": shards[index]}
+    retrieved = asyncio.run(retrieve_shard_from_peers(
+        manifest, 0, ["offline", "peer-1"], fetch_shard=fetch,
+    ))
+    assert retrieved["verified"] is True
+    assert retrieved["ciphertext"] == shards[0]
