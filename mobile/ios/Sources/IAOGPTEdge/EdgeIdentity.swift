@@ -52,12 +52,16 @@ public final class EdgeIdentityStore {
         now: Int = Int(Date().timeIntervalSince1970),
         leaseSeconds: Int = 3600,
         storageBytes: Int = 500_000,
-        batteryMinPercent: Int = 35
+        batteryMinPercent: Int = 35,
+        nonce: String = Data((0..<32).map { _ in UInt8.random(in: 0...255) }).map { String(format: "%02x", $0) }.joined()
     ) throws -> [String: Any] {
         guard consent.isEnabled else { throw EdgeClientError.consentRequired }
         guard (60...604_800).contains(leaseSeconds),
               (0...500_000).contains(storageBytes),
               (0...100).contains(batteryMinPercent) else {
+            throw EdgeIdentityError.invalidOffer
+        }
+        guard nonce.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else {
             throw EdgeIdentityError.invalidOffer
         }
         let key = try loadOrCreatePrivateKey()
@@ -77,7 +81,7 @@ public final class EdgeIdentityStore {
             "compute_opt_in": false,
             "issued_at": now,
             "expires_at": now + leaseSeconds,
-            "nonce": Data((0..<32).map { _ in UInt8.random(in: 0...255) }).map { String(format: "%02x", $0) }.joined(),
+            "nonce": nonce,
             "remote_code_execution": false,
             "private_data_access": false
         ]
