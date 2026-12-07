@@ -80,3 +80,173 @@ def test_native_dial_requires_explicit_local_consent():
 
     with pytest.raises(ValueError, match="P2P_LOCAL_CONSENT_REQUIRED"):
         asyncio.run(attempt())
+
+
+
+def test_protocol_registration_wires_persistent_edge_admission_registry(tmp_path):
+    from omega.edge_admission import EdgeAdmissionRegistry
+    from omega.libp2p_federation import register_protocol
+
+    class Host:
+        def set_stream_handler(self, protocol, handler):
+            self.protocol = protocol
+            self.handler = handler
+
+    host = Host()
+    registry = EdgeAdmissionRegistry(tmp_path / "nodes.sqlite3")
+    register_protocol(
+        host, Ed25519PrivateKey.generate(),
+        ["edge.resource.offer"], consent=True,
+        admission_registry=registry,
+    )
+    assert host.protocol == PROTOCOL_ID
+    assert callable(host.handler)
+
+
+def test_resource_offer_sender_requires_local_consent():
+    from omega.libp2p_federation import submit_resource_offer
+
+    with pytest.raises(ValueError, match="CONSENT_REQUIRED"):
+        asyncio.run(submit_resource_offer(
+            None, None, Ed25519PrivateKey.generate(), [],
+            {"consent": False}, consent=False,
+        ))
+
+
+
+def test_authenticated_libp2p_stream_admits_signed_resource_offer(tmp_path):
+    import json
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from omega.edge_admission import EdgeAdmissionRegistry, create_resource_offer
+    from omega.libp2p_federation import (
+        _canonical, _hello, make_stream_handler,
+    )
+
+    remote_key = Ed25519PrivateKey.generate()
+    local_key = Ed25519PrivateKey.generate()
+    remote_peer = "remote-peer-verified"
+    local_peer = "local-peer-verified"
+    offer = create_resource_offer(
+        remote_key, role="storage", storage_bytes=4096,
+        consent=True, lease_seconds=600,
+    )
+    hello = _hello(
+        remote_key, remote_peer, ["edge.resource.offer"],
+        "a" * 64, consent=True,
+    )
+    request = {"type": "edge.resource.offer", "request_id": "req-1", "offer": offer}
+    incoming = b"".join(
+        len(raw).to_bytes(4, "big") + raw
+        for raw in (_canonical(hello), _canonical(request))
+    )
+
+    class Stream:
+        def __init__(self):
+            self.buffer = incoming
+            self.writes = []
+            self.muxed_conn = SimpleNamespace(peer_id=remote_peer)
+
+        async def read(self, count):
+            chunk, self.buffer = self.buffer[:count], self.buffer[count:]
+            return chunk
+
+        async def write(self, data):
+            self.writes.append(data)
+
+        async def close(self):
+            return None
+
+    class Host:
+        def get_id(self):
+            return local_peer
+
+    # Inject a no-op Trio timeout scope: exercise protocol framing without optional libp2p deps.
+    sys.modules["trio"] = SimpleNamespace(fail_after=lambda _seconds: nullcontext())
+    registry = EdgeAdmissionRegistry(tmp_path / "admission.sqlite3")
+    handler = make_stream_handler(
+        Host(), local_key, ["edge.resource.offer"],
+        consent=True, admission_registry=registry,
+    )
+    stream = Stream()
+    asyncio.run(handler(stream))
+    assert len(stream.writes) == 2
+    response_raw = stream.writes[-1][4:]
+    response = json.loads(response_raw)
+    assert response["type"] == "edge.resource.admitted"
+    assert response["status"] == "ACTIVE_LIMITED"
+    assert registry.get(offer["node_id"])["status"] == "ACTIVE_LIMITED"
+
+
+
+def test_authenticated_libp2p_stream_stores_and_fetches_opaque_shard(tmp_path, monkeypatch):
+    import base64
+    import json
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from omega.edge_replication import EdgeShardReplicationRegistry
+    from omega.edge_shards import build_encrypted_shards
+    from omega.libp2p_federation import _canonical, _hello, make_stream_handler
+
+    remote_key = Ed25519PrivateKey.generate()
+    local_key = Ed25519PrivateKey.generate()
+    remote_peer = "remote-peer-verified"
+    local_peer = "local-peer-verified"
+    public = remote_key.public_key().public_bytes_raw()
+    manifest, shards = build_encrypted_shards(
+        b"encrypted peer-to-peer shard" * 100,
+        encryption_key=b"Z" * 32, signing_key=remote_key, chunk_bytes=1024,
+    )
+    registry = EdgeShardReplicationRegistry(
+        tmp_path / "replicas", max_bytes=1_000_000, max_shards=100,
+        signer_trust={public},
+    )
+    monkeypatch.setitem(sys.modules, "trio", SimpleNamespace(fail_after=lambda _seconds: nullcontext()))
+
+    class Stream:
+        def __init__(self, request):
+            hello = _hello(remote_key, remote_peer, ["edge.shard.store", "edge.shard.fetch"], "a" * 64)
+            self.buffer = b"".join(
+                len(raw).to_bytes(4, "big") + raw
+                for raw in (_canonical(hello), _canonical(request))
+            )
+            self.writes = []
+            self.muxed_conn = SimpleNamespace(peer_id=remote_peer)
+
+        async def read(self, count):
+            chunk, self.buffer = self.buffer[:count], self.buffer[count:]
+            return chunk
+
+        async def write(self, data):
+            self.writes.append(data)
+
+        async def close(self):
+            return None
+
+    class Host:
+        def get_id(self):
+            return local_peer
+
+    handler = make_stream_handler(
+        Host(), local_key, ["edge.shard.store", "edge.shard.fetch"],
+        consent=True, replication_registry=registry,
+    )
+    store_stream = Stream({
+        "type": "edge.shard.store", "manifest": manifest, "shard_index": 0,
+        "ciphertext": base64.b64encode(shards[0]).decode("ascii"),
+    })
+    asyncio.run(handler(store_stream))
+    receipt = json.loads(store_stream.writes[-1][4:])
+    assert receipt["type"] == "edge.shard.receipt"
+    assert receipt["status"] == "AVAILABLE"
+    manifest_id = registry.manifest_id(manifest)
+
+    fetch_stream = Stream({
+        "type": "edge.shard.fetch", "manifest_id": manifest_id, "shard_index": 0,
+    })
+    asyncio.run(handler(fetch_stream))
+    fetched = json.loads(fetch_stream.writes[-1][4:])
+    assert fetched["type"] == "edge.shard.data"
+    assert base64.b64decode(fetched["ciphertext"]) == shards[0]

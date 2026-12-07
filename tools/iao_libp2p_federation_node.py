@@ -15,6 +15,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from omega.federation_identity import load_or_create_key  # noqa: E402
+from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
+from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
 from omega.libp2p_discovery import (  # noqa: E402
     DEFAULT_BOOTSTRAP,
     _load_or_create_identity,
@@ -26,6 +28,7 @@ from omega.libp2p_federation import (  # noqa: E402
     is_public_dialable_multiaddr,
     open_verified_stream,
     register_protocol,
+    store_shard_on_peer,
 )
 
 STOP = False
@@ -34,6 +37,8 @@ PORT = max(1024, min(int(os.environ.get("IAO_LIBP2P_PORT", "4001")), 65535))
 MAX_PEERS = 100
 MAX_HANDSHAKES_PER_CYCLE = 12
 CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "true", "yes", "on"}
+EDGE_ADMISSION_OPT_IN = os.environ.get("IAO_EDGE_ADMISSION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+EDGE_REPLICATION_OPT_IN = os.environ.get("IAO_EDGE_REPLICATION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _now() -> str:
@@ -81,6 +86,24 @@ async def _run():
     # Advertise reasoning only when a local, configured model provider exists.
     # Federated peers are excluded here to prevent recursive relay loops.
     capabilities = ["federation.identity", "federation.capabilities"]
+    # Edge resource admission is a separate local opt-in. Discovery alone never exposes device resources.
+    admission_registry = None
+    if CONSENT and EDGE_ADMISSION_OPT_IN:
+        admission_registry = EdgeAdmissionRegistry(state_root / "federation" / "edge-admission.sqlite3")
+        capabilities.append("edge.resource.offer")
+    replication_registry = None
+    if CONSENT and EDGE_REPLICATION_OPT_IN:
+        trust_values = [value.strip() for value in os.environ.get("IAO_EDGE_SIGNER_TRUST_KEYS", "").split(",") if value.strip()]
+        trusted_keys = {bytes.fromhex(value) for value in trust_values}
+        if not trusted_keys or any(len(value) != 32 for value in trusted_keys):
+            raise RuntimeError("EDGE_REPLICATION_REQUIRES_PINNED_SIGNER_TRUST_KEYS")
+        replication_registry = EdgeShardReplicationRegistry(
+            state_root / "federation" / "edge-replicas",
+            max_bytes=max(1, int(os.environ.get("IAO_EDGE_STORAGE_QUOTA_BYTES", str(512 * 1024 * 1024)))),
+            max_shards=max(1, int(os.environ.get("IAO_EDGE_STORAGE_QUOTA_SHARDS", "4096"))),
+            signer_trust=trusted_keys,
+        )
+        capabilities.extend(["edge.shard.store", "edge.shard.fetch"])
     reasoning_handler = None
     try:
         from omega.llm_router import providers as load_providers, synthesize
@@ -115,6 +138,8 @@ async def _run():
     register_protocol(
         host, app_key, capabilities, consent=CONSENT,
         reasoning_handler=reasoning_handler,
+        admission_registry=admission_registry,
+        replication_registry=replication_registry,
     )
 
     bootstrap_connected = 0
@@ -195,6 +220,39 @@ async def _run():
                             "last_attempt": _now(),
                         }
                         cycle_failed += 1
+                replication_completed = 0
+                replication_degraded = 0
+                replication_pending = 0
+                if replication_registry is not None:
+                    replication_peers = [
+                        discovered[peer_text][0]
+                        for peer_text in verified
+                        if peer_text in discovered
+                    ]
+                    replication_pending = len(replication_registry.pending_jobs(limit=128))
+                    for job in replication_registry.pending_jobs(limit=4):
+                        required_remote = max(0, job["desired_replicas"] - 1)
+                        candidates = replication_peers if required_remote else []
+                        if len(candidates) < required_remote:
+                            continue
+
+                        async def send_replica(peer, manifest, shard_index, ciphertext):
+                            return await store_shard_on_peer(
+                                host, peer, app_key, capabilities, manifest,
+                                shard_index, ciphertext, consent=CONSENT,
+                            )
+
+                        try:
+                            result = await run_replication_job(
+                                replication_registry, job["manifest_id"], candidates,
+                                send_shard=send_replica,
+                            )
+                            if result["healthy"]:
+                                replication_completed += 1
+                            else:
+                                replication_degraded += 1
+                        except Exception:
+                            replication_degraded += 1
                 report = {
                     "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
                     "updated_at": _now(),
@@ -210,7 +268,15 @@ async def _run():
                     "peers": list(verified.values())[-MAX_PEERS:],
                     "unverified": failed,
                     "local_consent_enabled": CONSENT,
-                    "automatic_enrollment": False,
+                    "automatic_enrollment": bool(admission_registry is not None),
+                    "edge_admission_enabled": bool(admission_registry is not None),
+                    "edge_admission_database": str(state_root / "federation" / "edge-admission.sqlite3") if admission_registry is not None else None,
+                    "edge_replication_enabled": bool(replication_registry is not None),
+                    "edge_replication_database": str(state_root / "federation" / "edge-replicas" / "replicas.sqlite3") if replication_registry is not None else None,
+                    "edge_replication_signer_trust_count": len(replication_registry.signer_trust) if replication_registry is not None else 0,
+                    "replication_jobs_pending": replication_pending,
+                    "replication_jobs_completed_this_cycle": replication_completed,
+                    "replication_jobs_degraded_this_cycle": replication_degraded,
                     "local_reasoning_available": local_reasoning_available,
                     "reasoning_exchange_verified": False,
                     "remote_code_execution": False,
