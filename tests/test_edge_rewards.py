@@ -172,6 +172,19 @@ class EdgeRewardIssuerTests(unittest.TestCase):
         )
         self.assertEqual(restarted.public_key_hex, public)
 
+    def test_aggregate_assignments_cannot_exceed_device_storage_offer(self) -> None:
+        self.issuer.create_assignment(
+            self.target_id, "cd" * 32, 400_000,
+            [self.verifier_a_id, self.verifier_b_id],
+        )
+        with self.assertRaisesRegex(
+            RewardProtocolError, "STORAGE_ALLOCATION_QUOTA_EXCEEDED"
+        ):
+            self.issuer.create_assignment(
+                self.target_id, "ef" * 32, 100_001,
+                [self.verifier_a_id, self.verifier_b_id],
+            )
+
     def test_owner_signed_revocation_cancels_pending_assignments(self) -> None:
         assignment = self.issuer.create_assignment(
             self.target_id, "cd" * 32, 512,
