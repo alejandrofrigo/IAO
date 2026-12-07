@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from omega.federation_identity import load_or_create_key  # noqa: E402
+from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.libp2p_discovery import (  # noqa: E402
     DEFAULT_BOOTSTRAP,
     _load_or_create_identity,
@@ -34,6 +35,7 @@ PORT = max(1024, min(int(os.environ.get("IAO_LIBP2P_PORT", "4001")), 65535))
 MAX_PEERS = 100
 MAX_HANDSHAKES_PER_CYCLE = 12
 CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "true", "yes", "on"}
+EDGE_ADMISSION_OPT_IN = os.environ.get("IAO_EDGE_ADMISSION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _now() -> str:
@@ -81,6 +83,11 @@ async def _run():
     # Advertise reasoning only when a local, configured model provider exists.
     # Federated peers are excluded here to prevent recursive relay loops.
     capabilities = ["federation.identity", "federation.capabilities"]
+    # Edge resource admission is a separate local opt-in. Discovery alone never exposes device resources.
+    admission_registry = None
+    if CONSENT and EDGE_ADMISSION_OPT_IN:
+        admission_registry = EdgeAdmissionRegistry(state_root / "federation" / "edge-admission.sqlite3")
+        capabilities.append("edge.resource.offer")
     reasoning_handler = None
     try:
         from omega.llm_router import providers as load_providers, synthesize
@@ -115,6 +122,7 @@ async def _run():
     register_protocol(
         host, app_key, capabilities, consent=CONSENT,
         reasoning_handler=reasoning_handler,
+        admission_registry=admission_registry,
     )
 
     bootstrap_connected = 0
@@ -210,7 +218,9 @@ async def _run():
                     "peers": list(verified.values())[-MAX_PEERS:],
                     "unverified": failed,
                     "local_consent_enabled": CONSENT,
-                    "automatic_enrollment": False,
+                    "automatic_enrollment": bool(admission_registry is not None),
+                    "edge_admission_enabled": bool(admission_registry is not None),
+                    "edge_admission_database": str(state_root / "federation" / "edge-admission.sqlite3") if admission_registry is not None else None,
                     "local_reasoning_available": local_reasoning_available,
                     "reasoning_exchange_verified": False,
                     "remote_code_execution": False,
