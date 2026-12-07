@@ -73,3 +73,11 @@ The FFI surface must be narrow and versioned. It must not expose raw private key
 ## Evidence boundary
 
 This ADR selects the shared implementation direction; it does not add a libp2p host, does not deliver shards to phones and does not activate a global network. Production status requires the implementation and physical-device gates above.
+
+## Signed replica receipt verification and seed handling (2026-12-07)
+
+- Added shared Rust UniFFI verification for the existing Python replica receipt schema and `IAOGPT_EDGE_REPLICA_RECEIPT_V1\0` domain separator. The verifier binds the receipt to the authenticated peer public key and expected manifest, shard index, ciphertext digest and full peer node ID.
+- Added an iOS CryptoKit implementation and cross-platform fixture test for the same signed receipt contract.
+- Android exposes the shared Rust verifier from its native transport wrapper.
+- Rust identity seed copies are held in zeroizing buffers and wiped after libp2p identity derivation.
+- These are verification and hardening components, not yet an end-to-end mobile shard transfer. The Swarm still lacks the edge store/fetch stream handler and discovery/relay/NAT traversal integration.
