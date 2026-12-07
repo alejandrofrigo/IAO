@@ -34,6 +34,11 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
     }
 
     @Synchronized
+    fun bootstrapPeer(multiaddress: String) {
+        checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.bootstrapPeer(multiaddress)
+    }
+
+    @Synchronized
     fun dial(multiaddress: String) {
         checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.dial(multiaddress)
     }
