@@ -572,7 +572,9 @@ async fn run_swarm(
     };
 
     let peer_id = swarm.local_peer_id().to_string();
-    let listen_addr: Multiaddr = match "/ip4/0.0.0.0/tcp/0".parse() {
+    let tcp_listen = std::env::var("IAO_P2P_TCP_LISTEN")
+        .unwrap_or_else(|_| "/ip4/0.0.0.0/tcp/0".to_owned());
+    let listen_addr: Multiaddr = match Multiaddr::from_str(&tcp_listen) {
         Ok(addr) => addr,
         Err(_) => {
             let _ = ready_tx.send(Err(()));
@@ -586,7 +588,9 @@ async fn run_swarm(
 
     // TCP and QUIC listeners provide alternative transports; actual
     // reachability still depends on NAT/firewall conditions.
-    let quic_addr: Multiaddr = match "/ip4/0.0.0.0/udp/0/quic-v1".parse() {
+    let quic_listen = std::env::var("IAO_P2P_QUIC_LISTEN")
+        .unwrap_or_else(|_| "/ip4/0.0.0.0/udp/0/quic-v1".to_owned());
+    let quic_addr: Multiaddr = match Multiaddr::from_str(&quic_listen) {
         Ok(addr) => addr,
         Err(_) => {
             let _ = ready_tx.send(Err(()));
