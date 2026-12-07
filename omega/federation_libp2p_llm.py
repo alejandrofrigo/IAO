@@ -22,6 +22,11 @@ def providers(*, report_path: Path | None = None) -> list[dict]:
     if report_path.is_symlink() or not report_path.is_file():
         return []
     try:
+        if time.time() - report_path.stat().st_mtime > 900:
+            return []
+    except OSError:
+        return []
+    try:
         import json
         report = json.loads(report_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
