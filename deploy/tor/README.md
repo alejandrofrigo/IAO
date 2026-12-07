@@ -1,0 +1,80 @@
+# IAOGPT native P2P + Tor deployment (Render-independent)
+
+This topology runs on an operator-controlled Linux host. It does not require
+Render, Cloudflare, or a hosted application platform.
+
+## Network layout
+
+- Tor v3 onion service maps HTTP 80 to the loopback API at 127.0.0.1:8080.
+- The same onion service maps TCP 4001 to the libp2p TCP listener at
+  127.0.0.1:4001. QUIC/UDP is deliberately loopback-only because Tor onion
+  services carry TCP, not UDP.
+- Outbound onion peers are reached through Tor SOCKS5. The bundled
+  `tor_peer_tunnel.py` opens a loopback TCP port per pinned onion/PeerID pair,
+  performs SOCKS5 CONNECT using the onion hostname as ATYP=DOMAINNAME (Tor does
+  remote resolution), and forwards the byte stream to libp2p. The Rust peer
+  still authenticates the remote libp2p PeerID; an onion address alone is not
+  an identity credential.
+- The API, worker, and P2P node are independent systemd services. API and
+  worker share `/var/lib/iao`; the P2P node uses `/var/lib/iao-edge`.
+- Tor publishes an onion hostname in
+  `/var/lib/tor/iaogpt/hostname`. Configure that value in
+  `IAO_P2P_PUBLIC_MULTIADDR` after independently checking the PeerID and
+  onion hostname. Never advertise an unverified endpoint as a bootstrap peer.
+
+## Bootstrap peer format
+
+Set `IAO_TOR_BOOTSTRAP_PEERS` to a JSON array in
+`/etc/iaogpt/edge-node.env`, for example:
+
+```json
+[
+  {
+    "onion": "<56-character-v3-onion-hostname>.onion",
+    "peer_id": "<verified-libp2p-peer-id>",
+    "local_port": 4101,
+    "remote_port": 4001
+  }
+]
+```
+
+The example is a schema only; it is not a real peer address. Each local port
+must be unique and in 1024..65535. The bridge sets
+`IAO_BOOTSTRAP_PEERS=/ip4/127.0.0.1/tcp/4101/p2p/<peer-id>` before starting
+the Rust daemon. No peer is dialed if the list is empty.
+
+## Host preparation
+
+The operator-controlled host must provide Debian/Ubuntu, systemd, Tor with
+`tor@default.service`, Python 3.12, Rust 1.83+, a persistent filesystem, and
+inbound TCP 4001 to the Tor service only. The API and health listeners remain
+loopback-only. Do not expose port 8080 or 4001 directly to the public Internet
+for this Tor-only profile.
+
+1. Install the repository at `/opt/iaogpt` and build the server node:
+   `cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node`.
+2. Install Python dependencies into `/opt/iaogpt/.venv` using the project's
+   pinned `.[p2p,tor]` dependencies.
+3. Copy `runtime.env.example` and `edge-node.env.example` to
+   `/etc/iaogpt/runtime.env` and `/etc/iaogpt/edge-node.env`. Set secrets and
+   the 32-byte identity seed out-of-band; set file mode 0600. Keep network and
+   storage consent false until an operator has granted them separately.
+4. Install `deploy/tor/torrc.d/iaogpt.conf` into
+   `/etc/tor/torrc.d/iaogpt.conf`, add
+   `Include /etc/tor/torrc.d/iaogpt.conf` to `/etc/tor/torrc`, make the hidden
+   service directory owned by debian-tor with mode 0700, and validate using
+   `tor --verify-config -f /etc/tor/torrc`.
+5. Install the three unit files from `deploy/systemd/` into
+   `/etc/systemd/system/`, run `systemctl daemon-reload`, then enable/start
+   `tor@default iaogpt-api iaogpt-worker iaogpt-edge-node` after reviewing
+   secrets and consent. The repository does not start services or provision
+   a host automatically.
+
+## Qualification boundaries
+
+CI can validate the SOCKS5 protocol, config validation, Rust swarm and
+container build. It cannot prove a real onion hostname, public TCP reachability,
+two independent Tor clients, persistent disk survival, or a real Android
+phone-to-phone transfer. Those require a provisioned host and two independently
+networked devices. The storage node remains not-ready until its local signed
+storage opt-in and trusted manifest key are configured.
