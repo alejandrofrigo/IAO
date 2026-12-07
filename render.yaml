@@ -2,17 +2,21 @@ services:
   - type: web
     name: iao-federation-core
     env: python
-    plan: free
+    # Persistent Render disks require a paid single-instance service.
+    # Do not apply this Blueprint until the owner approves the recurring cost.
+    plan: starter
     buildCommand: pip install '.[p2p,tor]'
-    startCommand: uvicorn apps.api.main:app --host 0.0.0.0 --port $PORT
+    startCommand: python -m omega.production_supervisor
     healthCheckPath: /health/live
+    disk:
+      name: iao-production-state
+      mountPath: /var/data
+      sizeGB: 10
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.0
       - key: APP_ENV
         value: production
-      # Attach a persistent Render disk at /var/data before production readiness.
-      # The current free service has no persistent disk and must remain not-ready.
       - key: IAO_STATE_DIR
         value: /var/data/iao
       - key: IAO_CORS_ORIGINS
