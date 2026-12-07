@@ -116,12 +116,15 @@ object EdgeResourceOffer {
         leaseSeconds: Long = 3600,
         storageBytes: Long = 500_000,
         batteryMinPercent: Int = 35,
+        bandwidthBps: Long = 0,
+        batteryOptIn: Boolean = false,
         nonce: String = ByteArray(32).also(SecureRandom()::nextBytes).hex(),
     ): Map<String, Any> {
         require(seed.size == 32) { "EDGE_IDENTITY_SEED_INVALID" }
         require(leaseSeconds in 60..604800) { "EDGE_OFFER_LEASE_INVALID" }
         require(storageBytes in 0..500_000) { "EDGE_OFFER_STORAGE_LIMIT_INVALID" }
         require(batteryMinPercent in 0..100) { "EDGE_OFFER_BATTERY_LIMIT_INVALID" }
+        require(bandwidthBps in 0..10_000_000_000L) { "EDGE_OFFER_BANDWIDTH_LIMIT_INVALID" }
         require(nonce.matches(Regex("^[a-f0-9]{64}$"))) { "EDGE_OFFER_NONCE_INVALID" }
         val privateKey = Ed25519PrivateKeyParameters(seed, 0)
         val publicKey = privateKey.generatePublicKey().encoded
@@ -135,8 +138,9 @@ object EdgeResourceOffer {
             "storage_bytes" to storageBytes,
             "memory_bytes" to 0,
             "cpu_percent" to 0,
-            "bandwidth_bps" to 0,
+            "bandwidth_bps" to bandwidthBps,
             "battery_min_percent" to batteryMinPercent,
+            "battery_opt_in" to batteryOptIn,
             "consent" to true,
             "compute_opt_in" to false,
             "issued_at" to nowSeconds,
