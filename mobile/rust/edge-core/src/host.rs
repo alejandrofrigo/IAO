@@ -863,7 +863,7 @@ mod tests {
     }
 
     #[test]
-    fn two_independent_swarms_store_fetch_and_recover_after_receiver_restart_over_loopback() {
+    fn three_swarms_recover_from_a_surviving_replica_after_peer_loss_over_loopback() {
         use base64::{engine::general_purpose::STANDARD, Engine};
         use ed25519_dalek::{Signer, SigningKey};
         use sha2::{Digest, Sha256};
@@ -871,15 +871,15 @@ mod tests {
         let publisher = SigningKey::from_bytes(&[31u8; 32]);
         let publisher_public = publisher.verifying_key().to_bytes();
         let publisher_hex = publisher_public.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        let ciphertext = b"two-node encrypted opaque shard";
+        let ciphertext = b"three-node encrypted opaque shard";
         let shard_hash = format!("{:x}", Sha256::digest(ciphertext));
         let unsigned = serde_json::json!({
-            "schema":"iaogpt-encrypted-shards","version":1,"model_version":"loopback-test-v1",
+            "schema":"iaogpt-encrypted-shards","version":1,"model_version":"loopback-mesh-test-v1",
             "algorithm":"AES-256-GCM","signing_public_key":publisher_hex.clone(),
             "payload_sha256":"a".repeat(64),"payload_bytes":ciphertext.len(),
             "shard_count":1,
             "shards":[{"index":0,"sha256":shard_hash,"bytes":ciphertext.len(),
-                "plaintext_bytes":1,"aad":"loopback-fixture"}],
+                "plaintext_bytes":1,"aad":"loopback-mesh-fixture"}],
             "remote_code_execution":false,"private_data_access":false
         });
         let canonical = serde_json::to_vec(&unsigned).unwrap();
@@ -891,35 +891,47 @@ mod tests {
         let manifest_id = format!("{:x}", Sha256::digest(&canonical));
 
         let root = std::env::temp_dir().join(format!(
-            "iaogpt-two-swarm-{}-{}",
+            "iaogpt-three-swarm-{}-{}",
             std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ));
+        let backup_root = root.with_extension("backup");
         let receiver = EdgeNode::new(vec![23; 32]).unwrap();
         let receiver_status = receiver.start_node().expect("receiver Swarm starts");
         receiver.enable_storage(root.to_string_lossy().into_owned(), 500_000, publisher_hex.clone())
             .expect("receiver owner explicitly enables storage");
 
+        let backup = EdgeNode::new(vec![29; 32]).unwrap();
+        let backup_status = backup.start_node().expect("backup Swarm starts");
+        backup.enable_storage(backup_root.to_string_lossy().into_owned(), 500_000, publisher_hex.clone())
+            .expect("backup owner explicitly enables storage");
+
         let sender = EdgeNode::new(vec![17; 32]).unwrap();
         sender.start_node().expect("sender Swarm starts");
         let receiver_tcp = receiver_status.listen_address.split(" ; ").find(|address| address.contains("/tcp/")).expect("TCP listener address exists");
-        let dial_address = format!(
+        let receiver_address = format!(
             "{}/p2p/{}",
             receiver_tcp.replace("/ip4/0.0.0.0", "/ip4/127.0.0.1"),
             receiver_status.peer_id
         );
-        sender.dial(dial_address).expect("sender dials receiver");
+        let backup_tcp = backup_status.listen_address.split(" ; ").find(|address| address.contains("/tcp/")).expect("backup TCP listener address exists");
+        let backup_address = format!(
+            "{}/p2p/{}",
+            backup_tcp.replace("/ip4/0.0.0.0", "/ip4/127.0.0.1"),
+            backup_status.peer_id
+        );
+        sender.dial(receiver_address).expect("sender dials receiver");
+        sender.dial(backup_address).expect("sender dials independent backup peer");
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while sender.status().active_connections == 0 && std::time::Instant::now() < deadline {
+        while sender.status().active_connections < 2 && std::time::Instant::now() < deadline {
             thread::sleep(Duration::from_millis(25));
         }
-        assert!(sender.status().active_connections > 0, "two Swarms establish an authenticated connection");
+        assert!(sender.status().active_connections >= 2, "three Swarms establish two authenticated peer connections");
 
         let receipt = sender.store_shard_on_peer(
-            receiver_status.peer_id.clone(), manifest_json, 0, ciphertext.to_vec()
-        ).expect("remote store must return a cryptographically verified receipt");
-        let receiver_seed = [23u8; 32];
-        let receiver_key = SigningKey::from_bytes(&receiver_seed);
+            receiver_status.peer_id.clone(), manifest_json.clone(), 0, ciphertext.to_vec()
+        ).expect("first remote replica must return a cryptographically verified receipt");
+        let receiver_key = SigningKey::from_bytes(&[23u8; 32]);
         let receiver_public = receiver_key.verifying_key().to_bytes();
         let receiver_public_hex = receiver_public.iter().map(|b| format!("{b:02x}")).collect::<String>();
         assert!(crate::verify_replica_receipt(
@@ -927,19 +939,39 @@ mod tests {
             receiver_status.peer_id.clone()
         ));
 
+        let backup_receipt = sender.store_shard_on_peer(
+            backup_status.peer_id.clone(), manifest_json, 0, ciphertext.to_vec()
+        ).expect("second independent replica must return a cryptographically verified receipt");
+        let backup_key = SigningKey::from_bytes(&[29u8; 32]);
+        let backup_public = backup_key.verifying_key().to_bytes();
+        let backup_public_hex = backup_public.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert!(crate::verify_replica_receipt(
+            backup_receipt, backup_public_hex, manifest_id.clone(), 0, shard_hash.clone(),
+            backup_status.peer_id.clone()
+        ));
+
         let fetched = sender.fetch_shard_from_peer(
             receiver_status.peer_id.clone(), manifest_id.clone(), 0, shard_hash.clone(), ciphertext.len() as u64
-        ).expect("sender fetches and verifies ciphertext from remote receiver");
+        ).expect("sender fetches and verifies ciphertext from first replica");
         assert_eq!(fetched, ciphertext);
+        let backup_fetched = sender.fetch_shard_from_peer(
+            backup_status.peer_id.clone(), manifest_id.clone(), 0, shard_hash.clone(), ciphertext.len() as u64
+        ).expect("sender fetches and verifies ciphertext from second replica");
+        assert_eq!(backup_fetched, ciphertext);
 
-        // Simulate receiver process loss: its durable shard store survives while
-        // the Rust Swarm and in-memory Kademlia provider cache are discarded.
+        // Simulate loss of the first storage peer. The separately operated
+        // backup Swarm must still serve the same receipt-backed ciphertext.
         receiver.stop_node().unwrap();
+        let recovered_from_backup = sender.fetch_shard_from_peer(
+            backup_status.peer_id.clone(), manifest_id.clone(), 0, shard_hash.clone(), ciphertext.len() as u64
+        ).expect("surviving replica remains fetchable after first peer loss");
+        assert_eq!(recovered_from_backup, ciphertext);
+
+        // Restore the first peer with its durable local store and stable identity.
         let restarted_status = receiver.start_node().expect("receiver restarts with the same identity");
         assert_eq!(restarted_status.peer_id, receiver_status.peer_id);
         receiver.enable_storage(root.to_string_lossy().into_owned(), 500_000, publisher_hex.clone())
             .expect("owner's persisted storage consent is restored explicitly");
-
         sender.stop_node().unwrap();
         sender.start_node().expect("sender Swarm restarts");
         let restarted_tcp = restarted_status.listen_address.split(" ; ")
@@ -951,26 +983,39 @@ mod tests {
             restarted_status.peer_id
         );
         sender.dial(restarted_address).expect("sender reconnects to restarted receiver");
+        let backup_tcp = backup_status.listen_address.split(" ; ")
+            .find(|address| address.contains("/tcp/"))
+            .expect("backup TCP listener address exists");
+        sender.dial(format!(
+            "{}/p2p/{}",
+            backup_tcp.replace("/ip4/0.0.0.0", "/ip4/127.0.0.1"),
+            backup_status.peer_id
+        )).expect("sender reconnects to surviving backup");
         let recovery_deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while sender.status().active_connections == 0 && std::time::Instant::now() < recovery_deadline {
+        while sender.status().active_connections < 2 && std::time::Instant::now() < recovery_deadline {
             thread::sleep(Duration::from_millis(25));
         }
-        assert!(sender.status().active_connections > 0, "peer reconnects after receiver restart");
+        assert!(sender.status().active_connections >= 2, "sender reconnects to both storage peers");
         let recovered = sender.fetch_shard_from_peer(
             restarted_status.peer_id.clone(), manifest_id.clone(), 0, shard_hash.clone(), ciphertext.len() as u64
         ).expect("persisted ciphertext is fetchable after receiver restart");
         assert_eq!(recovered, ciphertext, "recovered ciphertext must match exactly");
 
-        // Revocation removes the serving configuration immediately. Existing
-        // bytes may remain locally, but the revoked node must no longer serve them.
+        // Revocation disables only the revoked node; the second replica survives.
         receiver.disable_storage().unwrap();
         assert!(sender.fetch_shard_from_peer(
-            restarted_status.peer_id, manifest_id, 0, shard_hash, ciphertext.len() as u64
+            restarted_status.peer_id, manifest_id.clone(), 0, shard_hash.clone(), ciphertext.len() as u64
         ).is_err(), "revoked node must stop serving ciphertext");
+        let surviving = sender.fetch_shard_from_peer(
+            backup_status.peer_id, manifest_id, 0, shard_hash, ciphertext.len() as u64
+        ).expect("independent backup remains available after first node revocation");
+        assert_eq!(surviving, ciphertext);
 
         sender.stop_node().unwrap();
         receiver.stop_node().unwrap();
+        backup.stop_node().unwrap();
         let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(backup_root);
     }
 
     #[test]
