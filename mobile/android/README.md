@@ -6,11 +6,13 @@ storage-only edge participation.
 ## Owner-controlled activation
 
 - The main screen now invokes `EdgeParticipationController` and the shared Rust/libp2p Swarm adapter.
-- The owner explicitly activates storage. The app creates and verifies its Ed25519-signed storage offer before native activation.
+- The owner explicitly activates storage and must separately check two unchecked-by-default permissions: P2P network connections/data transfer (the signed offer declares 1 Mbps) and additional battery use (signed minimum battery level 35%). Without both grants, the Swarm does not start.
+- The declared bandwidth value is not yet a transport-level traffic shaper; it is a signed resource grant, not a guaranteed hard rate ceiling.
 - The owner must pin the trusted manifest publisher's 32-byte Ed25519 public key (64 lowercase hexadecimal characters). No publisher key is embedded or silently trusted.
 - The controller synchronously persists the owner decision, private storage directory, quota and publisher-key pin before starting the native host. Invalid or missing state fails closed.
 - On process recovery, only the previously accepted, still-valid signed offer and exact publisher pin are restored; no new enrollment occurs.
-- Pause/revoke clears local consent first, disables serving and stops the native host. A signed revocation notice is queued locally; remote receipt or deletion is not presumed.
+- Revoke is handled by the foreground service that owns the Swarm. It clears consent, stops the native host, then deletes only the app-private ciphertext shard directory; the app root and identity key are retained. A signed revocation notice is queued locally; remote receipt or deletion is not presumed.
+- If battery drops below the signed 35% floor, the service stops the Swarm and pauses serving without revoking consent or deleting shards. It resumes only after battery recovers above the floor and the signed offer is reverified.
 - The screen exposes the local PeerID/listener address, authenticated remote PeerIDs and connection count, and accepts a complete peer multiaddress for direct dialing/bootstrap. A connection is not counted as a replica or admitted device.
 
 ## Resource and data policy
