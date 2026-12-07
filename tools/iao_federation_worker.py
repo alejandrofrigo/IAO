@@ -63,18 +63,32 @@ def run_engine(name, args):
         return {"engine": name, "status": "ERROR"}
 
 def save_report(cycle, results):
+    autojoin_report = {}
+    autojoin_path = STATE / "iao-federation-autojoin-report.json"
+    try:
+        if autojoin_path.is_file() and not autojoin_path.is_symlink():
+            autojoin_report = json.loads(autojoin_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        autojoin_report = {}
+
+    enrolled = autojoin_report.get("enrolled", 0)
+    active_peers = autojoin_report.get("active_peer_count", 0)
     data = {
-        "schema": "IAO_CONTINUOUS_FEDERATION_WORKER_V1",
+        "schema": "IAO_CONTINUOUS_FEDERATION_WORKER_V2",
         "updated_at": now(),
         "cycle": cycle,
         "interval_seconds": INTERVAL,
         "results": results,
         "continuous_discovery": True,
         "identity_verification_attempted": True,
-        "automatic_enrollment": False,
+        "automatic_enrollment_enabled": True,
+        "automatic_enrollment_performed": isinstance(enrolled, int) and enrolled > 0,
+        "enrolled_this_cycle": enrolled if isinstance(enrolled, int) else 0,
+        "external_nodes_confirmed": active_peers if isinstance(active_peers, int) else 0,
         "capability_exchange": False,
-        "external_nodes_confirmed": 0,
+        "p2p_transport_assimilation": False,
         "claim_of_network_growth": False,
+        "autojoin_report": autojoin_report,
     }
     REPORT.write_text(
         json.dumps(data, ensure_ascii=False, indent=2) + "\n",
@@ -107,14 +121,16 @@ def main():
 
             results = []
             results.append(run_engine(
-                "FEDERATION_DISCOVERY",
-                ["tools/iao_federation_autonomy.py", "--once"],
+                "FEDERATION_DISCOVERY_AND_AUTOJOIN",
+                ["tools/iao_federation_autojoin.py", "--once"],
             ))
             if STOP:
                 break
 
+            # Keep operator-pinned verification as an independent audit path;
+            # it does not grant authorization or enroll peers.
             results.append(run_engine(
-                "IDENTITY_VERIFICATION",
+                "PINNED_IDENTITY_AUDIT",
                 ["tools/iao_federation_candidate_verify.py", "probe"],
             ))
 
