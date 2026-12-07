@@ -186,12 +186,13 @@ def test_edge_revocation_is_signed_bound_and_replay_safe():
         create_edge_revocation, verify_edge_revocation,
     )
     owner = Ed25519PrivateKey.generate()
+    now = int(time.time())
     document = create_edge_revocation(
-        owner, request_id="a" * 32, now=1_800_000_000, nonce="b" * 64,
+        owner, request_id="a" * 32, now=now, nonce="b" * 64,
     )
     public = owner.public_key().public_bytes_raw().hex()
     checked = verify_edge_revocation(
-        document, expected_public_key=public, now=1_800_000_000,
+        document, expected_public_key=public, now=now,
     )
     assert checked["ok"] is True
     assert checked["node_id"] == document["node_id"]
@@ -199,12 +200,12 @@ def test_edge_revocation_is_signed_bound_and_replay_safe():
     tampered["request_id"] = "c" * 32
     with pytest.raises(ValueError, match="EDGE_REVOCATION_SIGNATURE_INVALID"):
         verify_edge_revocation(
-            tampered, expected_public_key=public, now=1_800_000_000,
+            tampered, expected_public_key=public, now=now,
         )
     other = Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
     with pytest.raises(ValueError, match="EDGE_REVOCATION_SIGNATURE_INVALID"):
         verify_edge_revocation(
-            document, expected_public_key=other, now=1_800_000_000,
+            document, expected_public_key=other, now=now,
         )
 
 
