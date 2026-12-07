@@ -2,6 +2,7 @@ package org.iaogpt.edge
 
 import uniffi.iaogpt_mobile_edge_core.EdgeNode
 import uniffi.iaogpt_mobile_edge_core.EdgeNodeStatus
+import uniffi.iaogpt_mobile_edge_core.verifyReplicaReceipt
 
 /**
  * Android bridge to the shared Rust libp2p Swarm.
@@ -39,6 +40,27 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
 
     @Synchronized
     fun status(): EdgeNodeStatus? = node?.status()
+
+
+    /**
+     * Accepts a replica only when its Ed25519 receipt matches the peer key
+     * authenticated by the libp2p handshake and the expected shard metadata.
+     */
+    fun verifyReplicaReceipt(
+        receiptJson: String,
+        expectedPublicKeyHex: String,
+        expectedManifestId: String,
+        expectedShardIndex: UInt,
+        expectedShardSha256: String,
+        expectedPeerId: String,
+    ): Boolean = verifyReplicaReceipt(
+        receiptJson,
+        expectedPublicKeyHex,
+        expectedManifestId,
+        expectedShardIndex,
+        expectedShardSha256,
+        expectedPeerId,
+    )
 
     @Synchronized
     fun stop() {
