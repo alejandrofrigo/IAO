@@ -193,7 +193,7 @@ class EdgeRewardIssuerTests(unittest.TestCase):
         revocation = {
             **body,
             "signature": self.target.sign(
-                b"IAOGPT_EDGE_RESOURCE_REVOCATION_V1\\0" + canonical_json(body)
+                b"IAOGPT_EDGE_RESOURCE_REVOCATION_V1\0" + canonical_json(body)
             ).hex(),
         }
         self.assertEqual(self.issuer.revoke_participant(revocation)["status"], "REVOKED")
