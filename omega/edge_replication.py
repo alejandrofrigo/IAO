@@ -61,6 +61,11 @@ class EdgeShardReplicationRegistry:
                 PRIMARY KEY(manifest_id, shard_index, peer_id)
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS replicas_by_shard ON replicas(manifest_id, shard_index, status)")
+            db.execute("""CREATE TABLE IF NOT EXISTS replication_jobs (
+                manifest_id TEXT PRIMARY KEY, desired_replicas INTEGER NOT NULL,
+                status TEXT NOT NULL, attempts INTEGER NOT NULL,
+                last_error TEXT, updated_at INTEGER NOT NULL
+            )""")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.db_path, timeout=20, isolation_level="IMMEDIATE")
@@ -163,6 +168,77 @@ class EdgeShardReplicationRegistry:
                     if counts.get(i, 0) < desired_replicas]
         return {"manifest_id": manifest_id, "desired_replicas": desired_replicas,
                 "healthy": not deficits, "deficits": deficits}
+
+
+    def enqueue_bundle(
+        self, manifest: dict[str, Any], shards: list[bytes], *,
+        local_peer_id: str, desired_replicas: int = 2, expected_signer: bytes | None = None,
+    ) -> str:
+        if not isinstance(local_peer_id, str) or not _PEER.fullmatch(local_peer_id):
+            raise ValueError("EDGE_LOCAL_PEER_ID_INVALID")
+        if not isinstance(desired_replicas, int) or isinstance(desired_replicas, bool) or not 1 <= desired_replicas <= 32:
+            raise ValueError("EDGE_REPLICATION_FACTOR_INVALID")
+        if not isinstance(shards, list) or len(shards) != manifest.get("shard_count"):
+            raise ValueError("EDGE_REPLICATION_INPUT_INVALID")
+        manifest_id = self.register_manifest(manifest, expected_signer=expected_signer)
+        for index, shard in enumerate(shards):
+            self.store_replica(manifest, index, shard, peer_id=local_peer_id, expected_signer=expected_signer)
+        with closing(self._connect()) as db, db:
+            db.execute("""INSERT INTO replication_jobs
+                (manifest_id, desired_replicas, status, attempts, last_error, updated_at)
+                VALUES (?, ?, 'PENDING', 0, NULL, ?)
+                ON CONFLICT(manifest_id) DO UPDATE SET
+                desired_replicas=excluded.desired_replicas, status='PENDING',
+                last_error=NULL, updated_at=excluded.updated_at""",
+                (manifest_id, desired_replicas, int(time.time())))
+        return manifest_id
+
+    def get_manifest(self, manifest_id: str) -> dict[str, Any]:
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT manifest_json FROM manifests WHERE manifest_id=?", (manifest_id,)).fetchone()
+        if row is None:
+            raise KeyError("EDGE_MANIFEST_UNKNOWN")
+        return json.loads(row["manifest_json"])
+
+    def record_replica_receipt(
+        self, receipt: dict[str, Any], *, expected_public_key: bytes,
+        expected_node_id: str,
+    ) -> bool:
+        if (not verify_replica_receipt(receipt, expected_public_key=expected_public_key)
+                or receipt.get("peer_id") != expected_node_id):
+            raise ValueError("EDGE_REPLICA_RECEIPT_UNTRUSTED")
+        manifest_id = receipt["manifest_id"]
+        manifest = self.get_manifest(manifest_id)
+        index = receipt["shard_index"]
+        if not 0 <= index < manifest["shard_count"]:
+            raise ValueError("EDGE_REPLICA_RECEIPT_INDEX_INVALID")
+        if receipt["shard_sha256"] != manifest["shards"][index]["sha256"]:
+            raise ValueError("EDGE_REPLICA_RECEIPT_DIGEST_MISMATCH")
+        with closing(self._connect()) as db, db:
+            db.execute("""INSERT INTO replicas
+                (manifest_id, shard_index, shard_sha256, peer_id, status, stored_at)
+                VALUES (?, ?, ?, ?, 'AVAILABLE', ?)
+                ON CONFLICT(manifest_id, shard_index, peer_id) DO UPDATE SET
+                shard_sha256=excluded.shard_sha256, status='AVAILABLE', stored_at=excluded.stored_at""",
+                (manifest_id, index, receipt["shard_sha256"], expected_node_id, receipt["stored_at"]))
+        return True
+
+    def update_job(self, manifest_id: str, *, status: str, error: str | None = None) -> None:
+        if status not in {"PENDING", "RUNNING", "COMPLETE", "DEGRADED", "FAILED"}:
+            raise ValueError("EDGE_REPLICATION_JOB_STATUS_INVALID")
+        with closing(self._connect()) as db, db:
+            db.execute("""UPDATE replication_jobs SET status=?, attempts=attempts+1,
+                last_error=?, updated_at=? WHERE manifest_id=?""",
+                (status, error[:240] if error else None, int(time.time()), manifest_id))
+
+    def pending_jobs(self, *, limit: int = 16) -> list[dict[str, Any]]:
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 128:
+            raise ValueError("EDGE_REPLICATION_JOB_LIMIT_INVALID")
+        with closing(self._connect()) as db:
+            rows = db.execute("""SELECT manifest_id, desired_replicas, status, attempts, last_error
+                FROM replication_jobs WHERE status IN ('PENDING', 'DEGRADED')
+                ORDER BY updated_at LIMIT ?""", (limit,)).fetchall()
+        return [dict(row) for row in rows]
 
     def mark_unavailable(self, manifest_id: str, shard_index: int, peer_id: str) -> bool:
         with closing(self._connect()) as db, db:
@@ -304,3 +380,35 @@ async def retrieve_shard_from_peers(
         except Exception:
             failures.append(str(peer))
     raise FileNotFoundError("EDGE_NO_VERIFIED_REPLICA:" + ",".join(failures[:16]))
+
+ 
+async def run_replication_job(
+    registry: EdgeShardReplicationRegistry, manifest_id: str, peers: list[Any], *,
+    send_shard: Any,
+) -> dict[str, Any]:
+    """Run one persisted replication job and record only signed, attested receipts."""
+    manifest = registry.get_manifest(manifest_id)
+    with closing(registry._connect()) as db:
+        row = db.execute("SELECT desired_replicas FROM replication_jobs WHERE manifest_id=?",
+                         (manifest_id,)).fetchone()
+    if row is None:
+        raise KeyError("EDGE_REPLICATION_JOB_UNKNOWN")
+    desired = row["desired_replicas"]
+    registry.update_job(manifest_id, status="RUNNING")
+    try:
+        shards = [registry.fetch_local(manifest_id, index) for index in range(manifest["shard_count"])]
+        result = await replicate_to_peers(
+            manifest, shards, peers, send_shard=send_shard, desired_replicas=desired,
+        )
+        for shard in result["shards"]:
+            for replica in shard["replicas"]:
+                receipt = replica["receipt"]
+                registry.record_replica_receipt(
+                    receipt, expected_public_key=bytes.fromhex(receipt["public_key"]),
+                    expected_node_id=replica["node_id"],
+                )
+        registry.update_job(manifest_id, status="COMPLETE" if result["healthy"] else "DEGRADED")
+        return result
+    except Exception as exc:
+        registry.update_job(manifest_id, status="DEGRADED", error=type(exc).__name__)
+        raise
