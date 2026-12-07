@@ -27,6 +27,7 @@ class EdgeNodeService : Service() {
     private lateinit var transport: RustEdgeP2PTransport
     private lateinit var participation: EdgeParticipationController
     private var nodeReady = false
+    private var foregroundStarted = false
     private var batteryReceiverRegistered = false
 
     private val batteryReceiver = object : BroadcastReceiver() {
@@ -90,6 +91,7 @@ class EdgeNodeService : Service() {
                     publishStatus(error = "REVOCATION_LOCAL_CLEANUP_FAILED: ${revoked.exceptionOrNull()?.message ?: "unknown"}")
                 }
                 stopForeground(STOP_FOREGROUND_REMOVE)
+                foregroundStarted = false
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
@@ -131,7 +133,9 @@ class EdgeNodeService : Service() {
     }
 
     private fun updateBatteryGate() {
-        if (!::participation.isInitialized || !participation.isOwnerConsentActive()) return
+        // Never start the P2P runtime from the sticky battery broadcast before
+        // Android has accepted the foreground-service notification.
+        if (!foregroundStarted || !::participation.isInitialized || !participation.isOwnerConsentActive()) return
         if (!participation.isBatteryAboveMinimum()) {
             if (nodeReady) runCatching { participation.pauseForBatteryLimit() }
             nodeReady = false
@@ -162,6 +166,7 @@ class EdgeNodeService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         } else 0
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+        foregroundStarted = true
     }
 
     private fun publishStatus(message: String? = null, error: String? = null) {
