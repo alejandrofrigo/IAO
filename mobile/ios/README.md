@@ -12,3 +12,21 @@ contain a concrete iOS libp2p host adapter, a signed Ed25519 resource-offer
 implementation, an Xcode application target, or BackgroundTasks registration.
 It is the tested platform core, not a claim of live iOS federation.
 Run tests on macOS with `swift test`.
+
+
+## Shared Rust/libp2p adapter
+
+`RustLibp2pEdgeTransport.swift` is the iOS adapter for the UniFFI-exported
+`EdgeNode`. When the generated `iaogpt_mobile_edge_coreFFI` module and matching
+Rust static library are linked into the host iOS app, it exposes Swarm start,
+peer bootstrap, ciphertext store/fetch, status and stop through the shared Rust
+runtime. The Ed25519 seed is created once and stored in the device-only
+Keychain; the seed is passed to the Rust constructor at runtime and therefore
+exists transiently in process memory.
+
+The adapter is conditionally compiled with `canImport` so this Swift package's
+standalone tests remain usable without the generated native module. The current
+workflow generates Swift bindings and builds iOS static libraries as artifacts;
+it does not yet link an Xcode app target or prove a physical iPhone peer session.
+Storage remains disabled until the owner explicitly enables the local consent
+store, and the per-device ceiling remains 500,000 bytes.
