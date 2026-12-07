@@ -25,9 +25,8 @@ install -d -o root -g root -m 0755 /etc/tor/torrc.d
 
 python3 -m venv /opt/iaogpt/.venv
 /opt/iaogpt/.venv/bin/pip install --no-cache-dir --upgrade pip
-/opt/iaogpt/.venv/bin/pip install --no-cache-dir '/opt/iaogpt[ p2p,tor ]'
+/opt/iaogpt/.venv/bin/pip install --no-cache-dir '/opt/iaogpt[p2p,tor]'
 cargo build --manifest-path /opt/iaogpt/mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node
-install -o root -g root -m 0755 /opt/iaogpt/mobile/rust/edge-core/target/release/iaogpt-edge-node /opt/iaogpt/bin/iaogpt-edge-node
 install -d -o root -g root -m 0755 /opt/iaogpt/bin
 install -o root -g root -m 0755 /opt/iaogpt/mobile/rust/edge-core/target/release/iaogpt-edge-node /opt/iaogpt/bin/iaogpt-edge-node
 
