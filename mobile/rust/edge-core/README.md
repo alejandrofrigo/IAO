@@ -68,3 +68,28 @@ Keychain.
 ## Decentralized DHT bootstrap
 
 The native Rust Swarm now includes libp2p Kademlia and accepts an explicit bootstrap multiaddress containing a peer ID. It adds that peer to the routing table and starts DHT bootstrap. Android exposes this operation. The list of bootstrap peers is configuration, not a centralized service; operators can supply multiple independent peers. This does not yet implement provider records, rendezvous, relay reservations, AutoNAT or hole punching.
+
+## Standalone server node daemon
+
+The package now also builds the `iaogpt-edge-node` executable for a long-running
+server/VPS storage peer. It uses the same Rust Swarm and shard protocol as the
+mobile runtime. Stable TCP/QUIC listener multiaddresses can be configured with
+`IAO_P2P_TCP_LISTEN` and `IAO_P2P_QUIC_LISTEN`; mobile defaults remain ephemeral.
+
+The daemon requires an externally provisioned 32-byte Ed25519 seed in
+`IAO_NODE_IDENTITY_SEED_HEX`. It never generates or logs the seed. Inbound
+storage is disabled unless `IAO_EDGE_STORAGE_CONSENT=true`, a trusted publisher
+key is pinned, and the quota is explicitly set between 1 and 500,000 bytes.
+It provides HTTP liveness/readiness/identity endpoints on `PORT`.
+
+Build its container from the repository root with
+`docker build -f mobile/rust/edge-core/Dockerfile.node .`. The host must expose
+the libp2p TCP and UDP ports and mount persistent storage. The existing Render
+web-service deployment path is HTTP-facing and is not qualified for raw
+libp2p ingress; do not count it as a P2P node. See
+[ADR-019](../../../docs/ADR-019-standalone-p2p-node-runtime.md).
+
+The daemon source is not an external deployment. A real network claim still
+requires two independently hosted nodes, authenticated PeerIDs, successful
+ciphertext store/fetch with a verified signed receipt, restart recovery, and
+revocation evidence.
