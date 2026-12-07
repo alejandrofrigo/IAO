@@ -12,7 +12,6 @@ import asyncio
 import json
 import os
 import re
-import signal
 import sys
 from dataclasses import dataclass
 from typing import Sequence
@@ -74,7 +73,13 @@ async def open_tor_stream(
             raise ConnectionError("TOR_SOCKS_AUTH_NEGOTIATION_FAILED")
         # CONNECT with ATYP=DOMAINNAME: Tor resolves the onion service itself.
         domain = onion.encode("ascii")
-        writer.write(b"\x05\x01\x00\x03" + bytes([len(domain)]) + domain + remote_port.to_bytes(2, "big"))
+        request = (
+            b"\x05\x01\x00\x03"
+            + bytes([len(domain)])
+            + domain
+            + remote_port.to_bytes(2, "big")
+        )
+        writer.write(request)
         await writer.drain()
         header = await asyncio.wait_for(reader.readexactly(4), timeout=15)
         if header[0] != 5 or header[1] != 0:
