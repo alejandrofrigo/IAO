@@ -78,11 +78,42 @@ async def _run():
         identity_path, create_identity_from_seed, load_identity, save_identity,
     )
     app_key = load_or_create_key(state_root / "federation-node-ed25519.key")
-    # Only protocol-level capabilities are advertised until an actual local
-    # reasoning provider is configured and connected to a bounded handler.
+    # Advertise reasoning only when a local, configured model provider exists.
+    # Federated peers are excluded here to prevent recursive relay loops.
     capabilities = ["federation.identity", "federation.capabilities"]
+    reasoning_handler = None
+    try:
+        from omega.llm_router import providers as load_providers, synthesize
+        local_providers = [
+            item for item in load_providers()
+            if isinstance(item, dict)
+            and item.get("transport") != "federation-pinned-https"
+        ]
+        if local_providers:
+            capabilities.append("llm.reasoning")
+
+            async def reasoning_handler(request):
+                prompt = request.get("prompt", "")
+                result = await trio.to_thread.run_sync(
+                    lambda: synthesize(
+                        [{"role": "user", "content": prompt}], timeout=55,
+                    )
+                )
+                identity = result.get("model_identity", {})
+                return {
+                    "content": result.get("reply", ""),
+                    "model": identity.get("upstream_model")
+                    or identity.get("configured_model")
+                    or "configured-local-provider",
+                }
+    except Exception:
+        reasoning_handler = None
+    local_reasoning_available = reasoning_handler is not None
     host = new_host(key_pair=key_pair)
-    register_protocol(host, app_key, capabilities, consent=CONSENT)
+    register_protocol(
+        host, app_key, capabilities, consent=CONSENT,
+        reasoning_handler=reasoning_handler,
+    )
 
     bootstrap_connected = 0
     verified = {}
@@ -167,6 +198,7 @@ async def _run():
                     "unverified": failed,
                     "local_consent_enabled": CONSENT,
                     "automatic_enrollment": False,
+                    "local_reasoning_available": local_reasoning_available,
                     "reasoning_exchange_verified": False,
                     "remote_code_execution": False,
                 }
