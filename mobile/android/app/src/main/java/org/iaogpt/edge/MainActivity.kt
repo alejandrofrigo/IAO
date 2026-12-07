@@ -26,7 +26,7 @@ class MainActivity : Activity() {
         val wallet = TextView(this).apply { textSize = 16f }
         val status = TextView(this).apply { textSize = 14f }
         fun refresh() {
-            val credits = rewards.totalVerifiedCredits()
+            val credits = rewards.totalVerifiedCredits(null)
             val badge = if (consent.enabled()) "participación activada (provisional)" else "sin activar"
             wallet.text = "Cartera IAOGPT\\nCréditos verificados: $credits\\nInsignia: $badge\\nCanjes: todavía no disponibles"
             status.text = if (consent.enabled()) {
