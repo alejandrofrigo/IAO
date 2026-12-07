@@ -252,7 +252,13 @@ impl EdgeNode {
             return Err(EdgeNodeError::DialFailed);
         }
         let encoded = response.get("ciphertext").and_then(|v|v.as_str()).ok_or(EdgeNodeError::DialFailed)?;
-        STANDARD.decode(encoded).map_err(|_| EdgeNodeError::DialFailed)
+        let ciphertext = STANDARD.decode(encoded).map_err(|_| EdgeNodeError::DialFailed)?;
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(&ciphertext).iter().map(|b|format!("{b:02x}")).collect::<String>();
+        if ciphertext.len() as u64 != expected_bytes || digest != expected_sha256 {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        Ok(ciphertext)
     }
 
     /// Stops the Swarm and joins its runtime thread.
