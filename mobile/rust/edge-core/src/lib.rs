@@ -98,8 +98,6 @@ pub fn verify_replica_receipt(
     expected_peer_id: String,
 ) -> bool {
     use ed25519_dalek::{Signature, Verifier, VerifyingKey};
-    use sha2::{Digest, Sha256};
-
     let Ok(mut receipt) = serde_json::from_str::<serde_json::Value>(&receipt_json) else {
         return false;
     };
@@ -124,7 +122,12 @@ pub fn verify_replica_receipt(
     let Ok(key) = VerifyingKey::from_bytes(&public_array) else { return false };
     let Ok(signature) = Signature::from_slice(&signature_bytes) else { return false };
 
-    let derived_peer_id = format!("{:x}", Sha256::digest(public_bytes));
+    let mut protobuf_public_key = vec![0x08, 0x01, 0x12, 0x20];
+    protobuf_public_key.extend_from_slice(&public_array);
+    let Ok(libp2p_public_key) = libp2p::identity::PublicKey::from_protobuf_encoding(&protobuf_public_key) else {
+        return false;
+    };
+    let derived_peer_id = libp2p_public_key.to_peer_id().to_string();
     if derived_peer_id != expected_peer_id { return false; }
     if object.get("schema").and_then(|v| v.as_str()) != Some("iaogpt-edge-replica-receipt")
         || object.get("version").and_then(|v| v.as_u64()) != Some(1)
@@ -171,7 +174,9 @@ mod tests {
         let signing = SigningKey::from_bytes(&[19u8; 32]);
         let public = signing.verifying_key().to_bytes();
         let public_hex = public.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        let peer_id = format!("{:x}", Sha256::digest(public));
+        let mut protobuf_public_key = vec![0x08, 0x01, 0x12, 0x20];
+        protobuf_public_key.extend_from_slice(&public);
+        let peer_id = libp2p::identity::PublicKey::from_protobuf_encoding(&protobuf_public_key).unwrap().to_peer_id().to_string();
         let manifest_id = "a".repeat(64);
         let shard_hash = "b".repeat(64);
         let body = serde_json::json!({
