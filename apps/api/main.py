@@ -144,7 +144,20 @@ def _ensure_federation(service):
         tor_only = os.environ.get("IAO_FEDERATION_TOR_ONLY", "").strip().lower() in {
             "1", "true", "yes", "on",
         }
+        external_network_enabled = os.environ.get(
+            "IAO_EXTERNAL_NETWORK_ENABLED", "true"
+        ).strip().lower() in {"1", "true", "yes", "on"}
         for status_key, module_name, function_name in starters:
+            if status_key == "external_network" and not external_network_enabled:
+                _federation_worker_status[status_key] = False
+                try:
+                    service.store.audit(
+                        "system", "EXTERNAL_NETWORK_DISCOVERY_DISABLED_BY_OPERATOR",
+                        "tor-only-bootstrap-not-configured",
+                    )
+                except Exception:
+                    pass
+                continue
             if tor_only and status_key in {"autojoin", "discovery"}:
                 # These legacy workers use direct HTTPS discovery. Tor-only mode
                 # delegates discovery/admission to the onion-aware external network.
