@@ -1,0 +1,25 @@
+# IAOGPT Android edge client
+
+This is a native Android application foundation (minSdk 26) for voluntary,
+storage-only edge participation.
+
+## Safety and current scope
+
+- Participation is disabled until the device owner explicitly enables it in the app.
+- The owner can pause/revoke participation from the same screen.
+- The vault accepts ciphertext only, validates SHA-256, uses atomic file replacement,
+  and enforces a 64 MiB / 256-object local quota.
+- Received data is never executed. The app does not request access to personal files,
+  contacts, messages, microphone, camera, or location.
+- Background work is constrained to unmetered connectivity and a non-low battery.
+- The JSON frame codec matches the IAOGPT libp2p framing convention.
+
+**Not yet a connected P2P node:** the Kotlin `EdgeP2PTransport` interface is a
+transport boundary only. This build does not embed a libp2p implementation or
+perform network shard exchange. The worker deliberately fails closed instead
+of pretending to be enrolled. A compatible native libp2p Android transport,
+Ed25519 identity/trust provisioning, and device-level integration tests remain
+required before this app can join the live overlay.
+
+Build with Gradle 8.9 and JDK 17:
+`gradle :app:assembleDebug`.
