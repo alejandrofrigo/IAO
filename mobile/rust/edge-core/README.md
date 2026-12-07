@@ -10,6 +10,7 @@ UniFFI exposes the common protocol and node lifecycle to Kotlin and Swift.
 - Real libp2p `Swarm` lifecycle on a dedicated Tokio runtime thread.
 - TCP transport secured with Noise and multiplexed with Yamux.
 - QUIC transport enabled as an alternative encrypted transport.
+- Reuse the owner's existing 32-byte Ed25519 seed so the libp2p PeerId is cryptographically bound to the signed storage offer.
 - Identify and Ping behaviours, peer identity reporting, multiaddress dialing, and clean stop/join.
 - Unit tests for framing, quota boundaries and Swarm start/stop lifecycle.
 
