@@ -21,9 +21,6 @@ class MainActivity : Activity() {
         identity = EdgeIdentityStore(this)
         transport = RustEdgeP2PTransport(identity)
         participation = EdgeParticipationController(this, transport)
-
-        // Restore only an earlier, synchronously persisted owner decision.
-        // Invalid or missing state fails closed inside the controller.
         val restored = participation.resumePreviouslyConsentedNode()
 
         val offerFile = File(filesDir, "iaogpt-edge-resource-offer.json")
@@ -45,6 +42,17 @@ class MainActivity : Activity() {
             setSingleLine(true)
         }
         val status = TextView(this).apply { textSize = 14f }
+        fun refresh(message: String? = null) {
+            status.text = when {
+                message != null -> message
+                participation.isOwnerConsentActive() ->
+                    "Consentimiento local verificado y nodo Rust activo. La conexión federada y la réplica remota " +
+                        "aún requieren un peer autenticado y un recibo firmado; este estado no cuenta como teléfono acreditado."
+                else ->
+                    "Participación desactivada. No se almacenan fragmentos ni se inicia el nodo P2P."
+            }
+        }
+
         val peerAddress = EditText(this).apply {
             hint = "Multiaddress completo del peer remoto (/ip4/.../tcp/.../p2p/...)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -82,16 +90,6 @@ class MainActivity : Activity() {
             text = "Actualizar estado del nodo"
             setOnClickListener { refreshPeerStatus() }
         }
-        fun refresh(message: String? = null) {
-            status.text = when {
-                message != null -> message
-                participation.isOwnerConsentActive() ->
-                    "Consentimiento local verificado y nodo Rust activo. La conexión federada y la réplica remota " +
-                        "aún requieren un peer autenticado y un recibo firmado; este estado no cuenta como teléfono acreditado."
-                else ->
-                    "Participación desactivada. No se almacenan fragmentos ni se inicia el nodo P2P."
-            }
-        }
 
         val enable = Button(this).apply {
             text = "Aceptar y activar almacenamiento"
@@ -102,13 +100,11 @@ class MainActivity : Activity() {
                     require(pinnedPublisherKey.matches(Regex("^[a-f0-9]{64}$"))) {
                         "Introduce la clave pública Ed25519 de confianza del publicador (64 caracteres hex)."
                     }
-
                     seed = identity.loadOrCreateSeed()
                     val signedOffer = EdgeResourceOffer.createStorageOffer(seed)
                     val encodedOffer = EdgeResourceOffer.encodeOffer(signedOffer)
                     val verifiedOffer = EdgeAdmissionOfferVerifier.verifyStorageOffer(encodedOffer)
 
-                    // Preserve the signed owner offer atomically before starting the native host.
                     val temp = File.createTempFile(".iao-offer-", ".tmp", offerFile.parentFile)
                     try {
                         temp.outputStream().use { output ->
@@ -126,6 +122,7 @@ class MainActivity : Activity() {
                         verifiedOffer.storageBytes,
                         pinnedPublisherKey,
                     )
+                    refreshPeerStatus()
                     refresh(
                         "Oferta Ed25519 del propietario verificada. Consentimiento guardado y Swarm Rust iniciado. " +
                             "Todavía no hay acreditación de red: se requiere conexión autenticada, almacenamiento remoto, " +
@@ -144,7 +141,6 @@ class MainActivity : Activity() {
         val disable = Button(this).apply {
             text = "Pausar y revocar participación"
             setOnClickListener {
-                // Local revocation is applied before attempting to queue its signed notice.
                 participation.pauseAndRevoke()
                 offerFile.delete()
                 var seed: ByteArray? = null
@@ -175,6 +171,7 @@ class MainActivity : Activity() {
                 } finally {
                     seed?.fill(0)
                 }
+                refreshPeerStatus()
             }
         }
 
