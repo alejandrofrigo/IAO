@@ -787,9 +787,26 @@ async fn run_swarm(
 
     let local_peer_id = PeerId::from_str(&peer_id).expect("local swarm peer id must be valid");
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
+    // Kademlia provider records are held in MemoryStore and expire remotely.
+    // Re-announce the durable, signature-verified local shard inventory twice
+    // per day so peers can rediscover this node without a central registry.
+    let mut reannounce_tick = tokio::time::interval(Duration::from_secs(12 * 60 * 60));
 
     loop {
         tokio::select! {
+            _ = reannounce_tick.tick() => {
+                let config = storage.lock().ok().and_then(|guard| guard.clone());
+                if let Some(config) = config {
+                    if let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) {
+                        if let Ok(shards) = store.verified_shards(&config.trusted_manifest_key) {
+                            for (manifest_id, shard_index) in shards {
+                                let key = kad::RecordKey::new(&shard_provider_key(&manifest_id, shard_index));
+                                let _ = swarm.behaviour_mut().dht.start_providing(key);
+                            }
+                        }
+                    }
+                }
+            }
             command = command_rx.recv() => {
                 match command {
                     Some(HostCommand::Stop) | None => break,
