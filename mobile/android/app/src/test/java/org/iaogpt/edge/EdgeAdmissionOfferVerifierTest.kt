@@ -11,6 +11,9 @@ class EdgeAdmissionOfferVerifierTest {
             nowSeconds = 1_800_000_000,
             leaseSeconds = 3600,
             storageBytes = 500_000,
+            bandwidthBps = 1_000_000L,
+            batteryOptIn = true,
+            batteryMinPercent = 35,
             nonce = "11".repeat(32),
         )
         val verified = EdgeAdmissionOfferVerifier.verifyStorageOffer(
@@ -19,6 +22,9 @@ class EdgeAdmissionOfferVerifierTest {
         assertEquals(500_000L, verified.storageBytes)
         assertEquals(1_800_003_600L, verified.expiresAt)
         assertEquals(64, verified.nodeId.length)
+        assertEquals(1_000_000L, verified.bandwidthBps)
+        assertEquals(true, verified.batteryOptIn)
+        assertEquals(35, verified.batteryMinPercent)
     }
 
     @Test fun rejectsTamperedOfferAndExpiredLease() {
