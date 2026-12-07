@@ -124,7 +124,7 @@ pub fn verify_replica_receipt(
 
     let mut protobuf_public_key = vec![0x08, 0x01, 0x12, 0x20];
     protobuf_public_key.extend_from_slice(&public_array);
-    let Ok(libp2p_public_key) = libp2p::identity::PublicKey::from_protobuf_encoding(&protobuf_public_key) else {
+    let Ok(libp2p_public_key) = libp2p::identity::PublicKey::try_decode_protobuf(&protobuf_public_key) else {
         return false;
     };
     let derived_peer_id = libp2p_public_key.to_peer_id().to_string();
