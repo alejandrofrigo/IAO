@@ -9,6 +9,8 @@ public enum EdgeClientError: Error {
     case quotaExceeded
     case unsafePath
     case invalidFrame
+    case transportNotRunning
+    case identityUnavailable
 }
 
 /// Consent is local and explicit; absence of the preference means disabled.
