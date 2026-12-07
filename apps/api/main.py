@@ -1415,6 +1415,27 @@ async def edge_storage_attestation(request: Request):
         return _federation_json(503, {"error": "EDGE_STORAGE_ATTESTATION_UNAVAILABLE"})
 
 
+@app.post("/v1/edge/storage/revocations")
+async def edge_storage_revocation(request: Request):
+    """Apply the exact owner-signed revocation; local pause never waits for this."""
+    data = await _device_json(request)
+    if not isinstance(data, dict):
+        return _federation_json(400, {"error": "INVALID_EDGE_REVOCATION"})
+    try:
+        service = _get_service()
+        result = _get_edge_reward_issuer().revoke_participant(data)
+        service.store.audit(
+            "edge:" + result["node_id"], "EDGE_STORAGE_PARTICIPATION_REVOKED",
+            result["node_id"], remote_revocation_confirmed=True,
+        )
+        return _federation_json(200, result)
+    except Exception as exc:
+        from omega.edge_rewards import RewardProtocolError
+        if isinstance(exc, RewardProtocolError):
+            return _federation_json(400, {"error": str(exc)[:96]})
+        return _federation_json(503, {"error": "EDGE_STORAGE_REVOCATION_UNAVAILABLE"})
+
+
 @app.get("/v1/edge/rewards/receipts/{node_id}")
 def edge_storage_reward_receipts(node_id: str):
     """Return signed, node-bound receipts; clients verify every signature locally."""
