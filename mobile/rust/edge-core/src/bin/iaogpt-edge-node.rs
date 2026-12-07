@@ -12,7 +12,7 @@ use std::{
     net::{TcpListener, TcpStream},
     path::PathBuf,
     sync::Arc,
-    thread,
+    time::Duration,
 };
 
 fn required(name: &str) -> Result<String, String> {
@@ -45,11 +45,13 @@ fn response(stream: &mut TcpStream, status: &str, body: &str) {
 
 fn serve_health(
     mut stream: TcpStream,
-    node: Arc<EdgeNode>,
+    node: &EdgeNode,
     storage_enabled: bool,
     quota: u64,
     advertised: String,
 ) {
+    // A public health socket must not let idle clients pin handler threads.
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut request = [0u8; 2048];
     let size = stream.read(&mut request).unwrap_or(0);
     let first_line = String::from_utf8_lossy(&request[..size])
@@ -157,11 +159,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for incoming in listener.incoming() {
         match incoming {
             Ok(stream) => {
-                let node = Arc::clone(&node);
-                let advertised = advertised.clone();
-                thread::spawn(move || {
-                    serve_health(stream, node, storage_enabled, quota, advertised)
-                });
+                // Health/identity requests are small and infrequent. Serve them
+                // sequentially with a bounded read timeout rather than spawning
+                // an unbounded thread for every inbound connection.
+                serve_health(stream, &node, storage_enabled, quota, advertised.clone());
             }
             Err(error) => {
                 eprintln!("IAOGPT_EDGE_NODE_HTTP_ACCEPT_ERROR type={}", error.kind())
