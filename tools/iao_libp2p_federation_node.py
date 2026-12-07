@@ -178,6 +178,9 @@ async def _run():
                         }
                         cycle_verified += 1
                     except Exception as exc:
+                        # A failed refresh immediately withdraws the old route;
+                        # a stale successful handshake must not mask revocation.
+                        verified.pop(peer_text, None)
                         failed[peer_text] = {
                             "status": "UNVERIFIED",
                             "reason": type(exc).__name__,
