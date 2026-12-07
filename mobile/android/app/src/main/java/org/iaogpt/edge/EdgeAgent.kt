@@ -55,7 +55,7 @@ class EdgeShardVault(context: Context) {
             require(target.readBytes().contentEquals(ciphertext)) { "EDGE_EXISTING_SHARD_CONFLICT" }
             return false
         }
-        val current = root.listFiles()?.filter { it.isFile && !it.isHidden } ?: emptyList()
+        val current = root.listFiles()?.filter { it.isFile } ?: emptyList()
         require(current.size < maxObjects) { "EDGE_STORAGE_OBJECT_QUOTA_EXCEEDED" }
         require(current.sumOf { it.length() } + ciphertext.size <= maxBytes) { "EDGE_STORAGE_BYTE_QUOTA_EXCEEDED" }
 
