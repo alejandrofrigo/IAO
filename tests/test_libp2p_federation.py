@@ -116,7 +116,8 @@ def test_resource_offer_sender_requires_local_consent():
 
 def test_authenticated_libp2p_stream_admits_signed_resource_offer(tmp_path):
     import json
-    import trio
+    import sys
+    from contextlib import nullcontext
     from types import SimpleNamespace
     from omega.edge_admission import EdgeAdmissionRegistry, create_resource_offer
     from omega.libp2p_federation import (
@@ -161,13 +162,15 @@ def test_authenticated_libp2p_stream_admits_signed_resource_offer(tmp_path):
         def get_id(self):
             return local_peer
 
+    # Inject a no-op Trio timeout scope: exercise protocol framing without optional libp2p deps.
+    sys.modules["trio"] = SimpleNamespace(fail_after=lambda _seconds: nullcontext())
     registry = EdgeAdmissionRegistry(tmp_path / "admission.sqlite3")
     handler = make_stream_handler(
         Host(), local_key, ["edge.resource.offer"],
         consent=True, admission_registry=registry,
     )
     stream = Stream()
-    trio.run(handler, stream)
+    asyncio.run(handler(stream))
     assert len(stream.writes) == 2
     response_raw = stream.writes[-1][4:]
     response = json.loads(response_raw)
