@@ -240,7 +240,8 @@ async def open_verified_stream(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         capabilities: list[str], *, consent: bool = False,
                         reasoning_handler: ReasoningHandler | None = None,
-                        admission_registry: Any | None = None,\n                        replication_registry: Any | None = None):
+                        admission_registry: Any | None = None,
+                        replication_registry: Any | None = None):
     """Build the inbound handler; callers register it with host.set_stream_handler."""
     local_capabilities = _validated_capabilities(capabilities)
 
@@ -421,6 +422,7 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
             host, key, capabilities, consent=consent,
             reasoning_handler=reasoning_handler,
             admission_registry=admission_registry,
+            replication_registry=replication_registry,
         ),
     )
 
