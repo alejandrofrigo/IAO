@@ -70,7 +70,7 @@ class MainActivity : Activity() {
             setSingleLine(true)
         }
         val networkConsent = CheckBox(this).apply {
-            text = "Permito conexiones P2P y transferencia de datos por Internet (permiso independiente; máximo anunciado 1 Mbps)."
+            text = "Permito conexiones P2P y transferencia de datos por Internet (permiso independiente; oferta de ancho de banda declarada: 1 Mbps)."
             isChecked = false
         }
         val batteryConsent = CheckBox(this).apply {
