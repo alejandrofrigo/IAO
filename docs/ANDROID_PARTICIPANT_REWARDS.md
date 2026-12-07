@@ -78,7 +78,7 @@ Implemented in the Android/backend branch:
 Not yet implemented or accredited:
 - The Android P2P transport remains an interface seam; the current worker deliberately does not claim network participation. A real libp2p transport must deliver ciphertext to target nodes and retrieve it from them for independent verification.
 - Peer attestations are cryptographically attributable, challenge-bound statements by two enrolled peers; they are not hardware-backed proof of continuous storage. Durability requires repeated independent retrieval audits.
-- The reward issuer key is generated on first boot and must remain on persistent protected storage. Operators must securely pin the published issuer public key in Android before accepting receipts; automatic key bootstrap over an unauthenticated channel is not trusted.
+- The reward issuer key is generated on first boot and must remain on persistent protected storage. In production, issuance fails closed unless `IAO_EDGE_REWARD_ISSUER_KEY_PERSISTENT=true` is explicitly set and `IAO_EDGE_REWARD_ISSUER_KEY_PATH` points to durable protected storage. Operators must securely pin the published issuer public key in Android before accepting receipts; automatic key bootstrap over an unauthenticated channel is not trusted.
 - Credits are non-monetary, unfunded service points in this release; redemption remains disabled.
 - No Android device build, emulator run or physical-device P2P test has yet been accredited.
 
