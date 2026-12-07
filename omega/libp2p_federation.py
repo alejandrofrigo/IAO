@@ -212,10 +212,12 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
     local_capabilities = _validated_capabilities(capabilities)
 
     async def handle(stream: Any) -> None:
+        import trio
         try:
-            remote_transport_id = _peer_text(stream.muxed_conn.peer_id)
-            hello = await _read_frame(stream)
-            remote = _verify_document(hello, expected_peer_id=remote_transport_id)
+            with trio.fail_after(10):
+                remote_transport_id = _peer_text(stream.muxed_conn.peer_id)
+                hello = await _read_frame(stream)
+                remote = _verify_document(hello, expected_peer_id=remote_transport_id)
             if consent is not True:
                 await _write_frame(stream, {"type": "error", "code": "LOCAL_CONSENT_DISABLED"})
                 return
@@ -229,7 +231,8 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
             # A reasoning task is a separate, bounded frame and only runs
             # through the explicitly supplied local handler.
             try:
-                request = await _read_frame(stream)
+                with trio.fail_after(10):
+                    request = await _read_frame(stream)
             except ValueError as exc:
                 if str(exc) == "P2P_STREAM_EOF":
                     return
@@ -255,7 +258,8 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 "capability": capability,
             })
             if inspect.isawaitable(result):
-                result = await result
+                with trio.fail_after(65):
+                    result = await result
             if not isinstance(result, dict):
                 raise ValueError("P2P_REASONING_HANDLER_INVALID_RESULT")
             safe_result = {
