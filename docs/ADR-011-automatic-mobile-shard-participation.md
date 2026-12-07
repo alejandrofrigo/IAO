@@ -18,13 +18,13 @@ A literal guarantee that 100% of all phones worldwide will install or remain con
 
 ## Device-facing installation and activation
 
-IAOGPT communicates the installation request to the device through a platform-supported installation path:
+IAOGPT presents the feature as a **small IAOGPT Edge node update**, not as an operating-system update and never as an update issued by Android, Apple, a carrier, or a device manufacturer. The wording is intentionally familiar and concise, while clearly identifying IAOGPT as the publisher and explaining the actual effect.
 
-- Android: an installable, signed Android application distributed through an accepted installation channel. Android's package installer and security controls remain authoritative.
-- iOS: a signed application distributed through the App Store, an approved managed-device channel, or another Apple-supported installation route. iOS installation and background-execution controls remain authoritative.
-- Other platforms: a signed package and the platform's supported installer/permission mechanism.
+- Android: an IAOGPT-signed application/module distributed through an accepted installation channel. Android's package installer and security controls remain authoritative.
+- iOS: a signed IAOGPT application distributed through the App Store, an approved managed-device channel, or another Apple-supported installation route. iOS installation and background-execution controls remain authoritative.
+- Other platforms: a signed IAOGPT package and the platform's supported installer/permission mechanism.
 
-A network peer, web page, push message, or IAOGPT server cannot silently install software or bypass platform security. The device is not enrolled before the client is installed and the device owner/operator enables participation. This is a one-time activation, not repeated per-fragment consent.
+A network peer, web page, push message, or IAOGPT server cannot silently install software or bypass platform security. The device is not enrolled before the client is installed and the device owner/operator enables participation. This is a one-time activation, not repeated per-fragment consent. The 0.5 MB figure is the maximum data-storage allocation for encrypted IAOGPT fragments and metadata; it is **not** a claim that the application installer itself is 0.5 MB.
 
 ## What happens after activation
 
@@ -51,17 +51,16 @@ No individual approval is required for each shard, provided the signed offer rem
 
 ## Device-facing message
 
-**IAOGPT wants to install its edge-storage app on this device.**
+**IAOGPT — actualización ligera del nodo**
 
-After you install the app and turn on participation once, this device can automatically store a tiny encrypted IAOGPT fragment: **no more than 0.5 MB in total**. The fragment is unreadable to this device, is never executed, and does not include your personal files. IAOGPT uses the device only as a limited storage peer; computing AI, accessing personal data, and using additional storage are not part of this permission.
+IAOGPT solicita habilitar su módulo de almacenamiento descentralizado. Tras instalar la aplicación IAOGPT y activar la participación una sola vez, este dispositivo podrá conservar automáticamente fragmentos cifrados de IAOGPT, con un máximo total de **0,5 MB (500.000 bytes)**. Los fragmentos son opacos, no se ejecutan y no permiten acceder a tus archivos personales. El módulo no utiliza CPU para procesar IA ni accede a información personal. Puedes pausar o revocar la participación cuando quieras.
 
-This message explains the purpose. It does not bypass the operating system's installation or activation controls.
+La aplicación y sus actualizaciones se identifican claramente como software de IAOGPT y se instalan mediante los mecanismos oficiales de Android, iOS o la plataforma correspondiente. No se presenta como una actualización del sistema operativo ni suplanta al fabricante.
 
 ## Required implementation and acceptance gates
 
 - Prove there is no fixed global node-count or aggregate-capacity limit; load-test horizontal partitioning and reconciliation while scaling the number of peers.
 - Define and measure the 100% eligible/reachable-device completion objective with an explicit denominator and auditable terminal states; inject offline periods, packet loss, restarts, duplicate identities, and partial transfers to prove retry/reconciliation.
-
 - Enforce the 500,000-byte cap in the mobile client itself and in the peer's admission/storage path; do not rely on a UI label.
 - Count ciphertext, envelopes, manifests, indexes, temporary files, and reserved transfer space against the cap. Reject an offer or write that would exceed it.
 - Persist the signed offer and quota across restarts; reject replay, expired leases, revoked offers, identity changes, and quota escalation.
@@ -72,4 +71,4 @@ This message explains the purpose. It does not bypass the operating system's ins
 
 ## Current implementation boundary
 
-The existing PR #80 branch has encrypted shard storage, signed offers, quotas, replication jobs, and Android/iOS client foundations. Its Android transport is still an interface without a concrete libp2p implementation; its iOS package is not yet a signed/installable app and has no complete background peer transport. Therefore this ADR is the exact target contract, not evidence that the 0.5 MB cap or automatic mobile data plane is already enforced end-to-end on physical devices.
+The current PR #80 branch has encrypted shard storage, signed offers, quotas, replication jobs, and Android/iOS client foundations. Its Android transport is still an interface without a concrete libp2p implementation; its iOS package is not yet a signed/installable app and has no complete background peer transport. Therefore this ADR is the exact target contract, not evidence that the mobile P2P data plane is already active on physical devices.
