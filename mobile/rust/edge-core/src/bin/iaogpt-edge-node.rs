@@ -60,7 +60,7 @@ fn serve_health(
         "schema": "iaogpt-edge-node-identity",
         "version": 1,
         "role": "storage-peer",
-        "peer_id": status.peer_id,
+        "peer_id": status.peer_id.clone(),
         "listen_addresses": status.listen_address.split(" ; ").collect::<Vec<_>>(),
         "advertised_multiaddr": advertised,
         "active_connections": status.active_connections,
