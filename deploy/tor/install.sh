@@ -51,7 +51,7 @@ else
   exit 1
 fi
 
-for unit in iaogpt-api.service iaogpt-worker.service iaogpt-edge-node.service; do
+for unit in iaogpt-api.service iaogpt-worker.service iaogpt-onion-publish.service iaogpt-edge-node.service; do
   install -o root -g root -m 0644 "/opt/iaogpt/deploy/systemd/$unit" "/etc/systemd/system/$unit"
 done
 tor --verify-config -f /etc/tor/torrc
