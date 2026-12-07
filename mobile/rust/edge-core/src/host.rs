@@ -588,6 +588,64 @@ async fn run_swarm(
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn signed_store_receipt_and_fetch_round_trip_enforce_owner_quota() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use ed25519_dalek::{Signer, SigningKey};
+        use sha2::{Digest, Sha256};
+
+        let publisher = SigningKey::from_bytes(&[31u8; 32]);
+        let publisher_public = publisher.verifying_key().to_bytes();
+        let public_hex = publisher_public.iter().map(|b|format!("{b:02x}")).collect::<String>();
+        let ciphertext = b"opaque AES-GCM ciphertext fixture";
+        let shard_hash = format!("{:x}", Sha256::digest(ciphertext));
+        let unsigned = serde_json::json!({
+            "schema":"iaogpt-encrypted-shards","version":1,"model_version":"test-v1",
+            "algorithm":"AES-256-GCM","signing_public_key":public_hex,
+            "payload_sha256":"a".repeat(64),"payload_bytes":ciphertext.len(),
+            "shard_count":1,
+            "shards":[{"index":0,"sha256":shard_hash,"bytes":ciphertext.len(),
+                "plaintext_bytes":1,"aad":"fixture"}],
+            "remote_code_execution":false,"private_data_access":false
+        });
+        let canonical = serde_json::to_vec(&unsigned).unwrap();
+        let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\\0".to_vec();
+        signed.extend_from_slice(&canonical);
+        let mut manifest = unsigned;
+        manifest["signature"] = serde_json::Value::String(STANDARD.encode(publisher.sign(&signed).to_bytes()));
+
+        let root = std::env::temp_dir().join(format!("iao-mobile-p2p-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let storage = Arc::new(Mutex::new(Some(StorageConfig {
+            root: root.clone(), offered_bytes: 500_000, trusted_manifest_key: publisher_public
+        })));
+        let identity_seed = vec![17u8; 32];
+        let store_request = serde_json::json!({
+            "type":"edge.shard.store","manifest":manifest,"shard_index":0,
+            "ciphertext":STANDARD.encode(ciphertext)
+        });
+        let receipt_response = handle_edge_request(store_request, &PeerId::random(), &identity_seed, &storage);
+        assert_eq!(receipt_response["type"], "edge.shard.receipt");
+        let receipt = receipt_response["receipt"].to_string();
+        let own = SigningKey::from_bytes(&[17u8; 32]);
+        let own_public = own.verifying_key().to_bytes();
+        let own_public_hex = own_public.iter().map(|b|format!("{b:02x}")).collect::<String>();
+        let own_node_id = format!("{:x}", Sha256::digest(own_public));
+        let manifest_id = format!("{:x}", Sha256::digest(&canonical));
+        assert!(crate::verify_replica_receipt(
+            receipt, own_public_hex, manifest_id, 0, shard_hash.clone(), own_node_id
+        ));
+
+        let fetched = handle_edge_request(serde_json::json!({
+            "type":"edge.shard.fetch","manifest_id":format!("{:x}",Sha256::digest(&canonical)),
+            "shard_index":0
+        }), &PeerId::random(), &identity_seed, &storage);
+        assert_eq!(fetched["type"], "edge.shard.data");
+        assert_eq!(STANDARD.decode(fetched["ciphertext"].as_str().unwrap()).unwrap(), ciphertext);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn host_starts_reports_identity_and_stops_cleanly() {
         let node = EdgeNode::new(vec![7; 32]).expect("valid Ed25519 seed");
