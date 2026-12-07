@@ -1,5 +1,6 @@
 use std::{
     str::FromStr,
+    collections::HashMap,
     sync::{
         atomic::{AtomicU32, Ordering},
         mpsc, Arc, Mutex,
@@ -28,6 +29,7 @@ struct EdgeBehaviour {
 
 enum HostCommand {
     Dial(String),
+    Request { peer_id: String, request: serde_json::Value, reply: mpsc::SyncSender<Result<serde_json::Value, ()>> },
     Stop,
 }
 
@@ -450,9 +452,12 @@ async fn run_swarm(
                         return;
                     }
                     Some(HostCommand::Dial(address)) => {
-                        if let Ok(address) = Multiaddr::from_str(&address) {
-                            let _ = swarm.dial(address);
-                        }
+                        if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
+                    }
+                    Some(HostCommand::Request { peer_id, request, reply }) => {
+                        if let Ok(peer) = PeerId::from_str(&peer_id) {
+                            pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), reply);
+                        } else { let _ = reply.send(Err(())); }
                     }
                 }
             }
@@ -476,15 +481,19 @@ async fn run_swarm(
 
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
 
+    let mut pending: HashMap<request_response::OutboundRequestId, mpsc::SyncSender<Result<serde_json::Value, ()>>> = HashMap::new();
     loop {
         tokio::select! {
             command = command_rx.recv() => {
                 match command {
                     Some(HostCommand::Stop) | None => break,
                     Some(HostCommand::Dial(address)) => {
-                        if let Ok(address) = Multiaddr::from_str(&address) {
-                            let _ = swarm.dial(address);
-                        }
+                        if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
+                    }
+                    Some(HostCommand::Request { peer_id, request, reply }) => {
+                        if let Ok(peer) = PeerId::from_str(&peer_id) {
+                            pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), reply);
+                        } else { let _ = reply.send(Err(())); }
                     }
                 }
             }
@@ -495,6 +504,14 @@ async fn run_swarm(
                     }) => {
                         let response = handle_edge_request(request, &peer, &identity_seed, &storage);
                         let _ = swarm.behaviour_mut().edge.send_response(channel, response);
+                    }
+                    SwarmEvent::Behaviour(request_response::Event::Message {
+                        message: request_response::Message::Response { request_id, response }, ..
+                    }) => {
+                        if let Some(reply) = pending.remove(&request_id) { let _ = reply.send(Ok(response)); }
+                    }
+                    SwarmEvent::Behaviour(request_response::Event::OutboundFailure { request_id, .. }) => {
+                        if let Some(reply) = pending.remove(&request_id) { let _ = reply.send(Err(())); }
                     }
                     SwarmEvent::ConnectionEstablished { .. } => {
                         active_connections.fetch_add(1, Ordering::SeqCst);
