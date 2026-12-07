@@ -2,7 +2,7 @@ package org.iaogpt.edge
 
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
-import org.json.JSONObject
+import org.json.JSONArray\nimport org.json.JSONObject
 import java.security.MessageDigest
 
 /** Verified, storage-only owner admission offer. Instances are created only by verifyStorageOffer. */
@@ -26,7 +26,7 @@ object EdgeAdmissionOfferVerifier {
     fun verifyStorageOffer(encoded: ByteArray, nowSeconds: Long = System.currentTimeMillis() / 1000): VerifiedStorageAdmission {
         require(encoded.isNotEmpty() && encoded.size <= 16_384) { "EDGE_OFFER_SIZE_INVALID" }
         val parsed = JSONObject(String(encoded, Charsets.UTF_8))
-        val values = parsed.toMap()
+        val values = parsed.toNativeMap()
         require(values.keys == requiredFields) { "EDGE_OFFER_FIELDS_INVALID" }
 
         fun string(name: String): String = values[name] as? String ?: error("EDGE_OFFER_FIELD_INVALID:$name")
@@ -85,4 +85,21 @@ object EdgeAdmissionOfferVerifier {
     }
 
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+}
+
+private fun JSONObject.toNativeMap(): Map<String, Any?> {
+    val result = linkedMapOf<String, Any?>()
+    val iterator = keys()
+    while (iterator.hasNext()) {
+        val key = iterator.next()
+        result[key] = opt(key).toNativeValue()
+    }
+    return result
+}
+
+private fun Any?.toNativeValue(): Any? = when (this) {
+    is JSONObject -> toNativeMap()
+    is JSONArray -> (0 until length()).map { opt(it).toNativeValue() }
+    JSONObject.NULL -> null
+    else -> this
 }
