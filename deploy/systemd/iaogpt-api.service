@@ -1,7 +1,7 @@
 [Unit]
 Description=IAOGPT API (Tor onion service backend)
-After=network-online.target
-Wants=network-online.target
+After=network-online.target tor@default.service
+Wants=network-online.target tor@default.service
 RequiresMountsFor=/var/lib/iao
 
 [Service]
@@ -13,6 +13,7 @@ EnvironmentFile=/etc/iaogpt/runtime.env
 Environment=APP_ENV=production
 Environment=IAO_STATE_DIR=/var/lib/iao
 Environment=IAO_FEDERATION_TOR_ONLY=true
+Environment=IAO_EXTERNAL_NETWORK_ENABLED=false
 ExecStart=/opt/iaogpt/.venv/bin/uvicorn apps.api.main:app --host 127.0.0.1 --port 8080
 Restart=on-failure
 RestartSec=3
