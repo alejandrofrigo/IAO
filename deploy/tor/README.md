@@ -52,7 +52,8 @@ the Rust daemon. No peer is dialed if the list is empty.
 ## Host preparation
 
 The operator-controlled host must provide Debian/Ubuntu, systemd, Tor with
-`tor@default.service`, Python 3.12, Rust 1.83+, a persistent filesystem, and
+`tor@default.service`, Python 3.12 with `venv`/pip, Rust 1.83+ with Cargo,
+a C build toolchain for Python dependencies, a persistent filesystem, and
 outbound Tor connectivity. No public inbound TCP/UDP port is required for the
 onion service. The API and health listeners remain loopback-only. Do not expose
 ports 8080, 8081, or 4001 directly to the public Internet for this Tor-only profile.
