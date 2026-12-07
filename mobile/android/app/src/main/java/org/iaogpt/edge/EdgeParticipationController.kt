@@ -1,7 +1,10 @@
 package org.iaogpt.edge
 
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.os.BatteryManager
 import java.io.File
 
 /**
@@ -13,6 +16,7 @@ internal class EdgeParticipationController(
     context: Context,
     private val transport: RustEdgeP2PTransport,
 ) {
+    private val appContext = context.applicationContext
     private val appPrivateRoot: File = context.filesDir.canonicalFile
     private val identity = EdgeIdentityStore(context)
     private val offerFile = File(context.filesDir, "iaogpt-edge-resource-offer.json")
@@ -35,6 +39,8 @@ internal class EdgeParticipationController(
             require(verified.publisherPublicKeyHex == EdgeResourceOffer.publicKeyHex(seed)) {
                 "EDGE_OFFER_NOT_BOUND_TO_THIS_DEVICE"
             }
+            require(verified.bandwidthBps > 0) { "EDGE_NETWORK_OPT_IN_REQUIRED" }
+            require(verified.batteryOptIn) { "EDGE_BATTERY_OPT_IN_REQUIRED" }
             val root = storageRoot.canonicalFile
             require(isInsideAppPrivateStorage(root)) { "EDGE_STORAGE_OUTSIDE_PRIVATE_APP_AREA" }
             require(root.isDirectory || root.mkdirs()) { "EDGE_STORAGE_DIRECTORY_UNAVAILABLE" }
@@ -57,12 +63,17 @@ internal class EdgeParticipationController(
                 .putString(KEY_ROOT, root.absolutePath)
                 .putLong(KEY_OFFERED_BYTES, verified.storageBytes)
                 .putString(KEY_PUBLISHER_KEY, trustedManifestKeyHex)
+                .putBoolean(KEY_BATTERY_OPT_IN, verified.batteryOptIn)
+                .putInt(KEY_BATTERY_MIN, verified.batteryMinPercent)
                 .commit()
             check(committed) { "EDGE_CONSENT_PERSISTENCE_FAILED" }
 
             try {
-                transport.start()
-                transport.enableStorage(root.absolutePath, verified.storageBytes.toULong(), trustedManifestKeyHex)
+                // Do not start the radio/network runtime below the owner's signed battery floor.
+                if (batteryAllowsParticipation()) {
+                    transport.start()
+                    transport.enableStorage(root.absolutePath, verified.storageBytes.toULong(), trustedManifestKeyHex)
+                }
             } catch (failure: Exception) {
                 revokePreference()
                 offerFile.delete()
@@ -91,8 +102,13 @@ internal class EdgeParticipationController(
             val verified = EdgeAdmissionOfferVerifier.verifyStorageOffer(signedOffer)
             seed = identity.loadOrCreateSeed()
             if (verified.publisherPublicKeyHex != EdgeResourceOffer.publicKeyHex(seed) ||
-                verified.storageBytes != offeredBytes) return failClosed()
+                verified.storageBytes != offeredBytes ||
+                verified.bandwidthBps <= 0 ||
+                !verified.batteryOptIn ||
+                verified.batteryMinPercent != prefs.getInt(KEY_BATTERY_MIN, -1) ||
+                !prefs.getBoolean(KEY_BATTERY_OPT_IN, false)) return failClosed()
 
+            if (!batteryAllowsParticipation()) return false
             val root = File(rootPath).canonicalFile
             if (!isInsideAppPrivateStorage(root) || !root.isDirectory || !root.canWrite()) return failClosed()
             transport.start()
@@ -124,6 +140,27 @@ internal class EdgeParticipationController(
 
     @Synchronized
     fun isOwnerConsentActive(): Boolean = prefs.getBoolean(KEY_ENABLED, false)
+
+    fun isBatteryAboveMinimum(): Boolean = batteryAllowsParticipation()
+
+    /** Pause network/storage service on low battery without revoking owner consent. */
+    @Synchronized
+    fun pauseForBatteryLimit() {
+        runCatching { transport.disableStorage() }
+        transport.stop()
+    }
+
+    private fun batteryAllowsParticipation(): Boolean {
+        if (!prefs.getBoolean(KEY_BATTERY_OPT_IN, false)) return false
+        val minimum = prefs.getInt(KEY_BATTERY_MIN, -1)
+        if (minimum !in 0..100) return false
+        val battery = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ?: return false
+        val level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        if (level < 0 || scale <= 0) return false
+        return (level * 100 / scale) >= minimum
+    }
 
     private fun failClosed(): Boolean {
         val rootPath = prefs.getString(KEY_ROOT, null)
@@ -159,6 +196,8 @@ internal class EdgeParticipationController(
         const val KEY_ROOT = "storage_root"
         const val KEY_OFFERED_BYTES = "offered_bytes"
         const val KEY_PUBLISHER_KEY = "trusted_manifest_key"
+        const val KEY_BATTERY_OPT_IN = "battery_opt_in"
+        const val KEY_BATTERY_MIN = "battery_min_percent"
         const val MAX_DEVICE_BYTES = 500_000L
     }
 }
