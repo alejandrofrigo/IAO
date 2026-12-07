@@ -18,15 +18,15 @@ UniFFI exposes the common protocol and node lifecycle to Kotlin and Swift.
 
 ## Explicitly not yet implemented
 
-The current Swarm includes Kademlia bootstrap and a shard-transfer
-request/response protocol, but it does not yet publish/query provider records
-or implement rendezvous discovery, relay reservations, AutoNAT/DCUtR hole
-punching, or production background lifecycle integration. Android compiles
-against generated UniFFI bindings; iOS still needs the generated Rust bindings
-and native library linked into its application target. A reported listen
-address is local listener evidence, not proof of public reachability or a
-connected peer. A phone must not be marked connected or assimilated from this
-status alone.
+The current Swarm includes Kademlia bootstrap, provider-record publish/query,
+and a shard-transfer request/response protocol. Provider records use an
+in-memory Kademlia store and are not durable global DHT state. No verified
+public bootstrap list or rendezvous deployment is configured; relay/AutoNAT/
+DCUtR behaviours do not prove independent-network reachability. The persistent
+Android foreground-service lifecycle is tracked in dependent PR #89; iOS still
+lacks a persistent background node lifecycle. A reported listen address is
+local listener evidence, not proof of public reachability or a connected peer.
+A phone must not be marked connected or assimilated from this status alone.
 
 ## Build and test
 
@@ -58,7 +58,10 @@ Keychain.
 
 - The Rust Swarm now advertises `/iao/federation/1.0.0` as a libp2p request-response protocol and uses the same four-byte big-endian JSON framing as the Python federation stream.
 - Inbound `edge.shard.store` is disabled by default. It requires explicit local storage enablement, an owner-selected storage directory, a quota no greater than 500,000 bytes, and a pinned manifest publisher key.
-- The receiver verifies the signed AES-256-GCM manifest and its no-code/no-private-data policy, checks ciphertext length and SHA-256, writes atomically, persists manifest metadata, and returns a peer-signed Ed25519 replica receipt.
+- The receiver verifies the signed AES-256-GCM manifest and its no-code/no-private-data policy, checks ciphertext length and SHA-256, writes atomically under a serialized 500,000-byte quota, persists manifest metadata, and returns a peer-signed Ed25519 replica receipt.
+- Shard writes use unique process-wide serialization for quota accounting, crash-leftover temporary-file cleanup, and owner-only Unix directory/file permissions.
+- Verified local shards are announced as Kademlia providers after storage enablement and after peer reconnect; provider queries return PeerIDs and actual fetch reauthenticates the peer and rechecks the ciphertext digest.
+- Mobile signed offers require a non-zero bandwidth grant for network use and a separate battery opt-in. The bandwidth value is declared in the signed offer, not yet enforced as a transport-level rate limit.
 - `edge.shard.fetch` retrieves the stored opaque ciphertext and checks it against the persisted manifest digest and length. It never decrypts or executes content.
 - The UniFFI host exposes outbound store/fetch operations; Android's transport wrapper exposes those operations and explicit storage enable/disable.
 - A two-Swarm TCP loopback integration test exercises authenticated connection, remote store, signed receipt verification and remote fetch. CI must pass this test before the implementation is treated as qualified.
@@ -67,4 +70,4 @@ Keychain.
 
 ## Decentralized DHT bootstrap
 
-The native Rust Swarm now includes libp2p Kademlia and accepts an explicit bootstrap multiaddress containing a peer ID. It adds that peer to the routing table and starts DHT bootstrap. Android exposes this operation. The list of bootstrap peers is configuration, not a centralized service; operators can supply multiple independent peers. This does not yet implement provider records, rendezvous, relay reservations, AutoNAT or hole punching.
+The native Rust Swarm includes libp2p Kademlia and accepts an explicit bootstrap multiaddress containing a peer ID. It adds that peer to the routing table and starts DHT bootstrap. Android exposes this operation. The runtime can publish/query provider records for verified local shards, but Kademlia uses MemoryStore: records disappear when peers restart and are republished only by peers that reconnect. No verified public bootstrap addresses are currently configured, and no global rendezvous/relay mesh is accredited.
