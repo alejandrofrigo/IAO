@@ -86,11 +86,17 @@ def save_report(cycle, results):
         "results": results,
         "continuous_discovery": True,
         "identity_verification_attempted": True,
-        "automatic_enrollment_enabled": True,
+        "automatic_enrollment_enabled": bool(
+            autojoin_report and autojoin_report.get("status") != "FEDERATION_POLICY_DISABLED"
+        ),
         "automatic_enrollment_performed": isinstance(enrolled, int) and enrolled > 0,
         "enrolled_this_cycle": enrolled if isinstance(enrolled, int) else 0,
         "external_nodes_confirmed": active_peers if isinstance(active_peers, int) else 0,
-        "capability_exchange": False,
+        "capability_negotiation_performed": (
+            isinstance(autojoin_report.get("checked"), int)
+            and autojoin_report.get("checked", 0) > 0
+        ),
+        "remote_gpt_reasoning_verified": False,
         "p2p_transport_assimilation": False,
         "claim_of_network_growth": False,
         "autojoin_report": autojoin_report,
