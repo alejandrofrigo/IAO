@@ -19,7 +19,6 @@ from omega.libp2p_discovery import (
     DEFAULT_BOOTSTRAP,
     _load_or_create_identity,
     _peer_record,
-    _state_dir,
     persist_discovered_peers,
 )
 from omega.libp2p_federation import (
