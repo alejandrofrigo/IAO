@@ -15,6 +15,7 @@ use libp2p::{
     tcp, yamux, Multiaddr, Swarm,
 };
 use tokio::sync::mpsc as tokio_mpsc;
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(NetworkBehaviour)]
 struct EdgeBehaviour {
@@ -76,7 +77,7 @@ pub struct EdgeNodeStatus {
 #[derive(uniffi::Object)]
 pub struct EdgeNode {
     state: Mutex<RuntimeState>,
-    identity_seed: Vec<u8>,
+    identity_seed: Zeroizing<Vec<u8>>,
 }
 
 #[uniffi::export]
@@ -87,11 +88,12 @@ impl EdgeNode {
             return Err(EdgeNodeError::InvalidIdentitySeed);
         }
         let mut seed_check = identity_seed.clone();
-        identity::Keypair::ed25519_from_bytes(&mut seed_check)
-            .map_err(|_| EdgeNodeError::InvalidIdentitySeed)?;
+        let validated = identity::Keypair::ed25519_from_bytes(&mut seed_check);
+        seed_check.zeroize();
+        validated.map_err(|_| EdgeNodeError::InvalidIdentitySeed)?;
         Ok(Self {
             state: Mutex::new(RuntimeState::default()),
-            identity_seed,
+            identity_seed: Zeroizing::new(identity_seed),
         })
     }
 
@@ -109,7 +111,7 @@ impl EdgeNode {
         let thread_command_tx = command_tx.clone();
         let active_connections = Arc::clone(&state.active_connections);
         let thread_active_connections = Arc::clone(&active_connections);
-        let identity_seed = self.identity_seed.clone();
+        let identity_seed = Zeroizing::new(self.identity_seed.to_vec());
         let join = thread::Builder::new()
             .name("iaogpt-libp2p-swarm".into())
             .spawn(move || {
@@ -203,8 +205,9 @@ impl EdgeNode {
 }
 
 fn build_swarm(identity_seed: Vec<u8>) -> Result<Swarm<EdgeBehaviour>, ()> {
-    let mut seed = identity_seed;
+    let mut seed = Zeroizing::new(identity_seed);
     let keypair = identity::Keypair::ed25519_from_bytes(&mut seed).map_err(|_| ())?;
+    seed.zeroize();
     let swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_tcp(
@@ -229,10 +232,10 @@ fn build_swarm(identity_seed: Vec<u8>) -> Result<Swarm<EdgeBehaviour>, ()> {
 async fn run_swarm(
     mut command_rx: tokio_mpsc::UnboundedReceiver<HostCommand>,
     ready_tx: mpsc::SyncSender<Result<(String, String), ()>>,
-    identity_seed: Vec<u8>,
+    identity_seed: Zeroizing<Vec<u8>>,
     active_connections: Arc<AtomicU32>,
 ) {
-    let mut swarm = match build_swarm(identity_seed) {
+    let mut swarm = match build_swarm(identity_seed.to_vec()) {
         Ok(swarm) => swarm,
         Err(_) => {
             let _ = ready_tx.send(Err(()));
