@@ -105,7 +105,7 @@ public enum EdgeResourceOffer {
               boolean(document["private_data_access"]) == false,
               integer(document["memory_bytes"]) == 0,
               integer(document["cpu_percent"]) == 0,
-              let bandwidth = integer(document["bandwidth_bps"]), bandwidth >= 0,
+              let bandwidth = integer(document["bandwidth_bps"]), bandwidth >= 0, bandwidth <= 10_000_000_000,
               let batteryOptIn = boolean(document["battery_opt_in"]),
               let storage = integer(document["storage_bytes"]), storage > 0, storage <= 500_000,
               let battery = integer(document["battery_min_percent"]), (0...100).contains(battery),
