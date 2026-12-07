@@ -65,6 +65,11 @@ class MainActivity : Activity() {
                 } catch (_: Exception) {
                     -1
                 }
+                val shardDeletionStatus = if (deletedShards >= 0) {
+                    "$deletedShards"
+                } else {
+                    "fallida; requiere revisión local"
+                }
                 try {
                     val seed = EdgeIdentityStore(this@MainActivity).loadOrCreateSeed()
                     val revocation = EdgeResourceRevocation.create(seed)
@@ -75,7 +80,7 @@ class MainActivity : Activity() {
                         check(temp.renameTo(revocationOutbox)) { "EDGE_REVOCATION_OUTBOX_WRITE_FAILED" }
                     } finally { temp.delete() }
                     refresh()
-                    status.text = status.text.toString() + " Revocación firmada guardada en cola local; se enviará cuando exista transporte P2P. La revocación remota aún no está confirmada. Fragmentos locales eliminados: $deletedShards."
+                    status.text = status.text.toString() + " Revocación firmada guardada en cola local; se enviará cuando exista transporte P2P. La revocación remota aún no está confirmada. Limpieza de fragmentos locales: $shardDeletionStatus."
                 } catch (_: Exception) {
                     refresh()
                     status.text = status.text.toString() + " No se pudo guardar la revocación firmada; la pausa local sí está aplicada, pero ningún peer remoto ha sido notificado. Fragmentos locales eliminados: $deletedShards."
