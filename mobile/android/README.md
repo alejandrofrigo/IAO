@@ -25,3 +25,17 @@ required before this app can join the live overlay.
 
 Build with Gradle 8.9 and JDK 17:
 `gradle :app:assembleDebug`.
+
+
+## Shared Rust Swarm bridge
+
+The Android module now includes `RustEdgeP2PTransport`, a UniFFI adapter for the
+shared Rust libp2p host. The Android build consumes the generated Kotlin bindings
+and native libraries from `src/main/jniLibs`. CI generates the bindings, cross
+compiles `arm64-v8a` and `x86_64`, and compiles the Android application against
+that bridge.
+
+The adapter exposes explicit `start`, `dial`, `status`, and `stop` operations.
+It does not yet serve or replicate edge shards; no active federation participation
+is claimed until the authenticated shard protocol and signed receipt flow are
+connected.
