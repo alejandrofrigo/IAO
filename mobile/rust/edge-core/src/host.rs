@@ -7,7 +7,7 @@ use std::{
 
 use futures::StreamExt;
 use libp2p::{
-    identify, noise, ping,
+    identify, identity, noise, ping,
     swarm::{NetworkBehaviour, SwarmEvent},
     tcp, yamux, Multiaddr, Swarm,
 };
@@ -58,6 +58,8 @@ pub enum EdgeNodeError {
     InvalidMultiaddr,
     #[error("EDGE_NODE_DIAL_FAILED")]
     DialFailed,
+    #[error("EDGE_NODE_IDENTITY_SEED_INVALID")]
+    InvalidIdentitySeed,
 }
 
 #[derive(uniffi::Record, Clone, Debug)]
@@ -71,15 +73,23 @@ pub struct EdgeNodeStatus {
 #[derive(uniffi::Object)]
 pub struct EdgeNode {
     state: Mutex<RuntimeState>,
+    identity_seed: Vec<u8>,
 }
 
 #[uniffi::export]
 impl EdgeNode {
     #[uniffi::constructor]
-    pub fn new() -> Self {
-        Self {
-            state: Mutex::new(RuntimeState::default()),
+    pub fn new(identity_seed: Vec<u8>) -> Result<Self, EdgeNodeError> {
+        if identity_seed.len() != 32 {
+            return Err(EdgeNodeError::InvalidIdentitySeed);
         }
+        let mut seed_check = identity_seed.clone();
+        identity::Keypair::ed25519_from_bytes(&mut seed_check)
+            .map_err(|_| EdgeNodeError::InvalidIdentitySeed)?;
+        Ok(Self {
+            state: Mutex::new(RuntimeState::default()),
+            identity_seed,
+        })
     }
 
     /// Starts a TCP/QUIC libp2p Swarm with Noise authentication,
@@ -94,6 +104,7 @@ impl EdgeNode {
         let (command_tx, command_rx) = tokio_mpsc::unbounded_channel();
 
         let thread_command_tx = command_tx.clone();
+        let identity_seed = self.identity_seed.clone();
         let join = thread::Builder::new()
             .name("iaogpt-libp2p-swarm".into())
             .spawn(move || {
@@ -108,7 +119,7 @@ impl EdgeNode {
                     }
                 };
 
-                runtime.block_on(run_swarm(command_rx, ready_tx));
+                runtime.block_on(run_swarm(command_rx, ready_tx, identity_seed));
             })
             .map_err(|_| EdgeNodeError::StartFailed)?;
 
@@ -181,8 +192,10 @@ impl EdgeNode {
     }
 }
 
-fn build_swarm() -> Result<Swarm<EdgeBehaviour>, ()> {
-    let swarm = libp2p::SwarmBuilder::with_new_identity()
+fn build_swarm(identity_seed: Vec<u8>) -> Result<Swarm<EdgeBehaviour>, ()> {
+    let mut seed = identity_seed;
+    let keypair = identity::Keypair::ed25519_from_bytes(&mut seed).map_err(|_| ())?;
+    let swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_tcp(
             tcp::Config::default(),
@@ -206,8 +219,9 @@ fn build_swarm() -> Result<Swarm<EdgeBehaviour>, ()> {
 async fn run_swarm(
     mut command_rx: tokio_mpsc::UnboundedReceiver<HostCommand>,
     ready_tx: mpsc::SyncSender<Result<(String, String), ()>>,
+    identity_seed: Vec<u8>,
 ) {
-    let mut swarm = match build_swarm() {
+    let mut swarm = match build_swarm(identity_seed) {
         Ok(swarm) => swarm,
         Err(_) => {
             let _ = ready_tx.send(Err(()));
@@ -301,7 +315,7 @@ mod tests {
 
     #[test]
     fn host_starts_reports_identity_and_stops_cleanly() {
-        let node = EdgeNode::new();
+        let node = EdgeNode::new(vec![7; 32]).expect("valid Ed25519 seed");
         let status = node.start().expect("Swarm should start");
         assert!(status.running);
         assert!(!status.peer_id.is_empty());
@@ -313,7 +327,7 @@ mod tests {
 
     #[test]
     fn host_rejects_dial_when_stopped() {
-        let node = EdgeNode::new();
+        let node = EdgeNode::new(vec![7; 32]).expect("valid Ed25519 seed");
         assert!(matches!(
             node.dial("/ip4/127.0.0.1/tcp/1234".into()),
             Err(EdgeNodeError::NotRunning)
