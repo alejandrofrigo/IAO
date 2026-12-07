@@ -154,6 +154,7 @@ def run_once() -> dict:
             "active_peer_count": sum(
                 1 for peer in node.peers.values()
                 if isinstance(peer, dict) and not peer.get("revoked", False)
+                and float(peer.get("lease_expires_at", 0) or 0) > time.time()
             ),
             "p2p_dht": p2p_dht,
         }
