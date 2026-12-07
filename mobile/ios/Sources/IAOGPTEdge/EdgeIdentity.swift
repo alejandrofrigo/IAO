@@ -53,7 +53,8 @@ public final class EdgeIdentityStore {
         leaseSeconds: Int = 3600,
         storageBytes: Int = 500_000,
         batteryMinPercent: Int = 35,
-        nonce: String = Data((0..<32).map { _ in UInt8.random(in: 0...255) }).map { String(format: "%02x", $0) }.joined()
+        nonce: String = Data((0..<32).map { _ in UInt8.random(in: 0...255) }).map { String(format: "%02x", $0) }.joined(),
+        privateKey suppliedPrivateKey: Curve25519.Signing.PrivateKey? = nil
     ) throws -> [String: Any] {
         guard consent.isEnabled else { throw EdgeClientError.consentRequired }
         guard (60...604_800).contains(leaseSeconds),
@@ -64,7 +65,12 @@ public final class EdgeIdentityStore {
         guard nonce.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else {
             throw EdgeIdentityError.invalidOffer
         }
-        let key = try loadOrCreatePrivateKey()
+        let key: Curve25519.Signing.PrivateKey
+        if let suppliedPrivateKey {
+            key = suppliedPrivateKey
+        } else {
+            key = try loadOrCreatePrivateKey()
+        }
         let publicKey = key.publicKey.rawRepresentation
         let body: [String: Any] = [
             "schema": "iaogpt-edge-resource-offer",
