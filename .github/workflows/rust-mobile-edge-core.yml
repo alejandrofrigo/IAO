@@ -115,3 +115,11 @@ jobs:
             mobile/rust/edge-core/target/aarch64-apple-ios/release/libiaogpt_mobile_edge_core.a
             mobile/rust/edge-core/target/aarch64-apple-ios-sim/release/libiaogpt_mobile_edge_core.a
             mobile/rust/edge-core/target/x86_64-apple-ios/release/libiaogpt_mobile_edge_core.a
+
+  ios-client-tests:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Test iOS edge client and signed receipt verification
+        run: swift test --package-path mobile/ios
