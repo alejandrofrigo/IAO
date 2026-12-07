@@ -1,6 +1,9 @@
 use std::{
     str::FromStr,
-    sync::{atomic::{AtomicU32, Ordering}, mpsc, Arc, Mutex},
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        mpsc, Arc, Mutex,
+    },
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -121,7 +124,12 @@ impl EdgeNode {
                     }
                 };
 
-                runtime.block_on(run_swarm(command_rx, ready_tx, identity_seed, thread_active_connections));
+                runtime.block_on(run_swarm(
+                    command_rx,
+                    ready_tx,
+                    identity_seed,
+                    thread_active_connections,
+                ));
             })
             .map_err(|_| EdgeNodeError::StartFailed)?;
 
