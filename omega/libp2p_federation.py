@@ -8,6 +8,7 @@ It never executes code supplied by a remote peer.
 from __future__ import annotations
 
 import inspect
+import hashlib
 import base64
 import ipaddress
 import json
@@ -24,6 +25,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 
 PROTOCOL_ID = "/iao/federation/1.0.0"
 DOMAIN = b"IAOGPT_LIBP2P_FEDERATION_V1\x00"
+EDGE_REVOCATION_DOMAIN = b"IAOGPT_EDGE_RESOURCE_REVOCATION_V1\x00"
+EDGE_REVOCATION_RECEIPT_DOMAIN = b"IAOGPT_EDGE_RESOURCE_REVOCATION_RECEIPT_V1\x00"
 MAX_FRAME = 1024 * 1024
 MAX_CLOCK_SKEW = 180
 MAX_CAPABILITIES = 32
