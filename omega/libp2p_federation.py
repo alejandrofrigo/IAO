@@ -380,6 +380,7 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
         make_stream_handler(
             host, key, capabilities, consent=consent,
             reasoning_handler=reasoning_handler,
+            admission_registry=admission_registry,
         ),
     )
 
