@@ -109,6 +109,7 @@ services:
       APP_ENV: production
       IAO_STATE_DIR: /var/lib/iao
       IAO_LIBP2P_PORT: "4001"
+      IAO_LIBP2P_CONSENT: "true"
       IAO_LIBP2P_INTERVAL_SECONDS: "300"
     ports:
       - "4001:4001"
