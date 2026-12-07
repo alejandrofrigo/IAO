@@ -49,3 +49,13 @@ The Rust host zeroizes temporary Ed25519 seed copies after identity derivation
 and stores its long-lived seed in a zeroizing container. Platform identity
 stores remain responsible for protecting the source seed with Keystore or
 Keychain.
+
+
+## Native shard exchange protocol (implementation in progress)
+
+- The Rust Swarm now advertises `/iao/federation/1.0.0` as a libp2p request-response protocol and uses the same four-byte big-endian JSON framing as the Python federation stream.
+- Inbound `edge.shard.store` is disabled by default. It requires explicit local storage enablement, an owner-selected storage directory, a quota no greater than 500,000 bytes, and a pinned manifest publisher key.
+- The receiver verifies the signed AES-256-GCM manifest and its no-code/no-private-data policy, checks ciphertext length and SHA-256, writes atomically, persists manifest metadata, and returns a peer-signed Ed25519 replica receipt.
+- `edge.shard.fetch` retrieves the stored opaque ciphertext and checks it against the persisted manifest digest and length. It never decrypts or executes content.
+- The UniFFI host exposes outbound store/fetch operations; Android's transport wrapper exposes those operations and explicit storage enable/disable.
+- These handlers are an interoperability implementation under CI validation. No real peer-to-peer phone transfer or NAT traversal is claimed yet; discovery, relay, hole punching, background scheduling, and remote lease revocation remain separate work.
