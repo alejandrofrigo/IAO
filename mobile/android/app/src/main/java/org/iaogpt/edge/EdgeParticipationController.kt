@@ -102,6 +102,7 @@ internal class EdgeParticipationController(
             if (!batteryAllowsParticipation()) return false
             val root = File(rootPath).canonicalFile
             if (!isApprovedShardStorageRoot(root) || !root.isDirectory || !root.canWrite()) return failClosed()
+            transport.configurePeerCache(File(appPrivateRoot, "iaogpt-bootstrap-peers.txt").absolutePath)
             transport.start()
             transport.enableStorage(root.absolutePath, offeredBytes.toULong(), publisherKey)
             true
