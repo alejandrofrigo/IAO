@@ -1,6 +1,6 @@
 use std::{
     str::FromStr,
-    sync::{mpsc, Mutex},
+    sync::{atomic::{AtomicU32, Ordering}, mpsc, Arc, Mutex},
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -29,7 +29,7 @@ struct RuntimeState {
     join: Option<JoinHandle<()>>,
     peer_id: String,
     listen_address: String,
-    connected_peers: u32,
+    active_connections: Arc<AtomicU32>,
 }
 
 impl Default for RuntimeState {
@@ -39,7 +39,7 @@ impl Default for RuntimeState {
             join: None,
             peer_id: String::new(),
             listen_address: String::new(),
-            connected_peers: 0,
+            active_connections: Arc::new(AtomicU32::new(0)),
         }
     }
 }
@@ -67,7 +67,7 @@ pub struct EdgeNodeStatus {
     pub running: bool,
     pub peer_id: String,
     pub listen_address: String,
-    pub connected_peers: u32,
+    pub active_connections: u32,
 }
 
 #[derive(uniffi::Object)]
@@ -104,6 +104,8 @@ impl EdgeNode {
         let (command_tx, command_rx) = tokio_mpsc::unbounded_channel();
 
         let thread_command_tx = command_tx.clone();
+        let active_connections = Arc::clone(&state.active_connections);
+        let thread_active_connections = Arc::clone(&active_connections);
         let identity_seed = self.identity_seed.clone();
         let join = thread::Builder::new()
             .name("iaogpt-libp2p-swarm".into())
@@ -119,7 +121,7 @@ impl EdgeNode {
                     }
                 };
 
-                runtime.block_on(run_swarm(command_rx, ready_tx, identity_seed));
+                runtime.block_on(run_swarm(command_rx, ready_tx, identity_seed, thread_active_connections));
             })
             .map_err(|_| EdgeNodeError::StartFailed)?;
 
@@ -143,7 +145,7 @@ impl EdgeNode {
 
         state.peer_id = peer_id;
         state.listen_address = listen_address;
-        state.connected_peers = 0;
+        state.active_connections.store(0, Ordering::SeqCst);
         state.command_tx = Some(command_tx);
         state.join = Some(join);
 
@@ -151,7 +153,7 @@ impl EdgeNode {
             running: true,
             peer_id: state.peer_id.clone(),
             listen_address: state.listen_address.clone(),
-            connected_peers: state.connected_peers,
+            active_connections: state.active_connections.load(Ordering::SeqCst),
         })
     }
 
@@ -177,7 +179,7 @@ impl EdgeNode {
         let mut state = self.state.lock().map_err(|_| EdgeNodeError::StartFailed)?;
         state.peer_id.clear();
         state.listen_address.clear();
-        state.connected_peers = 0;
+        state.active_connections.store(0, Ordering::SeqCst);
         Ok(())
     }
 
@@ -187,7 +189,7 @@ impl EdgeNode {
             running: state.join.is_some(),
             peer_id: state.peer_id.clone(),
             listen_address: state.listen_address.clone(),
-            connected_peers: state.connected_peers,
+            active_connections: state.active_connections.load(Ordering::SeqCst),
         }
     }
 }
@@ -220,6 +222,7 @@ async fn run_swarm(
     mut command_rx: tokio_mpsc::UnboundedReceiver<HostCommand>,
     ready_tx: mpsc::SyncSender<Result<(String, String), ()>>,
     identity_seed: Vec<u8>,
+    active_connections: Arc<AtomicU32>,
 ) {
     let mut swarm = match build_swarm(identity_seed) {
         Ok(swarm) => swarm,
@@ -304,7 +307,21 @@ async fn run_swarm(
                     }
                 }
             }
-            _event = swarm.select_next_some() => {}
+            event = swarm.select_next_some() => {
+                match event {
+                    SwarmEvent::ConnectionEstablished { .. } => {
+                        active_connections.fetch_add(1, Ordering::SeqCst);
+                    }
+                    SwarmEvent::ConnectionClosed { .. } => {
+                        let _ = active_connections.fetch_update(
+                            Ordering::SeqCst,
+                            Ordering::SeqCst,
+                            |count| Some(count.saturating_sub(1)),
+                        );
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 }
