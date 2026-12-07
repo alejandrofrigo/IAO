@@ -2,12 +2,11 @@
 
 A participant node_id is SHA-256(Ed25519 public key). Its libp2p PeerID is
 derived from the same Ed25519 public key using libp2p's identity multihash.
-This prevents a reward assignment from naming an unrelated network peer.
 """
 from __future__ import annotations
 
-import base64
 import hashlib
+import json
 import re
 import time
 from typing import Any
@@ -19,9 +18,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
-DOMAIN = b"IAOGPT_EDGE_PEER_BINDING_V1\\0"
+DOMAIN = b"IAOGPT_EDGE_PEER_BINDING_V1\0"
 _HEX_32 = re.compile(r"^[a-f0-9]{64}$")
-_PEER_ID = re.compile(r"^12D3KooW[1-9A-HJ-NP-Za-km-z]{40,}$")
+_PEER_ID = re.compile(r"^12D3KooW[1-9A-HJ-NP-Za-km-z]{44}$")
 
 
 class PeerBindingError(ValueError):
@@ -35,23 +34,21 @@ def _base58btc(raw: bytes) -> str:
     while number:
         number, remainder = divmod(number, 58)
         encoded = alphabet[remainder] + encoded
-    leading_zeroes = len(raw) - len(raw.lstrip(b"\\0"))
-    return "1" * leading_zeroes + (encoded or ("" if leading_zeroes else "1"))
+    leading_zeroes = len(raw) - len(raw.lstrip(b"\0"))
+    return "1" * leading_zeroes + encoded
 
 
 def derive_libp2p_peer_id(public_key: bytes) -> str:
-    """Derive the canonical base58btc libp2p PeerID for an Ed25519 public key."""
+    """Derive libp2p's identity-multihash PeerID for an Ed25519 public key."""
     if not isinstance(public_key, bytes) or len(public_key) != 32:
         raise PeerBindingError("ED25519_PUBLIC_KEY_INVALID")
-    # libp2p protobuf PublicKey { Type=Ed25519(1), Data=<32-byte key> }
-    protobuf_key = b"\\x08\\x01\\x12\\x20" + public_key
-    # identity multihash (code 0x00) with a one-byte length prefix.
-    return _base58btc(b"\\x00" + bytes((len(protobuf_key),)) + protobuf_key)
+    # protobuf PublicKey { Type=Ed25519(1), Data=<32-byte key> }
+    protobuf_key = b"\x08\x01\x12\x20" + public_key
+    # identity multihash: code 0x00, one-byte digest length, protobuf key.
+    return _base58btc(b"\x00" + bytes((len(protobuf_key),)) + protobuf_key)
 
 
 def canonical_binding_body(binding: dict[str, Any]) -> bytes:
-    import json
-
     body = {
         "issued_at": binding["issued_at"],
         "node_id": binding["node_id"],
@@ -74,7 +71,7 @@ def create_peer_binding(
 ) -> dict[str, Any]:
     if not isinstance(private_key, Ed25519PrivateKey):
         raise PeerBindingError("ED25519_PRIVATE_KEY_REQUIRED")
-    if not _HEX_32.fullmatch(nonce):
+    if not isinstance(nonce, str) or not _HEX_32.fullmatch(nonce):
         raise PeerBindingError("PEER_BINDING_NONCE_INVALID")
     public_key = private_key.public_key().public_bytes(
         encoding=serialization.Encoding.Raw,
@@ -121,6 +118,7 @@ def verify_peer_binding(
         or not isinstance(binding["issued_at"], int)
         or not isinstance(binding["nonce"], str)
         or not _HEX_32.fullmatch(binding["nonce"])
+        or not isinstance(expected_nonce, str)
         or binding["nonce"] != expected_nonce
         or not isinstance(binding["signature"], str)
         or not re.fullmatch(r"[a-f0-9]{128}", binding["signature"])
