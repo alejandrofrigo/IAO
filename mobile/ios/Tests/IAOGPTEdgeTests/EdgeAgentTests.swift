@@ -10,6 +10,16 @@ final class EdgeAgentTests: XCTestCase {
         XCTAssertEqual(decoded["shard_index"] as? Int, 2)
     }
 
+    func testMatchesSharedAndroidAndPythonWireFixture() throws {
+        let encoded = try EdgeProtocolFrame.encode([
+            "shard_index": 2,
+            "type": "edge.shard.fetch"
+        ])
+        let actual = encoded.map { String(format: "%02x", $0) }.joined()
+        let expected = "0000002b7b2273686172645f696e646578223a322c2274797065223a22656467652e73686172642e6665746368227d"
+        XCTAssertEqual(actual, expected)
+    }
+
     func testFrameRejectsTruncation() {
         XCTAssertThrowsError(try EdgeProtocolFrame.decode(Data([0, 0, 0])))
     }
