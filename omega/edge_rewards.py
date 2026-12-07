@@ -492,7 +492,7 @@ class EdgeRewardIssuer:
         try:
             Ed25519PublicKey.from_public_bytes(public_raw).verify(
                 bytes.fromhex(revocation["signature"]),
-                b"IAOGPT_EDGE_RESOURCE_REVOCATION_V1\\0" + canonical_json(body),
+                b"IAOGPT_EDGE_RESOURCE_REVOCATION_V1\0" + canonical_json(body),
             )
         except (InvalidSignature, ValueError):
             raise RewardProtocolError("EDGE_REVOCATION_SIGNATURE_INVALID") from None
@@ -515,8 +515,10 @@ class EdgeRewardIssuer:
             )
             db.execute(
                 """UPDATE assignments SET status='REVOKED'
-                   WHERE target_node_id=? AND status='AWAITING_VERIFICATION'""",
-                (revocation["node_id"],),
+                   WHERE status='AWAITING_VERIFICATION'
+                   AND (target_node_id=? OR assignment_id IN
+                       (SELECT assignment_id FROM assignment_verifiers WHERE verifier_node_id=?))""",
+                (revocation["node_id"], revocation["node_id"]),
             )
             db.execute(
                 """UPDATE challenges SET consumed_at=?
