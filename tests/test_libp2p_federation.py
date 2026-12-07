@@ -176,7 +176,47 @@ def test_authenticated_libp2p_stream_admits_signed_resource_offer(tmp_path):
     response = json.loads(response_raw)
     assert response["type"] == "edge.resource.admitted"
     assert response["status"] == "ACTIVE_LIMITED"
+    assert response["request_id"] == "req-1"
+    from omega.libp2p_federation import verify_admission_receipt, _canonical
+    import hashlib
+    verified = verify_admission_receipt(
+        response["receipt"],
+        expected_issuer_node_id=_node_identity(local_key)[0],
+        expected_subject_node_id=offer["node_id"],
+        expected_offer_sha256=hashlib.sha256(_canonical(offer)).hexdigest(),
+    )
+    assert verified["ok"] is True
+    assert verified["status"] == "ACTIVE_LIMITED"
     assert registry.get(offer["node_id"])["status"] == "ACTIVE_LIMITED"
+
+
+def test_admission_receipt_rejects_tampered_offer_binding():
+    import hashlib
+    from omega.libp2p_federation import (
+        _create_admission_receipt, _node_identity, verify_admission_receipt,
+    )
+    issuer = Ed25519PrivateKey.generate()
+    subject = Ed25519PrivateKey.generate()
+    offer = {
+        "node_id": _node_identity(subject)[0],
+        "public_key": subject.public_key().public_bytes_raw().hex(),
+        "role": "storage",
+    }
+    admitted = {
+        "status": "ACTIVE_LIMITED",
+        "role": "storage",
+        "lease_expires_at": int(time.time()) + 600,
+    }
+    receipt = _create_admission_receipt(
+        issuer, offer, admitted, request_id="a" * 32,
+    )
+    with pytest.raises(ValueError, match="P2P_EDGE_ADMISSION_RECEIPT_BINDING_INVALID"):
+        verify_admission_receipt(
+            receipt,
+            expected_issuer_node_id=_node_identity(issuer)[0],
+            expected_subject_node_id=offer["node_id"],
+            expected_offer_sha256=hashlib.sha256(b"different offer").hexdigest(),
+        )
 
 
 
