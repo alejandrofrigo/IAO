@@ -243,6 +243,7 @@ impl EdgeNode {
 
     pub fn fetch_shard_from_peer(
         &self, peer_id: String, manifest_id: String, shard_index: u32,
+        expected_sha256: String, expected_bytes: u64,
     ) -> Result<Vec<u8>, EdgeNodeError> {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let response = self.request_peer(peer_id, serde_json::json!({
