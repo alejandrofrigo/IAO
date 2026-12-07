@@ -50,9 +50,15 @@ internal class TorOnionPeerBridge(
         val target = parseTarget(address)
         preflightSocks()
         val key = "${target.onion}/${target.peerId}"
-        val bridge = bridges[key] ?: createBridge(key, target).also { created ->
+        val bridge = bridges[key] ?: run {
+            val created = createBridge(key, target)
             val previous = bridges.putIfAbsent(key, created)
-            if (previous != null) created.close()
+            if (previous != null) {
+                created.close()
+                previous
+            } else {
+                created
+            }
         }
         try {
             transport.bootstrapPeer(bridge.multiaddress)
