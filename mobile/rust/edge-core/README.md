@@ -23,9 +23,9 @@ and a shard-transfer request/response protocol. Provider records use an
 in-memory Kademlia store and are not durable global DHT state. Rendezvous
 discovery and verified public bootstrap infrastructure are not yet deployed;
 relay/AutoNAT/DCUtR behaviours are present but independent-network reachability
-is not qualified. Android has a foreground service with an owner-signed
-consent and battery floor; iOS still lacks a persistent background node
-lifecycle. A reported listen address is local listener evidence, not proof of
+is not qualified. The dependent Android foreground-service/battery-consent
+implementation is tracked separately in PR #89 and is not included in this
+server-daemon branch; iOS still lacks a persistent background node lifecycle. A reported listen address is local listener evidence, not proof of
 public reachability or a connected peer. A phone must not be marked connected
 or assimilated from this status alone.
 
