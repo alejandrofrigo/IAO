@@ -14,6 +14,12 @@ final class EdgeAgentTests: XCTestCase {
         XCTAssertThrowsError(try EdgeProtocolFrame.decode(Data([0, 0, 0])))
     }
 
+    func testVaultRejectsQuotaAboveHalfMegabyte() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        XCTAssertThrowsError(try EdgeShardVault(root: root, maxBytes: 500_001))
+    }
+
     func testVaultRequiresConsentAndStoresOnlyDigestVerifiedCiphertext() throws {
         let suite = "iaogpt-edge-tests-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
