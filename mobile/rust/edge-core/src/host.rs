@@ -545,19 +545,6 @@ async fn run_swarm(
                             let _ = swarm.dial(address);
                         }
                     }
-                    Some(HostCommand::Bootstrap(address)) => {
-                        if let Ok(address) = Multiaddr::from_str(&address) {
-                            if let Some((peer, _)) = address.to_string().rsplit_once("/p2p/") {
-                                if let Ok(peer_id) = PeerId::from_str(address.to_string().rsplit('/').next().unwrap_or_default()) {
-                                    if let Ok(peer_addr) = Multiaddr::from_str(peer) {
-                                        swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
-                                        let _ = swarm.behaviour_mut().dht.bootstrap();
-                                    }
-                                }
-                            }
-                            let _ = swarm.dial(address);
-                        }
-                    }
                     Some(HostCommand::Request { peer_id, request, reply }) => {
                         if let Ok(peer) = PeerId::from_str(&peer_id) {
                             pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), reply);
