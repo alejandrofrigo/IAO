@@ -134,7 +134,11 @@ mod tests {
         let store = ShardStore::open(&dir, 500_000).unwrap();
         let data = b"encrypted opaque bytes";
         let hash = hex(&Sha256::digest(data));
-        let manifest = "a".repeat(64);
+        let manifest_json = serde_json::json!({
+            "shards": [{"sha256": hash, "bytes": data.len()}]
+        }).to_string();
+        let manifest = hex(&Sha256::digest(manifest_json.as_bytes()));
+        store.put_manifest(&manifest, &manifest_json).unwrap();
         store.put(&manifest, 0, &hash, data.len() as u64, data).unwrap();
         assert_eq!(store.get(&manifest, 0, &hash, data.len() as u64).unwrap(), data);
         let reopened = ShardStore::open(&dir, 500_000).unwrap();
