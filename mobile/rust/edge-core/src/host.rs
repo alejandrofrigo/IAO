@@ -775,7 +775,10 @@ mod tests {
             "type":"edge.shard.store","manifest":manifest,"shard_index":0,
             "ciphertext":STANDARD.encode(ciphertext)
         });
-        let receipt_response = handle_edge_request(store_request, &PeerId::random(), &identity_seed, &storage);
+        let mut authenticated_seed = [17u8; 32];
+        let authenticated_key = identity::Keypair::ed25519_from_bytes(&mut authenticated_seed).unwrap();
+        let authenticated_peer = authenticated_key.public().to_peer_id();
+        let receipt_response = handle_edge_request(store_request, &authenticated_peer, &identity_seed, &storage);
         assert_eq!(receipt_response["type"], "edge.shard.receipt");
         let receipt = receipt_response["receipt"].to_string();
         let own = SigningKey::from_bytes(&[17u8; 32]);
