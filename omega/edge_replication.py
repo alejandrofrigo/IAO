@@ -210,30 +210,83 @@ async def replicate_to_peers(
     manifest: dict[str, Any], shards: list[bytes], peers: list[Any], *,
     send_shard: Any, desired_replicas: int = 2,
 ) -> dict[str, Any]:
-    """Fan out opaque shard ciphertext; send_shard(peer, manifest, index, bytes) returns receipt."""
+    """Fan out ciphertext and accept only signed receipts bound to each peer identity.
+
+    send_shard(peer, manifest, index, ciphertext) must return the result from
+    store_shard_on_peer: {attestation: {node_id, public_key}, receipt: signed_receipt}.
+    """
     checked = verify_manifest(manifest)
-    if not checked.get("ok") or len(shards) != manifest["shard_count"]:
+    if not checked.get("ok") or not isinstance(shards, list) or len(shards) != manifest["shard_count"]:
         raise ValueError("EDGE_REPLICATION_INPUT_INVALID")
     if not isinstance(desired_replicas, int) or isinstance(desired_replicas, bool) or not 1 <= desired_replicas <= 32:
         raise ValueError("EDGE_REPLICATION_FACTOR_INVALID")
     unique_peers = list(dict.fromkeys(peers))
     if len(unique_peers) < desired_replicas:
         raise ValueError("EDGE_REPLICATION_PEER_COUNT_INSUFFICIENT")
+    manifest_id = EdgeShardReplicationRegistry.manifest_id(manifest)
     outcomes = []
     for index, shard in enumerate(shards):
+        expected = manifest["shards"][index]
+        if (not isinstance(shard, bytes) or len(shard) != expected["bytes"]
+                or hashlib.sha256(shard).hexdigest() != expected["sha256"]):
+            raise ValueError("EDGE_REPLICATION_SHARD_INTEGRITY_INVALID")
         successful = []
+        seen_nodes = set()
         for peer in unique_peers:
             try:
-                receipt = await send_shard(peer, manifest, index, shard)
-                if not isinstance(receipt, dict) or receipt.get("status") != "AVAILABLE":
+                result = await send_shard(peer, manifest, index, shard)
+                attestation = result.get("attestation") if isinstance(result, dict) else None
+                receipt = result.get("receipt") if isinstance(result, dict) else None
+                if not isinstance(attestation, dict) or not isinstance(receipt, dict):
                     continue
-                successful.append({"peer": str(peer), "receipt": receipt})
+                node_id = attestation.get("node_id")
+                public_hex = attestation.get("public_key")
+                if (not isinstance(node_id, str) or not isinstance(public_hex, str)
+                        or node_id in seen_nodes):
+                    continue
+                public = bytes.fromhex(public_hex)
+                if (receipt.get("peer_id") != node_id
+                        or receipt.get("manifest_id") != manifest_id
+                        or receipt.get("shard_index") != index
+                        or receipt.get("shard_sha256") != expected["sha256"]
+                        or not verify_replica_receipt(receipt, expected_public_key=public)):
+                    continue
+                seen_nodes.add(node_id)
+                successful.append({"peer": str(peer), "node_id": node_id, "receipt": receipt})
                 if len(successful) >= desired_replicas:
                     break
             except Exception:
                 continue
         outcomes.append({"shard_index": index, "replicas": successful,
                          "healthy": len(successful) >= desired_replicas})
-    return {"manifest_id": EdgeShardReplicationRegistry.manifest_id(manifest),
-            "desired_replicas": desired_replicas, "shards": outcomes,
-            "healthy": all(item["healthy"] for item in outcomes)}
+    return {"manifest_id": manifest_id, "desired_replicas": desired_replicas,
+            "shards": outcomes, "healthy": all(item["healthy"] for item in outcomes)}
+
+
+async def retrieve_shard_from_peers(
+    manifest: dict[str, Any], shard_index: int, peers: list[Any], *,
+    fetch_shard: Any,
+) -> dict[str, Any]:
+    """Retrieve a verified ciphertext replica; never decrypt on storage peers."""
+    checked = verify_manifest(manifest)
+    if not checked.get("ok") or not isinstance(shard_index, int) or isinstance(shard_index, bool):
+        raise ValueError("EDGE_RETRIEVAL_REQUEST_INVALID")
+    if not 0 <= shard_index < manifest["shard_count"]:
+        raise ValueError("EDGE_RETRIEVAL_INDEX_INVALID")
+    entry = manifest["shards"][shard_index]
+    failures = []
+    for peer in dict.fromkeys(peers):
+        try:
+            result = await fetch_shard(peer, EdgeShardReplicationRegistry.manifest_id(manifest), shard_index)
+            attestation = result.get("attestation") if isinstance(result, dict) else None
+            ciphertext = result.get("ciphertext") if isinstance(result, dict) else None
+            if (not isinstance(attestation, dict) or not isinstance(ciphertext, bytes)
+                    or len(ciphertext) != entry["bytes"]
+                    or hashlib.sha256(ciphertext).hexdigest() != entry["sha256"]):
+                failures.append(str(peer))
+                continue
+            return {"ciphertext": ciphertext, "peer": str(peer),
+                    "node_id": attestation.get("node_id"), "verified": True}
+        except Exception:
+            failures.append(str(peer))
+    raise FileNotFoundError("EDGE_NO_VERIFIED_REPLICA:" + ",".join(failures[:16]))
