@@ -712,7 +712,9 @@ mod tests {
         let own = SigningKey::from_bytes(&[17u8; 32]);
         let own_public = own.verifying_key().to_bytes();
         let own_public_hex = own_public.iter().map(|b|format!("{b:02x}")).collect::<String>();
-        let own_node_id = format!("{:x}", Sha256::digest(own_public));
+        let mut own_seed = [17u8; 32];
+        let own_libp2p = identity::Keypair::ed25519_from_bytes(&mut own_seed).unwrap();
+        let own_node_id = own_libp2p.public().to_peer_id().to_string();
         let manifest_id = format!("{:x}", Sha256::digest(&canonical));
         assert!(crate::verify_replica_receipt(
             receipt, own_public_hex, manifest_id, 0, shard_hash.clone(), own_node_id
