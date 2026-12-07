@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 
@@ -8,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.libp2p_federation import (
     PROTOCOL_ID,
+    open_verified_stream,
     _hello,
     _node_identity,
     _verify_document,
@@ -69,3 +71,13 @@ def test_native_protocol_rejects_expired_timestamp():
     stale = _sign_document(key, unsigned)
     with pytest.raises(ValueError, match="P2P_HANDSHAKE_TIMESTAMP_INVALID"):
         _verify_document(stale, expected_peer_id="peer-1")
+
+
+def test_native_dial_requires_explicit_local_consent():
+    async def attempt():
+        await open_verified_stream(
+            None, None, Ed25519PrivateKey.generate(), [], consent=False,
+        )
+
+    with pytest.raises(ValueError, match="P2P_LOCAL_CONSENT_REQUIRED"):
+        asyncio.run(attempt())
