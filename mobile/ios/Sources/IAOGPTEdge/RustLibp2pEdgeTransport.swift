@@ -25,7 +25,7 @@ public final class RustLibp2pEdgeTransport: EdgeP2PTransport {
         try node.startNode()
     }
 
-    public func enableStorageAfterOwnerConsent(
+    public func status() -> EdgeNodeStatus {\n        node.status()\n    }\n\n    public func enableStorageAfterOwnerConsent(
         offeredBytes: UInt64,
         trustedManifestKeyHex: String
     ) throws {
