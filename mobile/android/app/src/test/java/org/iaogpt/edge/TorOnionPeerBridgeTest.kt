@@ -3,6 +3,7 @@ package org.iaogpt.edge
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.net.ServerSocket
 
 class TorOnionPeerBridgeTest {
     private val onion = "a".repeat(56) + ".onion"
@@ -33,6 +34,30 @@ class TorOnionPeerBridgeTest {
     fun rejectsUnqualifiedAddressSchemes() {
         assertThrows(IllegalArgumentException::class.java) {
             TorOnionPeerBridge.parseTarget("http://$onion/$peerId")
+        }
+    }
+
+    @Test
+    fun verifiesLocalOrbotSocks5NoAuthHandshake() {
+        ServerSocket(0).use { server ->
+            val responder = Thread {
+                server.accept().use { socket ->
+                    val greeting = ByteArray(3)
+                    var offset = 0
+                    while (offset < greeting.size) {
+                        val count = socket.getInputStream().read(greeting, offset, greeting.size - offset)
+                        check(count > 0)
+                        offset += count
+                    }
+                    check(greeting.contentEquals(byteArrayOf(5, 1, 0)))
+                    socket.getOutputStream().write(byteArrayOf(5, 0))
+                    socket.getOutputStream().flush()
+                }
+            }
+            responder.start()
+            TorOnionPeerBridge(socksPort = server.localPort).verifySocksProxyAvailable()
+            responder.join(3000)
+            check(!responder.isAlive)
         }
     }
 }
