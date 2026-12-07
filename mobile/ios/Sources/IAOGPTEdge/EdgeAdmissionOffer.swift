@@ -8,6 +8,9 @@ public struct VerifiedStorageAdmission {
     public let storageBytes: UInt64
     public let ownerPublicKeyHex: String
     public let expiresAt: Int64
+    public let bandwidthBps: UInt64
+    public let batteryOptIn: Bool
+    public let batteryMinPercent: Int
 }
 
 public enum EdgeAdmissionOfferError: Error {
@@ -31,11 +34,14 @@ public enum EdgeResourceOffer {
         nowSeconds: Int64 = Int64(Date().timeIntervalSince1970),
         leaseSeconds: Int64 = 3600,
         storageBytes: UInt64 = 500_000,
-        batteryMinPercent: Int = 35
+        batteryMinPercent: Int = 35,
+        bandwidthBps: UInt64 = 0,
+        batteryOptIn: Bool = false
     ) throws -> Data {
         guard seed.count == 32, leaseSeconds >= 60, leaseSeconds <= 604_800,
               storageBytes > 0, storageBytes <= 500_000,
-              (0...100).contains(batteryMinPercent) else {
+              (0...100).contains(batteryMinPercent),
+              bandwidthBps <= 10_000_000_000 else {
             throw EdgeAdmissionOfferError.invalidPolicy
         }
         let privateKey = try Curve25519.Signing.PrivateKey(rawRepresentation: seed)
@@ -49,8 +55,9 @@ public enum EdgeResourceOffer {
             "storage_bytes": storageBytes,
             "memory_bytes": 0,
             "cpu_percent": 0,
-            "bandwidth_bps": 0,
+            "bandwidth_bps": bandwidthBps,
             "battery_min_percent": batteryMinPercent,
+            "battery_opt_in": batteryOptIn,
             "consent": true,
             "compute_opt_in": false,
             "issued_at": nowSeconds,
@@ -85,7 +92,7 @@ public enum EdgeResourceOffer {
         let required: Set<String> = [
             "schema", "version", "node_id", "public_key", "role", "storage_bytes",
             "memory_bytes", "cpu_percent", "bandwidth_bps", "battery_min_percent",
-            "consent", "compute_opt_in", "issued_at", "expires_at", "nonce",
+            "battery_opt_in", "consent", "compute_opt_in", "issued_at", "expires_at", "nonce",
             "remote_code_execution", "private_data_access", "signature"
         ]
         guard Set(document.keys) == required,
@@ -98,7 +105,8 @@ public enum EdgeResourceOffer {
               boolean(document["private_data_access"]) == false,
               integer(document["memory_bytes"]) == 0,
               integer(document["cpu_percent"]) == 0,
-              integer(document["bandwidth_bps"]) == 0,
+              let bandwidth = integer(document["bandwidth_bps"]), bandwidth >= 0, bandwidth <= 10_000_000_000,
+              let batteryOptIn = boolean(document["battery_opt_in"]),
               let storage = integer(document["storage_bytes"]), storage > 0, storage <= 500_000,
               let battery = integer(document["battery_min_percent"]), (0...100).contains(battery),
               let issued = integer(document["issued_at"]),
@@ -130,7 +138,10 @@ public enum EdgeResourceOffer {
             nodeID: nodeID,
             storageBytes: UInt64(storage),
             ownerPublicKeyHex: publicHex,
-            expiresAt: expires
+            expiresAt: expires,
+            bandwidthBps: UInt64(bandwidth),
+            batteryOptIn: batteryOptIn,
+            batteryMinPercent: Int(battery)
         )
     }
 }
