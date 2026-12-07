@@ -1,0 +1,73 @@
+# ADR-010: Global mobile and heterogeneous edge-node assimilation
+
+Status: proposed protocol contract; implementation and worldwide operation are not yet verified.
+
+## Objective
+
+IAOGPT must continuously discover and automatically assimilate compatible nodes across a heterogeneous peer-to-peer network: Android and iOS phones, desktops, laptops, home servers, and other voluntarily participating devices. There is no mandatory central registry or central admission authority.
+
+"Automatic assimilation" means that the network performs discovery, protocol negotiation, cryptographic verification, quota negotiation, and provisional membership without a human approving each peer one by one. It does not mean silently taking storage, battery, CPU, bandwidth, files, or compute from a device. Each device's owner/operator enables the node client once and publishes a signed, revocable resource offer. Thereafter compatible peers can be admitted automatically under that offer.
+
+## Membership state machine
+
+1. DISCOVERED_UNVERIFIED: a DHT, mDNS/local-network, QR/bootstrap, onion directory, or signed peer exchange reveals a candidate. This state grants no trust or resources.
+2. CRYPTOGRAPHICALLY_VERIFIED: the candidate proves possession of its Ed25519 key, binds the application identity to its transport identity, passes a fresh nonce challenge, and presents a current signed node manifest.
+3. OFFER_VERIFIED: the node manifest carries explicit opt-in, supported protocol versions, platform class, lease expiry, resource ceilings, supported storage/compute roles, and a revocation key.
+4. AUTO_ADMITTED: the local policy verifies the offer and automatically adds the peer to the federated membership inventory. No central operator approval is needed.
+5. ACTIVE_LIMITED: only the capabilities and resource ceilings in the signed offer may be used. Storage-only peers receive no compute tasks. Compute tasks require a separate declared capability and execution sandbox.
+6. PAUSED / REVOKED / EXPIRED / QUARANTINED: participation stops immediately on revocation, lease expiry, failed re-verification, quota breach, or protocol/security failure. Re-entry requires a fresh signed offer and handshake.
+
+Discovery is open; membership verification is automatic; resource use is constrained by the peer's signed offer. A peer cannot grant itself additional permissions by advertising them.
+
+## Mobile edge-node profile
+
+The first mobile profile is deliberately storage-first and low-power:
+
+- Store opaque, authenticated-encrypted IAOGPT data shards only; never execute a received shard as code.
+- Use independently encrypted chunks with content hashes, authenticated metadata, versioning, and signed manifests.
+- Keep decryption keys separate from shard storage; a storage peer must not be able to reconstruct the complete model or read plaintext.
+- Replicate shards across independently identified peers and maintain a repair plan for churn/offline devices.
+- Enforce per-node maximum bytes, maximum shard size, maximum concurrent transfers, bandwidth ceilings, and lease duration.
+- Default to charging/Wi-Fi/idle windows where the platform exposes those signals; allow the user to pause or revoke at any time.
+- Do not request contacts, photos, messages, location, microphone, camera, or unrelated file access.
+- Do not assume iOS/Android background execution is permanent. Mobile peers are intermittent; availability leases and replication must tolerate sleep, OS suspension, uninstall, and network changes.
+
+Compute participation is an independent opt-in role. It requires a declared workload class, bounded CPU/RAM/time/network budgets, a sandbox with no ambient filesystem or credential access, and an abort path. Storage-only peers never run compute.
+
+## Automatic discovery and admission
+
+The node client periodically performs bounded peer discovery through available transports: libp2p DHT, peer exchange, local discovery where supported, and Tor/onion bootstrap. Multiple independent bootstrap paths are preferred so no single directory is authoritative. DHT records are hints, not trust roots.
+
+For each candidate, the client automatically:
+- deduplicates by cryptographic node identity;
+- validates protocol version and public-key binding;
+- performs a fresh challenge-response and checks lease/replay protection;
+- verifies the signed resource offer and explicit opt-in;
+- negotiates the intersection of supported capabilities and quotas;
+- writes a durable, auditable membership record;
+- starts only the roles included in the signed offer;
+- periodically revalidates the peer and withdraws it on expiry or failure.
+
+No central allowlist is required for public auto-admission when the peer's own signed offer is valid and the local node policy allows that protocol/capability class. Local policy can still deny malicious, incompatible, abusive, or over-quota peers.
+
+## Cryptographic shard format
+
+A future shard transport must use an authenticated-encryption construction from a maintained cryptographic library, unique nonces, key separation, signed manifests, content-addressed integrity checks, and versioned format identifiers. The protocol must not invent cryptography. Each shard is encrypted before leaving the source node. Transport encryption is additional protection, not a substitute for at-rest encryption.
+
+The network must not publish secret keys, API credentials, operator identity material, or personal data as model shards. Model updates are signed and versioned; a peer accepts only shards matching a verified manifest and local quota.
+
+## Acceptance tests required before production claims
+
+- Two or more independent node clients discover each other without a central registry.
+- A valid signed opt-in offer is automatically admitted without manual per-peer approval.
+- A candidate without opt-in, with a forged signature, replayed nonce, expired lease, mismatched transport identity, or invalid quota is rejected/quarantined.
+- A storage-only phone profile stores encrypted shards and cannot decrypt or execute them.
+- Quota enforcement rejects oversized shards and stops transfers at byte/bandwidth ceilings.
+- Revocation, expiry, app uninstall, offline churn, and restart remove stale routes and trigger replica repair.
+- Android and iOS builds pass platform-specific permission, background-execution, battery, and storage tests.
+- A multi-node test proves shard reconstruction from independent replicas and verifies hashes/signatures.
+- A load test measures discovery, churn, replication, and resource overhead before scaling claims are made.
+
+## Current repository boundary
+
+The existing repository already has unverified DHT discovery, Ed25519 libp2p handshake, signed GPT capability manifests, and explicit-consent federation paths. Those are useful foundations, but they do not yet constitute this mobile shard protocol. There is no verified Android/iOS edge-node application, encrypted shard data plane, global automatic admission across public nodes, or measured million-node network. This ADR defines the target contract and the evidence required to claim it.
