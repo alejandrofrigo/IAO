@@ -553,18 +553,18 @@ async fn run_swarm(
             }
             event = swarm.select_next_some() => {
                 match event {
-                    SwarmEvent::Behaviour(request_response::Event::Message {
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
                         peer, message: request_response::Message::Request { request, channel, .. }
-                    }) => {
+                    })) => {
                         let response = handle_edge_request(request, &peer, &identity_seed, &storage);
                         let _ = swarm.behaviour_mut().edge.send_response(channel, response);
                     }
-                    SwarmEvent::Behaviour(request_response::Event::Message {
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
                         message: request_response::Message::Response { request_id, response }, ..
-                    }) => {
+                    })) => {
                         if let Some(reply) = pending.remove(&request_id) { let _ = reply.send(Ok(response)); }
                     }
-                    SwarmEvent::Behaviour(request_response::Event::OutboundFailure { request_id, .. }) => {
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::OutboundFailure { request_id, .. })) => {
                         if let Some(reply) = pending.remove(&request_id) { let _ = reply.send(Err(())); }
                     }
                     SwarmEvent::ConnectionEstablished { .. } => {
