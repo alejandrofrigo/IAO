@@ -1,6 +1,5 @@
 package org.iaogpt.edge
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
@@ -36,8 +35,10 @@ class EdgeNodeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action ?: ACTION_START) {
             ACTION_START -> {
-                startVisibleForeground()
-                if (!restoreConsentedNode(startId)) return START_NOT_STICKY
+                if (!nodeReady) {
+                    startVisibleForeground()
+                    if (!restoreConsentedNode(startId)) return START_NOT_STICKY
+                }
                 publishStatus()
                 return START_STICKY
             }
