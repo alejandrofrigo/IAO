@@ -3,11 +3,13 @@ on:
   pull_request:
     paths:
       - "mobile/ios/**"
+      - "mobile/rust/edge-core/**"
       - ".github/workflows/ios-edge-client.yml"
   push:
     branches: [main, 'feat/**']
     paths:
       - "mobile/ios/**"
+      - "mobile/rust/edge-core/**"
       - ".github/workflows/ios-edge-client.yml"
 permissions:
   contents: read
@@ -16,6 +18,11 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Test iOS edge client core
-        working-directory: mobile/ios
-        run: swift test
+      - name: Install Rust Apple targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - name: Link shared Rust core into iOS package
+        run: bash mobile/ios/scripts/build-rust-xcframework.sh
+      - name: Test linked iOS edge client
+        run: swift test --package-path mobile/ios
