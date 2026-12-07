@@ -21,7 +21,7 @@ jobs:
       - name: Install Rust Apple targets
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios,aarch64-apple-darwin,x86_64-apple-darwin
       - name: Link shared Rust core into iOS package
         run: bash mobile/ios/scripts/build-rust-xcframework.sh
       - name: Test linked iOS edge client
