@@ -652,7 +652,24 @@ async fn run_swarm(
                             pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
                         } else { let _ = reply.send(Err(())); }
                     }
-                    Some(HostCommand::Reannounce) => {}
+                    Some(HostCommand::Reannounce) => {
+                        // Storage may be enabled after peers are already connected.
+                        // Re-announce the verified local inventory immediately instead
+                        // of waiting for a future ConnectionEstablished event.
+                        let config = storage.lock().ok().and_then(|guard| guard.clone());
+                        if let Some(config) = config {
+                            if let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) {
+                                if let Ok(shards) = store.verified_shards(&config.trusted_manifest_key) {
+                                    for (manifest_id, shard_index) in shards {
+                                        let key = kad::RecordKey::new(
+                                            &shard_provider_key(&manifest_id, shard_index)
+                                        );
+                                        let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Some(HostCommand::FindProviders { key, reply }) => {
                         let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
                         provider_queries.insert(query, reply);
