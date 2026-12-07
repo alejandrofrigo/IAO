@@ -137,6 +137,8 @@ mod tests {
         let manifest = "a".repeat(64);
         store.put(&manifest, 0, &hash, data.len() as u64, data).unwrap();
         assert_eq!(store.get(&manifest, 0, &hash, data.len() as u64).unwrap(), data);
+        let reopened = ShardStore::open(&dir, 500_000).unwrap();
+        assert_eq!(reopened.verified_shards().unwrap(), vec![(manifest.clone(), 0)]);
         assert!(matches!(store.put(&manifest, 1, &"b".repeat(64), 100, data), Err(StoreError::Invalid)));
         assert!(matches!(ShardStore::open(&dir, 500_001), Err(StoreError::Quota)));
         let _ = fs::remove_dir_all(dir);
