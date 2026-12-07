@@ -1,6 +1,7 @@
 package org.iaogpt.edge
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -25,6 +26,19 @@ class EdgeAdmissionOfferVerifierTest {
         assertEquals(1_000_000L, verified.bandwidthBps)
         assertEquals(true, verified.batteryOptIn)
         assertEquals(35, verified.batteryMinPercent)
+    }
+
+    @Test fun defaultStorageOfferDoesNotGrantNetworkOrBatteryUse() {
+        val offer = EdgeResourceOffer.createStorageOffer(
+            ByteArray(32) { it.toByte() },
+            nowSeconds = 1_800_000_000,
+            nonce = "55".repeat(32),
+        )
+        val verified = EdgeAdmissionOfferVerifier.verifyStorageOffer(
+            EdgeResourceOffer.encodeOffer(offer), nowSeconds = 1_800_000_001
+        )
+        assertEquals(0L, verified.bandwidthBps)
+        assertFalse(verified.batteryOptIn)
     }
 
     @Test fun rejectsTamperedOfferAndExpiredLease() {
