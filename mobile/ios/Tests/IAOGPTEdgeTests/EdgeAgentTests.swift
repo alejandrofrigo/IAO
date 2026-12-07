@@ -22,7 +22,7 @@ final class EdgeAgentTests: XCTestCase {
             "stored_at": 1_800_000_000
         ]
         let canonical = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
-        var message = Data("IAOGPT_EDGE_REPLICA_RECEIPT_V1\\0".utf8)
+        var message = Data("IAOGPT_EDGE_REPLICA_RECEIPT_V1\0".utf8)
         message.append(canonical)
         let signature = try privateKey.signature(for: message)
         var receipt = body
