@@ -798,7 +798,7 @@ mod tests {
         while sender.status().active_connections == 0 && std::time::Instant::now() < deadline {
             thread::sleep(Duration::from_millis(25));
         }
-        assert!(sender.status().active_connections > 0, "two S warms establish an authenticated connection");
+        assert!(sender.status().active_connections > 0, "two Swarms establish an authenticated connection");
 
         let receipt = sender.store_shard_on_peer(
             receiver_status.peer_id.clone(), manifest_json, 0, ciphertext.to_vec()
