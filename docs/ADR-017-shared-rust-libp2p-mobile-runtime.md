@@ -52,6 +52,14 @@ The FFI surface must be narrow and versioned. It must not expose raw private key
 5. Wire Android and iOS app lifecycle to the Rust host, then run real device-to-device store/fetch/receipt tests across independent networks.
 6. Only after cross-platform physical-device qualification, enable automatic shard exchange for opted-in devices.
 
+## Implementation progress (2026-12-07)
+
+- Implemented the shared Rust crate with UniFFI proc-macro exports for framing, storage quota, node lifecycle and status.
+- Implemented a real Tokio-backed libp2p Swarm with TCP/Noise/Yamux and QUIC, Identify and Ping, multiaddress dialing, clean stop/join, and a stable PeerID derived from the owner's Ed25519 seed.
+- CI now runs Rust formatting, unit tests, release checks, builds the host library, generates Kotlin and Swift UniFFI source bindings, and publishes those generated sources as a workflow artifact.
+- The Kotlin and Swift application targets do not yet load the generated bindings or a platform-native Rust binary. Cross-compilation, application linking, relay/discovery/NAT traversal and physical-device transfer remain open gates.
+- The current UniFFI constructor accepts a 32-byte seed in process memory. Platform Keystore/Keychain-backed signing without exposing/exporting the seed remains a required security hardening step before production use.
+
 ## Required CI and device gates
 
 - Pin Rust toolchain, libp2p and UniFFI versions; commit Cargo.lock.
