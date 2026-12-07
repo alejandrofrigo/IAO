@@ -122,7 +122,7 @@ object EdgeResourceOffer {
     ): Map<String, Any> {
         require(seed.size == 32) { "EDGE_IDENTITY_SEED_INVALID" }
         require(leaseSeconds in 60..604800) { "EDGE_OFFER_LEASE_INVALID" }
-        require(storageBytes in 0..500_000) { "EDGE_OFFER_STORAGE_LIMIT_INVALID" }
+        require(storageBytes in 1..500_000) { "EDGE_OFFER_STORAGE_LIMIT_INVALID" }
         require(batteryMinPercent in 0..100) { "EDGE_OFFER_BATTERY_LIMIT_INVALID" }
         require(bandwidthBps in 0..10_000_000_000L) { "EDGE_OFFER_BANDWIDTH_LIMIT_INVALID" }
         require(nonce.matches(Regex("^[a-f0-9]{64}$"))) { "EDGE_OFFER_NONCE_INVALID" }
