@@ -723,7 +723,7 @@ async fn run_swarm(
                         let config = storage.lock().ok().and_then(|guard| guard.clone());
                         if let Some(config) = config {
                             if let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) {
-                                if let Ok(shards) = store.verified_shards() {
+                                if let Ok(shards) = store.verified_shards(&config.trusted_manifest_key) {
                                     for (manifest_id, shard_index) in shards {
                                         let key = kad::RecordKey::new(
                                             &shard_provider_key(&manifest_id, shard_index)
