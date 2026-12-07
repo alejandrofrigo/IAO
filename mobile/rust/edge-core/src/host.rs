@@ -203,7 +203,7 @@ impl EdgeNode {
 
     /// Dials a peer using a complete libp2p multiaddress.
     pub fn bootstrap_peer(&self, multiaddr: String) -> Result<(), EdgeNodeError> {
-        let address = Multiaddr::from_str(&multiaddr).map_err(|_| EdgeNodeError::InvalidMultiaddr)?;
+        Multiaddr::from_str(&multiaddr).map_err(|_| EdgeNodeError::InvalidMultiaddr)?;
         if !multiaddr.contains("/p2p/") { return Err(EdgeNodeError::InvalidMultiaddr); }
         let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
         state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?
