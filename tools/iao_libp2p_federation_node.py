@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Persistent libp2p DHT node with native IAOGPT federation admission."""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from omega.federation_identity import load_or_create_key
+from omega.libp2p_discovery import (
+    DEFAULT_BOOTSTRAP,
+    _load_or_create_identity,
+    _peer_record,
+    _state_dir,
+    persist_discovered_peers,
+)
+from omega.libp2p_federation import (
+    PROTOCOL_ID,
+    open_verified_stream,
+    register_protocol,
+)
+
+STOP = False
+INTERVAL = max(60, min(int(os.environ.get("IAO_LIBP2P_INTERVAL_SECONDS", "300")), 3600))
+PORT = max(1024, min(int(os.environ.get("IAO_LIBP2P_PORT", "4001")), 65535))
+MAX_PEERS = 100
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _stop(signum, _frame):
+    global STOP
+    STOP = True
+
+
+def _write_report(state: Path, report: dict) -> None:
+    path = state / "federation" / "libp2p" / "federation-report.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    with temporary.open("w", encoding="utf-8") as handle:
+        os.chmod(temporary, 0o600)
+        json.dump(report, handle, ensure_ascii=False, sort_keys=True, indent=2)
+        handle.write("\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+    os.chmod(path, 0o600)
+
+
+async def _run():
+    import trio
+    from multiaddr import Multiaddr
+    from libp2p import new_host
+    from libp2p.identity_utils import (
+        create_identity_from_seed, load_identity, save_identity,
+    )
+    from libp2p.kad_dht.kad_dht import DHTMode, KadDHT
+    from libp2p.tools.anyio_service import background_trio_service
+    from libp2p.tools.utils import info_from_p2p_addr
+
+    state_root = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao")).expanduser()
+    p2p_state = state_root / "federation" / "libp2p"
+    p2p_state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    identity_path = p2p_state / "peer-identity.key"
+    key_pair = _load_or_create_identity(
+        identity_path, create_identity_from_seed, load_identity, save_identity,
+    )
+    app_key = load_or_create_key(state_root / "federation-node-ed25519.key")
+    # Only protocol-level capabilities are advertised until an actual local
+    # reasoning provider is configured and connected to a bounded handler.
+    capabilities = ["federation.identity", "federation.capabilities"]
+    host = new_host(key_pair=key_pair)
+    register_protocol(host, app_key, capabilities)
+
+    bootstrap_connected = 0
+    verified = {}
+    failed = {}
+    listen = Multiaddr(f"/ip4/0.0.0.0/tcp/{PORT}")
+    async with host.run(listen_addrs=[listen]):
+        for address in DEFAULT_BOOTSTRAP:
+            try:
+                info = info_from_p2p_addr(Multiaddr(address))
+                host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
+                with trio.fail_after(10):
+                    await host.connect(info)
+                bootstrap_connected += 1
+            except Exception:
+                continue
+
+        dht = KadDHT(host, DHTMode.SERVER, enable_random_walk=True)
+        async with background_trio_service(dht):
+            while not STOP:
+                try:
+                    with trio.fail_after(30):
+                        await dht.refresh_routing_table()
+                except Exception:
+                    pass
+                discovered = {}
+                for bucket in dht.routing_table.buckets:
+                    for peer_id in bucket.peer_ids():
+                        if len(discovered) >= MAX_PEERS:
+                            break
+                        record = _peer_record(peer_id, host.get_peerstore().addrs(peer_id))
+                        if record:
+                            discovered[record["peer_id"]] = (peer_id, record)
+                persist_discovered_peers(
+                    [item[1] for item in discovered.values()], state_dir=p2p_state,
+                )
+                cycle_verified = 0
+                cycle_failed = 0
+                for peer_text, (peer_id, record) in discovered.items():
+                    if STOP:
+                        break
+                    if peer_text == str(host.get_id()):
+                        continue
+                    try:
+                        with trio.fail_after(15):
+                            stream, attestation = await open_verified_stream(
+                                host, peer_id, app_key, capabilities,
+                            )
+                            await stream.close()
+                        verified[peer_text] = {
+                            **record,
+                            "status": "PROTOCOL_VERIFIED",
+                            "application_node_id": attestation["node_id"],
+                            "application_public_key": attestation["public_key"],
+                            "capabilities": attestation["capabilities"],
+                            "negotiated_capabilities": attestation["negotiated_capabilities"],
+                            "consent": True,
+                            "last_verified": _now(),
+                            "enrollment_performed": False,
+                            "reasoning_verified": False,
+                        }
+                        cycle_verified += 1
+                    except Exception as exc:
+                        failed[peer_text] = {
+                            "status": "UNVERIFIED",
+                            "reason": type(exc).__name__,
+                            "last_attempt": _now(),
+                        }
+                        cycle_failed += 1
+                report = {
+                    "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
+                    "updated_at": _now(),
+                    "protocol": PROTOCOL_ID,
+                    "peer_id": str(host.get_id()),
+                    "listen_addresses": [str(item) for item in host.get_addrs()],
+                    "dht_mode": "SERVER",
+                    "bootstrap_connected": bootstrap_connected,
+                    "dht_peers_discovered": len(discovered),
+                    "protocol_verified_peers": len(verified),
+                    "failed_handshakes_this_cycle": cycle_failed,
+                    "verified_this_cycle": cycle_verified,
+                    "peers": list(verified.values())[-MAX_PEERS:],
+                    "unverified": failed,
+                    "automatic_enrollment": False,
+                    "reasoning_exchange_verified": False,
+                    "remote_code_execution": False,
+                }
+                _write_report(state_root, report)
+                for _ in range(INTERVAL):
+                    if STOP:
+                        break
+                    await trio.sleep(1)
+
+
+def main() -> int:
+    import trio
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+    try:
+        trio.run(_run)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
