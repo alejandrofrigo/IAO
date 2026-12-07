@@ -17,11 +17,12 @@ When a device owner pauses or revokes storage participation, IAOGPT must be able
 ## Safety and semantics
 
 - Revocation never requires a central authority.
-- It does not erase ciphertext replicas automatically; it prevents the admitting peer from treating the device as active or assigning it new shards. Replica deletion requires a separate authenticated deletion protocol.
+- The shard-placement sender now checks its local admission registry for the target peer's full public-key-derived identity, ACTIVE_LIMITED status, storage role and offered byte ceiling before sending a new shard. A revoked or expired target is rejected before the ciphertext frame is sent.
+- It does not erase ciphertext replicas automatically; replica deletion requires a separate authenticated deletion protocol.
 - Acknowledgement from one peer proves only that peer's local registry was updated. It does not prove that every peer in the network has received the revocation.
 - Offline peers learn about revocation only when the device or another trusted peer can deliver the signed document. Existing leases still bound stale admission.
 - Mobile clients currently expose signing primitives only. The Android/iOS transport seam is not connected to a production native libp2p host, so this commit does not claim delivery from a physical phone.
 
 ## Verification
 
-Python tests cover signature tampering, authenticated peer identity binding, local registry revocation and signed acknowledgement. Android and iOS unit tests validate that each platform produces verifiable documents using the shared protocol domain separator and canonical JSON.
+Python tests cover signature tampering, authenticated peer identity binding, local registry revocation, signed acknowledgement, and rejection of new shard assignments to revoked or unadmitted peers. Android and iOS unit tests validate that each platform produces verifiable documents using the shared protocol domain separator and canonical JSON.
