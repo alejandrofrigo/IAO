@@ -706,6 +706,11 @@ async fn run_swarm(
                         }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
+                        id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FinishedWithNoAdditionalRecord { .. })), ..
+                    })) => {
+                        if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Ok(Vec::new())); }
+                    }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
                         id, result: kad::QueryResult::GetProviders(Err(_)), ..
                     })) => {
                         if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
