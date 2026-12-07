@@ -334,7 +334,10 @@ mod tests {
 
     #[test]
     fn constructor_rejects_invalid_seed_length() {
-        assert!(matches!(EdgeNode::new(vec![1; 31]), Err(EdgeNodeError::InvalidIdentitySeed)));
+        assert!(matches!(
+            EdgeNode::new(vec![1; 31]),
+            Err(EdgeNodeError::InvalidIdentitySeed)
+        ));
     }
 
     #[test]
