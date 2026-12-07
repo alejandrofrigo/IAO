@@ -17,6 +17,7 @@ def test_systemd_api_worker_and_p2p_share_persistent_state_contract():
     api = (ROOT / "deploy/systemd/iaogpt-api.service").read_text()
     worker = (ROOT / "deploy/systemd/iaogpt-worker.service").read_text()
     edge = (ROOT / "deploy/systemd/iaogpt-edge-node.service").read_text()
+    onion_publish = (ROOT / "deploy/systemd/iaogpt-onion-publish.service").read_text()
     assert "IAO_STATE_DIR=/var/lib/iao" in api
     assert "IAO_STATE_DIR=/var/lib/iao" in worker
     assert "IAO_STATE_DIR=/var/lib/iao-edge" in edge
@@ -27,6 +28,8 @@ def test_systemd_api_worker_and_p2p_share_persistent_state_contract():
     assert "IAO_P2P_TCP_LISTEN=/ip4/127.0.0.1/tcp/4001" in edge
     assert "IAO_HEALTH_BIND=127.0.0.1" in edge
     assert "tor@default.service" in edge
+    assert "IAO_TOR_ONION_HOSTNAME_FILE=/etc/iaogpt/onion-hostname" in edge
+    assert "install -o root -g iao -m 0640 /var/lib/tor/iaogpt/hostname" in onion_publish
 
 
 def test_install_script_does_not_start_services_or_generate_secrets():
