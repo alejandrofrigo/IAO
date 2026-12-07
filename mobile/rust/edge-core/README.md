@@ -59,3 +59,8 @@ Keychain.
 - `edge.shard.fetch` retrieves the stored opaque ciphertext and checks it against the persisted manifest digest and length. It never decrypts or executes content.
 - The UniFFI host exposes outbound store/fetch operations; Android's transport wrapper exposes those operations and explicit storage enable/disable.
 - These handlers are an interoperability implementation under CI validation. No real peer-to-peer phone transfer or NAT traversal is claimed yet; discovery, relay, hole punching, background scheduling, and remote lease revocation remain separate work.
+
+
+## Decentralized DHT bootstrap
+
+The native Rust Swarm now includes libp2p Kademlia and accepts an explicit bootstrap multiaddress containing a peer ID. It adds that peer to the routing table and starts DHT bootstrap. Android exposes this operation. The list of bootstrap peers is configuration, not a centralized service; operators can supply multiple independent peers. This does not yet implement provider records, rendezvous, relay reservations, AutoNAT or hole punching.
