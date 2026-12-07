@@ -205,3 +205,11 @@ def test_persistent_replication_job_runs_and_records_signed_remote_receipts(tmp_
         ).fetchone()
     assert row["status"] == "COMPLETE"
     assert row["attempts"] == 2
+
+
+def test_peer_id_derivation_matches_libp2p_ed25519_vector():
+    key = Ed25519PrivateKey.from_private_bytes(bytes([17]) * 32)
+    public = key.public_key().public_bytes_raw()
+    assert libp2p_peer_id_from_public_key(public) == (
+        "12D3KooWPqT2nMDSiXUSx5D7fasaxhxKigVhcqfkKqrLghCq9jxz"
+    )
