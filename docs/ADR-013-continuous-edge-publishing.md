@@ -21,11 +21,11 @@ IAOGPT needs a durable path from approved model/data payloads to its P2P replica
 
 The production Compose file contains an `edge-publisher` profile, disabled by default. It requires the operator to:
 1. Set `IAO_EDGE_REPLICATION_ENABLED=true` in `/etc/iao/worker.env` so the P2P node opens its replication data plane.
-2. Set a random 32-byte hexadecimal `IAO_EDGE_ENCRYPTION_KEY` in the protected worker environment.
+2. Set a random 32-byte hexadecimal `IAO_EDGE_ENCRYPTION_KEY` in a separate protected `/etc/iao/edge-publisher.env` file. Do not expose this key to the P2P node container.
 3. Stage only approved IAOGPT model/data payloads in `/var/lib/iao/edge-publish/inbox`, using the `.ready` suffix after the file is fully written.
 4. Enable the `edge-publisher` Compose profile on the already provisioned persistent node.
 
-The profile is intentionally opt-in: it must not start publishing arbitrary data or consume storage/network resources without operator configuration. The publisher's default maximum input size is 512 MiB per file, configurable locally; this is a local safety bound, not a global federation capacity ceiling.
+The profile is intentionally opt-in: it must not start publishing arbitrary data or consume storage/network resources without operator configuration. The publisher uses a dedicated env file so its content-encryption key is not injected into the P2P node or other worker containers. The publisher's default maximum input size is 512 MiB per file, configurable locally; this is a local safety bound, not a global federation capacity ceiling.
 
 ## Security and privacy
 
