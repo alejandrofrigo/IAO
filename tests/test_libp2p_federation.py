@@ -111,3 +111,66 @@ def test_resource_offer_sender_requires_local_consent():
             None, None, Ed25519PrivateKey.generate(), [],
             {"consent": False}, consent=False,
         ))
+
+
+
+def test_authenticated_libp2p_stream_admits_signed_resource_offer(tmp_path):
+    import json
+    import trio
+    from types import SimpleNamespace
+    from omega.edge_admission import EdgeAdmissionRegistry, create_resource_offer
+    from omega.libp2p_federation import (
+        _canonical, _hello, make_stream_handler,
+    )
+
+    remote_key = Ed25519PrivateKey.generate()
+    local_key = Ed25519PrivateKey.generate()
+    remote_peer = "remote-peer-verified"
+    local_peer = "local-peer-verified"
+    offer = create_resource_offer(
+        remote_key, role="storage", storage_bytes=4096,
+        consent=True, lease_seconds=600,
+    )
+    hello = _hello(
+        remote_key, remote_peer, ["edge.resource.offer"],
+        "a" * 64, consent=True,
+    )
+    request = {"type": "edge.resource.offer", "request_id": "req-1", "offer": offer}
+    incoming = b"".join(
+        len(raw).to_bytes(4, "big") + raw
+        for raw in (_canonical(hello), _canonical(request))
+    )
+
+    class Stream:
+        def __init__(self):
+            self.buffer = incoming
+            self.writes = []
+            self.muxed_conn = SimpleNamespace(peer_id=remote_peer)
+
+        async def read(self, count):
+            chunk, self.buffer = self.buffer[:count], self.buffer[count:]
+            return chunk
+
+        async def write(self, data):
+            self.writes.append(data)
+
+        async def close(self):
+            return None
+
+    class Host:
+        def get_id(self):
+            return local_peer
+
+    registry = EdgeAdmissionRegistry(tmp_path / "admission.sqlite3")
+    handler = make_stream_handler(
+        Host(), local_key, ["edge.resource.offer"],
+        consent=True, admission_registry=registry,
+    )
+    stream = Stream()
+    trio.run(handler, stream)
+    assert len(stream.writes) == 2
+    response_raw = stream.writes[-1][4:]
+    response = json.loads(response_raw)
+    assert response["type"] == "edge.resource.admitted"
+    assert response["status"] == "ACTIVE_LIMITED"
+    assert registry.get(offer["node_id"])["status"] == "ACTIVE_LIMITED"
