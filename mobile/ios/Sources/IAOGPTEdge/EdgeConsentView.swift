@@ -20,11 +20,22 @@ public struct EdgeConsentView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Button(enabled ? "Pausar y revocar participación" : "Activar almacenamiento IAOGPT") {
-                enabled.toggle()
                 if enabled {
-                    store.enableByOwnerAction()
-                } else {
                     store.pauseAndRevoke()
+                    enabled = false
+                } else {
+                    store.enableByOwnerAction()
+                    do {
+                        let offer = try EdgeIdentityStore().createStorageOffer(consent: store)
+                        let data = try EdgeIdentityStore().encodeOffer(offer)
+                        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                        try data.write(to: directory.appendingPathComponent("iaogpt-edge-resource-offer.json"), options: [.atomic])
+                        enabled = true
+                    } catch {
+                        store.pauseAndRevoke()
+                        enabled = false
+                    }
                 }
             }
         }
