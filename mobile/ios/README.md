@@ -1,38 +1,26 @@
 # IAOGPT iOS edge client core
 
-This Swift package provides the native iOS storage-vault and wire-frame core:
-one-time local activation, ciphertext-only storage, SHA-256 verification, atomic
-file writes, file protection on iOS, a hard 500,000-byte (0.5 MB decimal) total device quota, and the same four-byte
-length-prefixed JSON frames used by the IAOGPT libp2p protocol.
+This Swift package links the shared Rust/libp2p runtime through a generated
+UniFFI module and an XCFramework built for iOS device, iOS simulator and macOS
+test hosts.
 
-After one-time activation, shard assignment is designed to proceed automatically without a per-fragment prompt. App installation still follows Apple's supported installation and security controls.
+## Owner-controlled activation
 
-**Not yet a connected iOS peer or installable app:** the package includes a
-conditional Swift adapter for the shared Rust/libp2p host, but it does not yet
-link the generated UniFFI module and Rust static library into an Xcode app
-target, register iOS BackgroundTasks, or prove a physical iPhone peer session.
-The package tests validate the platform core; they do not prove live iOS
-federation. Run tests on macOS with `swift test`.
+- `EdgeParticipationController` exposes explicit owner activation, restoration, peer bootstrap, status and local revocation.
+- Activation creates and verifies the Python-compatible Ed25519-signed storage offer before enabling the Rust node.
+- The owner must supply and pin the trusted manifest publisher's Ed25519 public key; no trust anchor is embedded.
+- The controller persists the signed offer, storage quota and publisher pin. Recovery validates the saved offer and restores only an earlier consent decision.
+- Pause/revoke clears the persisted consent, disables storage and stops the native Swarm. Remote acknowledgement and deletion of remote replicas are not implied.
+- The per-device storage ceiling is 500,000 bytes. Compute, CPU and memory participation remain disabled.
 
+## Rust linking and tests
 
-## Shared Rust/libp2p adapter
+Run `bash mobile/ios/scripts/build-rust-xcframework.sh` on macOS with Xcode and the Rust Apple targets installed. The script generates UniFFI Swift bindings, builds device/simulator/macOS static libraries, packages the native FFI into `Frameworks/iaogpt_mobile_edge_coreFFI.xcframework`, and places the generated Swift source in the package target. Then run:
 
-`RustLibp2pEdgeTransport.swift` is the iOS adapter for the UniFFI-exported
-`EdgeNode`. When the generated `iaogpt_mobile_edge_coreFFI` module and matching
-Rust static library are linked into the host iOS app, it exposes Swarm start,
-peer bootstrap, ciphertext store/fetch, status and stop through the shared Rust
-runtime. The Ed25519 seed is created once and stored in the device-only
-Keychain; the seed is passed to the Rust constructor at runtime and therefore
-exists transiently in process memory.
+`swift test --package-path mobile/ios`
 
-The adapter is conditionally compiled with `canImport` so this Swift package's
-standalone tests remain usable without the generated native module. The current
-workflow generates Swift bindings and builds iOS static libraries as artifacts;
-it does not yet link an Xcode app target or prove a physical iPhone peer session.
-Storage remains disabled until the owner explicitly enables the local consent
-store, and the per-device ceiling remains 500,000 bytes.
-
+CI performs this linking step before testing the Swift package. This qualifies the shared library/package integration; it does not by itself prove a signed app distribution, iPhone background execution, public network reachability or physical peer exchange.
 
 ## Independent-network qualification
 
-See [ADR-018](../../docs/ADR-018-two-device-independent-network-qualification.md) for the two-device and mesh test protocol. The Swift adapter remains conditional on the generated UniFFI module and is not yet linked into an installable iOS app target. No iPhone is counted as a live peer until the native library is linked, owner consent is wired to the adapter, and a physical independent-network store/receipt/fetch test passes.
+See [ADR-018](../../docs/ADR-018-two-device-independent-network-qualification.md). No iPhone is counted as a live peer until a physical independent-network store/receipt/fetch/restart/revocation test passes and its evidence is recorded.
