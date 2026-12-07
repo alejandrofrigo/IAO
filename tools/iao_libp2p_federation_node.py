@@ -16,7 +16,6 @@ if str(ROOT) not in sys.path:
 
 from omega.federation_identity import load_or_create_key  # noqa: E402
 from omega.libp2p_discovery import (  # noqa: E402
-    DEFAULT_BOOTSTRAP,
     _load_or_create_identity,
     _peer_record,
     persist_discovered_peers,
