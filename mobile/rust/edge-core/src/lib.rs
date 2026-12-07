@@ -206,8 +206,9 @@ mod tests {
             encoded.clone(), public_hex.clone(), manifest_id, 3,
             shard_hash.clone(), peer_id.clone()
         ));
-        let wrong_peer_id = libp2p::identity::Keypair::generate_ed25519()
-            .public().to_peer_id().to_string();
+        let mut wrong_seed = [20u8; 32];
+        let wrong_keypair = libp2p::identity::Keypair::ed25519_from_bytes(&mut wrong_seed).unwrap();
+        let wrong_peer_id = wrong_keypair.public().to_peer_id().to_string();
         assert!(!verify_replica_receipt(
             encoded.clone(), public_hex.clone(), "a".repeat(64), 2,
             shard_hash.clone(), wrong_peer_id
