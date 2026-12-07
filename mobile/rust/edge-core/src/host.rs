@@ -353,7 +353,7 @@ impl EdgeNode {
 
 fn handle_edge_request(
     request: serde_json::Value,
-    _remote_peer: &PeerId,
+    remote_peer: &PeerId,
     identity_seed: &[u8],
     storage: &Arc<Mutex<Option<StorageConfig>>>,
 ) -> serde_json::Value {
@@ -375,6 +375,10 @@ fn handle_edge_request(
     };
     libp2p_seed.zeroize();
     let own_node_id = libp2p_keypair.public().to_peer_id().to_string();
+    // The receipt identity must be the same key that authenticated this Swarm session.
+    if own_node_id != remote_peer.to_string() {
+        return serde_json::json!({"type":"error","code":"EDGE_IDENTITY_PEER_BINDING_FAILED"});
+    }
     let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) else {
         return serde_json::json!({"type":"error","code":"EDGE_STORAGE_UNAVAILABLE"});
     };
