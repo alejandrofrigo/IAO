@@ -37,7 +37,8 @@ final class EdgeIdentityTests: XCTestCase {
         var canonical = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
         canonical.insert(contentsOf: Data("IAOGPT_EDGE_RESOURCE_OFFER_V1\0".utf8), at: 0)
         XCTAssertTrue(key.publicKey.isValidSignature(signature, for: canonical))
-        let encoded = try store.encodeOffer(offer)
+        let signatureExpected = "e974745376001bd054f5b4462096a717471e45e4531bd5e458f70c65ab07c7e6bc20a03a956e4d1824bf007cfd61621cf1bc6a990a0aff18a64f511f98a87702"
+        XCTAssertEqual(signatureHex, signatureExpected)
         var actualBody = offer
         actualBody.removeValue(forKey: "signature")
         let encodedBody = try store.encodeOffer(actualBody)
