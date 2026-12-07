@@ -20,6 +20,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    sourceSets.getByName("main").jniLibs.srcDirs("src/main/jniLibs")
+
     kotlinOptions {
         jvmTarget = "17"
     }
