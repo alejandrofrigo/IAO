@@ -37,7 +37,7 @@ if [ ! -f /etc/iaogpt/edge-node.env ]; then
   install -o root -g root -m 0600 /opt/iaogpt/deploy/tor/edge-node.env.example /etc/iaogpt/edge-node.env
 fi
 if [ ! -f /etc/iaogpt/network-discovery.json ]; then
-  install -o root -g root -m 0600 /opt/iaogpt/deploy/tor/network-discovery.json.example /etc/iaogpt/network-discovery.json
+  install -o root -g iao -m 0640 /opt/iaogpt/deploy/tor/network-discovery.json.example /etc/iaogpt/network-discovery.json
 fi
 
 install -o root -g root -m 0644 /opt/iaogpt/deploy/tor/torrc.d/iaogpt.conf /etc/tor/torrc.d/iaogpt.conf
