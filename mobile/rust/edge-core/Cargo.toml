@@ -26,3 +26,7 @@ zeroize = "1.8"
 [[bin]]
 name = "uniffi-bindgen"
 path = "uniffi-bindgen.rs"
+
+[[bin]]
+name = "iaogpt-edge-node"
+path = "src/bin/iaogpt-edge-node.rs"
