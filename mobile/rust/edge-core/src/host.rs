@@ -256,7 +256,24 @@ impl EdgeNode {
             || response.get("status").and_then(|v|v.as_str()) != Some("AVAILABLE") {
             return Err(EdgeNodeError::DialFailed);
         }
-        serde_json::to_string(&response["receipt"]).map_err(|_| EdgeNodeError::DialFailed)
+        let receipt = response.get("receipt").ok_or(EdgeNodeError::DialFailed)?;
+        let receipt_json = serde_json::to_string(receipt).map_err(|_| EdgeNodeError::DialFailed)?;
+        let public_key = receipt.get("public_key").and_then(|v|v.as_str())
+            .ok_or(EdgeNodeError::DialFailed)?;
+        let mut unsigned = manifest.clone();
+        let unsigned_object = unsigned.as_object_mut().ok_or(EdgeNodeError::DialFailed)?;
+        unsigned_object.remove("signature");
+        let canonical = serde_json::to_vec(&unsigned).map_err(|_| EdgeNodeError::DialFailed)?;
+        use sha2::{Digest, Sha256};
+        let manifest_id = format!("{:x}", Sha256::digest(&canonical));
+        let shard_hash = format!("{:x}", Sha256::digest(&ciphertext));
+        if !crate::verify_replica_receipt(
+            receipt_json.clone(), public_key.to_owned(), manifest_id,
+            shard_index, shard_hash, authenticated_peer_id,
+        ) {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        Ok(receipt_json)
     }
 
     pub fn fetch_shard_from_peer(
