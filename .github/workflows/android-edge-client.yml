@@ -3,11 +3,13 @@ on:
   pull_request:
     paths:
       - "mobile/android/**"
+      - "mobile/rust/edge-core/**"
       - ".github/workflows/android-edge-client.yml"
   push:
     branches: [main]
     paths:
       - "mobile/android/**"
+      - "mobile/rust/edge-core/**"
       - ".github/workflows/android-edge-client.yml"
 permissions:
   contents: read
@@ -20,9 +22,15 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: dtolnay/rust-toolchain@stable
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Build host library and generate Kotlin UniFFI bindings
+        working-directory: mobile/rust/edge-core
+        run: |
+          cargo build --lib
+          cargo run --bin uniffi-bindgen -- generate --library target/debug/libiaogpt_mobile_edge_core.so --language kotlin --out-dir ../../../mobile/android/app/src/main/java
       - name: Assemble native Android client
         working-directory: mobile/android
         run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
