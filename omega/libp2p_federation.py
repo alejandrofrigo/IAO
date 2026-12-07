@@ -101,6 +101,138 @@ def _sign_document(key: Ed25519PrivateKey, document: dict[str, Any]) -> dict[str
     return signed
 
 
+def create_edge_revocation(
+    key: Ed25519PrivateKey, *, request_id: str | None = None,
+    now: int | None = None, nonce: str | None = None,
+) -> dict[str, Any]:
+    """Create an owner-signed, replay-resistant request to revoke this edge node."""
+    public = key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
+    document = {
+        "schema": "iaogpt-edge-resource-revocation",
+        "version": 1,
+        "node_id": hashlib.sha256(public).hexdigest(),
+        "public_key": public.hex(),
+        "request_id": request_id or secrets.token_hex(16),
+        "issued_at": int(time.time()) if now is None else int(now),
+        "nonce": nonce or secrets.token_hex(32),
+    }
+    if not re.fullmatch(r"[0-9a-f]{32}", document["request_id"]):
+        raise ValueError("EDGE_REVOCATION_REQUEST_ID_INVALID")
+    if not re.fullmatch(r"[0-9a-f]{64}", document["nonce"]):
+        raise ValueError("EDGE_REVOCATION_NONCE_INVALID")
+    document["signature"] = key.sign(
+        EDGE_REVOCATION_DOMAIN + _canonical(document)
+    ).hex()
+    return document
+
+
+def verify_edge_revocation(
+    document: Any, *, expected_public_key: str, now: int | None = None,
+) -> dict[str, Any]:
+    """Verify that the authenticated edge owner signed a fresh revocation."""
+    required = {"schema", "version", "node_id", "public_key", "request_id",
+                "issued_at", "nonce", "signature"}
+    if not isinstance(document, dict) or set(document) != required:
+        raise ValueError("EDGE_REVOCATION_DOCUMENT_INVALID")
+    try:
+        public = bytes.fromhex(document["public_key"])
+        signature = bytes.fromhex(document["signature"])
+        if len(public) != 32 or document["public_key"] != expected_public_key:
+            raise ValueError("EDGE_REVOCATION_IDENTITY_MISMATCH")
+        Ed25519PublicKey.from_public_bytes(public).verify(
+            signature,
+            EDGE_REVOCATION_DOMAIN + _canonical(
+                {k: v for k, v in document.items() if k != "signature"}
+            ),
+        )
+    except Exception as exc:
+        raise ValueError("EDGE_REVOCATION_SIGNATURE_INVALID") from exc
+    current = int(time.time()) if now is None else int(now)
+    if (
+        document["schema"] != "iaogpt-edge-resource-revocation"
+        or document["version"] != 1
+        or document["node_id"] != hashlib.sha256(public).hexdigest()
+        or not isinstance(document["issued_at"], int)
+        or isinstance(document["issued_at"], bool)
+        or abs(current - document["issued_at"]) > MAX_CLOCK_SKEW
+        or not isinstance(document["request_id"], str)
+        or not re.fullmatch(r"[0-9a-f]{32}", document["request_id"])
+        or not isinstance(document["nonce"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", document["nonce"])
+    ):
+        raise ValueError("EDGE_REVOCATION_BINDING_INVALID")
+    return {"ok": True, "node_id": document["node_id"],
+            "request_id": document["request_id"]}
+
+
+def _create_revocation_receipt(
+    key: Ed25519PrivateKey, *, subject_node_id: str, request_id: str,
+) -> dict[str, Any]:
+    public = key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
+    receipt = {
+        "schema": "iaogpt-edge-resource-revocation-receipt",
+        "version": 1,
+        "issuer_node_id": hashlib.sha256(public).hexdigest()[:16],
+        "issuer_public_key": public.hex(),
+        "subject_node_id": subject_node_id,
+        "request_id": request_id,
+        "status": "REVOKED",
+        "issued_at": int(time.time()),
+        "receipt_nonce": secrets.token_hex(32),
+    }
+    receipt["signature"] = key.sign(
+        EDGE_REVOCATION_RECEIPT_DOMAIN + _canonical(receipt)
+    ).hex()
+    return receipt
+
+
+def verify_edge_revocation_receipt(
+    receipt: Any, *, expected_issuer_node_id: str,
+    expected_subject_node_id: str, expected_request_id: str,
+    now: int | None = None,
+) -> dict[str, Any]:
+    required = {"schema", "version", "issuer_node_id", "issuer_public_key",
+                "subject_node_id", "request_id", "status", "issued_at",
+                "receipt_nonce", "signature"}
+    if not isinstance(receipt, dict) or set(receipt) != required:
+        raise ValueError("EDGE_REVOCATION_RECEIPT_INVALID")
+    try:
+        public = bytes.fromhex(receipt["issuer_public_key"])
+        if len(public) != 32:
+            raise ValueError("EDGE_REVOCATION_RECEIPT_INVALID")
+        Ed25519PublicKey.from_public_bytes(public).verify(
+            bytes.fromhex(receipt["signature"]),
+            EDGE_REVOCATION_RECEIPT_DOMAIN + _canonical(
+                {k: v for k, v in receipt.items() if k != "signature"}
+            ),
+        )
+    except Exception as exc:
+        raise ValueError("EDGE_REVOCATION_RECEIPT_SIGNATURE_INVALID") from exc
+    current = int(time.time()) if now is None else int(now)
+    issuer_id = hashlib.sha256(public).hexdigest()[:16]
+    if (
+        receipt["schema"] != "iaogpt-edge-resource-revocation-receipt"
+        or receipt["version"] != 1
+        or issuer_id != receipt["issuer_node_id"]
+        or issuer_id != expected_issuer_node_id
+        or receipt["subject_node_id"] != expected_subject_node_id
+        or receipt["request_id"] != expected_request_id
+        or receipt["status"] != "REVOKED"
+        or not isinstance(receipt["issued_at"], int)
+        or isinstance(receipt["issued_at"], bool)
+        or abs(current - receipt["issued_at"]) > MAX_CLOCK_SKEW
+        or not isinstance(receipt["receipt_nonce"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", receipt["receipt_nonce"])
+    ):
+        raise ValueError("EDGE_REVOCATION_RECEIPT_BINDING_INVALID")
+    return {"ok": True, "status": "REVOKED",
+            "issuer_node_id": issuer_id, "subject_node_id": expected_subject_node_id}
+
+
 def _verify_document(document: Any, *, expected_peer_id: str | None = None,
                      expected_challenge: str | None = None) -> dict[str, Any]:
     if not isinstance(document, dict) or len(_canonical(document)) > MAX_FRAME:
@@ -310,6 +442,26 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                     "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
                 })
                 return
+            if request.get("type") == "edge.resource.revoke":
+                if ("edge.resource.revoke" not in negotiated
+                        or "edge.resource.revoke" not in local_capabilities
+                        or admission_registry is None):
+                    await _write_frame(stream, {"type": "error", "code": "EDGE_REVOCATION_UNAVAILABLE"})
+                    return
+                revocation = request.get("revocation")
+                verified = verify_edge_revocation(
+                    revocation, expected_public_key=remote["public_key"],
+                )
+                admission_registry.revoke(verified["node_id"])
+                receipt = _create_revocation_receipt(
+                    key, subject_node_id=verified["node_id"],
+                    request_id=verified["request_id"],
+                )
+                await _write_frame(stream, {
+                    "type": "edge.resource.revoked",
+                    "receipt": receipt,
+                })
+                return
             if request.get("type") == "edge.resource.offer":
                 if ("edge.resource.offer" not in negotiated
                         or "edge.resource.offer" not in local_capabilities
@@ -455,6 +607,38 @@ async def submit_resource_offer(
         if response.get("type") != "edge.resource.admitted":
             raise ValueError(str(response.get("code", "P2P_EDGE_ADMISSION_FAILED")))
         return {"attestation": attestation, "admission": response}
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
+
+
+async def submit_edge_revocation(
+    host: Any, peer_id: Any, key: Ed25519PrivateKey,
+    capabilities: list[str], *, consent: bool = False,
+) -> dict[str, Any]:
+    """Send an owner-signed revocation and require a peer-signed acknowledgement."""
+    stream, attestation = await open_verified_stream(
+        host, peer_id, key, capabilities, consent=consent,
+    )
+    try:
+        if "edge.resource.revoke" not in attestation["negotiated_capabilities"]:
+            raise ValueError("P2P_EDGE_REVOCATION_NOT_NEGOTIATED")
+        revocation = create_edge_revocation(key)
+        await _write_frame(stream, {
+            "type": "edge.resource.revoke", "revocation": revocation,
+        })
+        response = await _read_frame(stream)
+        if response.get("type") != "edge.resource.revoked":
+            raise ValueError(str(response.get("code", "P2P_EDGE_REVOCATION_FAILED")))
+        verified = verify_edge_revocation_receipt(
+            response.get("receipt"),
+            expected_issuer_node_id=attestation["node_id"],
+            expected_subject_node_id=revocation["node_id"],
+            expected_request_id=revocation["request_id"],
+        )
+        return {"attestation": attestation, "revocation": verified}
     finally:
         try:
             await stream.close()
