@@ -9,6 +9,7 @@ from omega.edge_shards import (
     EncryptedShardStore,
     QuotaExceededError,
     build_encrypted_shards,
+    decrypt_and_reassemble,
     verify_manifest,
 )
 
@@ -71,3 +72,36 @@ def test_storage_deduplicates_identical_shard(tmp_path):
     store = EncryptedShardStore(tmp_path / "edge", max_bytes=4096)
     assert store.put(digest, shards[0])["duplicate"] is False
     assert store.put(digest, shards[0])["duplicate"] is True
+
+
+
+def test_decrypt_reassembles_only_with_key_and_pinned_signer():
+    source = b"heterogeneous mobile edge payload" * 2500
+    key = b"R" * 32
+    signer = Ed25519PrivateKey.generate()
+    manifest, shards = build_encrypted_shards(
+        source, encryption_key=key, signing_key=signer, chunk_bytes=4096,
+    )
+    public = signer.public_key().public_bytes_raw()
+    assert decrypt_and_reassemble(
+        manifest, shards, encryption_key=key,
+        expected_signing_public_key=public,
+    ) == source
+
+
+def test_decrypt_rejects_untrusted_signer_wrong_key_and_reordered_shards():
+    source = b"secret model fragment" * 500
+    signer = Ed25519PrivateKey.generate()
+    manifest, shards = build_encrypted_shards(
+        source, encryption_key=b"S" * 32, signing_key=signer, chunk_bytes=1024,
+    )
+    with pytest.raises(ValueError, match="SIGNING_KEY_NOT_TRUSTED"):
+        decrypt_and_reassemble(
+            manifest, shards, encryption_key=b"S" * 32,
+            expected_signing_public_key=Ed25519PrivateKey.generate().public_key().public_bytes_raw(),
+        )
+    with pytest.raises(ValueError, match="AUTHENTICATION_FAILED"):
+        decrypt_and_reassemble(manifest, shards, encryption_key=b"T" * 32)
+    if len(shards) > 1:
+        with pytest.raises(ValueError, match="HASH_MISMATCH"):
+            decrypt_and_reassemble(manifest, list(reversed(shards)), encryption_key=b"S" * 32)
