@@ -30,7 +30,7 @@ jobs:
         run: |
           cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml
           cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
-      - name: Test shared FFI protocol, quota and Swarm lifecycle
+      - name: Test shared FFI protocol, quota, authenticated receipt identity and Swarm lifecycle
         run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets
       - name: Check release library
         run: cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release
