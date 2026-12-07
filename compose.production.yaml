@@ -137,7 +137,7 @@ services:
     command: ["python", "tools/iao_edge_spool_publisher.py"]
     restart: unless-stopped
     env_file:
-      - /etc/iao/worker.env
+      - /etc/iao/edge-publisher.env
     environment:
       APP_ENV: production
       IAO_STATE_DIR: /var/lib/iao
