@@ -1,7 +1,11 @@
 use sha2::{Digest, Sha256};
-use std::{fs, io::{self, Write}, path::{Path, PathBuf}};
+use std::{fs, io::{self, Write}, path::{Path, PathBuf}, sync::Mutex};
 
 pub const MAX_DEVICE_STORAGE_BYTES: u64 = 500_000;
+
+// The node is a single process, but each request opens its own ShardStore.
+// Serialize quota checks and atomic replacements across those instances.
+static STORE_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug)]
 pub enum StoreError { Disabled, Quota, Invalid, Io }
@@ -13,6 +17,17 @@ impl ShardStore {
         if offered_bytes == 0 { return Err(StoreError::Disabled); }
         if offered_bytes > MAX_DEVICE_STORAGE_BYTES { return Err(StoreError::Quota); }
         fs::create_dir_all(root.as_ref()).map_err(|_| StoreError::Io)?;
+        {
+            let _guard = STORE_WRITE_LOCK.lock().map_err(|_| StoreError::Io)?;
+            // Remove crash leftovers before they can accumulate outside the quota.
+            for entry in fs::read_dir(root.as_ref()).map_err(|_| StoreError::Io)? {
+                let entry = entry.map_err(|_| StoreError::Io)?;
+                if entry.file_type().map_err(|_| StoreError::Io)?.is_file()
+                    && entry.path().extension().and_then(|v| v.to_str()) == Some("part") {
+                    fs::remove_file(entry.path()).map_err(|_| StoreError::Io)?;
+                }
+            }
+        }
         Ok(Self { root: root.as_ref().to_path_buf(), offered_bytes })
     }
 
@@ -20,18 +35,14 @@ impl ShardStore {
         if !valid_hex(manifest_id) || !valid_hex(expected_hash) || ciphertext.is_empty()
             || ciphertext.len() as u64 != expected_bytes || ciphertext.len() as u64 > self.offered_bytes
             || hex(&Sha256::digest(ciphertext)) != expected_hash { return Err(StoreError::Invalid); }
+        let _guard = STORE_WRITE_LOCK.lock().map_err(|_| StoreError::Io)?;
         let used = self.used_bytes()?;
         let path = self.path(manifest_id, index);
         let old = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         if used.saturating_sub(old).saturating_add(ciphertext.len() as u64) > self.offered_bytes {
             return Err(StoreError::Quota);
         }
-        let temp = path.with_extension("part");
-        let mut file = fs::File::create(&temp).map_err(|_| StoreError::Io)?;
-        file.write_all(ciphertext).map_err(|_| StoreError::Io)?;
-        file.sync_all().map_err(|_| StoreError::Io)?;
-        fs::rename(&temp, &path).map_err(|_| StoreError::Io)?;
-        Ok(())
+        atomic_write(&path, ciphertext)
     }
 
     pub fn get(&self, manifest_id: &str, index: u32, expected_hash: &str, expected_bytes: u64) -> Result<Vec<u8>, StoreError> {
@@ -46,17 +57,13 @@ impl ShardStore {
 
     pub fn put_manifest(&self, manifest_id: &str, manifest_json: &str) -> Result<(), StoreError> {
         if !valid_hex(manifest_id) || manifest_json.len() > 262_144 { return Err(StoreError::Invalid); }
+        let _guard = STORE_WRITE_LOCK.lock().map_err(|_| StoreError::Io)?;
         let path = self.root.join(format!("{manifest_id}.manifest.json"));
         let existing = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         if self.used_bytes()?.saturating_sub(existing).saturating_add(manifest_json.len() as u64) > self.offered_bytes {
             return Err(StoreError::Quota);
         }
-        let temp = path.with_extension("part");
-        let mut file = fs::File::create(&temp).map_err(|_| StoreError::Io)?;
-        file.write_all(manifest_json.as_bytes()).map_err(|_| StoreError::Io)?;
-        file.sync_all().map_err(|_| StoreError::Io)?;
-        fs::rename(&temp, &path).map_err(|_| StoreError::Io)?;
-        Ok(())
+        atomic_write(&path, manifest_json.as_bytes())
     }
 
 
@@ -143,6 +150,25 @@ impl ShardStore {
     }
 }
 
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    let temp = path.with_extension("part");
+    let result = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .map_err(|_| StoreError::Io)?;
+        file.write_all(bytes).map_err(|_| StoreError::Io)?;
+        file.sync_all().map_err(|_| StoreError::Io)?;
+        fs::rename(&temp, path).map_err(|_| StoreError::Io)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
 fn valid_hex(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
@@ -151,6 +177,34 @@ fn hex(value: &[u8]) -> String { value.iter().map(|b| format!("{b:02x}")).collec
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn concurrent_writes_cannot_exceed_quota_or_collide_on_temp_files() {
+        let dir = std::env::temp_dir().join(format!("iao-shard-store-concurrent-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let payload = vec![7u8; 300_000];
+        let hash = hex(&Sha256::digest(&payload));
+        let workers: Vec<_> = ["a".repeat(64), "b".repeat(64)]
+            .into_iter()
+            .map(|manifest_id| {
+                let dir = dir.clone();
+                let payload = payload.clone();
+                let hash = hash.clone();
+                std::thread::spawn(move || {
+                    let store = ShardStore::open(&dir, 500_000).unwrap();
+                    store.put(&manifest_id, 0, &hash, payload.len() as u64, &payload)
+                })
+            })
+            .collect();
+        let outcomes: Vec<_> = workers.into_iter().map(|worker| worker.join().unwrap()).collect();
+        assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
+        let store = ShardStore::open(&dir, 500_000).unwrap();
+        assert!(store.used_bytes().unwrap() <= 500_000);
+        assert!(!fs::read_dir(&dir).unwrap().any(|entry| {
+            entry.unwrap().path().extension().and_then(|v| v.to_str()) == Some("part")
+        }));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn stores_only_hash_verified_ciphertext_within_consent_quota() {
         let dir = std::env::temp_dir().join(format!("iao-shard-store-{}", std::process::id()));
