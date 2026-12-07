@@ -31,6 +31,11 @@ def test_discovery_worker_invokes_verified_autojoin_and_persists_report(monkeypa
     monkeypatch.setattr(autojoin.discovery_runtime, "cycle", lambda: {
         "active_authorized_feeds": 1, "new_candidates": 1, "errors": 0,
     })
+    monkeypatch.setattr(autojoin, "run_p2p_discovery", lambda: {
+        "status": "DISCOVERY_COMPLETED", "routing_peers_discovered": 3,
+        "persisted_new_peers": 2, "enrollment_performed": False,
+        "capabilities_granted": [],
+    })
     monkeypatch.setattr(autojoin.federation_runtime, "load", lambda *_: {"enabled": True})
     monkeypatch.setattr(autojoin.federation_runtime, "make_node", lambda _policy: FakeNode())
     monkeypatch.setattr(autojoin, "run_discovered_cycle", lambda _node, _state, registry: {
@@ -49,6 +54,7 @@ def test_discovery_worker_invokes_verified_autojoin_and_persists_report(monkeypa
     assert inventory["candidates"][candidate_id]["origin"] == "https://peer.example.org"
     assert result["automatic_enrollment_performed"] is True
     assert result["active_peer_count"] == 1
+    assert result["p2p_dht"]["routing_peers_discovered"] == 3
     assert report["enrolled"] == 1
 
 
@@ -57,6 +63,10 @@ def test_discovery_worker_fails_closed_when_federation_policy_is_disabled(monkey
         "EmptyRegistry", (), {"list_candidates": lambda self: []}
     )())
     monkeypatch.setattr(autojoin.discovery_runtime, "cycle", lambda: {"new_candidates": 0})
+    monkeypatch.setattr(autojoin, "run_p2p_discovery", lambda: {
+        "status": "BOOTSTRAP_UNAVAILABLE", "enrollment_performed": False,
+        "capabilities_granted": [],
+    })
     monkeypatch.setattr(autojoin.federation_runtime, "load", lambda *_: {"enabled": False})
     monkeypatch.setattr(autojoin, "STATE", tmp_path)
     monkeypatch.setattr(autojoin, "REGISTRY", tmp_path / "candidates.json")
