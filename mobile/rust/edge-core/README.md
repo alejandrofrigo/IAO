@@ -32,3 +32,20 @@ cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
 cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets
 cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release
 ```
+
+
+## Signed replica receipt verification
+
+The shared UniFFI API now verifies the Ed25519 receipt emitted by
+`omega.edge_replication.create_replica_receipt`. Verification pins the public
+key obtained from the authenticated libp2p peer attestation and checks the
+manifest ID, shard index, ciphertext SHA-256, full node ID, schema and signature.
+Android exposes this verifier through its Rust transport adapter; iOS includes
+an independently tested CryptoKit verifier with the same canonical JSON and
+domain separator. A valid receipt is evidence for one peer and one ciphertext
+replica only; it is not evidence of global replication or network-wide health.
+
+The Rust host zeroizes temporary Ed25519 seed copies after identity derivation
+and stores its long-lived seed in a zeroizing container. Platform identity
+stores remain responsible for protecting the source seed with Keystore or
+Keychain.
