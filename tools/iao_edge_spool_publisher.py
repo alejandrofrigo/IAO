@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
+import shutil
 import sqlite3
 import sys
+import tempfile
 import time
 from contextlib import closing
 from pathlib import Path
@@ -21,7 +24,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from omega.edge_replication import EdgeShardReplicationRegistry
-from omega.edge_shards import build_encrypted_shards
+from omega.edge_shards import build_encrypted_shards, verify_manifest
 from omega.federation_identity import load_or_create_key
 
 DEFAULT_SOURCE = Path("/var/lib/iao/edge-publish/inbox")
@@ -55,6 +58,7 @@ class EdgeSpoolPublisher:
             raise ValueError("EDGE_SOURCE_LIMIT_INVALID")
         self.source_dir = Path(source_dir)
         self.state_db = Path(state_db)
+        self.prepared_dir = self.state_db.parent / "prepared-edge-bundles"
         self.registry = registry
         self.encryption_key = encryption_key
         self.signing_key = signing_key
@@ -68,6 +72,9 @@ class EdgeSpoolPublisher:
         if self.source_dir.is_symlink() or not self.source_dir.is_dir():
             raise ValueError("EDGE_SOURCE_DIRECTORY_INVALID")
         self.state_db.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.prepared_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if self.prepared_dir.is_symlink() or not self.prepared_dir.is_dir():
+            raise ValueError("EDGE_PREPARED_DIRECTORY_INVALID")
         with closing(self._connect()) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""CREATE TABLE IF NOT EXISTS published_payloads (
@@ -109,21 +116,16 @@ class EdgeSpoolPublisher:
             return {"status": "ALREADY_PUBLISHED", "manifest_id": row[0],
                     "payload_sha256": payload_digest}
 
-        manifest, shards = build_encrypted_shards(
-            payload,
-            encryption_key=self.encryption_key,
-            signing_key=self.signing_key,
-            chunk_bytes=self.chunk_bytes,
-            model_version=self.model_version,
-        )
+        manifest, shards = self._load_or_prepare_bundle(payload, payload_digest)
         manifest_id = self.registry.enqueue_bundle(
             manifest, shards,
             local_peer_id=self.local_peer_id,
             desired_replicas=self.desired_replicas,
             expected_signer=self.signer_public,
         )
-        # If the process crashes before this insert, enqueue_bundle is idempotent
-        # by manifest ID and the next scan safely re-enqueues the same payload.
+        # The encrypted bundle is durably staged before queue insertion. If the
+        # process crashes before the ledger insert, the next scan reuses the
+        # exact manifest and ciphertext rather than generating fresh GCM nonces.
         with closing(self._connect()) as db, db:
             db.execute(
                 """INSERT OR IGNORE INTO published_payloads
@@ -133,6 +135,60 @@ class EdgeSpoolPublisher:
             )
         return {"status": "QUEUED", "manifest_id": manifest_id,
                 "payload_sha256": payload_digest, "shards": len(shards)}
+
+    def _load_or_prepare_bundle(self, payload: bytes, payload_digest: str) -> tuple[dict[str, Any], list[bytes]]:
+        bundle_dir = self.prepared_dir / payload_digest
+        if not bundle_dir.exists():
+            manifest, shards = build_encrypted_shards(
+                payload,
+                encryption_key=self.encryption_key,
+                signing_key=self.signing_key,
+                chunk_bytes=self.chunk_bytes,
+                model_version=self.model_version,
+            )
+            temporary = Path(tempfile.mkdtemp(prefix=".bundle-", dir=self.prepared_dir))
+            try:
+                manifest_path = temporary / "manifest.json"
+                with manifest_path.open("x", encoding="utf-8") as handle:
+                    json.dump(manifest, handle, sort_keys=True, separators=(",", ":"))
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                for index, shard in enumerate(shards):
+                    shard_path = temporary / f"{index:04d}.ciphertext"
+                    with shard_path.open("xb") as handle:
+                        handle.write(shard)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                try:
+                    os.rename(temporary, bundle_dir)
+                except FileExistsError:
+                    # Another publisher process won the same digest race.
+                    shutil.rmtree(temporary, ignore_errors=True)
+            except Exception:
+                shutil.rmtree(temporary, ignore_errors=True)
+                raise
+
+        try:
+            manifest = json.loads((bundle_dir / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ValueError("EDGE_PREPARED_MANIFEST_UNREADABLE") from exc
+        checked = verify_manifest(manifest)
+        if (not checked.get("ok")
+                or manifest.get("signing_public_key") != self.signer_public.hex()
+                or manifest.get("payload_sha256") != payload_digest):
+            raise ValueError("EDGE_PREPARED_MANIFEST_UNTRUSTED")
+        shards = []
+        for index, entry in enumerate(manifest["shards"]):
+            shard_path = bundle_dir / f"{index:04d}.ciphertext"
+            try:
+                shard = shard_path.read_bytes()
+            except OSError as exc:
+                raise ValueError("EDGE_PREPARED_SHARD_MISSING") from exc
+            if (len(shard) != entry["bytes"]
+                    or hashlib.sha256(shard).hexdigest() != entry["sha256"]):
+                raise ValueError("EDGE_PREPARED_SHARD_CORRUPT")
+            shards.append(shard)
+        return manifest, shards
 
     def scan_once(self) -> list[dict[str, Any]]:
         outcomes = []
