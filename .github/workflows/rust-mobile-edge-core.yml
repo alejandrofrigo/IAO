@@ -34,6 +34,8 @@ jobs:
         run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets
       - name: Check release library
         run: cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release
+      - name: Build standalone server node daemon
+        run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --bin iaogpt-edge-node
       - name: Build UniFFI host library
         run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --lib
       - name: Generate Kotlin and Swift UniFFI bindings
