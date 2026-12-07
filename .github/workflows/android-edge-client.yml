@@ -25,4 +25,4 @@ jobs:
           gradle-version: "8.9"
       - name: Assemble native Android client
         working-directory: mobile/android
-        run: gradle --no-daemon :app:assembleDebug
+        run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest

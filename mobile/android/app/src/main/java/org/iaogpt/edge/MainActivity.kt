@@ -6,11 +6,13 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.io.File
 
 class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val consent = EdgeConsentStore(this)
+        val offerFile = File(filesDir, "iaogpt-edge-resource-offer.json")
         val title = TextView(this).apply {
             text = "IAOGPT — actualización ligera del nodo"
             textSize = 22f
@@ -27,8 +29,9 @@ class MainActivity : Activity() {
         val status = TextView(this).apply { textSize = 14f }
         fun refresh() {
             status.text = if (consent.enabled()) {
-                "Participación activada en este dispositivo. Cuota máxima: 500.000 bytes. " +
-                    "El transporte P2P nativo todavía no está disponible en esta compilación."
+                "Consentimiento local activado. Cuota máxima: 500.000 bytes. " +
+                    "El transporte P2P nativo todavía no está disponible en esta compilación; " +
+                    "este dispositivo aún no está conectado a la federación."
             } else {
                 "Participación desactivada. No se almacena ningún fragmento ni se inicia participación de red."
             }
@@ -36,9 +39,20 @@ class MainActivity : Activity() {
         val enable = Button(this).apply {
             text = "Activar almacenamiento IAOGPT"
             setOnClickListener {
-                consent.setEnabled(true)
-                EdgeNodeScheduler.update(this@MainActivity, true)
-                refresh()
+                try {
+                    val seed = EdgeIdentityStore(this@MainActivity).loadOrCreateSeed()
+                    val offer = EdgeResourceOffer.createStorageOffer(seed)
+                    offerFile.writeBytes(EdgeResourceOffer.encodeOffer(offer))
+                    consent.setEnabled(true)
+                    EdgeNodeScheduler.update(this@MainActivity, true)
+                    refresh()
+                    status.text = status.text.toString() + " Oferta Ed25519 creada y almacenada localmente; todavía no enviada a ningún nodo."
+                } catch (_: Exception) {
+                    consent.setEnabled(false)
+                    offerFile.delete()
+                    EdgeNodeScheduler.update(this@MainActivity, false)
+                    status.text = "No se pudo crear la identidad criptográfica. La participación permanece desactivada."
+                }
             }
         }
         val disable = Button(this).apply {
@@ -46,6 +60,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 consent.setEnabled(false)
                 EdgeNodeScheduler.update(this@MainActivity, false)
+                offerFile.delete()
                 refresh()
             }
         }

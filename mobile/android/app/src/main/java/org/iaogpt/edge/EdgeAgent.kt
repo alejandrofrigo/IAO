@@ -42,7 +42,8 @@ class EdgeShardVault(context: Context) {
     }
 
     @Synchronized
-    fun store(expectedSha256: String, ciphertext: ByteArray): Boolean {
+    fun store(expectedSha256: String, ciphertext: ByteArray, consent: EdgeConsentStore): Boolean {
+        require(consent.enabled()) { "EDGE_OWNER_CONSENT_REQUIRED" }
         require(expectedSha256.matches(Regex("^[a-f0-9]{64}$"))) { "EDGE_SHARD_ID_INVALID" }
         require(ciphertext.size in 33..(256 * 1024 + 64)) { "EDGE_CIPHERTEXT_SIZE_INVALID" }
         val actual = MessageDigest.getInstance("SHA-256")
@@ -113,8 +114,10 @@ data class EdgeResourceLimits(
 object EdgeProtocolFrame {
     const val MAX_FRAME_BYTES = 1024 * 1024
 
-    fun encode(document: JSONObject): ByteArray {
-        val body = document.toString().toByteArray(Charsets.UTF_8)
+    fun encode(document: JSONObject): ByteArray = encodeJson(document.toString())
+
+    fun encodeJson(document: String): ByteArray {
+        val body = document.toByteArray(Charsets.UTF_8)
         require(body.isNotEmpty() && body.size <= MAX_FRAME_BYTES) { "P2P_FRAME_SIZE_INVALID" }
         val frame = ByteArray(body.size + 4)
         val size = body.size
@@ -126,7 +129,9 @@ object EdgeProtocolFrame {
         return frame
     }
 
-    fun decode(frame: ByteArray): JSONObject {
+    fun decode(frame: ByteArray): JSONObject = JSONObject(decodeJson(frame))
+
+    fun decodeJson(frame: ByteArray): String {
         require(frame.size >= 5) { "P2P_FRAME_TRUNCATED" }
         val size = ((frame[0].toInt() and 255) shl 24) or
             ((frame[1].toInt() and 255) shl 16) or
@@ -135,7 +140,7 @@ object EdgeProtocolFrame {
         require(size in 1..MAX_FRAME_BYTES && frame.size == size + 4) {
             "P2P_FRAME_SIZE_INVALID"
         }
-        return JSONObject(String(frame, 4, size, Charsets.UTF_8))
+        return String(frame, 4, size, Charsets.UTF_8)
     }
 }
 
