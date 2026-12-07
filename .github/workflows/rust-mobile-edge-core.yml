@@ -45,3 +45,49 @@ jobs:
           name: iaogpt-uniffi-mobile-bindings
           path: target/uniffi/
           if-no-files-found: error
+
+  android-cross-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Android NDK
+        uses: android-actions/setup-android@v3
+      - name: Install Rust and Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build Android arm64 and x86_64 libraries
+        working-directory: mobile/rust/edge-core
+        run: cargo ndk -t arm64-v8a -t x86_64 -o ../../../mobile/android/app/src/main/jniLibs build --release
+      - name: Upload Android native libraries
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-android-rust-libraries
+          path: mobile/android/app/src/main/jniLibs/
+
+  ios-cross-build:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust and Apple targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - name: Build iOS device and simulator libraries
+        working-directory: mobile/rust/edge-core
+        run: |
+          cargo build --release --target aarch64-apple-ios
+          cargo build --release --target aarch64-apple-ios-sim
+          cargo build --release --target x86_64-apple-ios
+      - name: Upload iOS native libraries
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-ios-rust-libraries
+          path: |
+            mobile/rust/edge-core/target/aarch64-apple-ios/release/libiaogpt_mobile_edge_core.a
+            mobile/rust/edge-core/target/aarch64-apple-ios-sim/release/libiaogpt_mobile_edge_core.a
+            mobile/rust/edge-core/target/x86_64-apple-ios/release/libiaogpt_mobile_edge_core.a
