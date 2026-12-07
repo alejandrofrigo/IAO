@@ -47,6 +47,22 @@ jobs:
       - name: Assemble native Android client
         working-directory: mobile/android
         run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
+      - name: Install and launch APK in Android 15 emulator
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
+            adb shell am start -n org.iaogpt.edge/.MainActivity
+            sleep 5
+            adb shell pidof org.iaogpt.edge
+            if adb logcat -d | grep -E "FATAL EXCEPTION|UnsatisfiedLinkError" | grep -q "org.iaogpt.edge"; then
+              echo "Android client crashed or failed to load the Rust native library"
+              false
+            fi
       - name: Verify native P2P libraries are packaged for both Android ABIs
         working-directory: mobile/android
         run: |
