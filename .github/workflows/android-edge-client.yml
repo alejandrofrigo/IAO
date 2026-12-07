@@ -26,11 +26,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Install Android NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ndk;27.2.12479018
+      - name: Install Rust host and Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu,aarch64-linux-android,x86_64-linux-android
       - name: Build host library and generate Kotlin UniFFI bindings
         working-directory: mobile/rust/edge-core
         run: |
           cargo build --lib
           cargo run --bin uniffi-bindgen -- generate --library target/debug/libiaogpt_mobile_edge_core.so --language kotlin --out-dir ../../../mobile/android/app/src/main/java
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build Android arm64 and x86_64 native libraries
+        working-directory: mobile/rust/edge-core
+        run: cargo ndk -t arm64-v8a -t x86_64 -o ../../../mobile/android/app/src/main/jniLibs build --release
       - name: Assemble native Android client
         working-directory: mobile/android
         run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
