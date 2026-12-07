@@ -136,7 +136,7 @@ def test_authenticated_libp2p_stream_admits_signed_resource_offer(tmp_path):
         remote_key, remote_peer, ["edge.resource.offer"],
         "a" * 64, consent=True,
     )
-    request = {"type": "edge.resource.offer", "request_id": "req-1", "offer": offer}
+    request = {"type": "edge.resource.offer", "request_id": "a" * 32, "offer": offer}
     incoming = b"".join(
         len(raw).to_bytes(4, "big") + raw
         for raw in (_canonical(hello), _canonical(request))
@@ -176,7 +176,7 @@ def test_authenticated_libp2p_stream_admits_signed_resource_offer(tmp_path):
     response = json.loads(response_raw)
     assert response["type"] == "edge.resource.admitted"
     assert response["status"] == "ACTIVE_LIMITED"
-    assert response["request_id"] == "req-1"
+    assert response["request_id"] == "a" * 32
     from omega.libp2p_federation import verify_admission_receipt, _canonical
     import hashlib
     verified = verify_admission_receipt(
