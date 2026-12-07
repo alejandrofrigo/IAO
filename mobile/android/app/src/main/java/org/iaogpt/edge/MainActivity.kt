@@ -202,11 +202,11 @@ class MainActivity : Activity() {
             addView(disable)
         }
         setContentView(layout)
-        refreshPeerStatus()
         refresh(if (restored) {
             "Consentimiento previo detectado. Restaurando el nodo mediante servicio foreground visible."
         } else null)
         if (restored) EdgeNodeService.start(this)
+        refreshPeerStatus()
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
