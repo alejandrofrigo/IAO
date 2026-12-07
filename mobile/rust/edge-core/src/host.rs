@@ -77,7 +77,9 @@ pub struct EdgeNode {
 impl EdgeNode {
     #[uniffi::constructor]
     pub fn new() -> Self {
-        Self { state: Mutex::new(RuntimeState::default()) }
+        Self {
+            state: Mutex::new(RuntimeState::default()),
+        }
     }
 
     /// Starts a TCP/QUIC libp2p Swarm with Noise authentication,
@@ -147,7 +149,8 @@ impl EdgeNode {
         Multiaddr::from_str(&multiaddr).map_err(|_| EdgeNodeError::InvalidMultiaddr)?;
         let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
         let tx = state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?;
-        tx.send(HostCommand::Dial(multiaddr)).map_err(|_| EdgeNodeError::DialFailed)
+        tx.send(HostCommand::Dial(multiaddr))
+            .map_err(|_| EdgeNodeError::DialFailed)
     }
 
     /// Stops the Swarm and joins its runtime thread.
@@ -181,7 +184,11 @@ impl EdgeNode {
 fn build_swarm() -> Result<Swarm<EdgeBehaviour>, ()> {
     let swarm = libp2p::SwarmBuilder::with_new_identity()
         .with_tokio()
-        .with_tcp(tcp::Config::default(), noise::Config::new, yamux::Config::default)
+        .with_tcp(
+            tcp::Config::default(),
+            noise::Config::new,
+            yamux::Config::default,
+        )
         .map_err(|_| ())?
         .with_quic()
         .with_behaviour(|key| EdgeBehaviour {
