@@ -1434,12 +1434,20 @@ async def edge_storage_revocation(request: Request):
     if not isinstance(data, dict):
         return _federation_json(400, {"error": "INVALID_EDGE_REVOCATION"})
     try:
-        service = _get_service()
         result = _get_edge_reward_issuer().revoke_participant(data)
-        service.store.audit(
-            "edge:" + result["node_id"], "EDGE_STORAGE_PARTICIPATION_REVOKED",
-            result["node_id"], remote_revocation_confirmed=True,
-        )
+        result["issuer_ledger_recorded"] = True
+        result["service_audit_recorded"] = False
+        try:
+            service = _get_service()
+            service.store.audit(
+                "edge:" + result["node_id"], "EDGE_STORAGE_PARTICIPATION_REVOKED",
+                result["node_id"], remote_revocation_confirmed=True,
+            )
+            result["service_audit_recorded"] = True
+        except Exception:
+            # The issuer's own SQLite revocation record is durable; the
+            # application audit chain is an additional, separately gated record.
+            pass
         return _federation_json(200, result)
     except Exception as exc:
         from omega.edge_rewards import RewardProtocolError
