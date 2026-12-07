@@ -77,6 +77,12 @@ class EdgeShardReplicationRegistry:
                 PRIMARY KEY(manifest_id, shard_index, peer_id)
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS replicas_by_shard ON replicas(manifest_id, shard_index, status)")
+            db.execute("""CREATE TABLE IF NOT EXISTS replica_receipts (
+                receipt_id TEXT PRIMARY KEY, manifest_id TEXT NOT NULL,
+                shard_index INTEGER NOT NULL, peer_id TEXT NOT NULL,
+                receipt_json TEXT NOT NULL, verified_at INTEGER NOT NULL
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS receipts_by_shard ON replica_receipts(manifest_id, shard_index, peer_id)")
             db.execute("""CREATE TABLE IF NOT EXISTS replication_jobs (
                 manifest_id TEXT PRIMARY KEY, desired_replicas INTEGER NOT NULL,
                 status TEXT NOT NULL, attempts INTEGER NOT NULL,
@@ -147,7 +153,7 @@ class EdgeShardReplicationRegistry:
             raise ValueError("EDGE_MANIFEST_ID_INVALID")
         with closing(self._connect()) as db:
             row = db.execute("""SELECT shard_sha256 FROM replicas
-                WHERE manifest_id=? AND shard_index=? AND status IN ('AVAILABLE', 'LOCAL_AVAILABLE')
+                WHERE manifest_id=? AND shard_index=? AND status='LOCAL_AVAILABLE'
                 ORDER BY stored_at DESC LIMIT 1""", (manifest_id, shard_index)).fetchone()
         if row is None:
             raise FileNotFoundError("EDGE_REPLICA_NOT_FOUND")
@@ -161,9 +167,17 @@ class EdgeShardReplicationRegistry:
         if not isinstance(manifest_id, str) or not _NODE.fullmatch(manifest_id):
             raise ValueError("EDGE_MANIFEST_ID_INVALID")
         with closing(self._connect()) as db:
-            rows = db.execute("""SELECT shard_index, shard_sha256, peer_id, status, stored_at
-                FROM replicas WHERE manifest_id=? AND status IN ('AVAILABLE', 'LOCAL_AVAILABLE')
-                ORDER BY shard_index, stored_at DESC""", (manifest_id,)).fetchall()
+            rows = db.execute("""SELECT r.shard_index, r.shard_sha256, r.peer_id, r.status, r.stored_at
+                FROM replicas r WHERE r.manifest_id=? AND (
+                    r.status='LOCAL_AVAILABLE' OR (
+                        r.status='AVAILABLE' AND EXISTS (
+                            SELECT 1 FROM replica_receipts rr
+                            WHERE rr.manifest_id=r.manifest_id
+                              AND rr.shard_index=r.shard_index
+                              AND rr.peer_id=r.peer_id
+                        )
+                    )
+                ) ORDER BY r.shard_index, r.stored_at DESC""", (manifest_id,)).fetchall()
         return [dict(row) for row in rows]
 
     def repair_plan(self, manifest_id: str, *, desired_replicas: int = 2) -> dict[str, Any]:
@@ -175,9 +189,17 @@ class EdgeShardReplicationRegistry:
             manifest_row = db.execute("SELECT shard_count FROM manifests WHERE manifest_id=?", (manifest_id,)).fetchone()
             if manifest_row is None:
                 raise KeyError("EDGE_MANIFEST_UNKNOWN")
-            rows = db.execute("""SELECT shard_index, COUNT(DISTINCT peer_id) AS replicas
-                FROM replicas WHERE manifest_id=? AND status IN ('AVAILABLE', 'LOCAL_AVAILABLE')
-                GROUP BY shard_index""", (manifest_id,)).fetchall()
+            rows = db.execute("""SELECT r.shard_index, COUNT(DISTINCT r.peer_id) AS replicas
+                FROM replicas r WHERE r.manifest_id=? AND (
+                    r.status='LOCAL_AVAILABLE' OR (
+                        r.status='AVAILABLE' AND EXISTS (
+                            SELECT 1 FROM replica_receipts rr
+                            WHERE rr.manifest_id=r.manifest_id
+                              AND rr.shard_index=r.shard_index
+                              AND rr.peer_id=r.peer_id
+                        )
+                    )
+                ) GROUP BY r.shard_index""", (manifest_id,)).fetchall()
         counts = {row["shard_index"]: row["replicas"] for row in rows}
         deficits = [{"shard_index": i, "available_replicas": counts.get(i, 0),
                      "missing_replicas": max(0, desired_replicas - counts.get(i, 0))}
@@ -231,7 +253,13 @@ class EdgeShardReplicationRegistry:
             raise ValueError("EDGE_REPLICA_RECEIPT_INDEX_INVALID")
         if receipt["shard_sha256"] != manifest["shards"][index]["sha256"]:
             raise ValueError("EDGE_REPLICA_RECEIPT_DIGEST_MISMATCH")
+        serialized_receipt = json.dumps(receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        receipt_id = hashlib.sha256(canonical(receipt)).hexdigest()
         with closing(self._connect()) as db, db:
+            db.execute("""INSERT OR IGNORE INTO replica_receipts
+                (receipt_id, manifest_id, shard_index, peer_id, receipt_json, verified_at)
+                VALUES (?, ?, ?, ?, ?, ?)""",
+                (receipt_id, manifest_id, index, expected_node_id, serialized_receipt, int(time.time())))
             db.execute("""INSERT INTO replicas
                 (manifest_id, shard_index, shard_sha256, peer_id, status, stored_at)
                 VALUES (?, ?, ?, ?, 'AVAILABLE', ?)
@@ -239,6 +267,19 @@ class EdgeShardReplicationRegistry:
                 shard_sha256=excluded.shard_sha256, status='AVAILABLE', stored_at=excluded.stored_at""",
                 (manifest_id, index, receipt["shard_sha256"], expected_node_id, receipt["stored_at"]))
         return True
+
+    def receipt_evidence(self, manifest_id: str) -> list[dict[str, Any]]:
+        """Return retained, cryptographically verified signed receipts for audit/export."""
+        if not isinstance(manifest_id, str) or not _NODE.fullmatch(manifest_id):
+            raise ValueError("EDGE_MANIFEST_ID_INVALID")
+        with closing(self._connect()) as db:
+            rows = db.execute("""SELECT receipt_json, verified_at
+                FROM replica_receipts WHERE manifest_id=?
+                ORDER BY verified_at, receipt_id""", (manifest_id,)).fetchall()
+        return [
+            {"receipt": json.loads(row["receipt_json"]), "verified_at": row["verified_at"]}
+            for row in rows
+        ]
 
     def update_job(self, manifest_id: str, *, status: str, error: str | None = None) -> None:
         if status not in {"PENDING", "RUNNING", "COMPLETE", "DEGRADED", "FAILED"}:
