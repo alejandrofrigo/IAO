@@ -688,6 +688,17 @@ async fn run_swarm(
                             let _ = swarm.dial(address);
                         }
                     }
+                    Some(HostCommand::EnableRelay(address)) => {
+                        if let Ok(relay_addr) = Multiaddr::from_str(&address) {
+                            let circuit_addr = relay_addr
+                                .clone()
+                                .with(libp2p::multiaddr::Protocol::P2pCircuit);
+                            // Dial the explicitly selected relay and request a
+                            // reservation by listening on its circuit address.
+                            let _ = swarm.dial(relay_addr);
+                            let _ = swarm.listen_on(circuit_addr);
+                        }
+                    }
                     Some(HostCommand::Request { peer_id, request, reply }) => {
                         if let Ok(peer) = PeerId::from_str(&peer_id) {
                             pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
