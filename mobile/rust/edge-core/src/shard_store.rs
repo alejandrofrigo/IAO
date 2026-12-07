@@ -62,7 +62,7 @@ impl ShardStore {
 
     /// Returns only shards whose persisted manifest and ciphertext still verify.
     /// This is used to re-announce local DHT providers after a process restart.
-    pub fn verified_shards(&self) -> Result<Vec<(String, u32)>, StoreError> {
+    pub fn verified_shards(&self, trusted_manifest_key: &[u8; 32]) -> Result<Vec<(String, u32)>, StoreError> {
         let mut verified = Vec::new();
         for entry in fs::read_dir(&self.root).map_err(|_| StoreError::Io)? {
             let entry = entry.map_err(|_| StoreError::Io)?;
@@ -78,8 +78,32 @@ impl ShardStore {
             let manifest: serde_json::Value = serde_json::from_slice(
                 &fs::read(entry.path()).map_err(|_| StoreError::Io)?
             ).map_err(|_| StoreError::Invalid)?;
+            let Some(mut unsigned) = manifest.as_object().cloned() else { continue; };
+            let Some(signature_b64) = unsigned.remove("signature").and_then(|v| v.as_str().map(str::to_owned)) else { continue; };
+            let Ok(canonical) = serde_json::to_vec(&serde_json::Value::Object(unsigned)) else { continue; };
+            if hex(&Sha256::digest(&canonical)) != manifest_id
+                || manifest.get("schema").and_then(|v| v.as_str()) != Some("iaogpt-encrypted-shards")
+                || manifest.get("version").and_then(|v| v.as_u64()) != Some(1)
+                || manifest.get("algorithm").and_then(|v| v.as_str()) != Some("AES-256-GCM")
+                || manifest.get("remote_code_execution").and_then(|v| v.as_bool()) != Some(false)
+                || manifest.get("private_data_access").and_then(|v| v.as_bool()) != Some(false) {
+                continue;
+            }
+            let Some(publisher_hex) = manifest.get("signing_public_key").and_then(|v| v.as_str()) else { continue; };
+            let publisher: Vec<u8> = (0..publisher_hex.len()).step_by(2)
+                .filter_map(|i| publisher_hex.get(i..i + 2).and_then(|pair| u8::from_str_radix(pair, 16).ok()))
+                .collect();
+            if publisher_hex.len() != 64 || publisher.as_slice() != trusted_manifest_key { continue; }
+            let Ok(signature_raw) = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, signature_b64) else { continue; };
+            let Ok(signature) = ed25519_dalek::Signature::from_slice(&signature_raw) else { continue; };
+            let Ok(publisher_key_bytes) = <[u8; 32]>::try_from(publisher.as_slice()) else { continue; };
+            let Ok(publisher_key) = ed25519_dalek::VerifyingKey::from_bytes(&publisher_key_bytes) else { continue; };
+            let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\\0".to_vec();
+            signed.extend_from_slice(&canonical);
+            if publisher_key.verify(&signed, &signature).is_err() { continue; }
             let Some(shards) = manifest.get("shards").and_then(|v| v.as_array()) else { continue; };
-            for (index, _) in shards.iter().enumerate() {
+            for (index, shard) in shards.iter().enumerate() {
+                if shard.get("index").and_then(|v| v.as_u64()) != Some(index as u64) { continue; }
                 let Ok((hash, bytes)) = self.get_metadata(manifest_id, index as u32) else { continue; };
                 if self.get(manifest_id, index as u32, &hash, bytes).is_ok() {
                     verified.push((manifest_id.to_owned(), index as u32));
@@ -134,15 +158,34 @@ mod tests {
         let store = ShardStore::open(&dir, 500_000).unwrap();
         let data = b"encrypted opaque bytes";
         let hash = hex(&Sha256::digest(data));
-        let manifest_json = serde_json::json!({
-            "shards": [{"sha256": hash, "bytes": data.len()}]
-        }).to_string();
-        let manifest = hex(&Sha256::digest(manifest_json.as_bytes()));
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use ed25519_dalek::{Signer, SigningKey};
+        let publisher = SigningKey::from_bytes(&[41u8; 32]);
+        let public = publisher.verifying_key().to_bytes();
+        let public_hex = public.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let unsigned = serde_json::json!({
+            "schema":"iaogpt-encrypted-shards","version":1,"model_version":"test-v1",
+            "algorithm":"AES-256-GCM","signing_public_key":public_hex,
+            "payload_sha256":"a".repeat(64),"payload_bytes":data.len(),"shard_count":1,
+            "shards": [{"index":0,"sha256":hash,"bytes":data.len(),"plaintext_bytes":1,"aad":"test"}],
+            "remote_code_execution":false,"private_data_access":false
+        });
+        let canonical = serde_json::to_vec(&unsigned).unwrap();
+        let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\\0".to_vec();
+        signed.extend_from_slice(&canonical);
+        let mut manifest_value = unsigned;
+        manifest_value["signature"] = serde_json::Value::String(STANDARD.encode(publisher.sign(&signed).to_bytes()));
+        let manifest_json = manifest_value.to_string();
+        let manifest = hex(&Sha256::digest(&canonical));
         store.put_manifest(&manifest, &manifest_json).unwrap();
-        store.put(&manifest, 0, &hash, data.len() as u64, data).unwrap();
-        assert_eq!(store.get(&manifest, 0, &hash, data.len() as u64).unwrap(), data);
+        store.put(&manifest, 0, &hex(&Sha256::digest(data)), data.len() as u64, data).unwrap();
+        assert_eq!(store.get(&manifest, 0, &hex(&Sha256::digest(data)), data.len() as u64).unwrap(), data);
         let reopened = ShardStore::open(&dir, 500_000).unwrap();
-        assert_eq!(reopened.verified_shards().unwrap(), vec![(manifest.clone(), 0)]);
+        assert_eq!(reopened.verified_shards(&public).unwrap(), vec![(manifest.clone(), 0)]);
+        let mut tampered = manifest_value;
+        tampered["remote_code_execution"] = serde_json::Value::Bool(true);
+        reopened.put_manifest(&manifest, &tampered.to_string()).unwrap();
+        assert!(reopened.verified_shards(&public).unwrap().is_empty());
         assert!(matches!(store.put(&manifest, 1, &"b".repeat(64), 100, data), Err(StoreError::Invalid)));
         assert!(matches!(ShardStore::open(&dir, 500_001), Err(StoreError::Quota)));
         let _ = fs::remove_dir_all(dir);
