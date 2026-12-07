@@ -11,7 +11,7 @@ use std::{
 
 use futures::StreamExt;
 use libp2p::{
-    identify, identity, kad, noise, ping, request_response,
+    autonat, dcutr, identify, identity, kad, noise, ping, relay, request_response,
     swarm::{NetworkBehaviour, SwarmEvent},
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
@@ -26,11 +26,15 @@ struct EdgeBehaviour {
     ping: ping::Behaviour,
     edge: request_response::Behaviour<EdgeCodec>,
     dht: kad::Behaviour<kad::store::MemoryStore>,
+    relay_client: relay::client::Behaviour,
+    autonat: autonat::Behaviour,
+    dcutr: dcutr::Behaviour,
 }
 
 enum HostCommand {
     Dial(String),
     Bootstrap(String),
+    EnableRelay(String),
     Request { peer_id: String, request: serde_json::Value, reply: mpsc::SyncSender<Result<(String, serde_json::Value), ()>> },
     FindProviders { key: String, reply: mpsc::SyncSender<Result<Vec<String>, ()>> },
     Reannounce,
@@ -235,6 +239,15 @@ impl EdgeNode {
         reply_rx.recv_timeout(Duration::from_secs(30))
             .map_err(|_| EdgeNodeError::DialFailed)?
             .map_err(|_| EdgeNodeError::DialFailed)
+    }
+
+    /// Enable a relay circuit using an explicitly supplied independent relay peer.
+    pub fn enable_relay(&self, relay_multiaddr: String) -> Result<(), EdgeNodeError> {
+        let address = Multiaddr::from_str(&relay_multiaddr).map_err(|_| EdgeNodeError::InvalidMultiaddr)?;
+        if !relay_multiaddr.contains("/p2p/") { return Err(EdgeNodeError::InvalidMultiaddr); }
+        let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+        state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?
+            .send(HostCommand::EnableRelay(relay_multiaddr)).map_err(|_| EdgeNodeError::DialFailed)
     }
 
     pub fn dial(&self, multiaddr: String) -> Result<(), EdgeNodeError> {
@@ -521,12 +534,17 @@ fn build_swarm(identity_seed: Vec<u8>) -> Result<Swarm<EdgeBehaviour>, ()> {
         )
         .map_err(|_| ())?
         .with_quic()
-        .with_behaviour(|key| EdgeBehaviour {
+        .with_relay_client(noise::Config::new, yamux::Config::default)
+        .map_err(|_| ())?
+        .with_behaviour(|key, relay_client| EdgeBehaviour {
             identify: identify::Behaviour::new(identify::Config::new(
                 "/iao/federation/1.0.0".into(), key.public(),
             )),
             ping: ping::Behaviour::default(),
             dht: kad::Behaviour::new(key.public().to_peer_id(), kad::store::MemoryStore::new(key.public().to_peer_id())),
+            relay_client,
+            autonat: autonat::Behaviour::new(key.public().to_peer_id(), Default::default()),
+            dcutr: dcutr::Behaviour::new(key.public().to_peer_id()),
             edge: request_response::Behaviour::with_codec(
                 EdgeCodec,
                 [(StreamProtocol::new(EDGE_FEDERATION_PROTOCOL), request_response::ProtocolSupport::Full)],
@@ -590,6 +608,13 @@ async fn run_swarm(
                     Some(HostCommand::Stop) | None => {
                         let _ = ready_tx.send(Err(()));
                         return;
+                    }
+                    Some(HostCommand::EnableRelay(address)) => {
+                        if let Ok(relay_addr) = Multiaddr::from_str(&address) {
+                            let circuit_addr = relay_addr.clone().with(libp2p::multiaddr::Protocol::P2pCircuit);
+                            let _ = swarm.dial(relay_addr);
+                            let _ = swarm.listen_on(circuit_addr);
+                        }
                     }
                     Some(HostCommand::Dial(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
