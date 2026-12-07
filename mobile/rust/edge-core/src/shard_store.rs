@@ -98,9 +98,9 @@ impl ShardStore {
             let Ok(signature) = ed25519_dalek::Signature::from_slice(&signature_raw) else { continue; };
             let Ok(publisher_key_bytes) = <[u8; 32]>::try_from(publisher.as_slice()) else { continue; };
             let Ok(publisher_key) = ed25519_dalek::VerifyingKey::from_bytes(&publisher_key_bytes) else { continue; };
-            let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\\0".to_vec();
+            let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\0".to_vec();
             signed.extend_from_slice(&canonical);
-            if publisher_key.verify(&signed, &signature).is_err() { continue; }
+            if ed25519_dalek::Verifier::verify(&publisher_key, &signed, &signature).is_err() { continue; }
             let Some(shards) = manifest.get("shards").and_then(|v| v.as_array()) else { continue; };
             for (index, shard) in shards.iter().enumerate() {
                 if shard.get("index").and_then(|v| v.as_u64()) != Some(index as u64) { continue; }
@@ -171,7 +171,7 @@ mod tests {
             "remote_code_execution":false,"private_data_access":false
         });
         let canonical = serde_json::to_vec(&unsigned).unwrap();
-        let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\\0".to_vec();
+        let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\0".to_vec();
         signed.extend_from_slice(&canonical);
         let mut manifest_value = unsigned;
         manifest_value["signature"] = serde_json::Value::String(STANDARD.encode(publisher.sign(&signed).to_bytes()));
