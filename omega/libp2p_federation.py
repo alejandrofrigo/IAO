@@ -238,7 +238,8 @@ async def open_verified_stream(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 
 def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         capabilities: list[str], *, consent: bool = False,
-                        reasoning_handler: ReasoningHandler | None = None):
+                        reasoning_handler: ReasoningHandler | None = None,
+                        admission_registry: Any | None = None):
     """Build the inbound handler; callers register it with host.set_stream_handler."""
     local_capabilities = _validated_capabilities(capabilities)
 
@@ -268,6 +269,24 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 if str(exc) == "P2P_STREAM_EOF":
                     return
                 raise
+            if request.get("type") == "edge.resource.offer":
+                if ("edge.resource.offer" not in negotiated
+                        or "edge.resource.offer" not in local_capabilities
+                        or admission_registry is None):
+                    await _write_frame(stream, {"type": "error", "code": "EDGE_ADMISSION_UNAVAILABLE"})
+                    return
+                offer = request.get("offer")
+                if not isinstance(offer, dict) or offer.get("public_key") != remote["public_key"]:
+                    await _write_frame(stream, {"type": "error", "code": "EDGE_OFFER_IDENTITY_MISMATCH"})
+                    return
+                admitted = admission_registry.admit(offer)
+                await _write_frame(stream, {
+                    "type": "edge.resource.admitted",
+                    "node_id": admitted["node_id"],
+                    "status": admitted["status"],
+                    "lease_expires_at": admitted["lease_expires_at"],
+                })
+                return
             if request.get("type") != "reasoning.request":
                 await _write_frame(stream, {"type": "error", "code": "UNSUPPORTED_MESSAGE"})
                 return
@@ -362,3 +381,37 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
             reasoning_handler=reasoning_handler,
         ),
     )
+
+
+async def submit_resource_offer(
+    host: Any,
+    peer_id: Any,
+    key: Ed25519PrivateKey,
+    capabilities: list[str],
+    offer: dict[str, Any],
+    *,
+    consent: bool = False,
+) -> dict[str, Any]:
+    """Submit a signed, locally consented edge offer to a verified libp2p peer."""
+    if not isinstance(offer, dict) or offer.get("consent") is not True:
+        raise ValueError("P2P_EDGE_OFFER_CONSENT_REQUIRED")
+    stream, attestation = await open_verified_stream(
+        host, peer_id, key, capabilities, consent=consent,
+    )
+    try:
+        if ("edge.resource.offer" not in attestation["negotiated_capabilities"]
+                or offer.get("public_key") != _node_identity(key)[1]):
+            raise ValueError("P2P_EDGE_OFFER_CAPABILITY_OR_IDENTITY_MISMATCH")
+        request_id = secrets.token_hex(16)
+        await _write_frame(stream, {
+            "type": "edge.resource.offer", "request_id": request_id, "offer": offer,
+        })
+        response = await _read_frame(stream)
+        if response.get("type") != "edge.resource.admitted":
+            raise ValueError(str(response.get("code", "P2P_EDGE_ADMISSION_FAILED")))
+        return {"attestation": attestation, "admission": response}
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
