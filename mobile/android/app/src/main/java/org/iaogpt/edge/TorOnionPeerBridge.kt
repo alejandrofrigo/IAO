@@ -102,6 +102,8 @@ internal class TorOnionPeerBridge(
         return bridge
     }
 
+    internal fun verifySocksProxyAvailable() = preflightSocks()
+
     private fun preflightSocks() {
         Socket().use { socket ->
             socket.connect(InetSocketAddress(socksHost, socksPort), 3000)
