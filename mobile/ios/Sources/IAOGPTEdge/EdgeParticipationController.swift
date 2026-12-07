@@ -1,4 +1,7 @@
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 import iaogpt_mobile_edge_coreFFI
 
 /// iOS owner-consent lifecycle for the shared Rust/libp2p edge node.
@@ -51,17 +54,28 @@ public final class EdgeParticipationController {
     @discardableResult
     public func enableByOwnerAction(
         offeredBytes: UInt64 = 500_000,
+        bandwidthBps: UInt64,
+        batteryOptIn: Bool,
+        batteryMinPercent: Int = 35,
         trustedManifestKeyHex: String
     ) throws -> VerifiedStorageAdmission {
         guard offeredBytes > 0, offeredBytes <= 500_000,
+              bandwidthBps > 0, bandwidthBps <= 10_000_000_000,
+              batteryOptIn, (0...100).contains(batteryMinPercent),
               trustedManifestKeyHex.isLowerHex(count: 64) else {
             throw EdgeClientError.quotaExceeded
+        }
+        guard batteryAboveMinimum(batteryMinPercent) else {
+            throw EdgeClientError.batteryLimitNotMet
         }
         var seed = try identityStore.loadOrCreateSeed()
         defer { seed.resetBytes(in: 0..<seed.count) }
         let signedOffer = try EdgeResourceOffer.createStorageOffer(
             seed: seed,
-            storageBytes: offeredBytes
+            storageBytes: offeredBytes,
+            batteryMinPercent: batteryMinPercent,
+            bandwidthBps: bandwidthBps,
+            batteryOptIn: batteryOptIn
         )
         let verified = try EdgeResourceOffer.verifyStorageOffer(signedOffer)
         guard verified.ownerPublicKeyHex == (try EdgeResourceOffer.publicKeyHex(seed: seed)) else {
@@ -88,6 +102,7 @@ public final class EdgeParticipationController {
             try? FileManager.default.removeItem(at: offerURL)
             consent.pauseAndRevoke()
             try? transport.pauseAndRevoke()
+            try? FileManager.default.removeItem(at: storageRoot)
             throw error
         }
     }
@@ -110,8 +125,13 @@ public final class EdgeParticipationController {
             let verified = try EdgeResourceOffer.verifyStorageOffer(offer)
             seed = try identityStore.loadOrCreateSeed()
             guard verified.storageBytes == UInt64(quota),
+                  verified.bandwidthBps > 0, verified.batteryOptIn,
                   verified.ownerPublicKeyHex == (try EdgeResourceOffer.publicKeyHex(seed: seed!)) else {
                 failClosed()
+                return false
+            }
+            guard batteryAboveMinimum(verified.batteryMinPercent) else {
+                try? transport.pauseForBatteryLimit()
                 return false
             }
             consent.enableByOwnerAction()
@@ -143,7 +163,20 @@ public final class EdgeParticipationController {
         defaults.synchronize()
         try? FileManager.default.removeItem(at: offerURL)
         consent.pauseAndRevoke()
+        // Stop the Swarm before erasing only the app-private ciphertext vault.
+        defer { try? FileManager.default.removeItem(at: storageRoot) }
         try transport.pauseAndRevoke()
+    }
+
+    private func batteryAboveMinimum(_ minimum: Int) -> Bool {
+        #if os(iOS)
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let level = UIDevice.current.batteryLevel
+        return level >= 0 && Int(level * 100) >= minimum
+        #else
+        // macOS has no iPhone battery; this target is used for package tests.
+        return true
+        #endif
     }
 
     private func failClosed() {
@@ -154,6 +187,7 @@ public final class EdgeParticipationController {
         try? FileManager.default.removeItem(at: offerURL)
         consent.pauseAndRevoke()
         try? transport.pauseAndRevoke()
+        try? FileManager.default.removeItem(at: storageRoot)
     }
 }
 
