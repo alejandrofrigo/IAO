@@ -11,6 +11,7 @@ from omega.edge_replication import (
     create_replica_receipt,
     replicate_to_peers,
     retrieve_shard_from_peers,
+    run_replication_job,
     verify_replica_receipt,
 )
 from omega.edge_shards import build_encrypted_shards
@@ -114,3 +115,48 @@ def test_replication_fanout_collects_receipts_and_reports_underreplication():
     ))
     assert retrieved["verified"] is True
     assert retrieved["ciphertext"] == shards[0]
+
+
+
+def test_persistent_replication_job_runs_and_records_signed_remote_receipts(tmp_path):
+    signer, public, manifest, shards = make_bundle()
+    registry = EdgeShardReplicationRegistry(
+        tmp_path / "source", max_bytes=2_000_000, max_shards=100,
+        signer_trust={public},
+    )
+    manifest_id = registry.enqueue_bundle(
+        manifest, shards, local_peer_id="source-node", desired_replicas=2,
+    )
+    assert registry.pending_jobs()[0]["status"] == "PENDING"
+    remote_keys = {
+        "peer-1": Ed25519PrivateKey.generate(),
+        "peer-2": Ed25519PrivateKey.generate(),
+    }
+
+    async def send(peer, _manifest, index, shard):
+        key = remote_keys[peer]
+        remote_public = key.public_key().public_bytes_raw()
+        node_id = hashlib.sha256(remote_public).hexdigest()[:16]
+        receipt = create_replica_receipt(
+            key, manifest_id=manifest_id, shard_index=index,
+            shard_sha256=hashlib.sha256(shard).hexdigest(), peer_id=node_id,
+        )
+        return {
+            "attestation": {"node_id": node_id, "public_key": remote_public.hex(),
+                            "verified": True, "transport": "libp2p"},
+            "receipt": receipt,
+        }
+
+    result = asyncio.run(run_replication_job(
+        registry, manifest_id, ["peer-1", "peer-2"], send_shard=send,
+    ))
+    assert result["healthy"] is True
+    assert registry.repair_plan(manifest_id, desired_replicas=2)["healthy"] is True
+    assert registry.pending_jobs() == []
+    with registry._connect() as db:
+        row = db.execute(
+            "SELECT status, attempts FROM replication_jobs WHERE manifest_id=?",
+            (manifest_id,),
+        ).fetchone()
+    assert row["status"] == "COMPLETE"
+    assert row["attempts"] == 2
