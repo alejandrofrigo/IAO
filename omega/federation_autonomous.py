@@ -159,9 +159,14 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
     from omega.federation import verify_identity_challenge
 
     origin = _origin(candidate.get("origin"))
+    # Discovery feeds identify an endpoint, not its cryptographic identity.
+    # Learn the node ID only from its signed publication; if discovery supplied
+    # a pinned ID, require an exact match rather than silently replacing it.
     expected_id = candidate.get("node_id")
-    if (not isinstance(expected_id, str) or len(expected_id) != 16
-            or any(ch not in "0123456789abcdef" for ch in expected_id)):
+    if expected_id is not None and (
+        not isinstance(expected_id, str) or len(expected_id) != 16
+        or any(ch not in "0123456789abcdef" for ch in expected_id)
+    ):
         raise ValueError("DISCOVERY_NODE_ID_INVALID")
 
     publication = _fetch_peer_json(
@@ -171,8 +176,14 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("PUBLICATION_SIGNATURE_INVALID")
     if publication.get("consent") is not True:
         raise ValueError("REMOTE_PEERING_CONSENT_MISSING")
-    if publication.get("node_id") != expected_id:
+    published_id = publication.get("node_id")
+    if (not isinstance(published_id, str) or len(published_id) != 16
+            or any(ch not in "0123456789abcdef" for ch in published_id)):
+        raise ValueError("PUBLICATION_NODE_ID_INVALID")
+    if expected_id is not None and published_id != expected_id:
         raise ValueError("PUBLICATION_NODE_ID_MISMATCH")
+    expected_id = published_id
+    candidate["node_id"] = expected_id
     endpoint = origin + "/fed/v1/message"
     if publication.get("endpoint") != endpoint:
         raise ValueError("PUBLICATION_ENDPOINT_MISMATCH")

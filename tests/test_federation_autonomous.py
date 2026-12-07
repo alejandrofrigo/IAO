@@ -487,3 +487,33 @@ def test_discovered_gpt_peer_routes_remote_reasoning_over_tor(monkeypatch, tmp_p
     assert model == "gpt-peer-v1"
     assert calls[0][0] == manifest["endpoint"]
     assert calls[0][2] == {"timeout": 8, "max_bytes": 1_000_000}
+
+
+
+def test_discovery_endpoint_can_learn_identity_only_from_signed_publication(monkeypatch, tmp_path):
+    node, registry, candidate, peer_id = setup_peer(monkeypatch, tmp_path)
+    data = json.loads(registry.read_text(encoding="utf-8"))
+    data["candidates"][candidate["candidate_id"]]["node_id"] = None
+    registry.write_text(json.dumps(data), encoding="utf-8")
+
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    saved = json.loads(registry.read_text(encoding="utf-8"))["candidates"][candidate["candidate_id"]]
+
+    assert result["enrolled"] == 1
+    assert saved["node_id"] == peer_id
+    assert saved["identity_verified"] is True
+    assert saved["enrolled"] is True
+
+
+def test_discovery_pinned_identity_mismatch_is_rejected(monkeypatch, tmp_path):
+    node, registry, candidate, _peer_id = setup_peer(monkeypatch, tmp_path)
+    data = json.loads(registry.read_text(encoding="utf-8"))
+    data["candidates"][candidate["candidate_id"]]["node_id"] = "f" * 16
+    registry.write_text(json.dumps(data), encoding="utf-8")
+
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    saved = json.loads(registry.read_text(encoding="utf-8"))["candidates"][candidate["candidate_id"]]
+
+    assert result["enrolled"] == 0
+    assert saved["identity_verified"] is False
+    assert "llm_manifest" not in saved
