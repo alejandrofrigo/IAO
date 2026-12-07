@@ -154,8 +154,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let bootstrap = env::var("IAO_BOOTSTRAP_PEERS").unwrap_or_default();
-    for address in bootstrap.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        node.bootstrap_peer(address.to_owned())?;
+    let bootstrap_peers: Vec<String> = bootstrap
+        .split(',')
+        .map(str::trim)
+        .filter(|address| !address.is_empty())
+        .map(str::to_owned)
+        .collect();
+    for address in &bootstrap_peers {
+        node.bootstrap_peer(address.clone())?;
+    }
+    // Retry pinned Tor bootstrap peers. A temporary onion outage must not
+    // permanently strand a node after its one initial dial attempt.
+    if !bootstrap_peers.is_empty() {
+        let retry_node = Arc::clone(&node);
+        std::thread::Builder::new()
+            .name("iaogpt-tor-bootstrap-retry".into())
+            .spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(30));
+                for address in &bootstrap_peers {
+                    let _ = retry_node.bootstrap_peer(address.clone());
+                }
+            })?;
     }
 
     let port = env::var("PORT").unwrap_or_else(|_| "8080".into());
