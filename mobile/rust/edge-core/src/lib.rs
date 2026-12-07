@@ -1,5 +1,9 @@
 uniffi::setup_scaffolding!();
 
+mod host;
+
+pub use host::{EdgeNode, EdgeNodeStatus, EdgeNodeError};
+
 /// Hard protocol limits shared by Android, iOS and the federation node.
 pub const MAX_DEVICE_STORAGE_BYTES: u64 = 500_000;
 pub const MAX_FRAME_BYTES: usize = 1_048_576;
