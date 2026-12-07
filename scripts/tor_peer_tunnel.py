@@ -9,6 +9,7 @@ No onion hostname is resolved by the host DNS resolver.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import os
 import re
@@ -82,7 +83,7 @@ async def open_tor_stream(
         writer.write(request)
         await writer.drain()
         header = await asyncio.wait_for(reader.readexactly(4), timeout=15)
-        if header[0] != 5 or header[1] != 0:
+        if header[0] != 5 or header[1] != 0 or header[2] != 0:
             raise ConnectionError("TOR_SOCKS_CONNECT_FAILED")
         atyp = header[3]
         if atyp == 1:
@@ -157,6 +158,13 @@ async def run(command: Sequence[str]) -> int:
         raise ValueError("IAO_EDGE_NODE_COMMAND_REQUIRED")
     peers = parse_peer_map(os.environ.get("IAO_TOR_BOOTSTRAP_PEERS", "[]"))
     socks_host = os.environ.get("IAO_TOR_SOCKS_HOST", "127.0.0.1")
+    try:
+        if not ipaddress.ip_address(socks_host).is_loopback:
+            raise ValueError("IAO_TOR_SOCKS_HOST_MUST_BE_LOOPBACK")
+    except ValueError as exc:
+        if str(exc) == "IAO_TOR_SOCKS_HOST_MUST_BE_LOOPBACK":
+            raise
+        raise ValueError("IAO_TOR_SOCKS_HOST_MUST_BE_LOOPBACK") from exc
     socks_port = int(os.environ.get("IAO_TOR_SOCKS_PORT", "9050"))
     if not 1 <= socks_port <= 65535:
         raise ValueError("IAO_TOR_SOCKS_PORT_INVALID")
