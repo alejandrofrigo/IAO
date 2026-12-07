@@ -31,3 +31,8 @@ workflow generates Swift bindings and builds iOS static libraries as artifacts;
 it does not yet link an Xcode app target or prove a physical iPhone peer session.
 Storage remains disabled until the owner explicitly enables the local consent
 store, and the per-device ceiling remains 500,000 bytes.
+
+
+## Independent-network qualification
+
+See [ADR-018](../../docs/ADR-018-two-device-independent-network-qualification.md) for the two-device and mesh test protocol. The Swift adapter remains conditional on the generated UniFFI module and is not yet linked into an installable iOS app target. No iPhone is counted as a live peer until the native library is linked, owner consent is wired to the adapter, and a physical independent-network store/receipt/fetch test passes.
