@@ -20,7 +20,7 @@ done
 getent group iao >/dev/null 2>&1 || groupadd --system iao
 id iao >/dev/null 2>&1 || useradd --system --gid iao --home-dir /var/lib/iao --create-home iao
 install -d -o iao -g iao -m 0700 /var/lib/iao /var/lib/iao-edge
-install -d -o root -g root -m 0700 /etc/iaogpt
+install -d -o root -g iao -m 0750 /etc/iaogpt
 install -d -o root -g root -m 0755 /etc/tor/torrc.d
 
 python3 -m venv /opt/iaogpt/.venv
