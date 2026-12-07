@@ -33,6 +33,7 @@ enum HostCommand {
     Bootstrap(String),
     Request { peer_id: String, request: serde_json::Value, reply: mpsc::SyncSender<Result<(String, serde_json::Value), ()>> },
     FindProviders { key: String, reply: mpsc::SyncSender<Result<Vec<String>, ()>> },
+    Reannounce,
     Stop,
 }
 
@@ -194,6 +195,14 @@ impl EdgeNode {
         std::fs::create_dir_all(&root).map_err(|_| EdgeNodeError::StoragePolicyRejected)?;
         *self.storage.lock().map_err(|_| EdgeNodeError::StoragePolicyRejected)? =
             Some(StorageConfig { root: PathBuf::from(root), offered_bytes, trusted_manifest_key: key });
+        // If peers connected before consent was enabled, schedule a provider
+        // announcement now. A later connection event retries when no DHT peer
+        // is currently available.
+        if let Ok(state) = self.state.lock() {
+            if let Some(tx) = state.command_tx.as_ref() {
+                let _ = tx.send(HostCommand::Reannounce);
+            }
+        }
         Ok(())
     }
 
@@ -603,6 +612,7 @@ async fn run_swarm(
                             pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
                         } else { let _ = reply.send(Err(())); }
                     }
+                    Some(HostCommand::Reannounce) => {}
                     Some(HostCommand::FindProviders { key, reply }) => {
                         let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
                         provider_queries.insert(query, reply);
@@ -657,6 +667,19 @@ async fn run_swarm(
                         if let Ok(peer) = PeerId::from_str(&peer_id) {
                             pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
                         } else { let _ = reply.send(Err(())); }
+                    }
+                    Some(HostCommand::Reannounce) => {
+                        let config = storage.lock().ok().and_then(|guard| guard.clone());
+                        if let Some(config) = config {
+                            if let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) {
+                                if let Ok(shards) = store.verified_shards(&config.trusted_manifest_key) {
+                                    for (manifest_id, shard_index) in shards {
+                                        let key = kad::RecordKey::new(&shard_provider_key(&manifest_id, shard_index));
+                                        let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                    }
+                                }
+                            }
+                        }
                     }
                     Some(HostCommand::FindProviders { key, reply }) => {
                         let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
