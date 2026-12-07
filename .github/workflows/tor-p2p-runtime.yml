@@ -52,7 +52,7 @@ jobs:
           chmod 700 /tmp/iaogpt-tor-hidden-service
           {
             printf 'DataDirectory /tmp/iaogpt-tor-data\\nSocksPort 9050\\n'
-            cat deploy/tor/torrc.d/iaogpt.conf
+            sed 's#/var/lib/tor/iaogpt#/tmp/iaogpt-tor-hidden-service#' deploy/tor/torrc.d/iaogpt.conf
           } > /tmp/iaogpt-torrc
           tor --verify-config -f /tmp/iaogpt-torrc
       - name: Check installer shell syntax
