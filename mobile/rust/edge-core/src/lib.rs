@@ -1,6 +1,8 @@
 uniffi::setup_scaffolding!();
 
 mod host;
+mod protocol;
+mod shard_store;
 
 pub use host::{EdgeNode, EdgeNodeError, EdgeNodeStatus};
 
