@@ -2,7 +2,8 @@ package org.iaogpt.edge
 
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
-import org.json.JSONArray\nimport org.json.JSONObject
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.MessageDigest
 
 /** Verified, storage-only owner admission offer. Instances are created only by verifyStorageOffer. */
