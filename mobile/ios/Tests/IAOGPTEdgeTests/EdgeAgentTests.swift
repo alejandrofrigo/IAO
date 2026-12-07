@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 @testable import IAOGPTEdge
 
 final class EdgeAgentTests: XCTestCase {
