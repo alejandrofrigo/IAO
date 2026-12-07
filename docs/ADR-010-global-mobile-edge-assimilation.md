@@ -99,3 +99,12 @@ The PR now also contains:
 The Android transport interface and iOS transport protocol are currently seams, not concrete libp2p implementations. The Android worker intentionally does not claim to join the overlay. The iOS package is not yet a signed/installable Xcode app and has no BackgroundTasks registration. Both platforms still need a native libp2p host/stream adapter, device identity provisioning and signed resource offers, real-device lifecycle/thermal/battery tests, and interoperability tests against the Python node.
 
 The Python replication API now supports authenticated store/fetch and repair planning, but global repair orchestration is not yet a continuously running supervisor loop. A healthy local replica plan or passing unit test is not evidence that multiple public peers are online. No live external replica, Android/iOS device, or worldwide node count is claimed.
+
+
+## Persistent replication execution path
+
+A local publisher entrypoint `tools/iao_edge_publish.py` now encrypts a local payload using a caller-supplied 32-byte key, signs the shard manifest with the node identity, stores the ciphertext locally, and creates a durable replication job. The encryption key remains in caller custody and is not placed in the manifest, database, or peer payload.
+
+The persistent libp2p node loop now checks queued replication jobs after each discovery/verification cycle and sends ciphertext to currently verified peers using the authenticated `edge.shard.store` stream. It accepts only signed receipts bound to the peer's authenticated Ed25519 identity, records the remote locations, and reports pending/completed/degraded jobs. The publisher's local copy counts toward the desired total replication factor. Interrupted RUNNING jobs are eligible for retry after process restart.
+
+This is a functioning code path when the node is configured with explicit local consent, replication opt-in, pinned signer keys, a persistent state directory, and live peers advertising the store capability. It has not yet been observed operating against independent public nodes; CI simulations do not substitute for that live test.
