@@ -6,7 +6,7 @@ on:
       - "mobile/rust/edge-core/**"
       - ".github/workflows/rust-mobile-edge-core.yml"
   push:
-    branches: [main]
+    branches: [main, "**"]
     paths:
       - "mobile/rust/edge-core/**"
       - ".github/workflows/rust-mobile-edge-core.yml"
@@ -26,7 +26,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: mobile/rust/edge-core
-      - name: Test shared FFI protocol and quota core
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
+      - name: Test shared FFI protocol, quota and Swarm lifecycle
         run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets
       - name: Check release library
         run: cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release
