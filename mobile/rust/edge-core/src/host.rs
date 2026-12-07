@@ -746,6 +746,28 @@ mod tests {
     }
 
     #[test]
+    fn rejects_receipt_identity_not_matching_local_swarm_peer() {
+        let storage = Arc::new(Mutex::new(Some(StorageConfig {
+            root: std::env::temp_dir().join("iao-reject-wrong-local-peer"),
+            offered_bytes: 500_000,
+            trusted_manifest_key: [9u8; 32],
+        })));
+        let identity_seed = vec![17u8; 32];
+        let mut wrong_seed = [18u8; 32];
+        let wrong_local_peer = identity::Keypair::ed25519_from_bytes(&mut wrong_seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let response = handle_edge_request(
+            serde_json::json!({"type":"edge.shard.fetch","manifest_id":"a".repeat(64),"shard_index":0}),
+            &wrong_local_peer,
+            &identity_seed,
+            &storage,
+        );
+        assert_eq!(response["code"], "EDGE_IDENTITY_PEER_BINDING_FAILED");
+    }
+
+    #[test]
     fn signed_store_receipt_and_fetch_round_trip_enforce_owner_quota() {
         use base64::{engine::general_purpose::STANDARD, Engine};
         use ed25519_dalek::{Signer, SigningKey};
