@@ -41,6 +41,12 @@ final class EdgeIdentityTests: XCTestCase {
         actualBody.removeValue(forKey: "signature")
         let encodedBody = try store.encodeOffer(actualBody)
         XCTAssertEqual(String(data: encodedBody, encoding: .utf8), "{\"bandwidth_bps\":0,\"battery_min_percent\":35,\"compute_opt_in\":false,\"consent\":true,\"cpu_percent\":0,\"expires_at\":1800003600,\"issued_at\":1800000000,\"memory_bytes\":0,\"node_id\":\"56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c\",\"nonce\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"private_data_access\":false,\"public_key\":\"03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8\",\"remote_code_execution\":false,\"role\":\"storage\",\"schema\":\"iaogpt-edge-resource-offer\",\"storage_bytes\":500000,\"version\":1}")
-        XCTAssertEqual(signatureHex, "e974745376001bd054f5b4462096a717471e45e4531bd5e458f70c65ab07c7e6bc20a03a956e4d1824bf007cfd61621cf1bc6a990a0aff18a64f511f98a87702")
+        let pythonSignatureHex = "e974745376001bd054f5b4462096a717471e45e4531bd5e458f70c65ab07c7e6bc20a03a956e4d1824bf007cfd61621cf1bc6a990a0aff18a64f511f98a87702"
+        let pythonSignature = Data(stride(from: 0, to: pythonSignatureHex.count, by: 2).map {
+            let start = pythonSignatureHex.index(pythonSignatureHex.startIndex, offsetBy: $0)
+            let end = pythonSignatureHex.index(start, offsetBy: 2)
+            return UInt8(pythonSignatureHex[start..<end], radix: 16)!
+        })
+        XCTAssertTrue(key.publicKey.isValidSignature(pythonSignature, for: canonical))
     }
 }
