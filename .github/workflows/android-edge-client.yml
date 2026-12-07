@@ -59,8 +59,12 @@ jobs:
             adb shell am start -n org.iaogpt.edge/.MainActivity
             sleep 5
             adb shell pidof org.iaogpt.edge
-            if adb logcat -d | grep -E "FATAL EXCEPTION|UnsatisfiedLinkError" | grep -q "org.iaogpt.edge"; then
-              echo "Android client crashed or failed to load the Rust native library"
+            if adb logcat -d | grep -A 12 "FATAL EXCEPTION" | grep -Fq "Process: org.iaogpt.edge"; then
+              echo "Android client crashed during launch"
+              false
+            fi
+            if adb logcat -d | grep -Fq "UnsatisfiedLinkError"; then
+              echo "Android client failed to load a Rust native library"
               false
             fi
       - name: Verify native P2P libraries are packaged for both Android ABIs
