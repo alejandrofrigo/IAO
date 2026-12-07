@@ -23,7 +23,23 @@ from omega.federation_autonomous import run_discovered_cycle  # noqa: E402
 from tools import iao_federation_autonomous as federation_runtime  # noqa: E402
 from tools import iao_federation_autonomy as discovery_runtime  # noqa: E402
 
-STATE = ROOT / ".state"
+STATE = Path(os.environ.get("IAO_STATE_DIR", str(ROOT / ".state"))).expanduser()
+# Rebind legacy modules to the durable runtime volume before using them.
+discovery_runtime.STATE = STATE
+discovery_runtime.CONFIG = STATE / "iao-federation-sources.json"
+discovery_runtime.REGISTRY_FILE = STATE / "iao-federation-candidates.json"
+discovery_runtime.REPORT = STATE / "iao-federation-autonomy-report.json"
+discovery_runtime.PIDFILE = STATE / "iao-federation-autonomy.pid"
+discovery_runtime.LOCKFILE = STATE / "iao-federation-autonomy.lock"
+federation_runtime.STATE = STATE
+federation_runtime.NODES = STATE / "iao-external-nodes.json"
+federation_runtime.POLICY = STATE / "iao-node-network" / "federation-policy.json"
+federation_runtime.PEERS_V2 = STATE / "iao-node-network" / "peers.json"
+federation_runtime.PEERS_V1 = STATE / "iao-node-network" / "authorized-peers.json"
+federation_runtime.INBOX = STATE / "iao-node-network" / "federation-inbox"
+federation_runtime.AUDIT = STATE / "iao-node-network" / "federation-audit" / "events.jsonl"
+federation_runtime.REPORT = STATE / "iao-federation-autonomous-report.json"
+federation_runtime.IDENTITY = STATE / "federation" / "identity"
 REGISTRY = STATE / "iao-federation-candidates.json"
 AUTOJOIN_REGISTRY = STATE / "iao-federation-autojoin.json"
 REPORT = STATE / "iao-federation-autojoin-report.json"
