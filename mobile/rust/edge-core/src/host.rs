@@ -1,4 +1,5 @@
 use std::{
+    fs,
     str::FromStr,
     collections::HashMap,
     sync::{
@@ -97,6 +98,7 @@ pub struct EdgeNode {
     state: Mutex<RuntimeState>,
     identity_seed: Zeroizing<Vec<u8>>,
     storage: Arc<Mutex<Option<StorageConfig>>>,
+    peer_cache_path: Mutex<Option<PathBuf>>,
 }
 
 #[derive(Clone)]
@@ -117,7 +119,29 @@ impl EdgeNode {
             state: Mutex::new(RuntimeState::default()),
             identity_seed: Zeroizing::new(identity_seed),
             storage: Arc::new(Mutex::new(None)),
+            peer_cache_path: Mutex::new(None),
         })
+    }
+
+
+    /// Configure an app-private durable cache of explicitly pinned bootstrap
+    /// multiaddresses. Cached entries are discovery hints only: Noise still
+    /// authenticates every connection against the PeerID in the address.
+    pub fn configure_peer_cache(&self, path: String) -> Result<(), EdgeNodeError> {
+        let state = self.state.lock().map_err(|_| EdgeNodeError::StartFailed)?;
+        if state.join.is_some() {
+            return Err(EdgeNodeError::AlreadyRunning);
+        }
+        let cache_path = PathBuf::from(path);
+        if !cache_path.is_absolute() {
+            return Err(EdgeNodeError::StoragePolicyRejected);
+        }
+        if let Some(parent) = cache_path.parent() {
+            fs::create_dir_all(parent).map_err(|_| EdgeNodeError::StoragePolicyRejected)?;
+        }
+        *self.peer_cache_path.lock().map_err(|_| EdgeNodeError::StoragePolicyRejected)? =
+            Some(cache_path);
+        Ok(())
     }
 
     /// Starts a TCP/QUIC libp2p Swarm with Noise authentication,
@@ -127,6 +151,12 @@ impl EdgeNode {
         if state.join.is_some() {
             return Err(EdgeNodeError::AlreadyRunning);
         }
+
+        let cached_bootstrap = self.peer_cache_path.lock()
+            .map_err(|_| EdgeNodeError::StartFailed)?
+            .as_ref()
+            .map(|path| load_bootstrap_cache(path))
+            .unwrap_or_default();
 
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (command_tx, command_rx) = tokio_mpsc::unbounded_channel();
@@ -187,6 +217,13 @@ impl EdgeNode {
         if let Ok(mut peers) = state.connected_peer_ids.lock() { peers.clear(); }
         state.command_tx = Some(command_tx);
         state.join = Some(join);
+        // Replay only explicitly pinned addresses from the durable cache. This
+        // does not trust a peer: the libp2p Noise handshake still verifies it.
+        if let Some(tx) = state.command_tx.as_ref() {
+            for address in cached_bootstrap {
+                let _ = tx.send(HostCommand::Bootstrap(address));
+            }
+        }
 
         Ok(EdgeNodeStatus {
             running: true,
@@ -225,11 +262,16 @@ impl EdgeNode {
 
     /// Dials a peer using a complete libp2p multiaddress.
     pub fn bootstrap_peer(&self, multiaddr: String) -> Result<(), EdgeNodeError> {
-        Multiaddr::from_str(&multiaddr).map_err(|_| EdgeNodeError::InvalidMultiaddr)?;
-        if !multiaddr.contains("/p2p/") { return Err(EdgeNodeError::InvalidMultiaddr); }
+        let canonical = canonical_bootstrap_address(&multiaddr)
+            .ok_or(EdgeNodeError::InvalidMultiaddr)?;
         let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+        if let Some(path) = self.peer_cache_path.lock().map_err(|_| EdgeNodeError::DialFailed)?.as_ref() {
+            if !persist_bootstrap_address(path, &canonical) {
+                return Err(EdgeNodeError::DialFailed);
+            }
+        }
         state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?
-            .send(HostCommand::Bootstrap(multiaddr)).map_err(|_| EdgeNodeError::DialFailed)
+            .send(HostCommand::Bootstrap(canonical)).map_err(|_| EdgeNodeError::DialFailed)
     }
 
     /// Find authenticated libp2p providers advertising a manifest shard in the DHT.
@@ -520,6 +562,55 @@ fn handle_edge_request(
         }
         _ => serde_json::json!({"type":"error","code":"UNSUPPORTED_MESSAGE"})
     }
+}
+
+
+const MAX_CACHED_BOOTSTRAP_PEERS: usize = 32;
+
+fn canonical_bootstrap_address(raw: &str) -> Option<String> {
+    let address = Multiaddr::from_str(raw).ok()?;
+    let canonical = address.to_string();
+    let peer_component = canonical.rsplit('/').next()?;
+    PeerId::from_str(peer_component).ok()?;
+    if !canonical.contains("/p2p/") || !canonical.ends_with(&format!("/p2p/{peer_component}")) {
+        return None;
+    }
+    Some(canonical)
+}
+
+fn load_bootstrap_cache(path: &PathBuf) -> Vec<String> {
+    let Ok(contents) = fs::read_to_string(path) else { return Vec::new() };
+    let mut peers = Vec::new();
+    for line in contents.lines() {
+        let Some(address) = canonical_bootstrap_address(line.trim()) else { continue };
+        if !peers.contains(&address) {
+            peers.push(address);
+            if peers.len() == MAX_CACHED_BOOTSTRAP_PEERS { break; }
+        }
+    }
+    peers
+}
+
+fn persist_bootstrap_address(path: &PathBuf, address: &str) -> bool {
+    let Some(canonical) = canonical_bootstrap_address(address) else { return false };
+    let mut peers = load_bootstrap_cache(path);
+    if !peers.contains(&canonical) {
+        if peers.len() >= MAX_CACHED_BOOTSTRAP_PEERS { return false; }
+        peers.push(canonical);
+    }
+    let mut contents = peers.join("\n");
+    if !contents.is_empty() { contents.push('\n'); }
+    let temp_path = path.with_extension("tmp");
+    if fs::write(&temp_path, contents).is_err() { return false; }
+    let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(&temp_path) else {
+        let _ = fs::remove_file(&temp_path);
+        return false;
+    };
+    if file.sync_all().is_err() {
+        let _ = fs::remove_file(&temp_path);
+        return false;
+    }
+    fs::rename(&temp_path, path).is_ok()
 }
 
 fn shard_provider_key(manifest_id: &str, shard_index: u32) -> String {
@@ -1119,6 +1210,61 @@ mod tests {
         backup.stop_node().unwrap();
         let _ = std::fs::remove_dir_all(root);
         let _ = std::fs::remove_dir_all(backup_root);
+    }
+
+    #[test]
+    fn bootstrap_cache_persists_deduplicated_peer_hints() {
+        let root = std::env::temp_dir().join(format!(
+            "iaogpt-bootstrap-cache-test-{}", std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("peers.txt");
+        let mut seed = [7u8; 32];
+        let key = identity::Keypair::ed25519_from_bytes(&mut seed).unwrap();
+        let peer_id = key.public().to_peer_id();
+        let address = format!("/ip4/127.0.0.1/tcp/4001/p2p/{peer_id}");
+
+        assert!(persist_bootstrap_address(&path, &address));
+        assert!(persist_bootstrap_address(&path, &address));
+        assert_eq!(load_bootstrap_cache(&path), vec![address]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn bootstrap_cache_rejects_addresses_without_peer_identity() {
+        assert!(canonical_bootstrap_address("/ip4/127.0.0.1/tcp/4001").is_none());
+        assert!(canonical_bootstrap_address("/dns4/example.org/tcp/4001/p2p/not-a-peer-id").is_none());
+    }
+
+    #[test]
+    fn bootstrap_cache_caps_entries_and_ignores_corrupt_lines() {
+        let root = std::env::temp_dir().join(format!(
+            "iaogpt-bootstrap-cache-cap-test-{}", std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("peers.txt");
+        let mut contents = String::from("invalid-line\n");
+        let mut addresses = Vec::new();
+        for index in 0..MAX_CACHED_BOOTSTRAP_PEERS {
+            let mut seed = [0u8; 32];
+            seed[0] = (index + 1) as u8;
+            let key = identity::Keypair::ed25519_from_bytes(&mut seed).unwrap();
+            let peer_id = key.public().to_peer_id();
+            let address = format!("/ip4/127.0.0.1/tcp/{}/p2p/{peer_id}", 4001 + index);
+            addresses.push(address.clone());
+            contents.push_str(&address);
+            contents.push('\n');
+        }
+        fs::write(&path, contents).unwrap();
+        assert_eq!(load_bootstrap_cache(&path).len(), MAX_CACHED_BOOTSTRAP_PEERS);
+        let mut extra_seed = [99u8; 32];
+        let extra_key = identity::Keypair::ed25519_from_bytes(&mut extra_seed).unwrap();
+        let extra = format!("/ip4/127.0.0.1/tcp/4999/p2p/{}", extra_key.public().to_peer_id());
+        assert!(!persist_bootstrap_address(&path, &extra));
+        assert_eq!(load_bootstrap_cache(&path).len(), MAX_CACHED_BOOTSTRAP_PEERS);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
