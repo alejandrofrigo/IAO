@@ -87,7 +87,7 @@ object EdgeResourceOffer {
             .associate { (key, item) -> (key as String) to item }
             .toSortedMap()
             .entries.joinToString(",", "{", "}") { (key, item) ->
-                "${JSONObject.quote(key)}:${canonicalJson(item)}"
+                "${quoteJsonString(key)}:${canonicalJson(item)}"
             }
         is List<*> -> value.joinToString(",", "[", "]") { canonicalJson(it) }
         else -> error("EDGE_CANONICAL_JSON_TYPE_UNSUPPORTED")
@@ -96,15 +96,15 @@ object EdgeResourceOffer {
     private fun quoteJsonString(value: String): String = buildString {
         append('"')
         value.forEach { ch ->
-            when (ch) {
-                '"' -> append("\\\"")
-                '\\\\' -> append("\\\\\\\\")
-                '\\b' -> append("\\\\b")
-                '\\u000c' -> append("\\\\f")
-                '\\n' -> append("\\\\n")
-                '\\r' -> append("\\\\r")
-                '\\t' -> append("\\\\t")
-                else -> if (ch.code < 0x20) append("\\\\u%04x".format(ch.code)) else append(ch)
+            when (ch.code) {
+                34 -> append("\\\"")
+                92 -> append("\\\\")
+                8 -> append("\\b")
+                12 -> append("\\f")
+                10 -> append("\\n")
+                13 -> append("\\r")
+                9 -> append("\\t")
+                else -> if (ch.code < 0x20) append("\\u%04x".format(ch.code)) else append(ch)
             }
         }
         append('"')
