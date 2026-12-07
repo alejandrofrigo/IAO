@@ -31,6 +31,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("org.bouncycastle:bcprov-jdk18on:1.80")
+    // UniFFI Kotlin bindings use JNA for the generated JNI bridge.
+    implementation("net.java.dev.jna:jna:5.14.0@aar")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
