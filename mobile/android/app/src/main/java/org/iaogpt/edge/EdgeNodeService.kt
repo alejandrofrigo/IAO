@@ -3,12 +3,16 @@ package org.iaogpt.edge
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import java.util.ArrayList
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.BatteryManager
+import androidx.core.content.ContextCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 
@@ -24,6 +28,13 @@ class EdgeNodeService : Service() {
     private lateinit var transport: RustEdgeP2PTransport
     private lateinit var participation: EdgeParticipationController
     private var nodeReady = false
+    private var batteryReceiverRegistered = false
+
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_BATTERY_CHANGED) updateBatteryGate()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -31,6 +42,11 @@ class EdgeNodeService : Service() {
         transport = RustEdgeP2PTransport(identity)
         participation = EdgeParticipationController(this, transport)
         createNotificationChannel()
+        ContextCompat.registerReceiver(
+            this, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        batteryReceiverRegistered = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -38,18 +54,24 @@ class EdgeNodeService : Service() {
             ACTION_START -> {
                 if (!nodeReady) {
                     startVisibleForeground()
-                    if (!restoreConsentedNode(startId)) return START_NOT_STICKY
+                    if (!restoreConsentedNode(startId)) {
+                        return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
+                    }
                 }
                 publishStatus()
                 return START_STICKY
             }
             ACTION_STATUS_QUERY -> {
-                if (!ensureNodeStarted(startId)) return START_NOT_STICKY
+                if (!ensureNodeStarted(startId)) {
+                    return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
+                }
                 publishStatus()
                 return START_STICKY
             }
             ACTION_DIAL -> {
-                if (!ensureNodeStarted(startId)) return START_NOT_STICKY
+                if (!ensureNodeStarted(startId)) {
+                    return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
+                }
                 val address = intent?.getStringExtra(EXTRA_MULTIADDRESS)?.trim().orEmpty()
                 try {
                     require(address.contains("/p2p/")) { "MULTIADDRESS_WITH_PEER_ID_REQUIRED" }
@@ -78,15 +100,49 @@ class EdgeNodeService : Service() {
     }
 
     private fun restoreConsentedNode(startId: Int): Boolean {
-        val restored = runCatching { participation.resumePreviouslyConsentedNode() }.getOrDefault(false)
-        if (!restored) {
+        if (!participation.isOwnerConsentActive()) {
             publishStatus(error = "No existe consentimiento firmado vigente; nodo detenido.")
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
             return false
         }
+        if (!participation.isBatteryAboveMinimum()) {
+            nodeReady = false
+            publishStatus(error = "Nodo pausado: batería por debajo del mínimo autorizado; se reanudará al recuperarse.")
+            return false
+        }
+        val restored = runCatching { participation.resumePreviouslyConsentedNode() }.getOrDefault(false)
+        if (!restored) {
+            if (!participation.isOwnerConsentActive()) {
+                publishStatus(error = "Consentimiento inválido o caducado; nodo detenido.")
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+            } else {
+                publishStatus(error = "Nodo en pausa segura; verificando permisos y estado de batería.")
+            }
+            return false
+        }
         nodeReady = true
         return true
+    }
+
+    private fun updateBatteryGate() {
+        if (!::participation.isInitialized || !participation.isOwnerConsentActive()) return
+        if (!participation.isBatteryAboveMinimum()) {
+            if (nodeReady) runCatching { participation.pauseForBatteryLimit() }
+            nodeReady = false
+            publishStatus(error = "Nodo pausado automáticamente: batería por debajo del mínimo firmado.")
+            return
+        }
+        if (!nodeReady) {
+            if (participation.resumePreviouslyConsentedNode()) {
+                nodeReady = true
+                publishStatus(message = "Batería dentro del límite autorizado; nodo P2P reanudado.")
+            } else if (!participation.isOwnerConsentActive()) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
     }
 
     private fun startVisibleForeground() {
@@ -134,6 +190,10 @@ class EdgeNodeService : Service() {
 
     override fun onDestroy() {
         nodeReady = false
+        if (batteryReceiverRegistered) {
+            runCatching { unregisterReceiver(batteryReceiver) }
+            batteryReceiverRegistered = false
+        }
         if (::transport.isInitialized) runCatching { transport.stop() }
         super.onDestroy()
     }
