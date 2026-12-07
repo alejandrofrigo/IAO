@@ -34,6 +34,18 @@ fn truthy(value: &str) -> bool {
     matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
 }
 
+fn onion_peer_uri(hostname: &str, peer_id: &str) -> Option<String> {
+    let host = hostname.trim().to_ascii_lowercase();
+    let label = host.strip_suffix(".onion")?;
+    if label.len() != 56
+        || !label.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'2'..=b'7'))
+        || peer_id.is_empty()
+    {
+        return None;
+    }
+    Some(format!("tor://{host}/{peer_id}"))
+}
+
 fn response(stream: &mut TcpStream, status: &str, body: &str) {
     let bytes = body.as_bytes();
     let header = format!(
@@ -59,6 +71,11 @@ fn serve_health(
         .lines().next().unwrap_or("").to_owned();
     let path = first_line.split_whitespace().nth(1).unwrap_or("/");
     let status = node.status();
+    let onion_file = env::var("IAO_TOR_ONION_HOSTNAME_FILE")
+        .unwrap_or_else(|_| "/etc/iaogpt/onion-hostname".into());
+    let onion_address = fs::read_to_string(onion_file)
+        .ok()
+        .and_then(|hostname| onion_peer_uri(&hostname, &status.peer_id));
     let identity = json!({
         "schema": "iaogpt-edge-node-identity",
         "version": 1,
@@ -66,6 +83,7 @@ fn serve_health(
         "peer_id": status.peer_id.clone(),
         "listen_addresses": status.listen_address.split(" ; ").collect::<Vec<_>>(),
         "advertised_multiaddr": advertised,
+        "onion_address": onion_address,
         "active_connections": status.active_connections,
         "connected_peer_ids": status.connected_peer_ids,
         "storage_enabled": storage_enabled,
@@ -201,4 +219,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+
+#[cfg(test)]
+mod onion_address_tests {
+    use super::onion_peer_uri;
+
+    #[test]
+    fn builds_a_tor_dial_uri_only_for_valid_v3_onion_names() {
+        let host = format!("{}.onion", "a".repeat(56));
+        assert_eq!(
+            onion_peer_uri(&host, "12D3KooWPeerIdentity"),
+            Some(format!("tor://{host}/12D3KooWPeerIdentity")),
+        );
+        assert!(onion_peer_uri("example.com", "peer").is_none());
+        assert!(onion_peer_uri(&format!("{}.onion", "a".repeat(55)), "peer").is_none());
+    }
 }
