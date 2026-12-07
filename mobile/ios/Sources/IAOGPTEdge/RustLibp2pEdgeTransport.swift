@@ -45,6 +45,13 @@ public final class RustLibp2pEdgeTransport: EdgeP2PTransport {
         try node.bootstrapPeer(multiaddr: multiaddr)
     }
 
+    public func findShardProviders(
+        manifestID: String,
+        shardIndex: UInt32
+    ) throws -> [String] {
+        try node.findShardProviders(manifestId: manifestID, shardIndex: shardIndex)
+    }
+
     public func storeCiphertext(
         on peerID: String,
         manifestJSON: String,
