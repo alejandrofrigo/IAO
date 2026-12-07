@@ -88,3 +88,11 @@ This ADR selects the shared implementation direction; it does not add a libp2p h
 The shared Rust Swarm now has a custom request-response codec on `/iao/federation/1.0.0`, deliberately using the existing Python federation four-byte big-endian JSON framing so both runtimes can interoperate without a central gateway. The host implements inbound store/fetch, outbound store/fetch calls, a durable ciphertext-only store, signed-manifest verification against an owner-pinned publisher key, a strict local 500,000-byte consent quota, hash verification, and Ed25519 receipts. Storage is disabled until explicitly enabled by the device owner.
 
 This is still not an end-to-end production proof: CI must pass, Android/iOS bindings must be wired and built, and a real two-device test must prove handshake, store, signed receipt verification and fetch on separate networks. DHT/rendezvous, relay v2, AutoNAT/hole punching, mobile background lifecycle and signed lease exchange remain outstanding.
+
+
+## DHT bootstrap progress (2026-12-07)
+
+- Enabled libp2p Kademlia in the shared Swarm with an in-memory routing store.
+- Added an explicit owner/operator-supplied bootstrap peer multiaddress API. The peer address is added to the Kademlia routing table and triggers DHT bootstrap; no mandatory central rendezvous service is introduced.
+- Android exposes the bootstrap operation through the Rust transport wrapper.
+- This is a DHT bootstrap primitive, not yet full provider discovery or a resilient bootstrap mesh. A network needs reachable, independently operated peers supplied through trusted configuration; discovery results and replication must still be authenticated and receipt-verified.
