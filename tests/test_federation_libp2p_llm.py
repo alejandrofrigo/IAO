@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 
 from omega import federation_libp2p_llm
@@ -114,3 +115,23 @@ def test_router_provider_catalog_includes_native_verified_peers(monkeypatch):
     assert llm_router.providers() == [
         {"id": "libp2p:peer:reasoning", "transport": "federation-libp2p"}
     ]
+
+
+def test_stale_native_peer_report_is_not_routable(tmp_path, monkeypatch):
+    monkeypatch.setenv("IAO_LIBP2P_CONSENT", "true")
+    report = tmp_path / "report.json"
+    report.write_text(json.dumps({
+        "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
+        "local_consent_enabled": True,
+        "peers": [{
+            "peer_id": "12D3KooWPeerF",
+            "multiaddrs": ["/ip4/203.0.113.14/tcp/4001"],
+            "status": "PROTOCOL_VERIFIED",
+            "consent": True,
+            "negotiated_capabilities": ["llm.reasoning"],
+            "lease_expires_at": time.time() + 3600,
+        }],
+    }), encoding="utf-8")
+    stale = time.time() - 901
+    os.utime(report, (stale, stale))
+    assert federation_libp2p_llm.providers(report_path=report) == []
