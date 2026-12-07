@@ -140,7 +140,7 @@ class EdgeShardReplicationRegistry:
                 shard_sha256=excluded.shard_sha256, status='LOCAL_AVAILABLE', stored_at=excluded.stored_at""",
                 (manifest_id, shard_index, digest, local_peer_id, int(time.time())))
         return {"manifest_id": manifest_id, "shard_index": shard_index,
-                "shard_sha256": digest, "peer_id": peer_id, "status": "AVAILABLE"}
+                "shard_sha256": digest, "peer_id": local_peer_id, "status": "LOCAL_AVAILABLE"}
 
     def fetch_local(self, manifest_id: str, shard_index: int) -> bytes:
         if not isinstance(manifest_id, str) or not _NODE.fullmatch(manifest_id):
