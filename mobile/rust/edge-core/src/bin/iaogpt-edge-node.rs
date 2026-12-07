@@ -64,6 +64,7 @@ fn serve_health(
         "listen_addresses": status.listen_address.split(" ; ").collect::<Vec<_>>(),
         "advertised_multiaddr": advertised,
         "active_connections": status.active_connections,
+        "connected_peer_ids": status.connected_peer_ids,
         "storage_enabled": storage_enabled,
         "storage_quota_bytes": if storage_enabled { quota } else { 0 },
         "code_execution": false,
