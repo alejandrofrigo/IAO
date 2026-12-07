@@ -268,7 +268,10 @@ class EdgeRewardIssuer:
     ) -> dict[str, Any]:
         if not _hex(target_node_id, 64) or not _hex(shard_sha256, 64):
             raise RewardProtocolError("INVALID_ASSIGNMENT_IDENTITY")
-        if isinstance(size_bytes, bool) or not isinstance(size_bytes, int) or not 33 <= size_bytes <= MAX_STORAGE_BYTES:
+        if (
+            isinstance(size_bytes, bool) or not isinstance(size_bytes, int)
+            or not 33 <= size_bytes <= MAX_STORAGE_BYTES
+        ):
             raise RewardProtocolError("ASSIGNMENT_SIZE_OUT_OF_RANGE")
         if (
             not isinstance(verifier_node_ids, list)
@@ -285,10 +288,13 @@ class EdgeRewardIssuer:
             db.execute("BEGIN IMMEDIATE")
             ids = [target_node_id, *verifier_node_ids]
             rows = db.execute(
-                f"SELECT node_id,offer_expires_at,active FROM participants WHERE node_id IN ({','.join('?' for _ in ids)})",
+                f"SELECT node_id,offer_expires_at,active,storage_limit_bytes FROM participants WHERE node_id IN ({','.join('?' for _ in ids)})",
                 ids,
             ).fetchall()
-            active = {row["node_id"] for row in rows if row["active"] == 1 and row["offer_expires_at"] > now}
+            active = {
+                row["node_id"] for row in rows
+                if row["active"] == 1 and row["offer_expires_at"] > now
+            }
             if active != set(ids):
                 db.rollback()
                 raise RewardProtocolError("ASSIGNMENT_PARTICIPANT_NOT_ACTIVE")
@@ -303,7 +309,10 @@ class EdgeRewardIssuer:
                 raise RewardProtocolError("STORAGE_ALLOCATION_QUOTA_EXCEEDED")
             db.execute(
                 "INSERT INTO assignments VALUES(?,?,?,?,?,?)",
-                (assignment_id, target_node_id, shard_sha256, size_bytes, now, "AWAITING_VERIFICATION"),
+                (
+                    assignment_id, target_node_id, shard_sha256, size_bytes,
+                    now, "AWAITING_VERIFICATION",
+                ),
             )
             db.executemany(
                 "INSERT INTO assignment_verifiers VALUES(?,?)",
@@ -375,7 +384,10 @@ class EdgeRewardIssuer:
             raise RewardProtocolError("PLACEMENT_ATTESTATION_SCHEMA_MISMATCH")
         if not all(_hex(proof[key], 32) for key in ("challenge_id", "assignment_id")):
             raise RewardProtocolError("INVALID_PLACEMENT_ATTESTATION")
-        if not all(_hex(proof[key], 64) for key in ("verifier_node_id", "target_node_id", "shard_sha256")):
+        if not all(
+            _hex(proof[key], 64)
+            for key in ("verifier_node_id", "target_node_id", "shard_sha256")
+        ):
             raise RewardProtocolError("INVALID_PLACEMENT_ATTESTATION")
         if not _hex(proof["signature"], 128):
             raise RewardProtocolError("INVALID_PLACEMENT_ATTESTATION")
@@ -394,7 +406,10 @@ class EdgeRewardIssuer:
                    WHERE c.challenge_id=?""",
                 (proof["challenge_id"],),
             ).fetchone()
-            if challenge is None or challenge["consumed_at"] is not None or challenge["expires_at"] <= now:
+            if (
+                challenge is None or challenge["consumed_at"] is not None
+                or challenge["expires_at"] <= now
+            ):
                 db.rollback()
                 raise RewardProtocolError("CHALLENGE_EXPIRED_OR_REPLAYED")
             if (
@@ -411,7 +426,10 @@ class EdgeRewardIssuer:
                 "SELECT public_key,active,offer_expires_at FROM participants WHERE node_id=?",
                 (proof["verifier_node_id"],),
             ).fetchone()
-            if participant is None or participant["active"] != 1 or participant["offer_expires_at"] <= now:
+            if (
+                participant is None or participant["active"] != 1
+                or participant["offer_expires_at"] <= now
+            ):
                 db.rollback()
                 raise RewardProtocolError("VERIFIER_NOT_ACTIVE")
             target = db.execute(
@@ -465,7 +483,9 @@ class EdgeRewardIssuer:
                     "status": "VERIFICATION_PENDING", "verified_independent_peers": count,
                     "required_independent_peers": MIN_VERIFIERS, "receipt": None,
                 }
-            receipt = self._issue_receipt(db, challenge["target_node_id"], proof["assignment_id"], now)
+            receipt = self._issue_receipt(
+                db, challenge["target_node_id"], proof["assignment_id"], now
+            )
             db.execute(
                 "UPDATE assignments SET status='VERIFIED_REWARDED' WHERE assignment_id=?",
                 (proof["assignment_id"],),
@@ -476,7 +496,10 @@ class EdgeRewardIssuer:
             "required_independent_peers": MIN_VERIFIERS, "receipt": receipt,
         }
 
-    def _issue_receipt(self, db: sqlite3.Connection, node_id: str, assignment_id: str, now: float) -> dict[str, Any]:
+    def _issue_receipt(
+        self, db: sqlite3.Connection, node_id: str,
+        assignment_id: str, now: float,
+    ) -> dict[str, Any]:
         event_id = secrets.token_hex(16)
         body = {
             "credits": self.credits_per_placement,
@@ -586,4 +609,8 @@ class EdgeRewardIssuer:
             count = db.execute(
                 "SELECT COUNT(*) FROM attestations WHERE assignment_id=?", (assignment_id,)
             ).fetchone()[0]
-        return {**dict(row), "verified_independent_peers": count, "required_independent_peers": MIN_VERIFIERS}
+        return {
+            **dict(row),
+            "verified_independent_peers": count,
+            "required_independent_peers": MIN_VERIFIERS,
+        }
