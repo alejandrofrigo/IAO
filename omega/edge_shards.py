@@ -152,6 +152,59 @@ def verify_manifest(manifest: Any) -> dict[str, Any]:
     return {"ok": True, "status": "SIGNED_ENCRYPTED_SHARD_MANIFEST", "shard_count": len(shards)}
 
 
+def decrypt_and_reassemble(
+    manifest: Any,
+    shards: list[bytes],
+    *,
+    encryption_key: bytes,
+    expected_signing_public_key: bytes | None = None,
+) -> bytes:
+    """Reassemble/decrypt only at an explicitly authorized key-holding node.
+
+    Storage peers should never call this function. The optional pinned key
+    binds the self-signed manifest to an independently trusted federation
+    identity; signature verification alone proves possession, not trust.
+    """
+    verified = verify_manifest(manifest)
+    if not verified.get("ok"):
+        raise ValueError(verified.get("error", "EDGE_MANIFEST_INVALID"))
+    if expected_signing_public_key is not None:
+        if (not isinstance(expected_signing_public_key, bytes)
+                or len(expected_signing_public_key) != 32
+                or manifest["signing_public_key"] != expected_signing_public_key.hex()):
+            raise ValueError("EDGE_SIGNING_KEY_NOT_TRUSTED")
+    if not isinstance(encryption_key, bytes) or len(encryption_key) != 32:
+        raise ValueError("EDGE_AES256_KEY_REQUIRED")
+    if not isinstance(shards, list) or len(shards) != manifest["shard_count"]:
+        raise ValueError("EDGE_SHARD_SET_INCOMPLETE")
+
+    aes = AESGCM(encryption_key)
+    clear_parts: list[bytes] = []
+    for index, (entry, envelope) in enumerate(zip(manifest["shards"], shards)):
+        if not isinstance(envelope, bytes) or len(envelope) != entry["bytes"]:
+            raise ValueError("EDGE_SHARD_SIZE_MISMATCH")
+        if hashlib.sha256(envelope).hexdigest() != entry["sha256"]:
+            raise ValueError("EDGE_SHARD_HASH_MISMATCH")
+        if envelope[:5] != b"IAOS" + bytes([VERSION]):
+            raise ValueError("EDGE_SHARD_ENVELOPE_INVALID")
+        expected_aad = f"{SCHEMA}:{VERSION}:{manifest['model_version']}:{index}"
+        if entry["aad"] != expected_aad:
+            raise ValueError("EDGE_SHARD_AAD_INVALID")
+        try:
+            clear = aes.decrypt(envelope[5:17], envelope[17:], expected_aad.encode())
+        except Exception as exc:
+            raise ValueError("EDGE_SHARD_AUTHENTICATION_FAILED") from exc
+        if len(clear) != entry["plaintext_bytes"]:
+            raise ValueError("EDGE_SHARD_PLAINTEXT_SIZE_MISMATCH")
+        clear_parts.append(clear)
+
+    payload = b"".join(clear_parts)
+    if (len(payload) != manifest["payload_bytes"]
+            or hashlib.sha256(payload).hexdigest() != manifest["payload_sha256"]):
+        raise ValueError("EDGE_REASSEMBLED_PAYLOAD_MISMATCH")
+    return payload
+
+
 class QuotaExceededError(ValueError):
     pass
 
