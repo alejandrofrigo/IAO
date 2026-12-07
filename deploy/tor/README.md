@@ -64,7 +64,7 @@ ports 8080, 8081, or 4001 directly to the public Internet for this Tor-only prof
    storage consent false until an operator has granted them separately.
 4. Install `deploy/tor/torrc.d/iaogpt.conf` into
    `/etc/tor/torrc.d/iaogpt.conf`, add
-   `Include /etc/tor/torrc.d/iaogpt.conf` to `/etc/tor/torrc`, make the hidden
+   `%include /etc/tor/torrc.d/iaogpt.conf` to `/etc/tor/torrc`, make the hidden
    service directory owned by debian-tor with mode 0700, and validate using
    `tor --verify-config -f /etc/tor/torrc`.
 5. Install the three unit files from `deploy/systemd/` into
