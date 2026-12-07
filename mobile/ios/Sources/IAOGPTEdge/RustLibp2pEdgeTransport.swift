@@ -49,6 +49,11 @@ public final class RustLibp2pEdgeTransport: EdgeP2PTransport {
         try node.bootstrapPeer(multiaddr: multiaddr)
     }
 
+    /// Requests a circuit-relay v2 reservation through an explicitly selected relay peer.
+    public func enableRelay(_ multiaddr: String) throws {
+        try node.enableRelay(relayMultiaddr: multiaddr)
+    }
+
     public func findShardProviders(
         manifestID: String,
         shardIndex: UInt32
