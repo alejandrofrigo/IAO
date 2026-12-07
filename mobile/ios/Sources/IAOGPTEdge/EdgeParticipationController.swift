@@ -35,8 +35,10 @@ public final class EdgeParticipationController {
             appropriateFor: nil,
             create: true
         ).standardizedFileURL.resolvingSymlinksInPath()
+        let approvedRoot = support.appendingPathComponent("iaogpt-edge-shards", isDirectory: true)
+            .standardizedFileURL
         let requestedRoot = storageRoot.standardizedFileURL
-        guard requestedRoot.path.hasPrefix(support.path + "/") else {
+        guard requestedRoot == approvedRoot else {
             throw EdgeClientError.unsafePath
         }
         try FileManager.default.createDirectory(
@@ -44,7 +46,7 @@ public final class EdgeParticipationController {
             attributes: [.posixPermissions: 0o700]
         )
         let canonicalRoot = requestedRoot.resolvingSymlinksInPath()
-        guard canonicalRoot.path.hasPrefix(support.path + "/") else {
+        guard canonicalRoot == approvedRoot.resolvingSymlinksInPath() else {
             throw EdgeClientError.unsafePath
         }
         self.storageRoot = canonicalRoot
