@@ -15,6 +15,9 @@ public struct EdgeConsentView: View {
     public init(store: EdgeConsentStore = EdgeConsentStore()) {
         self.store = store
         _enabled = State(initialValue: store.isEnabled)
+        let outbox = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("iaogpt-edge-revocation-outbox.json")
+        _revocationQueued = State(initialValue: FileManager.default.fileExists(atPath: outbox.path))
     }
 
     private var revocationURL: URL {
