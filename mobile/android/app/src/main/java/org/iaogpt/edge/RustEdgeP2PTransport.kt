@@ -38,6 +38,12 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
         checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.bootstrapPeer(multiaddress)
     }
 
+    /** Requests a circuit-relay v2 reservation through an owner-selected relay peer. */
+    @Synchronized
+    fun enableRelay(multiaddress: String) {
+        checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.enableRelay(multiaddress)
+    }
+
     @Synchronized
     fun dial(multiaddress: String) {
         checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.dial(multiaddress)
