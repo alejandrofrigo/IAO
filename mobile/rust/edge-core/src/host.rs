@@ -372,8 +372,8 @@ fn handle_edge_request(
                 return serde_json::json!({"type":"error","code":"EDGE_SHARD_CIPHERTEXT_INVALID"});
             };
             let manifest_id = format!("{:x}", Sha256::digest(&canonical));
-            if store.put(&manifest_id, index as u32, hash, size, &ciphertext).is_err()
-                || store.put_manifest(&manifest_id, &serde_json::to_string(&manifest).unwrap_or_default()).is_err() {
+            if store.put_manifest(&manifest_id, &serde_json::to_string(&manifest).unwrap_or_default()).is_err()
+                || store.put(&manifest_id, index as u32, hash, size, &ciphertext).is_err() {
                 return serde_json::json!({"type":"error","code":"EDGE_SHARD_STORE_REJECTED"});
             }
             let mut receipt = serde_json::json!({
