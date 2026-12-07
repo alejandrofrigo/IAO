@@ -23,6 +23,7 @@ class EdgeNodeService : Service() {
     private lateinit var identity: EdgeIdentityStore
     private lateinit var transport: RustEdgeP2PTransport
     private lateinit var participation: EdgeParticipationController
+    private var nodeReady = false
 
     override fun onCreate() {
         super.onCreate()
@@ -36,25 +37,17 @@ class EdgeNodeService : Service() {
         when (intent?.action ?: ACTION_START) {
             ACTION_START -> {
                 startVisibleForeground()
-                val restored = runCatching { participation.resumePreviouslyConsentedNode() }.getOrDefault(false)
-                if (!restored) {
-                    publishStatus(error = "No existe consentimiento firmado vigente; nodo detenido.")
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf(startId)
-                    return START_NOT_STICKY
-                }
+                if (!restoreConsentedNode(startId)) return START_NOT_STICKY
                 publishStatus()
                 return START_STICKY
             }
             ACTION_STATUS_QUERY -> {
+                if (!ensureNodeStarted(startId)) return START_NOT_STICKY
                 publishStatus()
-                return START_NOT_STICKY
+                return START_STICKY
             }
             ACTION_DIAL -> {
-                if (!::participation.isInitialized || !participation.isOwnerConsentActive()) {
-                    publishStatus(error = "EDGE_OWNER_CONSENT_REQUIRED")
-                    return START_NOT_STICKY
-                }
+                if (!ensureNodeStarted(startId)) return START_NOT_STICKY
                 val address = intent.getStringExtra(EXTRA_MULTIADDRESS)?.trim().orEmpty()
                 try {
                     require(address.contains("/p2p/")) { "MULTIADDRESS_WITH_PEER_ID_REQUIRED" }
@@ -66,6 +59,7 @@ class EdgeNodeService : Service() {
                 return START_STICKY
             }
             ACTION_STOP -> {
+                nodeReady = false
                 if (::participation.isInitialized) runCatching { participation.pauseAndRevoke() }
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
@@ -73,6 +67,24 @@ class EdgeNodeService : Service() {
             }
             else -> return START_NOT_STICKY
         }
+    }
+
+    private fun ensureNodeStarted(startId: Int): Boolean {
+        if (nodeReady) return true
+        startVisibleForeground()
+        return restoreConsentedNode(startId)
+    }
+
+    private fun restoreConsentedNode(startId: Int): Boolean {
+        val restored = runCatching { participation.resumePreviouslyConsentedNode() }.getOrDefault(false)
+        if (!restored) {
+            publishStatus(error = "No existe consentimiento firmado vigente; nodo detenido.")
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return false
+        }
+        nodeReady = true
+        return true
     }
 
     private fun startVisibleForeground() {
@@ -118,6 +130,7 @@ class EdgeNodeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        nodeReady = false
         if (::transport.isInitialized) runCatching { transport.stop() }
         super.onDestroy()
     }
