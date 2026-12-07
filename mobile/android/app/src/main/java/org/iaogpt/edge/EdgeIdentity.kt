@@ -160,6 +160,72 @@ object EdgeResourceOffer {
 }
 
 
+/**
+ * Creates an independent-peer retrieval attestation. Call only after this
+ * verifier has fetched the complete ciphertext from the assigned target over
+ * the native P2P transport and locally checked its SHA-256 and exact length.
+ * The API requires two different enrolled verifiers before issuing credits.
+ */
+object EdgePlacementAttestation {
+    private val domain = "IAOGPT_EDGE_PLACEMENT_PROOF_V1\u0000".toByteArray(Charsets.UTF_8)
+
+    fun create(
+        seed: ByteArray,
+        challenge: Map<String, Any>,
+        retrievedCiphertext: ByteArray,
+        nowSeconds: Long = System.currentTimeMillis() / 1000,
+    ): Map<String, Any> {
+        require(seed.size == 32) { "EDGE_IDENTITY_SEED_INVALID" }
+        val assignmentId = challenge["assignment_id"] as? String
+            ?: error("EDGE_CHALLENGE_INVALID")
+        val challengeId = challenge["challenge_id"] as? String
+            ?: error("EDGE_CHALLENGE_INVALID")
+        val nonce = challenge["nonce"] as? String
+            ?: error("EDGE_CHALLENGE_INVALID")
+        val targetNodeId = challenge["target_node_id"] as? String
+            ?: error("EDGE_CHALLENGE_INVALID")
+        val expectedHash = challenge["shard_sha256"] as? String
+            ?: error("EDGE_CHALLENGE_INVALID")
+        val expectedSize = (challenge["size_bytes"] as? Number)?.toLong()
+            ?: error("EDGE_CHALLENGE_INVALID")
+        require(assignmentId.matches(Regex("^[a-f0-9]{32}$")) &&
+            challengeId.matches(Regex("^[a-f0-9]{32}$")) &&
+            nonce.matches(Regex("^[a-f0-9]{64}$")) &&
+            targetNodeId.matches(Regex("^[a-f0-9]{64}$")) &&
+            expectedHash.matches(Regex("^[a-f0-9]{64}$"))) {
+            "EDGE_CHALLENGE_INVALID"
+        }
+        require(retrievedCiphertext.size == expectedSize && expectedSize in 33..500_000L) {
+            "EDGE_RETRIEVED_SHARD_SIZE_MISMATCH"
+        }
+        val actualHash = MessageDigest.getInstance("SHA-256")
+            .digest(retrievedCiphertext).joinToString("") { "%02x".format(it) }
+        require(actualHash == expectedHash) { "EDGE_RETRIEVED_SHARD_HASH_MISMATCH" }
+
+        val privateKey = Ed25519PrivateKeyParameters(seed, 0)
+        val publicKey = privateKey.generatePublicKey().encoded
+        val verifierNodeId = MessageDigest.getInstance("SHA-256")
+            .digest(publicKey).joinToString("") { "%02x".format(it) }
+        val body = sortedMapOf<String, Any>(
+            "assignment_id" to assignmentId,
+            "challenge_id" to challengeId,
+            "nonce" to nonce,
+            "shard_sha256" to actualHash,
+            "size_bytes" to retrievedCiphertext.size,
+            "target_node_id" to targetNodeId,
+            "verified_at" to nowSeconds,
+            "verifier_node_id" to verifierNodeId,
+        )
+        val signer = Ed25519Signer()
+        signer.init(true, privateKey)
+        signer.update(domain, 0, domain.size)
+        val canonical = EdgeResourceOffer.canonicalJson(body).toByteArray(Charsets.UTF_8)
+        signer.update(canonical, 0, canonical.size)
+        return body.filterKeys { it != "nonce" } +
+            ("signature" to signer.generateSignature().joinToString("") { "%02x".format(it) })
+    }
+}
+
 /** Owner-signed revocation document compatible with omega.libp2p_federation. */
 object EdgeResourceRevocation {
     private val domain = "IAOGPT_EDGE_RESOURCE_REVOCATION_V1\u0000".toByteArray(Charsets.UTF_8)
