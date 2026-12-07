@@ -50,7 +50,7 @@ class EdgeNodeService : Service() {
             }
             ACTION_DIAL -> {
                 if (!ensureNodeStarted(startId)) return START_NOT_STICKY
-                val address = intent.getStringExtra(EXTRA_MULTIADDRESS)?.trim().orEmpty()
+                val address = intent?.getStringExtra(EXTRA_MULTIADDRESS)?.trim().orEmpty()
                 try {
                     require(address.contains("/p2p/")) { "MULTIADDRESS_WITH_PEER_ID_REQUIRED" }
                     transport.bootstrapPeer(address)
@@ -109,8 +109,8 @@ class EdgeNodeService : Service() {
         sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).apply {
             putExtra(EXTRA_MESSAGE, message)
             putExtra(EXTRA_ERROR, error)
-            putExtra(EXTRA_PEER_ID, status?.peerId)
-            putExtra(EXTRA_LISTEN_ADDRESS, status?.listenAddress)
+            putExtra(EXTRA_PEER_ID, status?.peerId?.toString())
+            putExtra(EXTRA_LISTEN_ADDRESS, status?.listenAddress?.toString())
             putExtra(EXTRA_CONNECTIONS, status?.activeConnections ?: 0)
             putStringArrayListExtra(EXTRA_CONNECTED_PEERS, ArrayList(status?.connectedPeerIds ?: emptyList()))
         })
