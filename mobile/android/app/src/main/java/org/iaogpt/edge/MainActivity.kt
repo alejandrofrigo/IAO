@@ -156,8 +156,7 @@ class MainActivity : Activity() {
                         encodedOffer,
                         pinnedPublisherKey,
                     )
-                    // Transfer Swarm ownership to the foreground service before the Activity can stop.
-                    transport.stop()
+                    // The service posts its visible notification before it starts the Swarm.
                     EdgeNodeService.start(this@MainActivity)
                     refreshPeerStatus()
                     refresh(
