@@ -47,6 +47,7 @@ struct RuntimeState {
     peer_id: String,
     listen_address: String,
     active_connections: Arc<AtomicU32>,
+    connected_peer_ids: Arc<Mutex<Vec<String>>>,
 }
 
 impl Default for RuntimeState {
@@ -57,6 +58,7 @@ impl Default for RuntimeState {
             peer_id: String::new(),
             listen_address: String::new(),
             active_connections: Arc::new(AtomicU32::new(0)),
+            connected_peer_ids: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -87,6 +89,7 @@ pub struct EdgeNodeStatus {
     pub peer_id: String,
     pub listen_address: String,
     pub active_connections: u32,
+    pub connected_peer_ids: Vec<String>,
 }
 
 #[derive(uniffi::Object)]
@@ -131,6 +134,8 @@ impl EdgeNode {
         let thread_command_tx = command_tx.clone();
         let active_connections = Arc::clone(&state.active_connections);
         let thread_active_connections = Arc::clone(&active_connections);
+        let connected_peer_ids = Arc::clone(&state.connected_peer_ids);
+        let thread_connected_peer_ids = Arc::clone(&connected_peer_ids);
         let identity_seed = Zeroizing::new(self.identity_seed.to_vec());
         let storage = Arc::clone(&self.storage);
         let join = thread::Builder::new()
@@ -152,6 +157,7 @@ impl EdgeNode {
                     ready_tx,
                     identity_seed,
                     thread_active_connections,
+                    thread_connected_peer_ids,
                     storage,
                 ));
             })
@@ -178,6 +184,7 @@ impl EdgeNode {
         state.peer_id = peer_id;
         state.listen_address = listen_address;
         state.active_connections.store(0, Ordering::SeqCst);
+        if let Ok(mut peers) = state.connected_peer_ids.lock() { peers.clear(); }
         state.command_tx = Some(command_tx);
         state.join = Some(join);
 
@@ -186,6 +193,7 @@ impl EdgeNode {
             peer_id: state.peer_id.clone(),
             listen_address: state.listen_address.clone(),
             active_connections: state.active_connections.load(Ordering::SeqCst),
+            connected_peer_ids: state.connected_peer_ids.lock().map(|peers| peers.clone()).unwrap_or_default(),
         })
     }
 
@@ -359,6 +367,7 @@ impl EdgeNode {
         state.peer_id.clear();
         state.listen_address.clear();
         state.active_connections.store(0, Ordering::SeqCst);
+        if let Ok(mut peers) = state.connected_peer_ids.lock() { peers.clear(); }
         Ok(())
     }
 
@@ -369,6 +378,7 @@ impl EdgeNode {
             peer_id: state.peer_id.clone(),
             listen_address: state.listen_address.clone(),
             active_connections: state.active_connections.load(Ordering::SeqCst),
+            connected_peer_ids: state.connected_peer_ids.lock().map(|peers| peers.clone()).unwrap_or_default(),
         }
     }
 }
@@ -561,6 +571,7 @@ async fn run_swarm(
     ready_tx: mpsc::SyncSender<Result<(String, String), ()>>,
     identity_seed: Zeroizing<Vec<u8>>,
     active_connections: Arc<AtomicU32>,
+    connected_peer_ids: Arc<Mutex<Vec<String>>>,
     storage: Arc<Mutex<Option<StorageConfig>>>,
 ) {
     let mut swarm = match build_swarm(identity_seed.to_vec()) {
@@ -779,8 +790,12 @@ async fn run_swarm(
                     })) => {
                         if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
                     }
-                    SwarmEvent::ConnectionEstablished { .. } => {
+                    SwarmEvent::ConnectionEstablished { peer_id, .. } => {
                         active_connections.fetch_add(1, Ordering::SeqCst);
+                        if let Ok(mut peers) = connected_peer_ids.lock() {
+                            let peer = peer_id.to_string();
+                            if !peers.contains(&peer) { peers.push(peer); }
+                        }
                         // Re-announce only shards whose persisted ciphertext still
                         // matches their signed manifest metadata after a restart.
                         let config = storage.lock().ok().and_then(|guard| guard.clone());
@@ -797,7 +812,12 @@ async fn run_swarm(
                             }
                         }
                     }
-                    SwarmEvent::ConnectionClosed { .. } => {
+                    SwarmEvent::ConnectionClosed { peer_id, num_established, .. } => {
+                        if num_established.get() == 0 {
+                            if let Ok(mut peers) = connected_peer_ids.lock() {
+                                peers.retain(|peer| peer != &peer_id.to_string());
+                            }
+                        }
                         let _ = active_connections.fetch_update(
                             Ordering::SeqCst,
                             Ordering::SeqCst,
