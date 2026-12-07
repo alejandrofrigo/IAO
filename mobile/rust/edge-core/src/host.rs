@@ -11,7 +11,7 @@ use std::{
 
 use futures::StreamExt;
 use libp2p::{
-    identify, identity, noise, ping, request_response,
+    identify, identity, kad, noise, ping, request_response,
     swarm::{NetworkBehaviour, SwarmEvent},
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
@@ -25,10 +25,12 @@ struct EdgeBehaviour {
     identify: identify::Behaviour,
     ping: ping::Behaviour,
     edge: request_response::Behaviour<EdgeCodec>,
+    dht: kad::Behaviour<kad::store::MemoryStore>,
 }
 
 enum HostCommand {
     Dial(String),
+    Bootstrap(String),
     Request { peer_id: String, request: serde_json::Value, reply: mpsc::SyncSender<Result<serde_json::Value, ()>> },
     Stop,
 }
@@ -200,6 +202,14 @@ impl EdgeNode {
     }
 
     /// Dials a peer using a complete libp2p multiaddress.
+    pub fn bootstrap_peer(&self, multiaddr: String) -> Result<(), EdgeNodeError> {
+        let address = Multiaddr::from_str(&multiaddr).map_err(|_| EdgeNodeError::InvalidMultiaddr)?;
+        if !multiaddr.contains("/p2p/") { return Err(EdgeNodeError::InvalidMultiaddr); }
+        let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+        state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?
+            .send(HostCommand::Bootstrap(multiaddr)).map_err(|_| EdgeNodeError::DialFailed)
+    }
+
     pub fn dial(&self, multiaddr: String) -> Result<(), EdgeNodeError> {
         Multiaddr::from_str(&multiaddr).map_err(|_| EdgeNodeError::InvalidMultiaddr)?;
         let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
@@ -443,6 +453,7 @@ fn build_swarm(identity_seed: Vec<u8>) -> Result<Swarm<EdgeBehaviour>, ()> {
                 "/iao/federation/1.0.0".into(), key.public(),
             )),
             ping: ping::Behaviour::default(),
+            dht: kad::Behaviour::new(key.public().to_peer_id(), kad::store::MemoryStore::new(key.public().to_peer_id())),
             edge: request_response::Behaviour::with_codec(
                 EdgeCodec,
                 [(StreamProtocol::new(EDGE_FEDERATION_PROTOCOL), request_response::ProtocolSupport::Full)],
@@ -508,6 +519,18 @@ async fn run_swarm(
                     }
                     Some(HostCommand::Dial(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
+                    }
+                    Some(HostCommand::Bootstrap(address)) => {
+                        if let Ok(address) = Multiaddr::from_str(&address) {
+                            if let Some((peer, _)) = address.to_string().rsplit_once("/p2p/") {
+                                if let Ok(peer_id) = PeerId::from_str(address.to_string().rsplit('/').next().unwrap_or_default()) {
+                                    let peer_addr = Multiaddr::from_str(peer).unwrap_or_default();
+                                    swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
+                                    let _ = swarm.behaviour_mut().dht.bootstrap();
+                                }
+                            }
+                            let _ = swarm.dial(address);
+                        }
                     }
                     Some(HostCommand::Request { peer_id, request, reply }) => {
                         if let Ok(peer) = PeerId::from_str(&peer_id) {
