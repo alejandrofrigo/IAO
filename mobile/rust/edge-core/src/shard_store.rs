@@ -47,6 +47,10 @@ impl ShardStore {
     pub fn put_manifest(&self, manifest_id: &str, manifest_json: &str) -> Result<(), StoreError> {
         if !valid_hex(manifest_id) || manifest_json.len() > 262_144 { return Err(StoreError::Invalid); }
         let path = self.root.join(format!("{manifest_id}.manifest.json"));
+        let existing = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        if self.used_bytes()?.saturating_sub(existing).saturating_add(manifest_json.len() as u64) > self.offered_bytes {
+            return Err(StoreError::Quota);
+        }
         let temp = path.with_extension("part");
         let mut file = fs::File::create(&temp).map_err(|_| StoreError::Io)?;
         file.write_all(manifest_json.as_bytes()).map_err(|_| StoreError::Io)?;
@@ -72,7 +76,7 @@ impl ShardStore {
         for entry in fs::read_dir(&self.root).map_err(|_| StoreError::Io)? {
             let entry = entry.map_err(|_| StoreError::Io)?;
             if entry.file_type().map_err(|_| StoreError::Io)?.is_file()
-                && entry.path().extension().and_then(|v| v.to_str()) == Some("bin") {
+                && matches!(entry.path().extension().and_then(|v| v.to_str()), Some("bin") | Some("json")) {
                 total = total.saturating_add(entry.metadata().map_err(|_| StoreError::Io)?.len());
             }
         }
