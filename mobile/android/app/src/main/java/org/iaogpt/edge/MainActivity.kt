@@ -33,6 +33,7 @@ class MainActivity : Activity() {
             val peerId = intent.getStringExtra(EdgeNodeService.EXTRA_PEER_ID)
             val listen = intent.getStringExtra(EdgeNodeService.EXTRA_LISTEN_ADDRESS)
             val connections = intent.getIntExtra(EdgeNodeService.EXTRA_CONNECTIONS, 0)
+            val remotePeers = intent.getStringArrayListExtra(EdgeNodeService.EXTRA_CONNECTED_PEERS).orEmpty()
             peerStatus.text = when {
                 error != null -> error
                 peerId != null -> "PeerID local: $peerId\nDirección de escucha: $listen\nConexiones autenticadas: $connections"
