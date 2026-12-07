@@ -27,6 +27,10 @@ from omega.libp2p_federation import (  # noqa: E402
     open_verified_stream,
     register_protocol,
 )
+from omega.libp2p_bootstrap import (  # noqa: E402
+    bootstrap_addresses,
+    cached_peer_multiaddrs,
+)
 
 STOP = False
 INTERVAL = max(60, min(int(os.environ.get("IAO_LIBP2P_INTERVAL_SECONDS", "300")), 3600))
@@ -118,17 +122,34 @@ async def _run():
     )
 
     bootstrap_connected = 0
+    cached_connected = 0
     verified = {}
     failed = {}
     listen = Multiaddr(f"/ip4/0.0.0.0/tcp/{PORT}")
     async with host.run(listen_addrs=[listen]):
-        for address in DEFAULT_BOOTSTRAP:
+        seeds = bootstrap_addresses(os.environ.get("IAO_LIBP2P_BOOTSTRAP_ADDRESSES"))
+        for address in seeds:
             try:
                 info = info_from_p2p_addr(Multiaddr(address))
                 host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
                 with trio.fail_after(10):
                     await host.connect(info)
                 bootstrap_connected += 1
+            except Exception:
+                continue
+
+        # Reconnect to peers learned in earlier sessions; this removes the
+        # default seed list as a recurring dependency after initial bootstrap.
+        cached = cached_peer_multiaddrs(p2p_state / "peers.json")
+        for peer_text, address in cached:
+            try:
+                info = info_from_p2p_addr(Multiaddr(address))
+                if str(info.peer_id) != peer_text:
+                    continue
+                host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
+                with trio.fail_after(8):
+                    await host.connect(info)
+                cached_connected += 1
             except Exception:
                 continue
 
@@ -203,6 +224,8 @@ async def _run():
                     "listen_addresses": [str(item) for item in host.get_addrs()],
                     "dht_mode": "SERVER",
                     "bootstrap_connected": bootstrap_connected,
+                    "bootstrap_hints_configured": len(seeds),
+                    "cached_peers_reconnected": cached_connected,
                     "dht_peers_discovered": len(discovered),
                     "protocol_verified_peers": len(verified),
                     "failed_handshakes_this_cycle": cycle_failed,
