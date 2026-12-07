@@ -50,10 +50,10 @@ def providers(*, report_path: Path | None = None) -> list[dict]:
         if (isinstance(lease, bool) or not isinstance(lease, (int, float))
                 or lease <= time.time()):
             continue
+        from omega.libp2p_federation import is_public_dialable_multiaddr
         addrs = [
             item for item in peer["multiaddrs"]
-            if isinstance(item, str) and item.startswith("/")
-            and len(item) <= 512 and "/p2p-circuit" not in item
+            if is_public_dialable_multiaddr(item, expected_peer_id=peer["peer_id"])
         ]
         if not addrs:
             continue
