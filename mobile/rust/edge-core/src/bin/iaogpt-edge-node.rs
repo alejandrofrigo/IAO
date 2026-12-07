@@ -12,7 +12,7 @@ use std::{
     net::{TcpListener, TcpStream},
     path::PathBuf,
     sync::Arc,
-    thread,
+    time::Duration,
 };
 
 fn required(name: &str) -> Result<String, String> {
@@ -45,11 +45,13 @@ fn response(stream: &mut TcpStream, status: &str, body: &str) {
 
 fn serve_health(
     mut stream: TcpStream,
-    node: Arc<EdgeNode>,
+    node: &EdgeNode,
     storage_enabled: bool,
     quota: u64,
     advertised: String,
 ) {
+    // A public health socket must not let idle clients pin handler threads.
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut request = [0u8; 2048];
     let size = stream.read(&mut request).unwrap_or(0);
     let first_line = String::from_utf8_lossy(&request[..size])
@@ -64,6 +66,7 @@ fn serve_health(
         "listen_addresses": status.listen_address.split(" ; ").collect::<Vec<_>>(),
         "advertised_multiaddr": advertised,
         "active_connections": status.active_connections,
+        "connected_peer_ids": status.connected_peer_ids,
         "storage_enabled": storage_enabled,
         "storage_quota_bytes": if storage_enabled { quota } else { 0 },
         "code_execution": false,
@@ -96,6 +99,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let seed = decode_hex(&required("IAO_NODE_IDENTITY_SEED_HEX")?)?;
     if seed.len() != 32 {
         return Err("IDENTITY_SEED_MUST_BE_32_BYTES".into());
+    }
+
+    // Opening a public P2P listener is a separate operator permission from
+    // allowing this node to store encrypted shards.
+    let network_enabled = env::var("IAO_EDGE_NETWORK_CONSENT")
+        .map(|value| truthy(&value))
+        .unwrap_or(false);
+    if !network_enabled {
+        return Err("EDGE_NETWORK_CONSENT_REQUIRED".into());
     }
 
     let state_dir = PathBuf::from(
@@ -156,11 +168,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for incoming in listener.incoming() {
         match incoming {
             Ok(stream) => {
-                let node = Arc::clone(&node);
-                let advertised = advertised.clone();
-                thread::spawn(move || {
-                    serve_health(stream, node, storage_enabled, quota, advertised)
-                });
+                // Health/identity requests are small and infrequent. Serve them
+                // sequentially with a bounded read timeout rather than spawning
+                // an unbounded thread for every inbound connection.
+                serve_health(stream, &node, storage_enabled, quota, advertised.clone());
             }
             Err(error) => {
                 eprintln!("IAOGPT_EDGE_NODE_HTTP_ACCEPT_ERROR type={}", error.kind())
