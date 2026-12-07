@@ -221,7 +221,11 @@ class EdgeRewardIssuer:
             or offer["remote_code_execution"] is not False
             or offer["private_data_access"] is not False
             or any(
-                isinstance(offer[name], bool) or not isinstance(offer[name], int) or offer[name] != 0
+                (
+                    isinstance(offer[name], bool)
+                    or not isinstance(offer[name], int)
+                    or offer[name] != 0
+                )
                 for name in ("cpu_percent", "memory_bytes", "bandwidth_bps")
             )
             or isinstance(offer["battery_min_percent"], bool)
@@ -287,10 +291,12 @@ class EdgeRewardIssuer:
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             ids = [target_node_id, *verifier_node_ids]
-            rows = db.execute(
-                f"SELECT node_id,offer_expires_at,active,storage_limit_bytes FROM participants WHERE node_id IN ({','.join('?' for _ in ids)})",
-                ids,
-            ).fetchall()
+            placeholders = ",".join("?" for _ in ids)
+            query = (
+                "SELECT node_id,offer_expires_at,active,storage_limit_bytes "
+                f"FROM participants WHERE node_id IN ({placeholders})"
+            )
+            rows = db.execute(query, ids).fetchall()
             active = {
                 row["node_id"] for row in rows
                 if row["active"] == 1 and row["offer_expires_at"] > now
@@ -575,8 +581,11 @@ class EdgeRewardIssuer:
             db.execute(
                 """UPDATE assignments SET status='REVOKED'
                    WHERE status='AWAITING_VERIFICATION'
-                   AND (target_node_id=? OR assignment_id IN
-                       (SELECT assignment_id FROM assignment_verifiers WHERE verifier_node_id=?))""",
+                   AND (
+                       target_node_id=? OR assignment_id IN
+                       (SELECT assignment_id FROM assignment_verifiers
+                        WHERE verifier_node_id=?)
+                   )""",
                 (revocation["node_id"], revocation["node_id"]),
             )
             db.execute(
@@ -601,7 +610,8 @@ class EdgeRewardIssuer:
     def assignment_status(self, assignment_id: str) -> dict[str, Any]:
         with self._db() as db:
             row = db.execute(
-                "SELECT assignment_id,target_node_id,shard_sha256,size_bytes,status FROM assignments WHERE assignment_id=?",
+                """SELECT assignment_id,target_node_id,shard_sha256,size_bytes,status
+                   FROM assignments WHERE assignment_id=?""",
                 (assignment_id,),
             ).fetchone()
             if row is None:
