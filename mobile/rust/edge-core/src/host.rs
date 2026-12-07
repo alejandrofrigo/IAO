@@ -326,6 +326,18 @@ mod tests {
     }
 
     #[test]
+    fn libp2p_identity_is_stable_for_the_same_owner_seed() {
+        let first = build_swarm(vec![9; 32]).expect("first Swarm");
+        let second = build_swarm(vec![9; 32]).expect("second Swarm");
+        assert_eq!(first.local_peer_id(), second.local_peer_id());
+    }
+
+    #[test]
+    fn constructor_rejects_invalid_seed_length() {
+        assert!(matches!(EdgeNode::new(vec![1; 31]), Err(EdgeNodeError::InvalidIdentitySeed)));
+    }
+
+    #[test]
     fn host_rejects_dial_when_stopped() {
         let node = EdgeNode::new(vec![7; 32]).expect("valid Ed25519 seed");
         assert!(matches!(
