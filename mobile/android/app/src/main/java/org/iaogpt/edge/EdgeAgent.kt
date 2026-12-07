@@ -82,6 +82,20 @@ class EdgeShardVault(context: Context) {
     }
 
     @Synchronized
+    fun clearAll(): Int {
+        val entries = root.listFiles() ?: return 0
+        var removed = 0
+        entries.forEach { entry ->
+            require(entry.isFile && !entry.isSymbolicLinkCompat()) {
+                "EDGE_VAULT_ENTRY_UNSAFE"
+            }
+            require(entry.delete()) { "EDGE_VAULT_DELETE_FAILED" }
+            removed += 1
+        }
+        return removed
+    }
+
+    @Synchronized
     fun remove(expectedSha256: String): Boolean {
         require(expectedSha256.matches(Regex("^[a-f0-9]{64}$")))
         val target = File(root, expectedSha256)
