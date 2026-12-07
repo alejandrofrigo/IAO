@@ -87,7 +87,9 @@ async def _run():
         local_providers = [
             item for item in load_providers()
             if isinstance(item, dict)
-            and item.get("transport") != "federation-pinned-https"
+            and item.get("transport") not in {
+                "federation-pinned-https", "federation-libp2p",
+            }
         ]
         if local_providers:
             capabilities.append("llm.reasoning")
