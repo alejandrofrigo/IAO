@@ -23,7 +23,6 @@ if str(ROOT) not in sys.path:
 from omega.edge_replication import EdgeShardReplicationRegistry
 from omega.edge_shards import build_encrypted_shards
 from omega.federation_identity import load_or_create_key
-from omega.libp2p_federation import _node_identity
 
 DEFAULT_SOURCE = Path("/var/lib/iao/edge-publish/inbox")
 DEFAULT_STATE = Path("/var/lib/iao/federation/edge-publish.sqlite3")
@@ -163,6 +162,7 @@ def build_publisher() -> EdgeSpoolPublisher:
         raise RuntimeError("IAO_EDGE_ENCRYPTION_KEY_MUST_BE_64_HEX_CHARACTERS")
 
     signing_key = load_or_create_key(state / "federation-node-ed25519.key")
+    from omega.libp2p_federation import _node_identity
     public_key = signing_key.public_key().public_bytes_raw()
     registry = EdgeShardReplicationRegistry(
         state / "federation" / "edge-replicas",
