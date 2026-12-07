@@ -94,6 +94,7 @@ public final class EdgeParticipationController {
             try? FileManager.default.removeItem(at: offerURL)
             consent.pauseAndRevoke()
             try? transport.pauseAndRevoke()
+            try? FileManager.default.removeItem(at: storageRoot)
             throw error
         }
     }
@@ -150,6 +151,8 @@ public final class EdgeParticipationController {
         defaults.synchronize()
         try? FileManager.default.removeItem(at: offerURL)
         consent.pauseAndRevoke()
+        // Stop the Swarm before erasing only the app-private ciphertext vault.
+        defer { try? FileManager.default.removeItem(at: storageRoot) }
         try transport.pauseAndRevoke()
     }
 
@@ -161,6 +164,7 @@ public final class EdgeParticipationController {
         try? FileManager.default.removeItem(at: offerURL)
         consent.pauseAndRevoke()
         try? transport.pauseAndRevoke()
+        try? FileManager.default.removeItem(at: storageRoot)
     }
 }
 
