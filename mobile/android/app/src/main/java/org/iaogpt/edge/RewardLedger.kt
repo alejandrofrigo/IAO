@@ -5,15 +5,9 @@ import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
 import org.json.JSONObject
 import java.io.File
-import java.security.MessageDigest
+import java.io.FileOutputStream
 
-/**
- * Local, append-only cache of server-issued reward receipts.
- *
- * A receipt is accepted only when its Ed25519 signature verifies against a
- * separately provisioned trusted issuer key. No issuer key is bundled in this
- * client yet, so the UI must remain in "not connected / no credits earned" state.
- */
+/** Local append-only cache of server-issued reward receipts. */
 data class VerifiedRewardReceipt(
     val eventId: String,
     val nodeId: String,
@@ -62,22 +56,46 @@ object RewardReceiptVerifier {
 }
 
 class RewardLedger(context: Context) {
-    private val file = File(context.noBackupFilesDir, "iaogpt-reward-ledger.jsonl")
+    private val directory = context.noBackupFilesDir.canonicalFile
+    private val file = File(directory, "iaogpt-reward-ledger.jsonl")
+    private val maxLedgerBytes = 4L * 1024L * 1024L
+
+    private fun validatePath() {
+        require(file.parentFile?.canonicalFile == directory && (!file.exists() || file.isFile)) {
+            "IAOGPT_REWARD_LEDGER_PATH_UNSAFE"
+        }
+    }
+
+    private fun readRecords(): List<VerifiedRewardReceipt> {
+        validatePath()
+        if (!file.exists()) return emptyList()
+        require(file.length() <= maxLedgerBytes) { "IAOGPT_REWARD_LEDGER_TOO_LARGE" }
+        return file.readLines(Charsets.UTF_8).filter { it.isNotBlank() }.map { line ->
+            try {
+                val json = JSONObject(line)
+                VerifiedRewardReceipt(
+                    eventId = json.getString("event_id"),
+                    nodeId = json.getString("node_id"),
+                    credits = json.getLong("credits"),
+                    issuedAt = json.getLong("issued_at"),
+                    policyVersion = json.getString("policy_version"),
+                    signature = json.getString("signature"),
+                )
+            } catch (_: Exception) {
+                throw IllegalStateException("IAOGPT_REWARD_LEDGER_CORRUPT")
+            }
+        }
+    }
 
     @Synchronized
     fun appendVerified(receipt: VerifiedRewardReceipt, trustedIssuerPublicKey: ByteArray): Boolean {
         require(RewardReceiptVerifier.verify(receipt, trustedIssuerPublicKey)) {
             "IAOGPT_REWARD_RECEIPT_SIGNATURE_INVALID"
         }
-        require(!file.exists() || file.isFile && file.canonicalFile == file.absoluteFile) {
-            "IAOGPT_REWARD_LEDGER_PATH_UNSAFE"
+        val existing = readRecords()
+        require(existing.none { it.eventId == receipt.eventId }) {
+            "IAOGPT_REWARD_EVENT_DUPLICATE"
         }
-        val existing = if (file.exists()) file.readLines(Charsets.UTF_8) else emptyList()
-        require(existing.none { line ->
-            try { JSONObject(line).optString("event_id") == receipt.eventId }
-            catch (_: Exception) { false }
-        }) { "IAOGPT_REWARD_EVENT_DUPLICATE" }
-
         val record = JSONObject()
             .put("event_id", receipt.eventId)
             .put("node_id", receipt.nodeId)
@@ -86,38 +104,38 @@ class RewardLedger(context: Context) {
             .put("policy_version", receipt.policyVersion)
             .put("signature", receipt.signature)
             .toString()
-        val temp = File.createTempFile(".iao-rewards-", ".tmp", file.parentFile)
-        try {
-            temp.outputStream().use { out ->
-                existing.forEach { out.write((it + "\n").toByteArray(Charsets.UTF_8)) }
-                out.write((record + "\n").toByteArray(Charsets.UTF_8))
-                out.flush()
-                out.fd.sync()
-            }
-            require(temp.renameTo(file)) { "IAOGPT_REWARD_LEDGER_COMMIT_FAILED" }
-            file.setReadable(false, false)
-            file.setWritable(false, false)
-            file.setReadable(true, true)
-            file.setWritable(true, true)
-        } finally {
-            temp.delete()
+        val bytes = (record + "\n").toByteArray(Charsets.UTF_8)
+        require((if (file.exists()) file.length() else 0L) + bytes.size <= maxLedgerBytes) {
+            "IAOGPT_REWARD_LEDGER_LIMIT_REACHED"
         }
+
+        // Append in place: replacing a temp file is not portable across Android filesystems
+        // and would weaken the append-only property of this receipt log.
+        FileOutputStream(file, true).use { output ->
+            output.write(bytes)
+            output.flush()
+            output.fd.sync()
+        }
+        file.setReadable(false, false)
+        file.setWritable(false, false)
+        file.setReadable(true, true)
+        file.setWritable(true, true)
         return true
     }
 
+    /** Credits are displayed only when a trusted issuer key is provisioned. */
     @Synchronized
-    fun totalVerifiedCredits(): Long {
-        if (!file.exists()) return 0L
-        return file.readLines(Charsets.UTF_8).filter { it.isNotBlank() }.sumOf { line ->
-            JSONObject(line).getLong("credits")
+    fun totalVerifiedCredits(trustedIssuerPublicKey: ByteArray?): Long {
+        if (trustedIssuerPublicKey == null || trustedIssuerPublicKey.size != 32) return 0L
+        return readRecords().fold(0L) { total, receipt ->
+            require(RewardReceiptVerifier.verify(receipt, trustedIssuerPublicKey)) {
+                "IAOGPT_REWARD_LEDGER_SIGNATURE_INVALID"
+            }
+            Math.addExact(total, receipt.credits)
         }
     }
 
     @Synchronized
-    fun containsEvent(eventId: String): Boolean {
-        if (!file.exists()) return false
-        return file.readLines(Charsets.UTF_8).any { line ->
-            JSONObject(line).optString("event_id") == eventId
-        }
-    }
+    fun containsEvent(eventId: String): Boolean =
+        readRecords().any { it.eventId == eventId }
 }
