@@ -27,13 +27,13 @@ public final class EdgeConsentStore {
     public func pauseAndRevoke() { defaults.set(false, forKey: key) }
 }
 
-/// Storage-only encrypted shard vault. It never decrypts or executes content.
+/// Storage-only encrypted shard vault. The mobile profile is capped at 500,000 bytes total. It never decrypts or executes content.
 public final class EdgeShardVault {
     private let root: URL
     private let maxBytes: Int
     private let maxObjects: Int
 
-    public init(root: URL, maxBytes: Int = 64 * 1024 * 1024, maxObjects: Int = 256) throws {
+    public init(root: URL, maxBytes: Int = 500_000, maxObjects: Int = 256) throws {
         guard maxBytes > 0, maxObjects > 0 else { throw EdgeClientError.quotaExceeded }
         self.root = root
         self.maxBytes = maxBytes
