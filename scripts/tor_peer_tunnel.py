@@ -173,11 +173,11 @@ async def run(command: Sequence[str]) -> int:
         f"/ip4/127.0.0.1/tcp/{p.local_port}/p2p/{p.peer_id}" for p in peers
     )
     servers = []
-    for peer in peers:
-        handler = await make_handler(peer, socks_host, socks_port)
-        server = await asyncio.start_server(handler, "127.0.0.1", peer.local_port)
-        servers.append(server)
     try:
+        for peer in peers:
+            handler = await make_handler(peer, socks_host, socks_port)
+            server = await asyncio.start_server(handler, "127.0.0.1", peer.local_port)
+            servers.append(server)
         process = await asyncio.create_subprocess_exec(*command)
         return await process.wait()
     finally:
