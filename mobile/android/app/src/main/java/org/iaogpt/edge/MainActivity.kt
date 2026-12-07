@@ -1,6 +1,14 @@
 package org.iaogpt.edge
 
+import android.Manifest
 import android.app.Activity
+import android.widget.CheckBox
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -8,12 +16,32 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import java.io.File
 
 class MainActivity : Activity() {
     private lateinit var participation: EdgeParticipationController
     private lateinit var identity: EdgeIdentityStore
     private lateinit var transport: RustEdgeP2PTransport
+    private lateinit var peerStatus: TextView
+    private var statusReceiverRegistered = false
+
+    private val statusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != EdgeNodeService.ACTION_STATUS) return
+            val error = intent.getStringExtra(EdgeNodeService.EXTRA_ERROR)
+            val message = intent.getStringExtra(EdgeNodeService.EXTRA_MESSAGE)
+            val peerId = intent.getStringExtra(EdgeNodeService.EXTRA_PEER_ID)
+            val listen = intent.getStringExtra(EdgeNodeService.EXTRA_LISTEN_ADDRESS)
+            val connections = intent.getIntExtra(EdgeNodeService.EXTRA_CONNECTIONS, 0)
+            val remotePeers = intent.getStringArrayListExtra(EdgeNodeService.EXTRA_CONNECTED_PEERS).orEmpty()
+            peerStatus.text = when {
+                error != null -> error
+                peerId != null -> "PeerID local: $peerId\nDirección de escucha: $listen\nConexiones autenticadas: $connections\nPeerIDs remotos autenticados: ${remotePeers.joinToString().ifBlank { "ninguno" }}"
+                else -> message ?: "Servicio P2P activo; esperando estado del Swarm."
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -21,7 +49,7 @@ class MainActivity : Activity() {
         identity = EdgeIdentityStore(this)
         transport = RustEdgeP2PTransport(identity)
         participation = EdgeParticipationController(this, transport)
-        val restored = participation.resumePreviouslyConsentedNode()
+        val restored = participation.isOwnerConsentActive()
 
         val offerFile = File(filesDir, "iaogpt-edge-resource-offer.json")
         val revocationOutbox = File(noBackupFilesDir, "iaogpt-edge-revocation-outbox.json")
@@ -32,8 +60,8 @@ class MainActivity : Activity() {
         val details = TextView(this).apply {
             text = "Participación voluntaria de almacenamiento. Este teléfono solo conserva fragmentos cifrados opacos, " +
                 "hasta 500.000 bytes en total. No ejecuta fragmentos, no procesa IA y no accede a archivos personales. " +
-                "El uso de CPU y memoria para cómputo permanece desactivado. La activación requiere una oferta firmada " +
-                "por este dispositivo y una clave pública Ed25519 del publicador fijada expresamente por el propietario."
+                "El uso de CPU y memoria para cómputo permanece desactivado. La participación persistente mantiene " +
+                "un servicio Android visible y una notificación; el propietario puede pausarla o revocarla en cualquier momento."
             textSize = 16f
         }
         val publisherKey = EditText(this).apply {
@@ -41,15 +69,21 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine(true)
         }
+        val networkConsent = CheckBox(this).apply {
+            text = "Permito conexiones P2P y transferencia de datos por Internet (permiso independiente; oferta de ancho de banda declarada: 1 Mbps)."
+            isChecked = false
+        }
+        val batteryConsent = CheckBox(this).apply {
+            text = "Permito consumo adicional de batería; el nodo se pausará por debajo del 35%."
+            isChecked = false
+        }
         val status = TextView(this).apply { textSize = 14f }
         fun refresh(message: String? = null) {
             status.text = when {
                 message != null -> message
                 participation.isOwnerConsentActive() ->
-                    "Consentimiento local verificado y nodo Rust activo. La conexión federada y la réplica remota " +
-                        "aún requieren un peer autenticado y un recibo firmado; este estado no cuenta como teléfono acreditado."
-                else ->
-                    "Participación desactivada. No se almacenan fragmentos ni se inicia el nodo P2P."
+                    "Consentimiento local verificado. El servicio foreground administra el nodo. La conexión y las réplicas remotas requieren evidencia firmada."
+                else -> "Participación desactivada. No se almacenan fragmentos ni se inicia el nodo P2P."
             }
         }
 
@@ -58,14 +92,17 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine(true)
         }
-        val peerStatus = TextView(this).apply { textSize = 13f }
+        peerStatus = TextView(this).apply { textSize = 13f }
         fun refreshPeerStatus() {
-            val current = transport.status()
-            peerStatus.text = if (current == null) {
-                "Swarm detenido. Activa primero la participación voluntaria."
+            val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (participation.isOwnerConsentActive() && notificationsAllowed) {
+                peerStatus.text = "Consultando estado del servicio P2P…"
+                EdgeNodeService.requestStatus(this)
+            } else if (participation.isOwnerConsentActive()) {
+                peerStatus.text = "Nodo pausado: concede permiso de notificaciones para reanudar el servicio visible."
             } else {
-                "PeerID local: ${current.peerId}\nDirección de escucha: ${current.listenAddress}\n" +
-                    "Conexiones autenticadas: ${current.activeConnections}"
+                peerStatus.text = "Servicio detenido. Activa primero la participación voluntaria."
             }
         }
         val connectPeer = Button(this).apply {
@@ -77,12 +114,10 @@ class MainActivity : Activity() {
                     require(address.isNotEmpty() && address.contains("/p2p/")) {
                         "Introduce una multiaddress completa que termine en /p2p/PeerID."
                     }
-                    transport.bootstrapPeer(address)
-                    refreshPeerStatus()
-                    refresh("Solicitud de conexión enviada al Swarm. Solo se considerará peer conectado " +
-                        "cuando el runtime informe una conexión autenticada con su PeerID.")
+                    EdgeNodeService.dial(this@MainActivity, address)
+                    peerStatus.text = "Solicitud de conexión enviada al servicio P2P; esperando autenticación del PeerID remoto."
                 } catch (failure: Exception) {
-                    refresh("No se pudo iniciar la conexión: ${failure.message ?: "multiaddress inválida"}")
+                    peerStatus.text = "No se pudo iniciar la conexión: ${failure.message ?: "multiaddress inválida"}"
                 }
             }
         }
@@ -96,23 +131,38 @@ class MainActivity : Activity() {
             setOnClickListener {
                 var seed: ByteArray? = null
                 try {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+                        refresh("Para mantener el nodo visible, concede permiso de notificaciones y vuelve a pulsar activar.")
+                        return@setOnClickListener
+                    }
+                    require(networkConsent.isChecked) { "EDGE_NETWORK_OPT_IN_REQUIRED" }
+                    require(batteryConsent.isChecked) { "EDGE_BATTERY_OPT_IN_REQUIRED" }
                     val pinnedPublisherKey = publisherKey.text.toString().trim().lowercase()
                     require(pinnedPublisherKey.matches(Regex("^[a-f0-9]{64}$"))) {
                         "Introduce la clave pública Ed25519 de confianza del publicador (64 caracteres hex)."
                     }
                     seed = identity.loadOrCreateSeed()
-                    val signedOffer = EdgeResourceOffer.createStorageOffer(seed)
+                    val signedOffer = EdgeResourceOffer.createStorageOffer(
+                        seed,
+                        bandwidthBps = 1_000_000L,
+                        batteryOptIn = true,
+                        batteryMinPercent = 35,
+                    )
                     val encodedOffer = EdgeResourceOffer.encodeOffer(signedOffer)
                     participation.enableByOwnerAction(
                         File(filesDir, "iaogpt-edge-shards"),
                         encodedOffer,
                         pinnedPublisherKey,
                     )
+                    // Transfer Swarm ownership to the foreground service before the Activity can stop.
+                    transport.stop()
+                    EdgeNodeService.start(this@MainActivity)
                     refreshPeerStatus()
                     refresh(
-                        "Oferta Ed25519 del propietario verificada. Consentimiento guardado y Swarm Rust iniciado. " +
-                            "Todavía no hay acreditación de red: se requiere conexión autenticada, almacenamiento remoto, " +
-                            "recibo firmado y descarga verificada."
+                        "Consentimiento firmado guardado. Servicio foreground solicitado; la acreditación de red " +
+                            "requiere un peer autenticado, una réplica remota y un recibo firmado."
                     )
                 } catch (failure: Exception) {
                     runCatching { participation.pauseAndRevoke() }
@@ -128,8 +178,10 @@ class MainActivity : Activity() {
         val disable = Button(this).apply {
             text = "Pausar y revocar participación"
             setOnClickListener {
-                participation.pauseAndRevoke()
-                offerFile.delete()
+                // Let the service revoke its own consent and stop its own Swarm.
+                // The service retains the storage path until it has stopped, then
+                // deletes the private ciphertext directory.
+                EdgeNodeService.stop(this@MainActivity)
                 var seed: ByteArray? = null
                 try {
                     seed = identity.loadOrCreateSeed()
@@ -147,8 +199,9 @@ class MainActivity : Activity() {
                         temp.delete()
                     }
                     refresh(
-                        "Participación local pausada y revocación firmada en cola. " +
-                            "La notificación remota y la eliminación de réplicas remotas no están confirmadas."
+                        "Solicitud de revocación local enviada al servicio y revocación firmada en cola. " +
+                            "El servicio eliminará el almacenamiento local al detener el nodo; la notificación y " +
+                            "eliminación de réplicas remotas no están confirmadas."
                     )
                 } catch (_: Exception) {
                     refresh(
@@ -169,6 +222,8 @@ class MainActivity : Activity() {
             addView(title)
             addView(details)
             addView(publisherKey)
+            addView(networkConsent)
+            addView(batteryConsent)
             addView(status)
             addView(enable)
             addView(peerAddress)
@@ -178,9 +233,68 @@ class MainActivity : Activity() {
             addView(disable)
         }
         setContentView(layout)
-        refreshPeerStatus()
         refresh(if (restored) {
-            "Consentimiento previo restaurado. El Swarm Rust se ha reiniciado localmente; no se presume conexión con peers."
+            "Consentimiento previo detectado. Restaurando el nodo mediante servicio foreground visible."
         } else null)
+        if (restored) {
+            if (Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+                EdgeNodeService.start(this)
+            } else {
+                refresh("Consentimiento anterior detectado. Concede permiso de notificaciones para reanudar el nodo visible.")
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            }
+        } else if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+        }
+        refreshPeerStatus()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_NOTIFICATIONS) return
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            if (::participation.isInitialized && participation.isOwnerConsentActive()) {
+                EdgeNodeService.start(this)
+                peerStatus.text = "Permiso de notificaciones concedido. Reanudando el servicio P2P con consentimiento previo."
+            }
+        } else {
+            if (::peerStatus.isInitialized) peerStatus.text = "Notificaciones denegadas: el nodo permanece detenido hasta que concedas permiso y vuelvas a activar la participación."
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!statusReceiverRegistered) {
+            ContextCompat.registerReceiver(
+                this,
+                statusReceiver,
+                IntentFilter(EdgeNodeService.ACTION_STATUS),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            statusReceiverRegistered = true
+            refreshServiceStatusIfPossible()
+        }
+    }
+
+    override fun onStop() {
+        if (statusReceiverRegistered) {
+            unregisterReceiver(statusReceiver)
+            statusReceiverRegistered = false
+        }
+        super.onStop()
+    }
+
+    private fun refreshServiceStatusIfPossible() {
+        val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (::participation.isInitialized && participation.isOwnerConsentActive() && notificationsAllowed) {
+            EdgeNodeService.requestStatus(this)
+        }
+    }
+
+    companion object {
+        private const val REQUEST_NOTIFICATIONS = 8702
     }
 }
