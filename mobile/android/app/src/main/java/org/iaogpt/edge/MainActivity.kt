@@ -2,101 +2,159 @@ package org.iaogpt.edge
 
 import android.app.Activity
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.File
 
 class MainActivity : Activity() {
+    private lateinit var participation: EdgeParticipationController
+    private lateinit var identity: EdgeIdentityStore
+    private lateinit var transport: RustEdgeP2PTransport
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val consent = EdgeConsentStore(this)
+
+        identity = EdgeIdentityStore(this)
+        transport = RustEdgeP2PTransport(identity)
+        participation = EdgeParticipationController(this, transport)
+
+        // Restore only an earlier, synchronously persisted owner decision.
+        // Invalid or missing state fails closed inside the controller.
+        val restored = participation.resumePreviouslyConsentedNode()
+
         val offerFile = File(filesDir, "iaogpt-edge-resource-offer.json")
         val revocationOutbox = File(noBackupFilesDir, "iaogpt-edge-revocation-outbox.json")
         val title = TextView(this).apply {
-            text = "IAOGPT — actualización ligera del nodo"
+            text = "IAOGPT — nodo móvil descentralizado"
             textSize = 22f
         }
         val details = TextView(this).apply {
-            text = "IAOGPT solicita habilitar su módulo de almacenamiento descentralizado. " +
-                "Tras activarlo una vez, este dispositivo podrá conservar automáticamente " +
-                "fragmentos cifrados de IAOGPT, con un máximo total de 0,5 MB (500.000 bytes). " +
-                "Los fragmentos son opacos, no se ejecutan y no permiten acceder a tus archivos personales. " +
-                "Este módulo no utiliza CPU para procesar IA. La instalación y las actualizaciones " +
-                "de la aplicación se realizan mediante los mecanismos oficiales de esta plataforma."
+            text = "Participación voluntaria de almacenamiento. Este teléfono solo conserva fragmentos cifrados opacos, " +
+                "hasta 500.000 bytes en total. No ejecuta fragmentos, no procesa IA y no accede a archivos personales. " +
+                "El uso de CPU y memoria para cómputo permanece desactivado. La activación requiere una oferta firmada " +
+                "por este dispositivo y una clave pública Ed25519 del publicador fijada expresamente por el propietario."
             textSize = 16f
         }
+        val publisherKey = EditText(this).apply {
+            hint = "Clave pública Ed25519 del publicador (64 caracteres hex)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setSingleLine(true)
+        }
         val status = TextView(this).apply { textSize = 14f }
-        fun refresh() {
-            status.text = if (consent.enabled()) {
-                "Consentimiento local activado. Cuota máxima: 500.000 bytes. " +
-                    "El transporte P2P nativo todavía no está disponible en esta compilación; " +
-                    "este dispositivo aún no está conectado a la federación."
-            } else {
-                "Participación desactivada. No se almacena ningún fragmento ni se inicia participación de red."
+        fun refresh(message: String? = null) {
+            status.text = when {
+                message != null -> message
+                participation.isOwnerConsentActive() ->
+                    "Consentimiento local verificado y nodo Rust activo. La conexión federada y la réplica remota " +
+                        "aún requieren un peer autenticado y un recibo firmado; este estado no cuenta como teléfono acreditado."
+                else ->
+                    "Participación desactivada. No se almacenan fragmentos ni se inicia el nodo P2P."
             }
         }
+
         val enable = Button(this).apply {
-            text = "Activar almacenamiento IAOGPT"
+            text = "Aceptar y activar almacenamiento"
             setOnClickListener {
+                var seed: ByteArray? = null
                 try {
-                    val seed = EdgeIdentityStore(this@MainActivity).loadOrCreateSeed()
-                    val offer = EdgeResourceOffer.createStorageOffer(seed)
-                    offerFile.writeBytes(EdgeResourceOffer.encodeOffer(offer))
-                    consent.setEnabled(true)
-                    EdgeNodeScheduler.update(this@MainActivity, true)
-                    refresh()
-                    status.text = status.text.toString() + " Oferta Ed25519 creada y almacenada localmente; todavía no enviada a ningún nodo."
-                } catch (_: Exception) {
-                    consent.setEnabled(false)
+                    val pinnedPublisherKey = publisherKey.text.toString().trim().lowercase()
+                    require(pinnedPublisherKey.matches(Regex("^[a-f0-9]{64}$"))) {
+                        "Introduce la clave pública Ed25519 de confianza del publicador (64 caracteres hex)."
+                    }
+
+                    seed = identity.loadOrCreateSeed()
+                    val signedOffer = EdgeResourceOffer.createStorageOffer(seed)
+                    val encodedOffer = EdgeResourceOffer.encodeOffer(signedOffer)
+                    val verifiedOffer = EdgeAdmissionOfferVerifier.verifyStorageOffer(encodedOffer)
+
+                    // Preserve the signed owner offer atomically before starting the native host.
+                    val temp = File.createTempFile(".iao-offer-", ".tmp", offerFile.parentFile)
+                    try {
+                        temp.outputStream().use { output ->
+                            output.write(encodedOffer)
+                            output.flush()
+                            output.fd.sync()
+                        }
+                        check(temp.renameTo(offerFile)) { "EDGE_OFFER_ATOMIC_WRITE_FAILED" }
+                    } finally {
+                        temp.delete()
+                    }
+
+                    participation.enableByOwnerAction(
+                        File(filesDir, "iaogpt-edge-shards"),
+                        verifiedOffer.storageBytes,
+                        pinnedPublisherKey,
+                    )
+                    refresh(
+                        "Oferta Ed25519 del propietario verificada. Consentimiento guardado y Swarm Rust iniciado. " +
+                            "Todavía no hay acreditación de red: se requiere conexión autenticada, almacenamiento remoto, " +
+                            "recibo firmado y descarga verificada."
+                    )
+                } catch (failure: Exception) {
+                    runCatching { participation.pauseAndRevoke() }
                     offerFile.delete()
-                    EdgeNodeScheduler.update(this@MainActivity, false)
-                    status.text = "No se pudo crear la identidad criptográfica. La participación permanece desactivada."
+                    refresh("Activación rechazada; el nodo permanece desactivado. Motivo: ${failure.message ?: "error de verificación"}")
+                } finally {
+                    seed?.fill(0)
                 }
             }
         }
+
         val disable = Button(this).apply {
             text = "Pausar y revocar participación"
             setOnClickListener {
-                consent.setEnabled(false)
-                EdgeNodeScheduler.update(this@MainActivity, false)
+                // Local revocation is applied before attempting to queue its signed notice.
+                participation.pauseAndRevoke()
                 offerFile.delete()
+                var seed: ByteArray? = null
                 try {
-                    val seed = EdgeIdentityStore(this@MainActivity).loadOrCreateSeed()
+                    seed = identity.loadOrCreateSeed()
                     val revocation = EdgeResourceRevocation.create(seed)
+                    val encoded = EdgeResourceOffer.canonicalJson(revocation).toByteArray(Charsets.UTF_8)
                     val temp = File.createTempFile(".iao-revoke-", ".tmp", revocationOutbox.parentFile)
                     try {
-                        val encoded = EdgeResourceOffer.canonicalJson(revocation).toByteArray(Charsets.UTF_8)
                         temp.outputStream().use { output ->
                             output.write(encoded)
+                            output.flush()
                             output.fd.sync()
                         }
                         check(temp.renameTo(revocationOutbox)) { "EDGE_REVOCATION_OUTBOX_WRITE_FAILED" }
                     } finally {
                         temp.delete()
                     }
-                    refresh()
-                    status.text = status.text.toString() +
-                        " Revocación firmada guardada en cola local; se enviará cuando exista transporte P2P. La revocación remota aún no está confirmada."
+                    refresh(
+                        "Participación local pausada y revocación firmada en cola. " +
+                            "La notificación remota y la eliminación de réplicas remotas no están confirmadas."
+                    )
                 } catch (_: Exception) {
-                    refresh()
-                    status.text = status.text.toString() +
-                        " No se pudo guardar la revocación firmada; la pausa local sí está aplicada, pero ningún peer remoto ha sido notificado."
+                    refresh(
+                        "Participación local pausada. No se pudo guardar la revocación firmada; " +
+                            "ningún peer remoto ha sido notificado."
+                    )
+                } finally {
+                    seed?.fill(0)
                 }
             }
         }
+
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(32, 32, 32, 32)
             addView(title)
             addView(details)
+            addView(publisherKey)
             addView(status)
             addView(enable)
             addView(disable)
         }
         setContentView(layout)
-        refresh()
+        refresh(if (restored) {
+            "Consentimiento previo restaurado. El Swarm Rust se ha reiniciado localmente; no se presume conexión con peers."
+        } else null)
     }
 }
