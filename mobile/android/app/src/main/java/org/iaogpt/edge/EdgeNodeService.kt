@@ -29,6 +29,7 @@ class EdgeNodeService : Service() {
     private var nodeReady = false
     private var foregroundStarted = false
     private var batteryReceiverRegistered = false
+    private var torBridge: TorOnionPeerBridge? = null
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -74,9 +75,15 @@ class EdgeNodeService : Service() {
                 }
                 val address = intent?.getStringExtra(EXTRA_MULTIADDRESS)?.trim().orEmpty()
                 try {
-                    require(address.contains("/p2p/")) { "MULTIADDRESS_WITH_PEER_ID_REQUIRED" }
-                    transport.bootstrapPeer(address)
-                    publishStatus(message = "Solicitud de conexión enviada; esperando autenticación del PeerID remoto.")
+                    if (address.startsWith("tor://")) {
+                        val bridge = torBridge ?: TorOnionPeerBridge().also { torBridge = it }
+                        val localMultiaddress = bridge.dial(address, transport)
+                        publishStatus(message = "Conexión onion enviada por Tor SOCKS5 mediante $localMultiaddress; esperando autenticación Noise del PeerID remoto.")
+                    } else {
+                        require(address.contains("/p2p/")) { "MULTIADDRESS_WITH_PEER_ID_REQUIRED" }
+                        transport.bootstrapPeer(address)
+                        publishStatus(message = "Solicitud de conexión P2P enviada; esperando autenticación del PeerID remoto.")
+                    }
                 } catch (failure: Exception) {
                     publishStatus(error = failure.message ?: "EDGE_DIAL_FAILED")
                 }
@@ -84,6 +91,8 @@ class EdgeNodeService : Service() {
             }
             ACTION_STOP -> {
                 nodeReady = false
+                runCatching { torBridge?.close() }
+                torBridge = null
                 val revoked = runCatching { participation.pauseAndRevoke() }
                 if (revoked.isSuccess) {
                     publishStatus(message = "Consentimiento revocado; servicio detenido y almacenamiento cifrado local eliminado.")
@@ -138,6 +147,8 @@ class EdgeNodeService : Service() {
         if (!foregroundStarted || !::participation.isInitialized || !participation.isOwnerConsentActive()) return
         if (!participation.isBatteryAboveMinimum()) {
             if (nodeReady) runCatching { participation.pauseForBatteryLimit() }
+            runCatching { torBridge?.close() }
+            torBridge = null
             nodeReady = false
             publishStatus(error = "Nodo pausado automáticamente: batería por debajo del mínimo firmado.")
             return
@@ -199,6 +210,8 @@ class EdgeNodeService : Service() {
 
     override fun onDestroy() {
         nodeReady = false
+        runCatching { torBridge?.close() }
+        torBridge = null
         if (batteryReceiverRegistered) {
             runCatching { unregisterReceiver(batteryReceiver) }
             batteryReceiverRegistered = false
