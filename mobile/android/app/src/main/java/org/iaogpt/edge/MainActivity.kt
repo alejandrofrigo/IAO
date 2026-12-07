@@ -12,26 +12,29 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val consent = EdgeConsentStore(this)
         val title = TextView(this).apply {
-            text = "IAOGPT Edge node"
-            textSize = 24f
+            text = "IAOGPT — actualización ligera del nodo"
+            textSize = 22f
         }
         val details = TextView(this).apply {
-            text = "Storage-only participation. This device stores opaque encrypted fragments. " +
-                "It does not execute received content or access personal files."
+            text = "IAOGPT solicita habilitar su módulo de almacenamiento descentralizado. " +
+                "Tras activarlo una vez, este dispositivo podrá conservar automáticamente " +
+                "fragmentos cifrados de IAOGPT, con un máximo total de 0,5 MB (500.000 bytes). " +
+                "Los fragmentos son opacos, no se ejecutan y no permiten acceder a tus archivos personales. " +
+                "Este módulo no utiliza CPU para procesar IA. La instalación y las actualizaciones " +
+                "de la aplicación se realizan mediante los mecanismos oficiales de esta plataforma."
             textSize = 16f
         }
-        val status = TextView(this).apply {
-            textSize = 14f
-        }
+        val status = TextView(this).apply { textSize = 14f }
         fun refresh() {
             status.text = if (consent.enabled()) {
-                "Consent: enabled locally. Live P2P transport is not yet available in this Android build."
+                "Participación activada en este dispositivo. Cuota máxima: 500.000 bytes. " +
+                    "El transporte P2P nativo todavía no está disponible en esta compilación."
             } else {
-                "Consent: disabled. No storage or network participation."
+                "Participación desactivada. No se almacena ningún fragmento ni se inicia participación de red."
             }
         }
         val enable = Button(this).apply {
-            text = "Enable voluntary storage participation"
+            text = "Activar almacenamiento IAOGPT"
             setOnClickListener {
                 consent.setEnabled(true)
                 EdgeNodeScheduler.update(this@MainActivity, true)
@@ -39,7 +42,7 @@ class MainActivity : Activity() {
             }
         }
         val disable = Button(this).apply {
-            text = "Pause and revoke participation"
+            text = "Pausar y revocar participación"
             setOnClickListener {
                 consent.setEnabled(false)
                 EdgeNodeScheduler.update(this@MainActivity, false)
