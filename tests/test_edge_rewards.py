@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import tempfile
+import unittest
 from pathlib import Path
 
-import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -50,18 +51,6 @@ def signed_offer(key: Ed25519PrivateKey, clock: Clock) -> dict:
     }
 
 
-def setup(tmp_path: Path):
-    clock = Clock()
-    issuer = EdgeRewardIssuer(
-        tmp_path / "rewards.sqlite3", tmp_path / "issuer.pem", clock=clock
-    )
-    target, verifier_a, verifier_b = [Ed25519PrivateKey.generate() for _ in range(3)]
-    offers = [signed_offer(key, clock) for key in (target, verifier_a, verifier_b)]
-    for offer in offers:
-        issuer.register_offer(offer)
-    return clock, issuer, target, verifier_a, verifier_b, offers
-
-
 def signed_proof(key, challenge, clock):
     body = {
         "assignment_id": challenge["assignment_id"],
@@ -79,96 +68,145 @@ def signed_proof(key, challenge, clock):
     }
 
 
-def test_two_independent_retrieval_attestations_issue_signed_receipt(tmp_path):
-    clock, issuer, target, va, vb, offers = setup(tmp_path)
-    target_id, va_id, vb_id = [item["node_id"] for item in offers]
-    assignment = issuer.create_assignment(
-        target_id, "cd" * 32, 4096, [va_id, vb_id]
-    )
-    ca = issuer.create_challenge(assignment["assignment_id"], va_id)
-    pending = issuer.submit_attestation(signed_proof(va, ca, clock))
-    assert pending["status"] == "VERIFICATION_PENDING"
-    assert pending["receipt"] is None
+class EdgeRewardIssuerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.clock = Clock()
+        self.issuer = EdgeRewardIssuer(
+            self.root / "rewards.sqlite3", self.root / "issuer.pem", clock=self.clock
+        )
+        self.target, self.verifier_a, self.verifier_b = [
+            Ed25519PrivateKey.generate() for _ in range(3)
+        ]
+        self.offers = [
+            signed_offer(key, self.clock)
+            for key in (self.target, self.verifier_a, self.verifier_b)
+        ]
+        for offer in self.offers:
+            self.issuer.register_offer(offer)
+        self.target_id, self.verifier_a_id, self.verifier_b_id = [
+            item["node_id"] for item in self.offers
+        ]
 
-    cb = issuer.create_challenge(assignment["assignment_id"], vb_id)
-    completed = issuer.submit_attestation(signed_proof(vb, cb, clock))
-    assert completed["status"] == "VERIFIED_REWARDED"
-    assert completed["verified_independent_peers"] == 2
-    receipt = completed["receipt"]
-    body = {k: v for k, v in receipt.items() if k != "signature"}
-    issuer.key.public_key().verify(
-        bytes.fromhex(receipt["signature"]), RECEIPT_DOMAIN + canonical_json(body)
-    )
-    assert issuer.receipts_for(target_id) == [receipt]
-    assert issuer.assignment_status(assignment["assignment_id"])["status"] == "VERIFIED_REWARDED"
+    def test_two_independent_retrieval_attestations_issue_signed_receipt(self) -> None:
+        assignment = self.issuer.create_assignment(
+            self.target_id, "cd" * 32, 4096,
+            [self.verifier_a_id, self.verifier_b_id],
+        )
+        challenge_a = self.issuer.create_challenge(
+            assignment["assignment_id"], self.verifier_a_id
+        )
+        pending = self.issuer.submit_attestation(
+            signed_proof(self.verifier_a, challenge_a, self.clock)
+        )
+        self.assertEqual(pending["status"], "VERIFICATION_PENDING")
+        self.assertIsNone(pending["receipt"])
+
+        challenge_b = self.issuer.create_challenge(
+            assignment["assignment_id"], self.verifier_b_id
+        )
+        completed = self.issuer.submit_attestation(
+            signed_proof(self.verifier_b, challenge_b, self.clock)
+        )
+        self.assertEqual(completed["status"], "VERIFIED_REWARDED")
+        self.assertEqual(completed["verified_independent_peers"], 2)
+        receipt = completed["receipt"]
+        body = {k: v for k, v in receipt.items() if k != "signature"}
+        self.issuer.key.public_key().verify(
+            bytes.fromhex(receipt["signature"]), RECEIPT_DOMAIN + canonical_json(body)
+        )
+        self.assertEqual(self.issuer.receipts_for(self.target_id), [receipt])
+        self.assertEqual(
+            self.issuer.assignment_status(assignment["assignment_id"])["status"],
+            "VERIFIED_REWARDED",
+        )
+
+    def test_rejects_self_verification_and_duplicate_or_tampered_proofs(self) -> None:
+        with self.assertRaisesRegex(RewardProtocolError, "TWO_INDEPENDENT_VERIFIERS_REQUIRED"):
+            self.issuer.create_assignment(
+                self.target_id, "cd" * 32, 100,
+                [self.target_id, self.verifier_a_id],
+            )
+        assignment = self.issuer.create_assignment(
+            self.target_id, "cd" * 32, 100,
+            [self.verifier_a_id, self.verifier_b_id],
+        )
+        challenge = self.issuer.create_challenge(
+            assignment["assignment_id"], self.verifier_a_id
+        )
+        proof = signed_proof(self.verifier_a, challenge, self.clock)
+        proof["shard_sha256"] = "ee" * 32
+        with self.assertRaisesRegex(
+            RewardProtocolError, "PLACEMENT_ATTESTATION_BINDING_MISMATCH"
+        ):
+            self.issuer.submit_attestation(proof)
+        proof = signed_proof(self.verifier_a, challenge, self.clock)
+        proof["signature"] = "00" * 64
+        with self.assertRaisesRegex(
+            RewardProtocolError, "PLACEMENT_ATTESTATION_SIGNATURE_INVALID"
+        ):
+            self.issuer.submit_attestation(proof)
+        proof = signed_proof(self.verifier_a, challenge, self.clock)
+        self.issuer.submit_attestation(proof)
+        with self.assertRaisesRegex(
+            RewardProtocolError, "CHALLENGE_EXPIRED_OR_REPLAYED"
+        ):
+            self.issuer.submit_attestation(proof)
+
+    def test_offer_requires_owner_consent_and_no_compute(self) -> None:
+        offer = signed_offer(self.target, self.clock)
+        offer["compute_opt_in"] = True
+        body = {k: v for k, v in offer.items() if k != "signature"}
+        offer["signature"] = self.target.sign(OFFER_DOMAIN + canonical_json(body)).hex()
+        with self.assertRaisesRegex(
+            RewardProtocolError, "STORAGE_OFFER_POLICY_REJECTED"
+        ):
+            self.issuer.register_offer(offer)
+
+    def test_issuer_key_survives_restart(self) -> None:
+        public = self.issuer.public_key_hex
+        restarted = EdgeRewardIssuer(
+            self.root / "rewards.sqlite3", self.root / "issuer.pem", clock=self.clock
+        )
+        self.assertEqual(restarted.public_key_hex, public)
+
+    def test_owner_signed_revocation_cancels_pending_assignments(self) -> None:
+        assignment = self.issuer.create_assignment(
+            self.target_id, "cd" * 32, 512,
+            [self.verifier_a_id, self.verifier_b_id],
+        )
+        self.issuer.create_challenge(assignment["assignment_id"], self.verifier_a_id)
+        public = self.target.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw
+        )
+        body = {
+            "schema": "iaogpt-edge-resource-revocation",
+            "version": 1,
+            "node_id": self.target_id,
+            "public_key": public.hex(),
+            "request_id": "ef" * 16,
+            "issued_at": int(self.clock()),
+            "nonce": "12" * 32,
+        }
+        revocation = {
+            **body,
+            "signature": self.target.sign(
+                b"IAOGPT_EDGE_RESOURCE_REVOCATION_V1\\0" + canonical_json(body)
+            ).hex(),
+        }
+        self.assertEqual(self.issuer.revoke_participant(revocation)["status"], "REVOKED")
+        self.assertEqual(
+            self.issuer.assignment_status(assignment["assignment_id"])["status"],
+            "REVOKED",
+        )
+        with self.assertRaisesRegex(RewardProtocolError, "ASSIGNMENT_NOT_PENDING"):
+            self.issuer.create_challenge(
+                assignment["assignment_id"], self.verifier_b_id
+            )
+        self.assertEqual(self.issuer.receipts_for(self.target_id), [])
 
 
-def test_rejects_self_verification_and_duplicate_or_tampered_proofs(tmp_path):
-    clock, issuer, _target, va, vb, offers = setup(tmp_path)
-    target_id, va_id, vb_id = [item["node_id"] for item in offers]
-    with pytest.raises(RewardProtocolError, match="TWO_INDEPENDENT_VERIFIERS_REQUIRED"):
-        issuer.create_assignment(target_id, "cd" * 32, 100, [target_id, va_id])
-    assignment = issuer.create_assignment(target_id, "cd" * 32, 100, [va_id, vb_id])
-    challenge = issuer.create_challenge(assignment["assignment_id"], va_id)
-    proof = signed_proof(va, challenge, clock)
-    proof["shard_sha256"] = "ee" * 32
-    with pytest.raises(RewardProtocolError, match="PLACEMENT_ATTESTATION_BINDING_MISMATCH"):
-        issuer.submit_attestation(proof)
-    proof = signed_proof(va, challenge, clock)
-    proof["signature"] = "00" * 64
-    with pytest.raises(RewardProtocolError, match="PLACEMENT_ATTESTATION_SIGNATURE_INVALID"):
-        issuer.submit_attestation(proof)
-    proof = signed_proof(va, challenge, clock)
-    issuer.submit_attestation(proof)
-    with pytest.raises(RewardProtocolError, match="CHALLENGE_EXPIRED_OR_REPLAYED"):
-        issuer.submit_attestation(proof)
-
-
-def test_offer_requires_owner_consent_and_no_compute(tmp_path):
-    clock = Clock()
-    issuer = EdgeRewardIssuer(tmp_path / "r.db", tmp_path / "key.pem", clock=clock)
-    key = Ed25519PrivateKey.generate()
-    offer = signed_offer(key, clock)
-    offer["compute_opt_in"] = True
-    body = {k: v for k, v in offer.items() if k != "signature"}
-    offer["signature"] = key.sign(OFFER_DOMAIN + canonical_json(body)).hex()
-    with pytest.raises(RewardProtocolError, match="STORAGE_OFFER_POLICY_REJECTED"):
-        issuer.register_offer(offer)
-
-
-def test_issuer_key_survives_restart(tmp_path):
-    clock, issuer, *_rest, offers = setup(tmp_path)
-    public = issuer.public_key_hex
-    restarted = EdgeRewardIssuer(
-        tmp_path / "rewards.sqlite3", tmp_path / "issuer.pem", clock=clock
-    )
-    assert restarted.public_key_hex == public
-
-def test_owner_signed_revocation_cancels_pending_assignments(tmp_path):
-    clock, issuer, target, va, vb, offers = setup(tmp_path)
-    target_id, va_id, vb_id = [item["node_id"] for item in offers]
-    assignment = issuer.create_assignment(target_id, "cd" * 32, 512, [va_id, vb_id])
-    challenge = issuer.create_challenge(assignment["assignment_id"], va_id)
-    public = target.public_key().public_bytes(
-        serialization.Encoding.Raw, serialization.PublicFormat.Raw
-    )
-    body = {
-        "schema": "iaogpt-edge-resource-revocation",
-        "version": 1,
-        "node_id": target_id,
-        "public_key": public.hex(),
-        "request_id": "ef" * 16,
-        "issued_at": int(clock()),
-        "nonce": "12" * 32,
-    }
-    revocation = {
-        **body,
-        "signature": target.sign(
-            b"IAOGPT_EDGE_RESOURCE_REVOCATION_V1\0" + canonical_json(body)
-        ).hex(),
-    }
-    assert issuer.revoke_participant(revocation)["status"] == "REVOKED"
-    assert issuer.assignment_status(assignment["assignment_id"])["status"] == "REVOKED"
-    with pytest.raises(RewardProtocolError, match="ASSIGNMENT_NOT_PENDING"):
-        issuer.create_challenge(assignment["assignment_id"], vb_id)
-    assert issuer.receipts_for(target_id) == []
+if __name__ == "__main__":
+    unittest.main()
