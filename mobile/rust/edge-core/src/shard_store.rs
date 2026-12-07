@@ -43,6 +43,30 @@ impl ShardStore {
         Ok(bytes)
     }
 
+
+    pub fn put_manifest(&self, manifest_id: &str, manifest_json: &str) -> Result<(), StoreError> {
+        if !valid_hex(manifest_id) || manifest_json.len() > 262_144 { return Err(StoreError::Invalid); }
+        let path = self.root.join(format!("{manifest_id}.manifest.json"));
+        let temp = path.with_extension("part");
+        let mut file = fs::File::create(&temp).map_err(|_| StoreError::Io)?;
+        file.write_all(manifest_json.as_bytes()).map_err(|_| StoreError::Io)?;
+        file.sync_all().map_err(|_| StoreError::Io)?;
+        fs::rename(&temp, &path).map_err(|_| StoreError::Io)?;
+        Ok(())
+    }
+
+    pub fn get_metadata(&self, manifest_id: &str, index: u32) -> Result<(String, u64), StoreError> {
+        if !valid_hex(manifest_id) { return Err(StoreError::Invalid); }
+        let path = self.root.join(format!("{manifest_id}.manifest.json"));
+        let manifest: serde_json::Value = serde_json::from_slice(&fs::read(path).map_err(|_| StoreError::Io)?)
+            .map_err(|_| StoreError::Invalid)?;
+        let entry = manifest.get("shards").and_then(|v|v.as_array())
+            .and_then(|v|v.get(index as usize)).ok_or(StoreError::Invalid)?;
+        let hash = entry.get("sha256").and_then(|v|v.as_str()).ok_or(StoreError::Invalid)?.to_owned();
+        let bytes = entry.get("bytes").and_then(|v|v.as_u64()).ok_or(StoreError::Invalid)?;
+        Ok((hash, bytes))
+    }
+
     fn used_bytes(&self) -> Result<u64, StoreError> {
         let mut total = 0u64;
         for entry in fs::read_dir(&self.root).map_err(|_| StoreError::Io)? {
