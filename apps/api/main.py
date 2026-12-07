@@ -1290,10 +1290,22 @@ def _get_edge_reward_issuer():
         if _edge_reward_issuer is None:
             from omega.edge_rewards import EdgeRewardIssuer
             state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+            production = os.environ.get("APP_ENV", "development") == "production"
+            if (
+                production
+                and os.environ.get("IAO_EDGE_REWARD_ISSUER_KEY_PERSISTENT", "").lower() != "true"
+            ):
+                raise RuntimeError("REWARD_ISSUER_PERSISTENT_KEY_STORAGE_NOT_CONFIRMED")
+            key_path = Path(os.environ.get(
+                "IAO_EDGE_REWARD_ISSUER_KEY_PATH",
+                str(state_dir / "edge-reward-issuer-ed25519.pem"),
+            ))
             _edge_reward_issuer = EdgeRewardIssuer(
                 state_dir / "edge-rewards.sqlite3",
-                state_dir / "edge-reward-issuer-ed25519.pem",
-                credits_per_placement=int(os.environ.get("IAO_EDGE_REWARD_CREDITS_PER_PLACEMENT", "1")),
+                key_path,
+                credits_per_placement=int(
+                    os.environ.get("IAO_EDGE_REWARD_CREDITS_PER_PLACEMENT", "1")
+                ),
             )
     return _edge_reward_issuer
 
