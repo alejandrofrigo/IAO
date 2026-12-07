@@ -6,7 +6,14 @@ let package = Package(
     platforms: [.iOS(.v16), .macOS(.v13)],
     products: [.library(name: "IAOGPTEdge", targets: ["IAOGPTEdge"])],
     targets: [
-        .target(name: "IAOGPTEdge"),
+        .binaryTarget(
+            name: "iaogpt_mobile_edge_coreFFI",
+            path: "Frameworks/iaogpt_mobile_edge_coreFFI.xcframework"
+        ),
+        .target(
+            name: "IAOGPTEdge",
+            dependencies: ["iaogpt_mobile_edge_coreFFI"]
+        ),
         .testTarget(name: "IAOGPTEdgeTests", dependencies: ["IAOGPTEdge"])
     ]
 )
