@@ -233,10 +233,10 @@ class MainActivity : Activity() {
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             if (::participation.isInitialized && participation.isOwnerConsentActive()) {
                 EdgeNodeService.start(this)
-                refresh("Permiso de notificaciones concedido. Reanudando el servicio P2P con consentimiento previo.")
+                peerStatus.text = "Permiso de notificaciones concedido. Reanudando el servicio P2P con consentimiento previo."
             }
         } else {
-            refresh("Notificaciones denegadas: el nodo permanece detenido hasta que concedas permiso y vuelvas a activar la participación.")
+            if (::peerStatus.isInitialized) peerStatus.text = "Notificaciones denegadas: el nodo permanece detenido hasta que concedas permiso y vuelvas a activar la participación."
         }
     }
 
