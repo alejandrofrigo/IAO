@@ -621,7 +621,7 @@ async fn run_swarm(
                     }
                     Some(HostCommand::Request { peer_id, request, reply }) => {
                         if let Ok(peer) = PeerId::from_str(&peer_id) {
-                            pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), reply);
+                            pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
                         } else { let _ = reply.send(Err(())); }
                     }
                 }
@@ -787,7 +787,7 @@ mod tests {
 
         let sender = EdgeNode::new(vec![17; 32]).unwrap();
         sender.start().expect("sender Swarm starts");
-        let receiver_tcp = receiver_status.listen_address.split(" ; ").next().unwrap();
+        let receiver_tcp = receiver_status.listen_address.split(" ; ").find(|address| address.contains("/tcp/")).expect("TCP listener address exists");
         let dial_address = format!(
             "{}/p2p/{}",
             receiver_tcp.replace("/ip4/0.0.0.0", "/ip4/127.0.0.1"),
