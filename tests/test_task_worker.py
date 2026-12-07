@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 from omega.service import POLICY_VERSION
 from omega.store import Store
-from omega.task_worker import TaskWorker
+from omega.task_worker import TaskWorker, _worker_state_dir
 
 
 class TrackingStore(Store):
@@ -150,3 +151,21 @@ def test_worker_does_not_publish_result_after_lease_is_lost(tmp_path):
         )
     finally:
         store.close()
+
+
+def test_worker_uses_api_state_volume_in_production(monkeypatch, tmp_path):
+    monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path / "shared-state"))
+    monkeypatch.setenv("OMEGA_STATE_DIR", str(tmp_path / "legacy-state"))
+    assert _worker_state_dir(True) == tmp_path / "shared-state"
+
+
+def test_worker_production_defaults_to_api_state_volume(monkeypatch):
+    monkeypatch.delenv("IAO_STATE_DIR", raising=False)
+    monkeypatch.delenv("OMEGA_STATE_DIR", raising=False)
+    assert _worker_state_dir(True) == Path("/var/lib/iao")
+
+
+def test_worker_keeps_development_state_default(monkeypatch):
+    monkeypatch.delenv("IAO_STATE_DIR", raising=False)
+    monkeypatch.delenv("OMEGA_STATE_DIR", raising=False)
+    assert _worker_state_dir(False) == Path(".state")
