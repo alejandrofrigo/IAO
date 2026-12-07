@@ -236,7 +236,7 @@ class EdgeShardReplicationRegistry:
             raise ValueError("EDGE_REPLICATION_JOB_LIMIT_INVALID")
         with closing(self._connect()) as db:
             rows = db.execute("""SELECT manifest_id, desired_replicas, status, attempts, last_error
-                FROM replication_jobs WHERE status IN ('PENDING', 'DEGRADED')
+                FROM replication_jobs WHERE status IN ('PENDING', 'DEGRADED', 'RUNNING')
                 ORDER BY updated_at LIMIT ?""", (limit,)).fetchall()
         return [dict(row) for row in rows]
 
