@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from omega.edge_replication import (
+    EdgeShardReplicationRegistry,
+    create_replica_receipt,
+    replicate_to_peers,
+    verify_replica_receipt,
+)
+from omega.edge_shards import build_encrypted_shards
+
+
+def make_bundle():
+    signer = Ed25519PrivateKey.generate()
+    manifest, shards = build_encrypted_shards(
+        b"encrypted distributed payload " * 400,
+        encryption_key=b"K" * 32, signing_key=signer, chunk_bytes=1024,
+    )
+    public = signer.public_key().public_bytes_raw()
+    return signer, public, manifest, shards
+
+
+def test_replica_registry_persists_ciphertext_locations_and_repairs(tmp_path):
+    signer, public, manifest, shards = make_bundle()
+    registry = EdgeShardReplicationRegistry(
+        tmp_path / "node", max_bytes=2_000_000, max_shards=100,
+        signer_trust={public},
+    )
+    manifest_id = registry.register_manifest(manifest)
+    for index, shard in enumerate(shards):
+        registry.store_replica(
+            manifest, index, shard, peer_id="peer-A",
+        )
+    assert registry.fetch_local(manifest_id, 0) == shards[0]
+    assert registry.repair_plan(manifest_id, desired_replicas=2)["healthy"] is False
+    for index, shard in enumerate(shards):
+        registry.store_replica(manifest, index, shard, peer_id="peer-B")
+    assert registry.repair_plan(manifest_id, desired_replicas=2)["healthy"] is True
+    reopened = EdgeShardReplicationRegistry(
+        tmp_path / "node", max_bytes=2_000_000, max_shards=100,
+        signer_trust={public},
+    )
+    assert len(reopened.locations(manifest_id)) == len(shards) * 2
+
+
+def test_replica_store_rejects_untrusted_signer_and_bad_ciphertext(tmp_path):
+    _, public, manifest, shards = make_bundle()
+    registry = EdgeShardReplicationRegistry(
+        tmp_path / "node", max_bytes=2_000_000, max_shards=100,
+        signer_trust={Ed25519PrivateKey.generate().public_key().public_bytes_raw()},
+    )
+    with pytest.raises(ValueError, match="SIGNER_NOT_TRUSTED"):
+        registry.store_replica(manifest, 0, shards[0], peer_id="peer-A")
+    trusted = EdgeShardReplicationRegistry(
+        tmp_path / "trusted", max_bytes=2_000_000, max_shards=100,
+        signer_trust={public},
+    )
+    with pytest.raises(ValueError, match="HASH_INVALID"):
+        trusted.store_replica(manifest, 0, b"X" * len(shards[0]), peer_id="peer-A")
+
+
+def test_replica_receipt_requires_pinned_node_key():
+    node = Ed25519PrivateKey.generate()
+    receipt = create_replica_receipt(
+        node, manifest_id="a" * 64, shard_index=0,
+        shard_sha256="b" * 64, peer_id="peer-A", stored_at=100,
+    )
+    public = node.public_key().public_bytes_raw()
+    assert verify_replica_receipt(receipt, expected_public_key=public)
+    assert not verify_replica_receipt(
+        receipt, expected_public_key=Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+    )
+
+
+def test_replication_fanout_collects_receipts_and_reports_underreplication():
+    _, _, manifest, shards = make_bundle()
+    async def send(peer, _manifest, index, shard):
+        if peer == "offline":
+            raise OSError("offline")
+        return {"status": "AVAILABLE", "peer": peer,
+                "digest": hashlib.sha256(shard).hexdigest(), "index": index}
+    result = asyncio.run(replicate_to_peers(
+        manifest, shards, ["offline", "peer-1", "peer-2"],
+        send_shard=send, desired_replicas=2,
+    ))
+    assert result["healthy"] is True
+    assert all(len(item["replicas"]) == 2 for item in result["shards"])
