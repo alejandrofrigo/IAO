@@ -45,6 +45,43 @@ class MainActivity : Activity() {
             setSingleLine(true)
         }
         val status = TextView(this).apply { textSize = 14f }
+        val peerAddress = EditText(this).apply {
+            hint = "Multiaddress completo del peer remoto (/ip4/.../tcp/.../p2p/...)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setSingleLine(true)
+        }
+        val peerStatus = TextView(this).apply { textSize = 13f }
+        fun refreshPeerStatus() {
+            val current = transport.status()
+            peerStatus.text = if (current == null) {
+                "Swarm detenido. Activa primero la participación voluntaria."
+            } else {
+                "PeerID local: ${current.peerId}\nDirección de escucha: ${current.listenAddress}\n" +
+                    "Conexiones autenticadas: ${current.activeConnections}"
+            }
+        }
+        val connectPeer = Button(this).apply {
+            text = "Conectar con peer"
+            setOnClickListener {
+                try {
+                    check(participation.isOwnerConsentActive()) { "EDGE_OWNER_CONSENT_REQUIRED" }
+                    val address = peerAddress.text.toString().trim()
+                    require(address.isNotEmpty() && address.contains("/p2p/")) {
+                        "Introduce una multiaddress completa que termine en /p2p/PeerID."
+                    }
+                    transport.bootstrapPeer(address)
+                    refreshPeerStatus()
+                    refresh("Solicitud de conexión enviada al Swarm. Solo se considerará peer conectado " +
+                        "cuando el runtime informe una conexión autenticada con su PeerID.")
+                } catch (failure: Exception) {
+                    refresh("No se pudo iniciar la conexión: ${failure.message ?: "multiaddress inválida"}")
+                }
+            }
+        }
+        val inspectNode = Button(this).apply {
+            text = "Actualizar estado del nodo"
+            setOnClickListener { refreshPeerStatus() }
+        }
         fun refresh(message: String? = null) {
             status.text = when {
                 message != null -> message
@@ -150,9 +187,14 @@ class MainActivity : Activity() {
             addView(publisherKey)
             addView(status)
             addView(enable)
+            addView(peerAddress)
+            addView(connectPeer)
+            addView(inspectNode)
+            addView(peerStatus)
             addView(disable)
         }
         setContentView(layout)
+        refreshPeerStatus()
         refresh(if (restored) {
             "Consentimiento previo restaurado. El Swarm Rust se ha reiniciado localmente; no se presume conexión con peers."
         } else null)
