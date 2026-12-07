@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 from contextlib import contextmanager
+from collections.abc import Iterator
 import hashlib
 import json
 import os
@@ -113,7 +114,7 @@ class EdgeRewardIssuer:
         ).hex()
 
     @contextmanager
-    def _db(self):
+    def _db(self) -> Iterator[sqlite3.Connection]:
         db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
@@ -186,7 +187,10 @@ class EdgeRewardIssuer:
         }
         if set(offer) != required:
             raise RewardProtocolError("STORAGE_OFFER_SCHEMA_MISMATCH")
-        if offer["schema"] != "iaogpt-edge-resource-offer" or offer["version"] != 1:
+        if (
+            offer["schema"] != "iaogpt-edge-resource-offer"
+            or isinstance(offer["version"], bool) or offer["version"] != 1
+        ):
             raise RewardProtocolError("STORAGE_OFFER_VERSION_UNSUPPORTED")
         if not _hex(offer["public_key"], 64) or not _hex(offer["node_id"], 64):
             raise RewardProtocolError("STORAGE_OFFER_IDENTITY_INVALID")
@@ -208,8 +212,13 @@ class EdgeRewardIssuer:
             or offer["compute_opt_in"] is not False
             or offer["remote_code_execution"] is not False
             or offer["private_data_access"] is not False
-            or offer["cpu_percent"] != 0 or offer["memory_bytes"] != 0
-            or offer["bandwidth_bps"] != 0
+            or any(
+                isinstance(offer[name], bool) or not isinstance(offer[name], int) or offer[name] != 0
+                for name in ("cpu_percent", "memory_bytes", "bandwidth_bps")
+            )
+            or isinstance(offer["battery_min_percent"], bool)
+            or not isinstance(offer["battery_min_percent"], int)
+            or not 0 <= offer["battery_min_percent"] <= 100
             or isinstance(offer["storage_bytes"], bool)
             or not isinstance(offer["storage_bytes"], int)
             or not 0 <= offer["storage_bytes"] <= MAX_STORAGE_BYTES
@@ -451,6 +460,72 @@ class EdgeRewardIssuer:
             ),
         )
         return receipt
+
+
+    def revoke_participant(self, revocation: Any) -> dict[str, Any]:
+        """Honor an owner-signed revocation and stop all unvested assignments."""
+        if not isinstance(revocation, dict):
+            raise RewardProtocolError("INVALID_EDGE_REVOCATION")
+        required = {
+            "schema", "version", "node_id", "public_key",
+            "request_id", "issued_at", "nonce", "signature",
+        }
+        if set(revocation) != required:
+            raise RewardProtocolError("EDGE_REVOCATION_SCHEMA_MISMATCH")
+        if (
+            revocation["schema"] != "iaogpt-edge-resource-revocation"
+            or isinstance(revocation["version"], bool) or revocation["version"] != 1
+            or not _hex(revocation["node_id"], 64)
+            or not _hex(revocation["public_key"], 64)
+            or not _hex(revocation["request_id"], 32)
+            or not _hex(revocation["nonce"], 64)
+            or not _hex(revocation["signature"], 128)
+            or isinstance(revocation["issued_at"], bool)
+            or not isinstance(revocation["issued_at"], int)
+            or abs(float(self.clock()) - revocation["issued_at"]) > 600
+        ):
+            raise RewardProtocolError("EDGE_REVOCATION_INVALID")
+        public_raw = bytes.fromhex(revocation["public_key"])
+        if _node_id(public_raw) != revocation["node_id"]:
+            raise RewardProtocolError("EDGE_REVOCATION_IDENTITY_MISMATCH")
+        body = {key: value for key, value in revocation.items() if key != "signature"}
+        try:
+            Ed25519PublicKey.from_public_bytes(public_raw).verify(
+                bytes.fromhex(revocation["signature"]),
+                b"IAOGPT_EDGE_RESOURCE_REVOCATION_V1\\0" + canonical_json(body),
+            )
+        except (InvalidSignature, ValueError):
+            raise RewardProtocolError("EDGE_REVOCATION_SIGNATURE_INVALID") from None
+        now = float(self.clock())
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT public_key,active FROM participants WHERE node_id=?",
+                (revocation["node_id"],),
+            ).fetchone()
+            if row is None or bytes(row["public_key"]) != public_raw:
+                db.rollback()
+                raise RewardProtocolError("EDGE_PARTICIPANT_NOT_REGISTERED")
+            if row["active"] != 1:
+                db.commit()
+                return {"ok": True, "node_id": revocation["node_id"], "status": "ALREADY_REVOKED"}
+            db.execute(
+                "UPDATE participants SET active=0 WHERE node_id=?",
+                (revocation["node_id"],),
+            )
+            db.execute(
+                """UPDATE assignments SET status='REVOKED'
+                   WHERE target_node_id=? AND status='AWAITING_VERIFICATION'""",
+                (revocation["node_id"],),
+            )
+            db.execute(
+                """UPDATE challenges SET consumed_at=?
+                   WHERE consumed_at IS NULL AND assignment_id IN
+                   (SELECT assignment_id FROM assignments WHERE status='REVOKED')""",
+                (now,),
+            )
+            db.commit()
+        return {"ok": True, "node_id": revocation["node_id"], "status": "REVOKED"}
 
     def receipts_for(self, node_id: str) -> list[dict[str, Any]]:
         if not _hex(node_id, 64):
