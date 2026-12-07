@@ -42,6 +42,13 @@ release still requires a protected signing key, verified release process,
 store/distribution review, and physical-device qualification; signing secrets
 must never be committed to this repository.
 
+The manual workflow .github/workflows/android-signed-release.yml builds and
+verifies a signed APK and AAB only when the repository owner supplies the
+protected Actions secrets ANDROID_KEYSTORE_BASE64,
+ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD.
+The workflow uploads qualification artifacts; it does not publish to Google
+Play or another store. No signing key or credentials are present in this PR.
+
 ## Independent-network qualification
 
 See [ADR-018](../../docs/ADR-018-two-device-independent-network-qualification.md). The app now exposes owner-consent, foreground-service, peer-dial and status controls needed to conduct the test. No physical two-phone result, public reachability, relay/NAT traversal or global mesh population is claimed until the signed evidence bundle is produced.
