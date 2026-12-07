@@ -1276,6 +1276,179 @@ def mount_public_ui(directory: str | Path | None = None) -> bool:
     return True
 
 
+
+# ---- Android storage participation and independently witnessed rewards ----
+_edge_reward_issuer = None
+_edge_reward_lock = threading.Lock()
+
+
+def _get_edge_reward_issuer():
+    global _edge_reward_issuer
+    if _edge_reward_issuer is not None:
+        return _edge_reward_issuer
+    with _edge_reward_lock:
+        if _edge_reward_issuer is None:
+            from omega.edge_rewards import EdgeRewardIssuer
+            state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+            _edge_reward_issuer = EdgeRewardIssuer(
+                state_dir / "edge-rewards.sqlite3",
+                state_dir / "edge-reward-issuer-ed25519.pem",
+                credits_per_placement=int(os.environ.get("IAO_EDGE_REWARD_CREDITS_PER_PLACEMENT", "1")),
+            )
+    return _edge_reward_issuer
+
+
+@app.get("/v1/edge/rewards/issuer")
+def edge_reward_issuer_public_key():
+    """Public issuer key; Android clients must pin this key over authenticated transport."""
+    try:
+        issuer = _get_edge_reward_issuer()
+        return _federation_json(200, {
+            "algorithm": "Ed25519",
+            "protocol": "IAOGPT_REWARD_RECEIPT_V1",
+            "public_key": issuer.public_key_hex,
+            "key_fingerprint_sha256": __import__("hashlib").sha256(
+                bytes.fromhex(issuer.public_key_hex)
+            ).hexdigest(),
+            "credits_have_monetary_value": False,
+            "redemption_enabled": False,
+        })
+    except Exception:
+        return _federation_json(503, {"error": "REWARD_ISSUER_UNAVAILABLE"})
+
+
+@app.post("/v1/edge/storage/offers")
+async def edge_storage_offer(request: Request):
+    """Register an Android storage-only offer signed by its Ed25519 device key."""
+    data = await _device_json(request)
+    if not isinstance(data, dict):
+        return _federation_json(400, {"error": "INVALID_STORAGE_OFFER"})
+    try:
+        service = _get_service()
+        result = _get_edge_reward_issuer().register_offer(data)
+        service.store.audit(
+            "edge:" + result["node_id"], "EDGE_STORAGE_OPT_IN_REGISTERED",
+            result["node_id"], storage_limit_bytes=data.get("storage_bytes"),
+            compute_opt_in=False,
+        )
+        return _federation_json(201, result)
+    except Exception as exc:
+        from omega.edge_rewards import RewardProtocolError
+        if isinstance(exc, RewardProtocolError):
+            return _federation_json(400, {"error": str(exc)[:96]})
+        return _federation_json(503, {"error": "EDGE_STORAGE_OFFER_UNAVAILABLE"})
+
+
+@app.post("/v1/edge/storage/assignments")
+async def edge_storage_assignment(request: Request):
+    """Coordinator/operator assigns one encrypted shard and two independent verifiers."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        data = await _device_json(request)
+        if not isinstance(data, dict):
+            return _federation_json(400, {"error": "INVALID_STORAGE_ASSIGNMENT"})
+        result = _get_edge_reward_issuer().create_assignment(
+            data.get("target_node_id"), data.get("shard_sha256"),
+            data.get("size_bytes"), data.get("verifier_node_ids"),
+        )
+        service.store.audit(
+            principal.subject, "EDGE_STORAGE_ASSIGNMENT_CREATED",
+            result["assignment_id"], target_node_id=result["target_node_id"],
+            verifier_node_ids=result["verifier_node_ids"],
+            shard_sha256=result["shard_sha256"], size_bytes=result["size_bytes"],
+        )
+        return _federation_json(201, result)
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except ValueError as exc:
+        return _federation_json(400, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(503, {"error": "EDGE_STORAGE_ASSIGNMENT_UNAVAILABLE"})
+
+
+@app.post("/v1/edge/storage/challenges")
+async def edge_storage_challenge(request: Request):
+    """Issue a one-time challenge to a verifier named in a coordinator assignment."""
+    data = await _device_json(request)
+    if not isinstance(data, dict):
+        return _federation_json(400, {"error": "INVALID_STORAGE_CHALLENGE"})
+    try:
+        challenge = _get_edge_reward_issuer().create_challenge(
+            data.get("assignment_id"), data.get("verifier_node_id"),
+        )
+        return _federation_json(200, challenge)
+    except ValueError as exc:
+        return _federation_json(403, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(503, {"error": "EDGE_STORAGE_CHALLENGE_UNAVAILABLE"})
+
+
+@app.post("/v1/edge/storage/attestations")
+async def edge_storage_attestation(request: Request):
+    """Accept an Ed25519 verifier attestation after P2P ciphertext retrieval."""
+    data = await _device_json(request)
+    if not isinstance(data, dict):
+        return _federation_json(400, {"error": "INVALID_PLACEMENT_ATTESTATION"})
+    try:
+        service = _get_service()
+        result = _get_edge_reward_issuer().submit_attestation(data)
+        service.store.audit(
+            "edge:" + data["verifier_node_id"], "EDGE_STORAGE_RETRIEVAL_ATTESTED",
+            data["assignment_id"], status=result["status"],
+            verified_independent_peers=result["verified_independent_peers"],
+        )
+        if result.get("receipt") is not None:
+            service.store.audit(
+                "system", "EDGE_STORAGE_REWARD_ISSUED",
+                result["receipt"]["event_id"], target_node_id=result["receipt"]["node_id"],
+                credits=result["receipt"]["credits"],
+                assignment_id=data["assignment_id"],
+            )
+        return _federation_json(200, result)
+    except Exception as exc:
+        from omega.edge_rewards import RewardProtocolError
+        if isinstance(exc, RewardProtocolError):
+            return _federation_json(400, {"error": str(exc)[:96]})
+        return _federation_json(503, {"error": "EDGE_STORAGE_ATTESTATION_UNAVAILABLE"})
+
+
+@app.get("/v1/edge/rewards/receipts/{node_id}")
+def edge_storage_reward_receipts(node_id: str):
+    """Return signed, node-bound receipts; clients verify every signature locally."""
+    try:
+        issuer = _get_edge_reward_issuer()
+        return _federation_json(200, {
+            "node_id": node_id,
+            "issuer_public_key": issuer.public_key_hex,
+            "receipts": issuer.receipts_for(node_id),
+        })
+    except ValueError as exc:
+        return _federation_json(400, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(503, {"error": "EDGE_REWARD_RECEIPTS_UNAVAILABLE"})
+
+
+@app.get("/v1/edge/storage/assignments/{assignment_id}")
+def edge_storage_assignment_status(assignment_id: str, request: Request):
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        return _federation_json(
+            200, _get_edge_reward_issuer().assignment_status(assignment_id)
+        )
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except ValueError as exc:
+        return _federation_json(404, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(503, {"error": "EDGE_STORAGE_ASSIGNMENT_STATUS_UNAVAILABLE"})
+
+
 # The API image includes a curated copy of the public chat assets. Pages uses
 # its own generated api-config.js; the onion origin uses the dynamic same-origin
 # config above and therefore needs no cross-origin HTTPS bridge.
