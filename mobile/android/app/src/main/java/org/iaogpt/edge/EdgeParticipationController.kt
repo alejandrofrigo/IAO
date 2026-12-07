@@ -69,19 +69,9 @@ internal class EdgeParticipationController(
                 .commit()
             check(committed) { "EDGE_CONSENT_PERSISTENCE_FAILED" }
 
-            try {
-                // Do not start the radio/network runtime below the owner's signed battery floor.
-                if (batteryAllowsParticipation()) {
-                    transport.start()
-                    transport.enableStorage(root.absolutePath, verified.storageBytes.toULong(), trustedManifestKeyHex)
-                }
-            } catch (failure: Exception) {
-                revokePreference()
-                offerFile.delete()
-                runCatching { transport.disableStorage() }
-                runCatching { transport.stop() }
-                throw failure
-            }
+            // The Activity only persists the signed owner decision. The
+            // foreground service starts the Swarm after Android accepts its
+            // visible notification and re-verifies battery and offer state.
         } finally {
             seed.fill(0)
         }
