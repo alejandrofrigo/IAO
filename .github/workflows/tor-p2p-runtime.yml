@@ -66,6 +66,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: mobile/rust/edge-core
+      - run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml
       - run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
-      - run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets
+      - run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets --features server-node
       - run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node
