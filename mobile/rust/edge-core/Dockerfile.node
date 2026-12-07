@@ -4,7 +4,7 @@ FROM rust:1.83-bookworm AS build
 WORKDIR /src
 COPY mobile/rust/edge-core ./mobile/rust/edge-core
 WORKDIR /src/mobile/rust/edge-core
-RUN cargo build --release --bin iaogpt-edge-node
+RUN cargo build --release --features server-node --bin iaogpt-edge-node
 
 FROM debian:bookworm-slim
 RUN useradd --system --uid 10001 --create-home iaogpt
