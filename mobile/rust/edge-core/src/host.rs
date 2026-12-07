@@ -353,7 +353,7 @@ impl EdgeNode {
 
 fn handle_edge_request(
     request: serde_json::Value,
-    remote_peer: &PeerId,
+    local_peer: &PeerId,
     identity_seed: &[u8],
     storage: &Arc<Mutex<Option<StorageConfig>>>,
 ) -> serde_json::Value {
@@ -375,8 +375,8 @@ fn handle_edge_request(
     };
     libp2p_seed.zeroize();
     let own_node_id = libp2p_keypair.public().to_peer_id().to_string();
-    // The receipt identity must be the same key that authenticated this Swarm session.
-    if own_node_id != remote_peer.to_string() {
+    // The receipt signer must match this storage host's local authenticated Swarm identity.
+    if own_node_id != local_peer.to_string() {
         return serde_json::json!({"type":"error","code":"EDGE_IDENTITY_PEER_BINDING_FAILED"});
     }
     let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) else {
@@ -627,6 +627,7 @@ async fn run_swarm(
         }
     };
 
+    let local_peer_id = peer_id.clone();
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
 
     loop {
@@ -668,7 +669,7 @@ async fn run_swarm(
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
                         peer, message: request_response::Message::Request { request, channel, .. }, ..
                     })) => {
-                        let response = handle_edge_request(request, &peer, &identity_seed, &storage);
+                        let response = handle_edge_request(request, &local_peer_id, &identity_seed, &storage);
                         if response.get("type").and_then(|v| v.as_str()) == Some("edge.shard.receipt") {
                             if let (Some(manifest_id), Some(index)) = (
                                 response.get("receipt").and_then(|v| v.get("manifest_id")).and_then(|v| v.as_str()),
@@ -800,7 +801,7 @@ mod tests {
         let fetched = handle_edge_request(serde_json::json!({
             "type":"edge.shard.fetch","manifest_id":format!("{:x}",Sha256::digest(&canonical)),
             "shard_index":0
-        }), &PeerId::random(), &identity_seed, &storage);
+        }), &authenticated_peer, &identity_seed, &storage);
         assert_eq!(fetched["type"], "edge.shard.data");
         assert_eq!(STANDARD.decode(fetched["ciphertext"].as_str().unwrap()).unwrap(), ciphertext);
         let _ = std::fs::remove_dir_all(root);
