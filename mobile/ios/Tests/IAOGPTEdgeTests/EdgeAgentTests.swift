@@ -8,7 +8,7 @@ final class EdgeAgentTests: XCTestCase {
         let privateKey = try Curve25519.Signing.PrivateKey(rawRepresentation: Data(repeating: 19, count: 32))
         let publicKey = privateKey.publicKey.rawRepresentation
         let publicHex = publicKey.map { String(format: "%02x", $0) }.joined()
-        let peerID = SHA256.hash(data: publicKey).map { String(format: "%02x", $0) }.joined()
+        let peerID = "12D3KooWGjfPc5wmHm33wCgL8afNLDHCuh24ojhW2mSQQou9Wsai"
         let manifestID = String(repeating: "a", count: 64)
         let shardHash = String(repeating: "b", count: 64)
         let body: [String: Any] = [
