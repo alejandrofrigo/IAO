@@ -53,6 +53,8 @@ jobs:
         uses: actions/checkout@v4
       - name: Install Android NDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: ndk;27.2.12479018
       - name: Install Rust and Android targets
         uses: dtolnay/rust-toolchain@stable
         with:
