@@ -15,18 +15,18 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from omega.federation_identity import load_or_create_key  # noqa: E402
-from omega.libp2p_discovery import (
+from omega.libp2p_discovery import (  # noqa: E402
     DEFAULT_BOOTSTRAP,
     _load_or_create_identity,
     _peer_record,
     persist_discovered_peers,
-)  # noqa: E402
-from omega.libp2p_federation import (
+)
+from omega.libp2p_federation import (  # noqa: E402
     PROTOCOL_ID,
     is_public_dialable_multiaddr,
     open_verified_stream,
     register_protocol,
-)  # noqa: E402
+)
 
 STOP = False
 INTERVAL = max(60, min(int(os.environ.get("IAO_LIBP2P_INTERVAL_SECONDS", "300")), 3600))
