@@ -13,6 +13,7 @@ crate-type = ["cdylib", "staticlib", "lib"]
 futures = "0.3"
 libp2p = { version = "0.56", default-features = false, features = ["tokio", "tcp", "quic", "noise", "yamux", "ping", "identify", "macros", "ed25519"] }
 serde_json = "1.0"
+base64 = "0.22"
 sha2 = "0.10"
 ed25519-dalek = "2.1"
 thiserror = "2.0"
