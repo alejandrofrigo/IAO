@@ -32,3 +32,16 @@ jobs:
         run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets
       - name: Check release library
         run: cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release
+      - name: Build UniFFI host library
+        run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --lib
+      - name: Generate Kotlin and Swift UniFFI bindings
+        working-directory: mobile/rust/edge-core
+        run: |
+          cargo run --bin uniffi-bindgen -- generate --library target/debug/libiaogpt_mobile_edge_core.so --language kotlin --out-dir ../../../target/uniffi/kotlin
+          cargo run --bin uniffi-bindgen -- generate --library target/debug/libiaogpt_mobile_edge_core.so --language swift --out-dir ../../../target/uniffi/swift
+      - name: Upload generated UniFFI bindings
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-uniffi-mobile-bindings
+          path: target/uniffi/
+          if-no-files-found: error
