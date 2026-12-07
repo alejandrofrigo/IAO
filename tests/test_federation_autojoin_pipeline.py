@@ -23,6 +23,7 @@ def test_discovery_worker_invokes_verified_autojoin_and_persists_report(monkeypa
         peers = {
             "0123456789abcdef": {
                 "revoked": False,
+                "lease_expires_at": 4_102_444_800,
                 "capabilities": ["llm.openai_compatible.chat_completions"],
             }
         }
