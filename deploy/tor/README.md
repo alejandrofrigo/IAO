@@ -6,8 +6,10 @@ Render, Cloudflare, or a hosted application platform.
 ## Network layout
 
 - Tor v3 onion service maps HTTP 80 to the loopback API at 127.0.0.1:8080.
-- The same onion service maps TCP 4001 to the libp2p TCP listener at
-  127.0.0.1:4001. QUIC/UDP is deliberately loopback-only because Tor onion
+- The onion service maps TCP 4001 to the libp2p TCP listener at
+  127.0.0.1:4001 and onion port 8081 to the node health listener at
+  127.0.0.1:8081. The API and node health listeners therefore never compete
+  for the same local port. QUIC/UDP is deliberately loopback-only because Tor onion
   services carry TCP, not UDP.
 - Outbound onion peers are reached through Tor SOCKS5. The bundled
   `tor_peer_tunnel.py` opens a loopback TCP port per pinned onion/PeerID pair,
