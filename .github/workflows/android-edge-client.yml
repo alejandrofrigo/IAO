@@ -47,6 +47,12 @@ jobs:
       - name: Assemble native Android client
         working-directory: mobile/android
         run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
+      - name: Verify native P2P libraries are packaged for both Android ABIs
+        working-directory: mobile/android
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$APK" | grep -F "lib/arm64-v8a/libiaogpt_mobile_edge_core.so"
+          unzip -l "$APK" | grep -F "lib/x86_64/libiaogpt_mobile_edge_core.so"
       - name: Publish opt-in Android debug APK for physical-device qualification
         uses: actions/upload-artifact@v4
         with:
