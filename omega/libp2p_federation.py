@@ -8,6 +8,7 @@ It never executes code supplied by a remote peer.
 from __future__ import annotations
 
 import inspect
+import hashlib
 import base64
 import ipaddress
 import json
@@ -99,6 +100,88 @@ def _sign_document(key: Ed25519PrivateKey, document: dict[str, Any]) -> dict[str
     signed = dict(document)
     signed["signature"] = key.sign(DOMAIN + _canonical(document)).hex()
     return signed
+
+
+def _create_admission_receipt(
+    key: Ed25519PrivateKey, offer: dict[str, Any], admitted: dict[str, Any],
+    *, request_id: str,
+) -> dict[str, Any]:
+    """Create an issuer-signed proof of a specific, accepted resource offer."""
+    issuer_node_id, issuer_public_key = _node_identity(key)
+    document = {
+        "schema": "iaogpt-edge-admission-receipt",
+        "version": 1,
+        "issuer_node_id": issuer_node_id,
+        "issuer_public_key": issuer_public_key,
+        "subject_node_id": offer["node_id"],
+        "offer_sha256": hashlib.sha256(_canonical(offer)).hexdigest(),
+        "request_id": request_id,
+        "status": admitted["status"],
+        "role": admitted["role"],
+        "lease_expires_at": admitted["lease_expires_at"],
+        "issued_at": int(time.time()),
+        "receipt_nonce": secrets.token_hex(32),
+    }
+    document["signature"] = key.sign(
+        ADMISSION_RECEIPT_DOMAIN + _canonical(document)
+    ).hex()
+    return document
+
+
+def verify_admission_receipt(
+    receipt: Any, *, expected_issuer_node_id: str,
+    expected_subject_node_id: str, expected_offer_sha256: str,
+    now: int | None = None,
+) -> dict[str, Any]:
+    """Verify issuer signature and bind receipt to the exact offer and identities."""
+    required = {
+        "schema", "version", "issuer_node_id", "issuer_public_key",
+        "subject_node_id", "offer_sha256", "request_id", "status", "role",
+        "lease_expires_at", "issued_at", "receipt_nonce", "signature",
+    }
+    if not isinstance(receipt, dict) or set(receipt) != required:
+        raise ValueError("P2P_EDGE_ADMISSION_RECEIPT_INVALID")
+    try:
+        public = bytes.fromhex(receipt["issuer_public_key"])
+        signature = bytes.fromhex(receipt["signature"])
+        if len(public) != 32:
+            raise ValueError("P2P_EDGE_ADMISSION_RECEIPT_INVALID")
+        issuer_id = hashlib.sha256(public).hexdigest()[:16]
+        unsigned = {k: v for k, v in receipt.items() if k != "signature"}
+        Ed25519PublicKey.from_public_bytes(public).verify(
+            signature, ADMISSION_RECEIPT_DOMAIN + _canonical(unsigned)
+        )
+    except Exception as exc:
+        raise ValueError("P2P_EDGE_ADMISSION_RECEIPT_SIGNATURE_INVALID") from exc
+    current = int(time.time()) if now is None else int(now)
+    if (
+        receipt["schema"] != "iaogpt-edge-admission-receipt"
+        or receipt["version"] != 1
+        or issuer_id != receipt["issuer_node_id"]
+        or issuer_id != expected_issuer_node_id
+        or receipt["subject_node_id"] != expected_subject_node_id
+        or receipt["offer_sha256"] != expected_offer_sha256
+        or receipt["status"] != "ACTIVE_LIMITED"
+        or receipt["role"] != "storage"
+        or not isinstance(receipt["lease_expires_at"], int)
+        or isinstance(receipt["lease_expires_at"], bool)
+        or not isinstance(receipt["issued_at"], int)
+        or isinstance(receipt["issued_at"], bool)
+        or abs(current - receipt["issued_at"]) > MAX_CLOCK_SKEW
+        or receipt["lease_expires_at"] <= current
+        or not isinstance(receipt["request_id"], str)
+        or not re.fullmatch(r"[0-9a-f]{32}", receipt["request_id"])
+        or not isinstance(receipt["receipt_nonce"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", receipt["receipt_nonce"])
+    ):
+        raise ValueError("P2P_EDGE_ADMISSION_RECEIPT_BINDING_INVALID")
+    return {
+        "ok": True,
+        "issuer_node_id": issuer_id,
+        "subject_node_id": receipt["subject_node_id"],
+        "status": receipt["status"],
+        "lease_expires_at": receipt["lease_expires_at"],
+    }
 
 
 def _verify_document(document: Any, *, expected_peer_id: str | None = None,
@@ -321,11 +404,17 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                     await _write_frame(stream, {"type": "error", "code": "EDGE_OFFER_IDENTITY_MISMATCH"})
                     return
                 admitted = admission_registry.admit(offer)
+                request_id = str(request.get("request_id", ""))
+                receipt = _create_admission_receipt(
+                    key, offer, admitted, request_id=request_id,
+                )
                 await _write_frame(stream, {
                     "type": "edge.resource.admitted",
+                    "request_id": request_id,
                     "node_id": admitted["node_id"],
                     "status": admitted["status"],
                     "lease_expires_at": admitted["lease_expires_at"],
+                    "receipt": receipt,
                 })
                 return
             if request.get("type") != "reasoning.request":
@@ -452,9 +541,22 @@ async def submit_resource_offer(
             "type": "edge.resource.offer", "request_id": request_id, "offer": offer,
         })
         response = await _read_frame(stream)
-        if response.get("type") != "edge.resource.admitted":
+        if (response.get("type") != "edge.resource.admitted"
+                or response.get("request_id") != request_id):
             raise ValueError(str(response.get("code", "P2P_EDGE_ADMISSION_FAILED")))
-        return {"attestation": attestation, "admission": response}
+        import hashlib
+        receipt = response.get("receipt")
+        verified_receipt = verify_admission_receipt(
+            receipt,
+            expected_issuer_node_id=attestation["node_id"],
+            expected_subject_node_id=offer["node_id"],
+            expected_offer_sha256=hashlib.sha256(_canonical(offer)).hexdigest(),
+        )
+        return {
+            "attestation": attestation,
+            "admission": response,
+            "verified_receipt": verified_receipt,
+        }
     finally:
         try:
             await stream.close()
