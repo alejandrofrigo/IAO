@@ -59,6 +59,37 @@ impl ShardStore {
         Ok(())
     }
 
+
+    /// Returns only shards whose persisted manifest and ciphertext still verify.
+    /// This is used to re-announce local DHT providers after a process restart.
+    pub fn verified_shards(&self) -> Result<Vec<(String, u32)>, StoreError> {
+        let mut verified = Vec::new();
+        for entry in fs::read_dir(&self.root).map_err(|_| StoreError::Io)? {
+            let entry = entry.map_err(|_| StoreError::Io)?;
+            if !entry.file_type().map_err(|_| StoreError::Io)?.is_file()
+                || entry.path().extension().and_then(|v| v.to_str()) != Some("json") {
+                continue;
+            }
+            let Some(name) = entry.path().file_name().and_then(|v| v.to_str()).map(str::to_owned) else {
+                continue;
+            };
+            let Some(manifest_id) = name.strip_suffix(".manifest.json") else { continue; };
+            if !valid_hex(manifest_id) { continue; }
+            let manifest: serde_json::Value = serde_json::from_slice(
+                &fs::read(entry.path()).map_err(|_| StoreError::Io)?
+            ).map_err(|_| StoreError::Invalid)?;
+            let Some(shards) = manifest.get("shards").and_then(|v| v.as_array()) else { continue; };
+            for (index, _) in shards.iter().enumerate() {
+                let Ok((hash, bytes)) = self.get_metadata(manifest_id, index as u32) else { continue; };
+                if self.get(manifest_id, index as u32, &hash, bytes).is_ok() {
+                    verified.push((manifest_id.to_owned(), index as u32));
+                }
+            }
+        }
+        verified.sort();
+        Ok(verified)
+    }
+
     pub fn get_metadata(&self, manifest_id: &str, index: u32) -> Result<(String, u64), StoreError> {
         if !valid_hex(manifest_id) { return Err(StoreError::Invalid); }
         let path = self.root.join(format!("{manifest_id}.manifest.json"));
