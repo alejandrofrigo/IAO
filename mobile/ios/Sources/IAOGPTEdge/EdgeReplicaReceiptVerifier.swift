@@ -42,8 +42,13 @@ public enum EdgeReplicaReceiptVerifier {
               CFGetTypeID(storedAt) != CFBooleanGetTypeID()
         else { return false }
 
-        let derivedPeerID = SHA256.hash(data: publicData).map { String(format: "%02x", $0) }.joined()
-        guard derivedPeerID == expectedPeerID,
+        // libp2p Ed25519 PeerId uses an identity multihash over the
+        // protobuf-encoded public key, then base58btc (not SHA-256 hex).
+        var protobufKey = Data([0x08, 0x01, 0x12, 0x20])
+        protobufKey.append(publicData)
+        var peerMultihash = Data([0x00, UInt8(protobufKey.count)])
+        peerMultihash.append(protobufKey)
+        guard base58BTC(peerMultihash) == expectedPeerID,
               let key = try? Curve25519.Signing.PublicKey(rawRepresentation: publicData)
         else { return false }
 
@@ -56,6 +61,36 @@ public enum EdgeReplicaReceiptVerifier {
         var message = Data("IAOGPT_EDGE_REPLICA_RECEIPT_V1\0".utf8)
         message.append(canonical)
         return key.isValidSignature(signature, for: message)
+    }
+
+    private static func base58BTC(_ data: Data) -> String {
+        let alphabet = Array("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".utf8)
+        let bytes = [UInt8](data)
+        let leadingZeroes = bytes.prefix(while: { $0 == 0 }).count
+        var digits = [UInt8](repeating: 0, count: bytes.count * 2)
+        var length = 0
+        for byte in bytes.dropFirst(leadingZeroes) {
+            var carry = Int(byte)
+            var index = 0
+            while index < length {
+                carry += Int(digits[index]) * 256
+                digits[index] = UInt8(carry % 58)
+                carry /= 58
+                index += 1
+            }
+            while carry > 0 {
+                digits[length] = UInt8(carry % 58)
+                length += 1
+                carry /= 58
+            }
+        }
+        var result = [UInt8](repeating: alphabet[0], count: leadingZeroes)
+        if length > 0 {
+            for digit in digits[..<length].reversed() {
+                result.append(alphabet[Int(digit)])
+            }
+        }
+        return String(decoding: result, as: UTF8.self)
     }
 
     private static func isLowerHex(_ value: String, count: Int) -> Bool {
