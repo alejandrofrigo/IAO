@@ -55,10 +55,15 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
         )
 
     @Synchronized
-    fun fetchShard(peerId: String, manifestId: String, shardIndex: UInt): ByteArray =
-        checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.fetchShardFromPeer(
-            peerId, manifestId, shardIndex
-        ).map { it.toByte() }.toByteArray()
+    fun fetchShard(
+        peerId: String,
+        manifestId: String,
+        shardIndex: UInt,
+        expectedSha256: String,
+        expectedBytes: ULong,
+    ): ByteArray = checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.fetchShardFromPeer(
+        peerId, manifestId, shardIndex, expectedSha256, expectedBytes
+    ).map { it.toByte() }.toByteArray()
 
     @Synchronized
     fun status(): EdgeNodeStatus? = node?.status()
