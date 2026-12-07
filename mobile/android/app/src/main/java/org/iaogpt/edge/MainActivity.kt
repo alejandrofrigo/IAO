@@ -2,6 +2,7 @@ package org.iaogpt.edge
 
 import android.Manifest
 import android.app.Activity
+import android.widget.CheckBox
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -68,6 +69,14 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine(true)
         }
+        val networkConsent = CheckBox(this).apply {
+            text = "Permito conexiones P2P y transferencia de datos por Internet (permiso independiente; máximo anunciado 1 Mbps)."
+            isChecked = false
+        }
+        val batteryConsent = CheckBox(this).apply {
+            text = "Permito consumo adicional de batería; el nodo se pausará por debajo del 35%."
+            isChecked = false
+        }
         val status = TextView(this).apply { textSize = 14f }
         fun refresh(message: String? = null) {
             status.text = when {
@@ -128,12 +137,19 @@ class MainActivity : Activity() {
                         refresh("Para mantener el nodo visible, concede permiso de notificaciones y vuelve a pulsar activar.")
                         return@setOnClickListener
                     }
+                    require(networkConsent.isChecked) { "EDGE_NETWORK_OPT_IN_REQUIRED" }
+                    require(batteryConsent.isChecked) { "EDGE_BATTERY_OPT_IN_REQUIRED" }
                     val pinnedPublisherKey = publisherKey.text.toString().trim().lowercase()
                     require(pinnedPublisherKey.matches(Regex("^[a-f0-9]{64}$"))) {
                         "Introduce la clave pública Ed25519 de confianza del publicador (64 caracteres hex)."
                     }
                     seed = identity.loadOrCreateSeed()
-                    val signedOffer = EdgeResourceOffer.createStorageOffer(seed)
+                    val signedOffer = EdgeResourceOffer.createStorageOffer(
+                        seed,
+                        bandwidthBps = 1_000_000L,
+                        batteryOptIn = true,
+                        batteryMinPercent = 35,
+                    )
                     val encodedOffer = EdgeResourceOffer.encodeOffer(signedOffer)
                     participation.enableByOwnerAction(
                         File(filesDir, "iaogpt-edge-shards"),
@@ -206,6 +222,8 @@ class MainActivity : Activity() {
             addView(title)
             addView(details)
             addView(publisherKey)
+            addView(networkConsent)
+            addView(batteryConsent)
             addView(status)
             addView(enable)
             addView(peerAddress)
