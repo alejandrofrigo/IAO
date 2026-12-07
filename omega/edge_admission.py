@@ -12,6 +12,7 @@ import secrets
 import sqlite3
 import time
 from pathlib import Path
+from contextlib import closing
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
@@ -157,7 +158,7 @@ class EdgeAdmissionRegistry:
     def __init__(self, database: str | Path):
         self.database = str(database)
         Path(self.database).parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""CREATE TABLE IF NOT EXISTS edge_nodes (
                 node_id TEXT PRIMARY KEY, public_key TEXT NOT NULL, role TEXT NOT NULL,
@@ -180,7 +181,8 @@ class EdgeAdmissionRegistry:
         if not checked.get("ok"):
             raise ValueError(checked["error"])
         current = int(time.time()) if now is None else int(now)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
+            db.execute("DELETE FROM edge_nonces WHERE seen_at < ?", (current - MAX_LEASE_SECONDS,))
             try:
                 db.execute("INSERT INTO edge_nonces VALUES (?, ?, ?)",
                            (offer["node_id"], offer["nonce"], current))
@@ -202,14 +204,14 @@ class EdgeAdmissionRegistry:
     def revoke(self, node_id: str) -> bool:
         if not isinstance(node_id, str) or not _ID.fullmatch(node_id):
             raise ValueError("EDGE_NODE_ID_INVALID")
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             result = db.execute(
                 "UPDATE edge_nodes SET status='REVOKED' WHERE node_id=?", (node_id,))
             return result.rowcount == 1
 
     def get(self, node_id: str, *, now: int | None = None) -> dict[str, Any] | None:
         current = int(time.time()) if now is None else int(now)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             row = db.execute("SELECT * FROM edge_nodes WHERE node_id=?", (node_id,)).fetchone()
         if row is None:
             return None
