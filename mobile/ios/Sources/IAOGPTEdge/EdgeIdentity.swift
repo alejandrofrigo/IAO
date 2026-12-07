@@ -103,3 +103,36 @@ public final class EdgeIdentityStore {
         try JSONSerialization.data(withJSONObject: offer, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 }
+
+
+public extension EdgeIdentityStore {
+    /// Build a signed owner revocation; transport delivery is performed by the P2P host.
+    func createRevocation(
+        now: Int = Int(Date().timeIntervalSince1970),
+        requestId: String = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(),
+        nonce: String = Data((0..<32).map { _ in UInt8.random(in: 0...255) }).map { String(format: "%02x", $0) }.joined(),
+        privateKey suppliedPrivateKey: Curve25519.Signing.PrivateKey? = nil
+    ) throws -> [String: Any] {
+        guard requestId.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil,
+              nonce.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else {
+            throw EdgeIdentityError.invalidOffer
+        }
+        let key = try suppliedPrivateKey ?? loadOrCreatePrivateKey()
+        let publicKey = key.publicKey.rawRepresentation
+        let body: [String: Any] = [
+            "schema": "iaogpt-edge-resource-revocation",
+            "version": 1,
+            "node_id": SHA256.hash(data: publicKey).map { String(format: "%02x", $0) }.joined(),
+            "public_key": publicKey.map { String(format: "%02x", $0) }.joined(),
+            "request_id": requestId,
+            "issued_at": now,
+            "nonce": nonce
+        ]
+        var canonical = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
+        canonical.insert(contentsOf: Data("IAOGPT_EDGE_RESOURCE_REVOCATION_V1\0".utf8), at: 0)
+        let signature = try key.signature(for: canonical)
+        var revocation = body
+        revocation["signature"] = signature.map { String(format: "%02x", $0) }.joined()
+        return revocation
+    }
+}

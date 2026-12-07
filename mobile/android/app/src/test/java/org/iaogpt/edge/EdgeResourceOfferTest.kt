@@ -36,4 +36,29 @@ class EdgeResourceOfferTest {
     }
 
     private fun String.hexBytes(): ByteArray = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    @Test fun ownerRevocationUsesPythonCompatibleSignedSchema() {
+        val seed = ByteArray(32) { it.toByte() }
+        val revocation = EdgeResourceRevocation.create(
+            seed, nowSeconds = 1_800_000_000,
+            requestId = "22".repeat(16), nonce = "33".repeat(32),
+        )
+        assertEquals("iaogpt-edge-resource-revocation", revocation["schema"])
+        assertEquals(1, revocation["version"])
+        assertEquals("22".repeat(16), revocation["request_id"])
+        assertEquals("33".repeat(32), revocation["nonce"])
+        val publicKey = (revocation["public_key"] as String).hexBytes()
+        val signature = (revocation["signature"] as String).hexBytes()
+        val body = revocation - "signature"
+        val verifier = Ed25519Signer()
+        verifier.init(false, Ed25519PublicKeyParameters(publicKey, 0))
+        val domain = "IAOGPT_EDGE_RESOURCE_REVOCATION_V1\u0000".toByteArray()
+        val canonical = EdgeResourceOffer.canonicalJson(body).toByteArray()
+        verifier.update(domain, 0, domain.size)
+        verifier.update(canonical, 0, canonical.size)
+        assertTrue(verifier.verifySignature(signature))
+        assertEquals(64, (revocation["node_id"] as String).length)
+    }
+
 }
+

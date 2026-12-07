@@ -15,3 +15,16 @@ seed and nonce; neither is a production identity or credential.
 The signature and public key are checked by the mobile unit tests. The Python
 test passes this exact document through `verify_resource_offer`. Production
 devices generate independent random Ed25519 identities, nonces, and leases.
+
+
+## Signed owner revocation v1
+
+Android, iOS and Python now share a signed revocation document:
+
+- Domain separator: `IAOGPT_EDGE_RESOURCE_REVOCATION_V1\\0`
+- Schema: `iaogpt-edge-resource-revocation`, version 1.
+- Fields: full SHA-256 node ID, Ed25519 public key, 32-hex request ID, issue timestamp, 64-hex nonce and Ed25519 signature.
+- The authenticated peer checks that the public key equals the identity established during the libp2p handshake before updating its local admission registry.
+- A peer returns a signed acknowledgement bound to the subject and request ID.
+
+A valid acknowledgement confirms revocation at that peer only. Mobile signing is implemented; physical delivery awaits the native mobile libp2p transport.

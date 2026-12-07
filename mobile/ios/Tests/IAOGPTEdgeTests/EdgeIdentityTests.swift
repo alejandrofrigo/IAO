@@ -49,4 +49,32 @@ final class EdgeIdentityTests: XCTestCase {
         })
         XCTAssertTrue(key.publicKey.isValidSignature(pythonSignature, for: canonical))
     }
+
+    func testOwnerRevocationUsesPythonCompatibleSignedSchema() throws {
+        let seed = Data((0..<32).map { UInt8($0) })
+        let key = try Curve25519.Signing.PrivateKey(rawRepresentation: seed)
+        let revocation = try EdgeIdentityStore().createRevocation(
+            now: 1_800_000_000,
+            requestId: String(repeating: "22", count: 16),
+            nonce: String(repeating: "33", count: 32),
+            privateKey: key
+        )
+        XCTAssertEqual(revocation["schema"] as? String, "iaogpt-edge-resource-revocation")
+        XCTAssertEqual(revocation["request_id"] as? String, String(repeating: "22", count: 16))
+        XCTAssertEqual(revocation["nonce"] as? String, String(repeating: "33", count: 32))
+        XCTAssertEqual((revocation["node_id"] as? String)?.count, 64)
+        let signatureHex = try XCTUnwrap(revocation["signature"] as? String)
+        let signature = Data(stride(from: 0, to: signatureHex.count, by: 2).map {
+            let start = signatureHex.index(signatureHex.startIndex, offsetBy: $0)
+            let end = signatureHex.index(start, offsetBy: 2)
+            return UInt8(signatureHex[start..<end], radix: 16)!
+        })
+        var body = revocation
+        body.removeValue(forKey: "signature")
+        var canonical = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
+        canonical.insert(contentsOf: Data("IAOGPT_EDGE_RESOURCE_REVOCATION_V1\0".utf8), at: 0)
+        XCTAssertTrue(key.publicKey.isValidSignature(signature, for: canonical))
+    }
+
 }
+

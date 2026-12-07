@@ -13,6 +13,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val consent = EdgeConsentStore(this)
         val offerFile = File(filesDir, "iaogpt-edge-resource-offer.json")
+        val revocationOutbox = File(noBackupFilesDir, "iaogpt-edge-revocation-outbox.json")
         val title = TextView(this).apply {
             text = "IAOGPT — actualización ligera del nodo"
             textSize = 22f
@@ -61,7 +62,28 @@ class MainActivity : Activity() {
                 consent.setEnabled(false)
                 EdgeNodeScheduler.update(this@MainActivity, false)
                 offerFile.delete()
-                refresh()
+                try {
+                    val seed = EdgeIdentityStore(this@MainActivity).loadOrCreateSeed()
+                    val revocation = EdgeResourceRevocation.create(seed)
+                    val temp = File.createTempFile(".iao-revoke-", ".tmp", revocationOutbox.parentFile)
+                    try {
+                        val encoded = EdgeResourceOffer.canonicalJson(revocation).toByteArray(Charsets.UTF_8)
+                        temp.outputStream().use { output ->
+                            output.write(encoded)
+                            output.fd.sync()
+                        }
+                        check(temp.renameTo(revocationOutbox)) { "EDGE_REVOCATION_OUTBOX_WRITE_FAILED" }
+                    } finally {
+                        temp.delete()
+                    }
+                    refresh()
+                    status.text = status.text.toString() +
+                        " Revocación firmada guardada en cola local; se enviará cuando exista transporte P2P. La revocación remota aún no está confirmada."
+                } catch (_: Exception) {
+                    refresh()
+                    status.text = status.text.toString() +
+                        " No se pudo guardar la revocación firmada; la pausa local sí está aplicada, pero ningún peer remoto ha sido notificado."
+                }
             }
         }
         val layout = LinearLayout(this).apply {
