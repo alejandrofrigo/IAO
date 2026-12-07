@@ -8,7 +8,9 @@ storage-only edge participation.
 - Participation is disabled until the device owner explicitly enables it in the app.
 - The owner can pause/revoke participation from the same screen.
 - The vault accepts ciphertext only, validates SHA-256, uses atomic file replacement,
-  and enforces a 64 MiB / 256-object local quota.
+  and enforces a hard 500,000-byte (0.5 MB decimal) total device quota / 256-object ceiling.
+- After one-time activation, shard assignment and receipt handling are intended to be automatic; no per-fragment prompt is required.
+- Android package installation still uses the platform installer; IAOGPT does not silently install itself.
 - Received data is never executed. The app does not request access to personal files,
   contacts, messages, microphone, camera, or location.
 - Background work is constrained to unmetered connectivity and a non-low battery.
