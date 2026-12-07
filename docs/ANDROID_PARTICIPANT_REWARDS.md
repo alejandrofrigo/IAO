@@ -58,3 +58,21 @@ Use append-only, idempotent reward events with event ID, pseudonymous device ID,
 3. Implement idempotent reward ledger and verified placement receipt.
 4. Add funded catalogue and redemption only after funding and legal review.
 5. Run Android integration tests and publish evidence; do not claim production until backend, app and reward settlement are independently verified.
+
+
+## Implementation snapshot (2026-12-07)
+
+Implemented in the Android client branch:
+- Native offer copy and a wallet panel that clearly labels the founding badge as provisional and shows verified credits as zero until a valid issuer receipt is accepted.
+- Ed25519 reward-receipt verification with a domain-separated canonical payload and strict field validation.
+- Local append-only JSONL receipt ledger with duplicate event rejection and atomic file replacement.
+- Unit tests for valid issuer signatures, tamper rejection and malformed receipts.
+
+Not yet implemented or accredited:
+- No trusted reward-issuer public key is provisioned in the Android app.
+- No backend endpoint issues signed reward receipts after verified shard placement.
+- No real credits are issued, funded or redeemable; the wallet must remain at zero.
+- No Android device build, emulator run or physical-device test has completed in this change.
+- P2P transport and remote shard-placement receipts remain unavailable in the current Android client.
+
+The client must not award credits based on local consent, locally generated offers, or self-reported storage. Only a receipt signed by a separately provisioned trusted issuer may be recorded.
