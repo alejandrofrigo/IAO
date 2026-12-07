@@ -174,6 +174,13 @@ class EdgeRewardIssuer:
                     signature TEXT NOT NULL,
                     receipt_json TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS revocations(
+                    request_id TEXT PRIMARY KEY,
+                    node_id TEXT NOT NULL REFERENCES participants(node_id),
+                    issued_at INTEGER NOT NULL,
+                    recorded_at REAL NOT NULL,
+                    signature TEXT NOT NULL
+                );
             """)
             columns = {
                 row["name"] for row in db.execute("PRAGMA table_info(participants)").fetchall()
@@ -574,6 +581,17 @@ class EdgeRewardIssuer:
             if row["active"] != 1:
                 db.commit()
                 return {"ok": True, "node_id": revocation["node_id"], "status": "ALREADY_REVOKED"}
+            try:
+                db.execute(
+                    "INSERT INTO revocations VALUES(?,?,?,?,?)",
+                    (
+                        revocation["request_id"], revocation["node_id"],
+                        revocation["issued_at"], now, revocation["signature"],
+                    ),
+                )
+            except sqlite3.IntegrityError:
+                db.rollback()
+                raise RewardProtocolError("EDGE_REVOCATION_REPLAYED") from None
             db.execute(
                 "UPDATE participants SET active=0 WHERE node_id=?",
                 (revocation["node_id"],),
