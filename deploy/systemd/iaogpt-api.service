@@ -14,6 +14,7 @@ Environment=APP_ENV=production
 Environment=IAO_STATE_DIR=/var/lib/iao
 Environment=IAO_FEDERATION_TOR_ONLY=true
 Environment=IAO_EXTERNAL_NETWORK_ENABLED=false
+Environment=IAO_NETWORK_DISCOVERY_CONFIG=/etc/iaogpt/network-discovery.json
 ExecStart=/opt/iaogpt/.venv/bin/uvicorn apps.api.main:app --host 127.0.0.1 --port 8080
 Restart=on-failure
 RestartSec=3
