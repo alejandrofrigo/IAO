@@ -7,11 +7,12 @@ length-prefixed JSON frames used by the IAOGPT libp2p protocol.
 
 After one-time activation, shard assignment is designed to proceed automatically without a per-fragment prompt. App installation still follows Apple's supported installation and security controls.
 
-**Not yet a connected iOS peer or installable app:** this package does not
-contain a concrete iOS libp2p host adapter, a signed Ed25519 resource-offer
-implementation, an Xcode application target, or BackgroundTasks registration.
-It is the tested platform core, not a claim of live iOS federation.
-Run tests on macOS with `swift test`.
+**Not yet a connected iOS peer or installable app:** the package includes a
+conditional Swift adapter for the shared Rust/libp2p host, but it does not yet
+link the generated UniFFI module and Rust static library into an Xcode app
+target, register iOS BackgroundTasks, or prove a physical iPhone peer session.
+The package tests validate the platform core; they do not prove live iOS
+federation. Run tests on macOS with `swift test`.
 
 
 ## Shared Rust/libp2p adapter
