@@ -95,7 +95,8 @@ def test_replication_fanout_collects_receipts_and_reports_underreplication():
             shard_index=index, shard_sha256=hashlib.sha256(shard).hexdigest(),
             peer_id=node_id,
         )
-        return {"attestation": {"node_id": node_id, "public_key": public.hex()},
+        return {"attestation": {"node_id": node_id, "public_key": public.hex(),
+                                 "verified": True, "transport": "libp2p"},
                 "receipt": receipt}
     result = asyncio.run(replicate_to_peers(
         manifest, shards, ["offline", "peer-1", "peer-2"],
