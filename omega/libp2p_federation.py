@@ -108,7 +108,7 @@ def create_edge_revocation(
     key: Ed25519PrivateKey, *, request_id: str | None = None,
     now: int | None = None, nonce: str | None = None,
 ) -> dict[str, Any]:
-    """Create an owner-signed, replay-resistant request to revoke this edge node."""
+    """Create an owner-signed, idempotent request to revoke this edge node."""
     public = key.public_key().public_bytes(
         serialization.Encoding.Raw, serialization.PublicFormat.Raw,
     )
@@ -117,13 +117,13 @@ def create_edge_revocation(
         "version": 1,
         "node_id": hashlib.sha256(public).hexdigest(),
         "public_key": public.hex(),
-        "request_id": request_id or secrets.token_hex(16),
+        "request_id": secrets.token_hex(16) if request_id is None else request_id,
         "issued_at": int(time.time()) if now is None else int(now),
-        "nonce": nonce or secrets.token_hex(32),
+        "nonce": secrets.token_hex(32) if nonce is None else nonce,
     }
-    if not re.fullmatch(r"[0-9a-f]{32}", document["request_id"]):
+    if not isinstance(document["request_id"], str) or not re.fullmatch(r"[0-9a-f]{32}", document["request_id"]):
         raise ValueError("EDGE_REVOCATION_REQUEST_ID_INVALID")
-    if not re.fullmatch(r"[0-9a-f]{64}", document["nonce"]):
+    if not isinstance(document["nonce"], str) or not re.fullmatch(r"[0-9a-f]{64}", document["nonce"]):
         raise ValueError("EDGE_REVOCATION_NONCE_INVALID")
     document["signature"] = key.sign(
         EDGE_REVOCATION_DOMAIN + _canonical(document)
@@ -155,6 +155,8 @@ def verify_edge_revocation(
     current = int(time.time()) if now is None else int(now)
     if (
         document["schema"] != "iaogpt-edge-resource-revocation"
+        or isinstance(document["version"], bool)
+        or not isinstance(document["version"], int)
         or document["version"] != 1
         or document["node_id"] != hashlib.sha256(public).hexdigest()
         or not isinstance(document["issued_at"], int)
@@ -219,6 +221,8 @@ def verify_edge_revocation_receipt(
     issuer_id = hashlib.sha256(public).hexdigest()[:16]
     if (
         receipt["schema"] != "iaogpt-edge-resource-revocation-receipt"
+        or isinstance(receipt["version"], bool)
+        or not isinstance(receipt["version"], int)
         or receipt["version"] != 1
         or issuer_id != receipt["issuer_node_id"]
         or issuer_id != expected_issuer_node_id
