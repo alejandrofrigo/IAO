@@ -209,6 +209,35 @@ def test_edge_revocation_is_signed_bound_and_replay_safe():
         )
 
 
+
+def test_revoked_storage_peer_cannot_receive_new_shard_assignments(tmp_path):
+    from omega.edge_admission import EdgeAdmissionRegistry, create_resource_offer
+    from omega.libp2p_federation import require_active_storage_peer
+
+    storage_peer = Ed25519PrivateKey.generate()
+    offer = create_resource_offer(
+        storage_peer, role="storage", storage_bytes=8192,
+        consent=True, lease_seconds=600,
+    )
+    registry = EdgeAdmissionRegistry(tmp_path / "storage-peers.sqlite3")
+    registry.admit(offer)
+    attestation = {"public_key": offer["public_key"]}
+    active = require_active_storage_peer(attestation, registry)
+    assert active["status"] == "ACTIVE_LIMITED"
+    assert active["granted_resources"]["storage_bytes"] == 8192
+
+    assert registry.revoke(offer["node_id"]) is True
+    with pytest.raises(ValueError, match="P2P_EDGE_PEER_NOT_AUTHORIZED_FOR_STORAGE"):
+        require_active_storage_peer(attestation, registry)
+
+
+def test_shard_assignment_fails_closed_without_peer_admission():
+    from omega.libp2p_federation import require_active_storage_peer
+
+    with pytest.raises(ValueError, match="P2P_EDGE_PEER_ADMISSION_REQUIRED"):
+        require_active_storage_peer({"public_key": "00" * 32}, None)
+
+
 def test_authenticated_peer_accepts_owner_signed_revocation(tmp_path, monkeypatch):
     import json
     import sys
