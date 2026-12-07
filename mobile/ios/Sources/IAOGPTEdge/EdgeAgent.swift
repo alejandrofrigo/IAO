@@ -63,7 +63,7 @@ public final class EdgeShardVault {
             return false
         }
         let entries = try FileManager.default.contentsOfDirectory(
-            at: root, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]
+            at: root, includingPropertiesForKeys: [.fileSizeKey], options: []
         )
         let used = try entries.reduce(0) { total, url in
             total + (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
