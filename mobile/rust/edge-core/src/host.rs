@@ -219,7 +219,9 @@ impl EdgeNode {
     }
 
 
-    fn request_peer(&self, peer_id: String, request: serde_json::Value) -> Result<serde_json::Value, EdgeNodeError> {
+    fn request_peer(&self, peer_id: String, request_json: String) -> Result<String, EdgeNodeError> {
+        let request: serde_json::Value = serde_json::from_str(&request_json)
+            .map_err(|_| EdgeNodeError::DialFailed)?;
         let tx = {
             let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
             state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
@@ -227,9 +229,10 @@ impl EdgeNode {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         tx.send(HostCommand::Request { peer_id, request, reply: reply_tx })
             .map_err(|_| EdgeNodeError::DialFailed)?;
-        reply_rx.recv_timeout(Duration::from_secs(45))
+        let response = reply_rx.recv_timeout(Duration::from_secs(45))
             .map_err(|_| EdgeNodeError::DialFailed)?
-            .map_err(|_| EdgeNodeError::DialFailed)
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+        serde_json::to_string(&response).map_err(|_| EdgeNodeError::DialFailed)
     }
 
     pub fn store_shard_on_peer(
@@ -239,11 +242,15 @@ impl EdgeNode {
         if ciphertext.is_empty() || ciphertext.len() > crate::MAX_FRAME_BYTES / 2 {
             return Err(EdgeNodeError::DialFailed);
         }
-        let manifest: serde_json::Value = serde_json::from_str(&manifest_json).map_err(|_| EdgeNodeError::DialFailed)?;
-        let response = self.request_peer(peer_id, serde_json::json!({
+        let manifest: serde_json::Value = serde_json::from_str(&manifest_json)
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+        let request = serde_json::json!({
             "type":"edge.shard.store","manifest":manifest,"shard_index":shard_index,
             "ciphertext":STANDARD.encode(ciphertext)
-        }))?;
+        });
+        let response: serde_json::Value = serde_json::from_str(
+            &self.request_peer(peer_id, request.to_string())?
+        ).map_err(|_| EdgeNodeError::DialFailed)?;
         if response.get("type").and_then(|v|v.as_str()) != Some("edge.shard.receipt")
             || response.get("status").and_then(|v|v.as_str()) != Some("AVAILABLE") {
             return Err(EdgeNodeError::DialFailed);
@@ -256,16 +263,21 @@ impl EdgeNode {
         expected_sha256: String, expected_bytes: u64,
     ) -> Result<Vec<u8>, EdgeNodeError> {
         use base64::{engine::general_purpose::STANDARD, Engine};
-        let response = self.request_peer(peer_id, serde_json::json!({
+        let request = serde_json::json!({
             "type":"edge.shard.fetch","manifest_id":manifest_id,"shard_index":shard_index
-        }))?;
+        });
+        let response: serde_json::Value = serde_json::from_str(
+            &self.request_peer(peer_id, request.to_string())?
+        ).map_err(|_| EdgeNodeError::DialFailed)?;
         if response.get("type").and_then(|v|v.as_str()) != Some("edge.shard.data") {
             return Err(EdgeNodeError::DialFailed);
         }
-        let encoded = response.get("ciphertext").and_then(|v|v.as_str()).ok_or(EdgeNodeError::DialFailed)?;
+        let encoded = response.get("ciphertext").and_then(|v|v.as_str())
+            .ok_or(EdgeNodeError::DialFailed)?;
         let ciphertext = STANDARD.decode(encoded).map_err(|_| EdgeNodeError::DialFailed)?;
         use sha2::{Digest, Sha256};
-        let digest = Sha256::digest(&ciphertext).iter().map(|b|format!("{b:02x}")).collect::<String>();
+        let digest = Sha256::digest(&ciphertext).iter().map(|b|format!("{b:02x}"))
+            .collect::<String>();
         if ciphertext.len() as u64 != expected_bytes || digest != expected_sha256 {
             return Err(EdgeNodeError::DialFailed);
         }
@@ -524,9 +536,10 @@ async fn run_swarm(
                         if let Ok(address) = Multiaddr::from_str(&address) {
                             if let Some((peer, _)) = address.to_string().rsplit_once("/p2p/") {
                                 if let Ok(peer_id) = PeerId::from_str(address.to_string().rsplit('/').next().unwrap_or_default()) {
-                                    let peer_addr = Multiaddr::from_str(peer).unwrap_or_default();
-                                    swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
-                                    let _ = swarm.behaviour_mut().dht.bootstrap();
+                                    if let Ok(peer_addr) = Multiaddr::from_str(peer) {
+                                        swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
+                                        let _ = swarm.behaviour_mut().dht.bootstrap();
+                                    }
                                 }
                             }
                             let _ = swarm.dial(address);
@@ -590,7 +603,7 @@ async fn run_swarm(
             event = swarm.select_next_some() => {
                 match event {
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
-                        peer, message: request_response::Message::Request { request, channel, .. }
+                        peer, message: request_response::Message::Request { request, channel, .. }, ..
                     })) => {
                         let response = handle_edge_request(request, &peer, &identity_seed, &storage);
                         let _ = swarm.behaviour_mut().edge.send_response(channel, response);
