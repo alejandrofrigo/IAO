@@ -372,7 +372,7 @@ async def request_reasoning(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 
 def register_protocol(host: Any, key: Ed25519PrivateKey,
                       capabilities: list[str], *, consent: bool = False,
-                      reasoning_handler: ReasoningHandler | None = None) -> None:
+                      reasoning_handler: ReasoningHandler | None = None,\n                      admission_registry: Any | None = None) -> None:
     """Register /iao/federation/1.0.0 on a running libp2p host."""
     host.set_stream_handler(
         PROTOCOL_ID,
