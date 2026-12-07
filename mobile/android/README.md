@@ -19,7 +19,10 @@ storage-only edge participation.
 - CPU and memory compute opt-in remain zero; received fragments are opaque data and are never executed.
 - The app does not request access to personal files, contacts, messages, microphone, camera, or location.
 - Android package installation still uses the platform installer; IAOGPT does not silently install itself.
-- The native host currently runs in the app process. A persistent Android foreground-service lifecycle and background reconnect policy have not yet been qualified.
+- The Rust Swarm is now owned by a non-exported Android foreground service using the Android 14+ specialUse service type and a persistent, low-importance notification. The Activity transfers native-host ownership to the service after explicit owner activation; dialing and status requests are routed to that service.
+- The service restores only the existing signed owner offer and fails closed if consent, quota, storage root or publisher pin cannot be verified. No boot receiver or silent enrollment is installed. The owner can stop/revoke participation from the app.
+- Android may still stop the process after force-stop, user stop, OEM battery restrictions, reboot, or policy enforcement. This is a persistent foreground-service design, not a guarantee of uninterrupted 24/7 execution. A physical-device lifecycle and reconnect qualification remains required.
+- Google Play distribution of a specialUse foreground service requires policy review/declaration. The debug artifact is not a Play-ready release.
 
 ## Native bridge
 
@@ -41,4 +44,4 @@ must never be committed to this repository.
 
 ## Independent-network qualification
 
-See [ADR-018](../../docs/ADR-018-two-device-independent-network-qualification.md). The app now exposes the owner-consent and peer-dial controls needed to conduct the test. No physical two-phone result, public reachability, relay/NAT traversal or global mesh population is claimed until the signed evidence bundle is produced.
+See [ADR-018](../../docs/ADR-018-two-device-independent-network-qualification.md). The app now exposes owner-consent, foreground-service, peer-dial and status controls needed to conduct the test. No physical two-phone result, public reachability, relay/NAT traversal or global mesh population is claimed until the signed evidence bundle is produced.
