@@ -83,3 +83,19 @@ The repository branch now includes an initial executable protocol slice:
 - Unit tests cover shard reconstruction, signer pinning, resource offer validation, admission persistence, replay rejection, lease expiry, revocation, and protocol registration.
 
 This does **not** yet provide a native Android/iOS application, a mobile background-service implementation, distributed shard retrieval/replication or repair, multi-platform device permission/battery enforcement, or a measured public network. Those remain acceptance gates; browser integration tests are not evidence of native mobile deployment. The runtime does not silently opt devices in.
+
+
+## Follow-on implementation: replication and native client cores
+
+The PR now also contains:
+- `omega/edge_replication.py`: persistent replica inventory (SQLite), opaque ciphertext storage, pinned manifest signer keys, authenticated replica receipts, per-shard replica counts, under-replication repair plans, verified receipt fan-out, and failover retrieval that checks ciphertext digest and peer transport attestation.
+- `omega/libp2p_federation.py`: authenticated `edge.shard.store` and `edge.shard.fetch` stream messages; storage peers return signed receipts and only serve locally held ciphertext. The frame ceiling is bounded at 1 MiB to accommodate the manifest plus one maximum-sized encrypted shard.
+- `tools/iao_libp2p_federation_node.py`: replication starts only with local federation consent, separate `IAO_EDGE_REPLICATION_ENABLED=true`, and explicit pinned Ed25519 signer public keys in `IAO_EDGE_SIGNER_TRUST_KEYS`. Storage byte/object quotas are configurable and default to bounded values.
+- `mobile/android`: native Android app foundation, explicit opt-in/revocation UI, ciphertext-only quota vault, frame codec, WorkManager constraints, and an Android build workflow.
+- `mobile/ios`: Swift package core for explicit consent, protected ciphertext vault, quota checks, frame codec, and macOS Swift tests.
+
+## Remaining platform and network gates
+
+The Android transport interface and iOS transport protocol are currently seams, not concrete libp2p implementations. The Android worker intentionally does not claim to join the overlay. The iOS package is not yet a signed/installable Xcode app and has no BackgroundTasks registration. Both platforms still need a native libp2p host/stream adapter, device identity provisioning and signed resource offers, real-device lifecycle/thermal/battery tests, and interoperability tests against the Python node.
+
+The Python replication API now supports authenticated store/fetch and repair planning, but global repair orchestration is not yet a continuously running supervisor loop. A healthy local replica plan or passing unit test is not evidence that multiple public peers are online. No live external replica, Android/iOS device, or worldwide node count is claimed.
