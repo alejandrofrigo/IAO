@@ -813,7 +813,7 @@ async fn run_swarm(
                         }
                     }
                     SwarmEvent::ConnectionClosed { peer_id, num_established, .. } => {
-                        if num_established.get() == 0 {
+                        if num_established == 0 {
                             if let Ok(mut peers) = connected_peer_ids.lock() {
                                 peers.retain(|peer| peer != &peer_id.to_string());
                             }
