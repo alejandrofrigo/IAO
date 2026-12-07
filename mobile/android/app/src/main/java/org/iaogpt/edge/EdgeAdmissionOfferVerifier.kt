@@ -12,13 +12,16 @@ data class VerifiedStorageAdmission internal constructor(
     val storageBytes: Long,
     val publisherPublicKeyHex: String,
     val expiresAt: Long,
+    val bandwidthBps: Long,
+    val batteryOptIn: Boolean,
+    val batteryMinPercent: Int,
 )
 
 object EdgeAdmissionOfferVerifier {
     private val requiredFields = setOf(
         "schema", "version", "node_id", "public_key", "role", "storage_bytes",
         "memory_bytes", "cpu_percent", "bandwidth_bps", "battery_min_percent",
-        "consent", "compute_opt_in", "issued_at", "expires_at", "nonce",
+        "battery_opt_in", "consent", "compute_opt_in", "issued_at", "expires_at", "nonce",
         "remote_code_execution", "private_data_access", "signature",
     )
     private val domain = "IAOGPT_EDGE_RESOURCE_OFFER_V1\u0000".toByteArray(Charsets.UTF_8)
@@ -51,8 +54,12 @@ object EdgeAdmissionOfferVerifier {
         require(long("memory_bytes") == 0L && long("cpu_percent") == 0L) {
             "EDGE_OFFER_STORAGE_SCOPE_INVALID"
         }
-        require(long("bandwidth_bps") == 0L) { "EDGE_OFFER_NETWORK_RESOURCE_NOT_OPTED_IN" }
-        require(long("battery_min_percent") in 0..100) { "EDGE_OFFER_BATTERY_LIMIT_INVALID" }
+        val bandwidthBps = long("bandwidth_bps")
+        require(bandwidthBps in 0..10_000_000_000L) { "EDGE_OFFER_BANDWIDTH_LIMIT_INVALID" }
+        val batteryOptIn = bool("battery_opt_in")
+        val batteryMinLong = long("battery_min_percent")
+        require(batteryMinLong in 0..100) { "EDGE_OFFER_BATTERY_LIMIT_INVALID" }
+        val batteryMinPercent = batteryMinLong.toInt()
 
         val issuedAt = long("issued_at")
         val expiresAt = long("expires_at")
@@ -77,7 +84,10 @@ object EdgeAdmissionOfferVerifier {
         verifier.update(canonical, 0, canonical.size)
         require(verifier.verifySignature(signature)) { "EDGE_OFFER_SIGNATURE_INVALID" }
 
-        return VerifiedStorageAdmission(nodeId, storageBytes, publicKeyHex, expiresAt)
+        return VerifiedStorageAdmission(
+            nodeId, storageBytes, publicKeyHex, expiresAt,
+            bandwidthBps, batteryOptIn, batteryMinPercent
+        )
     }
 
     private fun String.decodeHex(): ByteArray {
