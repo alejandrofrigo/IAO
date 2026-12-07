@@ -162,9 +162,10 @@ class MainActivity : Activity() {
         val disable = Button(this).apply {
             text = "Pausar y revocar participación"
             setOnClickListener {
+                // Let the service revoke its own consent and stop its own Swarm.
+                // The service retains the storage path until it has stopped, then
+                // deletes the private ciphertext directory.
                 EdgeNodeService.stop(this@MainActivity)
-                participation.pauseAndRevoke()
-                offerFile.delete()
                 var seed: ByteArray? = null
                 try {
                     seed = identity.loadOrCreateSeed()
@@ -182,8 +183,9 @@ class MainActivity : Activity() {
                         temp.delete()
                     }
                     refresh(
-                        "Participación local pausada y revocación firmada en cola. " +
-                            "La notificación remota y la eliminación de réplicas remotas no están confirmadas."
+                        "Solicitud de revocación local enviada al servicio y revocación firmada en cola. " +
+                            "El servicio eliminará el almacenamiento local al detener el nodo; la notificación y " +
+                            "eliminación de réplicas remotas no están confirmadas."
                     )
                 } catch (_: Exception) {
                     refresh(
