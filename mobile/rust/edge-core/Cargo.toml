@@ -9,6 +9,10 @@ license = "MIT"
 name = "iaogpt_mobile_edge_core"
 crate-type = ["cdylib", "staticlib", "lib"]
 
+[features]
+default = []
+server-node = []
+
 [dependencies]
 futures = "0.3"
 libp2p = { version = "0.56", default-features = false, features = ["tokio", "tcp", "quic", "noise", "yamux", "ping", "identify", "macros", "ed25519", "kad", "request-response", "relay", "autonat", "dcutr"] }
@@ -30,3 +34,4 @@ path = "uniffi-bindgen.rs"
 [[bin]]
 name = "iaogpt-edge-node"
 path = "src/bin/iaogpt-edge-node.rs"
+required-features = ["server-node"]
