@@ -85,6 +85,7 @@ public final class EdgeParticipationController {
             defaults.removeObject(forKey: quotaKey)
             defaults.removeObject(forKey: publisherKey)
             defaults.synchronize()
+            try? FileManager.default.removeItem(at: offerURL)
             consent.pauseAndRevoke()
             try? transport.pauseAndRevoke()
             throw error
@@ -140,6 +141,7 @@ public final class EdgeParticipationController {
         defaults.removeObject(forKey: quotaKey)
         defaults.removeObject(forKey: publisherKey)
         defaults.synchronize()
+        try? FileManager.default.removeItem(at: offerURL)
         consent.pauseAndRevoke()
         try transport.pauseAndRevoke()
     }
@@ -149,6 +151,7 @@ public final class EdgeParticipationController {
         defaults.removeObject(forKey: quotaKey)
         defaults.removeObject(forKey: publisherKey)
         defaults.synchronize()
+        try? FileManager.default.removeItem(at: offerURL)
         consent.pauseAndRevoke()
         try? transport.pauseAndRevoke()
     }
