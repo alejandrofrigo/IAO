@@ -12,7 +12,10 @@ let package = Package(
         ),
         .target(
             name: "IAOGPTEdge",
-            dependencies: ["iaogpt_mobile_edge_coreFFI"]
+            dependencies: ["iaogpt_mobile_edge_coreFFI"],
+            linkerSettings: [
+                .linkedFramework("Security")
+            ]
         ),
         .testTarget(name: "IAOGPTEdgeTests", dependencies: ["IAOGPTEdge"])
     ]
