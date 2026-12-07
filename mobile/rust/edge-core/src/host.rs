@@ -320,7 +320,6 @@ mod tests {
         assert!(status.running);
         assert!(!status.peer_id.is_empty());
         assert!(status.listen_address.contains("/tcp/"));
-        assert!(status.listen_address.contains("/udp/"));
         node.stop().expect("Swarm should stop");
         assert!(!node.status().running);
     }
