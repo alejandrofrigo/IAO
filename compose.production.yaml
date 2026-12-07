@@ -16,6 +16,7 @@ services:
       IAO_TOR_SOCKS_HOST: 127.0.0.1
       IAO_TOR_SOCKS_PORT: "9050"
       IAO_FEDERATION_TOR_ONLY: "true"
+      IAO_LIBP2P_CONSENT: "true"
       IAO_NETWORK_DISCOVERY_CONFIG: /app/config/network-discovery.json
     ports:
       - "127.0.0.1:8080:8080"
@@ -125,6 +126,38 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+  p2p-node:
+    # Independent libp2p DHT participant. This is a peer, not the API coordinator.
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    image: iao-worker:production
+    command: ["python", "tools/iao_libp2p_federation_node.py"]
+    restart: unless-stopped
+    env_file:
+      - /etc/iao/worker.env
+    environment:
+      APP_ENV: production
+      IAO_STATE_DIR: /var/lib/iao
+      IAO_LIBP2P_PORT: "4001"
+      IAO_LIBP2P_CONSENT: "true"
+      IAO_LIBP2P_INTERVAL_SECONDS: "300"
+      IAO_LLM_PROVIDERS_CONFIG: /home/iao/.config/iao/llm-providers.json
+    ports:
+      - "4001:4001"
+    volumes:
+      - iao-state:/var/lib/iao
+      - /etc/iao/llm-providers.json:/home/iao/.config/iao/llm-providers.json:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,pathlib,sys,time; p=pathlib.Path('/var/lib/iao/federation/libp2p/federation-report.json'); d=json.loads(p.read_text()) if p.is_file() else {}; sys.exit(0 if d.get('schema')=='IAOGPT_LIBP2P_FEDERATION_V1' and time.time()-p.stat().st_mtime<900 else 1)"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
 volumes:
   iao-state:
     external: true

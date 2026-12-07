@@ -1,0 +1,364 @@
+"""Native IAO federation protocol over authenticated libp2p streams.
+
+Discovery is not trust. This protocol authenticates the libp2p transport peer,
+binds an Ed25519 IAO identity to that peer, exchanges signed consent and a
+bounded capability manifest, and exposes a narrow optional reasoning callback.
+It never executes code supplied by a remote peer.
+"""
+from __future__ import annotations
+
+import inspect
+import ipaddress
+import json
+import re
+import secrets
+import time
+from typing import Any, Awaitable, Callable
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
+
+PROTOCOL_ID = "/iao/federation/1.0.0"
+DOMAIN = b"IAOGPT_LIBP2P_FEDERATION_V1\x00"
+MAX_FRAME = 32 * 1024
+MAX_CLOCK_SKEW = 180
+MAX_CAPABILITIES = 32
+CAPABILITY_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,95}$")
+REASONING_CAPABILITIES = frozenset({
+    "llm.reasoning",
+    "llm.openai_compatible.chat_completions",
+})
+ReasoningHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+
+def is_public_dialable_multiaddr(value: Any, *, expected_peer_id: str | None = None) -> bool:
+    """Allow only public IP/TCP addresses; reject DNS, private nets and relays."""
+    if not isinstance(value, str) or not 1 <= len(value) <= 512:
+        return False
+    parts = value.strip("/").split("/")
+    if len(parts) not in (4, 6):
+        return False
+    protocol, host, transport, port_text = parts[:4]
+    if protocol not in {"ip4", "ip6"} or transport != "tcp":
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+        port = int(port_text)
+    except ValueError:
+        return False
+    if ((protocol == "ip4" and address.version != 4)
+            or (protocol == "ip6" and address.version != 6)
+            or not address.is_global or address.is_multicast
+            or address.is_reserved or address.is_unspecified
+            or not 1 <= port <= 65535):
+        return False
+    if len(parts) == 6:
+        if parts[4] != "p2p" or not parts[5]:
+            return False
+        if expected_peer_id is not None and parts[5] != expected_peer_id:
+            return False
+    return True
+
+
+def _canonical(value: dict[str, Any]) -> bytes:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")
+
+
+def _node_identity(key: Ed25519PrivateKey) -> tuple[str, str]:
+    import hashlib
+    raw = key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
+    return hashlib.sha256(raw).hexdigest()[:16], raw.hex()
+
+
+def _peer_text(peer: Any) -> str:
+    if hasattr(peer, "to_string"):
+        return str(peer.to_string())
+    return str(peer)
+
+
+def _validated_capabilities(values: Any) -> list[str]:
+    if not isinstance(values, (list, tuple)) or len(values) > MAX_CAPABILITIES:
+        raise ValueError("P2P_CAPABILITY_MANIFEST_INVALID")
+    clean = sorted(set(values))
+    if any(not isinstance(item, str) or not CAPABILITY_RE.fullmatch(item)
+           for item in clean):
+        raise ValueError("P2P_CAPABILITY_MANIFEST_INVALID")
+    return clean
+
+
+def _sign_document(key: Ed25519PrivateKey, document: dict[str, Any]) -> dict[str, Any]:
+    signed = dict(document)
+    signed["signature"] = key.sign(DOMAIN + _canonical(document)).hex()
+    return signed
+
+
+def _verify_document(document: Any, *, expected_peer_id: str | None = None,
+                     expected_challenge: str | None = None) -> dict[str, Any]:
+    if not isinstance(document, dict) or len(_canonical(document)) > MAX_FRAME:
+        raise ValueError("P2P_HANDSHAKE_DOCUMENT_INVALID")
+    signature = document.get("signature")
+    public_hex = document.get("public_key")
+    if not isinstance(signature, str) or not isinstance(public_hex, str):
+        raise ValueError("P2P_HANDSHAKE_SIGNATURE_MISSING")
+    try:
+        public_raw = bytes.fromhex(public_hex)
+        if len(public_raw) != 32:
+            raise ValueError("P2P_PUBLIC_KEY_INVALID")
+        key = Ed25519PublicKey.from_public_bytes(public_raw)
+        unsigned = {k: v for k, v in document.items() if k != "signature"}
+        key.verify(bytes.fromhex(signature), DOMAIN + _canonical(unsigned))
+    except Exception as exc:
+        raise ValueError("P2P_HANDSHAKE_SIGNATURE_INVALID") from exc
+
+    import hashlib
+    node_id = hashlib.sha256(public_raw).hexdigest()[:16]
+    if document.get("node_id") != node_id:
+        raise ValueError("P2P_NODE_ID_KEY_MISMATCH")
+    if expected_peer_id is not None and document.get("libp2p_peer_id") != expected_peer_id:
+        raise ValueError("P2P_TRANSPORT_IDENTITY_MISMATCH")
+    if expected_challenge is not None and document.get("challenge") != expected_challenge:
+        raise ValueError("P2P_CHALLENGE_MISMATCH")
+    if document.get("protocol") != "iaogpt-federation" or document.get("version") != 1:
+        raise ValueError("P2P_PROTOCOL_VERSION_UNSUPPORTED")
+    if document.get("consent") is not True:
+        raise ValueError("P2P_REMOTE_CONSENT_MISSING")
+    timestamp = document.get("timestamp")
+    if (isinstance(timestamp, bool) or not isinstance(timestamp, (int, float))
+            or abs(time.time() - float(timestamp)) > MAX_CLOCK_SKEW):
+        raise ValueError("P2P_HANDSHAKE_TIMESTAMP_INVALID")
+    nonce = document.get("nonce")
+    if not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{64}", nonce):
+        raise ValueError("P2P_HANDSHAKE_NONCE_INVALID")
+    capabilities = _validated_capabilities(document.get("capabilities"))
+    return {
+        "node_id": node_id,
+        "public_key": public_hex,
+        "libp2p_peer_id": document["libp2p_peer_id"],
+        "capabilities": capabilities,
+        "consent": True,
+        "verified": True,
+        "transport": "libp2p",
+        "protocol": PROTOCOL_ID,
+        "lease_seconds": min(max(int(document.get("lease_seconds", 300)), 60), 86400),
+    }
+
+
+async def _read_exact(stream: Any, count: int) -> bytes:
+    chunks = bytearray()
+    while len(chunks) < count:
+        part = await stream.read(count - len(chunks))
+        if not part:
+            raise ValueError("P2P_STREAM_EOF")
+        chunks.extend(part)
+        if len(chunks) > MAX_FRAME + 4:
+            raise ValueError("P2P_FRAME_TOO_LARGE")
+    return bytes(chunks)
+
+
+async def _read_frame(stream: Any) -> dict[str, Any]:
+    prefix = await _read_exact(stream, 4)
+    size = int.from_bytes(prefix, "big")
+    if not 1 <= size <= MAX_FRAME:
+        raise ValueError("P2P_FRAME_SIZE_INVALID")
+    raw = await _read_exact(stream, size)
+    value = json.loads(raw.decode("utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError("P2P_FRAME_NOT_OBJECT")
+    return value
+
+
+async def _write_frame(stream: Any, value: dict[str, Any]) -> None:
+    raw = _canonical(value)
+    if not 1 <= len(raw) <= MAX_FRAME:
+        raise ValueError("P2P_FRAME_SIZE_INVALID")
+    await stream.write(len(raw).to_bytes(4, "big") + raw)
+
+
+def _hello(key: Ed25519PrivateKey, libp2p_peer_id: str,
+           capabilities: list[str], nonce: str, *, challenge: str | None = None,
+           consent: bool = True) -> dict[str, Any]:
+    node_id, public_key = _node_identity(key)
+    document = {
+        "protocol": "iaogpt-federation",
+        "version": 1,
+        "node_id": node_id,
+        "public_key": public_key,
+        "libp2p_peer_id": libp2p_peer_id,
+        "nonce": nonce,
+        "timestamp": time.time(),
+        "consent": consent is True,
+        "capabilities": _validated_capabilities(capabilities),
+        "lease_seconds": 3600,
+    }
+    if challenge is not None:
+        document["challenge"] = challenge
+    return _sign_document(key, document)
+
+
+async def open_verified_stream(host: Any, peer_id: Any, key: Ed25519PrivateKey,
+                               capabilities: list[str], *, consent: bool = False) -> tuple[Any, dict[str, Any]]:
+    """Open native stream and mutually verify signed identities and consent."""
+    if consent is not True:
+        raise ValueError("P2P_LOCAL_CONSENT_REQUIRED")
+    stream = await host.new_stream(peer_id, [PROTOCOL_ID])
+    try:
+        local_peer_id = _peer_text(host.get_id())
+        nonce = secrets.token_hex(32)
+        await _write_frame(stream, _hello(
+            key, local_peer_id, capabilities, nonce, consent=True,
+        ))
+        response = await _read_frame(stream)
+        remote_transport_id = _peer_text(stream.muxed_conn.peer_id)
+        attestation = _verify_document(
+            response, expected_peer_id=remote_transport_id,
+            expected_challenge=nonce,
+        )
+        expected = _peer_text(peer_id)
+        if remote_transport_id != expected:
+            raise ValueError("P2P_DIALED_PEER_ID_MISMATCH")
+        attestation["negotiated_capabilities"] = sorted(
+            set(capabilities) & set(attestation["capabilities"])
+        )
+        return stream, attestation
+    except Exception:
+        try:
+            await stream.reset()
+        except Exception:
+            pass
+        raise
+
+
+def make_stream_handler(host: Any, key: Ed25519PrivateKey,
+                        capabilities: list[str], *, consent: bool = False,
+                        reasoning_handler: ReasoningHandler | None = None):
+    """Build the inbound handler; callers register it with host.set_stream_handler."""
+    local_capabilities = _validated_capabilities(capabilities)
+
+    async def handle(stream: Any) -> None:
+        import trio
+        try:
+            with trio.fail_after(10):
+                remote_transport_id = _peer_text(stream.muxed_conn.peer_id)
+                hello = await _read_frame(stream)
+                remote = _verify_document(hello, expected_peer_id=remote_transport_id)
+            if consent is not True:
+                await _write_frame(stream, {"type": "error", "code": "LOCAL_CONSENT_DISABLED"})
+                return
+            nonce = secrets.token_hex(32)
+            local_peer_id = _peer_text(host.get_id())
+            negotiated = sorted(set(local_capabilities) & set(remote["capabilities"]))
+            await _write_frame(stream, _hello(
+                key, local_peer_id, local_capabilities, nonce,
+                challenge=hello["nonce"], consent=True,
+            ))
+            # A reasoning task is a separate, bounded frame and only runs
+            # through the explicitly supplied local handler.
+            try:
+                with trio.fail_after(10):
+                    request = await _read_frame(stream)
+            except ValueError as exc:
+                if str(exc) == "P2P_STREAM_EOF":
+                    return
+                raise
+            if request.get("type") != "reasoning.request":
+                await _write_frame(stream, {"type": "error", "code": "UNSUPPORTED_MESSAGE"})
+                return
+            capability = request.get("capability")
+            prompt = request.get("prompt")
+            if (not isinstance(capability, str)
+                    or capability not in REASONING_CAPABILITIES
+                    or capability not in negotiated
+                    or capability not in local_capabilities
+                    or reasoning_handler is None
+                    or not isinstance(prompt, str) or not 1 <= len(prompt) <= 16000):
+                await _write_frame(stream, {"type": "error", "code": "CAPABILITY_NOT_AVAILABLE"})
+                return
+            result = reasoning_handler({
+                "prompt": prompt,
+                "model": str(request.get("model", ""))[:120],
+                "request_id": str(request.get("request_id", ""))[:80],
+                "remote_node_id": remote["node_id"],
+                "capability": capability,
+            })
+            if inspect.isawaitable(result):
+                with trio.fail_after(65):
+                    result = await result
+            if not isinstance(result, dict):
+                raise ValueError("P2P_REASONING_HANDLER_INVALID_RESULT")
+            safe_result = {
+                "type": "reasoning.response",
+                "request_id": str(request.get("request_id", ""))[:80],
+                "node_id": _node_identity(key)[0],
+                "result": str(result.get("content", ""))[:24000],
+                "model": str(result.get("model", ""))[:120],
+                "usage": result.get("usage") if isinstance(result.get("usage"), dict) else {},
+            }
+            await _write_frame(stream, safe_result)
+        except Exception:
+            try:
+                await _write_frame(stream, {"type": "error", "code": "PEER_PROTOCOL_REJECTED"})
+            except Exception:
+                pass
+        finally:
+            try:
+                await stream.close()
+            except Exception:
+                pass
+
+    return handle
+
+
+async def request_reasoning(host: Any, peer_id: Any, key: Ed25519PrivateKey,
+                            capabilities: list[str], *, prompt: str, consent: bool = False,
+                            model: str = "", capability: str = "llm.reasoning") -> dict[str, Any]:
+    """Request one bounded reasoning operation from a mutually verified peer."""
+    if not isinstance(prompt, str) or not 1 <= len(prompt) <= 16000:
+        raise ValueError("P2P_REASONING_PROMPT_INVALID")
+    if capability not in REASONING_CAPABILITIES:
+        raise ValueError("P2P_REASONING_CAPABILITY_INVALID")
+    stream, attestation = await open_verified_stream(
+        host, peer_id, key, capabilities, consent=consent,
+    )
+    try:
+        if capability not in attestation["negotiated_capabilities"]:
+            raise ValueError("P2P_REASONING_CAPABILITY_NOT_NEGOTIATED")
+        request_id = secrets.token_hex(16)
+        await _write_frame(stream, {
+            "type": "reasoning.request",
+            "request_id": request_id,
+            "capability": capability,
+            "model": str(model)[:120],
+            "prompt": prompt,
+        })
+        response = await _read_frame(stream)
+        if response.get("type") != "reasoning.response":
+            raise ValueError(str(response.get("code", "P2P_REASONING_FAILED")))
+        if response.get("request_id") != request_id:
+            raise ValueError("P2P_REASONING_REQUEST_ID_MISMATCH")
+        return {"attestation": attestation, "response": response}
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
+
+
+def register_protocol(host: Any, key: Ed25519PrivateKey,
+                      capabilities: list[str], *, consent: bool = False,
+                      reasoning_handler: ReasoningHandler | None = None) -> None:
+    """Register /iao/federation/1.0.0 on a running libp2p host."""
+    host.set_stream_handler(
+        PROTOCOL_ID,
+        make_stream_handler(
+            host, key, capabilities, consent=consent,
+            reasoning_handler=reasoning_handler,
+        ),
+    )

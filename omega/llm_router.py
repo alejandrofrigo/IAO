@@ -73,6 +73,8 @@ def providers():
     try:
         from omega.federation_llm import providers as federated_providers
         local.extend(federated_providers())
+        from omega.federation_libp2p_llm import providers as native_federated_providers
+        local.extend(native_federated_providers())
     except Exception:
         # Federation degradation must not disable independently configured models.
         pass
@@ -149,6 +151,9 @@ def _request(provider, messages, timeout):
     if provider.get("transport") == "federation-pinned-https":
         from omega.federation_llm import request as federated_request
         return federated_request(provider, messages, timeout)
+    if provider.get("transport") == "federation-libp2p":
+        from omega.federation_libp2p_llm import request as native_federated_request
+        return native_federated_request(provider, messages, timeout)
     url = provider["url"].rstrip("/") + "/chat/completions"
     key_env = provider.get("key_env", "")
     key = _secret_value(key_env) if key_env else ""
@@ -190,13 +195,32 @@ def chat_with_metadata(messages, timeout=25):
 
     federated = [
         item for item in candidates
+        if item.get("transport") in {
+            "federation-pinned-https", "federation-libp2p",
+        }
+    ]
+    http_federated = [
+        item for item in federated
         if item.get("transport") == "federation-pinned-https"
+    ]
+    native_federated = [
+        item for item in federated
+        if item.get("transport") == "federation-libp2p"
     ]
     distinct_peers = {item.get("peer_id") for item in federated}
     if len(distinct_peers) >= 2:
+        peer_results = []
         try:
-            from omega.federation_llm import collaborate
-            peer_results = collaborate(messages, federated, timeout=timeout, max_peers=3)
+            if len({item.get("peer_id") for item in http_federated}) >= 2:
+                from omega.federation_llm import collaborate
+                peer_results = collaborate(
+                    messages, http_federated, timeout=timeout, max_peers=3,
+                )
+            elif len({item.get("peer_id") for item in native_federated}) >= 2:
+                from omega.federation_libp2p_llm import collaborate
+                peer_results = collaborate(
+                    messages, native_federated, timeout=timeout, max_peers=3,
+                )
         except Exception:
             peer_results = []
         if len(peer_results) >= 2:
@@ -223,7 +247,9 @@ def chat_with_metadata(messages, timeout=25):
             ]
             local_candidates = [
                 item for item in candidates
-                if item.get("transport") != "federation-pinned-https"
+                if item.get("transport") not in {
+                    "federation-pinned-https", "federation-libp2p",
+                }
             ]
             for local in local_candidates:
                 try:
@@ -330,7 +356,9 @@ def synthesize(messages, timeout=25):
     """Synthesize supplied peer evidence using a local coordinator model only."""
     candidates = [
         item for item in providers()
-        if item.get("transport") != "federation-pinned-https"
+        if item.get("transport") not in {
+            "federation-pinned-https", "federation-libp2p",
+        }
     ]
     if not candidates:
         raise RuntimeError("IAO_NO_LOCAL_SYNTHESIS_PROVIDER")
