@@ -22,7 +22,10 @@ Render, Cloudflare, or a hosted application platform.
 - Legacy direct-HTTPS discovery and automatic federation admission are disabled
   in this Tor-only profile. The API's external discovery worker remains disabled
   until an operator pins at least one independently verified onion directory;
-  the P2P node dials only the explicit onion/PeerID bootstrap list.
+  the P2P node dials only the explicit onion/PeerID bootstrap list. The operator
+  can add verified onion directory URLs to `/etc/iaogpt/network-discovery.json`
+  and separately set `IAO_EXTERNAL_NETWORK_ENABLED=true` in the API unit only
+  after validating the directory signing keys and Tor SOCKS connectivity.
 - Tor publishes an onion hostname in
   `/var/lib/tor/iaogpt/hostname`. Configure that value in
   `IAO_P2P_PUBLIC_MULTIADDR` after independently checking the PeerID and
