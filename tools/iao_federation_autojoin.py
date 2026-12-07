@@ -106,8 +106,27 @@ def _atomic_save(path: Path, data: dict) -> None:
     os.chmod(path, 0o600)
 
 
+def run_p2p_discovery() -> dict:
+    """Refresh the outbound Kademlia inventory; this is not federation trust."""
+    try:
+        from omega.libp2p_discovery import discover_sync
+        result = discover_sync(timeout=20)
+        return {
+            "status": result.get("status", "UNKNOWN"),
+            "connected_bootstrappers": result.get("connected_bootstrappers", 0),
+            "routing_peers_discovered": result.get("routing_peers_discovered", 0),
+            "persisted_new_peers": result.get("persisted_new_peers", 0),
+            "enrollment_performed": False,
+            "capabilities_granted": [],
+        }
+    except Exception as exc:
+        return {"status": "UNAVAILABLE", "error_type": type(exc).__name__,
+                "enrollment_performed": False, "capabilities_granted": []}
+
+
 def run_once() -> dict:
     discovery = discovery_runtime.cycle()
+    p2p_dht = run_p2p_discovery()
     merged = _merge_discovered_candidates()
     _atomic_save(AUTOJOIN_REGISTRY, merged["data"])
 
@@ -121,6 +140,7 @@ def run_once() -> dict:
             "enrolled": 0,
             "failed": 0,
             "automatic_enrollment_performed": False,
+            "p2p_dht": p2p_dht,
         }
     else:
         node = federation_runtime.make_node(policy)
@@ -135,10 +155,7 @@ def run_once() -> dict:
                 1 for peer in node.peers.values()
                 if isinstance(peer, dict) and not peer.get("revoked", False)
             ),
-            "p2p_dht": {
-                "status": "NOT_RUN",
-                "note": "Kademlia inventory is not yet a signed federation handshake",
-            },
+            "p2p_dht": p2p_dht,
         }
 
     temporary = REPORT.with_suffix(".tmp")
