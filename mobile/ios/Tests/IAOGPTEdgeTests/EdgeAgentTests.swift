@@ -3,6 +3,41 @@ import CryptoKit
 @testable import IAOGPTEdge
 
 final class EdgeAgentTests: XCTestCase {
+
+    func testVerifiesSignedReplicaReceiptAndRejectsBindingChanges() throws {
+        let privateKey = try Curve25519.Signing.PrivateKey(rawRepresentation: Data(repeating: 19, count: 32))
+        let publicKey = privateKey.publicKey.rawRepresentation
+        let publicHex = publicKey.map { String(format: "%02x", $0) }.joined()
+        let peerID = SHA256.hash(data: publicKey).map { String(format: "%02x", $0) }.joined()
+        let manifestID = String(repeating: "a", count: 64)
+        let shardHash = String(repeating: "b", count: 64)
+        let body: [String: Any] = [
+            "schema": "iaogpt-edge-replica-receipt",
+            "version": 1,
+            "manifest_id": manifestID,
+            "shard_index": 2,
+            "shard_sha256": shardHash,
+            "peer_id": peerID,
+            "public_key": publicHex,
+            "stored_at": 1_800_000_000
+        ]
+        let canonical = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
+        var message = Data("IAOGPT_EDGE_REPLICA_RECEIPT_V1\\0".utf8)
+        message.append(canonical)
+        let signature = try privateKey.signature(for: message)
+        var receipt = body
+        receipt["signature"] = signature.map { String(format: "%02x", $0) }.joined()
+
+        XCTAssertTrue(EdgeReplicaReceiptVerifier.verify(
+            receipt, expectedPublicKeyHex: publicHex, expectedManifestID: manifestID,
+            expectedShardIndex: 2, expectedShardSHA256: shardHash, expectedPeerID: peerID
+        ))
+        XCTAssertFalse(EdgeReplicaReceiptVerifier.verify(
+            receipt, expectedPublicKeyHex: publicHex, expectedManifestID: manifestID,
+            expectedShardIndex: 3, expectedShardSHA256: shardHash, expectedPeerID: peerID
+        ))
+    }
+
     func testFrameRoundTrip() throws {
         let encoded = try EdgeProtocolFrame.encode(["type": "edge.shard.fetch", "shard_index": 2])
         let decoded = try EdgeProtocolFrame.decode(encoded)
