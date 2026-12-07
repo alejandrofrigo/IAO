@@ -164,7 +164,7 @@ def test_owner_signed_revocation_cancels_pending_assignments(tmp_path):
     revocation = {
         **body,
         "signature": target.sign(
-            b"IAOGPT_EDGE_RESOURCE_REVOCATION_V1\\0" + canonical_json(body)
+            b"IAOGPT_EDGE_RESOURCE_REVOCATION_V1\0" + canonical_json(body)
         ).hex(),
     }
     assert issuer.revoke_participant(revocation)["status"] == "REVOKED"
