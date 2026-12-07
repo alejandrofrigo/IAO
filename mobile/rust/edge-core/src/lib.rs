@@ -206,6 +206,12 @@ mod tests {
             encoded.clone(), public_hex.clone(), manifest_id, 3,
             shard_hash.clone(), peer_id.clone()
         ));
+        let wrong_peer_id = libp2p::identity::Keypair::generate_ed25519()
+            .public().to_peer_id().to_string();
+        assert!(!verify_replica_receipt(
+            encoded.clone(), public_hex.clone(), "a".repeat(64), 2,
+            shard_hash.clone(), wrong_peer_id
+        ));
         receipt["shard_sha256"] = serde_json::Value::String("c".repeat(64));
         assert!(!verify_replica_receipt(
             serde_json::to_string(&receipt).unwrap(), public_hex, "a".repeat(64), 2,
