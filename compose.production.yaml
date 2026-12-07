@@ -115,7 +115,18 @@ services:
       IAO_FEDERATION_TOR_ONLY: "true"
       IAO_TOR_SOCKS_HOST: 127.0.0.1
       IAO_TOR_SOCKS_PORT: "9050"
-      p2p-node:
+    volumes:
+      - iao-state:/var/lib/iao
+      - /etc/iao/llm-providers.json:/home/iao/.config/iao/llm-providers.json:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      tor:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+  p2p-node:
     # Independent libp2p DHT participant. This is a peer, not the API coordinator.
     build:
       context: .
@@ -146,17 +157,7 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
-volumes:
-      - iao-state:/var/lib/iao
-      - /etc/iao/llm-providers.json:/home/iao/.config/iao/llm-providers.json:ro
-    depends_on:
-      api:
-        condition: service_healthy
-      tor:
-        condition: service_healthy
-    security_opt:
-      - no-new-privileges:true
-    cap_drop: [ALL]
+
 volumes:
   iao-state:
     external: true
