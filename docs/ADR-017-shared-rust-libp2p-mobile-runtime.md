@@ -96,3 +96,11 @@ This is still not an end-to-end production proof: CI must pass, Android/iOS bind
 - Added an explicit owner/operator-supplied bootstrap peer multiaddress API. The peer address is added to the Kademlia routing table and triggers DHT bootstrap; no mandatory central rendezvous service is introduced.
 - Android exposes the bootstrap operation through the Rust transport wrapper.
 - This is a DHT bootstrap primitive, not yet full provider discovery or a resilient bootstrap mesh. A network needs reachable, independently operated peers supplied through trusted configuration; discovery results and replication must still be authenticated and receipt-verified.
+
+
+## Restart-safe provider recovery hardening (2026-12-07)
+
+- The mobile Rust shard store now scans its persisted manifest inventory after reconnecting to the libp2p network and re-announces only locally present shards whose ciphertext digest and byte length still match.
+- Before re-announcement, the inventory check recomputes the manifest identifier, enforces the encrypted-shard schema and storage-only policy flags, checks the owner-pinned publisher key, and verifies the Ed25519 manifest signature using the same domain separator as the store path.
+- Kademlia provider records remain in a MemoryStore. Recovery is therefore performed by the node re-announcing its verified local inventory after it reconnects; this is not durable global DHT state and depends on reaching peers.
+- Regression coverage now includes reopening the local store and rejecting a tampered signed manifest. CI for this exact revision remains pending; no mobile device or independent-network test is claimed.
