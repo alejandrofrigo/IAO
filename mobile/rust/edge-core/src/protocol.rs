@@ -55,7 +55,7 @@ async fn read_json<T: AsyncRead + Unpin>(io: &mut T) -> io::Result<serde_json::V
     }
     let mut body = vec![0u8; length];
     io.read_exact(&mut body).await?;
-    let value = serde_json::from_slice(&body)
+    let value: serde_json::Value = serde_json::from_slice(&body)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "P2P_FRAME_JSON_INVALID"))?;
     if !value.is_object() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "P2P_FRAME_JSON_INVALID"));
