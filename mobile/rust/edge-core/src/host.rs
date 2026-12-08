@@ -1170,6 +1170,43 @@ mod tests {
     }
 
     #[test]
+    fn two_nodes_complete_authenticated_peer_admission_without_storage_consent() {
+        let node_a = EdgeNode::new(vec![61u8; 32]).unwrap();
+        let node_b = EdgeNode::new(vec![62u8; 32]).unwrap();
+        let status_b = node_b.start_node().expect("second P2P node starts");
+        let _status_a = node_a.start_node().expect("first P2P node starts");
+
+        let tcp_address = status_b.listen_address
+            .split(" ; ")
+            .find(|address| address.contains("/tcp/"))
+            .expect("TCP listener address is published")
+            .replace("/ip4/0.0.0.0/", "/ip4/127.0.0.1/");
+        let target = format!("{tcp_address}/p2p/{}", status_b.peer_id);
+        node_a.bootstrap_peer(target).expect("first node dials second PeerID");
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while node_a.status().active_connections == 0 && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(node_a.status().active_connections > 0, "libp2p connection must be established");
+
+        let network_id = crate::self_certifying::derive_mesh_network_id(
+            MESH_GENESIS_MANIFEST.to_owned()
+        ).unwrap();
+        let nonce = "c".repeat(64);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let descriptor = node_a.authenticate_peer_identity(
+            status_b.peer_id.clone(), network_id, nonce, now
+        ).expect("peer self-certification succeeds without shard-storage consent");
+        let parsed: serde_json::Value = serde_json::from_str(&descriptor).unwrap();
+        assert_eq!(parsed["peer_id"].as_str(), Some(status_b.peer_id.as_str()));
+
+        node_a.stop_node().unwrap();
+        node_b.stop_node().unwrap();
+    }
+
+    #[test]
     fn peer_hello_accepts_only_the_compiled_mesh_genesis_id() {
         let expected = crate::self_certifying::derive_mesh_network_id(
             MESH_GENESIS_MANIFEST.to_owned()
