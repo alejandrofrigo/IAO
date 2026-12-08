@@ -259,13 +259,14 @@ impl EdgeNode {
         let canonical = canonical_bootstrap_address(&multiaddr)
             .ok_or(EdgeNodeError::InvalidMultiaddr)?;
         let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+        let command_tx = state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?;
         if let Some(path) = self.peer_cache_path.lock().map_err(|_| EdgeNodeError::DialFailed)?.as_ref() {
             if !persist_bootstrap_address(path, &canonical) {
                 return Err(EdgeNodeError::DialFailed);
             }
         }
-        state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?
-            .send(HostCommand::Bootstrap(canonical)).map_err(|_| EdgeNodeError::DialFailed)
+        command_tx.send(HostCommand::Bootstrap(canonical))
+            .map_err(|_| EdgeNodeError::DialFailed)
     }
 
     /// Find authenticated libp2p providers advertising a manifest shard in the DHT.
