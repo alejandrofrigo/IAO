@@ -1,0 +1,46 @@
+name: IAOGPT Rust format repair and verification
+
+on:
+  push:
+    branches:
+      - feat/self-certifying-open-peer-admission-20261207
+    paths:
+      - "mobile/rust/edge-core/**"
+      - ".github/workflows/rust-format-maintenance.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  format-and-verify:
+    if: github.ref == 'refs/heads/feat/self-certifying-open-peer-admission-20261207'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR source branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Format Rust sources
+        run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml
+      - name: Verify formatting
+        run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
+      - name: Run Rust unit and two-node libp2p integration tests
+        run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets
+      - name: Check optimized library
+        run: cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release
+      - name: Build standalone P2P node
+        run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node
+      - name: Commit verified rustfmt changes to PR branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then
+            echo "Rust sources already formatted"
+          else
+            git add mobile/rust/edge-core
+            git commit -m "style: format Rust P2P edge core"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
