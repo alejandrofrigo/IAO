@@ -267,6 +267,30 @@ impl EdgeNode {
     }
 
 
+    /// Perform an authenticated, challenge-bound peer identity exchange.
+    /// A valid self-signature yields provisional identity only, never capabilities.
+    pub fn authenticate_peer_identity(
+        &self, peer_id: String, network_id: String, nonce: String, now: i64,
+    ) -> Result<String, EdgeNodeError> {
+        if network_id.len() != 64 || nonce.len() < 32 || nonce.len() > 128 {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let request = serde_json::json!({
+            "type":"edge.peer.hello", "network_id":network_id,
+            "nonce":nonce, "protocol_version":"1.0"
+        }).to_string();
+        let response = self.request_peer(peer_id, request)?;
+        let value: serde_json::Value = serde_json::from_str(&response).map_err(|_| EdgeNodeError::DialFailed)?;
+        let descriptor = value.get("descriptor").and_then(|v|v.as_str()).ok_or(EdgeNodeError::DialFailed)?;
+        if value.get("type").and_then(|v|v.as_str()) != Some("edge.peer.identity")
+            || !crate::self_certifying::verify_self_signed_peer_descriptor(
+                descriptor.to_owned(), network_id, nonce, now,
+            ) {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        Ok(descriptor.to_owned())
+    }
+
     fn request_peer(&self, peer_id: String, request_json: String) -> Result<String, EdgeNodeError> {
         let request: serde_json::Value = serde_json::from_str(&request_json)
             .map_err(|_| EdgeNodeError::DialFailed)?;
@@ -393,6 +417,24 @@ fn handle_edge_request(
     use ed25519_dalek::{Signer, SigningKey, Signature, Verifier, VerifyingKey};
     use sha2::{Digest, Sha256};
 
+    if request.get("type").and_then(|v|v.as_str()) == Some("edge.peer.hello") {
+        let Some(network_id) = request.get("network_id").and_then(|v|v.as_str()) else {
+            return serde_json::json!({"type":"error","code":"PEER_HELLO_NETWORK_ID_REQUIRED"});
+        };
+        let Some(nonce) = request.get("nonce").and_then(|v|v.as_str()) else {
+            return serde_json::json!({"type":"error","code":"PEER_HELLO_NONCE_REQUIRED"});
+        };
+        let protocol = request.get("protocol_version").and_then(|v|v.as_str()).unwrap_or("1.0");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+        let descriptor = crate::self_certifying::create_self_signed_peer_descriptor(
+            identity_seed.to_vec(), network_id.to_owned(), protocol.to_owned(),
+            now, now + 300, nonce.to_owned(), true, false, 0,
+        );
+        return match descriptor {
+            Ok(descriptor) => serde_json::json!({"type":"edge.peer.identity","descriptor":descriptor}),
+            Err(_) => serde_json::json!({"type":"error","code":"PEER_IDENTITY_DESCRIPTOR_FAILED"}),
+        };
+    }
     let Some(config) = storage.lock().ok().and_then(|v| v.clone()) else {
         return serde_json::json!({"type":"error","code":"EDGE_REPLICATION_UNAVAILABLE"});
     };
