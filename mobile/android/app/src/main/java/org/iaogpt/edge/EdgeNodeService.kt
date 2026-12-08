@@ -11,6 +11,7 @@ import android.net.wifi.WifiManager
 import java.io.File
 import java.util.ArrayList
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
@@ -39,6 +40,10 @@ class EdgeNodeService : Service() {
     private var torBridge: TorOnionPeerBridge? = null
     private val consentHandler = Handler(Looper.getMainLooper())
     private var consentExpiryCheck: Runnable? = null
+    private var peerAdmissionSweep: Runnable? = null
+    // Long.MAX_VALUE marks a peer whose signed IAOGPT descriptor was verified.
+    // Failed attempts are retried after a bounded cooldown.
+    private val peerAdmissionAttempts = ConcurrentHashMap<String, Long>()
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -50,7 +55,7 @@ class EdgeNodeService : Service() {
         super.onCreate()
         identity = EdgeIdentityStore(this)
         transport = RustEdgeP2PTransport(identity)
-        transport.configurePeerCache(File(filesDir, "iaogpt-bootstrap-peers.txt").absolutePath)
+        transport.configurePeerCache(File(filesDir, "iaogpt-admitted-bootstrap-peers-v2.txt").absolutePath)
         participation = EdgeParticipationController(this, transport)
         createNotificationChannel()
         ContextCompat.registerReceiver(
@@ -119,8 +124,8 @@ class EdgeNodeService : Service() {
                 val addresses = intent?.getStringArrayListExtra(EXTRA_MULTIADDRESSES)?.toList().orEmpty()
                 try {
                     val accepted = transport.bootstrapPeers(addresses)
-                    addresses.distinct().forEach(::authenticatePeerInBackground)
-                    publishStatus(message = "Lote de $accepted pares bootstrap independientes enviado; validando identidades criptográficas.")
+                    schedulePeerAdmissionSweep()
+                    publishStatus(message = "Lote de $accepted pares bootstrap independientes enviado; la admisión criptográfica se ejecutará al establecer cada conexión.")
                 } catch (failure: Exception) {
                     publishStatus(error = failure.message ?: "EDGE_BOOTSTRAP_BATCH_FAILED")
                 }
@@ -145,12 +150,12 @@ class EdgeNodeService : Service() {
                         val bridge = torBridge ?: TorOnionPeerBridge().also { torBridge = it }
                         val localMultiaddress = bridge.dial(address, transport)
                         publishStatus(message = "Conexión onion enviada por Tor SOCKS5 mediante $localMultiaddress; verificando identidad criptográfica del par.")
-                        authenticatePeerInBackground(localMultiaddress)
+                        schedulePeerAdmissionSweep()
                     } else {
                         require(address.contains("/p2p/")) { "MULTIADDRESS_WITH_PEER_ID_REQUIRED" }
                         transport.bootstrapPeer(address)
                         publishStatus(message = "Solicitud de conexión P2P enviada; verificando identidad criptográfica del par.")
-                        authenticatePeerInBackground(address)
+                        schedulePeerAdmissionSweep()
                     }
                 } catch (failure: Exception) {
                     publishStatus(error = failure.message ?: "EDGE_DIAL_FAILED")
@@ -178,11 +183,43 @@ class EdgeNodeService : Service() {
         }
     }
 
-    /** Exchange a fresh challenge over the authenticated libp2p channel; no bootstrap identity is trusted. */
-    private fun authenticatePeerInBackground(multiaddress: String) {
-        val peerId = multiaddress.substringAfterLast("/p2p/", "").substringBefore("/")
-        if (peerId.isBlank()) {
-            publishStatus(error = "PEER_ID_REQUIRED_FOR_SELF_CERTIFYING_ADMISSION")
+    /**
+     * Sweep only established connections. Dial/bootstrap commands are asynchronous;
+     * challenging before ConnectionEstablished races the request-response channel.
+     */
+    private fun schedulePeerAdmissionSweep() {
+        if (!nodeReady || !participation.isNetworkConsentActive()) return
+        peerAdmissionSweep?.let(consentHandler::removeCallbacks)
+        val sweep = object : Runnable {
+            override fun run() {
+                if (!nodeReady || !participation.isNetworkConsentActive()) {
+                    peerAdmissionSweep = null
+                    return
+                }
+                val status = runCatching { transport.status() }.getOrNull()
+                status?.connectedPeerIds.orEmpty()
+                    .asSequence()
+                    .filter { it.isNotBlank() && it != status?.peerId }
+                    .distinct()
+                    .take(16)
+                    .forEach(::authenticatePeerInBackground)
+                consentHandler.postDelayed(this, PEER_ADMISSION_SWEEP_MS)
+            }
+        }
+        peerAdmissionSweep = sweep
+        consentHandler.post(sweep)
+    }
+
+    /** Challenge a connected peer; only a verified network-bound signature admits it to the durable seed cache. */
+    private fun authenticatePeerInBackground(peerId: String) {
+        if (peerId.isBlank()) return
+        val now = System.currentTimeMillis()
+        val previous = peerAdmissionAttempts[peerId]
+        if (previous == Long.MAX_VALUE) return
+        if (previous != null && now - previous < PEER_ADMISSION_RETRY_MS) return
+        if (previous == null) {
+            if (peerAdmissionAttempts.putIfAbsent(peerId, now) != null) return
+        } else if (!peerAdmissionAttempts.replace(peerId, previous, now)) {
             return
         }
         Thread({
@@ -190,11 +227,13 @@ class EdgeNodeService : Service() {
                 val nonce = ByteArray(32).also(SecureRandom()::nextBytes)
                     .joinToString("") { "%02x".format(it) }
                 val networkId = transport.networkId()
-                val now = System.currentTimeMillis() / 1000
-                transport.authenticatePeerIdentity(peerId, networkId, nonce, now)
-                publishStatus(message = "Identidad Ed25519 verificada para $peerId en la red local; par admitido provisionalmente, sin permisos adicionales.")
+                val issuedAt = System.currentTimeMillis() / 1000
+                transport.authenticatePeerIdentity(peerId, networkId, nonce, issuedAt)
+                peerAdmissionAttempts[peerId] = Long.MAX_VALUE
+                publishStatus(message = "Identidad Ed25519 y pertenencia a la red IAOGPT verificadas para $peerId; admitido sin permisos adicionales.")
             } catch (failure: Exception) {
-                publishStatus(error = "PEER_SELF_CERTIFICATION_FAILED: ${failure.message ?: "unknown"}")
+                peerAdmissionAttempts[peerId] = System.currentTimeMillis()
+                publishStatus(error = "PEER_SELF_CERTIFICATION_FAILED ($peerId): ${failure.message ?: "unknown"}")
             }
         }, "iaogpt-peer-self-certification").apply { isDaemon = true }.start()
     }
@@ -412,6 +451,8 @@ class EdgeNodeService : Service() {
         const val EXTRA_CONNECTED_PEERS = "connected_peer_ids"
         private const val CHANNEL_ID = "iaogpt_edge_node"
         private const val NOTIFICATION_ID = 8701
+        private const val PEER_ADMISSION_SWEEP_MS = 15_000L
+        private const val PEER_ADMISSION_RETRY_MS = 60_000L
 
         fun start(context: Context) {
             val intent = Intent(context, EdgeNodeService::class.java).setAction(ACTION_START)
