@@ -288,7 +288,7 @@ impl EdgeNode {
 
     /// Enable a relay circuit using an explicitly supplied independent relay peer.
     pub fn enable_relay(&self, relay_multiaddr: String) -> Result<(), EdgeNodeError> {
-        let address = Multiaddr::from_str(&relay_multiaddr).map_err(|_| EdgeNodeError::InvalidMultiaddr)?;
+        Multiaddr::from_str(&relay_multiaddr).map_err(|_| EdgeNodeError::InvalidMultiaddr)?;
         if !relay_multiaddr.contains("/p2p/") { return Err(EdgeNodeError::InvalidMultiaddr); }
         let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
         state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?
@@ -996,7 +996,7 @@ async fn run_swarm(
             event = swarm.select_next_some() => {
                 match event {
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
-                        peer, message: request_response::Message::Request { request, channel, .. }, ..
+                        peer: _, message: request_response::Message::Request { request, channel, .. }, ..
                     })) => {
                         let response = handle_edge_request(request, &local_peer_id, &identity_seed, &storage);
                         if response.get("type").and_then(|v| v.as_str()) == Some("edge.shard.receipt") {
