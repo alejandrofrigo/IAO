@@ -63,6 +63,11 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
         checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.bootstrapPeer(multiaddress)
     }
 
+    /** Add multiple independent public bootstrap peers after validating the whole batch. */
+    @Synchronized
+    fun bootstrapPeers(multiaddresses: List<String>): UInt =
+        checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.bootstrapPeers(multiaddresses)
+
     /** Requests a circuit-relay v2 reservation through an owner-selected relay peer. */
     @Synchronized
     fun enableRelay(multiaddress: String) {
