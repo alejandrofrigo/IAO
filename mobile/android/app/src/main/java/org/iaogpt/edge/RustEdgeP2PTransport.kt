@@ -4,6 +4,8 @@ import uniffi.iaogpt_mobile_edge_core.EdgeNode
 import uniffi.iaogpt_mobile_edge_core.EdgeNodeStatus
 import uniffi.iaogpt_mobile_edge_core.verifyReplicaReceipt as verifyReplicaReceiptNative
 import uniffi.iaogpt_mobile_edge_core.deriveMeshNetworkId
+import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Android bridge to the shared Rust libp2p Swarm.
@@ -18,6 +20,7 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
     }
 
     private var node: EdgeNode? = null
+    private var peerCacheFile: File? = null
 
     @Synchronized
     fun start(): EdgeNodeStatus {
@@ -25,13 +28,66 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
         val seed = identity.loadOrCreateSeed()
         val host = EdgeNode(seed)
         return try {
-            host.startNode().also { node = host }
+            val status = host.startNode()
+            node = host
+            // Replay explicitly pinned direct bootstrap peers. Tor's ephemeral
+            // loopback bridge remains dial()-only and is never persisted.
+            loadBootstrapPeers().forEach { address ->
+                runCatching { host.bootstrapPeer(address) }
+            }
+            status
         } catch (error: Exception) {
             runCatching { host.stopNode() }
             throw error
         } finally {
             seed.fill(0)
         }
+    }
+
+    @Synchronized
+    fun configurePeerCache(path: String) {
+        require(path.startsWith("/")) { "EDGE_PEER_CACHE_PATH_MUST_BE_ABSOLUTE" }
+        peerCacheFile = File(path).canonicalFile
+    }
+
+    private fun loadBootstrapPeers(): List<String> {
+        val file = peerCacheFile ?: return emptyList()
+        if (!file.isFile || !file.canRead()) return emptyList()
+        return file.readLines().asSequence()
+            .map(String::trim)
+            .filter(::isCanonicalBootstrapHint)
+            .distinct()
+            .take(MAX_CACHED_BOOTSTRAP_PEERS)
+            .toList()
+    }
+
+    private fun persistBootstrapPeer(address: String) {
+        if (!isCanonicalBootstrapHint(address)) return
+        val file = peerCacheFile ?: return
+        val peers = (loadBootstrapPeers() + address).distinct()
+        if (peers.size > MAX_CACHED_BOOTSTRAP_PEERS) {
+            throw IllegalStateException("EDGE_BOOTSTRAP_CACHE_FULL")
+        }
+        val parent = file.parentFile ?: throw IllegalStateException("EDGE_BOOTSTRAP_CACHE_PARENT_MISSING")
+        check(parent.isDirectory || parent.mkdirs()) { "EDGE_BOOTSTRAP_CACHE_DIRECTORY_FAILED" }
+        val temporary = File.createTempFile(".iaogpt-peers-", ".tmp", parent)
+        try {
+            FileOutputStream(temporary).use { output ->
+                output.write((peers.joinToString("\n") + "\n").toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            check(temporary.renameTo(file)) { "EDGE_BOOTSTRAP_CACHE_ATOMIC_RENAME_FAILED" }
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    private fun isCanonicalBootstrapHint(address: String): Boolean {
+        if (address.length !in 1..512 || address.any(Char::isWhitespace)) return false
+        val peerId = address.substringAfterLast("/p2p/", "")
+        if (peerId.isBlank() || !peerId.matches(Regex("^[A-Za-z0-9]{20,120}$"))) return false
+        return address.contains("/ip4/") || address.contains("/ip6/") ||
+            address.contains("/dns/") || address.contains("/dns4/") || address.contains("/dns6/")
     }
 
     /** Derive the shared protocol network identifier from the canonical genesis manifest. */
@@ -48,7 +104,9 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
 
     @Synchronized
     fun bootstrapPeer(multiaddress: String) {
-        checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.bootstrapPeer(multiaddress)
+        val current = checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }
+        current.bootstrapPeer(multiaddress)
+        persistBootstrapPeer(multiaddress)
     }
 
     /** Requests a circuit-relay v2 reservation through an owner-selected relay peer. */
@@ -125,4 +183,5 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
             node = null
         }
     }
+    private companion object { const val MAX_CACHED_BOOTSTRAP_PEERS = 32 }
 }
