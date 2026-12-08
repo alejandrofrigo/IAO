@@ -1184,3 +1184,41 @@ mod tests {
         ));
     }
 }
+
+
+#[cfg(test)]
+mod peer_admission_tests {
+    use super::*;
+    #[test]
+    fn hello_is_signed_without_storage_and_bound_to_nonce_and_libp2p_identity() {
+        let seed = [11u8; 32];
+        let mut libp2p_seed = seed;
+        let keypair = identity::Keypair::ed25519_from_bytes(&mut libp2p_seed).unwrap();
+        let local_peer = keypair.public().to_peer_id();
+        let network_id = "a".repeat(64);
+        let nonce = "b".repeat(64);
+        let request = serde_json::json!({
+            "type":"edge.peer.hello",
+            "network_id":network_id,
+            "nonce":nonce,
+            "protocol_version":"1.0"
+        });
+        let response = handle_edge_request(
+            request, &local_peer, &seed, &Arc::new(Mutex::new(None))
+        );
+        assert_eq!(response.get("type").and_then(|v|v.as_str()), Some("edge.peer.identity"));
+        let descriptor = response.get("descriptor").and_then(|v|v.as_str()).unwrap();
+        assert!(crate::self_certifying::verify_self_signed_peer_descriptor(
+            descriptor.to_owned(), network_id.clone(), nonce.clone(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+        ));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(descriptor).unwrap().get("peer_id").and_then(|v|v.as_str()),
+            Some(local_peer.to_string().as_str())
+        );
+        assert!(!crate::self_certifying::verify_self_signed_peer_descriptor(
+            descriptor.to_owned(), network_id, "c".repeat(64),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+        ));
+    }
+}
