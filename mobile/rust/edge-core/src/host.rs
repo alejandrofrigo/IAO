@@ -1169,10 +1169,26 @@ mod tests {
             discovered_peer_address(&public, &peer_id),
             Some(format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer_id}"))
         );
-        let private = Multiaddr::from_str("/ip4/192.168.1.10/tcp/4001").unwrap();
-        assert!(discovered_peer_address(&private, &peer_id).is_none());
+        let root = std::env::temp_dir().join(format!("iaogpt-identify-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let cache = root.join("peers.txt");
+        let learned = discovered_peer_address(&public, &peer_id).unwrap();
+        assert!(persist_bootstrap_address(&cache, &learned));
+        assert_eq!(load_bootstrap_cache(&cache), vec![learned]);
+
+        for private_address in [
+            "/ip4/10.1.2.3/tcp/4001",
+            "/ip4/172.16.0.1/tcp/4001",
+            "/ip4/192.168.1.10/tcp/4001",
+            "/ip6/fd00::1/tcp/4001",
+        ] {
+            let private = Multiaddr::from_str(private_address).unwrap();
+            assert!(discovered_peer_address(&private, &peer_id).is_none());
+        }
         let mismatched = Multiaddr::from_str("/ip4/8.8.8.8/tcp/4001/p2p/12D3KooWBadPeer").unwrap();
         assert!(discovered_peer_address(&mismatched, &peer_id).is_none());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
