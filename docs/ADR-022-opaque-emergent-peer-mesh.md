@@ -87,3 +87,74 @@ Passing source tests is not proof of physical deployment. Worldwide operation ad
 ## 10. Explicit non-claims
 
 This ADR does not create nodes, install applications on third-party phones, provision onion services, fund rewards, or activate a live global network. It defines the protocol contract and engineering gates needed to build and prove that network.
+
+
+## 11. Open self-certifying node admission
+
+The mesh supports permissionless discovery and self-certifying enrollment. No central operator, product-name registry, or manual allowlist is required for a peer to create an identity and request basic participation.
+
+### 11.1 Local identity creation and automatic self-signature
+
+On first start, a node generates its Ed25519 keypair locally using the platform cryptographic provider (Android Keystore where supported). The private key never leaves the device. It derives its libp2p PeerID and creates a canonical node descriptor containing:
+- network_id and supported protocol versions;
+- PeerID and public-key fingerprint;
+- supported transport types and bounded protocol capabilities;
+- software/protocol compatibility claims;
+- resource and consent limits selected locally;
+- creation time, expiry, fresh nonce, and descriptor sequence number.
+
+The node signs the canonical descriptor with its own Ed25519 key automatically. This signature proves control of that key and integrity of the descriptor only. It is not a certificate from a central authority, proof of a unique physical device or human, endorsement by other peers, proof of good behavior, or authorization for privileged capabilities.
+
+### 11.2 Permissionless enrollment state machine
+
+Use explicit, monotonic evidence states:
+1. **DISCOVERED** — an address or PeerID was learned from an untrusted source.
+2. **CHALLENGED** — a fresh nonce challenge was issued over an authenticated session.
+3. **SELF_SIGNED** — the peer returned a valid self-signed descriptor and proof of possession bound to the challenge, network_id, and current session.
+4. **PROVISIONAL** — protocol, quota, message-size, and consent checks passed; the node may exchange only bounded, low-risk protocol messages.
+5. **VERIFIED_CAPABILITY** — a specific capability has passed its own policy checks and may be used within its signed scope and expiry.
+6. **SUSPENDED / REVOKED** — local policy, owner revocation, key compromise evidence, abuse limits, or failed verification blocks further service.
+
+A node can reach SELF_SIGNED and PROVISIONAL without a central approval. No state transition grants more permissions than the node owner explicitly enabled. Reverification is required after key rotation, protocol-critical updates, or suspicious behavior.
+
+### 11.3 Mutual verification, not central certification
+
+Peers validate signatures, challenge freshness, network_id, protocol compatibility, expiry, sequence numbers, and capability scope locally. Each peer independently decides whether to communicate, store ciphertext, relay, or accept a task result. Signed observations and revocations can propagate through gossip and anti-entropy, but remote observations remain evidence to evaluate, not unquestionable commands.
+
+No peer may declare another peer globally trusted merely by signing it. A peer signature is an attributable statement by that peer; it is not a global certificate. Cross-peer endorsements, if used, must be scoped, expiring, attributable, and never replace direct proof of possession.
+
+### 11.4 Sybil resistance and abuse controls
+
+Permissionless identity creation cannot by itself prove one identity per physical device or person. The protocol must therefore assume that an attacker can create many keys. Apply per-connection and per-prefix resource bounds where available, rate limits, bounded pending handshakes, storage quotas, capability-specific work limits, peer-diversity requirements, and reputation/observation decay. Do not treat IP address, onion address, device fingerprint, or a self-signature as proof of unique identity. Do not collect personal identifiers as a shortcut to Sybil resistance.
+
+Critical decisions must use independent-peer quorums with diversity constraints and verifiable provenance, not raw peer counts. A quorum is valid only when its policy, threshold, distinct PeerIDs, and independence assumptions are explicit. If independence cannot be established, report the limitation rather than claiming Sybil resistance.
+
+### 11.5 Automatic signatures and privilege boundaries
+
+Automatic self-signing is allowed for the node's own identity descriptor, session challenges, capability statements within locally enabled permissions, shard receipts after actual hash verification, and task-result provenance for work the node actually performed.
+
+Automatic signatures must never:
+- sign another peer's identity or attest to a physical device/person uniqueness claim;
+- approve software releases, protocol genesis changes, key rotations, or global policy changes unless the key is explicitly authorized by the manifest's threshold governance policy;
+- grant CPU, battery, network, storage, inference, or code-execution permissions beyond the owner's local consent;
+- sign a shard receipt before fetching and verifying the exact ciphertext digest;
+- sign task completion for work not actually executed and evidenced;
+- convert a provisional peer into a privileged peer by self-assertion.
+
+### 11.6 Required implementation and tests
+
+Implement:
+- Android-first Ed25519 key generation/storage and deterministic PeerID derivation;
+- canonical descriptor serialization and automatic self-signature;
+- nonce-bound proof-of-possession tied to network_id and authenticated libp2p session;
+- bounded enrollment state machine with durable local state and revocation;
+- peer-exchange/gossip discovery from multiple replaceable sources;
+- duplicate-key, stale-sequence, replay, network-mismatch, expired-descriptor, malformed-payload, signature-substitution, and key-rotation tests;
+- Sybil-load tests proving that thousands of provisional identities cannot exhaust memory, disk, CPU, or outbound connection budgets;
+- two-device physical qualification showing self-enrollment and verified capability exchange without central registration.
+
+### 11.7 Acceptance criteria
+
+Open enrollment is accepted only when a fresh node can generate its identity, self-sign its descriptor, answer a nonce challenge, reach PROVISIONAL, and exchange bounded protocol messages with an independently operated peer without contacting a central service. It must remain unable to access any capability not explicitly consented to. Tests must demonstrate that replay, impersonation, network mismatch, quota abuse, and privilege escalation are rejected.
+
+This is permissionless protocol admission, not anonymous unlimited resource access and not automatic global trust. Physical deployment still requires real participating devices and evidence from independent network paths.
