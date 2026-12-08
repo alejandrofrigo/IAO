@@ -146,6 +146,10 @@ mod tests {
         let b = derive_mesh_network_id(r#"{"network":"opaque-peer-mesh","crypto":"ed25519","protocol":1}"#.into()).unwrap();
         assert_eq!(a, b);
         assert_eq!(a.len(), 64);
+        assert_eq!(
+            a,
+            "53a5f441c22e9890a61bd636a696b277a7af6980f0dfe2552910b9327edec4f4"
+        );
     }
 
     #[test]
