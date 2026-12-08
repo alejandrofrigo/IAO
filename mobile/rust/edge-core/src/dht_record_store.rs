@@ -501,7 +501,10 @@ mod tests {
         let reopened = DurableRecordStore::open(&path, peer).unwrap();
         let restored = reopened.get(&kad::RecordKey::new(&key)).unwrap();
         assert_eq!(restored.value, b"signed-record-value");
-        assert_eq!(reopened.providers(&kad::RecordKey::new(&key)).len(), 1);
+        assert!(restored.expires.unwrap() <= Instant::now() + RECORD_TTL);
+        let restored_providers = reopened.providers(&kad::RecordKey::new(&key));
+        assert_eq!(restored_providers.len(), 1);
+        assert!(restored_providers[0].expires.unwrap() <= Instant::now() + RECORD_TTL);
         assert_eq!(reopened.provided().count(), 1);
         let _ = fs::remove_file(path);
     }
@@ -515,9 +518,13 @@ mod tests {
         record.expires = Some(Instant::now() - Duration::from_secs(1));
         // Expired writes are not reintroduced as live records.
         store.put(record).unwrap();
+        let mut provider = kad::ProviderRecord::new(b"expired-provider".to_vec(), peer, Vec::new());
+        provider.expires = Some(Instant::now() - Duration::from_secs(1));
+        store.add_provider(provider).unwrap();
         drop(store);
         let reopened = DurableRecordStore::open(&path, peer).unwrap();
         assert!(reopened.get(&kad::RecordKey::new(b"expired")).is_none());
+        assert!(reopened.providers(&kad::RecordKey::new(b"expired-provider")).is_empty());
         let _ = fs::remove_file(path);
     }
 
