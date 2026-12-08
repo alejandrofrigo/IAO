@@ -86,11 +86,19 @@ class EdgeNodeService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_STATUS_QUERY -> {
-                if (!ensureNodeStarted(startId)) {
+                if (nodeReady) {
+                    publishStatus()
                     return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
                 }
-                publishStatus()
-                return START_STICKY
+                if (participation.isOwnerConsentActive()) {
+                    if (!ensureNodeStarted(startId)) return START_STICKY
+                    publishStatus()
+                    return START_STICKY
+                }
+                publishStatus(message = if (participation.isNetworkConsentActive())
+                    "Consentimiento de red válido; el nodo temporal no se restaura automáticamente. Pulsa aceptar para iniciarlo."
+                    else "Sin consentimiento activo; nodo detenido.")
+                return START_NOT_STICKY
             }
             ACTION_DIAL -> {
                 if (!participation.isNetworkConsentActive()) {
