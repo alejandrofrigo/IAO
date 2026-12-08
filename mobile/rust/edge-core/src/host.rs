@@ -906,6 +906,26 @@ fn is_persistable_bootstrap_address(address: &str) -> bool {
         || lower.contains(".local/"))
 }
 
+/// Read optional multi-source bootstrap hints from
+/// IAOGPT_BOOTSTRAP_PEERS (comma-separated complete /p2p multiaddresses).
+/// Invalid entries, loopback/private addresses and duplicates are rejected
+/// by the same canonical validator used by explicit owner-supplied peers.
+fn configured_bootstrap_addresses() -> Vec<String> {
+    let Ok(raw) = std::env::var("IAOGPT_BOOTSTRAP_PEERS") else {
+        return Vec::new();
+    };
+    let mut result = Vec::new();
+    for candidate in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let Some(canonical) = canonical_bootstrap_address(candidate) else {
+            continue;
+        };
+        if !result.contains(&canonical) && result.len() < MAX_CACHED_BOOTSTRAP_PEERS {
+            result.push(canonical);
+        }
+    }
+    result
+}
+
 fn discovered_peer_address(address: &Multiaddr, peer_id: &PeerId) -> Option<String> {
     let mut address = address.clone();
     if let Some(libp2p::multiaddr::Protocol::P2p(existing)) = address.iter().last() {
@@ -1220,6 +1240,20 @@ async fn run_swarm(
 
     let local_peer_id = PeerId::from_str(&peer_id).expect("local swarm peer id must be valid");
     let mut bootstrap_addresses = cached_bootstrap;
+    // Optional, operator-independent rendezvous hints are supplied as a
+    // comma-separated environment variable. Every entry is still an
+    // untrusted transport hint: libp2p authenticates the PeerID and the
+    // IAOGPT challenge protocol verifies network membership afterwards.
+    for configured in configured_bootstrap_addresses() {
+        if !bootstrap_addresses.contains(&configured)
+            && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS
+        {
+            bootstrap_addresses.push(configured.clone());
+            if let Some(path) = peer_cache_path.as_ref() {
+                let _ = persist_bootstrap_address(path, &configured);
+            }
+        }
+    }
     for cached in &bootstrap_addresses {
         if let Some((peer, _)) = cached.rsplit_once("/p2p/") {
             if let Some(peer_component) = cached.rsplit('/').next() {
@@ -1484,6 +1518,21 @@ mod tests {
         let swarm =
             build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Client);
+    }
+
+    #[test]
+    fn configured_bootstrap_parser_rejects_invalid_and_deduplicates_hints() {
+        let mut seed = [31u8; 32];
+        let peer_id = identity::Keypair::ed25519_from_bytes(&mut seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let valid = format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer_id}");
+        let raw = format!("{valid},invalid,{valid},/ip4/127.0.0.1/tcp/4001/p2p/{peer_id}");
+        std::env::set_var("IAOGPT_BOOTSTRAP_PEERS", raw);
+        let parsed = configured_bootstrap_addresses();
+        std::env::remove_var("IAOGPT_BOOTSTRAP_PEERS");
+        assert_eq!(parsed, vec![valid]);
     }
 
     #[test]
