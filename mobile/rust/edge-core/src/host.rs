@@ -1829,6 +1829,16 @@ mod tests {
             &storage,
         );
         assert_eq!(extra_field["code"], "PEER_HELLO_SCHEMA_INVALID");
+        let stale_timestamp = handle_edge_request(
+            serde_json::json!({
+                "type":"edge.peer.hello","network_id":network_id,
+                "nonce":"c".repeat(64),"protocol_version":"1.0","issued_at":1
+            }),
+            &local_peer,
+            &seed,
+            &storage,
+        );
+        assert_eq!(stale_timestamp["code"], "PEER_HELLO_TIMESTAMP_STALE");
     }
 
     #[test]
