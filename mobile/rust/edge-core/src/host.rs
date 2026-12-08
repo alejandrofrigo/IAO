@@ -1729,9 +1729,7 @@ mod tests {
         let target = format!("{tcp_address}/p2p/{}", status_b.peer_id);
         // Loopback addresses are valid for one-shot local tests but must
         // never enter the persistent public bootstrap cache.
-        node_a
-            .dial(target)
-            .expect("first node dials second PeerID");
+        node_a.dial(target).expect("first node dials second PeerID");
 
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while node_a.status().active_connections == 0 && std::time::Instant::now() < deadline {
