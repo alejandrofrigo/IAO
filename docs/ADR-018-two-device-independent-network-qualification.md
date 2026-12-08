@@ -21,8 +21,8 @@ This document is a test protocol, not a claim that the network has passed.
 
 1. Record each device's OS/build, network type, UTC timestamp, PeerID, and listening multiaddress. Redact public IPs from public reports.
 2. Confirm storage is disabled on both devices before owner action.
-3. On A, start the Rust Swarm and record its PeerID and reachable multiaddress.
-4. On B, start the Rust Swarm and dial A using A's complete `/ip4/.../tcp/.../p2p/<PeerID>` or `/ip6/.../tcp/.../p2p/<PeerID>` multiaddress. Use a QUIC multiaddress only when that listener is enabled and reachable.
+3. On A, accept IAOGPT's network-only invitation in the Android client. Verify the app-private signed consent record and start the foreground Rust Swarm; record A's PeerID and reachable multiaddress.
+4. On B, accept the same network-only invitation independently, then dial A using A's complete `/ip4/.../tcp/.../p2p/<PeerID>` or `/ip6/.../tcp/.../p2p/<PeerID>` multiaddress. Use a QUIC multiaddress only when that listener is enabled and reachable.
 5. Require an authenticated libp2p connection event whose remote PeerID exactly equals A's recorded PeerID. A successful DNS lookup, open socket, HTTP health check, or unverified peer string is not sufficient.
 6. Disconnect and repeat in the reverse direction if the network policy permits.
 
