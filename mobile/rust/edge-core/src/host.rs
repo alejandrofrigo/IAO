@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     str::FromStr,
     sync::{
@@ -1186,6 +1186,9 @@ async fn run_swarm(
     > = HashMap::new();
     let mut provider_queries: HashMap<kad::QueryId, mpsc::SyncSender<Result<Vec<String>, ()>>> =
         HashMap::new();
+    // Kademlia streams provider results across progress events; retain them
+    // until the query reaches its terminal event.
+    let mut provider_results: HashMap<kad::QueryId, HashSet<PeerId>> = HashMap::new();
     let mut addresses = Vec::new();
     let listen_address = loop {
         tokio::select! {
@@ -1244,6 +1247,7 @@ async fn run_swarm(
                     Some(HostCommand::FindProviders { key, reply }) => {
                         let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
                         provider_queries.insert(query, reply);
+                        provider_results.insert(query, HashSet::new());
                     }
                 }
             }
@@ -1381,6 +1385,7 @@ async fn run_swarm(
                     Some(HostCommand::FindProviders { key, reply }) => {
                         let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
                         provider_queries.insert(query, reply);
+                        provider_results.insert(query, HashSet::new());
                     }
                 }
             }
@@ -1428,10 +1433,12 @@ async fn run_swarm(
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
                         id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FoundProviders { providers, .. })), step, ..
                     })) => {
+                        provider_results.entry(id).or_default().extend(providers);
                         if step.last {
+                            let mut peers = provider_results.remove(&id).unwrap_or_default()
+                                .into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
+                            peers.sort();
                             if let Some(reply) = provider_queries.remove(&id) {
-                                let mut peers = providers.into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
-                                peers.sort();
                                 let _ = reply.send(Ok(peers));
                             }
                         }
@@ -1439,11 +1446,17 @@ async fn run_swarm(
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
                         id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FinishedWithNoAdditionalRecord { .. })), ..
                     })) => {
-                        if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Ok(Vec::new())); }
+                        let mut peers = provider_results.remove(&id).unwrap_or_default()
+                            .into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
+                        peers.sort();
+                        if let Some(reply) = provider_queries.remove(&id) {
+                            let _ = reply.send(Ok(peers));
+                        }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
                         id, result: kad::QueryResult::GetProviders(Err(_)), ..
                     })) => {
+                        provider_results.remove(&id);
                         if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. })) => {
