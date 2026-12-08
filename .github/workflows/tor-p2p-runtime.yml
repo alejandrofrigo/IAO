@@ -51,7 +51,7 @@ jobs:
           mkdir -p /tmp/iaogpt-tor-data /tmp/iaogpt-tor-hidden-service
           chmod 700 /tmp/iaogpt-tor-data /tmp/iaogpt-tor-hidden-service
           {
-            printf 'DataDirectory /tmp/iaogpt-tor-data\\nSocksPort 9050\\n'
+            printf 'DataDirectory /tmp/iaogpt-tor-data\nSocksPort 9050\n'
             sed 's#/var/lib/tor/iaogpt#/tmp/iaogpt-tor-hidden-service#' deploy/tor/torrc.d/iaogpt.conf
           } > /tmp/iaogpt-torrc
           tor --verify-config -f /tmp/iaogpt-torrc
