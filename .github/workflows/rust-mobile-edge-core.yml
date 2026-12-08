@@ -38,6 +38,8 @@ jobs:
         run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node
       - name: Test standalone DHT server and Circuit Relay v2 role
         run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets --features server-node
+      - name: Gate CI on provider recovery and DHT rediscovery after peer restart
+        run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --features server-node three_swarms_recover_from_a_surviving_replica_after_peer_loss_over_loopback -- --nocapture
       - name: Build UniFFI host library
         run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --lib
       - name: Generate Kotlin UniFFI bindings for Android
