@@ -61,7 +61,9 @@ class MainActivity : Activity() {
             text = "IAOGPT solicita tu autorización para participar. Puedes empezar solo con identidad y conexiones P2P: " +
                 "no se almacena nada, no se ejecuta código y no se habilita cómputo. Si además aceptas almacenamiento, " +
                 "el teléfono conservará únicamente fragmentos cifrados opacos, hasta 500.000 bytes en total. " +
-                "No accedemos a archivos personales. Cada permiso es independiente y puedes pausar o revocar la participación."
+                "No accedemos a archivos personales. IAOGPT ofrece una insignia de participante fundador y créditos de servicio solo después de verificar la incorporación y la primera réplica mediante dos pares independientes. " +
+                "En esta versión los créditos no tienen valor monetario ni canje habilitado: no se promete dinero ni pagos. " +
+                "Cada permiso es independiente y puedes pausar o revocar la participación."
             textSize = 16f
         }
         val publisherKey = EditText(this).apply {
