@@ -833,7 +833,12 @@ fn canonical_bootstrap_address(raw: &str) -> Option<String> {
     let Some(libp2p::multiaddr::Protocol::P2p(peer_id)) = components.last() else {
         return None;
     };
-    if components.iter().filter(|component| matches!(component, libp2p::multiaddr::Protocol::P2p(_))).count() != 1 {
+    if components
+        .iter()
+        .filter(|component| matches!(component, libp2p::multiaddr::Protocol::P2p(_)))
+        .count()
+        != 1
+    {
         return None;
     }
     let canonical = address.to_string();
@@ -1426,8 +1431,12 @@ mod tests {
             assert!(discovered_peer_address(&private, &peer_id).is_none());
         }
         let mut other_seed = [90u8; 32];
-        let other_peer_id = identity::Keypair::ed25519_from_bytes(&mut other_seed).unwrap().public().to_peer_id();
-        let mismatched = Multiaddr::from_str(&format!("/ip4/8.8.8.8/tcp/4001/p2p/{other_peer_id}")).unwrap();
+        let other_peer_id = identity::Keypair::ed25519_from_bytes(&mut other_seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let mismatched =
+            Multiaddr::from_str(&format!("/ip4/8.8.8.8/tcp/4001/p2p/{other_peer_id}")).unwrap();
         assert!(discovered_peer_address(&mismatched, &peer_id).is_none());
         let _ = fs::remove_dir_all(root);
     }
@@ -2092,7 +2101,9 @@ mod peer_admission_tests {
         let mut libp2p_seed = seed;
         let keypair = identity::Keypair::ed25519_from_bytes(&mut libp2p_seed).unwrap();
         let local_peer = keypair.public().to_peer_id();
-        let network_id = crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned()).expect("compiled mesh genesis manifest is valid");
+        let network_id =
+            crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned())
+                .expect("compiled mesh genesis manifest is valid");
         let nonce = "b".repeat(64);
         let request = serde_json::json!({
             "type":"edge.peer.hello",
