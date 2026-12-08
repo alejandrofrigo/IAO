@@ -17,6 +17,8 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
         init {
             System.loadLibrary("iaogpt_mobile_edge_core")
         }
+
+        private const val MAX_CACHED_BOOTSTRAP_PEERS = 32
     }
 
     private var node: EdgeNode? = null
@@ -29,12 +31,12 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
         val host = EdgeNode(seed)
         return try {
             val status = host.startNode()
-            node = host
             // Replay explicitly pinned direct bootstrap peers. Tor's ephemeral
             // loopback bridge remains dial()-only and is never persisted.
             loadBootstrapPeers().forEach { address ->
                 runCatching { host.bootstrapPeer(address) }
             }
+            node = host
             status
         } catch (error: Exception) {
             runCatching { host.stopNode() }
@@ -53,12 +55,14 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
     private fun loadBootstrapPeers(): List<String> {
         val file = peerCacheFile ?: return emptyList()
         if (!file.isFile || !file.canRead()) return emptyList()
-        return file.readLines().asSequence()
-            .map(String::trim)
-            .filter(::isCanonicalBootstrapHint)
-            .distinct()
-            .take(MAX_CACHED_BOOTSTRAP_PEERS)
-            .toList()
+        return runCatching {
+            file.readLines().asSequence()
+                .map(String::trim)
+                .filter(::isCanonicalBootstrapHint)
+                .distinct()
+                .take(MAX_CACHED_BOOTSTRAP_PEERS)
+                .toList()
+        }.getOrDefault(emptyList())
     }
 
     private fun persistBootstrapPeer(address: String) {
@@ -182,6 +186,4 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
         } finally {
             node = null
         }
-    }
-    private companion object { const val MAX_CACHED_BOOTSTRAP_PEERS = 32 }
-}
+    }\n}
