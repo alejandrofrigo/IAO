@@ -57,5 +57,5 @@ done
 tor --verify-config -f /etc/tor/torrc
 systemctl daemon-reload
 
-echo "IAOGPT_TOR_RUNTIME_INSTALLED_SERVICES_DISABLED_NOT_STARTED"
+echo "IAO_TOR_RUNTIME_INSTALLED_SERVICES_DISABLED_NOT_STARTED"
 echo "Configure both /etc/iaogpt/*.env files with owner-approved secrets and consent, then start the services."
