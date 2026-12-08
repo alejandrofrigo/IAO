@@ -1470,7 +1470,7 @@ mod tests {
     #[cfg(not(feature = "server-node"))]
     #[test]
     fn mobile_build_does_not_force_kademlia_server_mode() {
-        let swarm = build_swarm(vec![18u8; 32]).expect("valid test identity");
+        let swarm = build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Client);
     }
 
@@ -1870,7 +1870,7 @@ mod tests {
     #[test]
     fn libp2p_identity_is_stable_for_the_same_owner_seed() {
         let first = build_swarm(vec![9; 32], test_dht_store_path()).expect("first Swarm");
-        let second = build_swarm(vec![9; 32]).expect("second Swarm");
+        let second = build_swarm(vec![9; 32], test_dht_store_path()).expect("second Swarm");
         assert_eq!(first.local_peer_id(), second.local_peer_id());
     }
 
