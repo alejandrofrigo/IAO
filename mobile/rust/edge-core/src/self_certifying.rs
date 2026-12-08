@@ -29,7 +29,7 @@ pub fn derive_mesh_network_id(genesis_manifest_json: String) -> Result<String, P
 pub fn create_self_signed_peer_descriptor(
     identity_seed: Vec<u8>, network_id: String, protocol_version: String,
     created_at: i64, expires_at: i64, nonce: String,
-    storage_consent: bool, storage_bytes: u64,
+    network_consent: bool, storage_consent: bool, storage_bytes: u64,
 ) -> Result<String, PeerAdmissionError> {
     if identity_seed.len() != 32 || !valid_hex(&network_id, 64)
         || protocol_version.is_empty() || protocol_version.len() > 64
@@ -50,7 +50,7 @@ pub fn create_self_signed_peer_descriptor(
         "protocol_version":protocol_version,"peer_id":peer.to_string(),"public_key":hex(&public),
         "created_at":created_at,"expires_at":expires_at,"nonce":nonce,
         "consent":{"storage":storage_consent,"storage_bytes":storage_bytes,
-          "network":true,"background":false,"compute":false,"inference":false},
+          "network":network_consent,"background":false,"compute":false,"inference":false},
         "remote_code_execution":false,"private_data_access":false
     });
     let canonical = serde_json::to_vec(&body).map_err(|_| PeerAdmissionError::SerializationFailed)?;
@@ -126,7 +126,7 @@ mod tests {
     fn auto_signed_descriptor_requires_fresh_challenge() {
         let network = "a".repeat(64);
         let nonce = "b".repeat(64);
-        let descriptor = create_self_signed_peer_descriptor(vec![7;32], network.clone(), "1.0".into(), 100, 200, nonce.clone(), true, 500_000).unwrap();
+        let descriptor = create_self_signed_peer_descriptor(vec![7;32], network.clone(), "1.0".into(), 100, 200, nonce.clone(), true, true, 500_000).unwrap();
         assert!(verify_self_signed_peer_descriptor(descriptor.clone(), network.clone(), nonce.clone(), 150));
         assert!(!verify_self_signed_peer_descriptor(descriptor.clone(), network.clone(), "c".repeat(64), 150));
         assert!(!verify_self_signed_peer_descriptor(descriptor.clone(), "d".repeat(64), nonce.clone(), 150));
@@ -135,7 +135,7 @@ mod tests {
     #[test]
     fn descriptor_rejects_storage_over_limit_and_unconsented_storage() {
         let args = (vec![8;32], "a".repeat(64), "1.0".to_string(), 100, 200, "b".repeat(64));
-        assert!(create_self_signed_peer_descriptor(args.0.clone(), args.1.clone(), args.2.clone(), args.3, args.4, args.5.clone(), true, 500_001).is_err());
-        assert!(create_self_signed_peer_descriptor(args.0, args.1, args.2, args.3, args.4, args.5, false, 1).is_err());
+        assert!(create_self_signed_peer_descriptor(args.0.clone(), args.1.clone(), args.2.clone(), args.3, args.4, args.5.clone(), true, true, 500_001).is_err());
+        assert!(create_self_signed_peer_descriptor(args.0, args.1, args.2, args.3, args.4, args.5, true, false, 1).is_err());
     }
 }
