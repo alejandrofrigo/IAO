@@ -88,8 +88,7 @@ public TCP/QUIC listeners requires the separate operator permission
 
 Build its container from the repository root with
 `docker build -f mobile/rust/edge-core/Dockerfile.node .`. The host must expose
-the libp2p TCP and UDP ports and mount persistent storage. The existing Render
-web-service deployment path is HTTP-facing and is not qualified for raw
+the libp2p TCP and UDP ports and mount persistent storage. A managed HTTP-only web-service deployment path is not qualified for raw
 libp2p ingress; do not count it as a P2P node. See
 [ADR-019](../../../docs/ADR-019-standalone-p2p-node-runtime.md).
 
