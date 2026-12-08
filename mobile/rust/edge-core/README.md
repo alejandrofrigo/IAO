@@ -19,11 +19,21 @@ UniFFI exposes the common protocol and node lifecycle to Kotlin and Swift.
 ## Explicitly not yet implemented
 
 The current Swarm includes Kademlia bootstrap, provider-record publish/query,
-and a shard-transfer request/response protocol. Provider records use an
-in-memory Kademlia store and are not durable global DHT state. Rendezvous
-discovery and verified public bootstrap infrastructure are not yet deployed;
-relay/AutoNAT/DCUtR behaviours are present but independent-network reachability
-is not qualified. Android has a foreground service with an owner-signed consent and battery
+and a shard-transfer request/response protocol. Kademlia routing/provider cache
+is deliberately reconstructible rather than treated as the source of truth:
+verified encrypted shard bytes and signed manifests are stored atomically in
+each consenting node's local ShardStore, while authenticated bootstrap hints
+are cached locally. After restart or reconnection, the node revalidates its
+signed inventory and republishes provider announcements. Provider records are
+bounded leases (7-day TTL, 24-hour republication); ordinary value records use
+the same bounded TTL with 12-hour replication and 24-hour republication.
+This avoids a mandatory central database or rendezvous service. It does not
+make volatile Kademlia routing/provider entries permanent, nor does it provide
+a globally durable DHT by itself: availability still requires independent peers
+to retain replicas and reachable peers to rebuild the routing mesh.
+Rendezvous discovery and verified public bootstrap infrastructure are not yet
+deployed; relay/AutoNAT/DCUtR behaviours are present but independent-network
+reachability is not qualified. Android has a foreground service with an owner-signed consent and battery
 floor; iOS still lacks a persistent background node lifecycle. A reported listen address is local listener evidence, not proof of
 public reachability or a connected peer. A phone must not be marked connected
 or assimilated from this status alone.
