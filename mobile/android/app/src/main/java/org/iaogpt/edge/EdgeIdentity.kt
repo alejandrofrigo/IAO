@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import org.bouncycastle.crypto.signers.Ed25519Signer
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
+import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
@@ -202,4 +203,110 @@ object EdgeResourceRevocation {
     }
 
     private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
+}
+
+
+/**
+ * Signed, bounded network-only owner consent. It is intentionally separate
+ * from the storage offer: accepting P2P identity exchange grants no storage,
+ * compute, inference, or private-data permissions.
+ */
+object EdgeNetworkConsent {
+    private val domain = "IAOGPT_EDGE_NETWORK_CONSENT_V1\\u0000".toByteArray(Charsets.UTF_8)
+    private val fields = setOf(
+        "schema", "version", "node_id", "public_key", "network_opt_in",
+        "bandwidth_bps", "storage_opt_in", "compute_opt_in",
+        "remote_code_execution", "private_data_access", "issued_at",
+        "expires_at", "nonce", "signature"
+    )
+
+    fun create(
+        seed: ByteArray,
+        nowSeconds: Long = System.currentTimeMillis() / 1000,
+        leaseSeconds: Long = 86_400,
+        bandwidthBps: Long = 1_000_000L,
+        nonce: String = ByteArray(32).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) },
+    ): ByteArray {
+        require(seed.size == 32) { "EDGE_IDENTITY_SEED_INVALID" }
+        require(leaseSeconds in 60..604_800) { "EDGE_NETWORK_CONSENT_LEASE_INVALID" }
+        require(bandwidthBps in 1..1_000_000L) { "EDGE_NETWORK_BANDWIDTH_LIMIT_INVALID" }
+        require(nonce.matches(Regex("^[a-f0-9]{64}$"))) { "EDGE_NETWORK_NONCE_INVALID" }
+        val privateKey = Ed25519PrivateKeyParameters(seed, 0)
+        val publicKey = privateKey.generatePublicKey().encoded
+        val body = sortedMapOf<String, Any>(
+            "schema" to "iaogpt-edge-network-consent",
+            "version" to 1,
+            "node_id" to MessageDigest.getInstance("SHA-256").digest(publicKey).joinToString("") { "%02x".format(it) },
+            "public_key" to publicKey.joinToString("") { "%02x".format(it) },
+            "network_opt_in" to true,
+            "bandwidth_bps" to bandwidthBps,
+            "storage_opt_in" to false,
+            "compute_opt_in" to false,
+            "remote_code_execution" to false,
+            "private_data_access" to false,
+            "issued_at" to nowSeconds,
+            "expires_at" to (nowSeconds + leaseSeconds),
+            "nonce" to nonce,
+        )
+        val signer = Ed25519Signer()
+        signer.init(true, privateKey)
+        signer.update(domain, 0, domain.size)
+        val canonical = EdgeResourceOffer.canonicalJson(body).toByteArray(Charsets.UTF_8)
+        signer.update(canonical, 0, canonical.size)
+        val signed = body + ("signature" to signer.generateSignature().joinToString("") { "%02x".format(it) })
+        return EdgeResourceOffer.canonicalJson(signed).toByteArray(Charsets.UTF_8)
+    }
+
+    fun verify(
+        encoded: ByteArray,
+        expectedPublicKeyHex: String,
+        nowSeconds: Long = System.currentTimeMillis() / 1000,
+    ): Boolean {
+        require(encoded.isNotEmpty() && encoded.size <= 8_192) { "EDGE_NETWORK_CONSENT_SIZE_INVALID" }
+        require(expectedPublicKeyHex.matches(Regex("^[a-f0-9]{64}$"))) { "EDGE_NETWORK_PUBLIC_KEY_INVALID" }
+        val json = JSONObject(String(encoded, Charsets.UTF_8))
+        val values = linkedMapOf<String, Any?>()
+        val iterator = json.keys()
+        while (iterator.hasNext()) {
+            val key = iterator.next()
+            values[key] = json.get(key)
+        }
+        require(values.keys == fields) { "EDGE_NETWORK_CONSENT_FIELDS_INVALID" }
+        fun string(name: String) = values[name] as? String ?: error("EDGE_NETWORK_FIELD_INVALID:$name")
+        fun long(name: String): Long {
+            val value = values[name] as? Number ?: error("EDGE_NETWORK_FIELD_INVALID:$name")
+            return value.toLong().also { require(value.toDouble() == it.toDouble()) { "EDGE_NETWORK_INTEGER_INVALID:$name" } }
+        }
+        fun bool(name: String) = values[name] as? Boolean ?: error("EDGE_NETWORK_FIELD_INVALID:$name")
+        require(string("schema") == "iaogpt-edge-network-consent" && long("version") == 1L) {
+            "EDGE_NETWORK_CONSENT_SCHEMA_INVALID"
+        }
+        require(bool("network_opt_in") && !bool("storage_opt_in") && !bool("compute_opt_in") &&
+            !bool("remote_code_execution") && !bool("private_data_access")) {
+            "EDGE_NETWORK_CONSENT_SCOPE_INVALID"
+        }
+        require(long("bandwidth_bps") in 1..1_000_000L) { "EDGE_NETWORK_BANDWIDTH_LIMIT_INVALID" }
+        val issued = long("issued_at")
+        val expires = long("expires_at")
+        require(issued <= nowSeconds + 60 && expires > nowSeconds && expires - issued in 60..604_800) {
+            "EDGE_NETWORK_CONSENT_EXPIRED_OR_INVALID"
+        }
+        require(string("nonce").matches(Regex("^[a-f0-9]{64}$"))) { "EDGE_NETWORK_NONCE_INVALID" }
+        val publicKeyHex = string("public_key")
+        require(publicKeyHex == expectedPublicKeyHex) { "EDGE_NETWORK_IDENTITY_MISMATCH" }
+        val publicKey = publicKeyHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val nodeId = MessageDigest.getInstance("SHA-256").digest(publicKey).joinToString("") { "%02x".format(it) }
+        require(string("node_id") == nodeId) { "EDGE_NETWORK_NODE_ID_INVALID" }
+        val signatureHex = string("signature")
+        require(signatureHex.matches(Regex("^[a-f0-9]{128}$"))) { "EDGE_NETWORK_SIGNATURE_INVALID" }
+        val signature = signatureHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val unsigned = values - "signature"
+        val canonical = EdgeResourceOffer.canonicalJson(unsigned).toByteArray(Charsets.UTF_8)
+        val verifier = Ed25519Signer()
+        verifier.init(false, Ed25519PublicKeyParameters(publicKey, 0))
+        verifier.update(domain, 0, domain.size)
+        verifier.update(canonical, 0, canonical.size)
+        require(verifier.verifySignature(signature)) { "EDGE_NETWORK_SIGNATURE_INVALID" }
+        return true
+    }
 }
