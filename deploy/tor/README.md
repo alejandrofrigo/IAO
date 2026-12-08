@@ -78,6 +78,25 @@ ports 8080, 8081, or 4001 directly to the public Internet for this Tor-only prof
    peers are reviewed should the operator enable/start the four services.
    The repository does not provision a host or generate credentials.
 
+## IAOGPT DHT isolation and server-node role
+
+The Rust edge core uses the application-specific Kademlia protocol
+`/iaogpt/kad/1.0.0`; it does not join the public IPFS Kademlia DHT or mix
+unrelated provider records. The standalone `server-node` binary explicitly
+runs Kademlia in server mode. Android clients retain libp2p's automatic/client
+mode so phones behind NAT are not forced to advertise themselves as public DHT
+routers. This does not create seed peers or prove reachability: operators must
+provision multiple independently controlled, externally reachable IAOGPT seed
+nodes and verify their PeerIDs out of band. Keep the bootstrap list empty until
+those identities and addresses have been independently checked.
+
+Kademlia provider/routing state currently uses an in-memory store. A node
+revalidates its own local signed shard inventory and republishes provider hints
+after restart, but this is not a durable global DHT. The encrypted shard bytes
+remain in the node's persistent local store; the DHT carries discovery hints,
+not shard payloads. Do not treat a provider hint as proof that a replica still
+exists: fetch the shard and verify its signed receipt and ciphertext digest.
+
 ## Qualification boundaries
 
 CI can validate the SOCKS5 protocol, config validation, Rust swarm and
