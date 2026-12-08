@@ -108,6 +108,24 @@ class EdgeNodeService : Service() {
                     else "Sin consentimiento activo; nodo detenido.")
                 return START_NOT_STICKY
             }
+            ACTION_BOOTSTRAP_PEERS -> {
+                if (!participation.isNetworkConsentActive()) {
+                    publishStatus(error = "EDGE_SIGNED_NETWORK_CONSENT_REQUIRED")
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                if (!ensureNodeStartedForExplicitDial(startId)) return START_NOT_STICKY
+                if (!participation.isOwnerConsentActive()) scheduleNetworkConsentExpiryCheck()
+                val addresses = intent?.getStringArrayListExtra(EXTRA_MULTIADDRESSES)?.toList().orEmpty()
+                try {
+                    val accepted = transport.bootstrapPeers(addresses)
+                    addresses.distinct().forEach(::authenticatePeerInBackground)
+                    publishStatus(message = "Lote de $accepted pares bootstrap independientes enviado; validando identidades criptográficas.")
+                } catch (failure: Exception) {
+                    publishStatus(error = failure.message ?: "EDGE_BOOTSTRAP_BATCH_FAILED")
+                }
+                return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
+            }
             ACTION_DIAL -> {
                 if (!participation.isNetworkConsentActive()) {
                     publishStatus(error = "EDGE_SIGNED_NETWORK_CONSENT_REQUIRED")
@@ -379,11 +397,13 @@ class EdgeNodeService : Service() {
     companion object {
         const val ACTION_START = "org.iaogpt.edge.action.START"
         const val ACTION_DIAL = "org.iaogpt.edge.action.DIAL"
+        const val ACTION_BOOTSTRAP_PEERS = "org.iaogpt.edge.action.BOOTSTRAP_PEERS"
         const val ACTION_NETWORK_START = "org.iaogpt.edge.action.NETWORK_START"
         const val ACTION_STOP = "org.iaogpt.edge.action.STOP"
         const val ACTION_STATUS = "org.iaogpt.edge.action.STATUS"
         const val ACTION_STATUS_QUERY = "org.iaogpt.edge.action.STATUS_QUERY"
         const val EXTRA_MULTIADDRESS = "multiaddress"
+        const val EXTRA_MULTIADDRESSES = "multiaddresses"
         const val EXTRA_MESSAGE = "message"
         const val EXTRA_ERROR = "error"
         const val EXTRA_PEER_ID = "peer_id"
@@ -403,6 +423,18 @@ class EdgeNodeService : Service() {
             val intent = Intent(context, EdgeNodeService::class.java).setAction(ACTION_NETWORK_START)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
             else context.startService(intent)
+        }
+
+        /** Submit a batch of independent public bootstrap peers using existing signed network consent. */
+        fun bootstrapPeers(context: Context, multiaddresses: List<String>) {
+            val intent = Intent(context, EdgeNodeService::class.java)
+                .setAction(ACTION_BOOTSTRAP_PEERS)
+                .putStringArrayListExtra(EXTRA_MULTIADDRESSES, ArrayList(multiaddresses))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
         }
 
         fun dial(context: Context, multiaddress: String) {
