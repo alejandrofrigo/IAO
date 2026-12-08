@@ -1058,6 +1058,26 @@ fn persist_bootstrap_addresses(path: &PathBuf, addresses: &[String]) -> bool {
             peers.push(canonical);
         }
     }
+    write_bootstrap_cache(path, &peers)
+}
+
+/// Replace the bounded cache after discovery eviction; invalid entries are never persisted.
+fn write_bootstrap_cache(path: &PathBuf, addresses: &[String]) -> bool {
+    if addresses.len() > MAX_CACHED_BOOTSTRAP_PEERS {
+        return false;
+    }
+    let mut peers = Vec::new();
+    for address in addresses {
+        let Some(canonical) = canonical_bootstrap_address(address) else {
+            return false;
+        };
+        if !is_persistable_bootstrap_address(&canonical) {
+            return false;
+        }
+        if !peers.contains(&canonical) {
+            peers.push(canonical);
+        }
+    }
     let mut contents = peers.join("\n");
     if !contents.is_empty() {
         contents.push('\n');
@@ -1522,12 +1542,16 @@ async fn run_swarm(
                             let Some(canonical) = discovered_peer_address(&advertised, &peer_id) else {
                                 continue;
                             };
-                            if !bootstrap_addresses.contains(&canonical)
-                                && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS
-                            {
+                            if !bootstrap_addresses.contains(&canonical) {
+                                // Keep the peer pool bounded but rotating: an old,
+                                // unreachable seed must not permanently block newly
+                                // discovered authenticated peers from being cached.
+                                if bootstrap_addresses.len() >= MAX_CACHED_BOOTSTRAP_PEERS {
+                                    bootstrap_addresses.remove(0);
+                                }
                                 bootstrap_addresses.push(canonical.clone());
                                 if let Some(path) = peer_cache_path.as_ref() {
-                                    let _ = persist_bootstrap_address(path, &canonical);
+                                    let _ = write_bootstrap_cache(path, &bootstrap_addresses);
                                 }
                             }
                             if let Some((transport, _)) = canonical.rsplit_once("/p2p/") {
@@ -2449,6 +2473,35 @@ mod tests {
         ])
         .is_err());
         assert!(canonical_public_bootstrap_addresses(&[]).is_err());
+    }
+
+    #[test]
+    fn bootstrap_cache_rotation_persists_the_new_bounded_peer_set() {
+        let path = test_dht_store_path().with_extension("bootstrap-cache.txt");
+        let addresses = (1u8..=33)
+            .map(|value| {
+                let mut seed = [value; 32];
+                let peer = identity::Keypair::ed25519_from_bytes(&mut seed)
+                    .unwrap()
+                    .public()
+                    .to_peer_id();
+                format!("/ip4/8.8.8.8/tcp/{}/p2p/{peer}", 4000 + u16::from(value))
+            })
+            .collect::<Vec<_>>();
+        assert!(write_bootstrap_cache(
+            &path,
+            &addresses[..MAX_CACHED_BOOTSTRAP_PEERS]
+        ));
+        assert_eq!(load_bootstrap_cache(&path).len(), MAX_CACHED_BOOTSTRAP_PEERS);
+        assert!(write_bootstrap_cache(
+            &path,
+            &addresses[1..=MAX_CACHED_BOOTSTRAP_PEERS]
+        ));
+        let cached = load_bootstrap_cache(&path);
+        assert_eq!(cached.len(), MAX_CACHED_BOOTSTRAP_PEERS);
+        assert!(!cached.contains(&addresses[0]));
+        assert!(cached.contains(&addresses[MAX_CACHED_BOOTSTRAP_PEERS]));
+        let _ = fs::remove_file(path);
     }
 
     #[test]
