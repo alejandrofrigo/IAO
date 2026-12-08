@@ -923,7 +923,13 @@ fn parse_bootstrap_addresses(raw: &str) -> Vec<String> {
         let Some(canonical) = canonical_bootstrap_address(candidate) else {
             continue;
         };
-        if !result.contains(&canonical) && result.len() < MAX_CACHED_BOOTSTRAP_PEERS {
+        // Configured hints are persisted for restart recovery, so reject
+        // loopback/private/link-local/multicast addresses here. One-shot
+        // local test and LAN dials use the explicit dial() API instead.
+        if is_persistable_bootstrap_address(&canonical)
+            && !result.contains(&canonical)
+            && result.len() < MAX_CACHED_BOOTSTRAP_PEERS
+        {
             result.push(canonical);
         }
     }
@@ -1514,8 +1520,8 @@ mod tests {
         ))
     }
 
-    #[test]
-    fn swarm_uses_an_iaogpt_specific_kademlia_protocol() {
+    #[tokio::test]
+    async fn swarm_uses_an_iaogpt_specific_kademlia_protocol() {
         let swarm =
             build_swarm(vec![17u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(
@@ -1525,16 +1531,16 @@ mod tests {
     }
 
     #[cfg(feature = "server-node")]
-    #[test]
-    fn standalone_server_node_participates_as_a_kademlia_server() {
+    #[tokio::test]
+    async fn standalone_server_node_participates_as_a_kademlia_server() {
         let swarm =
             build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Server);
     }
 
     #[cfg(not(feature = "server-node"))]
-    #[test]
-    fn mobile_build_does_not_force_kademlia_server_mode() {
+    #[tokio::test]
+    async fn mobile_build_does_not_force_kademlia_server_mode() {
         let swarm =
             build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Client);
@@ -1721,8 +1727,10 @@ mod tests {
             .expect("TCP listener address is published")
             .replace("/ip4/0.0.0.0/", "/ip4/127.0.0.1/");
         let target = format!("{tcp_address}/p2p/{}", status_b.peer_id);
+        // Loopback addresses are valid for one-shot local tests but must
+        // never enter the persistent public bootstrap cache.
         node_a
-            .bootstrap_peer(target)
+            .dial(target)
             .expect("first node dials second PeerID");
 
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -1955,8 +1963,8 @@ mod tests {
         assert!(!node.status().running);
     }
 
-    #[test]
-    fn libp2p_identity_is_stable_for_the_same_owner_seed() {
+    #[tokio::test]
+    async fn libp2p_identity_is_stable_for_the_same_owner_seed() {
         let first = build_swarm(vec![9; 32], test_dht_store_path()).expect("first Swarm");
         let second = build_swarm(vec![9; 32], test_dht_store_path()).expect("second Swarm");
         assert_eq!(first.local_peer_id(), second.local_peer_id());
