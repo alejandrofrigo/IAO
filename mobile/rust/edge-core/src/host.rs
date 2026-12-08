@@ -1858,15 +1858,22 @@ mod tests {
 
     #[test]
     fn bootstrap_cache_rejects_reserved_and_non_global_ip_ranges() {
+        let mut seed = [53u8; 32];
+        let peer_id = identity::Keypair::ed25519_from_bytes(&mut seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
         for address in [
-            "/ip4/100.64.0.1/tcp/4001/p2p/12D3KooWJ5p9z4QxkVnJ3a7y8b2c6d9eF1gH4iK7mN5pQ8rS",
-            "/ip4/198.18.0.1/tcp/4001/p2p/12D3KooWJ5p9z4QxkVnJ3a7y8b2c6d9eF1gH4iK7mN5pQ8rS",
-            "/ip4/203.0.113.10/tcp/4001/p2p/12D3KooWJ5p9z4QxkVnJ3a7y8b2c6d9eF1gH4iK7mN5pQ8rS",
-            "/ip6/2001:db8::1/tcp/4001/p2p/12D3KooWJ5p9z4QxkVnJ3a7y8b2c6d9eF1gH4iK7mN5pQ8rS",
-            "/ip6/fd00::1/tcp/4001/p2p/12D3KooWJ5p9z4QxkVnJ3a7y8b2c6d9eF1gH4iK7mN5pQ8rS",
+            format!("/ip4/100.64.0.1/tcp/4001/p2p/{peer_id}"),
+            format!("/ip4/198.18.0.1/tcp/4001/p2p/{peer_id}"),
+            format!("/ip4/203.0.113.10/tcp/4001/p2p/{peer_id}"),
+            format!("/ip6/2001:db8::1/tcp/4001/p2p/{peer_id}"),
+            format!("/ip6/fd00::1/tcp/4001/p2p/{peer_id}"),
         ] {
-            assert!(!is_persistable_bootstrap_address(address), "{address}");
+            assert!(!is_persistable_bootstrap_address(&address), "{address}");
         }
+        let public = format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer_id}");
+        assert!(is_persistable_bootstrap_address(&public));
     }
 
     #[test]
