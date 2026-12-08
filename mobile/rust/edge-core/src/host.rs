@@ -677,7 +677,7 @@ fn is_persistable_bootstrap_address(address: &str) -> bool {
         || lower.starts_with("/ip4/239.")
         || lower.starts_with("/ip4/255.")
         || (lower.starts_with("/ip4/172.")
-            && lower.split('/').nth(2).and_then(|part| part.parse::<u8>().ok()).is_some_and(|octet| (16..=31).contains(&octet)))
+            && lower.split('/').nth(2).and_then(|ip| ip.split('.').nth(1)).and_then(|part| part.parse::<u8>().ok()).is_some_and(|octet| (16..=31).contains(&octet)))
         || lower.starts_with("/ip6/::/")
         || lower.starts_with("/ip6/::1/")
         || lower.starts_with("/ip6/fc")
