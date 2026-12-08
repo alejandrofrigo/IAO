@@ -1741,13 +1741,19 @@ mod tests {
         node_a.dial(target).expect("first node dials second PeerID");
 
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while !node_a.status().connected_peer_ids.contains(&status_b.peer_id)
+        while !node_a
+            .status()
+            .connected_peer_ids
+            .contains(&status_b.peer_id)
             && std::time::Instant::now() < deadline
         {
             thread::sleep(Duration::from_millis(50));
         }
         assert!(
-            node_a.status().connected_peer_ids.contains(&status_b.peer_id),
+            node_a
+                .status()
+                .connected_peer_ids
+                .contains(&status_b.peer_id),
             "the intended authenticated PeerID must be connected before requesting identity"
         );
 
@@ -2092,8 +2098,7 @@ mod tests {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while {
             let peers = sender.status().connected_peer_ids;
-            !(peers.contains(&receiver_status.peer_id)
-                && peers.contains(&backup_status.peer_id))
+            !(peers.contains(&receiver_status.peer_id) && peers.contains(&backup_status.peer_id))
         } && std::time::Instant::now() < deadline
         {
             thread::sleep(Duration::from_millis(25));
