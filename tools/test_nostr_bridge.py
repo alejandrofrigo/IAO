@@ -81,7 +81,8 @@ def main():
     ok = verify_nostr_event(ev_valid)
     print(f"[A] verify_nostr_event (valido): {ok}")
     if not ok:
-        print("FALLO: firma valida rechazada"); sys.exit(1)
+        print("FALLO: firma valida rechazada")
+        sys.exit(1)
 
     # Test B: firma invalida
     ev_bad = dict(ev_valid)
@@ -89,14 +90,16 @@ def main():
     bad_ok = verify_nostr_event(ev_bad)
     print(f"[B] verify_nostr_event (invalido): {bad_ok}")
     if bad_ok:
-        print("FALLO: firma invalida aceptada"); sys.exit(1)
+        print("FALLO: firma invalida aceptada")
+        sys.exit(1)
 
     # Test C: bridge genera ParticipationContract
     bridge = NostrBridge()
     contract = bridge.to_participation_contract({"nostr_event": ev_valid, "endpoint": "nostr://test"})
     print(f"[C] ParticipationContract generado: peer_id={contract['peer_id']}")
     if not contract or not contract.get("peer_id"):
-        print("FALLO: contrato no generado"); sys.exit(1)
+        print("FALLO: contrato no generado")
+        sys.exit(1)
 
     # Test D: evento sin marker -> bridge no lo procesa
     ev_nomarker = build_event(prim, "pubkey_que_no_es_el_bridge")
@@ -107,7 +110,8 @@ def main():
     filtered = _filter_authorizations([ev_nomarker])
     print(f"[D] _filter_authorizations (sin marker): {len(filtered)} eventos")
     if len(filtered) != 0:
-        print("FALLO: evento sin marker paso el filtro"); sys.exit(1)
+        print("FALLO: evento sin marker paso el filtro")
+        sys.exit(1)
 
     # Test E: pipeline ENROLLED con authorized:true (offline injection)
     reset_stores()
@@ -135,16 +139,19 @@ def main():
     print(f"[E] Pipeline resultado: {json.dumps(report['results'], indent=2)}")
     enrolled = [r for r in report["results"] if r.get("status") == "ENROLLED"]
     if not enrolled:
-        print("FALLO: pipeline no enrolo el peer Nostr"); sys.exit(1)
+        print("FALLO: pipeline no enrolo el peer Nostr")
+        sys.exit(1)
 
     # Verificar stores
     peers_v2 = json.loads(PEERS_V2.read_text())
     peers_v1 = json.loads(PEERS_V1.read_text())
     peer_id = enrolled[0]["peer_id"]
     if not any(p["peer_id"] == peer_id for p in peers_v2["peers"]):
-        print("FALLO: peer no en peers.json"); sys.exit(1)
+        print("FALLO: peer no en peers.json")
+        sys.exit(1)
     if not any(p["node_id"] == peer_id for p in peers_v1["authorized_peers"]):
-        print("FALLO: peer no en authorized-peers.json"); sys.exit(1)
+        print("FALLO: peer no en authorized-peers.json")
+        sys.exit(1)
     print(f"[E] Stores actualizados: {peer_id} en peers.json y authorized-peers.json")
 
     # Test F: authorized:false -> SKIPPED
@@ -164,7 +171,8 @@ def main():
                if r.get("status") == "SKIPPED_NOT_AUTHORIZED_BY_OPERATOR"]
     print(f"[F] Pipeline authorized:false -> {len(skipped)} skipped")
     if not skipped:
-        print("FALLO: pipeline enrolo sin autorizacion"); sys.exit(1)
+        print("FALLO: pipeline enrolo sin autorizacion")
+        sys.exit(1)
 
     print("\n=== TODOS LOS TESTS PASARON ===")
 
