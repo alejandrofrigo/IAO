@@ -1,6 +1,7 @@
 uniffi::setup_scaffolding!();
 
 mod host;
+mod dht_record_store;
 mod protocol;
 mod self_certifying;
 mod shard_store;
