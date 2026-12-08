@@ -1406,6 +1406,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn swarm_uses_an_iaogpt_specific_kademlia_protocol() {
+        let swarm = build_swarm(vec![17u8; 32]).expect("valid test identity");
+        assert_eq!(
+            swarm.behaviour().dht.protocol_names(),
+            &[StreamProtocol::new("/iaogpt/kad/1.0.0")]
+        );
+    }
+
+    #[cfg(feature = "server-node")]
+    #[test]
+    fn standalone_server_node_participates_as_a_kademlia_server() {
+        let swarm = build_swarm(vec![18u8; 32]).expect("valid test identity");
+        assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Server);
+    }
+
+    #[cfg(not(feature = "server-node"))]
+    #[test]
+    fn mobile_build_does_not_force_kademlia_server_mode() {
+        let swarm = build_swarm(vec![18u8; 32]).expect("valid test identity");
+        assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Client);
+    }
+
+    #[test]
     fn bootstrap_cache_persists_deduplicated_peer_hints() {
         let root =
             std::env::temp_dir().join(format!("iaogpt-bootstrap-cache-{}", std::process::id()));
