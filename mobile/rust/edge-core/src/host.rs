@@ -1072,6 +1072,37 @@ fn persist_bootstrap_addresses(path: &PathBuf, addresses: &[String]) -> bool {
     write_bootstrap_cache(path, &peers)
 }
 
+/// Add public discovery hints only after the caller has verified the peer's
+/// signed IAOGPT identity descriptor. The cache remains bounded and atomic.
+fn remember_admitted_peer_addresses(
+    bootstrap_addresses: &mut Vec<String>,
+    candidates: Vec<String>,
+    cache_path: Option<&PathBuf>,
+) -> bool {
+    let mut changed = false;
+    for candidate in candidates {
+        let Some(canonical) = canonical_bootstrap_address(&candidate) else {
+            continue;
+        };
+        if !is_persistable_bootstrap_address(&canonical)
+            || bootstrap_addresses.contains(&canonical)
+        {
+            continue;
+        }
+        if bootstrap_addresses.len() >= MAX_CACHED_BOOTSTRAP_PEERS {
+            bootstrap_addresses.remove(0);
+        }
+        bootstrap_addresses.push(canonical);
+        changed = true;
+    }
+    if changed {
+        if let Some(path) = cache_path {
+            return write_bootstrap_cache(path, bootstrap_addresses);
+        }
+    }
+    true
+}
+
 /// Replace the bounded cache after discovery eviction; invalid entries are never persisted.
 fn write_bootstrap_cache(path: &PathBuf, addresses: &[String]) -> bool {
     if addresses.len() > MAX_CACHED_BOOTSTRAP_PEERS {
@@ -1463,17 +1494,11 @@ async fn run_swarm(
                     Some(HostCommand::AdmitPeer(peer_id)) => {
                         if let Ok(peer) = PeerId::from_str(&peer_id) {
                             if let Some(discovered) = discovered_peer_addresses.remove(&peer) {
-                                for canonical in discovered {
-                                    if !bootstrap_addresses.contains(&canonical) {
-                                        if bootstrap_addresses.len() >= MAX_CACHED_BOOTSTRAP_PEERS {
-                                            bootstrap_addresses.remove(0);
-                                        }
-                                        bootstrap_addresses.push(canonical);
-                                    }
-                                }
-                                if let Some(path) = peer_cache_path.as_ref() {
-                                    let _ = write_bootstrap_cache(path, &bootstrap_addresses);
-                                }
+                                let _ = remember_admitted_peer_addresses(
+                                    &mut bootstrap_addresses,
+                                    discovered,
+                                    peer_cache_path.as_ref(),
+                                );
                             }
                         }
                     }
@@ -2535,6 +2560,38 @@ mod tests {
         assert!(!cached.contains(&addresses[0]));
         assert!(cached.contains(&addresses[MAX_CACHED_BOOTSTRAP_PEERS]));
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn only_verified_admission_path_can_persist_public_discovery_hints() {
+        let mut seed = [73u8; 32];
+        let peer = identity::Keypair::ed25519_from_bytes(&mut seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let candidate = format!("/ip4/8.8.8.8/tcp/4100/p2p/{peer}");
+        let private = format!("/ip4/127.0.0.1/tcp/4100/p2p/{peer}");
+        let root = test_dht_store_path().with_extension("admitted-peer-cache");
+        let path = root.join("peers.txt");
+        let mut bootstrap_addresses = Vec::new();
+
+        assert!(remember_admitted_peer_addresses(
+            &mut bootstrap_addresses,
+            vec![private.clone()],
+            Some(&path),
+        ));
+        assert!(bootstrap_addresses.is_empty());
+        assert!(!path.exists());
+
+        assert!(remember_admitted_peer_addresses(
+            &mut bootstrap_addresses,
+            vec![candidate.clone(), candidate.clone(), private],
+            Some(&path),
+        ));
+        assert_eq!(bootstrap_addresses, vec![candidate.clone()]);
+        assert_eq!(load_bootstrap_cache(&path), vec![candidate]);
+
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
