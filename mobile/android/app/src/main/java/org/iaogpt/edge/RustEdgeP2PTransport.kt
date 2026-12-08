@@ -17,6 +17,7 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
     }
 
     private var node: EdgeNode? = null
+    private var peerCachePath: String? = null
 
     @Synchronized
     fun start(): EdgeNodeStatus {
@@ -24,6 +25,7 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
         val seed = identity.loadOrCreateSeed()
         val host = EdgeNode(seed)
         return try {
+            peerCachePath?.let { host.configurePeerCache(it) }
             host.startNode().also { node = host }
         } catch (error: Exception) {
             runCatching { host.stopNode() }
@@ -31,6 +33,12 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
         } finally {
             seed.fill(0)
         }
+    }
+
+    @Synchronized
+    fun configurePeerCache(path: String) {
+        require(path.startsWith("/")) { "EDGE_PEER_CACHE_PATH_MUST_BE_ABSOLUTE" }
+        peerCachePath = path
     }
 
     @Synchronized

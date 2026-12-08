@@ -60,7 +60,10 @@ internal class TorOnionPeerBridge(
             }
         }
         try {
-            transport.bootstrapPeer(bridge.multiaddress)
+            // The local loopback bridge port is ephemeral and must never be
+            // persisted as a bootstrap hint. Recreate it from the onion URI
+            // whenever the owner explicitly reconnects.
+            transport.dial(bridge.multiaddress)
         } catch (failure: Exception) {
             bridges.remove(key, bridge)
             bridge.close()
