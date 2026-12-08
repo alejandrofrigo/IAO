@@ -3,6 +3,7 @@ package org.iaogpt.edge
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EdgeAdmissionOfferVerifierTest {
@@ -78,4 +79,29 @@ class EdgeAdmissionOfferVerifierTest {
             )
         }
     }
+
+    @Test fun verifiesSignedNetworkOnlyConsentWithoutStorageOrCompute() {
+        val seed = ByteArray(32) { (it + 1).toByte() }
+        val publicKey = EdgeResourceOffer.publicKeyHex(seed)
+        val signed = EdgeNetworkConsent.create(
+            seed,
+            nowSeconds = 1_800_000_000,
+            leaseSeconds = 3600,
+            bandwidthBps = 1_000_000L,
+            nonce = "66".repeat(32),
+        )
+        assertTrue(EdgeNetworkConsent.verify(signed, publicKey, nowSeconds = 1_800_000_001))
+
+        val tampered = String(signed, Charsets.UTF_8).replace(
+            "\"storage_opt_in\":false", "\"storage_opt_in\":true"
+        ).toByteArray(Charsets.UTF_8)
+        assertThrows(IllegalArgumentException::class.java) {
+            EdgeNetworkConsent.verify(tampered, publicKey, nowSeconds = 1_800_000_001)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            EdgeNetworkConsent.verify(signed, publicKey, nowSeconds = 1_800_004_000)
+        }
+    }
+
+
 }
