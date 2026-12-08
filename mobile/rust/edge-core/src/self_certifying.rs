@@ -99,7 +99,7 @@ pub fn verify_self_signed_peer_descriptor(
         || consent.get("background").and_then(Value::as_bool) != Some(false)
         || consent.get("compute").and_then(Value::as_bool) != Some(false)
         || consent.get("inference").and_then(Value::as_bool) != Some(false)
-        || descriptor.get("protocol_version").and_then(Value::as_str).is_none_or(|v| v.is_empty() || v.len() > 64) { return false; }
+        || descriptor.get("protocol_version").and_then(Value::as_str) != Some("1.0") { return false; }
     let Ok(canonical) = serde_json::to_vec(&descriptor) else { return false; };
     let mut signed = DESCRIPTOR_DOMAIN.to_vec();
     signed.extend_from_slice(&canonical);
@@ -152,4 +152,17 @@ mod tests {
         assert!(create_self_signed_peer_descriptor(args.0.clone(), args.1.clone(), args.2.clone(), args.3, args.4, args.5.clone(), true, true, 500_001).is_err());
         assert!(create_self_signed_peer_descriptor(args.0, args.1, args.2, args.3, args.4, args.5, true, false, 1).is_err());
     }
+    #[test]
+    fn rejects_signed_descriptors_for_unsupported_protocol_versions() {
+        let network = "1".repeat(64);
+        let nonce = "2".repeat(64);
+        let descriptor = create_self_signed_peer_descriptor(
+            vec![12; 32], network.clone(), "2.0".into(), 100, 200,
+            nonce.clone(), true, false, 0,
+        ).unwrap();
+        assert!(!verify_self_signed_peer_descriptor(
+            descriptor, network, nonce, 150,
+        ));
+    }
+
 }
