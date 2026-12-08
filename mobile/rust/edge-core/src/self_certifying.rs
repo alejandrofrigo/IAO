@@ -197,6 +197,26 @@ mod tests {
     }
 
     #[test]
+    fn verifier_rejects_noncanonical_challenges_and_invalid_creation_times() {
+        let network = "a".repeat(64);
+        let nonce = "b".repeat(64);
+        let descriptor = create_self_signed_peer_descriptor(
+            vec![6; 32], network.clone(), "1.0".into(), 100, 200,
+            nonce.clone(), true, false, 0,
+        ).unwrap();
+        assert!(!verify_self_signed_peer_descriptor(
+            descriptor.clone(), network.clone(), "B".repeat(64), 150,
+        ));
+        assert!(!verify_self_signed_peer_descriptor(
+            descriptor, network.clone(), "b".repeat(32), 150,
+        ));
+        assert!(create_self_signed_peer_descriptor(
+            vec![6; 32], network, "1.0".into(), 0, 200,
+            nonce, true, false, 0,
+        ).is_err());
+    }
+
+    #[test]
     fn descriptor_creation_rejects_noncanonical_nonce_and_protocol() {
         let network = "a".repeat(64);
         assert!(create_self_signed_peer_descriptor(
