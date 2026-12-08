@@ -42,6 +42,7 @@ class EdgeNodeService : Service() {
         super.onCreate()
         identity = EdgeIdentityStore(this)
         transport = RustEdgeP2PTransport(identity)
+        transport.configurePeerCache(File(filesDir, "iaogpt-bootstrap-peers.txt").absolutePath)
         participation = EdgeParticipationController(this, transport)
         createNotificationChannel()
         ContextCompat.registerReceiver(
