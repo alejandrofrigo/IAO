@@ -405,9 +405,13 @@ impl EdgeNode {
         if !is_lower_hex_string(&network_id, 64) || !is_lower_hex_string(&nonce, 64) {
             return Err(EdgeNodeError::DialFailed);
         }
+        // Carry the initiator's timestamp inside the challenge. The remote
+        // descriptor must use this exact instant, otherwise a request crossing
+        // a wall-clock second boundary can appear to have been created in the
+        // verifier's future and be rejected nondeterministically.
         let request = serde_json::json!({
             "type":"edge.peer.hello", "network_id":network_id,
-            "nonce":nonce, "protocol_version":"1.0"
+            "nonce":nonce, "protocol_version":"1.0", "issued_at":now
         })
         .to_string();
         let response = self.request_peer(peer_id.clone(), request)?;
@@ -619,7 +623,7 @@ fn handle_edge_request(
     if request.get("type").and_then(|v| v.as_str()) == Some("edge.peer.hello") {
         // Keep the v1 admission envelope closed: accepting unknown fields here
         // would let implementations silently disagree about security semantics.
-        if request.as_object().map(|fields| fields.len()) != Some(4) {
+        if request.as_object().map(|fields| fields.len()) != Some(5) {
             return serde_json::json!({"type":"error","code":"PEER_HELLO_SCHEMA_INVALID"});
         }
         let Some(network_id) = request.get("network_id").and_then(|v| v.as_str()) else {
@@ -634,22 +638,29 @@ fn handle_edge_request(
         if !is_lower_hex_string(nonce, 64) {
             return serde_json::json!({"type":"error","code":"PEER_HELLO_NONCE_INVALID"});
         }
+        let Some(issued_at) = request.get("issued_at").and_then(|v| v.as_i64()) else {
+            return serde_json::json!({"type":"error","code":"PEER_HELLO_TIMESTAMP_REQUIRED"});
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        // Bound clock skew and prevent stale challenges from being replayed.
+        if issued_at <= 0 || issued_at.abs_diff(now) > 90 {
+            return serde_json::json!({"type":"error","code":"PEER_HELLO_TIMESTAMP_STALE"});
+        }
         let Some(protocol) = request.get("protocol_version").and_then(|v| v.as_str()) else {
             return serde_json::json!({"type":"error","code":"PEER_HELLO_PROTOCOL_REQUIRED"});
         };
         if protocol != "1.0" {
             return serde_json::json!({"type":"error","code":"PEER_HELLO_PROTOCOL_UNSUPPORTED"});
         }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs() as i64;
         let descriptor = crate::self_certifying::create_self_signed_peer_descriptor(
             identity_seed.to_vec(),
             network_id.to_owned(),
             protocol.to_owned(),
-            now,
-            now + 300,
+            issued_at,
+            issued_at + 300,
             nonce.to_owned(),
             true,
             false,
@@ -1801,7 +1812,7 @@ mod tests {
         let invalid_nonce = handle_edge_request(
             serde_json::json!({
                 "type":"edge.peer.hello","network_id":network_id,
-                "nonce":"A".repeat(64),"protocol_version":"1.0"
+                "nonce":"A".repeat(64),"protocol_version":"1.0","issued_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
             }),
             &local_peer,
             &seed,
@@ -1811,7 +1822,7 @@ mod tests {
         let extra_field = handle_edge_request(
             serde_json::json!({
                 "type":"edge.peer.hello","network_id":network_id,
-                "nonce":"b".repeat(64),"protocol_version":"1.0","unexpected":true
+                "nonce":"b".repeat(64),"protocol_version":"1.0","issued_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64,"unexpected":true
             }),
             &local_peer,
             &seed,
@@ -2352,7 +2363,8 @@ mod peer_admission_tests {
             "type":"edge.peer.hello",
             "network_id":network_id,
             "nonce":nonce,
-            "protocol_version":"1.0"
+            "protocol_version":"1.0",
+            "issued_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
         });
         let response =
             handle_edge_request(request, &local_peer, &seed, &Arc::new(Mutex::new(None)));
