@@ -118,7 +118,6 @@ async fn write_json<T: AsyncWrite + Unpin>(io: &mut T, value: serde_json::Value)
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     #[test]
     fn python_federation_protocol_uses_four_byte_big_endian_frames() {
         let value = serde_json::json!({"type":"edge.shard.fetch","manifest_id":"a".repeat(64),"shard_index":0});
