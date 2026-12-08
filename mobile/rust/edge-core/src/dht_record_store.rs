@@ -394,8 +394,14 @@ impl kad::store::RecordStore for DurableRecordStore {
         self.prune_expired();
         let id = (key.clone(), record.provider.clone());
         let is_new = !self.providers.contains_key(&id);
-        let has_key = self.providers.keys().any(|(stored_key, _)| stored_key == &key);
-        let key_count = self.providers.keys().map(|(stored_key, _)| stored_key)
+        let has_key = self
+            .providers
+            .keys()
+            .any(|(stored_key, _)| stored_key == &key);
+        let key_count = self
+            .providers
+            .keys()
+            .map(|(stored_key, _)| stored_key)
             .collect::<std::collections::HashSet<_>>()
             .len();
         if is_new && !has_key && key_count >= MAX_PROVIDER_KEYS {
@@ -524,7 +530,9 @@ mod tests {
         drop(store);
         let reopened = DurableRecordStore::open(&path, peer).unwrap();
         assert!(reopened.get(&kad::RecordKey::new(b"expired")).is_none());
-        assert!(reopened.providers(&kad::RecordKey::new(b"expired-provider")).is_empty());
+        assert!(reopened
+            .providers(&kad::RecordKey::new(b"expired-provider"))
+            .is_empty());
         let _ = fs::remove_file(path);
     }
 

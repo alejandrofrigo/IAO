@@ -1462,7 +1462,8 @@ mod tests {
 
     #[test]
     fn swarm_uses_an_iaogpt_specific_kademlia_protocol() {
-        let swarm = build_swarm(vec![17u8; 32], test_dht_store_path()).expect("valid test identity");
+        let swarm =
+            build_swarm(vec![17u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(
             swarm.behaviour().dht.protocol_names(),
             &[StreamProtocol::new("/iaogpt/kad/1.0.0")]
@@ -1472,14 +1473,16 @@ mod tests {
     #[cfg(feature = "server-node")]
     #[test]
     fn standalone_server_node_participates_as_a_kademlia_server() {
-        let swarm = build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
+        let swarm =
+            build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Server);
     }
 
     #[cfg(not(feature = "server-node"))]
     #[test]
     fn mobile_build_does_not_force_kademlia_server_mode() {
-        let swarm = build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
+        let swarm =
+            build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Client);
     }
 
@@ -1635,8 +1638,12 @@ mod tests {
         let root = test_dht_store_path().with_extension("admission-test");
         let node_a = EdgeNode::new(vec![61u8; 32]).unwrap();
         let node_b = EdgeNode::new(vec![62u8; 32]).unwrap();
-        node_a.configure_peer_cache(root.join("a-peer-cache.json").to_string_lossy().to_string()).unwrap();
-        node_b.configure_peer_cache(root.join("b-peer-cache.json").to_string_lossy().to_string()).unwrap();
+        node_a
+            .configure_peer_cache(root.join("a-peer-cache.json").to_string_lossy().to_string())
+            .unwrap();
+        node_b
+            .configure_peer_cache(root.join("b-peer-cache.json").to_string_lossy().to_string())
+            .unwrap();
         let status_b = node_b.start_node().expect("second P2P node starts");
         let _status_a = node_a.start_node().expect("first P2P node starts");
 
@@ -1871,7 +1878,8 @@ mod tests {
     fn host_starts_reports_identity_and_stops_cleanly() {
         let node = EdgeNode::new(vec![7; 32]).expect("valid Ed25519 seed");
         let peer_cache = test_dht_store_path().with_extension("peer-cache.json");
-        node.configure_peer_cache(peer_cache.to_string_lossy().to_string()).unwrap();
+        node.configure_peer_cache(peer_cache.to_string_lossy().to_string())
+            .unwrap();
         let status = node.start_node().expect("Swarm should start");
         assert!(status.running);
         assert!(!status.peer_id.is_empty());
@@ -1929,7 +1937,13 @@ mod tests {
         ));
         let backup_root = root.with_extension("backup");
         let receiver = EdgeNode::new(vec![23; 32]).unwrap();
-        receiver.configure_peer_cache(root.join("receiver-peer-cache.json").to_string_lossy().to_string()).unwrap();
+        receiver
+            .configure_peer_cache(
+                root.join("receiver-peer-cache.json")
+                    .to_string_lossy()
+                    .to_string(),
+            )
+            .unwrap();
         let receiver_status = receiver.start_node().expect("receiver Swarm starts");
         receiver
             .enable_storage(
@@ -1940,7 +1954,13 @@ mod tests {
             .expect("receiver owner explicitly enables storage");
 
         let backup = EdgeNode::new(vec![29; 32]).unwrap();
-        backup.configure_peer_cache(root.join("backup-peer-cache.json").to_string_lossy().to_string()).unwrap();
+        backup
+            .configure_peer_cache(
+                root.join("backup-peer-cache.json")
+                    .to_string_lossy()
+                    .to_string(),
+            )
+            .unwrap();
         let backup_status = backup.start_node().expect("backup Swarm starts");
         backup
             .enable_storage(
@@ -1951,7 +1971,13 @@ mod tests {
             .expect("backup owner explicitly enables storage");
 
         let sender = EdgeNode::new(vec![17; 32]).unwrap();
-        sender.configure_peer_cache(root.join("sender-peer-cache.json").to_string_lossy().to_string()).unwrap();
+        sender
+            .configure_peer_cache(
+                root.join("sender-peer-cache.json")
+                    .to_string_lossy()
+                    .to_string(),
+            )
+            .unwrap();
         sender.start_node().expect("sender Swarm starts");
         let receiver_tcp = receiver_status
             .listen_address
