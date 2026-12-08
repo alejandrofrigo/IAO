@@ -425,10 +425,22 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                     if not isinstance(encoded, str):
                         raise ValueError("EDGE_SHARD_CIPHERTEXT_INVALID")
                     ciphertext = base64.b64decode(encoded, validate=True)
-                    stored = replication_registry.store_replica(
-                        manifest, index, ciphertext, peer_id=remote["node_id"],
+                    from omega.edge_replication import (
+                        create_replica_receipt,
+                        libp2p_peer_id_from_public_key,
                     )
-                    from omega.edge_replication import create_replica_receipt
+                    local_peer_id = _peer_text(host.get_id())
+                    expected_local_peer_id = libp2p_peer_id_from_public_key(
+                        key.public_key().public_bytes(
+                            serialization.Encoding.Raw,
+                            serialization.PublicFormat.Raw,
+                        )
+                    )
+                    if local_peer_id != expected_local_peer_id:
+                        raise ValueError("EDGE_LOCAL_PEER_ID_KEY_MISMATCH")
+                    stored = replication_registry.store_local_replica(
+                        manifest, index, ciphertext, local_peer_id=local_peer_id,
+                    )
                     receipt = create_replica_receipt(
                         key, manifest_id=stored["manifest_id"],
                         shard_index=stored["shard_index"],
@@ -521,9 +533,12 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 "usage": result.get("usage") if isinstance(result.get("usage"), dict) else {},
             }
             await _write_frame(stream, safe_result)
-        except Exception:
+        except Exception as exc:
+            # Surface stable protocol error codes for diagnosis without exposing
+            # exception text, filesystem paths, or implementation details.
+            code = str(exc) if isinstance(exc, ValueError) and re.fullmatch(r"[A-Z0-9_]{1,96}", str(exc)) else "PEER_PROTOCOL_REJECTED"
             try:
-                await _write_frame(stream, {"type": "error", "code": "PEER_PROTOCOL_REJECTED"})
+                await _write_frame(stream, {"type": "error", "code": code})
             except Exception:
                 pass
         finally:

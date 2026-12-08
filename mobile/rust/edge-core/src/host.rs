@@ -1,0 +1,1140 @@
+use std::{
+    str::FromStr,
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        mpsc, Arc, Mutex,
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+use futures::StreamExt;
+use libp2p::{
+    autonat, dcutr, identify, identity, kad, noise, ping, relay, request_response,
+    swarm::{NetworkBehaviour, SwarmEvent},
+    tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
+};
+use tokio::sync::mpsc as tokio_mpsc;
+use zeroize::{Zeroize, Zeroizing};
+use std::path::PathBuf;
+use crate::{protocol::{EdgeCodec, EDGE_FEDERATION_PROTOCOL}, shard_store::ShardStore};
+
+#[derive(NetworkBehaviour)]
+struct EdgeBehaviour {
+    identify: identify::Behaviour,
+    ping: ping::Behaviour,
+    edge: request_response::Behaviour<EdgeCodec>,
+    dht: kad::Behaviour<kad::store::MemoryStore>,
+    relay_client: relay::client::Behaviour,
+    autonat: autonat::Behaviour,
+    dcutr: dcutr::Behaviour,
+}
+
+enum HostCommand {
+    Dial(String),
+    Bootstrap(String),
+    EnableRelay(String),
+    Request { peer_id: String, request: serde_json::Value, reply: mpsc::SyncSender<Result<(String, serde_json::Value), ()>> },
+    FindProviders { key: String, reply: mpsc::SyncSender<Result<Vec<String>, ()>> },
+    Reannounce,
+    Stop,
+}
+
+struct RuntimeState {
+    command_tx: Option<tokio_mpsc::UnboundedSender<HostCommand>>,
+    join: Option<JoinHandle<()>>,
+    peer_id: String,
+    listen_address: String,
+    active_connections: Arc<AtomicU32>,
+    connected_peer_ids: Arc<Mutex<Vec<String>>>,
+}
+
+impl Default for RuntimeState {
+    fn default() -> Self {
+        Self {
+            command_tx: None,
+            join: None,
+            peer_id: String::new(),
+            listen_address: String::new(),
+            active_connections: Arc::new(AtomicU32::new(0)),
+            connected_peer_ids: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum EdgeNodeError {
+    #[error("EDGE_NODE_ALREADY_RUNNING")]
+    AlreadyRunning,
+    #[error("EDGE_NODE_NOT_RUNNING")]
+    NotRunning,
+    #[error("EDGE_NODE_START_FAILED")]
+    StartFailed,
+    #[error("EDGE_NODE_START_TIMEOUT")]
+    StartTimeout,
+    #[error("EDGE_NODE_INVALID_MULTIADDR")]
+    InvalidMultiaddr,
+    #[error("EDGE_NODE_DIAL_FAILED")]
+    DialFailed,
+    #[error("EDGE_NODE_IDENTITY_SEED_INVALID")]
+    InvalidIdentitySeed,
+    #[error("EDGE_STORAGE_POLICY_REJECTED")]
+    StoragePolicyRejected,
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct EdgeNodeStatus {
+    pub running: bool,
+    pub peer_id: String,
+    pub listen_address: String,
+    pub active_connections: u32,
+    pub connected_peer_ids: Vec<String>,
+}
+
+#[derive(uniffi::Object)]
+pub struct EdgeNode {
+    state: Mutex<RuntimeState>,
+    identity_seed: Zeroizing<Vec<u8>>,
+    storage: Arc<Mutex<Option<StorageConfig>>>,
+}
+
+#[derive(Clone)]
+struct StorageConfig { root: PathBuf, offered_bytes: u64, trusted_manifest_key: [u8; 32] }
+
+#[uniffi::export]
+impl EdgeNode {
+    #[uniffi::constructor]
+    pub fn new(identity_seed: Vec<u8>) -> Result<Self, EdgeNodeError> {
+        if identity_seed.len() != 32 {
+            return Err(EdgeNodeError::InvalidIdentitySeed);
+        }
+        let mut seed_check = identity_seed.clone();
+        let validated = identity::Keypair::ed25519_from_bytes(&mut seed_check);
+        seed_check.zeroize();
+        validated.map_err(|_| EdgeNodeError::InvalidIdentitySeed)?;
+        Ok(Self {
+            state: Mutex::new(RuntimeState::default()),
+            identity_seed: Zeroizing::new(identity_seed),
+            storage: Arc::new(Mutex::new(None)),
+        })
+    }
+
+    /// Starts a TCP/QUIC libp2p Swarm with Noise authentication,
+    /// Yamux multiplexing, Identify and Ping on a dedicated Tokio thread.
+    pub fn start_node(&self) -> Result<EdgeNodeStatus, EdgeNodeError> {
+        let mut state = self.state.lock().map_err(|_| EdgeNodeError::StartFailed)?;
+        if state.join.is_some() {
+            return Err(EdgeNodeError::AlreadyRunning);
+        }
+
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let (command_tx, command_rx) = tokio_mpsc::unbounded_channel();
+
+        let thread_command_tx = command_tx.clone();
+        let active_connections = Arc::clone(&state.active_connections);
+        let thread_active_connections = Arc::clone(&active_connections);
+        let connected_peer_ids = Arc::clone(&state.connected_peer_ids);
+        let thread_connected_peer_ids = Arc::clone(&connected_peer_ids);
+        let identity_seed = Zeroizing::new(self.identity_seed.to_vec());
+        let storage = Arc::clone(&self.storage);
+        let join = thread::Builder::new()
+            .name("iaogpt-libp2p-swarm".into())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(_) => {
+                        let _ = ready_tx.send(Err(()));
+                        return;
+                    }
+                };
+
+                runtime.block_on(run_swarm(
+                    command_rx,
+                    ready_tx,
+                    identity_seed,
+                    thread_active_connections,
+                    thread_connected_peer_ids,
+                    storage,
+                ));
+            })
+            .map_err(|_| EdgeNodeError::StartFailed)?;
+
+        let (peer_id, listen_address) = match ready_rx.recv_timeout(Duration::from_secs(15)) {
+            Ok(Ok(value)) => value,
+            Ok(Err(())) => {
+                let _ = thread_command_tx.send(HostCommand::Stop);
+                let _ = join.join();
+                return Err(EdgeNodeError::StartFailed);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let _ = thread_command_tx.send(HostCommand::Stop);
+                let _ = join.join();
+                return Err(EdgeNodeError::StartTimeout);
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let _ = join.join();
+                return Err(EdgeNodeError::StartFailed);
+            }
+        };
+
+        state.peer_id = peer_id;
+        state.listen_address = listen_address;
+        state.active_connections.store(0, Ordering::SeqCst);
+        if let Ok(mut peers) = state.connected_peer_ids.lock() { peers.clear(); }
+        state.command_tx = Some(command_tx);
+        state.join = Some(join);
+
+        Ok(EdgeNodeStatus {
+            running: true,
+            peer_id: state.peer_id.clone(),
+            listen_address: state.listen_address.clone(),
+            active_connections: state.active_connections.load(Ordering::SeqCst),
+            connected_peer_ids: state.connected_peer_ids.lock().map(|peers| peers.clone()).unwrap_or_default(),
+        })
+    }
+
+    /// Enables inbound ciphertext storage after explicit owner consent.
+    pub fn enable_storage(&self, root: String, offered_bytes: u64, trusted_manifest_key_hex: String) -> Result<(), EdgeNodeError> {
+        if offered_bytes == 0 || offered_bytes > crate::MAX_DEVICE_STORAGE_BYTES {
+            return Err(EdgeNodeError::StoragePolicyRejected);
+        }
+        let bytes = decode_hex_key(&trusted_manifest_key_hex).ok_or(EdgeNodeError::StoragePolicyRejected)?;
+        let key: [u8; 32] = bytes.try_into().map_err(|_| EdgeNodeError::StoragePolicyRejected)?;
+        std::fs::create_dir_all(&root).map_err(|_| EdgeNodeError::StoragePolicyRejected)?;
+        *self.storage.lock().map_err(|_| EdgeNodeError::StoragePolicyRejected)? =
+            Some(StorageConfig { root: PathBuf::from(root), offered_bytes, trusted_manifest_key: key });
+        // If peers connected before consent was enabled, schedule a provider
+        // announcement now. A later connection event retries when no DHT peer
+        // is currently available.
+        if let Ok(state) = self.state.lock() {
+            if let Some(tx) = state.command_tx.as_ref() {
+                let _ = tx.send(HostCommand::Reannounce);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn disable_storage(&self) -> Result<(), EdgeNodeError> {
+        *self.storage.lock().map_err(|_| EdgeNodeError::StoragePolicyRejected)? = None;
+        Ok(())
+    }
+
+    /// Dials a peer using a complete libp2p multiaddress.
+    pub fn bootstrap_peer(&self, multiaddr: String) -> Result<(), EdgeNodeError> {
+        Multiaddr::from_str(&multiaddr).map_err(|_| EdgeNodeError::InvalidMultiaddr)?;
+        if !multiaddr.contains("/p2p/") { return Err(EdgeNodeError::InvalidMultiaddr); }
+        let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+        state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?
+            .send(HostCommand::Bootstrap(multiaddr)).map_err(|_| EdgeNodeError::DialFailed)
+    }
+
+    /// Find authenticated libp2p providers advertising a manifest shard in the DHT.
+    pub fn find_shard_providers(&self, manifest_id: String, shard_index: u32) -> Result<Vec<String>, EdgeNodeError> {
+        if manifest_id.len() != 64 || !manifest_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let tx = {
+            let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+            state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
+        };
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        tx.send(HostCommand::FindProviders { key: shard_provider_key(&manifest_id, shard_index), reply: reply_tx })
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+        reply_rx.recv_timeout(Duration::from_secs(30))
+            .map_err(|_| EdgeNodeError::DialFailed)?
+            .map_err(|_| EdgeNodeError::DialFailed)
+    }
+
+    /// Enable a relay circuit using an explicitly supplied independent relay peer.
+    pub fn enable_relay(&self, relay_multiaddr: String) -> Result<(), EdgeNodeError> {
+        let address = Multiaddr::from_str(&relay_multiaddr).map_err(|_| EdgeNodeError::InvalidMultiaddr)?;
+        if !relay_multiaddr.contains("/p2p/") { return Err(EdgeNodeError::InvalidMultiaddr); }
+        let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+        state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?
+            .send(HostCommand::EnableRelay(relay_multiaddr)).map_err(|_| EdgeNodeError::DialFailed)
+    }
+
+    pub fn dial(&self, multiaddr: String) -> Result<(), EdgeNodeError> {
+        Multiaddr::from_str(&multiaddr).map_err(|_| EdgeNodeError::InvalidMultiaddr)?;
+        let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+        let tx = state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?;
+        tx.send(HostCommand::Dial(multiaddr))
+            .map_err(|_| EdgeNodeError::DialFailed)
+    }
+
+
+    fn request_peer(&self, peer_id: String, request_json: String) -> Result<String, EdgeNodeError> {
+        let request: serde_json::Value = serde_json::from_str(&request_json)
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+        let tx = {
+            let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+            state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
+        };
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        tx.send(HostCommand::Request { peer_id, request, reply: reply_tx })
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+        let response = reply_rx.recv_timeout(Duration::from_secs(45))
+            .map_err(|_| EdgeNodeError::DialFailed)?
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+        let (authenticated_peer_id, response) = response;
+        serde_json::to_string(&serde_json::json!({"peer_id":authenticated_peer_id,"response":response})).map_err(|_| EdgeNodeError::DialFailed)
+    }
+
+    pub fn store_shard_on_peer(
+        &self, peer_id: String, manifest_json: String, shard_index: u32, ciphertext: Vec<u8>,
+    ) -> Result<String, EdgeNodeError> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        if ciphertext.is_empty() || ciphertext.len() > crate::MAX_FRAME_BYTES / 2 {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let manifest: serde_json::Value = serde_json::from_str(&manifest_json)
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+        let request = serde_json::json!({
+            "type":"edge.shard.store","manifest":manifest.clone(),"shard_index":shard_index,
+            "ciphertext":STANDARD.encode(&ciphertext)
+        });
+        let envelope: serde_json::Value = serde_json::from_str(&self.request_peer(peer_id, request.to_string())?)
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+        let authenticated_peer_id = envelope.get("peer_id").and_then(|v|v.as_str()).ok_or(EdgeNodeError::DialFailed)?.to_owned();
+        let response = envelope.get("response").cloned().ok_or(EdgeNodeError::DialFailed)?;
+        if response.get("type").and_then(|v|v.as_str()) != Some("edge.shard.receipt")
+            || response.get("status").and_then(|v|v.as_str()) != Some("AVAILABLE") {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let receipt = response.get("receipt").ok_or(EdgeNodeError::DialFailed)?;
+        let receipt_json = serde_json::to_string(receipt).map_err(|_| EdgeNodeError::DialFailed)?;
+        let public_key = receipt.get("public_key").and_then(|v|v.as_str())
+            .ok_or(EdgeNodeError::DialFailed)?;
+        let mut unsigned = manifest.clone();
+        let unsigned_object = unsigned.as_object_mut().ok_or(EdgeNodeError::DialFailed)?;
+        unsigned_object.remove("signature");
+        let canonical = serde_json::to_vec(&unsigned).map_err(|_| EdgeNodeError::DialFailed)?;
+        use sha2::{Digest, Sha256};
+        let manifest_id = format!("{:x}", Sha256::digest(&canonical));
+        let shard_hash = format!("{:x}", Sha256::digest(&ciphertext));
+        if !crate::verify_replica_receipt(
+            receipt_json.clone(), public_key.to_owned(), manifest_id,
+            shard_index, shard_hash, authenticated_peer_id,
+        ) {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        Ok(receipt_json)
+    }
+
+    pub fn fetch_shard_from_peer(
+        &self, peer_id: String, manifest_id: String, shard_index: u32,
+        expected_sha256: String, expected_bytes: u64,
+    ) -> Result<Vec<u8>, EdgeNodeError> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let request = serde_json::json!({
+            "type":"edge.shard.fetch","manifest_id":manifest_id,"shard_index":shard_index
+        });
+        let envelope: serde_json::Value = serde_json::from_str(&self.request_peer(peer_id.clone(), request.to_string())?)
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+        let authenticated_peer_id = envelope.get("peer_id").and_then(|v|v.as_str()).ok_or(EdgeNodeError::DialFailed)?;
+        if authenticated_peer_id != peer_id { return Err(EdgeNodeError::DialFailed); }
+        let response = envelope.get("response").cloned().ok_or(EdgeNodeError::DialFailed)?;
+        if response.get("type").and_then(|v|v.as_str()) != Some("edge.shard.data") {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let encoded = response.get("ciphertext").and_then(|v|v.as_str())
+            .ok_or(EdgeNodeError::DialFailed)?;
+        let ciphertext = STANDARD.decode(encoded).map_err(|_| EdgeNodeError::DialFailed)?;
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(&ciphertext).iter().map(|b|format!("{b:02x}"))
+            .collect::<String>();
+        if ciphertext.len() as u64 != expected_bytes || digest != expected_sha256 {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        Ok(ciphertext)
+    }
+
+    /// Stops the Swarm and joins its runtime thread.
+    pub fn stop_node(&self) -> Result<(), EdgeNodeError> {
+        let (command_tx, join) = {
+            let mut state = self.state.lock().map_err(|_| EdgeNodeError::StartFailed)?;
+            let command_tx = state.command_tx.take().ok_or(EdgeNodeError::NotRunning)?;
+            let join = state.join.take().ok_or(EdgeNodeError::NotRunning)?;
+            (command_tx, join)
+        };
+        let _ = command_tx.send(HostCommand::Stop);
+        join.join().map_err(|_| EdgeNodeError::StartFailed)?;
+        let mut state = self.state.lock().map_err(|_| EdgeNodeError::StartFailed)?;
+        state.peer_id.clear();
+        state.listen_address.clear();
+        state.active_connections.store(0, Ordering::SeqCst);
+        if let Ok(mut peers) = state.connected_peer_ids.lock() { peers.clear(); }
+        Ok(())
+    }
+
+    pub fn status(&self) -> EdgeNodeStatus {
+        let state = self.state.lock().expect("edge node state poisoned");
+        EdgeNodeStatus {
+            running: state.join.is_some(),
+            peer_id: state.peer_id.clone(),
+            listen_address: state.listen_address.clone(),
+            active_connections: state.active_connections.load(Ordering::SeqCst),
+            connected_peer_ids: state.connected_peer_ids.lock().map(|peers| peers.clone()).unwrap_or_default(),
+        }
+    }
+}
+
+fn handle_edge_request(
+    request: serde_json::Value,
+    local_peer: &PeerId,
+    identity_seed: &[u8],
+    storage: &Arc<Mutex<Option<StorageConfig>>>,
+) -> serde_json::Value {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use ed25519_dalek::{Signer, SigningKey, Signature, Verifier, VerifyingKey};
+    use sha2::{Digest, Sha256};
+
+    let Some(config) = storage.lock().ok().and_then(|v| v.clone()) else {
+        return serde_json::json!({"type":"error","code":"EDGE_REPLICATION_UNAVAILABLE"});
+    };
+    let Ok(seed) = <[u8; 32]>::try_from(identity_seed) else {
+        return serde_json::json!({"type":"error","code":"EDGE_IDENTITY_INVALID"});
+    };
+    let own_key = SigningKey::from_bytes(&seed);
+    let own_public = own_key.verifying_key().to_bytes();
+    let mut libp2p_seed = seed;
+    let Ok(libp2p_keypair) = identity::Keypair::ed25519_from_bytes(&mut libp2p_seed) else {
+        return serde_json::json!({"type":"error","code":"EDGE_IDENTITY_INVALID"});
+    };
+    libp2p_seed.zeroize();
+    let own_node_id = libp2p_keypair.public().to_peer_id().to_string();
+    // The receipt signer must match this storage host's local authenticated Swarm identity.
+    if own_node_id != local_peer.to_string() {
+        return serde_json::json!({"type":"error","code":"EDGE_IDENTITY_PEER_BINDING_FAILED"});
+    }
+    let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) else {
+        return serde_json::json!({"type":"error","code":"EDGE_STORAGE_UNAVAILABLE"});
+    };
+    match request.get("type").and_then(|v| v.as_str()) {
+        Some("edge.shard.store") => {
+            let Some(manifest) = request.get("manifest").cloned() else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
+            };
+            let Some(index) = request.get("shard_index").and_then(|v| v.as_u64()) else {
+                return serde_json::json!({"type":"error","code":"EDGE_SHARD_INDEX_INVALID"});
+            };
+            let Some(encoded) = request.get("ciphertext").and_then(|v| v.as_str()) else {
+                return serde_json::json!({"type":"error","code":"EDGE_SHARD_CIPHERTEXT_INVALID"});
+            };
+            let Some(public_hex) = manifest.get("signing_public_key").and_then(|v| v.as_str()) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
+            };
+            let Some(publisher_bytes) = decode_hex_key(public_hex) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
+            };
+            if publisher_bytes.as_slice() != config.trusted_manifest_key {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_SIGNER_NOT_TRUSTED"});
+            }
+            let Some(signature_b64) = manifest.get("signature").and_then(|v| v.as_str()) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_SIGNATURE_INVALID"});
+            };
+            let (Ok(signature_raw), Ok(publisher_array)) = (
+                STANDARD.decode(signature_b64),
+                <[u8;32]>::try_from(publisher_bytes.as_slice())
+            ) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_SIGNATURE_INVALID"});
+            };
+            let (Ok(signature), Ok(publisher)) = (
+                Signature::from_slice(&signature_raw),
+                VerifyingKey::from_bytes(&publisher_array)
+            ) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_SIGNATURE_INVALID"});
+            };
+            let mut unsigned = manifest.clone();
+            let Some(object) = unsigned.as_object_mut() else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
+            };
+            object.remove("signature");
+            let Ok(canonical) = serde_json::to_vec(&unsigned) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
+            };
+            let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\0".to_vec();
+            signed.extend_from_slice(&canonical);
+            if publisher.verify(&signed, &signature).is_err()
+                || manifest.get("schema").and_then(|v|v.as_str()) != Some("iaogpt-encrypted-shards")
+                || manifest.get("version").and_then(|v|v.as_u64()) != Some(1)
+                || manifest.get("algorithm").and_then(|v|v.as_str()) != Some("AES-256-GCM")
+                || manifest.get("remote_code_execution").and_then(|v|v.as_bool()) != Some(false)
+                || manifest.get("private_data_access").and_then(|v|v.as_bool()) != Some(false) {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_SIGNATURE_INVALID"});
+            }
+            let Some(shards) = manifest.get("shards").and_then(|v|v.as_array()) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
+            };
+            let Some(entry) = shards.get(index as usize) else {
+                return serde_json::json!({"type":"error","code":"EDGE_SHARD_INDEX_INVALID"});
+            };
+            let (Some(hash), Some(size)) = (
+                entry.get("sha256").and_then(|v|v.as_str()),
+                entry.get("bytes").and_then(|v|v.as_u64())
+            ) else { return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"}); };
+            let Ok(ciphertext) = STANDARD.decode(encoded) else {
+                return serde_json::json!({"type":"error","code":"EDGE_SHARD_CIPHERTEXT_INVALID"});
+            };
+            let manifest_id = format!("{:x}", Sha256::digest(&canonical));
+            if store.put_manifest(&manifest_id, &serde_json::to_string(&manifest).unwrap_or_default()).is_err()
+                || store.put(&manifest_id, index as u32, hash, size, &ciphertext).is_err() {
+                return serde_json::json!({"type":"error","code":"EDGE_SHARD_STORE_REJECTED"});
+            }
+            let mut receipt = serde_json::json!({
+                "schema":"iaogpt-edge-replica-receipt", "version":1,
+                "manifest_id":manifest_id, "shard_index":index,
+                "shard_sha256":hash, "peer_id":own_node_id,
+                "public_key":own_public.iter().map(|b|format!("{b:02x}")).collect::<String>(),
+                "stored_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
+            });
+            let canonical_receipt = serde_json::to_vec(&receipt).unwrap_or_default();
+            let mut message = b"IAOGPT_EDGE_REPLICA_RECEIPT_V1\0".to_vec();
+            message.extend_from_slice(&canonical_receipt);
+            let signature = own_key.sign(&message);
+            receipt["signature"] = serde_json::Value::String(
+                signature.to_bytes().iter().map(|b|format!("{b:02x}")).collect()
+            );
+            serde_json::json!({"type":"edge.shard.receipt","status":"AVAILABLE","receipt":receipt})
+        }
+        Some("edge.shard.fetch") => {
+            let (Some(manifest_id),Some(index)) = (
+                request.get("manifest_id").and_then(|v|v.as_str()),
+                request.get("shard_index").and_then(|v|v.as_u64())
+            ) else { return serde_json::json!({"type":"error","code":"EDGE_SHARD_METADATA_REQUIRED"}); };
+            let (hash,size) = match store.get_metadata(manifest_id,index as u32) {
+                Ok(metadata) => metadata,
+                Err(_) => return serde_json::json!({"type":"error","code":"EDGE_SHARD_NOT_FOUND_OR_INVALID"})
+            };
+            match store.get(manifest_id,index as u32,&hash,size) {
+                Ok(ciphertext) => serde_json::json!({
+                    "type":"edge.shard.data","manifest_id":manifest_id,"shard_index":index,
+                    "ciphertext":STANDARD.encode(ciphertext)
+                }),
+                Err(_) => serde_json::json!({"type":"error","code":"EDGE_SHARD_NOT_FOUND_OR_INVALID"})
+            }
+        }
+        _ => serde_json::json!({"type":"error","code":"UNSUPPORTED_MESSAGE"})
+    }
+}
+
+fn shard_provider_key(manifest_id: &str, shard_index: u32) -> String {
+    format!("/iao/shard/{manifest_id}/{shard_index}")
+}
+
+fn decode_hex_key(value: &str) -> Option<Vec<u8>> {
+    if value.len() % 2 != 0 { return None; }
+    (0..value.len()).step_by(2).map(|i| u8::from_str_radix(&value[i..i+2],16).ok()).collect()
+}
+
+fn build_swarm(identity_seed: Vec<u8>) -> Result<Swarm<EdgeBehaviour>, ()> {
+    let mut seed = Zeroizing::new(identity_seed);
+    let keypair = identity::Keypair::ed25519_from_bytes(&mut seed).map_err(|_| ())?;
+    seed.zeroize();
+    let swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
+        .with_tokio()
+        .with_tcp(
+            tcp::Config::default(),
+            noise::Config::new,
+            yamux::Config::default,
+        )
+        .map_err(|_| ())?
+        .with_quic()
+        .with_relay_client(noise::Config::new, yamux::Config::default)
+        .map_err(|_| ())?
+        .with_behaviour(|key, relay_client| EdgeBehaviour {
+            identify: identify::Behaviour::new(identify::Config::new(
+                "/iao/federation/1.0.0".into(), key.public(),
+            )),
+            ping: ping::Behaviour::default(),
+            dht: kad::Behaviour::new(key.public().to_peer_id(), kad::store::MemoryStore::new(key.public().to_peer_id())),
+            relay_client,
+            autonat: autonat::Behaviour::new(key.public().to_peer_id(), Default::default()),
+            dcutr: dcutr::Behaviour::new(key.public().to_peer_id()),
+            edge: request_response::Behaviour::with_codec(
+                EdgeCodec,
+                [(StreamProtocol::new(EDGE_FEDERATION_PROTOCOL), request_response::ProtocolSupport::Full)],
+                request_response::Config::default(),
+            ),
+        })
+        .map_err(|_| ())?
+        .build();
+    Ok(swarm)
+}
+
+async fn run_swarm(
+    mut command_rx: tokio_mpsc::UnboundedReceiver<HostCommand>,
+    ready_tx: mpsc::SyncSender<Result<(String, String), ()>>,
+    identity_seed: Zeroizing<Vec<u8>>,
+    active_connections: Arc<AtomicU32>,
+    connected_peer_ids: Arc<Mutex<Vec<String>>>,
+    storage: Arc<Mutex<Option<StorageConfig>>>,
+) {
+    let mut swarm = match build_swarm(identity_seed.to_vec()) {
+        Ok(swarm) => swarm,
+        Err(_) => {
+            let _ = ready_tx.send(Err(()));
+            return;
+        }
+    };
+
+    let peer_id = swarm.local_peer_id().to_string();
+    let tcp_listen = std::env::var("IAO_P2P_TCP_LISTEN")
+        .unwrap_or_else(|_| "/ip4/0.0.0.0/tcp/0".to_owned());
+    let listen_addr: Multiaddr = match Multiaddr::from_str(&tcp_listen) {
+        Ok(addr) => addr,
+        Err(_) => {
+            let _ = ready_tx.send(Err(()));
+            return;
+        }
+    };
+    if swarm.listen_on(listen_addr).is_err() {
+        let _ = ready_tx.send(Err(()));
+        return;
+    }
+
+    // TCP and QUIC listeners provide alternative transports; actual
+    // reachability still depends on NAT/firewall conditions.
+    let quic_listen = std::env::var("IAO_P2P_QUIC_LISTEN")
+        .unwrap_or_else(|_| "/ip4/0.0.0.0/udp/0/quic-v1".to_owned());
+    let quic_addr: Multiaddr = match Multiaddr::from_str(&quic_listen) {
+        Ok(addr) => addr,
+        Err(_) => {
+            let _ = ready_tx.send(Err(()));
+            return;
+        }
+    };
+    if swarm.listen_on(quic_addr).is_err() {
+        let _ = ready_tx.send(Err(()));
+        return;
+    }
+
+    let mut pending: HashMap<request_response::OutboundRequestId, (PeerId, mpsc::SyncSender<Result<(String, serde_json::Value), ()>>)> = HashMap::new();
+    let mut provider_queries: HashMap<kad::QueryId, mpsc::SyncSender<Result<Vec<String>, ()>>> = HashMap::new();
+    let mut addresses = Vec::new();
+    let listen_address = loop {
+        tokio::select! {
+            command = command_rx.recv() => {
+                match command {
+                    Some(HostCommand::Stop) | None => {
+                        let _ = ready_tx.send(Err(()));
+                        return;
+                    }
+                    Some(HostCommand::EnableRelay(address)) => {
+                        if let Ok(relay_addr) = Multiaddr::from_str(&address) {
+                            let circuit_addr = relay_addr.clone().with(libp2p::multiaddr::Protocol::P2pCircuit);
+                            let _ = swarm.dial(relay_addr);
+                            let _ = swarm.listen_on(circuit_addr);
+                        }
+                    }
+                    Some(HostCommand::Dial(address)) => {
+                        if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
+                    }
+                    Some(HostCommand::Bootstrap(address)) => {
+                        if let Ok(address) = Multiaddr::from_str(&address) {
+                            if let Some((peer, _)) = address.to_string().rsplit_once("/p2p/") {
+                                if let Ok(peer_id) = PeerId::from_str(address.to_string().rsplit('/').next().unwrap_or_default()) {
+                                    if let Ok(peer_addr) = Multiaddr::from_str(peer) {
+                                        swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
+                                        let _ = swarm.behaviour_mut().dht.bootstrap();
+                                    }
+                                }
+                            }
+                            let _ = swarm.dial(address);
+                        }
+                    }
+                    Some(HostCommand::Request { peer_id, request, reply }) => {
+                        if let Ok(peer) = PeerId::from_str(&peer_id) {
+                            pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
+                        } else { let _ = reply.send(Err(())); }
+                    }
+                    Some(HostCommand::Reannounce) => {
+                        // Storage may be enabled after peers are already connected.
+                        // Re-announce the verified local inventory immediately instead
+                        // of waiting for a future ConnectionEstablished event.
+                        let config = storage.lock().ok().and_then(|guard| guard.clone());
+                        if let Some(config) = config {
+                            if let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) {
+                                if let Ok(shards) = store.verified_shards(&config.trusted_manifest_key) {
+                                    for (manifest_id, shard_index) in shards {
+                                        let key = kad::RecordKey::new(
+                                            &shard_provider_key(&manifest_id, shard_index)
+                                        );
+                                        let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Some(HostCommand::FindProviders { key, reply }) => {
+                        let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
+                        provider_queries.insert(query, reply);
+                    }
+                }
+            }
+            event = swarm.select_next_some() => {
+                match event {
+                    SwarmEvent::NewListenAddr { address, .. } => {
+                        addresses.push(address.to_string());
+                        if addresses.len() == 2 {
+                            break addresses.join(" ; ");
+                        }
+                    }
+                    SwarmEvent::ListenerError { .. } => {
+                        let _ = ready_tx.send(Err(()));
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    };
+
+    let local_peer_id = PeerId::from_str(&peer_id).expect("local swarm peer id must be valid");
+    let _ = ready_tx.send(Ok((peer_id, listen_address)));
+
+    loop {
+        tokio::select! {
+            command = command_rx.recv() => {
+                match command {
+                    Some(HostCommand::Stop) | None => break,
+                    Some(HostCommand::Dial(address)) => {
+                        if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
+                    }
+                    Some(HostCommand::Bootstrap(address)) => {
+                        if let Ok(address) = Multiaddr::from_str(&address) {
+                            if let Some((peer, _)) = address.to_string().rsplit_once("/p2p/") {
+                                if let Some(peer_component) = address.to_string().rsplit('/').next() {
+                                    if let Ok(peer_id) = PeerId::from_str(peer_component) {
+                                        if let Ok(peer_addr) = Multiaddr::from_str(peer) {
+                                            swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
+                                            let _ = swarm.behaviour_mut().dht.bootstrap();
+                                        }
+                                    }
+                                }
+                            }
+                            let _ = swarm.dial(address);
+                        }
+                    }
+                    Some(HostCommand::EnableRelay(address)) => {
+                        if let Ok(relay_addr) = Multiaddr::from_str(&address) {
+                            let circuit_addr = relay_addr
+                                .clone()
+                                .with(libp2p::multiaddr::Protocol::P2pCircuit);
+                            // Dial the explicitly selected relay and request a
+                            // reservation by listening on its circuit address.
+                            let _ = swarm.dial(relay_addr);
+                            let _ = swarm.listen_on(circuit_addr);
+                        }
+                    }
+                    Some(HostCommand::Request { peer_id, request, reply }) => {
+                        if let Ok(peer) = PeerId::from_str(&peer_id) {
+                            pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
+                        } else { let _ = reply.send(Err(())); }
+                    }
+                    Some(HostCommand::Reannounce) => {
+                        let config = storage.lock().ok().and_then(|guard| guard.clone());
+                        if let Some(config) = config {
+                            if let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) {
+                                if let Ok(shards) = store.verified_shards(&config.trusted_manifest_key) {
+                                    for (manifest_id, shard_index) in shards {
+                                        let key = kad::RecordKey::new(&shard_provider_key(&manifest_id, shard_index));
+                                        let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Some(HostCommand::FindProviders { key, reply }) => {
+                        let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
+                        provider_queries.insert(query, reply);
+                    }
+                }
+            }
+            event = swarm.select_next_some() => {
+                match event {
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
+                        peer, message: request_response::Message::Request { request, channel, .. }, ..
+                    })) => {
+                        let response = handle_edge_request(request, &local_peer_id, &identity_seed, &storage);
+                        if response.get("type").and_then(|v| v.as_str()) == Some("edge.shard.receipt") {
+                            if let (Some(manifest_id), Some(index)) = (
+                                response.get("receipt").and_then(|v| v.get("manifest_id")).and_then(|v| v.as_str()),
+                                response.get("receipt").and_then(|v| v.get("shard_index")).and_then(|v| v.as_u64()),
+                            ) {
+                                let key = kad::RecordKey::new(&shard_provider_key(manifest_id, index as u32));
+                                let _ = swarm.behaviour_mut().dht.start_providing(key);
+                            }
+                        }
+                        let _ = swarm.behaviour_mut().edge.send_response(channel, response);
+                    }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
+                        peer, message: request_response::Message::Response { request_id, response }, ..
+                    })) => {
+                        if let Some((expected_peer, reply)) = pending.remove(&request_id) {
+                            if peer == expected_peer {
+                                let _ = reply.send(Ok((peer.to_string(), response)));
+                            } else {
+                                let _ = reply.send(Err(()));
+                            }
+                        }
+                    }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::OutboundFailure { request_id, .. })) => {
+                        if let Some((_peer, reply)) = pending.remove(&request_id) { let _ = reply.send(Err(())); }
+                    }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
+                        id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FoundProviders { providers, .. })), step, ..
+                    })) => {
+                        if step.last {
+                            if let Some(reply) = provider_queries.remove(&id) {
+                                let mut peers = providers.into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
+                                peers.sort();
+                                let _ = reply.send(Ok(peers));
+                            }
+                        }
+                    }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
+                        id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FinishedWithNoAdditionalRecord { .. })), ..
+                    })) => {
+                        if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Ok(Vec::new())); }
+                    }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
+                        id, result: kad::QueryResult::GetProviders(Err(_)), ..
+                    })) => {
+                        if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
+                    }
+                    SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+                        if let Ok(mut peers) = connected_peer_ids.lock() {
+                            let peer = peer_id.to_string();
+                            if !peers.contains(&peer) { peers.push(peer); }
+                        }
+                        active_connections.fetch_add(1, Ordering::SeqCst);
+                        // Re-announce only shards whose persisted ciphertext still
+                        // matches their signed manifest metadata after a restart.
+                        let config = storage.lock().ok().and_then(|guard| guard.clone());
+                        if let Some(config) = config {
+                            if let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) {
+                                if let Ok(shards) = store.verified_shards(&config.trusted_manifest_key) {
+                                    for (manifest_id, shard_index) in shards {
+                                        let key = kad::RecordKey::new(
+                                            &shard_provider_key(&manifest_id, shard_index)
+                                        );
+                                        let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    SwarmEvent::ConnectionClosed { peer_id, num_established, .. } => {
+                        if num_established == 0 {
+                            if let Ok(mut peers) = connected_peer_ids.lock() {
+                                peers.retain(|peer| peer != &peer_id.to_string());
+                            }
+                        }
+                        let _ = active_connections.fetch_update(
+                            Ordering::SeqCst,
+                            Ordering::SeqCst,
+                            |count| Some(count.saturating_sub(1)),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+
+    #[test]
+    fn dht_provider_keys_are_stable_and_shard_scoped() {
+        let manifest = "ab".repeat(32);
+        assert_eq!(shard_provider_key(&manifest, 0), format!("/iao/shard/{manifest}/0"));
+        assert_ne!(shard_provider_key(&manifest, 0), shard_provider_key(&manifest, 1));
+    }
+
+    #[test]
+    fn rejects_receipt_identity_not_matching_local_swarm_peer() {
+        let storage = Arc::new(Mutex::new(Some(StorageConfig {
+            root: std::env::temp_dir().join("iao-reject-wrong-local-peer"),
+            offered_bytes: 500_000,
+            trusted_manifest_key: [9u8; 32],
+        })));
+        let identity_seed = vec![17u8; 32];
+        let mut wrong_seed = [18u8; 32];
+        let wrong_local_peer = identity::Keypair::ed25519_from_bytes(&mut wrong_seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let response = handle_edge_request(
+            serde_json::json!({"type":"edge.shard.fetch","manifest_id":"a".repeat(64),"shard_index":0}),
+            &wrong_local_peer,
+            &identity_seed,
+            &storage,
+        );
+        assert_eq!(response["code"], "EDGE_IDENTITY_PEER_BINDING_FAILED");
+    }
+
+    #[test]
+    fn signed_store_receipt_and_fetch_round_trip_enforce_owner_quota() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use ed25519_dalek::{Signer, SigningKey};
+        use sha2::{Digest, Sha256};
+
+        let publisher = SigningKey::from_bytes(&[31u8; 32]);
+        let publisher_public = publisher.verifying_key().to_bytes();
+        let public_hex = publisher_public.iter().map(|b|format!("{b:02x}")).collect::<String>();
+        let ciphertext = b"opaque AES-GCM ciphertext fixture";
+        let shard_hash = format!("{:x}", Sha256::digest(ciphertext));
+        let unsigned = serde_json::json!({
+            "schema":"iaogpt-encrypted-shards","version":1,"model_version":"test-v1",
+            "algorithm":"AES-256-GCM","signing_public_key":public_hex,
+            "payload_sha256":"a".repeat(64),"payload_bytes":ciphertext.len(),
+            "shard_count":1,
+            "shards":[{"index":0,"sha256":shard_hash.clone(),"bytes":ciphertext.len(),
+                "plaintext_bytes":1,"aad":"fixture"}],
+            "remote_code_execution":false,"private_data_access":false
+        });
+        let canonical = serde_json::to_vec(&unsigned).unwrap();
+        let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\0".to_vec();
+        signed.extend_from_slice(&canonical);
+        let mut manifest = unsigned;
+        manifest["signature"] = serde_json::Value::String(STANDARD.encode(publisher.sign(&signed).to_bytes()));
+
+        let root = std::env::temp_dir().join(format!("iao-mobile-p2p-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let storage = Arc::new(Mutex::new(Some(StorageConfig {
+            root: root.clone(), offered_bytes: 500_000, trusted_manifest_key: publisher_public
+        })));
+        let identity_seed = vec![17u8; 32];
+        let store_request = serde_json::json!({
+            "type":"edge.shard.store","manifest":manifest,"shard_index":0,
+            "ciphertext":STANDARD.encode(ciphertext)
+        });
+        let mut authenticated_seed = [17u8; 32];
+        let authenticated_key = identity::Keypair::ed25519_from_bytes(&mut authenticated_seed).unwrap();
+        let authenticated_peer = authenticated_key.public().to_peer_id();
+        let receipt_response = handle_edge_request(store_request, &authenticated_peer, &identity_seed, &storage);
+        assert_eq!(receipt_response["type"], "edge.shard.receipt");
+        let receipt = receipt_response["receipt"].to_string();
+        let own = SigningKey::from_bytes(&[17u8; 32]);
+        let own_public = own.verifying_key().to_bytes();
+        let own_public_hex = own_public.iter().map(|b|format!("{b:02x}")).collect::<String>();
+        let mut own_seed = [17u8; 32];
+        let own_libp2p = identity::Keypair::ed25519_from_bytes(&mut own_seed).unwrap();
+        let own_node_id = own_libp2p.public().to_peer_id().to_string();
+        let manifest_id = format!("{:x}", Sha256::digest(&canonical));
+        assert!(crate::verify_replica_receipt(
+            receipt, own_public_hex, manifest_id, 0, shard_hash.clone(), own_node_id
+        ));
+
+        let fetched = handle_edge_request(serde_json::json!({
+            "type":"edge.shard.fetch","manifest_id":format!("{:x}",Sha256::digest(&canonical)),
+            "shard_index":0
+        }), &authenticated_peer, &identity_seed, &storage);
+        assert_eq!(fetched["type"], "edge.shard.data");
+        assert_eq!(STANDARD.decode(fetched["ciphertext"].as_str().unwrap()).unwrap(), ciphertext);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn host_starts_reports_identity_and_stops_cleanly() {
+        let node = EdgeNode::new(vec![7; 32]).expect("valid Ed25519 seed");
+        let status = node.start_node().expect("Swarm should start");
+        assert!(status.running);
+        assert!(!status.peer_id.is_empty());
+        assert!(status.listen_address.contains("/tcp/"));
+        node.stop_node().expect("Swarm should stop");
+        assert!(!node.status().running);
+    }
+
+    #[test]
+    fn libp2p_identity_is_stable_for_the_same_owner_seed() {
+        let first = build_swarm(vec![9; 32]).expect("first Swarm");
+        let second = build_swarm(vec![9; 32]).expect("second Swarm");
+        assert_eq!(first.local_peer_id(), second.local_peer_id());
+    }
+
+    #[test]
+    fn three_swarms_recover_from_a_surviving_replica_after_peer_loss_over_loopback() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use ed25519_dalek::{Signer, SigningKey};
+        use sha2::{Digest, Sha256};
+
+        let publisher = SigningKey::from_bytes(&[31u8; 32]);
+        let publisher_public = publisher.verifying_key().to_bytes();
+        let publisher_hex = publisher_public.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let ciphertext = b"three-node encrypted opaque shard";
+        let shard_hash = format!("{:x}", Sha256::digest(ciphertext));
+        let unsigned = serde_json::json!({
+            "schema":"iaogpt-encrypted-shards","version":1,"model_version":"loopback-mesh-test-v1",
+            "algorithm":"AES-256-GCM","signing_public_key":publisher_hex.clone(),
+            "payload_sha256":"a".repeat(64),"payload_bytes":ciphertext.len(),
+            "shard_count":1,
+            "shards":[{"index":0,"sha256":shard_hash,"bytes":ciphertext.len(),
+                "plaintext_bytes":1,"aad":"loopback-mesh-fixture"}],
+            "remote_code_execution":false,"private_data_access":false
+        });
+        let canonical = serde_json::to_vec(&unsigned).unwrap();
+        let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\0".to_vec();
+        signed.extend_from_slice(&canonical);
+        let mut manifest = unsigned;
+        manifest["signature"] = serde_json::Value::String(STANDARD.encode(publisher.sign(&signed).to_bytes()));
+        let manifest_json = serde_json::to_string(&manifest).unwrap();
+        let manifest_id = format!("{:x}", Sha256::digest(&canonical));
+
+        let root = std::env::temp_dir().join(format!(
+            "iaogpt-three-swarm-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let backup_root = root.with_extension("backup");
+        let receiver = EdgeNode::new(vec![23; 32]).unwrap();
+        let receiver_status = receiver.start_node().expect("receiver Swarm starts");
+        receiver.enable_storage(root.to_string_lossy().into_owned(), 500_000, publisher_hex.clone())
+            .expect("receiver owner explicitly enables storage");
+
+        let backup = EdgeNode::new(vec![29; 32]).unwrap();
+        let backup_status = backup.start_node().expect("backup Swarm starts");
+        backup.enable_storage(backup_root.to_string_lossy().into_owned(), 500_000, publisher_hex.clone())
+            .expect("backup owner explicitly enables storage");
+
+        let sender = EdgeNode::new(vec![17; 32]).unwrap();
+        sender.start_node().expect("sender Swarm starts");
+        let receiver_tcp = receiver_status.listen_address.split(" ; ").find(|address| address.contains("/tcp/")).expect("TCP listener address exists");
+        let receiver_address = format!(
+            "{}/p2p/{}",
+            receiver_tcp.replace("/ip4/0.0.0.0", "/ip4/127.0.0.1"),
+            receiver_status.peer_id
+        );
+        let backup_tcp = backup_status.listen_address.split(" ; ").find(|address| address.contains("/tcp/")).expect("backup TCP listener address exists");
+        let backup_address = format!(
+            "{}/p2p/{}",
+            backup_tcp.replace("/ip4/0.0.0.0", "/ip4/127.0.0.1"),
+            backup_status.peer_id
+        );
+        sender.dial(receiver_address).expect("sender dials receiver");
+        sender.dial(backup_address).expect("sender dials independent backup peer");
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while sender.status().active_connections < 2 && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(sender.status().active_connections >= 2, "three Swarms establish two authenticated peer connections");
+        let connected = sender.status().connected_peer_ids;
+        assert!(connected.contains(&receiver_status.peer_id), "status exposes authenticated receiver PeerID");
+        assert!(connected.contains(&backup_status.peer_id), "status exposes authenticated independent backup PeerID");
+
+        let receipt = sender.store_shard_on_peer(
+            receiver_status.peer_id.clone(), manifest_json.clone(), 0, ciphertext.to_vec()
+        ).expect("first remote replica must return a cryptographically verified receipt");
+        let receiver_key = SigningKey::from_bytes(&[23u8; 32]);
+        let receiver_public = receiver_key.verifying_key().to_bytes();
+        let receiver_public_hex = receiver_public.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert!(crate::verify_replica_receipt(
+            receipt, receiver_public_hex, manifest_id.clone(), 0, shard_hash.clone(),
+            receiver_status.peer_id.clone()
+        ));
+
+        let backup_receipt = sender.store_shard_on_peer(
+            backup_status.peer_id.clone(), manifest_json, 0, ciphertext.to_vec()
+        ).expect("second independent replica must return a cryptographically verified receipt");
+        let backup_key = SigningKey::from_bytes(&[29u8; 32]);
+        let backup_public = backup_key.verifying_key().to_bytes();
+        let backup_public_hex = backup_public.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert!(crate::verify_replica_receipt(
+            backup_receipt, backup_public_hex, manifest_id.clone(), 0, shard_hash.clone(),
+            backup_status.peer_id.clone()
+        ));
+
+        let fetched = sender.fetch_shard_from_peer(
+            receiver_status.peer_id.clone(), manifest_id.clone(), 0, shard_hash.clone(), ciphertext.len() as u64
+        ).expect("sender fetches and verifies ciphertext from first replica");
+        assert_eq!(fetched, ciphertext);
+        let backup_fetched = sender.fetch_shard_from_peer(
+            backup_status.peer_id.clone(), manifest_id.clone(), 0, shard_hash.clone(), ciphertext.len() as u64
+        ).expect("sender fetches and verifies ciphertext from second replica");
+        assert_eq!(backup_fetched, ciphertext);
+
+        // Simulate loss of the first storage peer. The separately operated
+        // backup Swarm must still serve the same receipt-backed ciphertext.
+        receiver.stop_node().unwrap();
+        let recovered_from_backup = sender.fetch_shard_from_peer(
+            backup_status.peer_id.clone(), manifest_id.clone(), 0, shard_hash.clone(), ciphertext.len() as u64
+        ).expect("surviving replica remains fetchable after first peer loss");
+        assert_eq!(recovered_from_backup, ciphertext);
+
+        // Restore the first peer with its durable local store and stable identity.
+        let restarted_status = receiver.start_node().expect("receiver restarts with the same identity");
+        assert_eq!(restarted_status.peer_id, receiver_status.peer_id);
+        receiver.enable_storage(root.to_string_lossy().into_owned(), 500_000, publisher_hex.clone())
+            .expect("owner's persisted storage consent is restored explicitly");
+        sender.stop_node().unwrap();
+        sender.start_node().expect("sender Swarm restarts");
+        let restarted_tcp = restarted_status.listen_address.split(" ; ")
+            .find(|address| address.contains("/tcp/"))
+            .expect("restarted TCP listener address exists");
+        let restarted_address = format!(
+            "{}/p2p/{}",
+            restarted_tcp.replace("/ip4/0.0.0.0", "/ip4/127.0.0.1"),
+            restarted_status.peer_id
+        );
+        sender.dial(restarted_address).expect("sender reconnects to restarted receiver");
+        let backup_tcp = backup_status.listen_address.split(" ; ")
+            .find(|address| address.contains("/tcp/"))
+            .expect("backup TCP listener address exists");
+        sender.dial(format!(
+            "{}/p2p/{}",
+            backup_tcp.replace("/ip4/0.0.0.0", "/ip4/127.0.0.1"),
+            backup_status.peer_id
+        )).expect("sender reconnects to surviving backup");
+        let recovery_deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while sender.status().active_connections < 2 && std::time::Instant::now() < recovery_deadline {
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(sender.status().active_connections >= 2, "sender reconnects to both storage peers");
+        let recovered = sender.fetch_shard_from_peer(
+            restarted_status.peer_id.clone(), manifest_id.clone(), 0, shard_hash.clone(), ciphertext.len() as u64
+        ).expect("persisted ciphertext is fetchable after receiver restart");
+        assert_eq!(recovered, ciphertext, "recovered ciphertext must match exactly");
+
+        // Revocation disables only the revoked node; the second replica survives.
+        receiver.disable_storage().unwrap();
+        assert!(sender.fetch_shard_from_peer(
+            restarted_status.peer_id, manifest_id.clone(), 0, shard_hash.clone(), ciphertext.len() as u64
+        ).is_err(), "revoked node must stop serving ciphertext");
+        let surviving = sender.fetch_shard_from_peer(
+            backup_status.peer_id, manifest_id, 0, shard_hash, ciphertext.len() as u64
+        ).expect("independent backup remains available after first node revocation");
+        assert_eq!(surviving, ciphertext);
+
+        sender.stop_node().unwrap();
+        receiver.stop_node().unwrap();
+        backup.stop_node().unwrap();
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(backup_root);
+    }
+
+    #[test]
+    fn constructor_rejects_invalid_seed_length() {
+        assert!(matches!(
+            EdgeNode::new(vec![1; 31]),
+            Err(EdgeNodeError::InvalidIdentitySeed)
+        ));
+    }
+
+    #[test]
+    fn host_rejects_dial_when_stopped() {
+        let node = EdgeNode::new(vec![7; 32]).expect("valid Ed25519 seed");
+        assert!(matches!(
+            node.dial("/ip4/127.0.0.1/tcp/1234".into()),
+            Err(EdgeNodeError::NotRunning)
+        ));
+    }
+}

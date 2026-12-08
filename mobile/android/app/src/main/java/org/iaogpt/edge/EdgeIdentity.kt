@@ -153,6 +153,11 @@ object EdgeResourceOffer {
         return body + ("signature" to signer.generateSignature().hex())
     }
 
+    fun publicKeyHex(seed: ByteArray): String {
+        require(seed.size == 32) { "EDGE_IDENTITY_SEED_INVALID" }
+        return Ed25519PrivateKeyParameters(seed, 0).generatePublicKey().encoded.hex()
+    }
+
     fun encodeOffer(offer: Map<String, Any>): ByteArray =
         canonicalJson(offer).toByteArray(Charsets.UTF_8)
 

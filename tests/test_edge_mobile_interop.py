@@ -18,5 +18,7 @@ def test_mobile_ed25519_storage_offer_matches_python_admission_contract():
         "cpu_percent": 0,
         "bandwidth_bps": 0,
         "battery_min_percent": 35,
+        "battery_opt_in": False,
+        "network_opt_in": False,
     }
     assert checked["compute_opt_in"] is False
