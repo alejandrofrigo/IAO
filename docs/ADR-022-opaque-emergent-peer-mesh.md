@@ -18,10 +18,15 @@ A peer must not be required to hold a global peer directory, central model, cent
 
 ## 3. Network identity without a central authority
 
-Define a deterministic network identifier as a domain-separated digest of the genesis protocol manifest:
-`network_id = SHA-256("IAO-MESH-NETWORK-v1" || canonical_genesis_manifest)`.
+For protocol v1, the genesis manifest is the exact canonical JSON object:
+`{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":1}`.
 
-The genesis manifest contains protocol version, cryptographic suites, message schema hashes, quota/consent policy hashes, and an initial set of independently verifiable public trust anchors for software/release metadata. It contains no operator secret, private key, hosted endpoint, or mandatory bootstrap address.
+No additional or missing fields are permitted in v1. Canonical serialization uses UTF-8 JSON with object keys sorted lexicographically and no insignificant whitespace. The network identifier is:
+`network_id = SHA-256(UTF8("IAO-MESH-NETWORK-v1\\0") || canonical_genesis_manifest)`.
+
+The v1 golden vector is `53a5f441c22e9890a61bd636a696b277a7af6980f0dfe2552910b9327edec4f4`. Implementations must test this exact vector and reject a different crypto suite, network label, protocol number, missing field, or extra field. Future schema expansion requires a new protocol/genesis version and an explicit compatibility plan; it must not silently alter v1 identity.
+
+The genesis manifest contains no operator secret, private key, hosted endpoint, or mandatory bootstrap address. Software release trust anchors and policy hashes are separate signed metadata and are not silently folded into the v1 network identifier.
 
 The network identifier distinguishes compatible protocol domains; it does not certify a peer or grant authority. A node may verify the manifest from any source because its digest is deterministic. Updates are accepted only when signed according to the threshold policy declared by the manifest, with key rotation and revocation records. Bootstrap addresses remain replaceable discovery hints and never become trust roots.
 
@@ -67,7 +72,7 @@ Do not publish stable device identifiers, phone numbers, contact lists, location
 
 ## 8. Required implementation work
 
-1. Add canonical genesis-manifest parsing, deterministic network_id derivation, version negotiation, and golden cross-language test vectors.
+1. Keep the v1 genesis manifest exact and minimal; enforce canonical parsing, deterministic network_id derivation, and the published golden vector in Rust and Android bindings. Add future schema versions only through explicit protocol migration.
 2. Remove product-name strings and central-service assumptions from peer wire messages; keep the project label only in UI/documentation.
 3. Add bounded canonical message envelopes, schema hashes, signature verification, expiry, nonce/replay cache, and fuzz/property tests.
 4. Bind every shard/task/receipt to the authenticated PeerID and network_id.
