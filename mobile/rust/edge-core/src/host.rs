@@ -911,9 +911,12 @@ fn is_persistable_bootstrap_address(address: &str) -> bool {
 /// Invalid entries, loopback/private addresses and duplicates are rejected
 /// by the same canonical validator used by explicit owner-supplied peers.
 fn configured_bootstrap_addresses() -> Vec<String> {
-    let Ok(raw) = std::env::var("IAOGPT_BOOTSTRAP_PEERS") else {
-        return Vec::new();
-    };
+    std::env::var("IAOGPT_BOOTSTRAP_PEERS")
+        .map(|raw| parse_bootstrap_addresses(&raw))
+        .unwrap_or_default()
+}
+
+fn parse_bootstrap_addresses(raw: &str) -> Vec<String> {
     let mut result = Vec::new();
     for candidate in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let Some(canonical) = canonical_bootstrap_address(candidate) else {
@@ -1529,9 +1532,7 @@ mod tests {
             .to_peer_id();
         let valid = format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer_id}");
         let raw = format!("{valid},invalid,{valid},/ip4/127.0.0.1/tcp/4001/p2p/{peer_id}");
-        std::env::set_var("IAOGPT_BOOTSTRAP_PEERS", raw);
-        let parsed = configured_bootstrap_addresses();
-        std::env::remove_var("IAOGPT_BOOTSTRAP_PEERS");
+        let parsed = parse_bootstrap_addresses(&raw);
         assert_eq!(parsed, vec![valid]);
     }
 
