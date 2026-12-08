@@ -1310,6 +1310,7 @@ async fn run_swarm(
     // Identify data is only a discovery hint. Keep it volatile until the
     // peer completes the IAOGPT network-bound Ed25519 challenge.
     let mut discovered_peer_addresses: HashMap<PeerId, Vec<String>> = HashMap::new();
+    let mut admitted_peers: HashSet<PeerId> = HashSet::new();
     let mut addresses = Vec::new();
     let listen_address = loop {
         tokio::select! {
@@ -1493,6 +1494,7 @@ async fn run_swarm(
                     }
                     Some(HostCommand::AdmitPeer(peer_id)) => {
                         if let Ok(peer) = PeerId::from_str(&peer_id) {
+                            admitted_peers.insert(peer.clone());
                             if let Some(discovered) = discovered_peer_addresses.remove(&peer) {
                                 let _ = remember_admitted_peer_addresses(
                                     &mut bootstrap_addresses,
@@ -1617,7 +1619,27 @@ async fn run_swarm(
                             }
                         }
                         if !candidates.is_empty() {
-                            discovered_peer_addresses.insert(peer_id, candidates);
+                            if admitted_peers.contains(&peer_id) {
+                                // The challenge can finish just before Identify arrives.
+                                // Retain admission state so this ordering cannot lose
+                                // otherwise verified discovery hints.
+                                let _ = remember_admitted_peer_addresses(
+                                    &mut bootstrap_addresses,
+                                    candidates,
+                                    peer_cache_path.as_ref(),
+                                );
+                            } else {
+                                if discovered_peer_addresses.len() >= 128
+                                    && !discovered_peer_addresses.contains_key(&peer_id)
+                                {
+                                    if let Some(oldest_peer) =
+                                        discovered_peer_addresses.keys().next().cloned()
+                                    {
+                                        discovered_peer_addresses.remove(&oldest_peer);
+                                    }
+                                }
+                                discovered_peer_addresses.insert(peer_id, candidates);
+                            }
                         }
                         // Add addresses to the in-memory routing table only.
                         let _ = swarm.behaviour_mut().dht.bootstrap();
