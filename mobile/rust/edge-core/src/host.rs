@@ -1396,6 +1396,9 @@ async fn run_swarm(
                                 }
                             }
                         }
+                        // Identify supplies the authenticated peer's reachable
+                        // addresses; bootstrap now that Kademlia can route to it.
+                        let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, .. } => {
                         if let Ok(mut peers) = connected_peer_ids.lock() {
