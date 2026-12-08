@@ -183,6 +183,12 @@ impl EdgeNode {
             .lock()
             .map_err(|_| EdgeNodeError::StartFailed)?
             .clone();
+        let mut dht_identity_seed = self.identity_seed.to_vec();
+        let dht_peer_id = identity::Keypair::ed25519_from_bytes(&mut dht_identity_seed)
+            .map_err(|_| EdgeNodeError::InvalidIdentitySeed)?
+            .public()
+            .to_peer_id();
+        dht_identity_seed.zeroize();
         let dht_store_path = peer_cache_path
             .as_ref()
             .map(|path| path.with_extension("kad-record-store.json"))
@@ -190,7 +196,7 @@ impl EdgeNode {
             .unwrap_or_else(|| {
                 std::env::current_dir()
                     .unwrap_or_else(|_| PathBuf::from("/"))
-                    .join(".state/iaogpt-kad-record-store.json")
+                    .join(format!(".state/iaogpt-kad-{dht_peer_id}.json"))
             });
         if !dht_store_path.is_absolute() {
             return Err(EdgeNodeError::StoragePolicyRejected);
@@ -1623,8 +1629,11 @@ mod tests {
 
     #[test]
     fn two_nodes_complete_authenticated_peer_admission_without_storage_consent() {
+        let root = test_dht_store_path().with_extension("admission-test");
         let node_a = EdgeNode::new(vec![61u8; 32]).unwrap();
         let node_b = EdgeNode::new(vec![62u8; 32]).unwrap();
+        node_a.configure_peer_cache(root.join("a-peer-cache.json").to_string_lossy().to_string()).unwrap();
+        node_b.configure_peer_cache(root.join("b-peer-cache.json").to_string_lossy().to_string()).unwrap();
         let status_b = node_b.start_node().expect("second P2P node starts");
         let _status_a = node_a.start_node().expect("first P2P node starts");
 
@@ -1664,6 +1673,7 @@ mod tests {
 
         node_a.stop_node().unwrap();
         node_b.stop_node().unwrap();
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
