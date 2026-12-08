@@ -3,6 +3,7 @@ package org.iaogpt.edge
 import uniffi.iaogpt_mobile_edge_core.EdgeNode
 import uniffi.iaogpt_mobile_edge_core.EdgeNodeStatus
 import uniffi.iaogpt_mobile_edge_core.verifyReplicaReceipt as verifyReplicaReceiptNative
+import uniffi.iaogpt_mobile_edge_core.deriveMeshNetworkId
 
 /**
  * Android bridge to the shared Rust libp2p Swarm.
@@ -32,6 +33,18 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
             seed.fill(0)
         }
     }
+
+    /** Derive the shared protocol network identifier from the canonical genesis manifest. */
+    fun networkId(): String = deriveMeshNetworkId(
+        """{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":1}"""
+    )
+
+    /** Challenge a connected peer and verify its self-signature against the authenticated PeerID. */
+    @Synchronized
+    fun authenticatePeerIdentity(peerId: String, networkId: String, nonce: String, nowSeconds: Long): String =
+        checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.authenticatePeerIdentity(
+            peerId, networkId, nonce, nowSeconds
+        )
 
     @Synchronized
     fun bootstrapPeer(multiaddress: String) {
