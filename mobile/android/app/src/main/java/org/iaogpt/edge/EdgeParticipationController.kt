@@ -21,6 +21,7 @@ internal class EdgeParticipationController(
     private val approvedShardRoot: File = File(appPrivateRoot, "iaogpt-edge-shards").canonicalFile
     private val identity = EdgeIdentityStore(context)
     private val offerFile = File(context.filesDir, "iaogpt-edge-resource-offer.json")
+    private val networkConsentFile = File(context.filesDir, "iaogpt-edge-network-consent.json")
     private val prefs: SharedPreferences = context.getSharedPreferences(
         PREFS_NAME, Context.MODE_PRIVATE
     )
@@ -77,6 +78,44 @@ internal class EdgeParticipationController(
         }
     }
 
+    /** Persist the exact signed network-only consent before allowing any P2P dial. */
+    @Synchronized
+    fun enableNetworkOnlyByOwnerAction(signedConsent: ByteArray) {
+        var seed: ByteArray? = null
+        try {
+            seed = identity.loadOrCreateSeed()
+            EdgeNetworkConsent.verify(signedConsent, EdgeResourceOffer.publicKeyHex(seed))
+            val temp = File.createTempFile(".iao-network-consent-", ".tmp", networkConsentFile.parentFile)
+            try {
+                temp.outputStream().use { output ->
+                    output.write(signedConsent)
+                    output.flush()
+                    output.fd.sync()
+                }
+                check(temp.renameTo(networkConsentFile)) { "EDGE_NETWORK_CONSENT_ATOMIC_WRITE_FAILED" }
+            } finally {
+                temp.delete()
+            }
+        } finally {
+            seed?.fill(0)
+        }
+    }
+
+    /** Network-only permission is valid only while its device signature and lease verify. */
+    @Synchronized
+    fun isNetworkConsentActive(): Boolean {
+        if (isOwnerConsentActive()) return true
+        var seed: ByteArray? = null
+        return try {
+            seed = identity.loadOrCreateSeed()
+            EdgeNetworkConsent.verify(networkConsentFile.readBytes(), EdgeResourceOffer.publicKeyHex(seed))
+        } catch (_: Exception) {
+            false
+        } finally {
+            seed?.fill(0)
+        }
+    }
+
     /** Rehydrates only the exact, still-valid owner-signed offer already stored on this device. */
     @Synchronized
     fun resumePreviouslyConsentedNode(): Boolean {
@@ -121,6 +160,7 @@ internal class EdgeParticipationController(
         val rootPath = prefs.getString(KEY_ROOT, null)
         revokePreference()
         offerFile.delete()
+        networkConsentFile.delete()
         runCatching { transport.disableStorage() }
         try {
             transport.stop()
