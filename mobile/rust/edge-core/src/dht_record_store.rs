@@ -477,10 +477,18 @@ mod tests {
         ))
     }
 
+    fn test_peer() -> PeerId {
+        let mut seed = [73u8; 32];
+        libp2p::identity::Keypair::ed25519_from_bytes(&mut seed)
+            .unwrap()
+            .public()
+            .to_peer_id()
+    }
+
     #[test]
     fn record_and_provider_survive_restart_with_bounded_expiry() {
         let path = path("restart");
-        let peer = PeerId::random();
+        let peer = test_peer();
         let key = b"manifest/provider-key".to_vec();
         let mut store = DurableRecordStore::open(&path, peer).unwrap();
         let mut record = kad::Record::new(key.clone(), b"signed-record-value".to_vec());
