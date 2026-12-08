@@ -136,6 +136,17 @@ mod tests {
         assert!(!verify_self_signed_peer_descriptor(descriptor, network, nonce, 200));
     }
     #[test]
+    fn self_signature_without_network_consent_is_not_admitted() {
+        let network = "e".repeat(64);
+        let nonce = "f".repeat(64);
+        let descriptor = create_self_signed_peer_descriptor(
+            vec![9;32], network.clone(), "1.0".into(), 100, 200,
+            nonce.clone(), false, false, 0,
+        ).unwrap();
+        assert!(!verify_self_signed_peer_descriptor(descriptor, network, nonce, 150));
+    }
+
+    #[test]
     fn descriptor_rejects_storage_over_limit_and_unconsented_storage() {
         let args = (vec![8;32], "a".repeat(64), "1.0".to_string(), 100, 200, "b".repeat(64));
         assert!(create_self_signed_peer_descriptor(args.0.clone(), args.1.clone(), args.2.clone(), args.3, args.4, args.5.clone(), true, true, 500_001).is_err());
