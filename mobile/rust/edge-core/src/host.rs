@@ -272,7 +272,7 @@ impl EdgeNode {
     pub fn authenticate_peer_identity(
         &self, peer_id: String, network_id: String, nonce: String, now: i64,
     ) -> Result<String, EdgeNodeError> {
-        if network_id.len() != 64 || nonce.len() < 32 || nonce.len() > 128 {
+        if !is_lower_hex_string(&network_id, 64) || !is_lower_hex_string(&nonce, 64) {
             return Err(EdgeNodeError::DialFailed);
         }
         let request = serde_json::json!({
@@ -578,6 +578,13 @@ fn handle_edge_request(
         }
         _ => serde_json::json!({"type":"error","code":"UNSUPPORTED_MESSAGE"})
     }
+}
+
+fn is_lower_hex_string(value: &str, expected_len: usize) -> bool {
+    value.len() == expected_len
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 const MESH_GENESIS_MANIFEST: &str = r#"{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":1}"#;
