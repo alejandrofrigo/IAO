@@ -90,6 +90,15 @@ provision multiple independently controlled, externally reachable IAOGPT seed
 nodes and verify their PeerIDs out of band. Keep the bootstrap list empty until
 those identities and addresses have been independently checked.
 
+The standalone `server-node` binary also includes a Circuit Relay v2 server
+behaviour with libp2p's default resource limits. Android builds include only
+the relay client. A relay is an optional transit path for peers behind NAT,
+not a trusted authority or a content store; libp2p relay circuits preserve
+end-to-end encryption between the participating peers. The relay server must
+have a reachable address and advertise it through libp2p before reservations
+can be used. The Tor-only loopback profile does not by itself prove a public
+relay endpoint or relay reservation.
+
 Kademlia provider/routing state currently uses an in-memory store. A node
 revalidates its own local signed shard inventory and republishes provider hints
 after restart, but this is not a durable global DHT. The encrypted shard bytes
