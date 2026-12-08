@@ -1010,8 +1010,7 @@ fn build_swarm(identity_seed: Vec<u8>) -> Result<Swarm<EdgeBehaviour>, ()> {
             const DHT_RECORD_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
             const DHT_REPLICATION_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60);
             const DHT_PUBLICATION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
-            const DHT_PROVIDER_PUBLICATION_INTERVAL: Duration =
-                Duration::from_secs(24 * 60 * 60);
+            const DHT_PROVIDER_PUBLICATION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
             let mut dht_config = kad::Config::new(StreamProtocol::new("/iaogpt/kad/1.0.0"));
             dht_config
