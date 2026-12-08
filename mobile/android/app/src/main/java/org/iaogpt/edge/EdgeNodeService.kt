@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.wifi.WifiManager
 import java.io.File
 import java.util.ArrayList
 import java.security.SecureRandom
@@ -34,6 +35,7 @@ class EdgeNodeService : Service() {
     private var nodeReady = false
     private var foregroundStarted = false
     private var batteryReceiverRegistered = false
+    private var mdnsMulticastLock: WifiManager.MulticastLock? = null
     private var torBridge: TorOnionPeerBridge? = null
     private val consentHandler = Handler(Looper.getMainLooper())
     private var consentExpiryCheck: Runnable? = null
@@ -78,7 +80,7 @@ class EdgeNodeService : Service() {
                 }
                 if (!nodeReady) {
                     startVisibleForeground()
-                    val started = runCatching { transport.start(); nodeReady = true; true }.getOrElse {
+                    val started = runCatching { transport.start(); nodeReady = true; acquireMdnsMulticastLock(); true }.getOrElse {
                         publishStatus(error = "NETWORK_ONLY_NODE_START_FAILED: ${it.message ?: "unknown"}")
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         foregroundStarted = false
@@ -197,6 +199,7 @@ class EdgeNodeService : Service() {
                     runCatching { torBridge?.close() }
                     torBridge = null
                     runCatching { transport.stop() }
+                    releaseMdnsMulticastLock()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     foregroundStarted = false
                     publishStatus(error = "EDGE_NETWORK_CONSENT_EXPIRED_OR_REVOKED")
@@ -231,6 +234,7 @@ class EdgeNodeService : Service() {
         return runCatching {
             transport.start()
             nodeReady = true
+            acquireMdnsMulticastLock()
             publishStatus(message = "Nodo conectado en modo de red temporal; almacenamiento, cómputo e inferencia permanecen desactivados.")
             true
         }.getOrElse {
@@ -266,6 +270,7 @@ class EdgeNodeService : Service() {
             return false
         }
         nodeReady = true
+        acquireMdnsMulticastLock()
         return true
     }
 
@@ -278,18 +283,38 @@ class EdgeNodeService : Service() {
             runCatching { torBridge?.close() }
             torBridge = null
             nodeReady = false
+            releaseMdnsMulticastLock()
             publishStatus(error = "Nodo pausado automáticamente: batería por debajo del mínimo firmado.")
             return
         }
         if (!nodeReady) {
             if (participation.resumePreviouslyConsentedNode()) {
                 nodeReady = true
+                acquireMdnsMulticastLock()
                 publishStatus(message = "Batería dentro del límite autorizado; nodo P2P reanudado.")
             } else if (!participation.isOwnerConsentActive()) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
         }
+    }
+
+    private fun acquireMdnsMulticastLock() {
+        if (mdnsMulticastLock?.isHeld == true) return
+        val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+        mdnsMulticastLock = runCatching {
+            wifi.createMulticastLock("iaogpt-mdns").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }.getOrNull()
+    }
+
+    private fun releaseMdnsMulticastLock() {
+        mdnsMulticastLock?.let { lock ->
+            if (lock.isHeld) runCatching { lock.release() }
+        }
+        mdnsMulticastLock = null
     }
 
     private fun startVisibleForeground() {
@@ -347,6 +372,7 @@ class EdgeNodeService : Service() {
             batteryReceiverRegistered = false
         }
         if (::transport.isInitialized) runCatching { transport.stop() }
+        releaseMdnsMulticastLock()
         super.onDestroy()
     }
 
