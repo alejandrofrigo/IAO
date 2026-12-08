@@ -793,25 +793,6 @@ async fn run_swarm(
     let mut addresses = Vec::new();
     let listen_address = loop {
         tokio::select! {
-            _ = bootstrap_retry_tick.tick() => {
-                for cached in &bootstrap_addresses {
-                    if let Ok(address) = Multiaddr::from_str(cached) { let _ = swarm.dial(address); }
-                }
-                let _ = swarm.behaviour_mut().dht.bootstrap();
-            }
-            _ = reannounce_tick.tick() => {
-                let config = storage.lock().ok().and_then(|guard| guard.clone());
-                if let Some(config) = config {
-                    if let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) {
-                        if let Ok(shards) = store.verified_shards(&config.trusted_manifest_key) {
-                            for (manifest_id, shard_index) in shards {
-                                let key = kad::RecordKey::new(&shard_provider_key(&manifest_id, shard_index));
-                                let _ = swarm.behaviour_mut().dht.start_providing(key);
-                            }
-                        }
-                    }
-                }
-            }
             command = command_rx.recv() => {
                 match command {
                     Some(HostCommand::Stop) | None => {
@@ -907,6 +888,25 @@ async fn run_swarm(
 
     loop {
         tokio::select! {
+            _ = bootstrap_retry_tick.tick() => {
+                for cached in &bootstrap_addresses {
+                    if let Ok(address) = Multiaddr::from_str(cached) { let _ = swarm.dial(address); }
+                }
+                let _ = swarm.behaviour_mut().dht.bootstrap();
+            }
+            _ = reannounce_tick.tick() => {
+                let config = storage.lock().ok().and_then(|guard| guard.clone());
+                if let Some(config) = config {
+                    if let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) {
+                        if let Ok(shards) = store.verified_shards(&config.trusted_manifest_key) {
+                            for (manifest_id, shard_index) in shards {
+                                let key = kad::RecordKey::new(&shard_provider_key(&manifest_id, shard_index));
+                                let _ = swarm.behaviour_mut().dht.start_providing(key);
+                            }
+                        }
+                    }
+                }
+            }
             command = command_rx.recv() => {
                 match command {
                     Some(HostCommand::Stop) | None => break,
