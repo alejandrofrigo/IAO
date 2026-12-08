@@ -426,6 +426,11 @@ fn handle_edge_request(
     use sha2::{Digest, Sha256};
 
     if request.get("type").and_then(|v|v.as_str()) == Some("edge.peer.hello") {
+        // Keep the v1 admission envelope closed: accepting unknown fields here
+        // would let implementations silently disagree about security semantics.
+        if request.as_object().map(|fields| fields.len()) != Some(4) {
+            return serde_json::json!({"type":"error","code":"PEER_HELLO_SCHEMA_INVALID"});
+        }
         let Some(network_id) = request.get("network_id").and_then(|v|v.as_str()) else {
             return serde_json::json!({"type":"error","code":"PEER_HELLO_NETWORK_ID_REQUIRED"});
         };
@@ -435,6 +440,9 @@ fn handle_edge_request(
         let Some(nonce) = request.get("nonce").and_then(|v|v.as_str()) else {
             return serde_json::json!({"type":"error","code":"PEER_HELLO_NONCE_REQUIRED"});
         };
+        if !is_lower_hex_string(nonce, 64) {
+            return serde_json::json!({"type":"error","code":"PEER_HELLO_NONCE_INVALID"});
+        }
         let Some(protocol) = request.get("protocol_version").and_then(|v|v.as_str()) else {
             return serde_json::json!({"type":"error","code":"PEER_HELLO_PROTOCOL_REQUIRED"});
         };
@@ -953,6 +961,34 @@ mod tests {
         assert!(is_supported_mesh_network(&expected));
         assert!(!is_supported_mesh_network(&"a".repeat(64)));
         assert!(!is_supported_mesh_network("not-a-network-id"));
+    }
+
+    #[test]
+    fn peer_hello_rejects_noncanonical_nonce_and_unknown_fields() {
+        let seed = vec![23u8; 32];
+        let mut key_seed = [23u8; 32];
+        let local_peer = identity::Keypair::ed25519_from_bytes(&mut key_seed)
+            .unwrap().public().to_peer_id();
+        let storage = Arc::new(Mutex::new(None));
+        let network_id = crate::self_certifying::derive_mesh_network_id(
+            MESH_GENESIS_MANIFEST.to_owned()
+        ).unwrap();
+        let invalid_nonce = handle_edge_request(
+            serde_json::json!({
+                "type":"edge.peer.hello","network_id":network_id,
+                "nonce":"A".repeat(64),"protocol_version":"1.0"
+            }),
+            &local_peer,&seed,&storage,
+        );
+        assert_eq!(invalid_nonce["code"], "PEER_HELLO_NONCE_INVALID");
+        let extra_field = handle_edge_request(
+            serde_json::json!({
+                "type":"edge.peer.hello","network_id":network_id,
+                "nonce":"b".repeat(64),"protocol_version":"1.0","unexpected":true
+            }),
+            &local_peer,&seed,&storage,
+        );
+        assert_eq!(extra_field["code"], "PEER_HELLO_SCHEMA_INVALID");
     }
 
     #[test]
