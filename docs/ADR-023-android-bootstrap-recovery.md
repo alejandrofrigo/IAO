@@ -1,0 +1,25 @@
+# ADR-023 — Android app-private bootstrap peer recovery
+
+- **Status:** Implemented in Android source; Android CI and physical-device qualification pending.
+- **Date:** 2026-12-08
+- **Depends on:** PR #86 (shared Rust/libp2p Android runtime), PR #90 (native P2P and Tor bridge), PR #98 (self-certifying peer admission).
+
+## Decision
+
+The Android transport persists up to 32 explicitly dialed, direct libp2p bootstrap multiaddresses in the app-private files directory. On the next explicit node start, it replays the cached hints through the Rust host. The Rust host validates each multiaddress and authenticates connections using the libp2p transport handshake and PeerID.
+
+The cache:
+- contains public multiaddresses and PeerIDs only; it never stores private identity seeds, owner offers, or operator secrets;
+- is bounded to 32 entries and 512 characters per address;
+- deduplicates entries and writes through a temporary file followed by file sync and rename;
+- ignores malformed cache lines during replay; the Rust host remains the authoritative multiaddress validator;
+- is configured by the Android foreground service before any node start;
+- stores only direct owner-initiated bootstrap dials. Tor's ephemeral loopback bridge uses `dial()`, not `bootstrapPeer()`, and is never persisted.
+
+A cached address is an untrusted discovery hint, not a trust decision or capability grant. Every peer must still pass authenticated libp2p transport and the protocol's self-certifying challenge-response. Network-only participation remains foreground, owner-initiated and non-sticky when storage consent is absent.
+
+## Explicit limitations
+
+This is a durable Android bootstrap-hint cache, not a persistent Kademlia routing or provider-record store. The current Rust Swarm uses Kademlia `MemoryStore`; DHT state is not durable across process restarts. Reconnection depends on the cached addresses being reachable and on the remote peers being online. The cache does not prove that any peer is independently operated, publicly reachable, or trustworthy.
+
+No physical Android device test, Tor onion connection, independent-network mesh, signed APK, or worldwide deployment is claimed. Those require successful CI, a signed release artifact, and evidence from independently administered Android devices and networks.
