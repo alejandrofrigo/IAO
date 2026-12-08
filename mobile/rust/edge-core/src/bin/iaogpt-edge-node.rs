@@ -175,6 +175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let node = Arc::new(EdgeNode::new(seed.to_vec())?);
+    node.configure_peer_cache(state_dir.join("peer-cache.json").to_string_lossy().to_string())?;
     let status = node.start_node()?;
     if storage_enabled {
         if quota == 0 || quota > 500_000 {
