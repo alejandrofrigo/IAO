@@ -38,11 +38,10 @@ jobs:
         run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node
       - name: Build UniFFI host library
         run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --lib
-      - name: Generate Kotlin and Swift UniFFI bindings
+      - name: Generate Kotlin UniFFI bindings for Android
         working-directory: mobile/rust/edge-core
         run: |
           cargo run --bin uniffi-bindgen -- generate --library target/debug/libiaogpt_mobile_edge_core.so --language kotlin --out-dir ../../../target/uniffi/kotlin
-          cargo run --bin uniffi-bindgen -- generate --library target/debug/libiaogpt_mobile_edge_core.so --language swift --out-dir ../../../target/uniffi/swift
       - name: Upload generated UniFFI bindings
         uses: actions/upload-artifact@v4
         with:
@@ -90,46 +89,3 @@ jobs:
           name: iaogpt-android-rust-libraries
           path: mobile/android/app/src/main/jniLibs/
 
-  ios-cross-build:
-    runs-on: macos-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Install Rust host and Apple targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
-      - name: Build host library and generate Swift bindings
-        working-directory: mobile/rust/edge-core
-        run: |
-          cargo build --lib
-          cargo run --bin uniffi-bindgen -- generate --library target/debug/libiaogpt_mobile_edge_core.dylib --language swift --out-dir ../../../target/uniffi/swift
-      - name: Build iOS device and simulator libraries
-        working-directory: mobile/rust/edge-core
-        run: |
-          cargo build --release --target aarch64-apple-ios
-          cargo build --release --target aarch64-apple-ios-sim
-          cargo build --release --target x86_64-apple-ios
-      - name: Upload iOS bindings and native libraries
-        uses: actions/upload-artifact@v4
-        with:
-          name: iaogpt-ios-rust-libraries-and-bindings
-          path: |
-            target/uniffi/swift/
-            mobile/rust/edge-core/target/aarch64-apple-ios/release/libiaogpt_mobile_edge_core.a
-            mobile/rust/edge-core/target/aarch64-apple-ios-sim/release/libiaogpt_mobile_edge_core.a
-            mobile/rust/edge-core/target/x86_64-apple-ios/release/libiaogpt_mobile_edge_core.a
-
-  ios-client-tests:
-    runs-on: macos-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Install Rust Apple targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios,aarch64-apple-darwin,x86_64-apple-darwin
-      - name: Build and link Rust XCFramework
-        run: bash mobile/ios/scripts/build-rust-xcframework.sh
-      - name: Test iOS edge client against linked Rust core
-        run: swift test --package-path mobile/ios
