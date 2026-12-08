@@ -91,11 +91,15 @@ def _peer_text(peer: Any) -> str:
 def _validated_capabilities(values: Any) -> list[str]:
     if not isinstance(values, (list, tuple)) or len(values) > MAX_CAPABILITIES:
         raise ValueError("P2P_CAPABILITY_MANIFEST_INVALID")
-    clean = sorted(set(values))
-    if any(not isinstance(item, str) or not CAPABILITY_RE.fullmatch(item)
-           for item in clean):
+    # Validate element types before set/sort: untrusted peer input may contain
+    # arrays, objects or mixed types, which otherwise leak TypeError instead
+    # of the protocol's stable fail-closed error.
+    if any(
+        not isinstance(item, str) or not CAPABILITY_RE.fullmatch(item)
+        for item in values
+    ):
         raise ValueError("P2P_CAPABILITY_MANIFEST_INVALID")
-    return clean
+    return sorted(set(values))
 
 
 def _sign_document(key: Ed25519PrivateKey, document: dict[str, Any]) -> dict[str, Any]:
