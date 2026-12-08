@@ -244,7 +244,7 @@ impl DurableRecordStore {
         })?;
         if bytes.len() as u64 > MAX_SNAPSHOT_BYTES {
             return Err(std::io::Error::new(
-                std::io::ErrorKind::StorageFull,
+                std::io::ErrorKind::Other,
                 "DHT_STORE_SNAPSHOT_LIMIT",
             ));
         }
@@ -394,12 +394,11 @@ impl kad::store::RecordStore for DurableRecordStore {
         self.prune_expired();
         let id = (key.clone(), record.provider.clone());
         let is_new = !self.providers.contains_key(&id);
-        let keys = self
-            .providers
-            .keys()
-            .map(|(key, _)| key)
-            .collect::<std::collections::HashSet<_>>();
-        if is_new && !keys.contains(&key) && keys.len() >= MAX_PROVIDER_KEYS {
+        let has_key = self.providers.keys().any(|(stored_key, _)| stored_key == &key);
+        let key_count = self.providers.keys().map(|(stored_key, _)| stored_key)
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        if is_new && !has_key && key_count >= MAX_PROVIDER_KEYS {
             return Err(kad::store::Error::MaxProvidedKeys);
         }
         let count = self
