@@ -70,7 +70,7 @@ pub fn verify_self_signed_peer_descriptor(
     let Ok(mut descriptor) = serde_json::from_str::<Value>(&descriptor_json) else { return false; };
     let Some(object) = descriptor.as_object_mut() else { return false; };
     let Some(signature_hex) = object.remove("signature").and_then(|v| v.as_str().map(str::to_owned)) else { return false; };
-    if object.len() != 13
+    if object.len() != 12
         || descriptor.get("schema").and_then(Value::as_str) != Some("opaque-peer-descriptor")
         || descriptor.get("version").and_then(Value::as_u64) != Some(1)
         || descriptor.get("network_id").and_then(Value::as_str) != Some(expected_network_id.as_str())
