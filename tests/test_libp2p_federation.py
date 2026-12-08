@@ -378,3 +378,24 @@ def test_authenticated_libp2p_stream_stores_and_fetches_opaque_shard(tmp_path, m
     fetched = json.loads(fetch_stream.writes[-1][4:])
     assert fetched["type"] == "edge.shard.data"
     assert base64.b64decode(fetched["ciphertext"]) == shards[0]
+
+
+@pytest.mark.parametrize("capabilities", [
+    ["knowledge.search", ["admin.execute"]],
+    ["knowledge.search", {"capability": "admin.execute"}],
+    ["knowledge.search", 7],
+    ["knowledge.search", None],
+])
+def test_native_protocol_rejects_malformed_capability_value_types(capabilities):
+    from omega.libp2p_federation import _validated_capabilities
+
+    with pytest.raises(ValueError, match="P2P_CAPABILITY_MANIFEST_INVALID"):
+        _validated_capabilities(capabilities)
+
+
+def test_native_protocol_normalizes_duplicate_capabilities():
+    from omega.libp2p_federation import _validated_capabilities
+
+    assert _validated_capabilities(["llm.reasoning", "knowledge.search", "llm.reasoning"]) == [
+        "knowledge.search", "llm.reasoning"
+    ]
