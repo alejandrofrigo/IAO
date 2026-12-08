@@ -1,17 +1,18 @@
 # IAOGPT Android edge client
 
-This is a native Android application foundation (minSdk 26) for voluntary,
-storage-only edge participation.
+This is a native Android application foundation (minSdk 26) for voluntary Android edge participation. IAOGPT presents the invitation in the app; the owner explicitly accepts or rejects it.
 
 ## Owner-controlled activation
 
-- The main screen now invokes `EdgeParticipationController` and the shared Rust/libp2p Swarm adapter.
-- The owner explicitly activates storage and must separately check two unchecked-by-default permissions: P2P network connections/data transfer (the signed offer declares 1 Mbps) and additional battery use (signed minimum battery level 35%). Without both grants, the Swarm does not start.
+- The main screen presents IAOGPT's invitation and separates network-only participation from optional encrypted storage.
+- For network-only participation, the owner checks the unchecked-by-default network permission and presses **Aceptar invitación de IAOGPT y activar P2P**. The app creates and persists an Ed25519-signed consent record bound to the device identity, with a 24-hour lease, 1 Mbps declared network scope, and explicit false values for storage, compute, code execution and private-data access.
+- The foreground service refuses network activation or dialing without a valid signed network-consent record. Network-only sessions are non-sticky and do not silently resume after process death; the owner must explicitly activate them again.
+- Optional storage is a separate action. It requires the network and battery permissions, a signed storage offer, the trusted publisher-key pin, and a 35% battery floor. It is capped at 500,000 bytes.
 - The declared bandwidth value is not yet a transport-level traffic shaper; it is a signed resource grant, not a guaranteed hard rate ceiling.
 - The owner must pin the trusted manifest publisher's 32-byte Ed25519 public key (64 lowercase hexadecimal characters). No publisher key is embedded or silently trusted.
-- The controller synchronously persists the owner decision, private storage directory, quota and publisher-key pin. The Activity does not start the Swarm; the foreground service posts its notification first, then re-verifies and starts the native host. Invalid or missing state fails closed.
-- On process recovery, only the previously accepted, still-valid signed offer and exact publisher pin are restored; no new enrollment occurs.
-- Revoke is handled by the foreground service that owns the Swarm. It clears consent, stops the native host, then deletes only the app-private ciphertext shard directory; the app root and identity key are retained. A signed revocation notice is queued locally; remote receipt or deletion is not presumed.
+- The controller synchronously persists the signed owner decision. The Activity requests foreground activation; the service posts its notification first and verifies the relevant signed consent before starting the native host. Invalid, missing or expired consent fails closed.
+- On process recovery, only the previously accepted, still-valid storage offer and exact publisher pin are eligible for restoration. Network-only participation never resumes automatically; it requires another explicit owner action.
+- Revoke is handled by the foreground service that owns the Swarm. It clears both network and storage consent, stops the native host, then deletes only the app-private ciphertext shard directory; the app root and identity key are retained. A signed revocation notice is queued locally; remote receipt or deletion is not presumed.
 - If battery drops below the signed 35% floor, the service stops the Swarm and pauses serving without revoking consent or deleting shards. It resumes only after battery recovers above the floor and the signed offer is reverified.
 - The screen exposes the local PeerID/listener address, authenticated remote PeerIDs and connection count. It accepts either a complete peer multiaddress for direct dialing or `tor://<56-character-v3-onion>.onion/<PeerID>` for a Tor-only dial. A connection is not counted as a replica or admitted device.
 
