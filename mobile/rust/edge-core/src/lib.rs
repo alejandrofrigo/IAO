@@ -209,7 +209,6 @@ fn is_lower_hex(value: &str, length: usize) -> bool {
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
-    use sha2::{Digest, Sha256};
 
     #[test]
     fn verifies_python_compatible_replica_receipt_and_rejects_tampering() {
