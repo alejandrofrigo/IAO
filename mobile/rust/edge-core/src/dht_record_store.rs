@@ -510,7 +510,7 @@ mod tests {
     #[test]
     fn expired_entries_are_removed_during_recovery() {
         let path = path("expiry");
-        let peer = PeerId::random();
+        let peer = test_peer();
         let mut store = DurableRecordStore::open(&path, peer).unwrap();
         let mut record = kad::Record::new(b"expired".to_vec(), b"value".to_vec());
         record.expires = Some(Instant::now() - Duration::from_secs(1));
@@ -525,7 +525,7 @@ mod tests {
     #[test]
     fn rejects_oversized_and_invalid_keys_and_enforces_store_capacity() {
         let path = path("limits");
-        let peer = PeerId::random();
+        let peer = test_peer();
         let mut store = DurableRecordStore::open(&path, peer).unwrap();
         assert!(matches!(
             store.put(kad::Record::new(vec![b'k'; MAX_KEY_BYTES + 1], vec![1])),
@@ -549,7 +549,7 @@ mod tests {
     fn corrupt_or_unknown_snapshot_is_rejected_not_silently_reset() {
         let path = path("corrupt");
         fs::write(&path, br#"{"version":999,"records":[],"providers":[]}"#).unwrap();
-        assert!(DurableRecordStore::open(&path, PeerId::random()).is_err());
+        assert!(DurableRecordStore::open(&path, test_peer()).is_err());
         let _ = fs::remove_file(path);
     }
 }
