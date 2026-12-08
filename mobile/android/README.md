@@ -32,6 +32,12 @@ This is a native Android application foundation (minSdk 26) for voluntary Androi
 - Android may still stop the process after force-stop, user stop, OEM battery restrictions, reboot, or policy enforcement. This is a persistent foreground-service design, not a guarantee of uninterrupted 24/7 execution. A physical-device lifecycle and reconnect qualification remains required.
 - Google Play distribution of a specialUse foreground service requires policy review/declaration. The debug artifact is not a Play-ready release.
 
+## Local-network peer discovery (mDNS)
+
+When the owner explicitly starts the network-only foreground service, the Rust/libp2p Swarm advertises and discovers compatible peers on the same multicast-capable LAN using mDNS. Discovered multiaddresses are transient hints: they are not written to the bootstrap cache, do not grant identity admission or capabilities, and are dialed only through the authenticated libp2p transport. The self-certifying IAOGPT challenge remains a separate identity check.
+
+mDNS is a local-link mechanism only. It does not discover peers across the public Internet, mobile carrier networks, VPN isolation, or networks that block multicast. Internet-scale discovery still requires multiple independently operated, replaceable bootstrap/relay paths or an already connected peer-exchange graph. No central rendezvous service is introduced or required by this LAN feature.
+
 ## Native bridge
 
 `RustEdgeP2PTransport` calls the UniFFI-generated Rust API for start, direct dial/bootstrap, status, storage enable/disable, shard store/fetch and signed receipt verification. CI generates Kotlin bindings, cross-compiles `arm64-v8a` and `x86_64`, verifies both native libraries are packaged in the APK, and assembles the Android app.
