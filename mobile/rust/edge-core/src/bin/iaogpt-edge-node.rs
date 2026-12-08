@@ -156,11 +156,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let node = Arc::new(EdgeNode::new(seed.to_vec())?);
-    // Persist explicitly pinned bootstrap hints under the node's private state
-    // directory so a process restart can recover the mesh without a central registry.
-    node.configure_peer_cache(
-        state_dir.join("bootstrap-peers.txt").to_string_lossy().to_string(),
-    )?;
     let status = node.start_node()?;
     if storage_enabled {
         if quota == 0 || quota > 500_000 {
