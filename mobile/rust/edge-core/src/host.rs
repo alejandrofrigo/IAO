@@ -1397,6 +1397,10 @@ async fn run_swarm(
                             if !peers.contains(&peer) { peers.push(peer); }
                         }
                         active_connections.fetch_add(1, Ordering::SeqCst);
+                        // A newly authenticated peer may be the first reachable
+                        // DHT seed. Bootstrap opportunistically; no fixed server
+                        // or rendezvous endpoint is required.
+                        let _ = swarm.behaviour_mut().dht.bootstrap();
                         // Re-announce only shards whose persisted ciphertext still
                         // matches their signed manifest metadata after a restart.
                         let config = storage.lock().ok().and_then(|guard| guard.clone());
@@ -2110,6 +2114,17 @@ mod tests {
             sender.status().active_connections >= 2,
             "sender reconnects to both storage peers"
         );
+        #[cfg(feature = "server-node")]
+        {
+            let providers = sender
+                .find_shard_providers(manifest_id.clone(), 0)
+                .expect("DHT provider lookup succeeds after independent peers reconnect");
+            assert!(
+                providers.contains(&restarted_status.peer_id)
+                    && providers.contains(&backup_status.peer_id),
+                "the DHT must rediscover both independent replicas after restart: {providers:?}"
+            );
+        }
         let recovered = sender
             .fetch_shard_from_peer(
                 restarted_status.peer_id.clone(),
