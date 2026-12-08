@@ -61,8 +61,8 @@ class MainActivity : Activity() {
             text = "IAOGPT solicita tu autorización para participar. Puedes empezar solo con identidad y conexiones P2P: " +
                 "no se almacena nada, no se ejecuta código y no se habilita cómputo. Si además aceptas almacenamiento, " +
                 "el teléfono conservará únicamente fragmentos cifrados opacos, hasta 500.000 bytes en total. " +
-                "No accedemos a archivos personales. IAOGPT ofrece una insignia de participante fundador y créditos de servicio solo después de verificar la incorporación y la primera réplica mediante dos pares independientes. " +
-                "En esta versión los créditos no tienen valor monetario ni canje habilitado: no se promete dinero ni pagos. " +
+                "No accedemos a archivos personales. La invitación de solo red no genera una recompensa de almacenamiento. " +
+                "Si eliges además el almacenamiento opcional y la réplica se verifica mediante dos pares independientes, esta versión ofrece una insignia y créditos de servicio no monetarios, sin canje ni financiación garantizada; no se prometen pagos. " +
                 "Cada permiso es independiente y puedes pausar o revocar la participación."
             textSize = 16f
         }
@@ -76,15 +76,15 @@ class MainActivity : Activity() {
             isChecked = false
         }
         val batteryConsent = CheckBox(this).apply {
-            text = "Permito consumo adicional de batería; el nodo se pausará por debajo del 35%."
+            text = "Para almacenamiento opcional: permito consumo adicional de batería; el nodo se pausará por debajo del 35%."
             isChecked = false
         }
         val status = TextView(this).apply { textSize = 14f }
         fun refresh(message: String? = null) {
             status.text = when {
                 message != null -> message
-                participation.isOwnerConsentActive() ->
-                    "Consentimiento local verificado. El servicio foreground administra el nodo. La conexión y las réplicas remotas requieren evidencia firmada."
+                participation.isNetworkConsentActive() ->
+                    "Consentimiento de red firmado y verificado. El nodo puede conectarse; almacenamiento y cómputo siguen desactivados salvo autorización independiente."
                 else -> "Participación desactivada. No se almacenan fragmentos ni se inicia el nodo P2P."
             }
         }
