@@ -345,6 +345,31 @@ impl EdgeNode {
             .map_err(|_| EdgeNodeError::DialFailed)
     }
 
+    /// Add several independent public bootstrap peers in one validated operation.
+    /// Addresses are untrusted hints; Noise and the signed IAOGPT admission
+    /// exchange remain mandatory before a peer is treated as a mesh member.
+    pub fn bootstrap_peers(&self, multiaddrs: Vec<String>) -> Result<u32, EdgeNodeError> {
+        let canonical = canonical_public_bootstrap_addresses(&multiaddrs)?;
+        let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+        let command_tx = state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?;
+        if let Some(path) = self
+            .peer_cache_path
+            .lock()
+            .map_err(|_| EdgeNodeError::DialFailed)?
+            .as_ref()
+        {
+            if !persist_bootstrap_addresses(path, &canonical) {
+                return Err(EdgeNodeError::DialFailed);
+            }
+        }
+        for address in &canonical {
+            command_tx
+                .send(HostCommand::Bootstrap(address.clone()))
+                .map_err(|_| EdgeNodeError::DialFailed)?;
+        }
+        Ok(canonical.len() as u32)
+    }
+
     /// Find authenticated libp2p providers advertising a manifest shard in the DHT.
     pub fn find_shard_providers(
         &self,
@@ -884,6 +909,31 @@ fn canonical_bootstrap_address(raw: &str) -> Option<String> {
 
 const MAX_CACHED_BOOTSTRAP_PEERS: usize = 32;
 
+/// Validate a batch before changing the routing table or durable peer cache.
+/// Private/LAN hints are deliberately excluded from the restartable public pool.
+fn canonical_public_bootstrap_addresses(
+    multiaddrs: &[String],
+) -> Result<Vec<String>, EdgeNodeError> {
+    if multiaddrs.is_empty() || multiaddrs.len() > MAX_CACHED_BOOTSTRAP_PEERS {
+        return Err(EdgeNodeError::InvalidMultiaddr);
+    }
+    let mut result = Vec::new();
+    for candidate in multiaddrs {
+        let canonical =
+            canonical_bootstrap_address(candidate).ok_or(EdgeNodeError::InvalidMultiaddr)?;
+        if !is_persistable_bootstrap_address(&canonical) {
+            return Err(EdgeNodeError::InvalidMultiaddr);
+        }
+        if !result.contains(&canonical) {
+            result.push(canonical);
+        }
+    }
+    if result.is_empty() {
+        return Err(EdgeNodeError::InvalidMultiaddr);
+    }
+    Ok(result)
+}
+
 // Loopback addresses are valid for one-shot transports (including the local
 // Tor SOCKS bridge) but are never useful after process restart.
 fn is_persistable_bootstrap_address(address: &str) -> bool {
@@ -989,18 +1039,24 @@ fn load_bootstrap_cache(path: &PathBuf) -> Vec<String> {
 }
 
 fn persist_bootstrap_address(path: &PathBuf, address: &str) -> bool {
-    let Some(canonical) = canonical_bootstrap_address(address) else {
-        return false;
-    };
-    if !is_persistable_bootstrap_address(&canonical) {
-        return false;
-    }
+    persist_bootstrap_addresses(path, &[address.to_owned()])
+}
+
+fn persist_bootstrap_addresses(path: &PathBuf, addresses: &[String]) -> bool {
     let mut peers = load_bootstrap_cache(path);
-    if !peers.contains(&canonical) {
-        if peers.len() >= MAX_CACHED_BOOTSTRAP_PEERS {
+    for address in addresses {
+        let Some(canonical) = canonical_bootstrap_address(address) else {
+            return false;
+        };
+        if !is_persistable_bootstrap_address(&canonical) {
             return false;
         }
-        peers.push(canonical);
+        if !peers.contains(&canonical) {
+            if peers.len() >= MAX_CACHED_BOOTSTRAP_PEERS {
+                return false;
+            }
+            peers.push(canonical);
+        }
     }
     let mut contents = peers.join("\n");
     if !contents.is_empty() {
@@ -2349,6 +2405,47 @@ mod tests {
         assert!(canonical_bootstrap_address("/ip4/127.0.0.1/tcp/4001").is_none());
         assert!(canonical_bootstrap_address("/ip4/127.0.0.1/tcp/4001/p2p/not-a-peer-id").is_none());
         assert!(canonical_bootstrap_address(&format!("{valid}/p2p/{peer_id}")).is_none());
+    }
+
+    #[test]
+    fn bootstrap_batch_accepts_multiple_independent_public_peers_and_deduplicates() {
+        let mut first_seed = [41u8; 32];
+        let first = identity::Keypair::ed25519_from_bytes(&mut first_seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let mut second_seed = [42u8; 32];
+        let second = identity::Keypair::ed25519_from_bytes(&mut second_seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let first_address = format!("/ip4/8.8.8.8/tcp/4001/p2p/{first}");
+        let second_address = format!("/ip4/1.1.1.1/tcp/4001/p2p/{second}");
+        let peers = canonical_public_bootstrap_addresses(&[
+            first_address.clone(),
+            second_address.clone(),
+            first_address.clone(),
+        ])
+        .expect("valid independent public bootstrap hints");
+        assert_eq!(peers, vec![first_address, second_address]);
+    }
+
+    #[test]
+    fn bootstrap_batch_rejects_private_missing_identity_and_oversized_pool() {
+        let mut seed = [43u8; 32];
+        let peer = identity::Keypair::ed25519_from_bytes(&mut seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let public = format!("/ip4/8.8.4.4/tcp/4001/p2p/{peer}");
+        assert!(canonical_public_bootstrap_addresses(&[
+            "/ip4/127.0.0.1/tcp/4001/p2p/12D3KooWJ5Vw8GvY8QkVf6Y9J6bqZ7b2cXwQ2h2z3hY7uP1v9abc".into()
+        ]).is_err());
+        assert!(canonical_public_bootstrap_addresses(&[
+            "/ip4/8.8.8.8/tcp/4001".into()
+        ]).is_err());
+        assert!(canonical_public_bootstrap_addresses(&vec![public; MAX_CACHED_BOOTSTRAP_PEERS + 1]).is_err());
+        assert!(canonical_public_bootstrap_addresses(&[]).is_err());
     }
 
     #[test]
