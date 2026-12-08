@@ -2438,9 +2438,8 @@ mod tests {
             .public()
             .to_peer_id();
         let public = format!("/ip4/8.8.4.4/tcp/4001/p2p/{peer}");
-        assert!(canonical_public_bootstrap_addresses(&[
-            "/ip4/127.0.0.1/tcp/4001/p2p/12D3KooWJ5Vw8GvY8QkVf6Y9J6bqZ7b2cXwQ2h2z3hY7uP1v9abc".into()
-        ]).is_err());
+        let private = format!("/ip4/127.0.0.1/tcp/4001/p2p/{peer}");
+        assert!(canonical_public_bootstrap_addresses(&[private]).is_err());
         assert!(canonical_public_bootstrap_addresses(&[
             "/ip4/8.8.8.8/tcp/4001".into()
         ]).is_err());
