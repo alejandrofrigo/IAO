@@ -2594,6 +2594,7 @@ mod tests {
         let candidate = format!("/ip4/8.8.8.8/tcp/4100/p2p/{peer}");
         let private = format!("/ip4/127.0.0.1/tcp/4100/p2p/{peer}");
         let root = test_dht_store_path().with_extension("admitted-peer-cache");
+        fs::create_dir_all(&root).unwrap();
         let path = root.join("peers.txt");
         let mut bootstrap_addresses = Vec::new();
 
