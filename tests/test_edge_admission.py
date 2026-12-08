@@ -12,7 +12,7 @@ from omega.edge_admission import (
 
 def storage_offer(key, *, now=1000, nonce_consent=True):
     return create_resource_offer(
-        key, role="storage", storage_bytes=64 * 1024 * 1024,
+        key, role="storage", storage_bytes=500_000,
         bandwidth_bps=1_000_000, battery_min_percent=35,
         battery_opt_in=True,
         consent=nonce_consent, now=now, lease_seconds=600,
@@ -75,5 +75,19 @@ def test_compute_requires_separate_explicit_opt_in():
     offer = create_resource_offer(
         key, role="compute", memory_bytes=1024, cpu_percent=10,
         consent=True, compute_opt_in=True,
+    )
+    assert verify_resource_offer(offer)["ok"] is True
+
+
+def test_storage_offer_cannot_exceed_half_megabyte():
+    key = Ed25519PrivateKey.generate()
+    with pytest.raises(ValueError, match="MEMORY_OR_STORAGE_INVALID"):
+        create_resource_offer(
+            key, role="storage", storage_bytes=500_001,
+            bandwidth_bps=1_000_000, consent=True,
+        )
+    offer = create_resource_offer(
+        key, role="storage", storage_bytes=500_000,
+        bandwidth_bps=1_000_000, consent=True,
     )
     assert verify_resource_offer(offer)["ok"] is True
