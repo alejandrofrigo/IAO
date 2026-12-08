@@ -829,12 +829,15 @@ fn canonical_bootstrap_address(raw: &str) -> Option<String> {
         return None;
     }
     let address = Multiaddr::from_str(raw).ok()?;
-    let canonical = address.to_string();
-    let peer_id = canonical.rsplit('/').next()?;
-    PeerId::from_str(peer_id).ok()?;
-    if !canonical.ends_with(&format!("/p2p/{peer_id}")) {
+    let components = address.iter().collect::<Vec<_>>();
+    let Some(libp2p::multiaddr::Protocol::P2p(peer_id)) = components.last() else {
+        return None;
+    };
+    if components.iter().filter(|component| matches!(component, libp2p::multiaddr::Protocol::P2p(_))).count() != 1 {
         return None;
     }
+    let canonical = address.to_string();
+    PeerId::from_str(&peer_id.to_string()).ok()?;
     Some(canonical)
 }
 
@@ -1385,7 +1388,7 @@ mod tests {
             .unwrap()
             .public()
             .to_peer_id();
-        let address = format!("/ip4/127.0.0.1/tcp/4001/p2p/{peer_id}");
+        let address = format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer_id}");
         assert!(persist_bootstrap_address(&path, &address));
         assert!(persist_bootstrap_address(&path, &address));
         assert_eq!(load_bootstrap_cache(&path), vec![address]);
@@ -1422,7 +1425,9 @@ mod tests {
             let private = Multiaddr::from_str(private_address).unwrap();
             assert!(discovered_peer_address(&private, &peer_id).is_none());
         }
-        let mismatched = Multiaddr::from_str("/ip4/8.8.8.8/tcp/4001/p2p/12D3KooWBadPeer").unwrap();
+        let mut other_seed = [90u8; 32];
+        let other_peer_id = identity::Keypair::ed25519_from_bytes(&mut other_seed).unwrap().public().to_peer_id();
+        let mismatched = Multiaddr::from_str(&format!("/ip4/8.8.8.8/tcp/4001/p2p/{other_peer_id}")).unwrap();
         assert!(discovered_peer_address(&mismatched, &peer_id).is_none());
         let _ = fs::remove_dir_all(root);
     }
@@ -1467,7 +1472,7 @@ mod tests {
                 .public()
                 .to_peer_id();
             contents.push_str(&format!(
-                "/ip4/127.0.0.1/tcp/{}/p2p/{peer_id}\n",
+                "/ip4/8.8.8.8/tcp/{}/p2p/{peer_id}\n",
                 4001 + index
             ));
         }
@@ -1481,7 +1486,7 @@ mod tests {
             .unwrap()
             .public()
             .to_peer_id();
-        let extra = format!("/ip4/127.0.0.1/tcp/4999/p2p/{peer_id}");
+        let extra = format!("/ip4/1.1.1.1/tcp/4999/p2p/{peer_id}");
         assert!(!persist_bootstrap_address(&path, &extra));
         assert_eq!(
             load_bootstrap_cache(&path).len(),
@@ -2087,7 +2092,7 @@ mod peer_admission_tests {
         let mut libp2p_seed = seed;
         let keypair = identity::Keypair::ed25519_from_bytes(&mut libp2p_seed).unwrap();
         let local_peer = keypair.public().to_peer_id();
-        let network_id = "a".repeat(64);
+        let network_id = crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned()).expect("compiled mesh genesis manifest is valid");
         let nonce = "b".repeat(64);
         let request = serde_json::json!({
             "type":"edge.peer.hello",
