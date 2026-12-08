@@ -16,7 +16,7 @@ The cache:
 - is configured by the Android foreground service before any node start;
 - is written by the Rust host using a temporary file, file sync and rename;
 - triggers a re-announcement every twelve hours of locally stored shards only after their ciphertext inventory is re-verified against the signed manifest;
-- stores only direct owner-initiated bootstrap dials. Tor's ephemeral loopback bridge uses `dial()`, not `bootstrapPeer()`, and is never persisted.
+- stores only direct owner-initiated bootstrap dials. Tor's ephemeral loopback bridge uses `dial()`, not `bootstrapPeer()`. The Rust cache also rejects loopback and localhost addresses as a second safety barrier and ignores any such legacy entries.
 
 A cached address is an untrusted discovery hint, not a trust decision or capability grant. Every peer must still pass authenticated libp2p transport and the protocol's self-certifying challenge-response. Network-only participation remains foreground, owner-initiated and non-sticky when storage consent is absent.
 
