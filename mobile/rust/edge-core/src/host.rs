@@ -168,6 +168,8 @@ impl EdgeNode {
         let thread_connected_peer_ids = Arc::clone(&connected_peer_ids);
         let identity_seed = Zeroizing::new(self.identity_seed.to_vec());
         let storage = Arc::clone(&self.storage);
+        let peer_cache_path = self.peer_cache_path.lock()
+            .map_err(|_| EdgeNodeError::StartFailed)?.clone();
         let join = thread::Builder::new()
             .name("iaogpt-libp2p-swarm".into())
             .spawn(move || {
@@ -189,6 +191,8 @@ impl EdgeNode {
                     thread_active_connections,
                     thread_connected_peer_ids,
                     storage,
+                    cached_bootstrap,
+                    peer_cache_path,
                 ));
             })
             .map_err(|_| EdgeNodeError::StartFailed)?;
@@ -664,6 +668,8 @@ async fn run_swarm(
     active_connections: Arc<AtomicU32>,
     connected_peer_ids: Arc<Mutex<Vec<String>>>,
     storage: Arc<Mutex<Option<StorageConfig>>>,
+    cached_bootstrap: Vec<String>,
+    peer_cache_path: Option<PathBuf>,
 ) {
     let mut swarm = match build_swarm(identity_seed.to_vec()) {
         Ok(swarm) => swarm,
@@ -786,13 +792,28 @@ async fn run_swarm(
     };
 
     let local_peer_id = PeerId::from_str(&peer_id).expect("local swarm peer id must be valid");
+    let mut bootstrap_addresses = cached_bootstrap;
+    for cached in &bootstrap_addresses {
+        if let Ok(address) = Multiaddr::from_str(cached) {
+            if let Some((peer, _)) = cached.rsplit_once("/p2p/") {
+                if let Some(peer_component) = cached.rsplit('/').next() {
+                    if let Ok(peer_id) = PeerId::from_str(peer_component) {
+                        if let Ok(peer_addr) = Multiaddr::from_str(peer) {
+                            swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
+                            let _ = swarm.behaviour_mut().dht.bootstrap();
+                        }
+                    }
+                }
+            }
+            let _ = swarm.dial(address);
+        }
+    }
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
     // Kademlia provider records are held in MemoryStore and expire remotely.
     // Re-announce the durable, signature-verified local shard inventory twice
     // per day so peers can rediscover this node without a central registry.
     let mut reannounce_tick = tokio::time::interval(Duration::from_secs(12 * 60 * 60));
     let mut bootstrap_retry_tick = tokio::time::interval(Duration::from_secs(5 * 60));
-    let mut bootstrap_addresses: Vec<String> = Vec::new();
 
     loop {
         tokio::select! {
@@ -827,7 +848,12 @@ async fn run_swarm(
                         if let Ok(address) = Multiaddr::from_str(&address) {
                             let canonical = address.to_string();
                             if !bootstrap_addresses.contains(&canonical) {
-                                bootstrap_addresses.push(canonical);
+                                if bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS {
+                                    bootstrap_addresses.push(canonical.clone());
+                                    if let Some(path) = peer_cache_path.as_ref() {
+                                        let _ = persist_bootstrap_address(path, &canonical);
+                                    }
+                                }
                             }
                             if let Some((peer, _)) = address.to_string().rsplit_once("/p2p/") {
                                 if let Some(peer_component) = address.to_string().rsplit('/').next() {
