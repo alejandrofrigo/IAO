@@ -61,11 +61,11 @@ class EdgeNodeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action ?: ACTION_START) {
             ACTION_START -> {
-                if (!nodeReady) {
-                    startVisibleForeground()
-                    if (!restoreConsentedNode(startId)) {
-                        return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
-                    }
+                if (!foregroundStarted) startVisibleForeground()
+                // Re-verify even when a network-only Swarm is already running:
+                // an explicit storage upgrade must apply its separate signed offer.
+                if (!restoreConsentedNode(startId)) {
+                    return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
                 }
                 publishStatus()
                 return START_STICKY
