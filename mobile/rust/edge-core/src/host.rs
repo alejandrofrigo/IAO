@@ -17,7 +17,7 @@ use crate::{
 };
 use futures::StreamExt;
 use libp2p::{
-    autonat, dcutr, identify, identity, kad, noise, ping, relay, request_response,
+    autonat, dcutr, identify, identity, kad, mdns, noise, ping, relay, request_response,
     swarm::{NetworkBehaviour, SwarmEvent},
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
@@ -28,6 +28,7 @@ use zeroize::{Zeroize, Zeroizing};
 #[derive(NetworkBehaviour)]
 struct EdgeBehaviour {
     identify: identify::Behaviour,
+    mdns: mdns::tokio::Behaviour,
     ping: ping::Behaviour,
     edge: request_response::Behaviour<EdgeCodec>,
     dht: kad::Behaviour<DurableRecordStore>,
@@ -1057,6 +1058,8 @@ fn build_swarm(
             const DHT_PUBLICATION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
             const DHT_PROVIDER_PUBLICATION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
+            let mdns = mdns::tokio::Behaviour::new(mdns::Config::default(), local_peer_id)
+                .expect("mDNS local discovery initialization must succeed");
             let mut dht_config = kad::Config::new(StreamProtocol::new("/iaogpt/kad/1.0.0"));
             dht_config
                 .set_record_ttl(Some(DHT_RECORD_TTL))
@@ -1081,6 +1084,7 @@ fn build_swarm(
                     "/iao/federation/1.0.0".into(),
                     key.public(),
                 )),
+                mdns,
                 ping: ping::Behaviour::default(),
                 dht,
                 relay_client,
@@ -1362,6 +1366,16 @@ async fn run_swarm(
             }
             event = swarm.select_next_some() => {
                 match event {
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Mdns(mdns::Event::Discovered(peers))) => {
+                        // LAN discovery is active only while the owner has explicitly started
+                        // the network-only node. mDNS hints are never persisted or trusted:
+                        // Noise authenticates the advertised PeerID on every dial.
+                        for (peer, address) in peers {
+                            if peer == local_peer_id { continue; }
+                            let address = address.with(libp2p::multiaddr::Protocol::P2p(peer));
+                            let _ = swarm.dial(address);
+                        }
+                    }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
                         peer: _, message: request_response::Message::Request { request, channel, .. }, ..
                     })) => {
