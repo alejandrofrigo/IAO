@@ -649,6 +649,9 @@ fn descriptor_matches_authenticated_peer(descriptor_json: &str, authenticated_pe
 }
 
 fn canonical_bootstrap_address(raw: &str) -> Option<String> {
+    if raw.len() > 512 || raw.trim() != raw {
+        return None;
+    }
     let address = Multiaddr::from_str(raw).ok()?;
     let canonical = address.to_string();
     let peer_id = canonical.rsplit('/').next()?;
