@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import java.util.ArrayList
+import java.security.SecureRandom
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -78,11 +79,13 @@ class EdgeNodeService : Service() {
                     if (address.startsWith("tor://")) {
                         val bridge = torBridge ?: TorOnionPeerBridge().also { torBridge = it }
                         val localMultiaddress = bridge.dial(address, transport)
-                        publishStatus(message = "Conexión onion enviada por Tor SOCKS5 mediante $localMultiaddress; esperando autenticación Noise del PeerID remoto.")
+                        publishStatus(message = "Conexión onion enviada por Tor SOCKS5 mediante $localMultiaddress; verificando identidad criptográfica del par.")
+                        authenticatePeerInBackground(localMultiaddress)
                     } else {
                         require(address.contains("/p2p/")) { "MULTIADDRESS_WITH_PEER_ID_REQUIRED" }
                         transport.bootstrapPeer(address)
-                        publishStatus(message = "Solicitud de conexión P2P enviada; esperando autenticación del PeerID remoto.")
+                        publishStatus(message = "Solicitud de conexión P2P enviada; verificando identidad criptográfica del par.")
+                        authenticatePeerInBackground(address)
                     }
                 } catch (failure: Exception) {
                     publishStatus(error = failure.message ?: "EDGE_DIAL_FAILED")
@@ -106,6 +109,27 @@ class EdgeNodeService : Service() {
             }
             else -> return START_NOT_STICKY
         }
+    }
+
+    /** Exchange a fresh challenge over the authenticated libp2p channel; no bootstrap identity is trusted. */
+    private fun authenticatePeerInBackground(multiaddress: String) {
+        val peerId = multiaddress.substringAfterLast("/p2p/", "").substringBefore("/")
+        if (peerId.isBlank()) {
+            publishStatus(error = "PEER_ID_REQUIRED_FOR_SELF_CERTIFYING_ADMISSION")
+            return
+        }
+        Thread({
+            try {
+                val nonce = ByteArray(32).also(SecureRandom()::nextBytes)
+                    .joinToString("") { "%02x".format(it) }
+                val networkId = transport.networkId()
+                val now = System.currentTimeMillis() / 1000
+                transport.authenticatePeerIdentity(peerId, networkId, nonce, now)
+                publishStatus(message = "Identidad Ed25519 verificada para $peerId en la red local; par admitido provisionalmente, sin permisos adicionales.")
+            } catch (failure: Exception) {
+                publishStatus(error = "PEER_SELF_CERTIFICATION_FAILED: ${failure.message ?: "unknown"}")
+            }
+        }, "iaogpt-peer-self-certification").apply { isDaemon = true }.start()
     }
 
     private fun ensureNodeStarted(startId: Int): Boolean {
