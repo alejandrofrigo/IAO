@@ -225,11 +225,11 @@ impl EdgeNode {
 
     /// Dials a peer using a complete libp2p multiaddress.
     pub fn bootstrap_peer(&self, multiaddr: String) -> Result<(), EdgeNodeError> {
-        Multiaddr::from_str(&multiaddr).map_err(|_| EdgeNodeError::InvalidMultiaddr)?;
-        if !multiaddr.contains("/p2p/") { return Err(EdgeNodeError::InvalidMultiaddr); }
+        let canonical = canonical_bootstrap_address(&multiaddr)
+            .ok_or(EdgeNodeError::InvalidMultiaddr)?;
         let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
         state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?
-            .send(HostCommand::Bootstrap(multiaddr)).map_err(|_| EdgeNodeError::DialFailed)
+            .send(HostCommand::Bootstrap(canonical)).map_err(|_| EdgeNodeError::DialFailed)
     }
 
     /// Find authenticated libp2p providers advertising a manifest shard in the DHT.
@@ -578,6 +578,17 @@ fn descriptor_matches_authenticated_peer(descriptor_json: &str, authenticated_pe
     };
     descriptor.get("peer_id").and_then(serde_json::Value::as_str)
         == Some(authenticated_peer_id)
+}
+
+fn canonical_bootstrap_address(raw: &str) -> Option<String> {
+    let address = Multiaddr::from_str(raw).ok()?;
+    let canonical = address.to_string();
+    let peer_id = canonical.rsplit('/').next()?;
+    PeerId::from_str(peer_id).ok()?;
+    if !canonical.ends_with(&format!("/p2p/{peer_id}")) {
+        return None;
+    }
+    Some(canonical)
 }
 
 fn shard_provider_key(manifest_id: &str, shard_index: u32) -> String {
@@ -1188,6 +1199,18 @@ mod tests {
         backup.stop_node().unwrap();
         let _ = std::fs::remove_dir_all(root);
         let _ = std::fs::remove_dir_all(backup_root);
+    }
+
+    #[test]
+    fn bootstrap_address_requires_terminal_valid_peer_id() {
+        let mut seed = [19u8; 32];
+        let key = identity::Keypair::ed25519_from_bytes(&mut seed).unwrap();
+        let peer_id = key.public().to_peer_id();
+        let valid = format!("/ip4/127.0.0.1/tcp/4001/p2p/{peer_id}");
+        assert_eq!(canonical_bootstrap_address(&valid), Some(valid));
+        assert!(canonical_bootstrap_address("/ip4/127.0.0.1/tcp/4001").is_none());
+        assert!(canonical_bootstrap_address("/ip4/127.0.0.1/tcp/4001/p2p/not-a-peer-id").is_none());
+        assert!(canonical_bootstrap_address(&format!("{valid}/p2p/{peer_id}")).is_none());
     }
 
     #[test]
