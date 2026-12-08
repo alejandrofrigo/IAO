@@ -1356,7 +1356,7 @@ async fn run_swarm(
                                 peers.retain(|peer| peer != &peer_id.to_string());
                             }
                         }
-                        let _ = active_connections.fetch_update(
+                        let _ = active_connections.try_update(
                             Ordering::SeqCst,
                             Ordering::SeqCst,
                             |count| Some(count.saturating_sub(1)),
