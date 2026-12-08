@@ -4,7 +4,7 @@ Status: daemon source and container recipe added; external deployment and indepe
 
 ## What this runs
 
-The iaogpt-edge-node executable starts the same Rust/libp2p edge host used by Android/iOS, with a stable server listen port and a separate minimal HTTP health/identity listener. It uses TCP + QUIC, Noise, Yamux, Identify, Ping, Kademlia and the /iao/federation/1.0.0 shard protocol already implemented by the shared core.
+The iaogpt-edge-node executable is an operator-controlled Linux qualification/peer-daemon target built from the same Rust/libp2p core as the Android edge client. IAOGPT's mobile client scope is Android only; no iOS client or iOS node is part of this design. The daemon exposes a separate minimal HTTP health/identity listener for local operations, not as a required central API. It uses TCP + QUIC, Noise, Yamux, Identify, Ping, Kademlia and the /iao/federation/1.0.0 shard protocol already implemented by the shared core.
 
 This is not a legacy web replica shim. Its libp2p Swarm is a separate long-running process. /health/live, /health/ready and /fed/v1/identity report process status, opt-in storage status and its actual PeerID.
 
@@ -45,4 +45,4 @@ CI loopback tests do not replace these steps. No physical or independent-network
 
 ## Hosting invariant
 
-IAOGPT runtime is self-hosted and peer-to-peer. Do not use an HTTP-only managed web-service platform as a libp2p peer. Each node requires an operator-controlled host or Android device with Tor onion transport, persistent local state, stable cryptographic identity, and verified peer connectivity. No single hosting provider is a mandatory network dependency.
+IAOGPT runtime is self-hosted and peer-to-peer. Do not use an HTTP-only managed web-service platform as a libp2p peer. Each participating mobile node is an Android device; optional operator-run qualification peers use the same open P2P protocol. Every peer requires Tor onion transport where direct TCP reachability is unavailable, persistent local state, stable cryptographic identity, and verified peer connectivity. No single hosting provider is a mandatory network dependency.
