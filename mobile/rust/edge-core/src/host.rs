@@ -1460,7 +1460,16 @@ async fn run_swarm(
                         // addresses; bootstrap now that Kademlia can route to it.
                         let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
-                    SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+                    SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
+                        // Kademlia needs the live transport address even when it is
+                        // loopback/private (for LAN peers and deterministic local
+                        // recovery tests). Keep this address only in the in-memory
+                        // routing table: private addresses are never written to the
+                        // durable public bootstrap cache.
+                        swarm.behaviour_mut().dht.add_address(
+                            &peer_id,
+                            endpoint.get_remote_address().clone(),
+                        );
                         if let Ok(mut peers) = connected_peer_ids.lock() {
                             let peer = peer_id.to_string();
                             if !peers.contains(&peer) { peers.push(peer); }
@@ -1732,12 +1741,14 @@ mod tests {
         node_a.dial(target).expect("first node dials second PeerID");
 
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while node_a.status().active_connections == 0 && std::time::Instant::now() < deadline {
+        while !node_a.status().connected_peer_ids.contains(&status_b.peer_id)
+            && std::time::Instant::now() < deadline
+        {
             thread::sleep(Duration::from_millis(50));
         }
         assert!(
-            node_a.status().active_connections > 0,
-            "libp2p connection must be established"
+            node_a.status().connected_peer_ids.contains(&status_b.peer_id),
+            "the intended authenticated PeerID must be connected before requesting identity"
         );
 
         let network_id =
@@ -2079,14 +2090,20 @@ mod tests {
             .dial(backup_address)
             .expect("sender dials independent backup peer");
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while sender.status().active_connections < 2 && std::time::Instant::now() < deadline {
+        while {
+            let peers = sender.status().connected_peer_ids;
+            !(peers.contains(&receiver_status.peer_id)
+                && peers.contains(&backup_status.peer_id))
+        } && std::time::Instant::now() < deadline
+        {
             thread::sleep(Duration::from_millis(25));
         }
-        assert!(
-            sender.status().active_connections >= 2,
-            "three Swarms establish two authenticated peer connections"
-        );
         let connected = sender.status().connected_peer_ids;
+        assert!(
+            connected.contains(&receiver_status.peer_id)
+                && connected.contains(&backup_status.peer_id),
+            "three Swarms establish connections to both intended independent PeerIDs"
+        );
         assert!(
             connected.contains(&receiver_status.peer_id),
             "status exposes authenticated receiver PeerID"
