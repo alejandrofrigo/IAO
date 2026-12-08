@@ -791,9 +791,19 @@ async fn run_swarm(
     // Re-announce the durable, signature-verified local shard inventory twice
     // per day so peers can rediscover this node without a central registry.
     let mut reannounce_tick = tokio::time::interval(Duration::from_secs(12 * 60 * 60));
+    let mut bootstrap_retry_tick = tokio::time::interval(Duration::from_secs(5 * 60));
+    let mut bootstrap_addresses: Vec<String> = Vec::new();
 
     loop {
         tokio::select! {
+            _ = bootstrap_retry_tick.tick() => {
+                for address in &bootstrap_addresses {
+                    if let Ok(address) = Multiaddr::from_str(address) {
+                        let _ = swarm.dial(address);
+                    }
+                }
+                let _ = swarm.behaviour_mut().dht.bootstrap();
+            }
             _ = reannounce_tick.tick() => {
                 let config = storage.lock().ok().and_then(|guard| guard.clone());
                 if let Some(config) = config {
@@ -815,6 +825,10 @@ async fn run_swarm(
                     }
                     Some(HostCommand::Bootstrap(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) {
+                            let canonical = address.to_string();
+                            if !bootstrap_addresses.contains(&canonical) {
+                                bootstrap_addresses.push(canonical);
+                            }
                             if let Some((peer, _)) = address.to_string().rsplit_once("/p2p/") {
                                 if let Some(peer_component) = address.to_string().rsplit('/').next() {
                                     if let Ok(peer_id) = PeerId::from_str(peer_component) {
