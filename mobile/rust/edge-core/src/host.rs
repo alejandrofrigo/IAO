@@ -1002,7 +1002,24 @@ fn build_swarm(identity_seed: Vec<u8>) -> Result<Swarm<EdgeBehaviour>, ()> {
             // Use an IAOGPT-specific Kademlia protocol. The libp2p default
             // is the public IPFS DHT protocol; joining it would mix unrelated
             // routing/provider records with this application's federation.
-            let dht_config = kad::Config::new(StreamProtocol::new("/iaogpt/kad/1.0.0"));
+            // Kademlia's routing/provider cache is intentionally reconstructible:
+            // durable ciphertext + signed manifests live in the node's local
+            // ShardStore, and authenticated bootstrap hints live in the peer cache.
+            // Provider records are leases, not durable content; use a bounded TTL
+            // and republish verified local inventory after restart/reconnection.
+            const DHT_RECORD_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+            const DHT_REPLICATION_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60);
+            const DHT_PUBLICATION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+            const DHT_PROVIDER_PUBLICATION_INTERVAL: Duration =
+                Duration::from_secs(24 * 60 * 60);
+
+            let mut dht_config = kad::Config::new(StreamProtocol::new("/iaogpt/kad/1.0.0"));
+            dht_config
+                .set_record_ttl(Some(DHT_RECORD_TTL))
+                .set_replication_interval(Some(DHT_REPLICATION_INTERVAL))
+                .set_publication_interval(Some(DHT_PUBLICATION_INTERVAL))
+                .set_provider_record_ttl(Some(DHT_RECORD_TTL))
+                .set_provider_publication_interval(Some(DHT_PROVIDER_PUBLICATION_INTERVAL));
             let mut dht = kad::Behaviour::with_config(
                 local_peer_id,
                 kad::store::MemoryStore::new(local_peer_id),
