@@ -316,7 +316,7 @@ impl EdgeNode {
             "type":"edge.peer.hello", "network_id":network_id,
             "nonce":nonce, "protocol_version":"1.0"
         }).to_string();
-        let response = self.request_peer(peer_id, request)?;
+        let response = self.request_peer(peer_id.clone(), request)?;
         let envelope: serde_json::Value = serde_json::from_str(&response).map_err(|_| EdgeNodeError::DialFailed)?;
         if envelope.get("peer_id").and_then(|v|v.as_str()) != Some(peer_id.as_str()) {
             return Err(EdgeNodeError::DialFailed);
