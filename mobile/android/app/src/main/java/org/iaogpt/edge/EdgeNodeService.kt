@@ -65,6 +65,26 @@ class EdgeNodeService : Service() {
                 publishStatus()
                 return START_STICKY
             }
+            ACTION_NETWORK_START -> {
+                if (!participation.isNetworkConsentActive()) {
+                    publishStatus(error = "EDGE_SIGNED_NETWORK_CONSENT_REQUIRED")
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                if (!nodeReady) {
+                    startVisibleForeground()
+                    val started = runCatching { transport.start(); nodeReady = true; true }.getOrElse {
+                        publishStatus(error = "NETWORK_ONLY_NODE_START_FAILED: ${it.message ?: "unknown"}")
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        foregroundStarted = false
+                        stopSelf(startId)
+                        false
+                    }
+                    if (!started) return START_NOT_STICKY
+                }
+                publishStatus(message = "Consentimiento de red firmado y verificado. Nodo P2P activo temporalmente; almacenamiento, CPU e inferencia desactivados.")
+                return START_NOT_STICKY
+            }
             ACTION_STATUS_QUERY -> {
                 if (!ensureNodeStarted(startId)) {
                     return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
@@ -73,6 +93,11 @@ class EdgeNodeService : Service() {
                 return START_STICKY
             }
             ACTION_DIAL -> {
+                if (!participation.isNetworkConsentActive()) {
+                    publishStatus(error = "EDGE_SIGNED_NETWORK_CONSENT_REQUIRED")
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
                 // A direct owner-initiated dial is a separate, foreground network
                 // action. It must not require opting into shard storage: identity
                 // discovery and challenge-response work with storage disabled.
@@ -277,6 +302,7 @@ class EdgeNodeService : Service() {
     companion object {
         const val ACTION_START = "org.iaogpt.edge.action.START"
         const val ACTION_DIAL = "org.iaogpt.edge.action.DIAL"
+        const val ACTION_NETWORK_START = "org.iaogpt.edge.action.NETWORK_START"
         const val ACTION_STOP = "org.iaogpt.edge.action.STOP"
         const val ACTION_STATUS = "org.iaogpt.edge.action.STATUS"
         const val ACTION_STATUS_QUERY = "org.iaogpt.edge.action.STATUS_QUERY"
@@ -292,6 +318,12 @@ class EdgeNodeService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context, EdgeNodeService::class.java).setAction(ACTION_START)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+            else context.startService(intent)
+        }
+
+        fun startNetworkOnly(context: Context) {
+            val intent = Intent(context, EdgeNodeService::class.java).setAction(ACTION_NETWORK_START)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
             else context.startService(intent)
         }
