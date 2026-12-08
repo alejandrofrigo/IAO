@@ -34,7 +34,7 @@ This is a native Android application foundation (minSdk 26) for voluntary Androi
 
 ## Local-network peer discovery (mDNS)
 
-When the owner explicitly starts the network-only foreground service, the Rust/libp2p Swarm advertises and discovers compatible peers on the same multicast-capable LAN using mDNS. Discovered multiaddresses are transient hints: they are not written to the bootstrap cache, do not grant identity admission or capabilities, and are dialed only through the authenticated libp2p transport. The self-certifying IAOGPT challenge remains a separate identity check.
+When the owner explicitly starts the network-only foreground service, the Rust/libp2p Swarm advertises and discovers compatible peers on the same multicast-capable LAN using mDNS. Android declares `CHANGE_WIFI_MULTICAST_STATE` and holds a Wi-Fi multicast lock only while the consented node is active; the lock is released on pause, consent expiry/revocation, or service destruction. Discovered multiaddresses are transient hints: they are not written to the bootstrap cache, do not grant identity admission or capabilities, and are dialed only through the authenticated libp2p transport. The self-certifying IAOGPT challenge remains a separate identity check.
 
 mDNS is a local-link mechanism only. It does not discover peers across the public Internet, mobile carrier networks, VPN isolation, or networks that block multicast. Internet-scale discovery still requires multiple independently operated, replaceable bootstrap/relay paths or an already connected peer-exchange graph. No central rendezvous service is introduced or required by this LAN feature.
 
