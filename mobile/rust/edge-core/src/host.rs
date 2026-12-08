@@ -1124,6 +1124,27 @@ mod tests {
     }
 
     #[test]
+    fn bootstrap_cache_configuration_is_app_private_and_prestart_only() {
+        let root = std::env::temp_dir().join(format!(
+            "iaogpt-bootstrap-config-{}", std::process::id()
+        ));
+        let cache = root.join("peers.txt");
+        let node = EdgeNode::new(vec![41u8; 32]).unwrap();
+        assert!(matches!(
+            node.configure_peer_cache("relative/peers.txt".to_owned()),
+            Err(EdgeNodeError::StoragePolicyRejected)
+        ));
+        assert!(node.configure_peer_cache(cache.to_string_lossy().into_owned()).is_ok());
+        let _ = node.start_node().expect("node starts with app-private cache");
+        assert!(matches!(
+            node.configure_peer_cache(cache.to_string_lossy().into_owned()),
+            Err(EdgeNodeError::AlreadyRunning)
+        ));
+        node.stop_node().unwrap();
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn peer_hello_accepts_only_the_compiled_mesh_genesis_id() {
         let expected = crate::self_certifying::derive_mesh_network_id(
             MESH_GENESIS_MANIFEST.to_owned()
