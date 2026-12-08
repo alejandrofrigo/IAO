@@ -993,27 +993,40 @@ fn build_swarm(identity_seed: Vec<u8>) -> Result<Swarm<EdgeBehaviour>, ()> {
         .with_quic()
         .with_relay_client(noise::Config::new, yamux::Config::default)
         .map_err(|_| ())?
-        .with_behaviour(|key, relay_client| EdgeBehaviour {
-            identify: identify::Behaviour::new(identify::Config::new(
-                "/iao/federation/1.0.0".into(),
-                key.public(),
-            )),
-            ping: ping::Behaviour::default(),
-            dht: kad::Behaviour::new(
-                key.public().to_peer_id(),
-                kad::store::MemoryStore::new(key.public().to_peer_id()),
-            ),
-            relay_client,
-            autonat: autonat::Behaviour::new(key.public().to_peer_id(), Default::default()),
-            dcutr: dcutr::Behaviour::new(key.public().to_peer_id()),
-            edge: request_response::Behaviour::with_codec(
-                EdgeCodec,
-                [(
-                    StreamProtocol::new(EDGE_FEDERATION_PROTOCOL),
-                    request_response::ProtocolSupport::Full,
-                )],
-                request_response::Config::default(),
-            ),
+        .with_behaviour(|key, relay_client| {
+            let local_peer_id = key.public().to_peer_id();
+            let mut dht = kad::Behaviour::new(
+                local_peer_id,
+                kad::store::MemoryStore::new(local_peer_id),
+            );
+
+            // Only the separately operated server-node binary participates as
+            // a DHT server. Mobile devices remain in libp2p's automatic/client
+            // mode so NAT-limited phones are not advertised as public routers.
+            // Operators must still provide at least one independently reachable
+            // seed; this flag does not manufacture public reachability.
+            #[cfg(feature = "server-node")]
+            dht.set_mode(Some(kad::Mode::Server));
+
+            EdgeBehaviour {
+                identify: identify::Behaviour::new(identify::Config::new(
+                    "/iao/federation/1.0.0".into(),
+                    key.public(),
+                )),
+                ping: ping::Behaviour::default(),
+                dht,
+                relay_client,
+                autonat: autonat::Behaviour::new(local_peer_id, Default::default()),
+                dcutr: dcutr::Behaviour::new(local_peer_id),
+                edge: request_response::Behaviour::with_codec(
+                    EdgeCodec,
+                    [(
+                        StreamProtocol::new(EDGE_FEDERATION_PROTOCOL),
+                        request_response::ProtocolSupport::Full,
+                    )],
+                    request_response::Config::default(),
+                ),
+            }
         })
         .map_err(|_| ())?
         .build();
