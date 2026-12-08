@@ -1352,12 +1352,13 @@ async fn run_swarm(
     // untrusted transport hint: libp2p authenticates the PeerID and the
     // IAOGPT challenge protocol verifies network membership afterwards.
     for configured in configured_bootstrap_addresses() {
-        if !bootstrap_addresses.contains(&configured)
-            && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS
-        {
+        if !bootstrap_addresses.contains(&configured) {
+            if bootstrap_addresses.len() >= MAX_CACHED_BOOTSTRAP_PEERS {
+                bootstrap_addresses.remove(0);
+            }
             bootstrap_addresses.push(configured.clone());
             if let Some(path) = peer_cache_path.as_ref() {
-                let _ = persist_bootstrap_address(path, &configured);
+                let _ = write_bootstrap_cache(path, &bootstrap_addresses);
             }
         }
     }
