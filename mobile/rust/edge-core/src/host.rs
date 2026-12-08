@@ -44,6 +44,8 @@ struct EdgeBehaviour {
 enum HostCommand {
     Dial(String),
     Bootstrap(String),
+    /// Persist discovered addresses only after the remote peer passed the signed IAOGPT challenge.
+    AdmitPeer(String),
     EnableRelay(String),
     Request {
         peer_id: String,
@@ -464,6 +466,15 @@ impl EdgeNode {
         {
             return Err(EdgeNodeError::DialFailed);
         }
+        // Persist discovered addresses only after the signed descriptor has
+        // proven membership in this exact IAOGPT network and matched the
+        // authenticated libp2p PeerID.
+        let tx = {
+            let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+            state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
+        };
+        tx.send(HostCommand::AdmitPeer(peer_id))
+            .map_err(|_| EdgeNodeError::DialFailed)?;
         Ok(descriptor.to_owned())
     }
 
@@ -1265,6 +1276,9 @@ async fn run_swarm(
     // Kademlia streams provider results across progress events; retain them
     // until the query reaches its terminal event.
     let mut provider_results: HashMap<kad::QueryId, HashSet<PeerId>> = HashMap::new();
+    // Identify data is only a discovery hint. Keep it volatile until the
+    // peer completes the IAOGPT network-bound Ed25519 challenge.
+    let mut discovered_peer_addresses: HashMap<PeerId, Vec<String>> = HashMap::new();
     let mut addresses = Vec::new();
     let listen_address = loop {
         tokio::select! {
@@ -1444,6 +1458,23 @@ async fn run_swarm(
                             let _ = swarm.listen_on(circuit_addr);
                         }
                     }
+                    Some(HostCommand::AdmitPeer(peer_id)) => {
+                        if let Ok(peer) = PeerId::from_str(&peer_id) {
+                            if let Some(discovered) = discovered_peer_addresses.remove(&peer) {
+                                for canonical in discovered {
+                                    if !bootstrap_addresses.contains(&canonical) {
+                                        if bootstrap_addresses.len() >= MAX_CACHED_BOOTSTRAP_PEERS {
+                                            bootstrap_addresses.remove(0);
+                                        }
+                                        bootstrap_addresses.push(canonical);
+                                    }
+                                }
+                                if let Some(path) = peer_cache_path.as_ref() {
+                                    let _ = write_bootstrap_cache(path, &bootstrap_addresses);
+                                }
+                            }
+                        }
+                    }
                     Some(HostCommand::Request { peer_id, request, reply }) => {
                         if let Ok(peer) = PeerId::from_str(&peer_id) {
                             pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
@@ -1540,32 +1571,28 @@ async fn run_swarm(
                         if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. })) => {
-                        // Only addresses advertised on an authenticated Identify
-                        // stream are eligible for durable discovery persistence.
+                        // Identify authenticates only the libp2p transport identity.
+                        // It does NOT prove membership in the IAOGPT mesh. Keep
+                        // candidate addresses volatile until AdmitPeer follows a
+                        // successful network-bound Ed25519 challenge.
+                        let mut candidates = Vec::new();
                         for advertised in info.listen_addrs {
                             let Some(canonical) = discovered_peer_address(&advertised, &peer_id) else {
                                 continue;
                             };
-                            if !bootstrap_addresses.contains(&canonical) {
-                                // Keep the peer pool bounded but rotating: an old,
-                                // unreachable seed must not permanently block newly
-                                // discovered authenticated peers from being cached.
-                                if bootstrap_addresses.len() >= MAX_CACHED_BOOTSTRAP_PEERS {
-                                    bootstrap_addresses.remove(0);
-                                }
-                                bootstrap_addresses.push(canonical.clone());
-                                if let Some(path) = peer_cache_path.as_ref() {
-                                    let _ = write_bootstrap_cache(path, &bootstrap_addresses);
-                                }
-                            }
                             if let Some((transport, _)) = canonical.rsplit_once("/p2p/") {
                                 if let Ok(transport_address) = Multiaddr::from_str(transport) {
                                     swarm.behaviour_mut().dht.add_address(&peer_id, transport_address);
                                 }
                             }
+                            if !candidates.contains(&canonical) {
+                                candidates.push(canonical);
+                            }
                         }
-                        // Identify supplies the authenticated peer's reachable
-                        // addresses; bootstrap now that Kademlia can route to it.
+                        if !candidates.is_empty() {
+                            discovered_peer_addresses.insert(peer_id, candidates);
+                        }
+                        // Add addresses to the in-memory routing table only.
                         let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
