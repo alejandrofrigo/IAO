@@ -61,8 +61,8 @@ class MainActivity : Activity() {
             text = "IAOGPT solicita tu autorización para participar. Puedes empezar solo con identidad y conexiones P2P: " +
                 "no se almacena nada, no se ejecuta código y no se habilita cómputo. Si además aceptas almacenamiento, " +
                 "el teléfono conservará únicamente fragmentos cifrados opacos, hasta 500.000 bytes en total. " +
-                "No accedemos a archivos personales. La invitación de solo red no genera una recompensa de almacenamiento. " +
-                "Si eliges además el almacenamiento opcional y la réplica se verifica mediante dos pares independientes, esta versión ofrece una insignia y créditos de servicio no monetarios, sin canje ni financiación garantizada; no se prometen pagos. " +
+                "No accedemos a archivos personales. La invitación de solo red no genera una recompensa. " +
+                "En esta versión todavía no se emiten créditos ni pagos: el sistema de recompensas está en una rama separada y no está integrado ni financiado en este cliente. " +
                 "Cada permiso es independiente y puedes pausar o revocar la participación."
             textSize = 16f
         }
