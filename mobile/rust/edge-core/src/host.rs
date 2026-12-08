@@ -995,9 +995,14 @@ fn build_swarm(identity_seed: Vec<u8>) -> Result<Swarm<EdgeBehaviour>, ()> {
         .map_err(|_| ())?
         .with_behaviour(|key, relay_client| {
             let local_peer_id = key.public().to_peer_id();
-            let mut dht = kad::Behaviour::new(
+            // Use an IAOGPT-specific Kademlia protocol. The libp2p default
+            // is the public IPFS DHT protocol; joining it would mix unrelated
+            // routing/provider records with this application's federation.
+            let dht_config = kad::Config::new(StreamProtocol::new("/iaogpt/kad/1.0.0"));
+            let mut dht = kad::Behaviour::with_config(
                 local_peer_id,
                 kad::store::MemoryStore::new(local_peer_id),
+                dht_config,
             );
 
             // Only the separately operated server-node binary participates as
