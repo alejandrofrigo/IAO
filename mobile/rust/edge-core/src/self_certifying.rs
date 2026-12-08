@@ -184,16 +184,13 @@ mod tests {
         assert!(create_self_signed_peer_descriptor(args.0, args.1, args.2, args.3, args.4, args.5, true, false, 1).is_err());
     }
     #[test]
-    fn rejects_signed_descriptors_for_unsupported_protocol_versions() {
+    fn descriptor_creation_rejects_unsupported_protocol_versions() {
         let network = "1".repeat(64);
         let nonce = "2".repeat(64);
-        let descriptor = create_self_signed_peer_descriptor(
-            vec![12; 32], network.clone(), "2.0".into(), 100, 200,
-            nonce.clone(), true, false, 0,
-        ).unwrap();
-        assert!(!verify_self_signed_peer_descriptor(
-            descriptor, network, nonce, 150,
-        ));
+        assert!(create_self_signed_peer_descriptor(
+            vec![12; 32], network, "2.0".into(), 100, 200,
+            nonce, true, false, 0,
+        ).is_err());
     }
 
     #[test]
