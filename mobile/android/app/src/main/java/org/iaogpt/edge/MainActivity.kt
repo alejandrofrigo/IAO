@@ -48,6 +48,8 @@ class MainActivity : Activity() {
 
         identity = EdgeIdentityStore(this)
         transport = RustEdgeP2PTransport(identity)
+        // Keep DHT records and authenticated bootstrap hints in app-private durable storage.
+        transport.configurePeerCache(File(filesDir, "iaogpt-peer-cache.json").absolutePath)
         participation = EdgeParticipationController(this, transport)
         val restored = participation.isOwnerConsentActive()
 
