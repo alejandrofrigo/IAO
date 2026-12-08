@@ -7,7 +7,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 
 /** Verified, storage-only owner admission offer. Instances are created only by verifyStorageOffer. */
-data class VerifiedStorageAdmission internal constructor(
+class VerifiedStorageAdmission internal constructor(
     val nodeId: String,
     val storageBytes: Long,
     val publisherPublicKeyHex: String,
