@@ -1,5 +1,5 @@
 use sha2::{Digest, Sha256};
-use std::{fs, io::{self, Write}, path::{Path, PathBuf}, sync::Mutex};
+use std::{fs, io::Write, path::{Path, PathBuf}, sync::Mutex};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
