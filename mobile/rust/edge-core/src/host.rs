@@ -1311,6 +1311,8 @@ async fn run_swarm(
                             let _ = swarm.dial(address);
                         }
                     }
+                    // No discovered-peer cache exists before the Swarm is ready.
+                    Some(HostCommand::AdmitPeer(_)) => {}
                     Some(HostCommand::Request { peer_id, request, reply }) => {
                         if let Ok(peer) = PeerId::from_str(&peer_id) {
                             pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
