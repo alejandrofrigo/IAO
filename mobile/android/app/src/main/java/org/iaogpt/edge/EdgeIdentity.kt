@@ -212,7 +212,7 @@ object EdgeResourceRevocation {
  * compute, inference, or private-data permissions.
  */
 object EdgeNetworkConsent {
-    private val domain = "IAOGPT_EDGE_NETWORK_CONSENT_V1\\u0000".toByteArray(Charsets.UTF_8)
+    private val domain = "IAOGPT_EDGE_NETWORK_CONSENT_V1\u0000".toByteArray(Charsets.UTF_8)
     private val fields = setOf(
         "schema", "version", "node_id", "public_key", "network_opt_in",
         "bandwidth_bps", "storage_opt_in", "compute_opt_in",
