@@ -72,7 +72,7 @@ class MainActivity : Activity() {
             setSingleLine(true)
         }
         val networkConsent = CheckBox(this).apply {
-            text = "Autorizo conexiones P2P e intercambio de identidad por Internet (máximo 1 Mbps; sin almacenamiento, cómputo ni inferencia)."
+            text = "Autorizo conexiones P2P e intercambio de identidad por Internet (1 Mbps declarado; limitación técnica efectiva aún no acreditada; sin almacenamiento, cómputo ni inferencia)."
             isChecked = false
         }
         val batteryConsent = CheckBox(this).apply {
