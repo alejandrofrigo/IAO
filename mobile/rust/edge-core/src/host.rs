@@ -1410,10 +1410,13 @@ async fn run_swarm(
                     Some(HostCommand::Bootstrap(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) {
                             let canonical = address.to_string();
-                            if !bootstrap_addresses.contains(&canonical) && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS {
+                            if !bootstrap_addresses.contains(&canonical) {
+                                if bootstrap_addresses.len() >= MAX_CACHED_BOOTSTRAP_PEERS {
+                                    bootstrap_addresses.remove(0);
+                                }
                                 bootstrap_addresses.push(canonical.clone());
                                 if let Some(path) = peer_cache_path.as_ref() {
-                                    let _ = persist_bootstrap_address(path, &canonical);
+                                    let _ = write_bootstrap_cache(path, &bootstrap_addresses);
                                 }
                             }
                             if let Some((peer, _)) = canonical.rsplit_once("/p2p/") {
