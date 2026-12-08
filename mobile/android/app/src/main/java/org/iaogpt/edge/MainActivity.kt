@@ -72,7 +72,7 @@ class MainActivity : Activity() {
             setSingleLine(true)
         }
         val networkConsent = CheckBox(this).apply {
-            text = "Acepto conexiones P2P e intercambio de identidad por Internet (máximo 1 Mbps; sin almacenamiento, cómputo ni inferencia)."
+            text = "Autorizo conexiones P2P e intercambio de identidad por Internet (máximo 1 Mbps; sin almacenamiento, cómputo ni inferencia)."
             isChecked = false
         }
         val batteryConsent = CheckBox(this).apply {
@@ -107,8 +107,34 @@ class MainActivity : Activity() {
                 peerStatus.text = "Servicio detenido. Activa primero la participación voluntaria."
             }
         }
+        val acceptNetwork = Button(this).apply {
+            text = "Aceptar invitación de IAOGPT y activar P2P"
+            setOnClickListener {
+                var seed: ByteArray? = null
+                try {
+                    check(networkConsent.isChecked) { "EDGE_NETWORK_OPT_IN_REQUIRED: marca la autorización de red." }
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+                        refresh("Concede notificaciones para activar el nodo visible y vuelve a aceptar la invitación.")
+                        return@setOnClickListener
+                    }
+                    seed = identity.loadOrCreateSeed()
+                    val signedConsent = EdgeNetworkConsent.create(seed, bandwidthBps = 1_000_000L)
+                    participation.enableNetworkOnlyByOwnerAction(signedConsent)
+                    EdgeNodeService.startNetworkOnly(this@MainActivity)
+                    refresh("Aceptación explícita firmada y guardada. IAOGPT activa el nodo P2P en modo solo red; no se almacena nada y no se habilita CPU ni inferencia.")
+                    peerStatus.text = "Nodo de red iniciado; introduce una dirección de otro peer para completar el intercambio autenticado."
+                } catch (failure: Exception) {
+                    refresh("No se pudo aceptar la invitación: ${failure.message ?: "error de consentimiento"}")
+                } finally {
+                    seed?.fill(0)
+                }
+            }
+        }
+
         val connectPeer = Button(this).apply {
-            text = "Solicitar conexión P2P (solo red)"
+            text = "Conectar con otro nodo P2P"
             setOnClickListener {
                 try {
                     check(participation.isNetworkConsentActive()) { "EDGE_SIGNED_NETWORK_CONSENT_REQUIRED: acepta primero la invitación de IAOGPT." }
@@ -224,6 +250,7 @@ class MainActivity : Activity() {
             addView(details)
             addView(publisherKey)
             addView(networkConsent)
+            addView(acceptNetwork)
             addView(batteryConsent)
             addView(status)
             addView(enable)
