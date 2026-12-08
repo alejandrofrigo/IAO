@@ -1614,7 +1614,7 @@ mod tests {
         let key = identity::Keypair::ed25519_from_bytes(&mut seed).unwrap();
         let peer_id = key.public().to_peer_id();
         let valid = format!("/ip4/127.0.0.1/tcp/4001/p2p/{peer_id}");
-        assert_eq!(canonical_bootstrap_address(&valid), Some(valid));
+        assert_eq!(canonical_bootstrap_address(&valid), Some(valid.clone()));
         assert!(canonical_bootstrap_address("/ip4/127.0.0.1/tcp/4001").is_none());
         assert!(canonical_bootstrap_address("/ip4/127.0.0.1/tcp/4001/p2p/not-a-peer-id").is_none());
         assert!(canonical_bootstrap_address(&format!("{valid}/p2p/{peer_id}")).is_none());
