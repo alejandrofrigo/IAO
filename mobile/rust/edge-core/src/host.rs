@@ -429,10 +429,18 @@ fn handle_edge_request(
         let Some(network_id) = request.get("network_id").and_then(|v|v.as_str()) else {
             return serde_json::json!({"type":"error","code":"PEER_HELLO_NETWORK_ID_REQUIRED"});
         };
+        if !is_supported_mesh_network(network_id) {
+            return serde_json::json!({"type":"error","code":"PEER_HELLO_NETWORK_ID_UNSUPPORTED"});
+        }
         let Some(nonce) = request.get("nonce").and_then(|v|v.as_str()) else {
             return serde_json::json!({"type":"error","code":"PEER_HELLO_NONCE_REQUIRED"});
         };
-        let protocol = request.get("protocol_version").and_then(|v|v.as_str()).unwrap_or("1.0");
+        let Some(protocol) = request.get("protocol_version").and_then(|v|v.as_str()) else {
+            return serde_json::json!({"type":"error","code":"PEER_HELLO_PROTOCOL_REQUIRED"});
+        };
+        if protocol != "1.0" {
+            return serde_json::json!({"type":"error","code":"PEER_HELLO_PROTOCOL_UNSUPPORTED"});
+        }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
         let descriptor = crate::self_certifying::create_self_signed_peer_descriptor(
             identity_seed.to_vec(), network_id.to_owned(), protocol.to_owned(),
@@ -570,6 +578,14 @@ fn handle_edge_request(
         }
         _ => serde_json::json!({"type":"error","code":"UNSUPPORTED_MESSAGE"})
     }
+}
+
+const MESH_GENESIS_MANIFEST: &str = r#"{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":1}"#;
+
+fn is_supported_mesh_network(network_id: &str) -> bool {
+    crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned())
+        .map(|expected| expected == network_id)
+        .unwrap_or(false)
 }
 
 fn descriptor_matches_authenticated_peer(descriptor_json: &str, authenticated_peer_id: &str) -> bool {
@@ -921,6 +937,16 @@ async fn run_swarm(
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn peer_hello_accepts_only_the_compiled_mesh_genesis_id() {
+        let expected = crate::self_certifying::derive_mesh_network_id(
+            MESH_GENESIS_MANIFEST.to_owned()
+        ).unwrap();
+        assert!(is_supported_mesh_network(&expected));
+        assert!(!is_supported_mesh_network(&"a".repeat(64)));
+        assert!(!is_supported_mesh_network("not-a-network-id"));
+    }
 
     #[test]
     fn peer_descriptor_must_match_authenticated_transport_peer() {
