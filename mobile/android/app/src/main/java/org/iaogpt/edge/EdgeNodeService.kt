@@ -12,6 +12,8 @@ import java.util.ArrayList
 import java.security.SecureRandom
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import androidx.core.content.ContextCompat
 import androidx.core.app.NotificationCompat
@@ -33,6 +35,8 @@ class EdgeNodeService : Service() {
     private var foregroundStarted = false
     private var batteryReceiverRegistered = false
     private var torBridge: TorOnionPeerBridge? = null
+    private val consentHandler = Handler(Looper.getMainLooper())
+    private var consentExpiryCheck: Runnable? = null
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -83,6 +87,7 @@ class EdgeNodeService : Service() {
                     }
                     if (!started) return START_NOT_STICKY
                 }
+                scheduleNetworkConsentExpiryCheck()
                 publishStatus(message = "Consentimiento de red firmado y verificado. Nodo P2P activo temporalmente; almacenamiento, CPU e inferencia desactivados.")
                 return START_NOT_STICKY
             }
@@ -113,6 +118,7 @@ class EdgeNodeService : Service() {
                 if (!ensureNodeStartedForExplicitDial(startId)) {
                     return START_NOT_STICKY
                 }
+                if (!participation.isOwnerConsentActive()) scheduleNetworkConsentExpiryCheck()
                 val address = intent?.getStringExtra(EXTRA_MULTIADDRESS)?.trim().orEmpty()
                 try {
                     if (address.startsWith("tor://")) {
@@ -133,6 +139,8 @@ class EdgeNodeService : Service() {
             }
             ACTION_STOP -> {
                 nodeReady = false
+                consentExpiryCheck?.let(consentHandler::removeCallbacks)
+                consentExpiryCheck = null
                 runCatching { torBridge?.close() }
                 torBridge = null
                 val revoked = runCatching { participation.pauseAndRevoke() }
@@ -169,6 +177,38 @@ class EdgeNodeService : Service() {
                 publishStatus(error = "PEER_SELF_CERTIFICATION_FAILED: ${failure.message ?: "unknown"}")
             }
         }, "iaogpt-peer-self-certification").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * Re-check network-only consent while the foreground node is alive. A
+     * signed 24-hour lease must not leave an already-open Swarm running forever.
+     */
+    private fun scheduleNetworkConsentExpiryCheck() {
+        if (participation.isOwnerConsentActive()) return
+        consentExpiryCheck?.let(consentHandler::removeCallbacks)
+        val checkConsent = object : Runnable {
+            override fun run() {
+                if (participation.isOwnerConsentActive()) {
+                    consentExpiryCheck = null
+                    return
+                }
+                if (!participation.isNetworkConsentActive()) {
+                    nodeReady = false
+                    runCatching { torBridge?.close() }
+                    torBridge = null
+                    runCatching { transport.stop() }
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    foregroundStarted = false
+                    publishStatus(error = "EDGE_NETWORK_CONSENT_EXPIRED_OR_REVOKED")
+                    stopSelf()
+                    consentExpiryCheck = null
+                    return
+                }
+                consentHandler.postDelayed(this, 60_000L)
+            }
+        }
+        consentExpiryCheck = checkConsent
+        consentHandler.postDelayed(checkConsent, 60_000L)
     }
 
     private fun ensureNodeStarted(startId: Int): Boolean {
@@ -297,6 +337,8 @@ class EdgeNodeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        consentExpiryCheck?.let(consentHandler::removeCallbacks)
+        consentExpiryCheck = null
         nodeReady = false
         runCatching { torBridge?.close() }
         torBridge = null
