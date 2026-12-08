@@ -2443,7 +2443,11 @@ mod tests {
         assert!(canonical_public_bootstrap_addresses(&[
             "/ip4/8.8.8.8/tcp/4001".into()
         ]).is_err());
-        assert!(canonical_public_bootstrap_addresses(&vec![public; MAX_CACHED_BOOTSTRAP_PEERS + 1]).is_err());
+        assert!(canonical_public_bootstrap_addresses(&vec![
+            public;
+            MAX_CACHED_BOOTSTRAP_PEERS + 1
+        ])
+        .is_err());
         assert!(canonical_public_bootstrap_addresses(&[]).is_err());
     }
 
