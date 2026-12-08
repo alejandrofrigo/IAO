@@ -78,7 +78,12 @@ pub fn create_self_signed_peer_descriptor(
 pub fn verify_self_signed_peer_descriptor(
     descriptor_json: String, expected_network_id: String, expected_nonce: String, now: i64,
 ) -> bool {
-    if !valid_hex(&expected_network_id, 64) || now <= 0 { return false; }
+    if !valid_hex(&expected_network_id, 64)
+        || !valid_hex(&expected_nonce, 64)
+        || now <= 0
+    {
+        return false;
+    }
     let Ok(mut descriptor) = serde_json::from_str::<Value>(&descriptor_json) else { return false; };
     let Some(object) = descriptor.as_object_mut() else { return false; };
     let Some(signature_hex) = object.remove("signature").and_then(|v| v.as_str().map(str::to_owned)) else { return false; };
@@ -91,7 +96,11 @@ pub fn verify_self_signed_peer_descriptor(
         || descriptor.get("private_data_access").and_then(Value::as_bool) != Some(false) { return false; }
     let Some(created) = descriptor.get("created_at").and_then(Value::as_i64) else { return false; };
     let Some(expires) = descriptor.get("expires_at").and_then(Value::as_i64) else { return false; };
-    if created > now || expires <= now || expires - created > MAX_TTL { return false; }
+    if created <= 0 || created > now || expires <= now
+        || expires <= created || expires - created > MAX_TTL
+    {
+        return false;
+    }
     let Some(public_hex) = descriptor.get("public_key").and_then(Value::as_str) else { return false; };
     let Ok(public_bytes) = decode_hex(public_hex) else { return false; };
     let Ok(public_array) = <[u8; 32]>::try_from(public_bytes.as_slice()) else { return false; };
@@ -104,6 +113,7 @@ pub fn verify_self_signed_peer_descriptor(
     let derived_peer_id = libp2p_public.to_peer_id().to_string();
     if descriptor.get("peer_id").and_then(Value::as_str) != Some(derived_peer_id.as_str()) { return false; }
     let Some(consent) = descriptor.get("consent").and_then(Value::as_object) else { return false; };
+    if consent.len() != 6 { return false; }
     let storage = consent.get("storage").and_then(Value::as_bool).unwrap_or(false);
     let bytes = consent.get("storage_bytes").and_then(Value::as_u64).unwrap_or(u64::MAX);
     if bytes > 500_000 || (storage && bytes == 0) || (!storage && bytes != 0)
