@@ -8,7 +8,7 @@ mod shard_store;
 pub use host::{EdgeNode, EdgeNodeError, EdgeNodeStatus};
 pub use self_certifying::{create_self_signed_peer_descriptor, derive_mesh_network_id, verify_self_signed_peer_descriptor, PeerAdmissionError};
 
-/// Hard protocol limits shared by Android, iOS and the federation node.
+/// Hard protocol limits shared by Android edge clients and standalone federation nodes.
 pub const MAX_DEVICE_STORAGE_BYTES: u64 = 500_000;
 pub const MAX_FRAME_BYTES: usize = 1_048_576;
 
