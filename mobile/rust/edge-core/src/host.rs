@@ -185,8 +185,7 @@ impl EdgeNode {
             .clone();
         let dht_store_path = peer_cache_path
             .as_ref()
-            .and_then(|path| path.parent())
-            .map(|_| peer_cache_path.as_ref().expect("peer cache path exists").with_extension("kad-record-store.json"))
+            .map(|path| path.with_extension("kad-record-store.json"))
             .or_else(|| std::env::var_os("IAO_DHT_STORE_PATH").map(PathBuf::from))
             .unwrap_or_else(|| {
                 std::env::current_dir()
