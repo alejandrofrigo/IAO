@@ -662,6 +662,9 @@ fn canonical_bootstrap_address(raw: &str) -> Option<String> {
 const MAX_CACHED_BOOTSTRAP_PEERS: usize = 32;
 
 fn load_bootstrap_cache(path: &PathBuf) -> Vec<String> {
+    if fs::metadata(path).map(|metadata| metadata.len() > 16_384).unwrap_or(false) {
+        return Vec::new();
+    }
     let Ok(contents) = fs::read_to_string(path) else { return Vec::new() };
     let mut peers = Vec::new();
     for line in contents.lines() {
@@ -683,7 +686,11 @@ fn persist_bootstrap_address(path: &PathBuf, address: &str) -> bool {
     }
     let mut contents = peers.join("\n");
     if !contents.is_empty() { contents.push('\n'); }
-    let temp_path = path.with_extension("tmp");
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let temp_path = path.with_extension(format!("tmp-{}-{nonce}", std::process::id()));
     if fs::write(&temp_path, contents).is_err() { return false; }
     let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(&temp_path) else {
         let _ = fs::remove_file(&temp_path);
