@@ -58,10 +58,10 @@ class MainActivity : Activity() {
             textSize = 22f
         }
         val details = TextView(this).apply {
-            text = "Participación voluntaria de almacenamiento. Este teléfono solo conserva fragmentos cifrados opacos, " +
-                "hasta 500.000 bytes en total. No ejecuta fragmentos, no procesa IA y no accede a archivos personales. " +
-                "El uso de CPU y memoria para cómputo permanece desactivado. La participación persistente mantiene " +
-                "un servicio Android visible y una notificación; el propietario puede pausarla o revocarla en cualquier momento."
+            text = "IAOGPT solicita tu autorización para participar. Puedes empezar solo con identidad y conexiones P2P: " +
+                "no se almacena nada, no se ejecuta código y no se habilita cómputo. Si además aceptas almacenamiento, " +
+                "el teléfono conservará únicamente fragmentos cifrados opacos, hasta 500.000 bytes en total. " +
+                "No accedemos a archivos personales. Cada permiso es independiente y puedes pausar o revocar la participación."
             textSize = 16f
         }
         val publisherKey = EditText(this).apply {
@@ -106,16 +106,16 @@ class MainActivity : Activity() {
             }
         }
         val connectPeer = Button(this).apply {
-            text = "Conectar con peer"
+            text = "Solicitar conexión P2P (solo red)"
             setOnClickListener {
                 try {
-                    check(participation.isOwnerConsentActive()) { "EDGE_OWNER_CONSENT_REQUIRED" }
+                    check(networkConsent.isChecked) { "EDGE_NETWORK_OPT_IN_REQUIRED: autoriza primero las conexiones P2P." }
                     val address = peerAddress.text.toString().trim()
                     require(address.isNotEmpty() && address.contains("/p2p/")) {
                         "Introduce una multiaddress completa que termine en /p2p/PeerID."
                     }
                     EdgeNodeService.dial(this@MainActivity, address)
-                    peerStatus.text = "Solicitud de conexión enviada al servicio P2P; esperando autenticación del PeerID remoto."
+                    peerStatus.text = "Solicitud de conexión P2P enviada. Solo se comparte identidad de red; almacenamiento, CPU e inferencia siguen desactivados."
                 } catch (failure: Exception) {
                     peerStatus.text = "No se pudo iniciar la conexión: ${failure.message ?: "multiaddress inválida"}"
                 }
