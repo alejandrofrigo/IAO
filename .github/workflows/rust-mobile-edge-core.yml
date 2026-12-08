@@ -28,6 +28,8 @@ jobs:
           workspaces: mobile/rust/edge-core
       - name: Verify committed Rust formatting
         run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
+      - name: Test durable DHT expiry, bounds, corruption rejection and crash recovery
+        run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets dht_record_store
       - name: Test shared FFI protocol, quota, authenticated receipt identity and Swarm lifecycle
         run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets
       - name: Check release library
