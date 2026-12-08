@@ -1,4 +1,7 @@
-use futures::{io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt}, Future};
+use futures::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    Future,
+};
 use libp2p::StreamProtocol;
 use std::{io, pin::Pin};
 
@@ -14,34 +17,64 @@ impl libp2p::request_response::Codec for EdgeCodec {
     type Response = serde_json::Value;
 
     fn read_request<'a, 'b, 'c, 'async_trait, T>(
-        &'a mut self, _: &'b Self::Protocol, io: &'c mut T,
+        &'a mut self,
+        _: &'b Self::Protocol,
+        io: &'c mut T,
     ) -> Pin<Box<dyn Future<Output = Result<Self::Request, io::Error>> + Send + 'async_trait>>
-    where 'a: 'async_trait, 'b: 'async_trait, 'c: 'async_trait,
-          T: AsyncRead + Unpin + Send + 'async_trait, Self: 'async_trait {
+    where
+        'a: 'async_trait,
+        'b: 'async_trait,
+        'c: 'async_trait,
+        T: AsyncRead + Unpin + Send + 'async_trait,
+        Self: 'async_trait,
+    {
         Box::pin(async move { read_json(io).await })
     }
 
     fn read_response<'a, 'b, 'c, 'async_trait, T>(
-        &'a mut self, _: &'b Self::Protocol, io: &'c mut T,
+        &'a mut self,
+        _: &'b Self::Protocol,
+        io: &'c mut T,
     ) -> Pin<Box<dyn Future<Output = Result<Self::Response, io::Error>> + Send + 'async_trait>>
-    where 'a: 'async_trait, 'b: 'async_trait, 'c: 'async_trait,
-          T: AsyncRead + Unpin + Send + 'async_trait, Self: 'async_trait {
+    where
+        'a: 'async_trait,
+        'b: 'async_trait,
+        'c: 'async_trait,
+        T: AsyncRead + Unpin + Send + 'async_trait,
+        Self: 'async_trait,
+    {
         Box::pin(async move { read_json(io).await })
     }
 
     fn write_request<'a, 'b, 'c, 'async_trait, T>(
-        &'a mut self, _: &'b Self::Protocol, io: &'c mut T, request: Self::Request,
+        &'a mut self,
+        _: &'b Self::Protocol,
+        io: &'c mut T,
+        request: Self::Request,
     ) -> Pin<Box<dyn Future<Output = Result<(), io::Error>> + Send + 'async_trait>>
-    where 'a: 'async_trait, 'b: 'async_trait, 'c: 'async_trait,
-          T: AsyncWrite + Unpin + Send + 'async_trait, Self: 'async_trait {
+    where
+        'a: 'async_trait,
+        'b: 'async_trait,
+        'c: 'async_trait,
+        T: AsyncWrite + Unpin + Send + 'async_trait,
+        Self: 'async_trait,
+    {
         Box::pin(async move { write_json(io, request).await })
     }
 
     fn write_response<'a, 'b, 'c, 'async_trait, T>(
-        &'a mut self, _: &'b Self::Protocol, io: &'c mut T, response: Self::Response,
+        &'a mut self,
+        _: &'b Self::Protocol,
+        io: &'c mut T,
+        response: Self::Response,
     ) -> Pin<Box<dyn Future<Output = Result<(), io::Error>> + Send + 'async_trait>>
-    where 'a: 'async_trait, 'b: 'async_trait, 'c: 'async_trait,
-          T: AsyncWrite + Unpin + Send + 'async_trait, Self: 'async_trait {
+    where
+        'a: 'async_trait,
+        'b: 'async_trait,
+        'c: 'async_trait,
+        T: AsyncWrite + Unpin + Send + 'async_trait,
+        Self: 'async_trait,
+    {
         Box::pin(async move { write_json(io, response).await })
     }
 }
@@ -51,14 +84,20 @@ async fn read_json<T: AsyncRead + Unpin>(io: &mut T) -> io::Result<serde_json::V
     io.read_exact(&mut prefix).await?;
     let length = u32::from_be_bytes(prefix) as usize;
     if length == 0 || length > MAX_FRAME_BYTES {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "P2P_FRAME_SIZE_INVALID"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "P2P_FRAME_SIZE_INVALID",
+        ));
     }
     let mut body = vec![0u8; length];
     io.read_exact(&mut body).await?;
     let value: serde_json::Value = serde_json::from_slice(&body)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "P2P_FRAME_JSON_INVALID"))?;
     if !value.is_object() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "P2P_FRAME_JSON_INVALID"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "P2P_FRAME_JSON_INVALID",
+        ));
     }
     Ok(value)
 }
@@ -67,7 +106,10 @@ async fn write_json<T: AsyncWrite + Unpin>(io: &mut T, value: serde_json::Value)
     let body = serde_json::to_vec(&value)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "P2P_FRAME_JSON_INVALID"))?;
     if body.is_empty() || body.len() > MAX_FRAME_BYTES {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "P2P_FRAME_SIZE_INVALID"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "P2P_FRAME_SIZE_INVALID",
+        ));
     }
     io.write_all(&(body.len() as u32).to_be_bytes()).await?;
     io.write_all(&body).await?;
@@ -83,7 +125,13 @@ mod tests {
         let body = serde_json::to_vec(&value).unwrap();
         let mut frame = (body.len() as u32).to_be_bytes().to_vec();
         frame.extend_from_slice(&body);
-        assert_eq!(u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize, body.len());
-        assert_eq!(serde_json::from_slice::<serde_json::Value>(&frame[4..]).unwrap(), value);
+        assert_eq!(
+            u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize,
+            body.len()
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&frame[4..]).unwrap(),
+            value
+        );
     }
 }

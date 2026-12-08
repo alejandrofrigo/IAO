@@ -5,16 +5,15 @@
 //! IAO_EDGE_STORAGE_CONSENT=true and pins a trusted manifest publisher key.
 use iaogpt_mobile_edge_core::EdgeNode;
 use serde_json::json;
-use zeroize::Zeroizing;
 use std::{
-    env,
-    fs,
+    env, fs,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     path::PathBuf,
     sync::Arc,
     time::Duration,
 };
+use zeroize::Zeroizing;
 
 fn required(name: &str) -> Result<String, String> {
     env::var(name).map_err(|_| format!("MISSING_REQUIRED_CONFIG:{name}"))
@@ -26,19 +25,26 @@ fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
     }
     (0..value.len())
         .step_by(2)
-        .map(|i| u8::from_str_radix(&value[i..i + 2], 16).map_err(|_| "IDENTITY_SEED_HEX_INVALID".into()))
+        .map(|i| {
+            u8::from_str_radix(&value[i..i + 2], 16).map_err(|_| "IDENTITY_SEED_HEX_INVALID".into())
+        })
         .collect()
 }
 
 fn truthy(value: &str) -> bool {
-    matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
 }
 
 fn onion_peer_uri(hostname: &str, peer_id: &str) -> Option<String> {
     let host = hostname.trim().to_ascii_lowercase();
     let label = host.strip_suffix(".onion")?;
     if label.len() != 56
-        || !label.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'2'..=b'7'))
+        || !label
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'2'..=b'7'))
         || peer_id.is_empty()
     {
         return None;
@@ -68,7 +74,10 @@ fn serve_health(
     let mut request = [0u8; 2048];
     let size = stream.read(&mut request).unwrap_or(0);
     let first_line = String::from_utf8_lossy(&request[..size])
-        .lines().next().unwrap_or("").to_owned();
+        .lines()
+        .next()
+        .unwrap_or("")
+        .to_owned();
     let path = first_line.split_whitespace().nth(1).unwrap_or("/");
     let status = node.status();
     let onion_file = env::var("IAO_TOR_ONION_HOSTNAME_FILE")
@@ -94,23 +103,36 @@ fn serve_health(
     match path {
         "/health/live" => response(
             &mut stream,
-            if status.running { "200 OK" } else { "503 Service Unavailable" },
+            if status.running {
+                "200 OK"
+            } else {
+                "503 Service Unavailable"
+            },
             &json!({"status":if status.running {"live"} else {"stopped"}}).to_string(),
         ),
         "/health/ready" => {
             let ready = status.running && storage_enabled && !status.peer_id.is_empty();
             response(
                 &mut stream,
-                if ready { "200 OK" } else { "503 Service Unavailable" },
+                if ready {
+                    "200 OK"
+                } else {
+                    "503 Service Unavailable"
+                },
                 &json!({
                     "ready": ready,
                     "storage_enabled": storage_enabled,
                     "peer_id_present": !status.peer_id.is_empty()
-                }).to_string(),
+                })
+                .to_string(),
             );
         }
         "/fed/v1/identity" => response(&mut stream, "200 OK", &identity.to_string()),
-        _ => response(&mut stream, "404 Not Found", &json!({"error":"NOT_FOUND"}).to_string()),
+        _ => response(
+            &mut stream,
+            "404 Not Found",
+            &json!({"error":"NOT_FOUND"}).to_string(),
+        ),
     }
 }
 
@@ -129,9 +151,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("EDGE_NETWORK_CONSENT_REQUIRED".into());
     }
 
-    let state_dir = PathBuf::from(
-        env::var("IAO_STATE_DIR").unwrap_or_else(|_| "/var/lib/iao-edge".into()),
-    );
+    let state_dir =
+        PathBuf::from(env::var("IAO_STATE_DIR").unwrap_or_else(|_| "/var/lib/iao-edge".into()));
     fs::create_dir_all(&state_dir)?;
     let storage_enabled = env::var("IAO_EDGE_STORAGE_CONSENT")
         .map(|value| truthy(&value))
@@ -146,13 +167,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ephemeral defaults unless these process variables are explicitly set.
     env::set_var(
         "IAO_P2P_TCP_LISTEN",
-        env::var("IAO_P2P_TCP_LISTEN")
-            .unwrap_or_else(|_| "/ip4/0.0.0.0/tcp/4001".into()),
+        env::var("IAO_P2P_TCP_LISTEN").unwrap_or_else(|_| "/ip4/0.0.0.0/tcp/4001".into()),
     );
     env::set_var(
         "IAO_P2P_QUIC_LISTEN",
-        env::var("IAO_P2P_QUIC_LISTEN")
-            .unwrap_or_else(|_| "/ip4/0.0.0.0/udp/4001/quic-v1".into()),
+        env::var("IAO_P2P_QUIC_LISTEN").unwrap_or_else(|_| "/ip4/0.0.0.0/udp/4001/quic-v1".into()),
     );
 
     let node = Arc::new(EdgeNode::new(seed.to_vec())?);
@@ -196,7 +215,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let port = env::var("PORT").unwrap_or_else(|_| "8080".into());
     let health_bind = env::var("IAO_HEALTH_BIND").unwrap_or_else(|_| "127.0.0.1".into());
-    let health_ip = health_bind.parse::<std::net::IpAddr>()
+    let health_ip = health_bind
+        .parse::<std::net::IpAddr>()
         .map_err(|_| "IAO_HEALTH_BIND_MUST_BE_AN_IP_ADDRESS")?;
     let listener = TcpListener::bind((health_ip, port.parse::<u16>()?))?;
     let advertised = env::var("IAO_P2P_PUBLIC_MULTIADDR").unwrap_or_default();
@@ -220,7 +240,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
-
 
 #[cfg(test)]
 mod onion_address_tests {
