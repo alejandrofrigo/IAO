@@ -93,7 +93,7 @@ class EdgeNodeService : Service() {
                 } catch (failure: Exception) {
                     publishStatus(error = failure.message ?: "EDGE_DIAL_FAILED")
                 }
-                return START_STICKY
+                return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
             }
             ACTION_STOP -> {
                 nodeReady = false
