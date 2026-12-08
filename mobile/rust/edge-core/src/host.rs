@@ -31,6 +31,10 @@ struct EdgeBehaviour {
     edge: request_response::Behaviour<EdgeCodec>,
     dht: kad::Behaviour<kad::store::MemoryStore>,
     relay_client: relay::client::Behaviour,
+    // Only the standalone server-node binary offers Circuit Relay v2 service.
+    // Android remains a relay client and never exposes the phone as a relay.
+    #[cfg(feature = "server-node")]
+    relay_server: relay::Behaviour,
     autonat: autonat::Behaviour,
     dcutr: dcutr::Behaviour,
 }
@@ -1021,6 +1025,8 @@ fn build_swarm(identity_seed: Vec<u8>) -> Result<Swarm<EdgeBehaviour>, ()> {
                 ping: ping::Behaviour::default(),
                 dht,
                 relay_client,
+                #[cfg(feature = "server-node")]
+                relay_server: relay::Behaviour::new(local_peer_id, relay::Config::default()),
                 autonat: autonat::Behaviour::new(local_peer_id, Default::default()),
                 dcutr: dcutr::Behaviour::new(local_peer_id),
                 edge: request_response::Behaviour::with_codec(
