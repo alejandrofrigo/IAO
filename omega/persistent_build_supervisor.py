@@ -208,10 +208,17 @@ class PersistentBuildQueue:
     def checkpoint(self, task_id: str, owner: str, checkpoint: Mapping[str, object]) -> bool:
         now = time.time()
         with self._lock:
+            row = self._conn.execute(
+                "SELECT kind FROM build_tasks WHERE task_id=? AND lease_owner=? AND state IN ('RUNNING','CHECKPOINTED')",
+                (task_id, owner),
+            ).fetchone()
+            if row is None:
+                return False
+            enriched = {"kind": str(row["kind"]), **dict(checkpoint)}
             cur = self._conn.execute(
                 """UPDATE build_tasks SET state='CHECKPOINTED', checkpoint_json=?, updated_at=?
                    WHERE task_id=? AND lease_owner=? AND state IN ('RUNNING','CHECKPOINTED')""",
-                (json.dumps(checkpoint, sort_keys=True), now, task_id, owner),
+                (json.dumps(enriched, sort_keys=True), now, task_id, owner),
             )
             if cur.rowcount:
                 self._event(task_id, "CHECKPOINT", {"checkpoint": checkpoint})
