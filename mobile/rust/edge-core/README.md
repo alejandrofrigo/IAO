@@ -79,7 +79,7 @@ Keychain.
 
 ## Decentralized DHT bootstrap
 
-The native Rust Swarm includes libp2p Kademlia and accepts an explicit bootstrap multiaddress containing a peer ID. It adds that peer to the routing table and starts DHT bootstrap. Android exposes this operation. The runtime can publish/query provider records for verified local shards, but Kademlia uses MemoryStore: records disappear when peers restart and are republished only by peers that reconnect. No verified public bootstrap list is currently configured, and no global rendezvous/relay mesh is accredited.
+The native Rust Swarm includes libp2p Kademlia and accepts an explicit bootstrap multiaddress containing a peer ID. It adds that peer to the routing table and starts DHT bootstrap. Android exposes this operation. Kademlia now uses a per-node crash-safe RecordStore persisted under the app-private state directory on Android and the configured state directory for standalone nodes. It stores regular records and provider leases, validates key/value/PeerID/multiaddress fields on recovery, expires stale entries, and enforces bounded entry, fan-out, value and total-snapshot limits. Updates are written to a mode-0600 temporary file, fsynced, and atomically renamed. The local store is authoritative only for that node; Kademlia re-replication and republication exchange records with independent peers and do not rely on a central database or rendezvous service. The DHT routing table itself is reconstructed from authenticated bootstrap hints and peer discovery after restart. No verified public bootstrap list is currently configured, and no global rendezvous/relay mesh is accredited.
 
 ## Standalone server node daemon
 
