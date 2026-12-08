@@ -27,13 +27,7 @@ jobs:
         run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml
       - name: Verify formatting
         run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
-      - name: Run Rust unit and two-node libp2p integration tests
-        run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets
-      - name: Check optimized library
-        run: cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release
-      - name: Build standalone P2P node
-        run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node
-      - name: Commit verified rustfmt changes to PR branch
+      - name: Commit rustfmt changes to PR branch
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -44,3 +38,9 @@ jobs:
             git commit -m "style: format Rust P2P edge core"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
+      - name: Run Rust unit and two-node libp2p integration tests
+        run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets
+      - name: Check optimized library
+        run: cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release
+      - name: Build standalone P2P node
+        run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node
