@@ -20,9 +20,10 @@ import androidx.core.app.ServiceCompat
 /**
  * Owner-consented P2P node process anchor.
  *
- * The service never enrolls a device. It resumes only a previously verified,
- * locally persisted owner-signed storage offer. No boot receiver is installed:
- * participation starts from an explicit foreground user action.
+ * IAOGPT presents the invitation in the app. The service accepts only a
+ * locally persisted, cryptographically verified network or storage consent.
+ * Network-only sessions are non-sticky; storage recovery requires its own
+ * valid owner-signed offer. No boot receiver or silent enrollment is installed.
  */
 class EdgeNodeService : Service() {
     private lateinit var identity: EdgeIdentityStore
