@@ -52,6 +52,14 @@ The FFI surface must be narrow and versioned. It must not expose raw private key
 5. Wire Android and iOS app lifecycle to the Rust host, then run real device-to-device store/fetch/receipt tests across independent networks.
 6. Only after cross-platform physical-device qualification, enable automatic shard exchange for opted-in devices.
 
+## Implementation progress (2026-12-07)
+
+- Implemented the shared Rust crate with UniFFI proc-macro exports for framing, storage quota, node lifecycle and status.
+- Implemented a real Tokio-backed libp2p Swarm with TCP/Noise/Yamux and QUIC, Identify and Ping, multiaddress dialing, clean stop/join, and a stable PeerID derived from the owner's Ed25519 seed.
+- CI now runs Rust formatting, unit tests, release checks, builds the host library, generates Kotlin and Swift UniFFI source bindings, and publishes those generated sources as a workflow artifact.
+- The Kotlin and Swift application targets do not yet load the generated bindings or a platform-native Rust binary. Cross-compilation, application linking, relay/discovery/NAT traversal and physical-device transfer remain open gates.
+- The current UniFFI constructor accepts a 32-byte seed in process memory. Platform Keystore/Keychain-backed signing without exposing/exporting the seed remains a required security hardening step before production use.
+
 ## Required CI and device gates
 
 - Pin Rust toolchain, libp2p and UniFFI versions; commit Cargo.lock.
@@ -65,3 +73,34 @@ The FFI surface must be narrow and versioned. It must not expose raw private key
 ## Evidence boundary
 
 This ADR selects the shared implementation direction; it does not add a libp2p host, does not deliver shards to phones and does not activate a global network. Production status requires the implementation and physical-device gates above.
+
+## Signed replica receipt verification and seed handling (2026-12-07)
+
+- Added shared Rust UniFFI verification for the existing Python replica receipt schema and `IAOGPT_EDGE_REPLICA_RECEIPT_V1\0` domain separator. The verifier binds the receipt to the authenticated peer public key and expected manifest, shard index, ciphertext digest and full peer node ID.
+- Added an iOS CryptoKit implementation and cross-platform fixture test for the same signed receipt contract.
+- Android exposes the shared Rust verifier from its native transport wrapper.
+- Rust identity seed copies are held in zeroizing buffers and wiped after libp2p identity derivation.
+- These are verification and hardening components, not yet an end-to-end mobile shard transfer. The Swarm still lacks the edge store/fetch stream handler and discovery/relay/NAT traversal integration.
+
+
+## Native shard exchange implementation (2026-12-07)
+
+The shared Rust Swarm now has a custom request-response codec on `/iao/federation/1.0.0`, deliberately using the existing Python federation four-byte big-endian JSON framing so both runtimes can interoperate without a central gateway. The host implements inbound store/fetch, outbound store/fetch calls, a durable ciphertext-only store, signed-manifest verification against an owner-pinned publisher key, a strict local 500,000-byte consent quota, hash verification, and Ed25519 receipts. Storage is disabled until explicitly enabled by the device owner.
+
+This is still not an end-to-end production proof: CI must pass, Android/iOS bindings must be wired and built, and a real two-device test must prove handshake, store, signed receipt verification and fetch on separate networks. DHT/rendezvous, relay v2, AutoNAT/hole punching, mobile background lifecycle and signed lease exchange remain outstanding.
+
+
+## DHT bootstrap progress (2026-12-07)
+
+- Enabled libp2p Kademlia in the shared Swarm with an in-memory routing store.
+- Added an explicit owner/operator-supplied bootstrap peer multiaddress API. The peer address is added to the Kademlia routing table and triggers DHT bootstrap; no mandatory central rendezvous service is introduced.
+- Android exposes the bootstrap operation through the Rust transport wrapper.
+- This is a DHT bootstrap primitive, not yet full provider discovery or a resilient bootstrap mesh. A network needs reachable, independently operated peers supplied through trusted configuration; discovery results and replication must still be authenticated and receipt-verified.
+
+
+## Restart-safe provider recovery hardening (2026-12-07)
+
+- The mobile Rust shard store now scans its persisted manifest inventory after reconnecting to the libp2p network and re-announces only locally present shards whose ciphertext digest and byte length still match.
+- Before re-announcement, the inventory check recomputes the manifest identifier, enforces the encrypted-shard schema and storage-only policy flags, checks the owner-pinned publisher key, and verifies the Ed25519 manifest signature using the same domain separator as the store path.
+- Kademlia provider records remain in a MemoryStore. Recovery is therefore performed by the node re-announcing its verified local inventory after it reconnects; this is not durable global DHT state and depends on reaching peers.
+- Regression coverage now includes reopening the local store and rejecting a tampered signed manifest. CI for this exact revision remains pending; no mobile device or independent-network test is claimed.

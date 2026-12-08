@@ -13,6 +13,7 @@ from omega.edge_replication import (
     retrieve_shard_from_peers,
     run_replication_job,
     verify_replica_receipt,
+    libp2p_peer_id_from_public_key,
 )
 from omega.edge_shards import build_encrypted_shards
 
@@ -27,27 +28,68 @@ def make_bundle():
     return signer, public, manifest, shards
 
 
-def test_replica_registry_persists_ciphertext_locations_and_repairs(tmp_path):
+def test_replica_registry_counts_only_local_copy_and_signed_remote_receipts(tmp_path):
     signer, public, manifest, shards = make_bundle()
     registry = EdgeShardReplicationRegistry(
         tmp_path / "node", max_bytes=2_000_000, max_shards=100,
         signer_trust={public},
     )
-    manifest_id = registry.register_manifest(manifest)
+    local_key = Ed25519PrivateKey.generate()
+    local_peer_id = libp2p_peer_id_from_public_key(
+        local_key.public_key().public_bytes_raw()
+    )
+    manifest_id = registry.enqueue_bundle(
+        manifest, shards, local_peer_id=local_peer_id, desired_replicas=2,
+    )
+    assert registry.repair_plan(manifest_id, desired_replicas=2)["healthy"] is False
+
+    remote_key = Ed25519PrivateKey.generate()
+    remote_public = remote_key.public_key().public_bytes_raw()
+    remote_peer_id = libp2p_peer_id_from_public_key(remote_public)
     for index, shard in enumerate(shards):
-        registry.store_replica(
-            manifest, index, shard, peer_id="peer-A",
+        receipt = create_replica_receipt(
+            remote_key, manifest_id=manifest_id, shard_index=index,
+            shard_sha256=hashlib.sha256(shard).hexdigest(),
+            peer_id=remote_peer_id,
+        )
+        assert registry.record_replica_receipt(
+            receipt, expected_public_key=remote_public,
+            expected_node_id=remote_peer_id,
         )
     assert registry.fetch_local(manifest_id, 0) == shards[0]
-    assert registry.repair_plan(manifest_id, desired_replicas=2)["healthy"] is False
-    for index, shard in enumerate(shards):
-        registry.store_replica(manifest, index, shard, peer_id="peer-B")
     assert registry.repair_plan(manifest_id, desired_replicas=2)["healthy"] is True
+    assert len(registry.receipt_evidence(manifest_id)) == len(shards)
+
     reopened = EdgeShardReplicationRegistry(
         tmp_path / "node", max_bytes=2_000_000, max_shards=100,
         signer_trust={public},
     )
     assert len(reopened.locations(manifest_id)) == len(shards) * 2
+
+
+def test_unreceipted_remote_claim_never_counts_toward_mesh_health(tmp_path):
+    _, public, manifest, shards = make_bundle()
+    registry = EdgeShardReplicationRegistry(
+        tmp_path / "node", max_bytes=2_000_000, max_shards=100,
+        signer_trust={public},
+    )
+    local_key = Ed25519PrivateKey.generate()
+    local_peer = libp2p_peer_id_from_public_key(local_key.public_key().public_bytes_raw())
+    manifest_id = registry.enqueue_bundle(
+        manifest, shards, local_peer_id=local_peer, desired_replicas=2,
+    )
+    fake_key = Ed25519PrivateKey.generate()
+    fake_peer = libp2p_peer_id_from_public_key(fake_key.public_key().public_bytes_raw())
+    with registry._connect() as db, db:
+        for index, shard in enumerate(shards):
+            db.execute(
+                "INSERT INTO replicas VALUES (?, ?, ?, ?, 'AVAILABLE', ?)",
+                (manifest_id, index, hashlib.sha256(shard).hexdigest(), fake_peer, 1),
+            )
+    plan = registry.repair_plan(manifest_id, desired_replicas=2)
+    assert plan["healthy"] is False
+    assert all(item["available_replicas"] == 1 for item in plan["deficits"])
+    assert registry.receipt_evidence(manifest_id) == []
 
 
 def test_replica_store_rejects_untrusted_signer_and_bad_ciphertext(tmp_path):
@@ -57,20 +99,21 @@ def test_replica_store_rejects_untrusted_signer_and_bad_ciphertext(tmp_path):
         signer_trust={Ed25519PrivateKey.generate().public_key().public_bytes_raw()},
     )
     with pytest.raises(ValueError, match="SIGNER_NOT_TRUSTED"):
-        registry.store_replica(manifest, 0, shards[0], peer_id="peer-A")
+        registry.store_local_replica(manifest, 0, shards[0], local_peer_id=libp2p_peer_id_from_public_key(public))
     trusted = EdgeShardReplicationRegistry(
         tmp_path / "trusted", max_bytes=2_000_000, max_shards=100,
         signer_trust={public},
     )
     with pytest.raises(ValueError, match="HASH_INVALID"):
-        trusted.store_replica(manifest, 0, b"X" * len(shards[0]), peer_id="peer-A")
+        trusted.store_local_replica(manifest, 0, b"X" * len(shards[0]), local_peer_id=libp2p_peer_id_from_public_key(public))
 
 
 def test_replica_receipt_requires_pinned_node_key():
     node = Ed25519PrivateKey.generate()
     receipt = create_replica_receipt(
         node, manifest_id="a" * 64, shard_index=0,
-        shard_sha256="b" * 64, peer_id="peer-A", stored_at=100,
+        shard_sha256="b" * 64,
+        peer_id=libp2p_peer_id_from_public_key(node.public_key().public_bytes_raw()), stored_at=100,
     )
     public = node.public_key().public_bytes_raw()
     assert verify_replica_receipt(receipt, expected_public_key=public)
@@ -90,7 +133,7 @@ def test_replication_fanout_collects_receipts_and_reports_underreplication():
             raise OSError("offline")
         key = peers[peer]
         public = key.public_key().public_bytes_raw()
-        node_id = hashlib.sha256(public).hexdigest()[:16]
+        node_id = libp2p_peer_id_from_public_key(public)
         receipt = create_replica_receipt(
             key, manifest_id=EdgeShardReplicationRegistry.manifest_id(manifest),
             shard_index=index, shard_sha256=hashlib.sha256(shard).hexdigest(),
@@ -124,8 +167,10 @@ def test_persistent_replication_job_runs_and_records_signed_remote_receipts(tmp_
         tmp_path / "source", max_bytes=2_000_000, max_shards=100,
         signer_trust={public},
     )
+    local_key = Ed25519PrivateKey.generate()
+    local_peer_id = libp2p_peer_id_from_public_key(local_key.public_key().public_bytes_raw())
     manifest_id = registry.enqueue_bundle(
-        manifest, shards, local_peer_id="source-node", desired_replicas=2,
+        manifest, shards, local_peer_id=local_peer_id, desired_replicas=2,
     )
     assert registry.pending_jobs()[0]["status"] == "PENDING"
     remote_keys = {
@@ -136,7 +181,7 @@ def test_persistent_replication_job_runs_and_records_signed_remote_receipts(tmp_
     async def send(peer, _manifest, index, shard):
         key = remote_keys[peer]
         remote_public = key.public_key().public_bytes_raw()
-        node_id = hashlib.sha256(remote_public).hexdigest()[:16]
+        node_id = libp2p_peer_id_from_public_key(remote_public)
         receipt = create_replica_receipt(
             key, manifest_id=manifest_id, shard_index=index,
             shard_sha256=hashlib.sha256(shard).hexdigest(), peer_id=node_id,
@@ -160,3 +205,27 @@ def test_persistent_replication_job_runs_and_records_signed_remote_receipts(tmp_
         ).fetchone()
     assert row["status"] == "COMPLETE"
     assert row["attempts"] == 2
+
+
+def test_peer_id_derivation_matches_libp2p_ed25519_vector():
+    key = Ed25519PrivateKey.from_private_bytes(bytes([17]) * 32)
+    public = key.public_key().public_bytes_raw()
+    assert libp2p_peer_id_from_public_key(public) == (
+        "12D3KooWPqT2nMDSiXUSx5D7fasaxhxKigVhcqfkKqrLghCq9jxz"
+    )
+
+
+def test_replica_receipt_rejects_peer_id_substitution():
+    node = Ed25519PrivateKey.generate()
+    public = node.public_key().public_bytes_raw()
+    peer_id = libp2p_peer_id_from_public_key(public)
+    receipt = create_replica_receipt(
+        node, manifest_id="c" * 64, shard_index=0,
+        shard_sha256="d" * 64, peer_id=peer_id, stored_at=200,
+    )
+    assert verify_replica_receipt(receipt, expected_public_key=public)
+    substituted = dict(receipt)
+    substituted["peer_id"] = libp2p_peer_id_from_public_key(
+        Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+    )
+    assert not verify_replica_receipt(substituted, expected_public_key=public)

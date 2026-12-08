@@ -35,6 +35,22 @@ def node_public_key(key: Ed25519PrivateKey) -> bytes:
     return key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
 
 
+def libp2p_peer_id_from_public_key(public_key: bytes) -> str:
+    """Derive the canonical libp2p Ed25519 PeerId from its raw 32-byte key."""
+    if not isinstance(public_key, bytes) or len(public_key) != 32:
+        raise ValueError("EDGE_PEER_PUBLIC_KEY_INVALID")
+    protobuf_key = b"\x08\x01\x12\x20" + public_key
+    multihash = b"\x00" + bytes([len(protobuf_key)]) + protobuf_key
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    leading_zeroes = len(multihash) - len(multihash.lstrip(b"\x00"))
+    number = int.from_bytes(multihash, "big")
+    encoded = ""
+    while number:
+        number, remainder = divmod(number, 58)
+        encoded = alphabet[remainder] + encoded
+    return "1" * leading_zeroes + (encoded or ("" if leading_zeroes else alphabet[0]))
+
+
 class EdgeShardReplicationRegistry:
     """Stores opaque shards and a durable inventory of their replica locations."""
 
@@ -61,6 +77,12 @@ class EdgeShardReplicationRegistry:
                 PRIMARY KEY(manifest_id, shard_index, peer_id)
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS replicas_by_shard ON replicas(manifest_id, shard_index, status)")
+            db.execute("""CREATE TABLE IF NOT EXISTS replica_receipts (
+                receipt_id TEXT PRIMARY KEY, manifest_id TEXT NOT NULL,
+                shard_index INTEGER NOT NULL, peer_id TEXT NOT NULL,
+                receipt_json TEXT NOT NULL, verified_at INTEGER NOT NULL
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS receipts_by_shard ON replica_receipts(manifest_id, shard_index, peer_id)")
             db.execute("""CREATE TABLE IF NOT EXISTS replication_jobs (
                 manifest_id TEXT PRIMARY KEY, desired_replicas INTEGER NOT NULL,
                 status TEXT NOT NULL, attempts INTEGER NOT NULL,
@@ -99,12 +121,13 @@ class EdgeShardReplicationRegistry:
                  manifest["shard_count"], int(time.time())))
         return identifier
 
-    def store_replica(
+    def store_local_replica(
         self, manifest: Any, shard_index: int, ciphertext: bytes, *,
-        peer_id: str, expected_signer: bytes | None = None,
+        local_peer_id: str, expected_signer: bytes | None = None,
     ) -> dict[str, Any]:
-        if not isinstance(peer_id, str) or not _PEER.fullmatch(peer_id):
-            raise ValueError("EDGE_REPLICA_PEER_ID_INVALID")
+        """Record this registry owner's own durable copy; remote peers require signed receipts."""
+        if not isinstance(local_peer_id, str) or not _PEER.fullmatch(local_peer_id):
+            raise ValueError("EDGE_LOCAL_PEER_ID_INVALID")
         manifest_id = self.register_manifest(manifest, expected_signer=expected_signer)
         if not isinstance(shard_index, int) or isinstance(shard_index, bool) or not 0 <= shard_index < manifest["shard_count"]:
             raise ValueError("EDGE_REPLICA_SHARD_INDEX_INVALID")
@@ -118,19 +141,19 @@ class EdgeShardReplicationRegistry:
         with closing(self._connect()) as db, db:
             db.execute("""INSERT INTO replicas
                 (manifest_id, shard_index, shard_sha256, peer_id, status, stored_at)
-                VALUES (?, ?, ?, ?, 'AVAILABLE', ?)
+                VALUES (?, ?, ?, ?, 'LOCAL_AVAILABLE', ?)
                 ON CONFLICT(manifest_id, shard_index, peer_id) DO UPDATE SET
-                shard_sha256=excluded.shard_sha256, status='AVAILABLE', stored_at=excluded.stored_at""",
-                (manifest_id, shard_index, digest, peer_id, int(time.time())))
+                shard_sha256=excluded.shard_sha256, status='LOCAL_AVAILABLE', stored_at=excluded.stored_at""",
+                (manifest_id, shard_index, digest, local_peer_id, int(time.time())))
         return {"manifest_id": manifest_id, "shard_index": shard_index,
-                "shard_sha256": digest, "peer_id": peer_id, "status": "AVAILABLE"}
+                "shard_sha256": digest, "peer_id": local_peer_id, "status": "LOCAL_AVAILABLE"}
 
     def fetch_local(self, manifest_id: str, shard_index: int) -> bytes:
         if not isinstance(manifest_id, str) or not _NODE.fullmatch(manifest_id):
             raise ValueError("EDGE_MANIFEST_ID_INVALID")
         with closing(self._connect()) as db:
             row = db.execute("""SELECT shard_sha256 FROM replicas
-                WHERE manifest_id=? AND shard_index=? AND status='AVAILABLE'
+                WHERE manifest_id=? AND shard_index=? AND status='LOCAL_AVAILABLE'
                 ORDER BY stored_at DESC LIMIT 1""", (manifest_id, shard_index)).fetchone()
         if row is None:
             raise FileNotFoundError("EDGE_REPLICA_NOT_FOUND")
@@ -144,9 +167,17 @@ class EdgeShardReplicationRegistry:
         if not isinstance(manifest_id, str) or not _NODE.fullmatch(manifest_id):
             raise ValueError("EDGE_MANIFEST_ID_INVALID")
         with closing(self._connect()) as db:
-            rows = db.execute("""SELECT shard_index, shard_sha256, peer_id, status, stored_at
-                FROM replicas WHERE manifest_id=? AND status='AVAILABLE'
-                ORDER BY shard_index, stored_at DESC""", (manifest_id,)).fetchall()
+            rows = db.execute("""SELECT r.shard_index, r.shard_sha256, r.peer_id, r.status, r.stored_at
+                FROM replicas r WHERE r.manifest_id=? AND (
+                    r.status='LOCAL_AVAILABLE' OR (
+                        r.status='AVAILABLE' AND EXISTS (
+                            SELECT 1 FROM replica_receipts rr
+                            WHERE rr.manifest_id=r.manifest_id
+                              AND rr.shard_index=r.shard_index
+                              AND rr.peer_id=r.peer_id
+                        )
+                    )
+                ) ORDER BY r.shard_index, r.stored_at DESC""", (manifest_id,)).fetchall()
         return [dict(row) for row in rows]
 
     def repair_plan(self, manifest_id: str, *, desired_replicas: int = 2) -> dict[str, Any]:
@@ -158,9 +189,17 @@ class EdgeShardReplicationRegistry:
             manifest_row = db.execute("SELECT shard_count FROM manifests WHERE manifest_id=?", (manifest_id,)).fetchone()
             if manifest_row is None:
                 raise KeyError("EDGE_MANIFEST_UNKNOWN")
-            rows = db.execute("""SELECT shard_index, COUNT(DISTINCT peer_id) AS replicas
-                FROM replicas WHERE manifest_id=? AND status='AVAILABLE'
-                GROUP BY shard_index""", (manifest_id,)).fetchall()
+            rows = db.execute("""SELECT r.shard_index, COUNT(DISTINCT r.peer_id) AS replicas
+                FROM replicas r WHERE r.manifest_id=? AND (
+                    r.status='LOCAL_AVAILABLE' OR (
+                        r.status='AVAILABLE' AND EXISTS (
+                            SELECT 1 FROM replica_receipts rr
+                            WHERE rr.manifest_id=r.manifest_id
+                              AND rr.shard_index=r.shard_index
+                              AND rr.peer_id=r.peer_id
+                        )
+                    )
+                ) GROUP BY r.shard_index""", (manifest_id,)).fetchall()
         counts = {row["shard_index"]: row["replicas"] for row in rows}
         deficits = [{"shard_index": i, "available_replicas": counts.get(i, 0),
                      "missing_replicas": max(0, desired_replicas - counts.get(i, 0))}
@@ -182,7 +221,7 @@ class EdgeShardReplicationRegistry:
             raise ValueError("EDGE_REPLICATION_INPUT_INVALID")
         manifest_id = self.register_manifest(manifest, expected_signer=expected_signer)
         for index, shard in enumerate(shards):
-            self.store_replica(manifest, index, shard, peer_id=local_peer_id, expected_signer=expected_signer)
+            self.store_local_replica(manifest, index, shard, local_peer_id=local_peer_id, expected_signer=expected_signer)
         with closing(self._connect()) as db, db:
             db.execute("""INSERT INTO replication_jobs
                 (manifest_id, desired_replicas, status, attempts, last_error, updated_at)
@@ -214,7 +253,13 @@ class EdgeShardReplicationRegistry:
             raise ValueError("EDGE_REPLICA_RECEIPT_INDEX_INVALID")
         if receipt["shard_sha256"] != manifest["shards"][index]["sha256"]:
             raise ValueError("EDGE_REPLICA_RECEIPT_DIGEST_MISMATCH")
+        serialized_receipt = json.dumps(receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        receipt_id = hashlib.sha256(canonical(receipt)).hexdigest()
         with closing(self._connect()) as db, db:
+            db.execute("""INSERT OR IGNORE INTO replica_receipts
+                (receipt_id, manifest_id, shard_index, peer_id, receipt_json, verified_at)
+                VALUES (?, ?, ?, ?, ?, ?)""",
+                (receipt_id, manifest_id, index, expected_node_id, serialized_receipt, int(time.time())))
             db.execute("""INSERT INTO replicas
                 (manifest_id, shard_index, shard_sha256, peer_id, status, stored_at)
                 VALUES (?, ?, ?, ?, 'AVAILABLE', ?)
@@ -222,6 +267,19 @@ class EdgeShardReplicationRegistry:
                 shard_sha256=excluded.shard_sha256, status='AVAILABLE', stored_at=excluded.stored_at""",
                 (manifest_id, index, receipt["shard_sha256"], expected_node_id, receipt["stored_at"]))
         return True
+
+    def receipt_evidence(self, manifest_id: str) -> list[dict[str, Any]]:
+        """Return retained, cryptographically verified signed receipts for audit/export."""
+        if not isinstance(manifest_id, str) or not _NODE.fullmatch(manifest_id):
+            raise ValueError("EDGE_MANIFEST_ID_INVALID")
+        with closing(self._connect()) as db:
+            rows = db.execute("""SELECT receipt_json, verified_at
+                FROM replica_receipts WHERE manifest_id=?
+                ORDER BY verified_at, receipt_id""", (manifest_id,)).fetchall()
+        return [
+            {"receipt": json.loads(row["receipt_json"]), "verified_at": row["verified_at"]}
+            for row in rows
+        ]
 
     def update_job(self, manifest_id: str, *, status: str, error: str | None = None) -> None:
         if status not in {"PENDING", "RUNNING", "COMPLETE", "DEGRADED", "FAILED"}:
@@ -256,7 +314,8 @@ def create_replica_receipt(
         raise ValueError("EDGE_REPLICA_RECEIPT_HASH_INVALID")
     if not isinstance(shard_index, int) or isinstance(shard_index, bool) or shard_index < 0:
         raise ValueError("EDGE_REPLICA_RECEIPT_INDEX_INVALID")
-    if not isinstance(peer_id, str) or not _PEER.fullmatch(peer_id):
+    if (not isinstance(peer_id, str) or not _PEER.fullmatch(peer_id)
+            or peer_id != libp2p_peer_id_from_public_key(node_public_key(key))):
         raise ValueError("EDGE_REPLICA_PEER_ID_INVALID")
     body = {"schema": "iaogpt-edge-replica-receipt", "version": 1,
             "manifest_id": manifest_id, "shard_index": shard_index,
@@ -282,6 +341,7 @@ def verify_replica_receipt(receipt: Any, *, expected_public_key: bytes) -> bool:
                 or not isinstance(body.get("shard_index"), int) or isinstance(body.get("shard_index"), bool)
                 or body["shard_index"] < 0
                 or not isinstance(body.get("peer_id"), str) or not _PEER.fullmatch(body["peer_id"])
+                or body["peer_id"] != libp2p_peer_id_from_public_key(expected_public_key)
                 or not isinstance(body.get("stored_at"), int) or isinstance(body.get("stored_at"), bool)):
             return False
         Ed25519PublicKey.from_public_bytes(expected_public_key).verify(

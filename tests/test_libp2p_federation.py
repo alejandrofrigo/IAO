@@ -307,14 +307,21 @@ def test_authenticated_libp2p_stream_stores_and_fetches_opaque_shard(tmp_path, m
     import sys
     from contextlib import nullcontext
     from types import SimpleNamespace
-    from omega.edge_replication import EdgeShardReplicationRegistry
+    from omega.edge_replication import (
+        EdgeShardReplicationRegistry,
+        libp2p_peer_id_from_public_key,
+    )
     from omega.edge_shards import build_encrypted_shards
     from omega.libp2p_federation import _canonical, _hello, make_stream_handler
 
     remote_key = Ed25519PrivateKey.generate()
     local_key = Ed25519PrivateKey.generate()
-    remote_peer = "remote-peer-verified"
-    local_peer = "local-peer-verified"
+    remote_peer = libp2p_peer_id_from_public_key(
+        remote_key.public_key().public_bytes_raw()
+    )
+    local_peer = libp2p_peer_id_from_public_key(
+        local_key.public_key().public_bytes_raw()
+    )
     public = remote_key.public_key().public_bytes_raw()
     manifest, shards = build_encrypted_shards(
         b"encrypted peer-to-peer shard" * 100,
@@ -360,7 +367,7 @@ def test_authenticated_libp2p_stream_stores_and_fetches_opaque_shard(tmp_path, m
     })
     asyncio.run(handler(store_stream))
     receipt = json.loads(store_stream.writes[-1][4:])
-    assert receipt["type"] == "edge.shard.receipt"
+    assert receipt["type"] == "edge.shard.receipt", f"storage rejected: {receipt}"
     assert receipt["status"] == "AVAILABLE"
     manifest_id = registry.manifest_id(manifest)
 

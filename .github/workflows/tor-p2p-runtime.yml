@@ -1,0 +1,72 @@
+name: IAOGPT native P2P and Tor runtime
+
+on:
+  pull_request:
+    paths:
+      - "deploy/tor/**"
+      - "deploy/systemd/**"
+      - "scripts/tor_peer_tunnel.py"
+      - "tests/test_tor_peer_tunnel.py"
+      - "tests/test_tor_deployment_config.py"
+      - "mobile/rust/edge-core/**"
+      - ".github/workflows/tor-p2p-runtime.yml"
+  push:
+    branches: [main, "feat/**"]
+    paths:
+      - "deploy/tor/**"
+      - "deploy/systemd/**"
+      - "scripts/tor_peer_tunnel.py"
+      - "tests/test_tor_peer_tunnel.py"
+      - "tests/test_tor_deployment_config.py"
+      - "mobile/rust/edge-core/**"
+      - ".github/workflows/tor-p2p-runtime.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  tor-config-and-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev,p2p,tor]"
+      - run: python -m pytest -q tests/test_tor_peer_tunnel.py tests/test_tor_deployment_config.py
+      - run: python -m compileall -q scripts/tor_peer_tunnel.py
+      - name: Prepare systemd verification environment
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y systemd tor
+          sudo mkdir -p /opt/iaogpt/.venv/bin /opt/iaogpt/scripts /opt/iaogpt/bin /etc/iaogpt /var/lib/iao /var/lib/iao-edge
+          sudo useradd --system --no-create-home iao
+          sudo touch /opt/iaogpt/.venv/bin/uvicorn /opt/iaogpt/.venv/bin/python /opt/iaogpt/scripts/tor_peer_tunnel.py /opt/iaogpt/bin/iaogpt-edge-node
+          sudo chmod 755 /opt/iaogpt/.venv/bin/uvicorn /opt/iaogpt/.venv/bin/python /opt/iaogpt/scripts/tor_peer_tunnel.py /opt/iaogpt/bin/iaogpt-edge-node
+          sudo touch /etc/iaogpt/runtime.env /etc/iaogpt/edge-node.env
+      - name: Validate systemd unit syntax
+        run: systemd-analyze verify deploy/systemd/iaogpt-api.service deploy/systemd/iaogpt-worker.service deploy/systemd/iaogpt-onion-publish.service deploy/systemd/iaogpt-edge-node.service
+      - name: Validate Tor v3 configuration syntax
+        run: |
+          mkdir -p /tmp/iaogpt-tor-data /tmp/iaogpt-tor-hidden-service
+          chmod 700 /tmp/iaogpt-tor-data /tmp/iaogpt-tor-hidden-service
+          {
+            printf 'DataDirectory /tmp/iaogpt-tor-data\nSocksPort 9050\n'
+            sed 's#/var/lib/tor/iaogpt#/tmp/iaogpt-tor-hidden-service#' deploy/tor/torrc.d/iaogpt.conf
+          } > /tmp/iaogpt-torrc
+          tor --verify-config -f /tmp/iaogpt-torrc
+      - name: Check installer shell syntax
+        run: sh -n deploy/tor/install.sh
+
+  rust-edge-daemon:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/rust/edge-core
+      - name: Verify committed Rust formatting
+        run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
+      - run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets --features server-node
+      - run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node

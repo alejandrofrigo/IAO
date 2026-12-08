@@ -22,7 +22,7 @@ SCHEMA = "iaogpt-edge-resource-offer"
 VERSION = 1
 DOMAIN = b"IAOGPT_EDGE_RESOURCE_OFFER_V1\x00"
 MAX_LEASE_SECONDS = 7 * 24 * 60 * 60
-MAX_STORAGE_BYTES = 1 << 40
+MAX_STORAGE_BYTES = 500_000
 MAX_MEMORY_BYTES = 1 << 40
 MAX_BANDWIDTH_BPS = 10_000_000_000
 MAX_CPU_PERCENT = 100
@@ -46,6 +46,7 @@ def create_resource_offer(
     cpu_percent: int = 0,
     bandwidth_bps: int = 0,
     battery_min_percent: int = 30,
+    battery_opt_in: bool = False,
     consent: bool = False,
     compute_opt_in: bool = False,
     lease_seconds: int = 3600,
@@ -55,6 +56,8 @@ def create_resource_offer(
     values = (storage_bytes, memory_bytes, cpu_percent, bandwidth_bps, battery_min_percent, lease_seconds)
     if any(not isinstance(v, int) or isinstance(v, bool) for v in values):
         raise ValueError("EDGE_OFFER_RESOURCE_TYPES_INVALID")
+    if not isinstance(battery_opt_in, bool):
+        raise ValueError("EDGE_OFFER_BATTERY_OPT_IN_INVALID")
     if role not in {"storage", "compute", "hybrid"}:
         raise ValueError("EDGE_OFFER_ROLE_INVALID")
     if not 0 <= storage_bytes <= MAX_STORAGE_BYTES or not 0 <= memory_bytes <= MAX_MEMORY_BYTES:
@@ -82,7 +85,7 @@ def create_resource_offer(
         "role": role, "storage_bytes": storage_bytes,
         "memory_bytes": memory_bytes, "cpu_percent": cpu_percent,
         "bandwidth_bps": bandwidth_bps, "battery_min_percent": battery_min_percent,
-        "consent": True, "compute_opt_in": compute_opt_in,
+        "battery_opt_in": battery_opt_in, "consent": True, "compute_opt_in": compute_opt_in,
         "issued_at": issued, "expires_at": issued + lease_seconds,
         "nonce": secrets.token_hex(32),
         "remote_code_execution": False, "private_data_access": False,
@@ -100,7 +103,8 @@ def verify_resource_offer(offer: Any, *, now: int | None = None) -> dict[str, An
         "consent", "compute_opt_in", "issued_at", "expires_at", "nonce",
         "remote_code_execution", "private_data_access", "signature",
     }
-    if set(offer) != required:
+    required_with_battery = required | {"battery_opt_in"}
+    if set(offer) not in (required, required_with_battery):
         return {"ok": False, "error": "EDGE_OFFER_FIELDS_INVALID"}
     try:
         public = bytes.fromhex(offer["public_key"])
@@ -114,6 +118,9 @@ def verify_resource_offer(offer: Any, *, now: int | None = None) -> dict[str, An
         if any(not isinstance(offer[k], int) or isinstance(offer[k], bool) for k in ints):
             return {"ok": False, "error": "EDGE_OFFER_RESOURCE_TYPES_INVALID"}
         current = int(time.time()) if now is None else int(now)
+        battery_opt_in = offer.get("battery_opt_in", False)
+        if not isinstance(battery_opt_in, bool):
+            return {"ok": False, "error": "EDGE_OFFER_BATTERY_OPT_IN_INVALID"}
         if (offer["schema"] != SCHEMA or offer["version"] != VERSION
                 or offer["consent"] is not True
                 or offer["remote_code_execution"] is not False
@@ -147,6 +154,8 @@ def verify_resource_offer(offer: Any, *, now: int | None = None) -> dict[str, An
             "storage_bytes": offer["storage_bytes"], "memory_bytes": offer["memory_bytes"],
             "cpu_percent": offer["cpu_percent"], "bandwidth_bps": offer["bandwidth_bps"],
             "battery_min_percent": offer["battery_min_percent"],
+            "battery_opt_in": battery_opt_in,
+            "network_opt_in": offer["bandwidth_bps"] > 0,
         },
         "compute_opt_in": offer["compute_opt_in"],
     }
