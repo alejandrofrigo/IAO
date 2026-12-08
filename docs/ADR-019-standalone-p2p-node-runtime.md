@@ -43,6 +43,6 @@ Run with a persistent host volume and the required secret environment variables.
 
 CI loopback tests do not replace these steps. No physical or independent-network result is claimed by this document.
 
-## Render limitation
+## Hosting invariant
 
-The currently connected Render deployment interface provisions HTTP-facing web services, not arbitrary public TCP and UDP port mappings for a libp2p listener. Do not deploy this container behind the existing HTTP-only Render services and count it as a reachable P2P node. Use a host/VPS/container platform with explicit inbound TCP and UDP port mapping, persistent disk, and stable secrets, or first qualify a relay transport that works through the platform's supported ingress.
+IAOGPT runtime is self-hosted and peer-to-peer. Do not use an HTTP-only managed web-service platform as a libp2p peer. Each node requires an operator-controlled host or Android device with Tor onion transport, persistent local state, stable cryptographic identity, and verified peer connectivity. No single hosting provider is a mandatory network dependency.
