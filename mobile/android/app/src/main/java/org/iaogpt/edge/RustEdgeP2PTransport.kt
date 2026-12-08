@@ -186,4 +186,5 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
         } finally {
             node = null
         }
-    }\n}
+    }
+}
