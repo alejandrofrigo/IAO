@@ -60,7 +60,9 @@ internal class TorOnionPeerBridge(
             }
         }
         try {
-            transport.bootstrapPeer(bridge.multiaddress)
+            // The loopback port is ephemeral. Dial it for this session only;
+            // never persist it as a bootstrap hint across Android restarts.
+            transport.dial(bridge.multiaddress)
         } catch (failure: Exception) {
             bridges.remove(key, bridge)
             bridge.close()
