@@ -6,7 +6,7 @@
 
 ## Decision
 
-Android persists up to 32 explicitly configured bootstrap multiaddresses in the app-private files directory. On the next native Swarm start, the host replays those addresses as bootstrap hints. A newly supplied bootstrap address is validated, canonicalized, deduplicated and atomically persisted before it is queued for dialing.
+Android persists up to 32 explicitly configured bootstrap multiaddresses in the app-private files directory. On the next native Swarm start, the host replays those addresses as bootstrap hints. A newly supplied bootstrap address is validated, canonicalized, deduplicated and atomically persisted before it is queued for dialing. While running, the node retries its known bootstrap addresses every five minutes and refreshes the Kademlia bootstrap query; verified local shard provider records are re-announced every twelve hours and after peer connections.
 
 The cache:
 - stores public multiaddresses and PeerIDs only; it never stores private identity seeds or operator secrets;
@@ -22,6 +22,6 @@ A node can recover its known bootstrap hints after an Android process restart wi
 
 ## Explicit limitations
 
-This is a durable bootstrap-address cache, **not** a persistent Kademlia routing/record store. The current Swarm still uses Kademlia `MemoryStore`; DHT provider records and routing state are not durable across process restarts. Shard inventory reannouncement remains the recovery mechanism after a peer reconnects. The cache also does not prove that any cached peer is online, publicly reachable, independently operated, or trustworthy.
+This is a durable bootstrap-address cache, **not** a persistent Kademlia routing/record store. The current Swarm still uses Kademlia `MemoryStore`; DHT provider records and routing state are not durable across process restarts. Recovery relies on re-dialing the persisted bootstrap hints and rebuilding provider advertisements from the signed, hash-verified local shard inventory. This is a bounded recovery strategy, not proof of durable global DHT state. The cache also does not prove that any cached peer is online, publicly reachable, independently operated, or trustworthy.
 
 No physical Android device test, Tor onion connection, independent-network mesh, or global deployment is claimed by this change. Those require signed evidence from real devices and independently administered peers.
