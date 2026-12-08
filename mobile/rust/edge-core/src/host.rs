@@ -1053,7 +1053,7 @@ fn persist_bootstrap_addresses(path: &PathBuf, addresses: &[String]) -> bool {
         }
         if !peers.contains(&canonical) {
             if peers.len() >= MAX_CACHED_BOOTSTRAP_PEERS {
-                return false;
+                peers.remove(0);
             }
             peers.push(canonical);
         }
