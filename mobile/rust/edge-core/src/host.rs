@@ -286,7 +286,11 @@ impl EdgeNode {
         }
         let value = envelope.get("response").ok_or(EdgeNodeError::DialFailed)?;
         let descriptor = value.get("descriptor").and_then(|v|v.as_str()).ok_or(EdgeNodeError::DialFailed)?;
+        // Bind the descriptor's self-certified key to the *same* authenticated
+        // libp2p peer that delivered this response. A valid descriptor for a
+        // different PeerID must never be accepted as the connected peer.
         if value.get("type").and_then(|v|v.as_str()) != Some("edge.peer.identity")
+            || !descriptor_matches_authenticated_peer(descriptor, &peer_id)
             || !crate::self_certifying::verify_self_signed_peer_descriptor(
                 descriptor.to_owned(), network_id, nonce, now,
             ) {
@@ -566,6 +570,14 @@ fn handle_edge_request(
         }
         _ => serde_json::json!({"type":"error","code":"UNSUPPORTED_MESSAGE"})
     }
+}
+
+fn descriptor_matches_authenticated_peer(descriptor_json: &str, authenticated_peer_id: &str) -> bool {
+    let Ok(descriptor) = serde_json::from_str::<serde_json::Value>(descriptor_json) else {
+        return false;
+    };
+    descriptor.get("peer_id").and_then(serde_json::Value::as_str)
+        == Some(authenticated_peer_id)
 }
 
 fn shard_provider_key(manifest_id: &str, shard_index: u32) -> String {
@@ -898,6 +910,17 @@ async fn run_swarm(
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn peer_descriptor_must_match_authenticated_transport_peer() {
+        let descriptor = serde_json::json!({
+            "peer_id": "12D3KooWExpectedPeer",
+            "public_key": "test"
+        }).to_string();
+        assert!(descriptor_matches_authenticated_peer(&descriptor, "12D3KooWExpectedPeer"));
+        assert!(!descriptor_matches_authenticated_peer(&descriptor, "12D3KooWAttackerPeer"));
+        assert!(!descriptor_matches_authenticated_peer("not-json", "12D3KooWExpectedPeer"));
+    }
 
     #[test]
     fn dht_provider_keys_are_stable_and_shard_scoped() {
