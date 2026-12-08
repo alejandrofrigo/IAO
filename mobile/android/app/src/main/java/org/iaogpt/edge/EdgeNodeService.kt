@@ -71,8 +71,11 @@ class EdgeNodeService : Service() {
                 return START_STICKY
             }
             ACTION_DIAL -> {
-                if (!ensureNodeStarted(startId)) {
-                    return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
+                // A direct owner-initiated dial is a separate, foreground network
+                // action. It must not require opting into shard storage: identity
+                // discovery and challenge-response work with storage disabled.
+                if (!ensureNodeStartedForExplicitDial(startId)) {
+                    return START_NOT_STICKY
                 }
                 val address = intent?.getStringExtra(EXTRA_MULTIADDRESS)?.trim().orEmpty()
                 try {
@@ -136,6 +139,31 @@ class EdgeNodeService : Service() {
         if (nodeReady) return true
         startVisibleForeground()
         return restoreConsentedNode(startId)
+    }
+
+    /**
+     * A foreground user-initiated dial grants only transient network access.
+     * It never creates or restores a storage offer and is not sticky across
+     * process death. Storage remains disabled unless separately consented.
+     */
+    private fun ensureNodeStartedForExplicitDial(startId: Int): Boolean {
+        if (nodeReady) return true
+        startVisibleForeground()
+        if (participation.isOwnerConsentActive()) {
+            return restoreConsentedNode(startId)
+        }
+        return runCatching {
+            transport.start()
+            nodeReady = true
+            publishStatus(message = "Nodo conectado en modo de red temporal; almacenamiento, cómputo e inferencia permanecen desactivados.")
+            true
+        }.getOrElse {
+            publishStatus(error = "NETWORK_ONLY_NODE_START_FAILED: ${it.message ?: "unknown"}")
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            foregroundStarted = false
+            stopSelf(startId)
+            false
+        }
     }
 
     private fun restoreConsentedNode(startId: Int): Boolean {
@@ -267,11 +295,14 @@ class EdgeNodeService : Service() {
         }
 
         fun dial(context: Context, multiaddress: String) {
-            context.startService(
-                Intent(context, EdgeNodeService::class.java)
-                    .setAction(ACTION_DIAL)
-                    .putExtra(EXTRA_MULTIADDRESS, multiaddress)
-            )
+            val intent = Intent(context, EdgeNodeService::class.java)
+                .setAction(ACTION_DIAL)
+                .putExtra(EXTRA_MULTIADDRESS, multiaddress)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
         }
 
         fun requestStatus(context: Context) {
