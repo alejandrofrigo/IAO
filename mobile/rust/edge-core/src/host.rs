@@ -11,9 +11,9 @@ use std::{
 };
 
 use crate::{
+    dht_record_store::DurableRecordStore,
     protocol::{EdgeCodec, EDGE_FEDERATION_PROTOCOL},
     shard_store::ShardStore,
-    dht_record_store::DurableRecordStore,
 };
 use futures::StreamExt;
 use libp2p::{
@@ -188,7 +188,11 @@ impl EdgeNode {
             .and_then(|path| path.parent())
             .map(|parent| parent.join("iaogpt-kad-record-store.json"))
             .or_else(|| std::env::var_os("IAO_DHT_STORE_PATH").map(PathBuf::from))
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")).join(".state/iaogpt-kad-record-store.json"));
+            .unwrap_or_else(|| {
+                std::env::current_dir()
+                    .unwrap_or_else(|_| PathBuf::from("/"))
+                    .join(".state/iaogpt-kad-record-store.json")
+            });
         if !dht_store_path.is_absolute() {
             return Err(EdgeNodeError::StoragePolicyRejected);
         }
@@ -993,7 +997,10 @@ fn decode_hex_key(value: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-fn build_swarm(identity_seed: Vec<u8>, dht_store_path: PathBuf) -> Result<Swarm<EdgeBehaviour>, ()> {
+fn build_swarm(
+    identity_seed: Vec<u8>,
+    dht_store_path: PathBuf,
+) -> Result<Swarm<EdgeBehaviour>, ()> {
     let mut seed = Zeroizing::new(identity_seed);
     let keypair = identity::Keypair::ed25519_from_bytes(&mut seed).map_err(|_| ())?;
     seed.zeroize();
@@ -1029,13 +1036,9 @@ fn build_swarm(identity_seed: Vec<u8>, dht_store_path: PathBuf) -> Result<Swarm<
                 .set_publication_interval(Some(DHT_PUBLICATION_INTERVAL))
                 .set_provider_record_ttl(Some(DHT_RECORD_TTL))
                 .set_provider_publication_interval(Some(DHT_PROVIDER_PUBLICATION_INTERVAL));
-            let record_store = DurableRecordStore::open(&dht_store_path, local_peer_id)
-                .map_err(|_| ())?;
-            let mut dht = kad::Behaviour::with_config(
-                local_peer_id,
-                record_store,
-                dht_config,
-            );
+            let record_store =
+                DurableRecordStore::open(&dht_store_path, local_peer_id).map_err(|_| ())?;
+            let mut dht = kad::Behaviour::with_config(local_peer_id, record_store, dht_config);
 
             // Only the separately operated server-node binary participates as
             // a DHT server. Mobile devices remain in libp2p's automatic/client
