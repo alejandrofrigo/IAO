@@ -94,6 +94,7 @@ class EdgeNodeService : Service() {
                     }
                     if (!started) return START_NOT_STICKY
                 }
+                schedulePeerAdmissionSweep()
                 scheduleNetworkConsentExpiryCheck()
                 publishStatus(message = "Consentimiento de red firmado y verificado. Nodo P2P activo temporalmente; almacenamiento, CPU e inferencia desactivados.")
                 return START_NOT_STICKY
@@ -164,6 +165,8 @@ class EdgeNodeService : Service() {
             }
             ACTION_STOP -> {
                 nodeReady = false
+                peerAdmissionSweep?.let(consentHandler::removeCallbacks)
+                peerAdmissionSweep = null
                 consentExpiryCheck?.let(consentHandler::removeCallbacks)
                 consentExpiryCheck = null
                 runCatching { torBridge?.close() }
@@ -253,6 +256,8 @@ class EdgeNodeService : Service() {
                 }
                 if (!participation.isNetworkConsentActive()) {
                     nodeReady = false
+                    peerAdmissionSweep?.let(consentHandler::removeCallbacks)
+                    peerAdmissionSweep = null
                     runCatching { torBridge?.close() }
                     torBridge = null
                     runCatching { transport.stop() }
@@ -292,6 +297,7 @@ class EdgeNodeService : Service() {
             transport.start()
             nodeReady = true
             acquireMdnsMulticastLock()
+            schedulePeerAdmissionSweep()
             publishStatus(message = "Nodo conectado en modo de red temporal; almacenamiento, cómputo e inferencia permanecen desactivados.")
             true
         }.getOrElse {
@@ -328,6 +334,7 @@ class EdgeNodeService : Service() {
         }
         nodeReady = true
         acquireMdnsMulticastLock()
+        schedulePeerAdmissionSweep()
         return true
     }
 
@@ -348,6 +355,7 @@ class EdgeNodeService : Service() {
             if (participation.resumePreviouslyConsentedNode()) {
                 nodeReady = true
                 acquireMdnsMulticastLock()
+                schedulePeerAdmissionSweep()
                 publishStatus(message = "Batería dentro del límite autorizado; nodo P2P reanudado.")
             } else if (!participation.isOwnerConsentActive()) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -419,6 +427,8 @@ class EdgeNodeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        peerAdmissionSweep?.let(consentHandler::removeCallbacks)
+        peerAdmissionSweep = null
         consentExpiryCheck?.let(consentHandler::removeCallbacks)
         consentExpiryCheck = null
         nodeReady = false
