@@ -667,11 +667,43 @@ const MAX_CACHED_BOOTSTRAP_PEERS: usize = 32;
 // Loopback addresses are valid for one-shot transports (including the local
 // Tor SOCKS bridge) but are never useful after process restart.
 fn is_persistable_bootstrap_address(address: &str) -> bool {
-    !(address.starts_with("/ip4/127.")
-        || address.starts_with("/ip6/::1/")
-        || address.starts_with("/dns/localhost/")
-        || address.starts_with("/dns4/localhost/")
-        || address.starts_with("/dns6/localhost/"))
+    let lower = address.to_ascii_lowercase();
+    !(lower.starts_with("/ip4/0.")
+        || lower.starts_with("/ip4/10.")
+        || lower.starts_with("/ip4/127.")
+        || lower.starts_with("/ip4/169.254.")
+        || lower.starts_with("/ip4/192.168.")
+        || lower.starts_with("/ip4/224.")
+        || lower.starts_with("/ip4/239.")
+        || lower.starts_with("/ip4/255.")
+        || (lower.starts_with("/ip4/172.")
+            && lower.split('/').nth(2).and_then(|part| part.parse::<u8>().ok()).is_some_and(|octet| (16..=31).contains(&octet)))
+        || lower.starts_with("/ip6/::/")
+        || lower.starts_with("/ip6/::1/")
+        || lower.starts_with("/ip6/fc")
+        || lower.starts_with("/ip6/fd")
+        || lower.starts_with("/ip6/fe8")
+        || lower.starts_with("/ip6/fe9")
+        || lower.starts_with("/ip6/fea")
+        || lower.starts_with("/ip6/feb")
+        || lower.starts_with("/ip6/ff")
+        || lower.starts_with("/dns/localhost/")
+        || lower.starts_with("/dns4/localhost/")
+        || lower.starts_with("/dns6/localhost/")
+        || lower.contains(".local/"))
+}
+
+fn discovered_peer_address(address: &Multiaddr, peer_id: &PeerId) -> Option<String> {
+    let mut address = address.clone();
+    if let Some(libp2p::multiaddr::Protocol::P2p(existing)) = address.iter().last() {
+        if existing != *peer_id {
+            return None;
+        }
+    } else {
+        address.push(libp2p::multiaddr::Protocol::P2p(peer_id.clone()));
+    }
+    let canonical = canonical_bootstrap_address(&address.to_string())?;
+    is_persistable_bootstrap_address(&canonical).then_some(canonical)
 }
 
 fn load_bootstrap_cache(path: &PathBuf) -> Vec<String> {
@@ -1045,6 +1077,28 @@ async fn run_swarm(
                     })) => {
                         if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
                     }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. })) => {
+                        // Only addresses advertised on an authenticated Identify
+                        // stream are eligible for durable discovery persistence.
+                        for advertised in info.listen_addrs {
+                            let Some(canonical) = discovered_peer_address(&advertised, &peer_id) else {
+                                continue;
+                            };
+                            if !bootstrap_addresses.contains(&canonical)
+                                && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS
+                            {
+                                bootstrap_addresses.push(canonical.clone());
+                                if let Some(path) = peer_cache_path.as_ref() {
+                                    let _ = persist_bootstrap_address(path, &canonical);
+                                }
+                            }
+                            if let Some((transport, _)) = canonical.rsplit_once("/p2p/") {
+                                if let Ok(transport_address) = Multiaddr::from_str(transport) {
+                                    swarm.behaviour_mut().dht.add_address(&peer_id, transport_address);
+                                }
+                            }
+                        }
+                    }
                     SwarmEvent::ConnectionEstablished { peer_id, .. } => {
                         if let Ok(mut peers) = connected_peer_ids.lock() {
                             let peer = peer_id.to_string();
@@ -1104,6 +1158,21 @@ mod tests {
         assert!(persist_bootstrap_address(&path, &address));
         assert_eq!(load_bootstrap_cache(&path), vec![address]);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn discovered_peer_addresses_are_bound_to_identify_peer_and_filter_private_ranges() {
+        let mut seed = [89u8; 32];
+        let peer_id = identity::Keypair::ed25519_from_bytes(&mut seed).unwrap().public().to_peer_id();
+        let public = Multiaddr::from_str("/ip4/8.8.8.8/tcp/4001").unwrap();
+        assert_eq!(
+            discovered_peer_address(&public, &peer_id),
+            Some(format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer_id}"))
+        );
+        let private = Multiaddr::from_str("/ip4/192.168.1.10/tcp/4001").unwrap();
+        assert!(discovered_peer_address(&private, &peer_id).is_none());
+        let mismatched = Multiaddr::from_str("/ip4/8.8.8.8/tcp/4001/p2p/12D3KooWBadPeer").unwrap();
+        assert!(discovered_peer_address(&mismatched, &peer_id).is_none());
     }
 
     #[test]
