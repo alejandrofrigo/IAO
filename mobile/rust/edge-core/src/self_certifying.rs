@@ -95,8 +95,11 @@ pub fn verify_self_signed_peer_descriptor(
     let storage = consent.get("storage").and_then(Value::as_bool).unwrap_or(false);
     let bytes = consent.get("storage_bytes").and_then(Value::as_u64).unwrap_or(u64::MAX);
     if bytes > 500_000 || (storage && bytes == 0) || (!storage && bytes != 0)
+        || consent.get("network").and_then(Value::as_bool) != Some(true)
+        || consent.get("background").and_then(Value::as_bool) != Some(false)
         || consent.get("compute").and_then(Value::as_bool) != Some(false)
-        || consent.get("inference").and_then(Value::as_bool) != Some(false) { return false; }
+        || consent.get("inference").and_then(Value::as_bool) != Some(false)
+        || descriptor.get("protocol_version").and_then(Value::as_str).is_none_or(|v| v.is_empty() || v.len() > 64) { return false; }
     let Ok(canonical) = serde_json::to_vec(&descriptor) else { return false; };
     let mut signed = DESCRIPTOR_DOMAIN.to_vec();
     signed.extend_from_slice(&canonical);
