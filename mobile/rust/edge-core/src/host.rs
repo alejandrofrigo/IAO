@@ -664,6 +664,16 @@ fn canonical_bootstrap_address(raw: &str) -> Option<String> {
 
 const MAX_CACHED_BOOTSTRAP_PEERS: usize = 32;
 
+// Loopback addresses are valid for one-shot transports (including the local
+// Tor SOCKS bridge) but are never useful after process restart.
+fn is_persistable_bootstrap_address(address: &str) -> bool {
+    !(address.starts_with("/ip4/127.")
+        || address.starts_with("/ip6/::1/")
+        || address.starts_with("/dns/localhost/")
+        || address.starts_with("/dns4/localhost/")
+        || address.starts_with("/dns6/localhost/"))
+}
+
 fn load_bootstrap_cache(path: &PathBuf) -> Vec<String> {
     if fs::metadata(path).map(|metadata| metadata.len() > 16_384).unwrap_or(false) {
         return Vec::new();
@@ -672,6 +682,7 @@ fn load_bootstrap_cache(path: &PathBuf) -> Vec<String> {
     let mut peers = Vec::new();
     for line in contents.lines() {
         let Some(address) = canonical_bootstrap_address(line.trim()) else { continue };
+        if !is_persistable_bootstrap_address(&address) { continue; }
         if !peers.contains(&address) {
             peers.push(address);
             if peers.len() == MAX_CACHED_BOOTSTRAP_PEERS { break; }
@@ -682,6 +693,7 @@ fn load_bootstrap_cache(path: &PathBuf) -> Vec<String> {
 
 fn persist_bootstrap_address(path: &PathBuf, address: &str) -> bool {
     let Some(canonical) = canonical_bootstrap_address(address) else { return false };
+    if !is_persistable_bootstrap_address(&canonical) { return false; }
     let mut peers = load_bootstrap_cache(path);
     if !peers.contains(&canonical) {
         if peers.len() >= MAX_CACHED_BOOTSTRAP_PEERS { return false; }
@@ -1092,6 +1104,19 @@ mod tests {
         assert!(persist_bootstrap_address(&path, &address));
         assert_eq!(load_bootstrap_cache(&path), vec![address]);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn bootstrap_cache_never_persists_loopback_transport_addresses() {
+        let mut seed = [88u8; 32];
+        let peer_id = identity::Keypair::ed25519_from_bytes(&mut seed).unwrap().public().to_peer_id();
+        let loopback = format!("/ip4/127.0.0.1/tcp/43210/p2p/{peer_id}");
+        assert!(canonical_bootstrap_address(&loopback).is_some());
+        assert!(!is_persistable_bootstrap_address(&loopback));
+        assert!(!persist_bootstrap_address(
+            &std::env::temp_dir().join("iaogpt-loopback-cache.txt"),
+            &loopback,
+        ));
     }
 
     #[test]
