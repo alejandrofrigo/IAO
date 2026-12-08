@@ -32,8 +32,8 @@ pub fn create_self_signed_peer_descriptor(
     network_consent: bool, storage_consent: bool, storage_bytes: u64,
 ) -> Result<String, PeerAdmissionError> {
     if identity_seed.len() != 32 || !valid_hex(&network_id, 64)
-        || protocol_version.is_empty() || protocol_version.len() > 64
-        || nonce.len() < 32 || nonce.len() > 128 || !nonce.bytes().all(|b| b.is_ascii_hexdigit())
+        || protocol_version != "1.0"
+        || nonce.len() != 64 || !nonce.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         || created_at <= 0 || expires_at <= created_at || expires_at - created_at > MAX_TTL
         || storage_bytes > 500_000 || (!storage_consent && storage_bytes != 0)
         || (storage_consent && storage_bytes == 0) {
@@ -163,6 +163,23 @@ mod tests {
         assert!(!verify_self_signed_peer_descriptor(
             descriptor, network, nonce, 150,
         ));
+    }
+
+    #[test]
+    fn descriptor_creation_rejects_noncanonical_nonce_and_protocol() {
+        let network = "a".repeat(64);
+        assert!(create_self_signed_peer_descriptor(
+            vec![4; 32], network.clone(), "2.0".into(), 100, 200,
+            "b".repeat(64), true, false, 0,
+        ).is_err());
+        assert!(create_self_signed_peer_descriptor(
+            vec![4; 32], network.clone(), "1.0".into(), 100, 200,
+            "B".repeat(64), true, false, 0,
+        ).is_err());
+        assert!(create_self_signed_peer_descriptor(
+            vec![4; 32], network, "1.0".into(), 100, 200,
+            "b".repeat(32), true, false, 0,
+        ).is_err());
     }
 
 }
