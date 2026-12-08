@@ -350,15 +350,30 @@ impl kad::store::RecordStore for DurableRecordStore {
         if record.expires.is_none() {
             record.expires = Some(Instant::now() + RECORD_TTL);
         }
-        self.records.insert(key, record);
+        let previous = self.records.insert(key.clone(), record);
         self.used_bytes = self.records.values().map(record_size).sum();
-        self.persist().map_err(|_| kad::store::Error::MaxRecords)
+        if self.persist().is_err() {
+            if let Some(previous) = previous {
+                self.records.insert(key, previous);
+            } else {
+                self.records.remove(&key);
+            }
+            self.used_bytes = self.records.values().map(record_size).sum();
+            return Err(kad::store::Error::MaxRecords);
+        }
+        Ok(())
     }
 
     fn remove(&mut self, key: &kad::RecordKey) {
-        self.records.remove(&key.to_vec());
+        let key = key.to_vec();
+        let previous = self.records.remove(&key);
         self.used_bytes = self.records.values().map(record_size).sum();
-        let _ = self.persist();
+        if self.persist().is_err() {
+            if let Some(previous) = previous {
+                self.records.insert(key, previous);
+                self.used_bytes = self.records.values().map(record_size).sum();
+            }
+        }
     }
 
     fn records(&self) -> Self::RecordsIter<'_> {
@@ -401,9 +416,16 @@ impl kad::store::RecordStore for DurableRecordStore {
         if record.expires.is_none() {
             record.expires = Some(Instant::now() + RECORD_TTL);
         }
-        self.providers.insert(id, record);
-        self.persist()
-            .map_err(|_| kad::store::Error::MaxProvidedKeys)
+        let previous = self.providers.insert(id.clone(), record);
+        if self.persist().is_err() {
+            if let Some(previous) = previous {
+                self.providers.insert(id, previous);
+            } else {
+                self.providers.remove(&id);
+            }
+            return Err(kad::store::Error::MaxProvidedKeys);
+        }
+        Ok(())
     }
 
     fn providers(&self, key: &kad::RecordKey) -> Vec<kad::ProviderRecord> {
@@ -429,8 +451,13 @@ impl kad::store::RecordStore for DurableRecordStore {
     }
 
     fn remove_provider(&mut self, key: &kad::RecordKey, peer: &PeerId) {
-        self.providers.remove(&(key.to_vec(), peer.clone()));
-        let _ = self.persist();
+        let id = (key.to_vec(), peer.clone());
+        let previous = self.providers.remove(&id);
+        if self.persist().is_err() {
+            if let Some(previous) = previous {
+                self.providers.insert(id, previous);
+            }
+        }
     }
 }
 
