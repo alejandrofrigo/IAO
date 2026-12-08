@@ -1013,11 +1013,10 @@ fn build_swarm(identity_seed: Vec<u8>, dht_store_path: PathBuf) -> Result<Swarm<
             // Use an IAOGPT-specific Kademlia protocol. The libp2p default
             // is the public IPFS DHT protocol; joining it would mix unrelated
             // routing/provider records with this application's federation.
-            // Kademlia's routing/provider cache is intentionally reconstructible:
-            // durable ciphertext + signed manifests live in the node's local
-            // ShardStore, and authenticated bootstrap hints live in the peer cache.
-            // Provider records are leases, not durable content; use a bounded TTL
-            // and republish verified local inventory after restart/reconnection.
+            // Kademlia records and provider leases are persisted in a bounded,
+            // crash-safe store owned by this node. Content itself remains in the
+            // consent-gated ShardStore; provider records are pointers, not content.
+            // No central database or rendezvous service is required.
             const DHT_RECORD_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
             const DHT_REPLICATION_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60);
             const DHT_PUBLICATION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
