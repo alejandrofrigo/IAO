@@ -72,7 +72,7 @@ class MainActivity : Activity() {
             setSingleLine(true)
         }
         val networkConsent = CheckBox(this).apply {
-            text = "Permito conexiones P2P y transferencia de datos por Internet (permiso independiente; oferta de ancho de banda declarada: 1 Mbps)."
+            text = "Acepto conexiones P2P e intercambio de identidad por Internet (máximo 1 Mbps; sin almacenamiento, cómputo ni inferencia)."
             isChecked = false
         }
         val batteryConsent = CheckBox(this).apply {
@@ -98,10 +98,10 @@ class MainActivity : Activity() {
         fun refreshPeerStatus() {
             val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
                 ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            if (participation.isOwnerConsentActive() && notificationsAllowed) {
+            if (participation.isNetworkConsentActive() && notificationsAllowed) {
                 peerStatus.text = "Consultando estado del servicio P2P…"
                 EdgeNodeService.requestStatus(this)
-            } else if (participation.isOwnerConsentActive()) {
+            } else if (participation.isNetworkConsentActive()) {
                 peerStatus.text = "Nodo pausado: concede permiso de notificaciones para reanudar el servicio visible."
             } else {
                 peerStatus.text = "Servicio detenido. Activa primero la participación voluntaria."
@@ -111,7 +111,7 @@ class MainActivity : Activity() {
             text = "Solicitar conexión P2P (solo red)"
             setOnClickListener {
                 try {
-                    check(networkConsent.isChecked) { "EDGE_NETWORK_OPT_IN_REQUIRED: autoriza primero las conexiones P2P." }
+                    check(participation.isNetworkConsentActive()) { "EDGE_SIGNED_NETWORK_CONSENT_REQUIRED: acepta primero la invitación de IAOGPT." }
                     val address = peerAddress.text.toString().trim()
                     require(address.isNotEmpty() && address.contains("/p2p/")) {
                         "Introduce una multiaddress completa que termine en /p2p/PeerID."
@@ -290,7 +290,7 @@ class MainActivity : Activity() {
     private fun refreshServiceStatusIfPossible() {
         val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (::participation.isInitialized && participation.isOwnerConsentActive() && notificationsAllowed) {
+        if (::participation.isInitialized && participation.isNetworkConsentActive() && notificationsAllowed) {
             EdgeNodeService.requestStatus(this)
         }
     }
