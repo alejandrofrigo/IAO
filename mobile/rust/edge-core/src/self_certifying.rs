@@ -17,7 +17,19 @@ pub enum PeerAdmissionError {
 #[uniffi::export]
 pub fn derive_mesh_network_id(genesis_manifest_json: String) -> Result<String, PeerAdmissionError> {
     let manifest: Value = serde_json::from_str(&genesis_manifest_json).map_err(|_| PeerAdmissionError::InvalidInput)?;
-    if !manifest.is_object() { return Err(PeerAdmissionError::InvalidInput); }
+    // The genesis manifest is a protocol constant, not arbitrary caller data.
+    // Reject missing, extra, or mismatched fields so peers cannot silently
+    // derive different network domains from superficially similar manifests.
+    let Some(fields) = manifest.as_object() else {
+        return Err(PeerAdmissionError::InvalidInput);
+    };
+    if fields.len() != 3
+        || manifest.get("crypto").and_then(Value::as_str) != Some("ed25519")
+        || manifest.get("network").and_then(Value::as_str) != Some("opaque-peer-mesh")
+        || manifest.get("protocol").and_then(Value::as_u64) != Some(1)
+    {
+        return Err(PeerAdmissionError::InvalidInput);
+    }
     let canonical = serde_json::to_vec(&manifest).map_err(|_| PeerAdmissionError::SerializationFailed)?;
     let mut digest = Sha256::new();
     digest.update(NETWORK_DOMAIN);
@@ -120,10 +132,19 @@ mod tests {
     use super::*;
     #[test]
     fn network_id_is_deterministic_and_key_order_independent() {
-        let a = derive_mesh_network_id(r#"{"protocol":1,"crypto":"ed25519"}"#.into()).unwrap();
-        let b = derive_mesh_network_id(r#"{"crypto":"ed25519","protocol":1}"#.into()).unwrap();
+        let a = derive_mesh_network_id(r#"{"protocol":1,"crypto":"ed25519","network":"opaque-peer-mesh"}"#.into()).unwrap();
+        let b = derive_mesh_network_id(r#"{"network":"opaque-peer-mesh","crypto":"ed25519","protocol":1}"#.into()).unwrap();
         assert_eq!(a, b);
         assert_eq!(a.len(), 64);
+    }
+
+    #[test]
+    fn genesis_manifest_rejects_missing_extra_and_mismatched_fields() {
+        assert!(derive_mesh_network_id(r#"{"crypto":"ed25519","protocol":1}"#.into()).is_err());
+        assert!(derive_mesh_network_id(r#"{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":1,"bootstrap":"/ip4/1.2.3.4/tcp/1"}"#.into()).is_err());
+        assert!(derive_mesh_network_id(r#"{"crypto":"rsa","network":"opaque-peer-mesh","protocol":1}"#.into()).is_err());
+        assert!(derive_mesh_network_id(r#"{"crypto":"ed25519","network":"other-mesh","protocol":1}"#.into()).is_err());
+        assert!(derive_mesh_network_id(r#"{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":2}"#.into()).is_err());
     }
     #[test]
     fn auto_signed_descriptor_requires_fresh_challenge() {
