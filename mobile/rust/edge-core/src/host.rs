@@ -948,37 +948,81 @@ fn canonical_public_bootstrap_addresses(
 // Loopback addresses are valid for one-shot transports (including the local
 // Tor SOCKS bridge) but are never useful after process restart.
 fn is_persistable_bootstrap_address(address: &str) -> bool {
-    let lower = address.to_ascii_lowercase();
-    !(lower.starts_with("/ip4/0.")
-        || lower.starts_with("/ip4/10.")
-        || lower.starts_with("/ip4/127.")
-        || lower.starts_with("/ip4/169.254.")
-        || lower.starts_with("/ip4/192.168.")
-        || lower.starts_with("/ip4/224.")
-        || lower.starts_with("/ip4/239.")
-        || lower.starts_with("/ip4/255.")
-        || (lower.starts_with("/ip4/172.")
-            && lower
-                .split('/')
-                .nth(2)
-                .and_then(|ip| ip.split('.').nth(1))
-                .and_then(|part| part.parse::<u8>().ok())
-                .is_some_and(|octet| (16..=31).contains(&octet)))
-        || lower.starts_with("/ip6/::/")
-        || lower.starts_with("/ip6/::1/")
-        || lower.starts_with("/ip6/fc")
-        || lower.starts_with("/ip6/fd")
-        || lower.starts_with("/ip6/fe8")
-        || lower.starts_with("/ip6/fe9")
-        || lower.starts_with("/ip6/fea")
-        || lower.starts_with("/ip6/feb")
-        || lower.starts_with("/ip6/ff")
-        || lower.starts_with("/dns/localhost/")
-        || lower.starts_with("/dns4/localhost/")
-        || lower.starts_with("/dns6/localhost/")
-        || lower.contains(".local/"))
+    let Ok(parsed) = Multiaddr::from_str(address) else {
+        return false;
+    };
+    let mut has_public_ip = false;
+    for component in parsed.iter() {
+        match component {
+            libp2p::multiaddr::Protocol::Ip4(ip) => {
+                if !is_globally_routable_ipv4(ip) {
+                    return false;
+                }
+                has_public_ip = true;
+            }
+            libp2p::multiaddr::Protocol::Ip6(ip) => {
+                if !is_globally_routable_ipv6(ip) {
+                    return false;
+                }
+                has_public_ip = true;
+            }
+            libp2p::multiaddr::Protocol::Dns(name)
+            | libp2p::multiaddr::Protocol::Dns4(name)
+            | libp2p::multiaddr::Protocol::Dns6(name) => {
+                let name = name.to_ascii_lowercase();
+                if name == "localhost"
+                    || name.ends_with(".localhost")
+                    || name.ends_with(".local")
+                    || name.ends_with(".lan")
+                    || name.ends_with(".internal")
+                    || name.ends_with(".test")
+                    || name.ends_with(".invalid")
+                    || name.ends_with(".example")
+                {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    // DNS names remain unresolved hints until dialing; this check only rejects
+    // locally scoped names and never claims that a DNS target is reachable.
+    has_public_ip || parsed.iter().any(|component| matches!(
+        component,
+        libp2p::multiaddr::Protocol::Dns(_)
+            | libp2p::multiaddr::Protocol::Dns4(_)
+            | libp2p::multiaddr::Protocol::Dns6(_)
+            | libp2p::multiaddr::Protocol::Onion(_)
+            | libp2p::multiaddr::Protocol::Onion3(_)
+    ))
 }
 
+fn is_globally_routable_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    !(a == 0
+        || a == 10
+        || (a == 100 && (64..=127).contains(&b))
+        || a == 127
+        || (a == 169 && b == 254)
+        || (a == 172 && (16..=31).contains(&b))
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 192 && b == 0 && c == 2)
+        || (a == 192 && b == 88 && c == 99)
+        || (a == 192 && b == 168)
+        || (a == 198 && (b == 18 || b == 19))
+        || (a == 198 && b == 51 && c == 100)
+        || (a == 203 && b == 0 && c == 113)
+        || a >= 224)
+}
+
+fn is_globally_routable_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    let segments = ip.segments();
+    // Global unicast currently occupies 2000::/3. Exclude documentation,
+    // benchmarking/ORCHID and deprecated 6to4 ranges from durable seed hints.
+    (segments[0] & 0xe000) == 0x2000
+        && !(segments[0] == 0x2001 && (segments[1] == 0x0db8 || segments[1] & 0xfff0 == 0x0010))
+        && segments[0] != 0x2002
+}
 /// Read optional multi-source bootstrap hints from
 /// IAOGPT_BOOTSTRAP_PEERS (comma-separated complete /p2p multiaddresses).
 /// Invalid entries, loopback/private addresses and duplicates are rejected
@@ -1810,6 +1854,19 @@ mod tests {
             Multiaddr::from_str(&format!("/ip4/8.8.8.8/tcp/4001/p2p/{other_peer_id}")).unwrap();
         assert!(discovered_peer_address(&mismatched, &peer_id).is_none());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn bootstrap_cache_rejects_reserved_and_non_global_ip_ranges() {
+        for address in [
+            "/ip4/100.64.0.1/tcp/4001/p2p/12D3KooWJ5p9z4QxkVnJ3a7y8b2c6d9eF1gH4iK7mN5pQ8rS",
+            "/ip4/198.18.0.1/tcp/4001/p2p/12D3KooWJ5p9z4QxkVnJ3a7y8b2c6d9eF1gH4iK7mN5pQ8rS",
+            "/ip4/203.0.113.10/tcp/4001/p2p/12D3KooWJ5p9z4QxkVnJ3a7y8b2c6d9eF1gH4iK7mN5pQ8rS",
+            "/ip6/2001:db8::1/tcp/4001/p2p/12D3KooWJ5p9z4QxkVnJ3a7y8b2c6d9eF1gH4iK7mN5pQ8rS",
+            "/ip6/fd00::1/tcp/4001/p2p/12D3KooWJ5p9z4QxkVnJ3a7y8b2c6d9eF1gH4iK7mN5pQ8rS",
+        ] {
+            assert!(!is_persistable_bootstrap_address(address), "{address}");
+        }
     }
 
     #[test]
