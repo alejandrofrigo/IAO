@@ -560,7 +560,10 @@ async def supervise_nodes(relays: list[str], control_url: str, interval: int,
         for candidate in candidates:
             announcement = candidate["peer_announcement"]
             peer_id = announcement["peer_id"]
-            if peer_id == self_peer_id or peer_id in admitted or retry_after.get(peer_id, 0) > loop.time():
+            # Persisted admission is historical state, not proof of current reachability.
+            # Re-run the authenticated handshake periodically so a restarted/offline peer
+            # can be re-established without deleting local state or operator intervention.
+            if peer_id == self_peer_id or retry_after.get(peer_id, 0) > loop.time():
                 continue
             addresses = [address for address in announcement["multiaddrs"]
                          if _public_dialable_multiaddr(address, peer_id)]
@@ -574,6 +577,8 @@ async def supervise_nodes(relays: list[str], control_url: str, interval: int,
                     )
                     if result.get("status") == "ADMITTED":
                         admitted.add(peer_id)
+                        # Avoid hammering a healthy peer; reconcile it again after five minutes.
+                        retry_after[peer_id] = loop.time() + max(interval, 300)
                         temporary = state_file.with_suffix(state_file.suffix + ".tmp")
                         temporary.write_bytes(canonical_json({
                             "schema": "iaogpt-discovery-state", "version": 1,
@@ -591,6 +596,8 @@ async def supervise_nodes(relays: list[str], control_url: str, interval: int,
                         "reason": type(exc).__name__,
                     }), flush=True)
                     retry_after[peer_id] = loop.time() + min(interval * 5, 900)
+            if not addresses:
+                retry_after[peer_id] = loop.time() + min(interval * 5, 900)
             if attempted >= max_candidates:
                 break
         await asyncio.sleep(interval)
