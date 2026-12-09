@@ -56,11 +56,15 @@ def test_gpt_node_requires_a_direct_local_model_adapter(monkeypatch, tmp_path):
 
 def test_gpt_node_builds_with_direct_adapter_and_persistent_admission(monkeypatch, tmp_path):
     host = object()
+    captured = {}
     adapter = SimpleNamespace(model_id="gpt-local", chat=lambda _messages: "answer")
     libp2p_module = ModuleType("libp2p")
     libp2p_module.__path__ = []
-    libp2p_module.new_host = lambda **_kw: host
+    libp2p_module.new_host = lambda **kwargs: captured.update(kwargs) or host
     monkeypatch.setitem(sys.modules, "libp2p", libp2p_module)
+    multiaddr_module = ModuleType("multiaddr")
+    multiaddr_module.Multiaddr = lambda value: SimpleNamespace(value=value)
+    monkeypatch.setitem(sys.modules, "multiaddr", multiaddr_module)
     identity_utils = ModuleType("libp2p.identity_utils")
     identity_utils.create_identity_from_seed = lambda _seed: object()
     identity_utils.load_identity = lambda _path: object()
@@ -76,11 +80,15 @@ def test_gpt_node_builds_with_direct_adapter_and_persistent_admission(monkeypatc
         "MODEL_ADAPTER": "openai-responses",
         "MODEL_ID": "gpt-local",
         "OPENAI_API_KEY": "test-secret",
+        "IAO_LIBP2P_ANNOUNCE_ADDRESSES": "/ip4/8.8.8.8/tcp/4001",
     })
     assert built_host is host
     assert built_adapter is adapter
     assert identity_key == "ed25519-key"
     assert admission.database.endswith("edge-admission.sqlite3")
+    assert [address.value for address in captured["announce_addrs"]] == [
+        "/ip4/8.8.8.8/tcp/4001"
+    ]
 
 
 def test_gpt_node_listen_addresses_are_bounded_and_validated():
