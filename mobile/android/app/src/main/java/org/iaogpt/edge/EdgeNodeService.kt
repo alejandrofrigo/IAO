@@ -299,7 +299,7 @@ class EdgeNodeService : Service() {
      * compute remain disabled unless separately consented.
      */
     /** Discover GPT-serving candidates only while the signed network lease is active. */
-    internal fun findGptProviders(networkId: String): List<String> {
+    internal fun findGptProviders(networkId: String = "iaogpt-mainnet-v1"): List<String> {
         check(nodeReady && participation.isNetworkConsentActive()) {
             "EDGE_NETWORK_CONSENT_REQUIRED"
         }
