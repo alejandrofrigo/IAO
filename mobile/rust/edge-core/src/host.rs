@@ -7,7 +7,7 @@ use std::{
         mpsc, Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crate::{
@@ -966,35 +966,30 @@ fn is_persistable_bootstrap_address(address: &str) -> bool {
                 }
                 has_public_ip = true;
             }
-            libp2p::multiaddr::Protocol::Dns(name)
-            | libp2p::multiaddr::Protocol::Dns4(name)
-            | libp2p::multiaddr::Protocol::Dns6(name) => {
-                let name = name.to_ascii_lowercase();
-                if name == "localhost"
-                    || name.ends_with(".localhost")
-                    || name.ends_with(".local")
-                    || name.ends_with(".lan")
-                    || name.ends_with(".internal")
-                    || name.ends_with(".test")
-                    || name.ends_with(".invalid")
-                    || name.ends_with(".example")
-                {
-                    return false;
-                }
-            }
+            // Do not persist unresolved DNS names. A hostname can change
+            // between validation and dialing (DNS rebinding), including from
+            // a public answer to a private or loopback address. Public IP
+            // multiaddrs and Tor onion addresses remain supported; DNS can be
+            // re-enabled once the resolver pins and validates the dial target.
+            libp2p::multiaddr::Protocol::Dns(_)
+            | libp2p::multiaddr::Protocol::Dns4(_)
+            | libp2p::multiaddr::Protocol::Dns6(_) => return false,
             _ => {}
         }
     }
     // DNS names remain unresolved hints until dialing; this check only rejects
     // locally scoped names and never claims that a DNS target is reachable.
-    has_public_ip || parsed.iter().any(|component| matches!(
-        component,
-        libp2p::multiaddr::Protocol::Dns(_)
-            | libp2p::multiaddr::Protocol::Dns4(_)
-            | libp2p::multiaddr::Protocol::Dns6(_)
-            | libp2p::multiaddr::Protocol::Onion(_)
-            | libp2p::multiaddr::Protocol::Onion3(_)
-    ))
+    has_public_ip
+        || parsed.iter().any(|component| {
+            matches!(
+                component,
+                libp2p::multiaddr::Protocol::Dns(_)
+                    | libp2p::multiaddr::Protocol::Dns4(_)
+                    | libp2p::multiaddr::Protocol::Dns6(_)
+                    | libp2p::multiaddr::Protocol::Onion(..)
+                    | libp2p::multiaddr::Protocol::Onion3(_)
+            )
+        })
 }
 
 fn is_globally_routable_ipv4(ip: std::net::Ipv4Addr) -> bool {
@@ -1023,33 +1018,94 @@ fn is_globally_routable_ipv6(ip: std::net::Ipv6Addr) -> bool {
         && !(segments[0] == 0x2001 && (segments[1] == 0x0db8 || segments[1] & 0xfff0 == 0x0010))
         && segments[0] != 0x2002
 }
-/// Read optional multi-source bootstrap hints from
-/// IAOGPT_BOOTSTRAP_PEERS (comma-separated complete /p2p multiaddresses).
-/// Invalid entries, loopback/private addresses and duplicates are rejected
-/// by the same canonical validator used by explicit owner-supplied peers.
+/// Aggregate independently supplied bootstrap sources. These addresses are
+/// untrusted rendezvous hints, never identity or capability authorities.
+/// Sources are intentionally optional: a node can start with an empty pool,
+/// learn peers through admitted connections, and persist verified addresses.
 fn configured_bootstrap_addresses() -> Vec<String> {
-    std::env::var("IAOGPT_BOOTSTRAP_PEERS")
-        .map(|raw| parse_bootstrap_addresses(&raw))
-        .unwrap_or_default()
+    let mut sources = Vec::new();
+    for name in ["IAOGPT_BOOTSTRAP_PEERS", "IAO_BOOTSTRAP_PEERS"] {
+        if let Ok(raw) = std::env::var(name) {
+            sources.push(raw);
+        }
+    }
+    if let Ok(path) = std::env::var("IAOGPT_BOOTSTRAP_PEERS_FILE") {
+        if let Ok(metadata) = fs::metadata(&path) {
+            // Bound untrusted local configuration input before reading it.
+            if metadata.is_file() && metadata.len() <= 64 * 1024 {
+                if let Ok(raw) = fs::read_to_string(path) {
+                    sources.push(raw);
+                }
+            }
+        }
+    }
+    let borrowed = sources.iter().map(String::as_str).collect::<Vec<_>>();
+    parse_bootstrap_sources(&borrowed)
 }
 
-fn parse_bootstrap_addresses(raw: &str) -> Vec<String> {
+/// Parse several independent text sources. Newlines and semicolons are
+/// supported in addition to commas so operators can maintain readable seed
+/// lists. A '#' starts a comment through the end of its line.
+fn parse_bootstrap_sources(sources: &[&str]) -> Vec<String> {
     let mut result = Vec::new();
-    for candidate in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        let Some(canonical) = canonical_bootstrap_address(candidate) else {
-            continue;
-        };
-        // Configured hints are persisted for restart recovery, so reject
-        // loopback/private/link-local/multicast addresses here. One-shot
-        // local test and LAN dials use the explicit dial() API instead.
-        if is_persistable_bootstrap_address(&canonical)
-            && !result.contains(&canonical)
-            && result.len() < MAX_CACHED_BOOTSTRAP_PEERS
-        {
-            result.push(canonical);
+    for source in sources {
+        for line in source.lines() {
+            let uncommented = line.split('#').next().unwrap_or_default();
+            for candidate in uncommented
+                .split([',', ';'])
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                let Some(canonical) = canonical_bootstrap_address(candidate) else {
+                    continue;
+                };
+                // Durable bootstrap hints must be globally routable. Local
+                // tests and LAN discovery use ephemeral addresses instead.
+                if is_persistable_bootstrap_address(&canonical)
+                    && !result.contains(&canonical)
+                    && result.len() < MAX_CACHED_BOOTSTRAP_PEERS
+                {
+                    result.push(canonical);
+                }
+            }
+            if result.len() >= MAX_CACHED_BOOTSTRAP_PEERS {
+                return result;
+            }
         }
     }
     result
+}
+
+fn parse_bootstrap_addresses(raw: &str) -> Vec<String> {
+    parse_bootstrap_sources(&[raw])
+}
+
+/// Per-peer retry state prevents one unavailable seed from blocking other
+/// routes and bounds reconnect traffic with exponential backoff.
+#[derive(Clone, Debug)]
+struct BootstrapRetryState {
+    attempts: u32,
+    next_attempt: Instant,
+}
+
+impl BootstrapRetryState {
+    fn after_attempt(now: Instant) -> Self {
+        Self {
+            attempts: 0,
+            next_attempt: now + Duration::from_secs(5),
+        }
+    }
+
+    fn defer_after_failure(&mut self, now: Instant) {
+        self.attempts = self.attempts.saturating_add(1);
+        let exponent = self.attempts.saturating_sub(1).min(6);
+        let seconds = 5u64.saturating_mul(1u64 << exponent).min(300);
+        self.next_attempt = now + Duration::from_secs(seconds);
+    }
+
+    fn is_due(&self, now: Instant) -> bool {
+        now >= self.next_attempt
+    }
 }
 
 fn discovered_peer_address(address: &Multiaddr, peer_id: &PeerId) -> Option<String> {
@@ -1128,8 +1184,7 @@ fn remember_admitted_peer_addresses(
         let Some(canonical) = canonical_bootstrap_address(&candidate) else {
             continue;
         };
-        if !is_persistable_bootstrap_address(&canonical)
-            || bootstrap_addresses.contains(&canonical)
+        if !is_persistable_bootstrap_address(&canonical) || bootstrap_addresses.contains(&canonical)
         {
             continue;
         }
@@ -1355,6 +1410,7 @@ async fn run_swarm(
     // Kademlia streams provider results across progress events; retain them
     // until the query reaches its terminal event.
     let mut provider_results: HashMap<kad::QueryId, HashSet<PeerId>> = HashMap::new();
+    let mut bootstrap_retry_states: HashMap<String, BootstrapRetryState> = HashMap::new();
     // Identify data is only a discovery hint. Keep it volatile until the
     // peer completes the IAOGPT network-bound Ed25519 challenge.
     let mut discovered_peer_addresses: HashMap<PeerId, Vec<String>> = HashMap::new();
@@ -1380,8 +1436,9 @@ async fn run_swarm(
                     }
                     Some(HostCommand::Bootstrap(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) {
-                            if let Some((peer, _)) = address.to_string().rsplit_once("/p2p/") {
-                                if let Ok(peer_id) = PeerId::from_str(address.to_string().rsplit('/').next().unwrap_or_default()) {
+                            let canonical = address.to_string();
+                            if let Some((peer, _)) = canonical.rsplit_once("/p2p/") {
+                                if let Ok(peer_id) = PeerId::from_str(canonical.rsplit('/').next().unwrap_or_default()) {
                                     if let Ok(peer_addr) = Multiaddr::from_str(peer) {
                                         swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
                                         let _ = swarm.behaviour_mut().dht.bootstrap();
@@ -1389,6 +1446,9 @@ async fn run_swarm(
                                 }
                             }
                             let _ = swarm.dial(address);
+                            bootstrap_retry_states
+                                .entry(canonical)
+                                .or_insert_with(|| BootstrapRetryState::after_attempt(Instant::now()));
                         }
                     }
                     // No discovered-peer cache exists before the Swarm is ready.
@@ -1459,6 +1519,9 @@ async fn run_swarm(
         }
     }
     for cached in &bootstrap_addresses {
+        bootstrap_retry_states
+            .entry(cached.clone())
+            .or_insert_with(|| BootstrapRetryState::after_attempt(Instant::now()));
         if let Some((peer, _)) = cached.rsplit_once("/p2p/") {
             if let Some(peer_component) = cached.rsplit('/').next() {
                 if let (Ok(peer_id), Ok(peer_addr)) =
@@ -1474,16 +1537,82 @@ async fn run_swarm(
         }
     }
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
-    let mut bootstrap_retry_tick = tokio::time::interval(Duration::from_secs(5 * 60));
+    let mut bootstrap_retry_tick = tokio::time::interval(Duration::from_secs(5));
+    let mut bootstrap_source_refresh_tick = tokio::time::interval(Duration::from_secs(30));
     let mut reannounce_tick = tokio::time::interval(Duration::from_secs(12 * 60 * 60));
 
     loop {
         tokio::select! {
-            _ = bootstrap_retry_tick.tick() => {
-                for cached in &bootstrap_addresses {
-                    if let Ok(address) = Multiaddr::from_str(cached) { let _ = swarm.dial(address); }
+            _ = bootstrap_source_refresh_tick.tick() => {
+                // Re-read independent local discovery feeds while running. This
+                // lets an IPFS/Tor/sidecar feed add fresh hints without restarting
+                // the node; every candidate still passes the same strict parser.
+                let now = Instant::now();
+                let mut added_peer_address = false;
+                for discovered in configured_bootstrap_addresses() {
+                    if bootstrap_addresses.contains(&discovered) {
+                        continue;
+                    }
+                    if bootstrap_addresses.len() >= MAX_CACHED_BOOTSTRAP_PEERS {
+                        let evicted = bootstrap_addresses.remove(0);
+                        bootstrap_retry_states.remove(&evicted);
+                    }
+                    bootstrap_addresses.push(discovered.clone());
+                    if let Some(path) = peer_cache_path.as_ref() {
+                        let _ = write_bootstrap_cache(path, &bootstrap_addresses);
+                    }
+                    bootstrap_retry_states.insert(
+                        discovered.clone(),
+                        BootstrapRetryState {
+                            attempts: 0,
+                            next_attempt: now,
+                        },
+                    );
+                    if let Some((peer, _)) = discovered.rsplit_once("/p2p/") {
+                        if let Some(peer_component) = discovered.rsplit('/').next() {
+                            if let (Ok(peer_id), Ok(peer_addr)) = (
+                                PeerId::from_str(peer_component),
+                                Multiaddr::from_str(peer),
+                            ) {
+                                swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
+                                added_peer_address = true;
+                            }
+                        }
+                    }
+                    if let Ok(address) = Multiaddr::from_str(&discovered) {
+                        let _ = swarm.dial(address);
+                        if let Some(state) = bootstrap_retry_states.get_mut(&discovered) {
+                            state.defer_after_failure(now);
+                        }
+                    }
                 }
-                let _ = swarm.behaviour_mut().dht.bootstrap();
+                if added_peer_address {
+                    let _ = swarm.behaviour_mut().dht.bootstrap();
+                }
+            }
+            _ = bootstrap_retry_tick.tick() => {
+                let now = Instant::now();
+                let due = bootstrap_retry_states
+                    .iter()
+                    .filter(|(_, state)| state.is_due(now))
+                    .map(|(address, _)| address.clone())
+                    .collect::<Vec<_>>();
+                let mut attempted_dial = false;
+                for cached in due {
+                    if let Ok(address) = Multiaddr::from_str(&cached) {
+                        let _ = swarm.dial(address);
+                        attempted_dial = true;
+                    }
+                    if let Some(state) = bootstrap_retry_states.get_mut(&cached) {
+                        state.defer_after_failure(now);
+                    }
+                }
+                // Do not refresh the DHT every five seconds while all seeds are
+                // connected or sleeping in backoff. Bootstrap only after a
+                // scheduled dial attempt actually occurs.
+                if attempted_dial {
+                    let _ = swarm.behaviour_mut().dht.bootstrap();
+                }
             }
             _ = reannounce_tick.tick() => {
                 let config = storage.lock().ok().and_then(|guard| guard.clone());
@@ -1516,6 +1645,9 @@ async fn run_swarm(
                                     let _ = write_bootstrap_cache(path, &bootstrap_addresses);
                                 }
                             }
+                            bootstrap_retry_states
+                                .entry(canonical.clone())
+                                .or_insert_with(|| BootstrapRetryState::after_attempt(Instant::now()));
                             if let Some((peer, _)) = canonical.rsplit_once("/p2p/") {
                                 if let Some(peer_component) = canonical.rsplit('/').next() {
                                     if let Ok(peer_id) = PeerId::from_str(peer_component) {
@@ -1549,6 +1681,19 @@ async fn run_swarm(
                                     discovered,
                                     peer_cache_path.as_ref(),
                                 );
+                                let peer_suffix = format!("/p2p/{peer}");
+                                let dormant_until = Instant::now() + Duration::from_secs(24 * 60 * 60);
+                                for address in bootstrap_addresses
+                                    .iter()
+                                    .filter(|address| address.ends_with(&peer_suffix))
+                                {
+                                    bootstrap_retry_states
+                                        .entry(address.clone())
+                                        .or_insert(BootstrapRetryState {
+                                            attempts: 0,
+                                            next_attempt: dormant_until,
+                                        });
+                                }
                             }
                         }
                     }
@@ -1693,6 +1838,16 @@ async fn run_swarm(
                         let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
+                        // Keep the address but suppress retries while the peer is
+                        // connected. A final disconnect re-arms bounded backoff.
+                        let peer_suffix = format!("/p2p/{peer_id}");
+                        let dormant_until = Instant::now() + Duration::from_secs(24 * 60 * 60);
+                        for (address, state) in bootstrap_retry_states.iter_mut() {
+                            if address.ends_with(&peer_suffix) {
+                                state.attempts = 0;
+                                state.next_attempt = dormant_until;
+                            }
+                        }
                         // Kademlia needs the live transport address even when it is
                         // loopback/private (for LAN peers and deterministic local
                         // recovery tests). Keep this address only in the in-memory
@@ -1731,6 +1886,12 @@ async fn run_swarm(
                         if num_established == 0 {
                             if let Ok(mut peers) = connected_peer_ids.lock() {
                                 peers.retain(|peer| peer != &peer_id.to_string());
+                            }
+                            let peer_suffix = format!("/p2p/{peer_id}");
+                            for (address, state) in bootstrap_retry_states.iter_mut() {
+                                if address.ends_with(&peer_suffix) {
+                                    state.defer_after_failure(Instant::now());
+                                }
                             }
                         }
                         let _ = active_connections.try_update(
@@ -1785,6 +1946,60 @@ mod tests {
         let swarm =
             build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Client);
+    }
+
+    #[test]
+    fn bootstrap_sources_are_aggregated_deduplicated_and_bounded() {
+        let mut seed_a = [31u8; 32];
+        let peer_a = identity::Keypair::ed25519_from_bytes(&mut seed_a)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let mut seed_b = [32u8; 32];
+        let peer_b = identity::Keypair::ed25519_from_bytes(&mut seed_b)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let first = format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer_a}");
+        let second = format!("/ip4/1.1.1.1/tcp/4001/p2p/{peer_b}");
+        let sources = [
+            format!("# public seed list\n{first}; invalid"),
+            format!("{first}\n{second}, /ip4/127.0.0.1/tcp/4001/p2p/{peer_a}"),
+        ];
+        let parsed = parse_bootstrap_sources(&[sources[0].as_str(), sources[1].as_str()]);
+        assert_eq!(parsed, vec![first, second]);
+    }
+
+    #[test]
+    fn persistent_bootstrap_rejects_unresolved_dns_to_prevent_rebinding() {
+        let mut seed = [33u8; 32];
+        let peer_id = identity::Keypair::ed25519_from_bytes(&mut seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let dns = format!("/dns4/bootstrap.example.org/tcp/4001/p2p/{peer_id}");
+        let public_ip = format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer_id}");
+        assert!(!is_persistable_bootstrap_address(&dns));
+        assert!(is_persistable_bootstrap_address(&public_ip));
+    }
+
+    #[test]
+    fn bootstrap_retry_uses_bounded_exponential_backoff() {
+        let now = Instant::now();
+        let mut state = BootstrapRetryState::after_attempt(now);
+        assert!(state.is_due(now + Duration::from_secs(5)));
+        state.defer_after_failure(now);
+        assert_eq!(
+            state.next_attempt.duration_since(now),
+            Duration::from_secs(5)
+        );
+        for _ in 0..20 {
+            state.defer_after_failure(now);
+        }
+        assert_eq!(
+            state.next_attempt.duration_since(now),
+            Duration::from_secs(300)
+        );
     }
 
     #[test]
@@ -1935,11 +2150,12 @@ mod tests {
             .public()
             .to_peer_id();
         let extra = format!("/ip4/1.1.1.1/tcp/4999/p2p/{peer_id}");
-        assert!(!persist_bootstrap_address(&path, &extra));
-        assert_eq!(
-            load_bootstrap_cache(&path).len(),
-            MAX_CACHED_BOOTSTRAP_PEERS
-        );
+        // The bounded cache rotates out its oldest hint when a new verified
+        // address is persisted; it must remain capped and retain the new hint.
+        assert!(persist_bootstrap_address(&path, &extra));
+        let cached = load_bootstrap_cache(&path);
+        assert_eq!(cached.len(), MAX_CACHED_BOOTSTRAP_PEERS);
+        assert!(cached.contains(&extra));
         let _ = fs::remove_dir_all(root);
     }
 
@@ -2612,9 +2828,7 @@ mod tests {
         let public = format!("/ip4/8.8.4.4/tcp/4001/p2p/{peer}");
         let private = format!("/ip4/127.0.0.1/tcp/4001/p2p/{peer}");
         assert!(canonical_public_bootstrap_addresses(&[private]).is_err());
-        assert!(canonical_public_bootstrap_addresses(&[
-            "/ip4/8.8.8.8/tcp/4001".into()
-        ]).is_err());
+        assert!(canonical_public_bootstrap_addresses(&["/ip4/8.8.8.8/tcp/4001".into()]).is_err());
         assert!(canonical_public_bootstrap_addresses(&vec![
             public;
             MAX_CACHED_BOOTSTRAP_PEERS + 1
@@ -2640,7 +2854,10 @@ mod tests {
             &path,
             &addresses[..MAX_CACHED_BOOTSTRAP_PEERS]
         ));
-        assert_eq!(load_bootstrap_cache(&path).len(), MAX_CACHED_BOOTSTRAP_PEERS);
+        assert_eq!(
+            load_bootstrap_cache(&path).len(),
+            MAX_CACHED_BOOTSTRAP_PEERS
+        );
         assert!(write_bootstrap_cache(
             &path,
             &addresses[1..=MAX_CACHED_BOOTSTRAP_PEERS]
