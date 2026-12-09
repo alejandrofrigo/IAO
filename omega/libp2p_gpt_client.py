@@ -15,6 +15,14 @@ def _peer_text(peer: Any) -> str:
     return str(pretty() if callable(pretty) else peer)
 
 
+def _require_peer_attestation(value: Any, expected_peer_id: str) -> None:
+    if (not isinstance(value, dict)
+            or value.get("verified") is not True
+            or value.get("transport") != "libp2p"
+            or value.get("libp2p_peer_id") != expected_peer_id):
+        raise ValueError("P2P_REMOTE_PEER_ATTESTATION_INVALID")
+
+
 async def request_admitted_reasoning(
     host: Any,
     peer_id: Any,
@@ -46,18 +54,28 @@ async def request_admitted_reasoning(
     if "edge.resource.offer" not in capabilities or "llm.reasoning" not in capabilities:
         raise ValueError("P2P_LOCAL_REQUIRED_CAPABILITIES_MISSING")
 
+    expected_peer_id = _peer_text(peer_id)
     admission = await submit_resource_offer(
         host, peer_id, key, capabilities, offer, consent=True,
     )
+    _require_peer_attestation(admission.get("attestation"), expected_peer_id)
     if admission.get("admission", {}).get("status") != "ACTIVE_LIMITED":
         raise ValueError("P2P_REMOTE_COMPUTE_ADMISSION_NOT_ACTIVE")
     reasoning = await request_reasoning(
         host, peer_id, key, capabilities, prompt=prompt,
         consent=True, model=model, capability="llm.reasoning",
     )
+    _require_peer_attestation(reasoning.get("attestation"), expected_peer_id)
+    response = reasoning.get("response")
+    if (not isinstance(response, dict)
+            or response.get("type") != "reasoning.response"
+            or not isinstance(response.get("result"), str)
+            or not response["result"].strip()):
+        raise ValueError("P2P_REASONING_RESPONSE_INVALID")
     return {
         "status": "GPT_REASONING_EXCHANGED",
-        "peer_id": _peer_text(peer_id),
+        "peer_id": expected_peer_id,
+        "states": ["AUTHENTICATED", "ADMITTED", "GPT_REASONING_EXCHANGED"],
         "admission": admission,
         "reasoning": reasoning,
     }
@@ -122,6 +140,12 @@ async def discover_and_request_reasoning(
                     offer=offer, prompt=prompt, model=model, consent=True,
                 )
                 result["candidate_status"] = candidate.get("status", "DISCOVERED_UNVERIFIED")
+                result["states"] = [
+                    "DISCOVERED_UNVERIFIED",
+                    "AUTHENTICATED",
+                    "ADMITTED",
+                    "GPT_REASONING_EXCHANGED",
+                ]
                 return result
             except Exception as exc:
                 code = (
