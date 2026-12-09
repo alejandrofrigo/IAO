@@ -99,19 +99,16 @@ def ipfs_add(api: str, manifest: bytes, timeout: float = 15.0) -> str:
     return cid
 
 
-def nostr_event(cid: str, manifest_hash: str, root: Ed25519PrivateKey) -> dict[str, Any]:
+def nostr_event(cid: str, manifest_hash: str, root: Ed25519PrivateKey, announcer_secret_hex: str) -> dict[str, Any]:
     try:
         from coincurve import PrivateKey
     except ImportError as exc:
         raise RuntimeError("Install the genesis optional dependencies (coincurve, websockets)") from exc
-    # Nostr uses a separate secp256k1 announcement identity. It is not the
-    # IAOGPT Ed25519 root and cannot authorize membership in the mesh.
-    seed = hashlib.sha256(root.private_bytes(
-        encoding=serialization.Encoding.Raw,
-        format=serialization.PrivateFormat.Raw,
-        encryption_algorithm=serialization.NoEncryption(),
-    ) + b"IAOGPT-NOSTR-ANNOUNCER-v1").digest()
-    signing_key = PrivateKey(seed)
+    # The Nostr announcement identity is separately provisioned; it cannot
+    # authorize IAOGPT membership and must not reuse the Ed25519 root key.
+    if len(announcer_secret_hex) != 64:
+        raise ValueError("IAOGPT_NOSTR_ANNOUNCER_SECRET_HEX_REQUIRED")
+    signing_key = PrivateKey(bytes.fromhex(announcer_secret_hex))
     created = int(time.time())
     content = json.dumps({
         "schema": "iaogpt-genesis-announcement",
@@ -198,7 +195,7 @@ def main() -> int:
             raise ValueError("GENESIS_MANIFEST_TOO_LARGE")
         cid = ipfs_add(args.ipfs_api, encoded)
         digest = hashlib.sha256(encoded).hexdigest()
-        relay_results = asyncio.run(publish_nostr(args.relay, nostr_event(cid, digest, key))) if args.relay else {}
+        relay_results = asyncio.run(publish_nostr(args.relay, nostr_event(cid, digest, key, os.getenv("IAOGPT_NOSTR_ANNOUNCER_SECRET_HEX", "")))) if args.relay else {}
         print(json.dumps({
             "network_id": network_id(),
             "manifest_cid": cid,
