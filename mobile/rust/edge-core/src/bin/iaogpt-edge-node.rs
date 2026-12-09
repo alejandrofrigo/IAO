@@ -288,9 +288,7 @@ fn run_gpt_interop_probe() -> Result<(), Box<dyn std::error::Error>> {
         .to_owned();
 
     let node = EdgeNode::new(seed.to_vec())?;
-    node.configure_peer_cache(
-        "/tmp/iaogpt-rust-python-gpt-interop-peer-cache.json".to_owned(),
-    )?;
+    node.configure_peer_cache("/tmp/iaogpt-rust-python-gpt-interop-peer-cache.json".to_owned())?;
     node.start_node()?;
     node.bootstrap_peer(provider_address)?;
 
@@ -318,7 +316,9 @@ fn run_gpt_interop_probe() -> Result<(), Box<dyn std::error::Error>> {
     if response.get("type").and_then(|value| value.as_str()) != Some("reasoning.response")
         || response.get("result").and_then(|value| value.as_str())
             != Some("IAOGPT_CROSS_RUNTIME_SIGNED_RESPONSE_OK")
-        || response.get("libp2p_peer_id").and_then(|value| value.as_str())
+        || response
+            .get("libp2p_peer_id")
+            .and_then(|value| value.as_str())
             != Some(provider_peer_id.as_str())
     {
         return Err("GPT_INTEROP_SIGNED_RESPONSE_ASSERTION_FAILED".into());
@@ -327,14 +327,20 @@ fn run_gpt_interop_probe() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "IAOGPT_CROSS_RUNTIME_GPT_VERIFIED peer_id={} model={}",
         provider_peer_id,
-        response.get("model").and_then(|value| value.as_str()).unwrap_or("unknown"),
+        response
+            .get("model")
+            .and_then(|value| value.as_str())
+            .unwrap_or("unknown"),
     );
     node.stop_node()?;
     Ok(())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if env::var("IAO_GPT_INTEROP_PROBE").map(|value| truthy(&value)).unwrap_or(false) {
+    if env::var("IAO_GPT_INTEROP_PROBE")
+        .map(|value| truthy(&value))
+        .unwrap_or(false)
+    {
         return run_gpt_interop_probe();
     }
 
