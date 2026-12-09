@@ -122,7 +122,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -accel off -no-snapshot -wipe-data
           force-avd-creation: true
           # The action executes each newline-delimited script item through sh -c.
           # Keep the smoke test as one command and run it explicitly with bash.
