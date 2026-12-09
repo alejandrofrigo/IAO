@@ -37,7 +37,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     gptTranscript.append(
                         if (error != null) "\nIAOGPT · $peer · Error: $error"
-                        else "\nIAOGPT · $peer\n${answer.orEmpty()}"
+                        else "\nIAOGPT_ANDROID_UI_GPT_RESPONSE_VERIFIED\nIAOGPT · $peer\n${answer.orEmpty()}"
                     )
                 }
                 return
