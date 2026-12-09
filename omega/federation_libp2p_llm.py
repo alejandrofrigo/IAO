@@ -27,7 +27,7 @@ def _local_compute_limits() -> tuple[int, int] | None:
 
 
 def providers(*, report_path: Path | None = None) -> list[dict]:
-    """Expose only currently verified, consented peers advertising reasoning."""
+    """Expose verified peers and fresh DHT hints; hints remain unverified."""
     if os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() not in TRUTHY:
         return []
     if _local_compute_limits() is None:
@@ -36,59 +36,62 @@ def providers(*, report_path: Path | None = None) -> list[dict]:
     report_path = report_path or (
         state / "federation" / "libp2p" / "federation-report.json"
     )
-    if report_path.is_symlink() or not report_path.is_file():
-        return []
-    try:
-        if time.time() - report_path.stat().st_mtime > 900:
-            return []
-    except OSError:
-        return []
-    try:
-        import json
-        report = json.loads(report_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    if (not isinstance(report, dict)
-            or report.get("schema") != "IAOGPT_LIBP2P_FEDERATION_V1"
-            or report.get("local_consent_enabled") is not True
-            or not isinstance(report.get("peers"), list)):
-        return []
-    result = []
-    seen_peers = set()
-    for peer in report["peers"][:MAX_PEERS]:
-        if (not isinstance(peer, dict)
-                or peer.get("status") != "PROTOCOL_VERIFIED"
-                or peer.get("consent") is not True
-                or not {CAPABILITY, OFFER_CAPABILITY}.issubset(
-                    set(peer.get("negotiated_capabilities", []))
-                )
-                or not isinstance(peer.get("peer_id"), str)
-                or not isinstance(peer.get("multiaddrs"), list)
-                or not peer.get("multiaddrs")):
-            continue
-        lease = peer.get("lease_expires_at")
-        if (isinstance(lease, bool) or not isinstance(lease, (int, float))
-                or lease <= time.time()):
-            continue
+    result: list[dict] = []
+    seen_peers: set[str] = set()
+    report = {}
+    if not report_path.is_symlink() and report_path.is_file():
+        try:
+            if time.time() - report_path.stat().st_mtime <= 900:
+                import json
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            report = {}
+    if (isinstance(report, dict)
+            and report.get("schema") == "IAOGPT_LIBP2P_FEDERATION_V1"
+            and report.get("local_consent_enabled") is True
+            and isinstance(report.get("peers"), list)):
         from omega.libp2p_federation import is_public_dialable_multiaddr
-        addrs = [
-            item for item in peer["multiaddrs"]
-            if is_public_dialable_multiaddr(item, expected_peer_id=peer["peer_id"])
-        ]
-        if not addrs:
-            continue
-        seen_peers.add(peer["peer_id"])
-        result.append({
-            "id": f"libp2p:{peer['peer_id']}:reasoning",
-            "discovery_status": "PROTOCOL_VERIFIED",
-            "peer_id": peer["peer_id"],
-            "multiaddrs": addrs[:8],
-            "model": "IAOGPT-native-reasoning",
-            "enabled": True,
-            "priority": 40,
-            "transport": "federation-libp2p",
-            "network_transport": "libp2p",
-        })
+        for peer in report["peers"][:MAX_PEERS]:
+            if (not isinstance(peer, dict)
+                    or peer.get("status") != "PROTOCOL_VERIFIED"
+                    or peer.get("consent") is not True
+                    or not {CAPABILITY, OFFER_CAPABILITY}.issubset(
+                        set(peer.get("negotiated_capabilities", []))
+                    )
+                    or not isinstance(peer.get("peer_id"), str)
+                    or not isinstance(peer.get("multiaddrs"), list)
+                    or not peer.get("multiaddrs")):
+                continue
+            peer_id = peer["peer_id"]
+            lease = peer.get("lease_expires_at")
+            if (peer_id in seen_peers
+                    or isinstance(lease, bool)
+                    or not isinstance(lease, (int, float))
+                    or lease <= time.time()):
+                continue
+            addrs = [
+                item for item in peer["multiaddrs"][:16]
+                if isinstance(item, str)
+                and is_public_dialable_multiaddr(
+                    item, expected_peer_id=peer_id,
+                )
+            ]
+            if not addrs:
+                continue
+            seen_peers.add(peer_id)
+            result.append({
+                "id": f"libp2p:{peer_id}:reasoning",
+                "peer_id": peer_id,
+                "multiaddrs": addrs[:8],
+                "model": "IAOGPT-native-reasoning",
+                "enabled": True,
+                "priority": 40,
+                "transport": "federation-libp2p",
+                "network_transport": "libp2p",
+                "discovery_status": "PROTOCOL_VERIFIED",
+                "negotiated_capabilities": sorted({CAPABILITY, OFFER_CAPABILITY}),
+            })
+
     from omega.libp2p_discovery import load_gpt_provider_candidates
     candidate_path = state / "federation" / "libp2p" / "gpt-provider-candidates.json"
     for peer in load_gpt_provider_candidates(candidate_path):
