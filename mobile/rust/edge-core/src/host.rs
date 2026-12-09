@@ -443,7 +443,7 @@ impl EdgeNode {
                 let issued_at = now.as_secs() as i64;
                 let mut digest = sha2::Sha256::new();
                 use sha2::Digest;
-                digest.update(b"IAOGPT-ADMISSION-NONCE-V1\\0");
+                digest.update(b"IAOGPT-ADMISSION-NONCE-V1\0");
                 digest.update(self.identity_seed.as_slice());
                 digest.update(peer_id.as_bytes());
                 digest.update(now.as_nanos().to_be_bytes());
