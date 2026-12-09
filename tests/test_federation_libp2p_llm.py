@@ -189,6 +189,7 @@ def test_native_request_submits_signed_compute_offer_before_reasoning(monkeypatc
     monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CONSENT", "true")
     monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CPU_PERCENT", "12")
     monkeypatch.setenv("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", "134217728")
+    monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path))
     key = Ed25519PrivateKey.generate()
     peer_id = "12D3KooWPeerRequest"
 
@@ -240,13 +241,10 @@ def test_native_request_submits_signed_compute_offer_before_reasoning(monkeypatc
     )
     monkeypatch.setitem(sys.modules, "libp2p.tools.utils", tools_utils)
 
+    identity_paths = []
     monkeypatch.setattr(
         "omega.libp2p_discovery._load_or_create_identity",
-        lambda *_args: object(),
-    )
-    monkeypatch.setattr(
-        "omega.libp2p_discovery._state_dir",
-        lambda: tmp_path / "p2p",
+        lambda path, *_args: identity_paths.append(path) or object(),
     )
     monkeypatch.setattr(
         "omega.federation_identity.load_or_create_key",
@@ -277,6 +275,9 @@ def test_native_request_submits_signed_compute_offer_before_reasoning(monkeypatc
         8,
     )
     assert answer == ("respuesta de nodo remoto", "IAOGPT-test")
+    assert identity_paths == [
+        tmp_path / "federation" / "libp2p" / "peer-identity.key"
+    ]
     assert captured["capabilities"] == ["edge.resource.offer", "llm.reasoning"]
     assert captured["offer"]["role"] == "compute"
     assert captured["offer"]["consent"] is True
