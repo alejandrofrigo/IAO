@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 GENESIS_DOMAIN = b"IAOGPT-GENESIS-MANIFEST-V1\0"
 NETWORK_DOMAIN = b"IAO-MESH-NETWORK-v1\0"
@@ -72,6 +72,35 @@ def create_manifest(key: Ed25519PrivateKey, sources: list[str], ttl: int) -> dic
     }
     body["signature"] = key.sign(GENESIS_DOMAIN + canonical_json(body)).hex()
     return body
+
+
+
+def verify_manifest(manifest: dict[str, Any], trusted_root_hex: str) -> None:
+    signature_hex = manifest.get("signature")
+    if not isinstance(signature_hex, str) or len(signature_hex) != 128:
+        raise ValueError("GENESIS_SIGNATURE_ENCODING_INVALID")
+    if manifest.get("root_public_key") != trusted_root_hex or len(trusted_root_hex) != 64:
+        raise ValueError("GENESIS_TRUSTED_ROOT_MISMATCH")
+    body = dict(manifest)
+    body.pop("signature", None)
+    if body.get("schema") != "iaogpt-network-genesis" or body.get("version") != 1:
+        raise ValueError("GENESIS_SCHEMA_INVALID")
+    if body.get("network_id") != network_id() or body.get("protocol") != PROTOCOL:
+        raise ValueError("GENESIS_NETWORK_PROTOCOL_INVALID")
+    sources = body.get("discovery_sources")
+    if not isinstance(sources, list) or not 1 <= len(sources) <= 16 or len(set(sources)) != len(sources):
+        raise ValueError("GENESIS_SOURCES_INVALID")
+    created, expires = body.get("created_at"), body.get("expires_at")
+    now = int(time.time())
+    if (not isinstance(created, int) or not isinstance(expires, int) or created > now
+            or expires <= now or expires - created > MAX_MANIFEST_TTL):
+        raise ValueError("GENESIS_MANIFEST_TIME_INVALID")
+    try:
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(trusted_root_hex)).verify(
+            bytes.fromhex(signature_hex), GENESIS_DOMAIN + canonical_json(body)
+        )
+    except Exception as exc:
+        raise ValueError("GENESIS_SIGNATURE_INVALID") from exc
 
 
 def ipfs_add(api: str, manifest: bytes, timeout: float = 15.0) -> str:
@@ -175,43 +204,78 @@ def init_root(path: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    init = sub.add_parser("init-root", help="create the Ed25519 genesis root; protect this file and back it up offline")
+    init = sub.add_parser("init-root", help="create the Ed25519 genesis root; protect this file offline")
     init.add_argument("--key-file", type=Path, required=True)
-    publish = sub.add_parser("publish", help="publish a signed manifest to IPFS and Nostr")
-    publish.add_argument("--key-file", type=Path, required=True)
+    sign = sub.add_parser("create-manifest", help="sign a manifest locally; no network publication")
+    sign.add_argument("--key-file", type=Path, required=True)
+    sign.add_argument("--output", type=Path, required=True)
+    sign.add_argument("--source", action="append", required=True)
+    sign.add_argument("--ttl", type=int, default=7 * 24 * 60 * 60)
+    publish = sub.add_parser("publish", help="publish a pre-signed manifest to IPFS and Nostr")
+    publish.add_argument("--manifest-file", type=Path, required=True)
+    publish.add_argument("--trusted-root-public-key", required=True)
     publish.add_argument("--ipfs-api", default=os.getenv("IAOGPT_IPFS_API", "http://127.0.0.1:5001"))
-    publish.add_argument("--source", action="append", required=True, help="HTTPS, dns+txt, or IPFS discovery URI")
     publish.add_argument("--relay", action="append", default=[])
-    publish.add_argument("--ttl", type=int, default=7 * 24 * 60 * 60)
     args = parser.parse_args()
     try:
         if args.command == "init-root":
             init_root(args.key_file)
             return 0
-        key = load_root(args.key_file)
-        manifest = create_manifest(key, args.source, args.ttl)
-        encoded = canonical_json(manifest)
+        if args.command == "create-manifest":
+            key = load_root(args.key_file)
+            manifest = create_manifest(key, args.source, args.ttl)
+            encoded = canonical_json(manifest)
+            if len(encoded) > MAX_MANIFEST_BYTES:
+                raise ValueError("GENESIS_MANIFEST_TOO_LARGE")
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            descriptor = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(encoded + b"\\n")
+            print(json.dumps({"manifest_file": str(args.output), "root_public_key": public_key_hex(key),
+                              "network_id": network_id()}, indent=2))
+            return 0
+
+        encoded = args.manifest_file.read_bytes()
         if len(encoded) > MAX_MANIFEST_BYTES:
             raise ValueError("GENESIS_MANIFEST_TOO_LARGE")
+        manifest = json.loads(encoded)
+        verify_manifest(manifest, args.trusted_root_public_key.lower())
         cid = ipfs_add(args.ipfs_api, encoded)
         digest = hashlib.sha256(encoded).hexdigest()
-        event = nostr_event(cid, digest, key, os.getenv("IAOGPT_NOSTR_ANNOUNCER_SECRET_HEX", "")) if args.relay else None
-        relay_results = asyncio.run(publish_nostr(args.relay, event)) if event else {}
+        relay_results: dict[str, str] = {}
+        event_id = None
+        if args.relay:
+            secret = os.getenv("IAOGPT_NOSTR_ANNOUNCER_SECRET_HEX", "")
+            if len(secret) != 64:
+                raise ValueError("IAOGPT_NOSTR_ANNOUNCER_SECRET_HEX_REQUIRED")
+            from coincurve import PrivateKey
+            signing_key = PrivateKey(bytes.fromhex(secret))
+            created = int(time.time())
+            content = json.dumps({
+                "schema": "iaogpt-genesis-announcement", "version": 1,
+                "network_id": manifest["network_id"], "manifest_cid": cid,
+                "manifest_sha256": digest, "root_public_key": manifest["root_public_key"],
+            }, sort_keys=True, separators=(",", ":"))
+            tags = [["t", "iaogpt-genesis"], ["d", manifest["network_id"]]]
+            serialized = canonical_json([0, signing_key.public_key_xonly.format().hex(),
+                                         created, 30078, tags, content])
+            event_id = hashlib.sha256(serialized).hexdigest()
+            event = {
+                "id": event_id, "pubkey": signing_key.public_key_xonly.format().hex(),
+                "created_at": created, "kind": 30078, "tags": tags, "content": content,
+                "sig": signing_key.sign_schnorr(bytes.fromhex(event_id), aux_randomness=bytes(32)).hex(),
+            }
+            relay_results = asyncio.run(publish_nostr(args.relay, event))
         print(json.dumps({
-            "network_id": network_id(),
-            "manifest_cid": cid,
-            "manifest_sha256": digest,
-            "root_public_key": public_key_hex(key),
-            "nostr_event_id": event["id"] if event else None,
-            "relay_results": relay_results,
-            "membership_granted": False,
-            "node_started": False,
+            "network_id": manifest["network_id"], "manifest_cid": cid,
+            "manifest_sha256": digest, "root_public_key": manifest["root_public_key"],
+            "nostr_event_id": event_id, "relay_results": relay_results,
+            "membership_granted": False, "node_started": False,
         }, indent=2))
         return 0 if not args.relay or any(value == "accepted" for value in relay_results.values()) else 2
-    except (OSError, ValueError, RuntimeError, urllib.error.URLError) as exc:
+    except (OSError, ValueError, RuntimeError, urllib.error.URLError, json.JSONDecodeError) as exc:
         print(f"IAOGPT_GENESIS_PUBLISH_FAILED: {exc}", file=sys.stderr)
         return 1
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
