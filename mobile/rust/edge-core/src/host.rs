@@ -53,7 +53,7 @@ enum HostCommand {
         reply: mpsc::SyncSender<Result<(String, serde_json::Value), ()>>,
     },
     FindProviders {
-        key: String,
+        key: Vec<u8>,
         reply: mpsc::SyncSender<Result<Vec<String>, ()>>,
     },
     Reannounce,
@@ -376,7 +376,7 @@ impl EdgeNode {
     /// Discover untrusted GPT provider candidates using the same rendezvous key as Python.
     /// Discovery never authenticates or admits a peer; request_gpt_reasoning verifies its signed response.
     pub fn find_gpt_providers(&self, network_id: String) -> Result<Vec<String>, EdgeNodeError> {
-        let key = gpt_provider_content_id(&network_id)?;
+        let key = gpt_provider_content_key(&network_id)?;
         let tx = {
             let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
             state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
@@ -403,7 +403,7 @@ impl EdgeNode {
         };
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         tx.send(HostCommand::FindProviders {
-            key: shard_provider_key(&manifest_id, shard_index),
+            key: shard_provider_key(&manifest_id, shard_index).into_bytes(),
             reply: reply_tx,
         })
         .map_err(|_| EdgeNodeError::DialFailed)?;
@@ -1468,7 +1468,7 @@ fn write_bootstrap_cache(path: &PathBuf, addresses: &[String]) -> bool {
     fs::rename(&temp_path, path).is_ok()
 }
 
-fn gpt_provider_content_id(network_id: &str) -> Result<String, EdgeNodeError> {
+fn gpt_provider_content_key(network_id: &str) -> Result<Vec<u8>, EdgeNodeError> {
     let bytes = network_id.as_bytes();
     if !(3..=64).contains(&bytes.len())
         || !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit()
@@ -1480,7 +1480,7 @@ fn gpt_provider_content_id(network_id: &str) -> Result<String, EdgeNodeError> {
     }
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(format!("IAOGPT_GPT_PROVIDER_V1:{network_id}").as_bytes());
-    Ok(hex_encode(&digest))
+    Ok(digest.to_vec())
 }
 
 fn shard_provider_key(manifest_id: &str, shard_index: u32) -> String {
@@ -3222,11 +3222,11 @@ mod peer_admission_tests {
     #[test]
     fn gpt_provider_rendezvous_key_matches_python_contract() {
         assert_eq!(
-            gpt_provider_content_id("iaogpt-mainnet-v1").unwrap(),
+            hex_encode(&gpt_provider_content_key("iaogpt-mainnet-v1").unwrap()),
             "59f72ccb34f61893bc06fc26856750efcb2832dd52017dc34b0f887fc03cd985",
         );
-        assert!(gpt_provider_content_id("Invalid-Network").is_err());
-        assert!(gpt_provider_content_id("ab").is_err());
+        assert!(gpt_provider_content_key("Invalid-Network").is_err());
+        assert!(gpt_provider_content_key("ab").is_err());
     }
 
     #[test]
