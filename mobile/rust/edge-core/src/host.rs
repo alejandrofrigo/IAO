@@ -612,6 +612,11 @@ impl EdgeNode {
         let response_peer_id = response_object.get("libp2p_peer_id").and_then(|value| value.as_str());
         let response_node_id = response_object.get("node_id").and_then(|value| value.as_str());
         let response_request_id = response_object.get("request_id").and_then(|value| value.as_str());
+        let response_request_nonce = response_object.get("request_nonce").and_then(|value| value.as_str());
+        let expected_request_nonce = request.get("nonce").and_then(|value| value.as_str());
+        let response_nonce = response_object.get("nonce").and_then(|value| value.as_str())
+            .ok_or(EdgeNodeError::DialFailed)?;
+        let _: [u8; 32] = hex_decode(response_nonce)?;
         let response_timestamp = response_object.get("timestamp").and_then(|value| value.as_i64())
             .ok_or(EdgeNodeError::DialFailed)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH)
@@ -621,12 +626,20 @@ impl EdgeNode {
             || response_peer_id != Some(authenticated_peer_id)
             || response_node_id != Some(expected_provider_node_id.as_str())
             || response_request_id != request.get("request_id").and_then(|value| value.as_str())
+            || response_request_nonce != expected_request_nonce
             || response_timestamp.abs_diff(now) > 180
         {
             return Err(EdgeNodeError::DialFailed);
         }
         match response_object.get("type").and_then(|value| value.as_str()) {
             Some("reasoning.response") => {
+                if response_object.get("consent").and_then(|value| value.as_bool()) != Some(true)
+                    || !response_object.get("capabilities").and_then(|value| value.as_array())
+                        .map(|values| values.iter().any(|value| value.as_str() == Some("llm.reasoning")))
+                        .unwrap_or(false)
+                {
+                    return Err(EdgeNodeError::DialFailed);
+                }
                 let result = response_object.get("result").and_then(|value| value.as_str())
                     .ok_or(EdgeNodeError::DialFailed)?;
                 if result.is_empty() || result.len() > 24000 {
