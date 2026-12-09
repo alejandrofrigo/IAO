@@ -465,7 +465,8 @@ def _public_dialable_multiaddr(value: str, peer_id: str) -> bool:
     if not isinstance(value, str) or len(value) > 512 or not value.endswith("/p2p/" + peer_id):
         return False
     parts = value.strip("/").split("/")
-    if parts[0] not in ("ip4", "ip6") or parts[2] not in ("tcp", "udp"):
+    if (len(parts) not in (6, 7) or parts[0] not in ("ip4", "ip6")
+            or parts[2] not in ("tcp", "udp")):
         return False
     try:
         address = ipaddress.ip_address(parts[1])
@@ -519,7 +520,11 @@ async def supervise_nodes(relays: list[str], control_url: str, interval: int,
     state_file.parent.mkdir(parents=True, exist_ok=True)
     try:
         saved = json.loads(state_file.read_text())
-        admitted: set[str] = set(saved.get("admitted_peer_ids", []))
+        if (saved.get("schema") != "iaogpt-discovery-state" or saved.get("version") != 1
+                or not isinstance(saved.get("admitted_peer_ids"), list)
+                or any(not isinstance(peer, str) or not peer for peer in saved["admitted_peer_ids"])):
+            raise ValueError("DISCOVERY_STATE_FILE_SCHEMA_INVALID")
+        admitted: set[str] = set(saved["admitted_peer_ids"])
     except FileNotFoundError:
         admitted = set()
     except (ValueError, TypeError, OSError):
