@@ -209,11 +209,17 @@ def test_native_request_submits_signed_compute_offer_before_reasoning(monkeypatc
         def get_peerstore(self):
             return SimpleNamespace(add_addrs=lambda *_args: None)
 
-        async def connect(self, _info):
-            return None
+        async def connect(self, info):
+            if info.addrs[0].value.startswith("/ip4/8.8.8.8"):
+                raise OSError("first address unavailable")
 
+    timeout_budgets = []
+    clock = iter([0.0, 0.0, 4.0])
     trio = ModuleType("trio")
-    trio.fail_after = lambda _seconds: nullcontext()
+    trio.fail_after = lambda seconds: (
+        timeout_budgets.append(seconds) or nullcontext()
+    )
+    trio.current_time = lambda: next(clock)
     trio.run = lambda awaitable: asyncio.run(awaitable)
     monkeypatch.setitem(sys.modules, "trio", trio)
 
@@ -268,13 +274,17 @@ def test_native_request_submits_signed_compute_offer_before_reasoning(monkeypatc
     answer = federation_libp2p_llm.request(
         {
             "peer_id": peer_id,
-            "multiaddrs": ["/ip4/8.8.8.8/tcp/4001"],
+            "multiaddrs": [
+                "/ip4/8.8.8.8/tcp/4001",
+                "/ip4/9.9.9.9/tcp/4001",
+            ],
             "model": "IAOGPT-native-reasoning",
         },
         [{"role": "user", "content": "pregunta"}],
         8,
     )
     assert answer == ("respuesta de nodo remoto", "IAOGPT-test")
+    assert timeout_budgets == [8.0, 4.0]
     assert identity_paths == [
         tmp_path / "federation" / "libp2p" / "peer-identity.key"
     ]
