@@ -184,6 +184,76 @@ class HttpsModelAdapter:
         return self._redact(text)[: self.limits.max_prompt_chars]
 
 
+class OpenAIResponsesModelAdapter:
+    """OpenAI Responses API adapter implementing the local model contract.
+
+    This adapter can be exposed by an IAOGPT node only when the operator
+    explicitly enables the existing public GPT federation consent gates.
+    """
+
+    def __init__(self, model_id: str, api_key: str, *, timeout: float = 30.0,
+                 max_output_tokens: int = 1024, web_search: bool = False) -> None:
+        if not _MODEL_ID_RE.fullmatch(model_id):
+            raise ValueError("MODEL_ID invalid")
+        if not api_key or any(char.isspace() for char in api_key):
+            raise ValueError("MODEL_API_KEY missing or malformed")
+        if not (0 < timeout <= 120 and 0 < max_output_tokens <= 8192):
+            raise ValueError("limits out of range")
+        self.model_id = model_id
+        self._key = api_key
+        self.timeout = timeout
+        self.max_output_tokens = max_output_tokens
+        self.web_search = web_search
+
+    def __repr__(self) -> str:
+        return f"OpenAIResponsesModelAdapter(model_id={self.model_id!r})"
+
+    def chat_with_metadata(self, messages: list[dict[str, str]]) -> dict[str, Any]:
+        prepared = messages[-20:]
+        if (not prepared or prepared[-1].get("role") != "user"
+                or sum(len(str(item.get("content", ""))) for item in prepared) > 40_000):
+            raise ModelError("INVALID_PROMPT", 400)
+        from omega.openai_responses import request as responses_request
+        try:
+            answer, upstream_model = responses_request(
+                {
+                    "key_env": "OPENAI_API_KEY",
+                    "model": self.model_id,
+                    "max_output_tokens": self.max_output_tokens,
+                    "tools": ([{"type": "web_search"}] if self.web_search else []),
+                },
+                prepared,
+                timeout=self.timeout,
+                api_key=self._key,
+            )
+        except (ValueError, RuntimeError) as exc:
+            code = str(exc)
+            if "not configured" in code.lower():
+                raise ModelError("PROVIDER_AUTH_REJECTED", 502) from None
+            if "empty" in code.lower():
+                raise ModelError("PROVIDER_EMPTY_OUTPUT", 502) from None
+            raise ModelError("PROVIDER_ERROR", 502) from None
+        except (TimeoutError, urllib.error.URLError, OSError):
+            raise ModelError("PROVIDER_UNREACHABLE", 502) from None
+        if not isinstance(answer, str) or not answer.strip():
+            raise ModelError("PROVIDER_EMPTY_OUTPUT", 502)
+        return {
+            "reply": answer[:40_000],
+            "model_identity": {
+                "provider_id": "openai-responses",
+                "configured_model": self.model_id,
+                "upstream_model": upstream_model,
+                "identity_status": (
+                    "upstream_model_reported" if upstream_model
+                    else "configured_model_only"
+                ),
+            },
+        }
+
+    def chat(self, messages: list[dict[str, str]]) -> str:
+        return self.chat_with_metadata(messages)["reply"]
+
+
 def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
     """Build the explicitly selected model adapter; never expose credentials."""
     mode = env.get("MODEL_ADAPTER", "").strip().lower()
@@ -192,8 +262,8 @@ def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
     if mode == "disabled":
         return None
     if mode:
-        if mode not in _PROVIDERS:
-            raise ValueError("MODEL_ADAPTER must be disabled, openai, anthropic, gemini, groq, or deepseek")
+        if mode not in {*_PROVIDERS, "openai-responses"}:
+            raise ValueError("MODEL_ADAPTER must be disabled, openai, openai-responses, anthropic, gemini, groq, or deepseek")
         if legacy_provider and legacy_provider != mode:
             raise ValueError("MODEL_ADAPTER and MODEL_PROVIDER must match")
         provider = mode
@@ -210,8 +280,19 @@ def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
             "groq": "GROQ_API_KEY",
             "deepseek": "DEEPSEEK_API_KEY",
             "openai": "OPENAI_API_KEY",
+            "openai-responses": "OPENAI_API_KEY",
         }.get(provider, ""), "")
+    timeout = float(env.get("MODEL_TIMEOUT_SECONDS", "30"))
+    max_tokens = int(env.get("MODEL_MAX_OUTPUT_TOKENS", "1024"))
+    if provider == "openai-responses":
+        web_search = env.get("OPENAI_RESPONSES_WEB_SEARCH", "").strip().lower() in {
+            "1", "true", "yes", "on",
+        }
+        return OpenAIResponsesModelAdapter(
+            env.get("MODEL_ID", ""), provider_key,
+            timeout=timeout, max_output_tokens=max_tokens,
+            web_search=web_search,
+        )
     return HttpsModelAdapter(
         provider, env.get("MODEL_ID", ""), provider_key,
-        AdapterLimits(timeout_seconds=float(env.get("MODEL_TIMEOUT_SECONDS", "30")),
-                      max_output_tokens=int(env.get("MODEL_MAX_OUTPUT_TOKENS", "1024"))))
+        AdapterLimits(timeout_seconds=timeout, max_output_tokens=max_tokens))
