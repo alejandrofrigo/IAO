@@ -461,7 +461,19 @@ impl EdgeNode {
         // paths are converging. Retry the signed challenge on a fresh dial rather
         // than treating a transient transport close as a permanent admission failure.
         for attempt in 0..4u32 {
-            self.dial(address.to_string())?;
+            if let Err(error) = self.dial(address.to_string()) {
+                if attempt < 3 {
+                    eprintln!(
+                        "IAOGPT_ADMISSION_DIAL_RETRY peer={} attempt={} error={:?}",
+                        peer_id,
+                        attempt + 1,
+                        error
+                    );
+                    thread::sleep(Duration::from_millis(150 * (attempt + 1) as u64));
+                    continue;
+                }
+                return Err(error);
+            }
             let deadline = Instant::now() + Duration::from_secs(15);
             while Instant::now() < deadline {
                 if self.status().connected_peer_ids.contains(&peer_id) {
