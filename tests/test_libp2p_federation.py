@@ -114,7 +114,7 @@ def test_resource_offer_sender_requires_local_consent():
 
 
 
-def test_authenticated_libp2p_stream_admits_signed_resource_offer(tmp_path):
+def test_authenticated_libp2p_stream_admits_signed_resource_offer(tmp_path, monkeypatch):
     import json
     import sys
     from contextlib import nullcontext
@@ -163,7 +163,7 @@ def test_authenticated_libp2p_stream_admits_signed_resource_offer(tmp_path):
             return local_peer
 
     # Inject a no-op Trio timeout scope: exercise protocol framing without optional libp2p deps.
-    sys.modules["trio"] = SimpleNamespace(fail_after=lambda _seconds: nullcontext())
+    monkeypatch.setitem(sys.modules, "trio", SimpleNamespace(fail_after=lambda _seconds: nullcontext()))
     registry = EdgeAdmissionRegistry(tmp_path / "admission.sqlite3")
     handler = make_stream_handler(
         Host(), local_key, ["edge.resource.offer"],
