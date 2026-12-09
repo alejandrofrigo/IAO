@@ -257,7 +257,8 @@ def verify_nostr_event(event: dict[str, Any]) -> bool:
 
 
 def fetch_ipfs_manifest(cid: str, gateways: list[str], timeout: float = 10.0) -> bytes:
-    if (not isinstance(cid, str) or not cid.isascii() or not 10 <= len(cid) <= 128\n            or not cid.isalnum()):
+    if (not isinstance(cid, str) or not cid.isascii() or not 10 <= len(cid) <= 128
+            or not cid.isalnum()):
         raise ValueError("IPFS_CID_INVALID")
     from urllib.request import HTTPRedirectHandler, build_opener
 
