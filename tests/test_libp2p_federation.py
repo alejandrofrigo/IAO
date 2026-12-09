@@ -425,3 +425,41 @@ def test_reasoning_admission_fails_closed_without_registry():
 
     with pytest.raises(ValueError, match="P2P_REASONING_PEER_ADMISSION_REQUIRED"):
         require_active_compute_peer({"public_key": "00" * 32}, None)
+
+
+def test_local_gpt_reasoning_handler_uses_direct_adapter_without_router(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from omega.libp2p_federation import make_local_gpt_reasoning_handler
+
+    calls = []
+
+    class LocalAdapter:
+        model_id = "gpt-test-local"
+
+        def chat(self, messages):
+            calls.append(messages)
+            return "respuesta del motor local"
+
+    async def run_sync(fn, *args):
+        return fn(*args)
+
+    monkeypatch.setitem(
+        sys.modules, "trio",
+        SimpleNamespace(to_thread=SimpleNamespace(run_sync=run_sync)),
+    )
+    handler = make_local_gpt_reasoning_handler(LocalAdapter())
+    result = asyncio.run(handler({"prompt": "razona esto"}))
+    assert result == {
+        "content": "respuesta del motor local",
+        "model": "gpt-test-local",
+        "usage": {},
+    }
+    assert calls == [[{"role": "user", "content": "razona esto"}]]
+
+
+def test_local_gpt_reasoning_handler_rejects_router_without_chat_method():
+    from omega.libp2p_federation import make_local_gpt_reasoning_handler
+
+    with pytest.raises(ValueError, match="P2P_LOCAL_MODEL_ADAPTER_REQUIRED"):
+        make_local_gpt_reasoning_handler(None)
