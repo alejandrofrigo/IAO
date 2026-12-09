@@ -150,6 +150,13 @@ jobs:
           trio.run(serve)
           PY
           export IAO_GPT_PROVIDER_READY_FILE="$RUNNER_TEMP/iaogpt-python-provider.json"
+          export OPENAI_API_KEY="${{ secrets.OPENAI_API_KEY }}"
+          export IAOGPT_LIVE_MODEL_ID="${{ vars.IAOGPT_LIVE_MODEL_ID || 'gpt-4.1-mini' }}"
+          if [ -n "$OPENAI_API_KEY" ]; then
+            echo "IAOGPT_LIVE_INFERENCE_CREDENTIAL=present"
+          else
+            echo "IAOGPT_LIVE_INFERENCE_CREDENTIAL=missing"
+          fi
           python "$RUNNER_TEMP/iaogpt-python-gpt-provider.py" > "$RUNNER_TEMP/iaogpt-python-provider.log" 2>&1 &
           PROVIDER_PID=$!
           trap 'kill "$PROVIDER_PID" 2>/dev/null || true' EXIT
@@ -169,9 +176,9 @@ jobs:
           else:
               raise SystemExit("PYTHON_GPT_PROVIDER_START_TIMEOUT")
           PY
-          export OPENAI_API_KEY="${{ secrets.OPENAI_API_KEY }}"
-          export IAOGPT_LIVE_MODEL_ID="${{ vars.IAOGPT_LIVE_MODEL_ID || 'gpt-4.1-mini' }}"
           export IAO_GPT_INTEROP_PROBE=true
           export IAO_NODE_IDENTITY_SEED_HEX=69616f6770742d727573742d707974686f6e2d696e7465726f702d7631212121
           export IAO_GPT_INTEROP_PROVIDER_MULTIADDR="$(cat "$RUNNER_TEMP/iaogpt-provider-multiaddr")"
           mobile/rust/edge-core/target/release/iaogpt-edge-node
+          echo "=== Independent Python GPT provider diagnostics ==="
+          cat "$RUNNER_TEMP/iaogpt-python-provider.log"
