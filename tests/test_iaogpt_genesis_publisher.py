@@ -111,7 +111,7 @@ def test_peer_announcement_binds_ed25519_peer_identity_and_multiaddr():
         "remote_code_execution": False,
         "private_data_access": False,
     }
-    signature = key.sign(b"IAOGPT-PEER-ANNOUNCEMENT-V1\\0" + canonical_json(body))
+    signature = key.sign(b"IAOGPT-PEER-ANNOUNCEMENT-V1\0" + canonical_json(body))
     announcement = {**body, "signature": signature.hex()}
     assert verify_peer_announcement(announcement, network_id())
     changed = dict(announcement)
