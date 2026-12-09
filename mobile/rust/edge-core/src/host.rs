@@ -2961,7 +2961,11 @@ mod peer_admission_tests {
     use super::*;
     #[test]
     fn discovered_multiaddr_is_dialed_and_admitted_with_one_call() {
-        let root = test_dht_store_path().with_extension("auto-admission");
+        let root = std::env::temp_dir().join(format!(
+            "iaogpt-auto-admission-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
         let joining = EdgeNode::new(vec![61; 32]).unwrap();
         let remote = EdgeNode::new(vec![62; 32]).unwrap();
         joining.configure_peer_cache(root.join("joining.json").to_string_lossy().to_string()).unwrap();
