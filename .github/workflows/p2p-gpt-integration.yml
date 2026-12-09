@@ -150,6 +150,6 @@ jobs:
               raise SystemExit("PYTHON_GPT_PROVIDER_START_TIMEOUT")
           PY
           export IAO_GPT_INTEROP_PROBE=true
-          export IAO_NODE_IDENTITY_SEED_HEX=6f70656e61692d69616f6770742d727573742d707974686f6e2d696e7465726f7021
+          export IAO_NODE_IDENTITY_SEED_HEX=69616f6770742d727573742d707974686f6e2d696e7465726f702d7631212121
           export IAO_GPT_INTEROP_PROVIDER_MULTIADDR="$(cat "$RUNNER_TEMP/iaogpt-provider-multiaddr")"
           mobile/rust/edge-core/target/release/iaogpt-edge-node
