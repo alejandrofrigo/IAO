@@ -79,8 +79,6 @@ jobs:
       - name: Install and launch APK in Android 15 emulator
         uses: ReactiveCircus/android-emulator-runner@v2
         env:
-          # GitHub hosted runners may lack KVM; explicitly allow the emulator's
-          # software CPU translator instead of waiting for an unavailable device.
           ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
@@ -90,38 +88,10 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           force-avd-creation: true
-          script: |
-            package_service_ready=false
-            for attempt in $(seq 1 90); do
-              packages="$(adb shell cmd package list packages 2>/dev/null || true)"
-              if printf '%s\n' "$packages" | grep -q '^package:'; then
-                package_service_ready=true
-                break
-              fi
-              sleep 2
-            done
-            if [ "$package_service_ready" != true ]; then
-              echo "Android package manager did not become ready after system boot"
-              adb shell getprop sys.boot_completed || true
-              adb shell service check package || true
-              false
-            fi
-            adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
-            adb shell am start -n org.iaogpt.edge/.MainActivity
-            sleep 5
-            adb shell pidof org.iaogpt.edge
-            if adb shell dumpsys activity services org.iaogpt.edge | grep -Fq "org.iaogpt.edge.EdgeNodeService"; then
-              echo "P2P foreground service must remain stopped without prior owner consent"
-              false
-            fi
-            if adb logcat -d | grep -A 12 "FATAL EXCEPTION" | grep -Fq "Process: org.iaogpt.edge"; then
-              echo "Android client crashed during launch"
-              false
-            fi
-            if adb logcat -d | grep -Fq "UnsatisfiedLinkError"; then
-              echo "Android client failed to load a Rust native library"
-              false
-            fi
+          # The action executes each newline-delimited script item through sh -c.
+          # Keep the smoke test as one command and run it explicitly with bash.
+          script: >-
+            bash -e -c 'package_service_ready=false; for attempt in $(seq 1 90); do packages="$(adb shell cmd package list packages 2>/dev/null || true)"; if printf "%s\\n" "$packages" | grep -q "^package:"; then package_service_ready=true; break; fi; sleep 2; done; if [ "$package_service_ready" != true ]; then echo "Android package manager did not become ready after system boot"; adb shell getprop sys.boot_completed || true; adb shell service check package || true; false; fi; adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk; adb shell am start -n org.iaogpt.edge/.MainActivity; sleep 5; adb shell pidof org.iaogpt.edge; if adb shell dumpsys activity services org.iaogpt.edge | grep -Fq "org.iaogpt.edge.EdgeNodeService"; then echo "P2P foreground service must remain stopped without prior owner consent"; false; fi; if adb logcat -d | grep -A 12 "FATAL EXCEPTION" | grep -Fq "Process: org.iaogpt.edge"; then echo "Android client crashed during launch"; false; fi; if adb logcat -d | grep -Fq "UnsatisfiedLinkError"; then echo "Android client failed to load a Rust native library"; false; fi'
       - name: Capture emulator diagnostics
         if: always()
         continue-on-error: true
