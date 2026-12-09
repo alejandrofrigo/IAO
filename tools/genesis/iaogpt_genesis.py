@@ -178,7 +178,7 @@ def init_root(path: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    init = sub.add_parser("init-root", help="create the offline Ed25519 genesis root")
+    init = sub.add_parser("init-root", help="create the Ed25519 genesis root; protect this file and back it up offline")
     init.add_argument("--key-file", type=Path, required=True)
     publish = sub.add_parser("publish", help="publish a signed manifest to IPFS and Nostr")
     publish.add_argument("--key-file", type=Path, required=True)
