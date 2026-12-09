@@ -144,3 +144,42 @@ systemd usa `/etc/iaogpt/edge.env`; no se deben guardar claves en el repositorio
   un intercambio bidireccional desde otra red.
 - El adaptador HTTP Responses rechaza redirecciones para no reenviar la
   credencial Bearer a un destino distinto del endpoint oficial.
+
+
+## Cliente P2P GPT: descubrimiento → admisión → razonamiento
+
+Se añade `omega.libp2p_gpt_client` para cerrar el tramo de salida del runtime.
+`discover_and_request_reasoning(dht, host, identity_key, capabilities, ...)`
+consume los proveedores obtenidos mediante `find_gpt_providers`, valida cada
+multiaddr como IP/TCP pública directa, liga el sufijo `/p2p/<PeerID>` al
+PeerID anunciado y comprueba de nuevo la identidad que devuelve el parser
+libp2p antes de marcar una conexión como utilizable.
+
+El cliente exige consentimiento local explícito y una oferta de cómputo
+firmada por la misma identidad Ed25519 que realiza la conexión. La oferta debe
+tener rol `compute` o `hybrid`, `compute_opt_in=true`, CPU/memoria acotadas
+y capacidades locales `edge.resource.offer` y `llm.reasoning`. El orden de
+protocolo es estricto:
+
+1. Descubrir candidato DHT (estado sigue siendo `DISCOVERED_UNVERIFIED`).
+2. Rechazar direcciones privadas, wildcard, DNS, relay o PeerID discordante.
+3. Conectar al PeerID esperado y completar handshake mutuo firmado.
+4. Enviar oferta de cómputo firmada; el nodo remoto valida y persiste la
+   admisión local `ACTIVE_LIMITED`.
+5. Solo tras recibir esa admisión, abrir un stream autenticado nuevo y pedir
+   razonamiento GPT.
+6. Devolver `GPT_REASONING_EXCHANGED` únicamente si llega una respuesta con
+   tipo y `request_id` coincidentes. Si ningún candidato completa la ruta,
+   devolver `NO_ADMITTED_GPT_PROVIDER` con errores diagnósticos acotados.
+
+La API no activa por sí sola el consentimiento ni crea ofertas en nombre del
+operador: quien la invoque debe suministrar una oferta válida y
+`consent=True`. No realiza ejecución remota de código ni concede acceso a
+archivos privados. Los permisos de cómputo son limitados por la oferta y
+revocables mediante el protocolo de recursos existente.
+
+Estas funciones y sus pruebas automatizadas verifican el orden y las
+validaciones locales; no constituyen evidencia de conexión a Internet ni de
+intercambio entre dos máquinas. Esa acreditación sigue requiriendo dos hosts
+independientes con direcciones públicas alcanzables, claves y adaptadores
+configurados por sus operadores.
