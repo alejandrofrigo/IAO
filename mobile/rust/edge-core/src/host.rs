@@ -456,28 +456,55 @@ impl EdgeNode {
             Some(libp2p::multiaddr::Protocol::P2p(peer)) => peer.to_string(),
             _ => return Err(EdgeNodeError::InvalidMultiaddr),
         };
-        self.dial(address.to_string())?;
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while Instant::now() < deadline {
-            if self.status().connected_peer_ids.contains(&peer_id) {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_err(|_| EdgeNodeError::DialFailed)?;
-                let issued_at = now.as_secs() as i64;
-                let mut digest = sha2::Sha256::new();
-                use sha2::Digest;
-                digest.update(b"IAOGPT-ADMISSION-NONCE-V1\0");
-                digest.update(self.identity_seed.as_slice());
-                digest.update(peer_id.as_bytes());
-                digest.update(now.as_nanos().to_be_bytes());
-                let nonce = digest
-                    .finalize()
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect::<String>();
-                return self.authenticate_peer_identity(peer_id, network_id, nonce, issued_at);
+        // Connection establishment can race request-response substream negotiation,
+        // and a remote peer can close the first transport while parallel discovery
+        // paths are converging. Retry the signed challenge on a fresh dial rather
+        // than treating a transient transport close as a permanent admission failure.
+        for attempt in 0..4u32 {
+            self.dial(address.to_string())?;
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while Instant::now() < deadline {
+                if self.status().connected_peer_ids.contains(&peer_id) {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_err(|_| EdgeNodeError::DialFailed)?;
+                    let issued_at = now.as_secs() as i64;
+                    let mut digest = sha2::Sha256::new();
+                    use sha2::Digest;
+                    digest.update(b"IAOGPT-ADMISSION-NONCE-V1\0");
+                    digest.update(self.identity_seed.as_slice());
+                    digest.update(peer_id.as_bytes());
+                    digest.update(now.as_nanos().to_be_bytes());
+                    let nonce = digest
+                        .finalize()
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>();
+                    match self.authenticate_peer_identity(
+                        peer_id.clone(),
+                        network_id.clone(),
+                        nonce,
+                        issued_at,
+                    ) {
+                        Ok(descriptor) => return Ok(descriptor),
+                        Err(error) if attempt < 3 => {
+                            eprintln!(
+                                "IAOGPT_ADMISSION_RETRY peer={} attempt={} error={:?}",
+                                peer_id,
+                                attempt + 1,
+                                error
+                            );
+                            thread::sleep(Duration::from_millis(150 * (attempt + 1) as u64));
+                            break;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                thread::sleep(Duration::from_millis(25));
             }
-            thread::sleep(Duration::from_millis(25));
+            if attempt == 3 {
+                return Err(EdgeNodeError::DialFailed);
+            }
         }
         Err(EdgeNodeError::DialFailed)
     }
