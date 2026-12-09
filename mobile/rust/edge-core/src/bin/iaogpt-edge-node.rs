@@ -85,7 +85,7 @@ fn serve_health(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut request = [0u8; 8192];
     let mut size = stream.read(&mut request).unwrap_or(0);
-    if let Some(header_end) = request[..size].windows(4).position(|window| window == b"\\r\\n\\r\\n") {
+    if let Some(header_end) = request[..size].windows(4).position(|window| window == b"\r\n\r\n") {
         let header_text = String::from_utf8_lossy(&request[..header_end]);
         let content_length = header_text.lines().find_map(|line| {
             let (name, value) = line.split_once(':')?;
