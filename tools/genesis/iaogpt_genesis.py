@@ -240,11 +240,18 @@ def verify_nostr_event(event: dict[str, Any]) -> bool:
         content = event["content"]
         created = event["created_at"]
         kind = event["kind"]
+        now = int(time.time())
         if (not isinstance(pubkey, str) or not _is_lower_hex(pubkey, 64)
                 or not isinstance(signature, str) or not _is_lower_hex(signature, 128)
                 or not isinstance(event_id, str) or not _is_lower_hex(event_id, 64)
-                or not isinstance(tags, list) or not isinstance(content, str)
-                or not isinstance(created, int) or created <= 0 or kind != 30078):
+                or not isinstance(tags, list) or len(tags) > 64
+                or any(not isinstance(tag, list) or not 1 <= len(tag) <= 8
+                       or any(not isinstance(item, str) or len(item) > 256 for item in tag)
+                       for tag in tags)
+                or not isinstance(content, str) or len(content.encode("utf-8")) > MAX_MANIFEST_BYTES
+                or not isinstance(created, int) or isinstance(created, bool)
+                or created <= 0 or created > now + 300
+                or now - created > 7 * 24 * 60 * 60 or kind != 30078):
             return False
         serialized = canonical_json([0, pubkey, created, kind, tags, content])
         calculated = hashlib.sha256(serialized).hexdigest()
