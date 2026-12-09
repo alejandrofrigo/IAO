@@ -138,9 +138,13 @@ async def find_gpt_providers(
     records: dict[str, dict[str, Any]] = {}
     peerstore = dht.host.get_peerstore()
     for provider in providers[:limit]:
-        record = _peer_record(
-            provider.peer_id, peerstore.addrs(provider.peer_id)
-        )
+        # ProviderStore returns PeerInfo records with their advertised
+        # multiaddrs. Prefer those addresses; peerstore may not have been
+        # populated yet by a remote GET_PROVIDERS response in every runtime.
+        provider_addrs = getattr(provider, "addrs", None)
+        if not provider_addrs:
+            provider_addrs = peerstore.addrs(provider.peer_id)
+        record = _peer_record(provider.peer_id, provider_addrs)
         if record:
             record["source"] = "libp2p_kad_dht_gpt_provider"
             records[record["peer_id"]] = record
