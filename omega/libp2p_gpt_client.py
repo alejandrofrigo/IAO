@@ -86,6 +86,7 @@ async def discover_and_request_reasoning(
     from multiaddr import Multiaddr
     from libp2p.tools.utils import info_from_p2p_addr
     from omega.libp2p_discovery import find_gpt_providers
+    from omega.libp2p_federation import is_public_dialable_multiaddr
 
     if consent is not True:
         raise ValueError("P2P_LOCAL_CONSENT_REQUIRED")
@@ -107,6 +108,10 @@ async def discover_and_request_reasoning(
                     dial_address = address_text
                 else:
                     dial_address = address_text.rstrip("/") + "/p2p/" + expected_peer_id
+                if not is_public_dialable_multiaddr(
+                    dial_address, expected_peer_id=expected_peer_id,
+                ):
+                    raise ValueError("P2P_DISCOVERY_ADDRESS_NOT_PUBLIC_DIALABLE")
                 peer_info = info_from_p2p_addr(Multiaddr(dial_address))
                 if _peer_text(peer_info.peer_id) != expected_peer_id:
                     raise ValueError("P2P_DISCOVERY_PEER_ID_MISMATCH")
@@ -124,10 +129,13 @@ async def discover_and_request_reasoning(
                     and len(str(exc)) <= 96 else "P2P_PROVIDER_ATTEMPT_FAILED"
                 )
                 failures.append({"peer_id": expected_peer_id, "error": code})
+                if len(failures) >= 32:
+                    break
+            if len(failures) >= 32:
                 break
 
     return {
         "status": "NO_ADMITTED_GPT_PROVIDER",
         "discovered_candidates": len(candidates),
-        "failures": failures[:max_candidates],
+        "failures": failures[:32],
     }
