@@ -541,3 +541,13 @@ class EdgeNodeService : Service() {
         }
     }
 }
+
+
+/** Pure policy for recovering a previously signed network-only Android node. */
+internal object EdgeServiceRecoveryPolicy {
+    fun shouldRestoreNetworkOnly(ownerConsentActive: Boolean, networkConsentActive: Boolean): Boolean =
+        !ownerConsentActive && networkConsentActive
+
+    fun shouldStartSticky(ownerConsentActive: Boolean, networkConsentActive: Boolean): Boolean =
+        ownerConsentActive || networkConsentActive
+}
