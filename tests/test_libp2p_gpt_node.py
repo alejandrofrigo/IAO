@@ -72,3 +72,31 @@ def test_gpt_node_listen_addresses_are_bounded_and_validated():
     assert _listen_addresses("") == ["/ip4/0.0.0.0/tcp/4001"]
     with pytest.raises(ValueError, match="P2P_LISTEN_ADDRESSES_INVALID"):
         _listen_addresses(",".join(f"/ip4/0.0.0.0/tcp/{4000+i}" for i in range(9)))
+
+
+def test_gpt_node_bootstrap_uses_bounded_default_or_operator_list():
+    from omega.libp2p_gpt_node import _bootstrap_addresses
+
+    defaults = _bootstrap_addresses(None)
+    assert 1 <= len(defaults) <= 8
+    assert all("/p2p/" in address for address in defaults)
+    configured = _bootstrap_addresses(
+        "/ip4/1.1.1.1/tcp/4001/p2p/12D3KooWTestPeer"
+    )
+    assert configured == ["/ip4/1.1.1.1/tcp/4001/p2p/12D3KooWTestPeer"]
+    assert _bootstrap_addresses("") == []
+
+
+def test_gpt_node_only_announces_explicit_public_dialable_addresses():
+    from omega.libp2p_gpt_node import _announce_addresses
+
+    assert _announce_addresses(None) == []
+    assert _announce_addresses("/ip4/8.8.8.8/tcp/4001") == [
+        "/ip4/8.8.8.8/tcp/4001"
+    ]
+    with pytest.raises(ValueError, match="P2P_ANNOUNCE_ADDRESSES_MUST_BE_PUBLIC_IP_TCP"):
+        _announce_addresses("/ip4/0.0.0.0/tcp/4001")
+    with pytest.raises(ValueError, match="P2P_ANNOUNCE_ADDRESSES_MUST_BE_PUBLIC_IP_TCP"):
+        _announce_addresses("/ip4/192.168.1.20/tcp/4001")
+    with pytest.raises(ValueError, match="P2P_ANNOUNCE_ADDRESSES_MUST_BE_PUBLIC_IP_TCP"):
+        _announce_addresses("/dns4/node.example/tcp/4001")
