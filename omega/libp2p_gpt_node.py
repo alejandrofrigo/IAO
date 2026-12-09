@@ -127,7 +127,22 @@ async def serve(*, env: dict[str, str] | None = None) -> None:
         # Run Kademlia in SERVER mode on the same persistent host that serves
         # authenticated GPT streams. Discovery remains inventory only: no
         # discovered peer is admitted or granted compute by this operation.
-        dht = KadDHT(host, DHTMode.SERVER, enable_random_walk=True)
+        dht_state = (
+            Path(values.get("IAO_STATE_DIR", "/var/lib/iao")).expanduser()
+            / "federation" / "kad-dht"
+        )
+        dht_state.mkdir(parents=True, exist_ok=True)
+        dht = KadDHT(
+            host, DHTMode.SERVER, enable_random_walk=True,
+            persist_dir=str(dht_state),
+        )
+        # Seed the routing table with the bootstrappers we actually connected
+        # to; DHT service startup alone does not populate this table.
+        for peer_id in host.get_peerstore().peer_ids():
+            try:
+                await dht.routing_table.add_peer(peer_id)
+            except Exception:
+                continue
         async with background_trio_service(dht):
             if connected:
                 try:
