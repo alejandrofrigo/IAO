@@ -123,7 +123,16 @@ fn valid_genesis_source(value: &str) -> bool {
         if authority.is_empty() || authority.contains('@') || authority.starts_with('[') {
             return false;
         }
-        let host = authority.split(':').next().unwrap_or("").to_ascii_lowercase();
+        let mut authority_parts = authority.split(':');
+        let host = authority_parts.next().unwrap_or("").to_ascii_lowercase();
+        if let Some(port) = authority_parts.next() {
+            if port.parse::<u16>().map_or(true, |number| number == 0) {
+                return false;
+            }
+        }
+        if authority_parts.next().is_some() {
+            return false;
+        }
         let labels: Vec<&str> = host.split('.').collect();
         return labels.len() >= 2
             && labels.iter().all(|label| {
@@ -143,16 +152,19 @@ fn valid_genesis_source(value: &str) -> bool {
             && !host.ends_with(".invalid");
     }
     if let Some(name) = value.strip_prefix("dns+txt://") {
-        return !name.is_empty()
+        let labels: Vec<&str> = name.split('.').collect();
+        return labels.len() >= 3
             && name.len() <= 253
-            && name.split('.').all(|label| {
-                !label.is_empty()
-                    && label.len() <= 63
-                    && label.bytes().all(|byte| {
+            && labels.iter().enumerate().all(|(index, label)| {
+                let service_label = index < 2 && label.starts_with('_');
+                let body = if service_label { &label[1..] } else { *label };
+                !body.is_empty()
+                    && body.len() <= 63
+                    && body.bytes().all(|byte| {
                         byte.is_ascii_alphanumeric() || byte == b'-'
                     })
-                    && !label.starts_with('-')
-                    && !label.ends_with('-')
+                    && !body.starts_with('-')
+                    && !body.ends_with('-')
             });
     }
     if let Some(cid) = value.strip_prefix("ipfs://") {
@@ -428,6 +440,7 @@ mod tests {
         assert!(!valid_genesis_source("https://seed.example.org/genesis.json?token=x"));
         assert!(valid_genesis_source("dns+txt://_iaogpt._tcp.example.org"));
         assert!(!valid_genesis_source("dns+txt://bad..example.org"));
+        assert!(!valid_genesis_source("https://seed.example.org:notaport/genesis.json"));
         assert!(valid_genesis_source("ipfs://bafybeigdyrzt5sfp7udm7hu76uh3wq2f3v6v6q6n6q6n6q6n6q6n6q6n6q"));
         assert!(!valid_genesis_source("ipfs://short"));
     }
