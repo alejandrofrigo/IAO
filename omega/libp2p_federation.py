@@ -662,15 +662,32 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                     result = await result
             if not isinstance(result, dict):
                 raise ValueError("P2P_REASONING_HANDLER_INVALID_RESULT")
+            request_id = request.get("request_id")
+            if not isinstance(request_id, str) or re.fullmatch(r"[0-9a-f]{32}", request_id) is None:
+                await _write_frame(stream, {"type": "error", "code": "P2P_REQUEST_ID_INVALID"})
+                return
+            result_content = str(result.get("content", "")).strip()
+            if not 1 <= len(result_content) <= 24000:
+                raise ValueError("P2P_REASONING_RESPONSE_INVALID")
+            local_node_id, local_public_key = _node_identity(key)
             safe_result = {
                 "type": "reasoning.response",
-                "request_id": str(request.get("request_id", ""))[:80],
-                "node_id": _node_identity(key)[0],
-                "result": str(result.get("content", ""))[:24000],
+                "protocol": "iaogpt-federation",
+                "version": 1,
+                "node_id": local_node_id,
+                "public_key": local_public_key,
+                "libp2p_peer_id": local_peer_id,
+                "timestamp": int(time.time()),
+                "nonce": secrets.token_hex(32),
+                "consent": consent is True,
+                "capabilities": local_capabilities,
+                "lease_seconds": 3600,
+                "request_id": request_id,
+                "result": result_content,
                 "model": str(result.get("model", ""))[:120],
-                "usage": result.get("usage") if isinstance(result.get("usage"), dict) else {},
+                "usage": {},
             }
-            await _write_frame(stream, safe_result)
+            await _write_frame(stream, _sign_document(key, safe_result))
         except Exception as exc:
             # Surface stable protocol error codes for diagnosis without exposing
             # exception text, filesystem paths, or implementation details.
