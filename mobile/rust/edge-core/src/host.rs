@@ -631,6 +631,15 @@ impl EdgeNode {
         {
             return Err(EdgeNodeError::DialFailed);
         }
+        // Persist the peer address only after the signed response is bound to
+        // the exact authenticated transport PeerID and this request nonce.
+        let admit_tx = {
+            let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+            state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
+        };
+        admit_tx.send(HostCommand::AdmitPeer(authenticated_peer_id.to_owned()))
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+
         match response_object.get("type").and_then(|value| value.as_str()) {
             Some("reasoning.response") => {
                 if response_object.get("consent").and_then(|value| value.as_bool()) != Some(true)
