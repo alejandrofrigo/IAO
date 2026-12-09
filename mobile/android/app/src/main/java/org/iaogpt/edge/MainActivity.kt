@@ -365,7 +365,10 @@ class MainActivity : Activity() {
             ContextCompat.registerReceiver(
                 this,
                 statusReceiver,
-                IntentFilter(EdgeNodeService.ACTION_STATUS),
+                IntentFilter().apply {
+                    addAction(EdgeNodeService.ACTION_STATUS)
+                    addAction(EdgeNodeService.ACTION_GPT_RESULT)
+                },
                 ContextCompat.RECEIVER_NOT_EXPORTED
             )
             statusReceiverRegistered = true
