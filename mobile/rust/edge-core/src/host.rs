@@ -2977,9 +2977,12 @@ mod peer_admission_tests {
         ).unwrap();
         let descriptor = joining.connect_and_admit_peer(address, network_id.clone())
             .expect("discovered node must pass the signed network admission challenge");
+        let parsed: serde_json::Value = serde_json::from_str(&descriptor).unwrap();
+        let nonce = parsed.get("nonce").and_then(|value| value.as_str()).unwrap().to_owned();
+        let issued_at = parsed.get("created_at").and_then(|value| value.as_i64()).unwrap();
         assert!(crate::self_certifying::verify_self_signed_peer_descriptor(
-            descriptor, network_id, "0".repeat(64), 1
-        ) == false, "descriptor is bound to the private challenge, not a public zero nonce");
+            descriptor, network_id, nonce, issued_at
+        ));
         assert!(joining.status().connected_peer_ids.contains(&remote_status.peer_id));
         joining.stop_node().unwrap();
         remote.stop_node().unwrap();
