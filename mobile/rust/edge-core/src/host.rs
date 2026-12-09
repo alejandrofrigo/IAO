@@ -7,7 +7,7 @@ use std::{
         mpsc, Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crate::{
@@ -1023,33 +1023,94 @@ fn is_globally_routable_ipv6(ip: std::net::Ipv6Addr) -> bool {
         && !(segments[0] == 0x2001 && (segments[1] == 0x0db8 || segments[1] & 0xfff0 == 0x0010))
         && segments[0] != 0x2002
 }
-/// Read optional multi-source bootstrap hints from
-/// IAOGPT_BOOTSTRAP_PEERS (comma-separated complete /p2p multiaddresses).
-/// Invalid entries, loopback/private addresses and duplicates are rejected
-/// by the same canonical validator used by explicit owner-supplied peers.
+/// Aggregate independently supplied bootstrap sources. These addresses are
+/// untrusted rendezvous hints, never identity or capability authorities.
+/// Sources are intentionally optional: a node can start with an empty pool,
+/// learn peers through admitted connections, and persist verified addresses.
 fn configured_bootstrap_addresses() -> Vec<String> {
-    std::env::var("IAOGPT_BOOTSTRAP_PEERS")
-        .map(|raw| parse_bootstrap_addresses(&raw))
-        .unwrap_or_default()
+    let mut sources = Vec::new();
+    for name in ["IAOGPT_BOOTSTRAP_PEERS", "IAO_BOOTSTRAP_PEERS"] {
+        if let Ok(raw) = std::env::var(name) {
+            sources.push(raw);
+        }
+    }
+    if let Ok(path) = std::env::var("IAOGPT_BOOTSTRAP_PEERS_FILE") {
+        if let Ok(metadata) = fs::metadata(&path) {
+            // Bound untrusted local configuration input before reading it.
+            if metadata.is_file() && metadata.len() <= 64 * 1024 {
+                if let Ok(raw) = fs::read_to_string(path) {
+                    sources.push(raw);
+                }
+            }
+        }
+    }
+    let borrowed = sources.iter().map(String::as_str).collect::<Vec<_>>();
+    parse_bootstrap_sources(&borrowed)
 }
 
-fn parse_bootstrap_addresses(raw: &str) -> Vec<String> {
+/// Parse several independent text sources. Newlines and semicolons are
+/// supported in addition to commas so operators can maintain readable seed
+/// lists. A '#' starts a comment through the end of its line.
+fn parse_bootstrap_sources(sources: &[&str]) -> Vec<String> {
     let mut result = Vec::new();
-    for candidate in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        let Some(canonical) = canonical_bootstrap_address(candidate) else {
-            continue;
-        };
-        // Configured hints are persisted for restart recovery, so reject
-        // loopback/private/link-local/multicast addresses here. One-shot
-        // local test and LAN dials use the explicit dial() API instead.
-        if is_persistable_bootstrap_address(&canonical)
-            && !result.contains(&canonical)
-            && result.len() < MAX_CACHED_BOOTSTRAP_PEERS
-        {
-            result.push(canonical);
+    for source in sources {
+        for line in source.lines() {
+            let uncommented = line.split('#').next().unwrap_or_default();
+            for candidate in uncommented
+                .split([',', ';'])
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                let Some(canonical) = canonical_bootstrap_address(candidate) else {
+                    continue;
+                };
+                // Durable bootstrap hints must be globally routable. Local
+                // tests and LAN discovery use ephemeral addresses instead.
+                if is_persistable_bootstrap_address(&canonical)
+                    && !result.contains(&canonical)
+                    && result.len() < MAX_CACHED_BOOTSTRAP_PEERS
+                {
+                    result.push(canonical);
+                }
+            }
+            if result.len() >= MAX_CACHED_BOOTSTRAP_PEERS {
+                return result;
+            }
         }
     }
     result
+}
+
+fn parse_bootstrap_addresses(raw: &str) -> Vec<String> {
+    parse_bootstrap_sources(&[raw])
+}
+
+/// Per-peer retry state prevents one unavailable seed from blocking other
+/// routes and bounds reconnect traffic with exponential backoff.
+#[derive(Clone, Debug)]
+struct BootstrapRetryState {
+    attempts: u32,
+    next_attempt: Instant,
+}
+
+impl BootstrapRetryState {
+    fn after_attempt(now: Instant) -> Self {
+        Self {
+            attempts: 0,
+            next_attempt: now + Duration::from_secs(5),
+        }
+    }
+
+    fn defer_after_failure(&mut self, now: Instant) {
+        self.attempts = self.attempts.saturating_add(1);
+        let exponent = self.attempts.saturating_sub(1).min(6);
+        let seconds = 5u64.saturating_mul(1u64 << exponent).min(300);
+        self.next_attempt = now + Duration::from_secs(seconds);
+    }
+
+    fn is_due(&self, now: Instant) -> bool {
+        now >= self.next_attempt
+    }
 }
 
 fn discovered_peer_address(address: &Multiaddr, peer_id: &PeerId) -> Option<String> {
@@ -1355,6 +1416,7 @@ async fn run_swarm(
     // Kademlia streams provider results across progress events; retain them
     // until the query reaches its terminal event.
     let mut provider_results: HashMap<kad::QueryId, HashSet<PeerId>> = HashMap::new();
+    let mut bootstrap_retry_states: HashMap<String, BootstrapRetryState> = HashMap::new();
     // Identify data is only a discovery hint. Keep it volatile until the
     // peer completes the IAOGPT network-bound Ed25519 challenge.
     let mut discovered_peer_addresses: HashMap<PeerId, Vec<String>> = HashMap::new();
@@ -1380,8 +1442,9 @@ async fn run_swarm(
                     }
                     Some(HostCommand::Bootstrap(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) {
-                            if let Some((peer, _)) = address.to_string().rsplit_once("/p2p/") {
-                                if let Ok(peer_id) = PeerId::from_str(address.to_string().rsplit('/').next().unwrap_or_default()) {
+                            let canonical = address.to_string();
+                            if let Some((peer, _)) = canonical.rsplit_once("/p2p/") {
+                                if let Ok(peer_id) = PeerId::from_str(canonical.rsplit('/').next().unwrap_or_default()) {
                                     if let Ok(peer_addr) = Multiaddr::from_str(peer) {
                                         swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
                                         let _ = swarm.behaviour_mut().dht.bootstrap();
@@ -1389,6 +1452,9 @@ async fn run_swarm(
                                 }
                             }
                             let _ = swarm.dial(address);
+                            bootstrap_retry_states
+                                .entry(canonical)
+                                .or_insert_with(|| BootstrapRetryState::after_attempt(Instant::now()));
                         }
                     }
                     // No discovered-peer cache exists before the Swarm is ready.
@@ -1459,6 +1525,9 @@ async fn run_swarm(
         }
     }
     for cached in &bootstrap_addresses {
+        bootstrap_retry_states
+            .entry(cached.clone())
+            .or_insert_with(|| BootstrapRetryState::after_attempt(Instant::now()));
         if let Some((peer, _)) = cached.rsplit_once("/p2p/") {
             if let Some(peer_component) = cached.rsplit('/').next() {
                 if let (Ok(peer_id), Ok(peer_addr)) =
@@ -1474,16 +1543,29 @@ async fn run_swarm(
         }
     }
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
-    let mut bootstrap_retry_tick = tokio::time::interval(Duration::from_secs(5 * 60));
+    let mut bootstrap_retry_tick = tokio::time::interval(Duration::from_secs(5));
     let mut reannounce_tick = tokio::time::interval(Duration::from_secs(12 * 60 * 60));
 
     loop {
         tokio::select! {
             _ = bootstrap_retry_tick.tick() => {
-                for cached in &bootstrap_addresses {
-                    if let Ok(address) = Multiaddr::from_str(cached) { let _ = swarm.dial(address); }
+                let now = Instant::now();
+                let due = bootstrap_retry_states
+                    .iter()
+                    .filter(|(_, state)| state.is_due(now))
+                    .map(|(address, _)| address.clone())
+                    .collect::<Vec<_>>();
+                for cached in due {
+                    if let Ok(address) = Multiaddr::from_str(&cached) {
+                        let _ = swarm.dial(address);
+                    }
+                    if let Some(state) = bootstrap_retry_states.get_mut(&cached) {
+                        state.defer_after_failure(now);
+                    }
                 }
-                let _ = swarm.behaviour_mut().dht.bootstrap();
+                if !bootstrap_retry_states.is_empty() {
+                    let _ = swarm.behaviour_mut().dht.bootstrap();
+                }
             }
             _ = reannounce_tick.tick() => {
                 let config = storage.lock().ok().and_then(|guard| guard.clone());
@@ -1693,6 +1775,12 @@ async fn run_swarm(
                         let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
+                        // A successful connection retires the retry timer for this
+                        // identity; it will be re-armed if the final connection closes.
+                        let peer_text = peer_id.to_string();
+                        bootstrap_retry_states.retain(|address, _| {
+                            !address.ends_with(&format!("/p2p/{peer_text}"))
+                        });
                         // Kademlia needs the live transport address even when it is
                         // loopback/private (for LAN peers and deterministic local
                         // recovery tests). Keep this address only in the in-memory
@@ -1731,6 +1819,12 @@ async fn run_swarm(
                         if num_established == 0 {
                             if let Ok(mut peers) = connected_peer_ids.lock() {
                                 peers.retain(|peer| peer != &peer_id.to_string());
+                            }
+                            let peer_suffix = format!("/p2p/{peer_id}");
+                            for (address, state) in bootstrap_retry_states.iter_mut() {
+                                if address.ends_with(&peer_suffix) {
+                                    state.defer_after_failure(Instant::now());
+                                }
                             }
                         }
                         let _ = active_connections.try_update(
@@ -1785,6 +1879,44 @@ mod tests {
         let swarm =
             build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Client);
+    }
+
+    #[test]
+    fn bootstrap_sources_are_aggregated_deduplicated_and_bounded() {
+        let mut seed_a = [31u8; 32];
+        let peer_a = identity::Keypair::ed25519_from_bytes(&mut seed_a)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let mut seed_b = [32u8; 32];
+        let peer_b = identity::Keypair::ed25519_from_bytes(&mut seed_b)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let first = format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer_a}");
+        let second = format!("/ip4/1.1.1.1/tcp/4001/p2p/{peer_b}");
+        let sources = [
+            format!("# public seed list\n{first}; invalid"),
+            format!("{first}\n{second}, /ip4/127.0.0.1/tcp/4001/p2p/{peer_a}"),
+        ];
+        let parsed = parse_bootstrap_sources(&[
+            sources[0].as_str(),
+            sources[1].as_str(),
+        ]);
+        assert_eq!(parsed, vec![first, second]);
+    }
+
+    #[test]
+    fn bootstrap_retry_uses_bounded_exponential_backoff() {
+        let now = Instant::now();
+        let mut state = BootstrapRetryState::after_attempt(now);
+        assert!(state.is_due(now + Duration::from_secs(5)));
+        state.defer_after_failure(now);
+        assert_eq!(state.next_attempt.duration_since(now), Duration::from_secs(5));
+        for _ in 0..20 {
+            state.defer_after_failure(now);
+        }
+        assert_eq!(state.next_attempt.duration_since(now), Duration::from_secs(300));
     }
 
     #[test]
