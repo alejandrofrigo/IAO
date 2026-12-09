@@ -534,14 +534,16 @@ impl EdgeNode {
         if peer_id.is_empty() || prompt.is_empty() || prompt.len() > 16000 || model.len() > 120 {
             return Err(EdgeNodeError::DialFailed);
         }
-        let seed: [u8; 32] = self.identity_seed.as_slice()
-            .try_into().map_err(|_| EdgeNodeError::InvalidIdentitySeed)?;
+        let seed = Zeroizing::new(
+            self.identity_seed.as_slice().try_into()
+                .map_err(|_| EdgeNodeError::InvalidIdentitySeed)?,
+        );
         let signing_key = SigningKey::from_bytes(&seed);
         let public_key = signing_key.verifying_key().to_bytes();
-        let mut transport_seed = seed;
-        let transport_key = identity::Keypair::ed25519_from_bytes(&mut transport_seed)
-            .map_err(|_| EdgeNodeError::InvalidIdentitySeed)?;
+        let mut transport_seed = *seed;
+        let transport_key_result = identity::Keypair::ed25519_from_bytes(&mut transport_seed);
         transport_seed.zeroize();
+        let transport_key = transport_key_result.map_err(|_| EdgeNodeError::InvalidIdentitySeed)?;
         let local_peer_id = transport_key.public().to_peer_id().to_string();
         let running_peer_id = self.state.lock()
             .map_err(|_| EdgeNodeError::NotRunning)?.peer_id.clone();
