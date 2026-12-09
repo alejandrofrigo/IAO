@@ -85,14 +85,21 @@ fn serve_health(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut request = [0u8; 8192];
     let mut size = stream.read(&mut request).unwrap_or(0);
-    if let Some(header_end) = request[..size].windows(4).position(|window| window == b"\r\n\r\n") {
+    if let Some(header_end) = request[..size]
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+    {
         let header_text = String::from_utf8_lossy(&request[..header_end]);
-        let content_length = header_text.lines().find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().ok())
-                .flatten()
-        }).unwrap_or(0).min(4096);
+        let content_length = header_text
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().ok())
+                    .flatten()
+            })
+            .unwrap_or(0)
+            .min(4096);
         let expected = header_end + 4 + content_length;
         while size < expected && size < request.len() {
             match stream.read(&mut request[size..expected.min(request.len())]) {
@@ -111,16 +118,20 @@ fn serve_health(
     let path = first_line.split_whitespace().nth(1).unwrap_or("/");
     if path == "/fed/v1/connect" {
         let authorized = control_token.is_some_and(|token| {
-            let supplied = request_text.lines().find_map(|line| {
-                let (name, value) = line.split_once(':')?;
-                if !name.eq_ignore_ascii_case("authorization") {
-                    return None;
-                }
-                let value = value.trim();
-                value.get(..7)
-                    .filter(|scheme| scheme.eq_ignore_ascii_case("Bearer "))
-                    .map(|_| value[7..].trim())
-            }).unwrap_or("");
+            let supplied = request_text
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    if !name.eq_ignore_ascii_case("authorization") {
+                        return None;
+                    }
+                    let value = value.trim();
+                    value
+                        .get(..7)
+                        .filter(|scheme| scheme.eq_ignore_ascii_case("Bearer "))
+                        .map(|_| value[7..].trim())
+                })
+                .unwrap_or("");
             !token.is_empty() && constant_time_eq(supplied.as_bytes(), token.as_bytes())
         });
         if method != "POST" || !authorized {
