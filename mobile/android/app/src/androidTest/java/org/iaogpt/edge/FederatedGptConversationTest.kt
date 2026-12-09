@@ -51,9 +51,21 @@ class FederatedGptConversationTest {
             ?: error("EXPLICIT_NETWORK_CONSENT_CONTROL_MISSING")
         if (!consent.isChecked) consent.click()
 
-        UiScrollable(UiSelector().scrollable(true))
-            .scrollIntoView(UiSelector().text("Aceptar invitación de IAOGPT y activar P2P"))
-        device.findObject(By.text("Aceptar invitación de IAOGPT y activar P2P")).click()
+        val acceptLabel = "Aceptar invitación de IAOGPT y activar P2P"
+        val acceptVisible = UiScrollable(UiSelector().scrollable(true))
+            .scrollIntoView(UiSelector().textContains("Aceptar invitación de IAOGPT"))
+        assertTrue("Network-consent action did not become visible after scrolling", acceptVisible)
+        val acceptButton = device.wait(
+            Until.findObject(By.textContains("Aceptar invitación de IAOGPT")),
+            5_000
+        ) ?: error(
+            "NETWORK_CONSENT_ACCEPT_BUTTON_NOT_FOUND; visibleText=" +
+                device.findObjects(By.clazz(TextView::class.java))
+                    .mapNotNull { it.text?.toString() }
+                    .joinToString(" | ")
+        )
+        assertTrue("Unexpected consent action label", acceptButton.text.toString().contains(acceptLabel))
+        acceptButton.click()
         assertTrue("Owner-signed network consent was not activated", device.wait(
             Until.hasObject(By.textContains("Aceptación explícita firmada y guardada")), 15_000
         ))
