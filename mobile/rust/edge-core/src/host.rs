@@ -3220,6 +3220,16 @@ mod peer_admission_tests {
     }
 
     #[test]
+    fn gpt_provider_rendezvous_key_matches_python_contract() {
+        assert_eq!(
+            gpt_provider_content_id("iaogpt-mainnet-v1").unwrap(),
+            "59f72ccb34f61893bc06fc26856750efcb2832dd52017dc34b0f887fc03cd985",
+        );
+        assert!(gpt_provider_content_id("Invalid-Network").is_err());
+        assert!(gpt_provider_content_id("ab").is_err());
+    }
+
+    #[test]
     fn hello_is_signed_without_storage_and_bound_to_nonce_and_libp2p_identity() {
         let seed = [11u8; 32];
         let mut libp2p_seed = seed;
