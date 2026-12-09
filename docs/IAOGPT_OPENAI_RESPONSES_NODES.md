@@ -205,3 +205,13 @@ negociado tanto `edge.resource.offer` como `llm.reasoning`. Esta reciprocidad
 evita que el mero descubrimiento o una identidad autenticada concedan uso de
 CPU/memoria. Los límites son locales y deben configurarse conscientemente por
 cada operador.
+
+
+El daemon Kademlia refresca además `gpt-provider-candidates.json` de forma
+atómica y con permisos privados cada ciclo de mantenimiento. El router carga
+esa lista aunque todavía no exista un informe de peers autenticados; por eso
+un candidato DHT puede iniciar el recorrido de conexión. Se mantiene
+`DISCOVERED_UNVERIFIED`, sin capacidades concedidas, hasta que el cliente
+comprueba el PeerID y el handshake mutuo. La lista local caduca a los 15
+minutos y solo conserva multiaddrs IP/TCP públicas directas. Las direcciones
+DHT nunca se consideran prueba de disponibilidad.
