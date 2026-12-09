@@ -134,3 +134,29 @@ def test_dht_gpt_provider_discovery_returns_unverified_candidates_only():
     assert records[0]["status"] == "DISCOVERED_UNVERIFIED"
     assert records[0]["granted_capabilities"] == []
     assert records[0]["source"] == "libp2p_kad_dht_gpt_provider"
+
+
+def test_dht_provider_discovery_uses_addresses_returned_with_provider_record():
+    from types import SimpleNamespace
+    from omega.libp2p_discovery import find_gpt_providers, gpt_provider_content_id
+
+    peer = SimpleNamespace(pretty=lambda: "12D3KooW" + "B" * 40)
+    advertised = ["/ip4/9.9.9.9/tcp/4100"]
+
+    class EmptyPeerStore:
+        def addrs(self, _peer_id):
+            return []
+
+    class DHT:
+        host = SimpleNamespace(get_peerstore=lambda: EmptyPeerStore())
+
+        async def find_providers(self, content_id):
+            assert content_id == gpt_provider_content_id("testnet")
+            return [SimpleNamespace(peer_id=peer, addrs=advertised)]
+
+    import asyncio
+    records = asyncio.run(find_gpt_providers(DHT(), "testnet"))
+    assert len(records) == 1
+    assert records[0]["multiaddrs"] == advertised
+    assert records[0]["status"] == "DISCOVERED_UNVERIFIED"
+    assert records[0]["granted_capabilities"] == []
