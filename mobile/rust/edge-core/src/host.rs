@@ -573,7 +573,7 @@ impl EdgeNode {
         request.insert("prompt".into(), serde_json::json!(prompt));
         request.insert("model".into(), serde_json::json!(model));
         let canonical = serde_json::to_vec(&request).map_err(|_| EdgeNodeError::DialFailed)?;
-        let mut signed_payload = b"IAOGPT_LIBP2P_FEDERATION_V1\\0".to_vec();
+        let mut signed_payload = b"IAOGPT_LIBP2P_FEDERATION_V1\0".to_vec();
         signed_payload.extend_from_slice(&canonical);
         let request_signature = signing_key.sign(&signed_payload);
         request.insert("signature".into(), serde_json::json!(hex_encode(&request_signature.to_bytes())));
@@ -600,7 +600,7 @@ impl EdgeNode {
             .map_err(|_| EdgeNodeError::DialFailed)?;
         let response_canonical = serde_json::to_vec(&response_unsigned)
             .map_err(|_| EdgeNodeError::DialFailed)?;
-        let mut response_payload = b"IAOGPT_LIBP2P_FEDERATION_V1\\0".to_vec();
+        let mut response_payload = b"IAOGPT_LIBP2P_FEDERATION_V1\0".to_vec();
         response_payload.extend_from_slice(&response_canonical);
         verifying_key.verify(&response_payload, &Signature::from_bytes(&signature_bytes))
             .map_err(|_| EdgeNodeError::DialFailed)?;
