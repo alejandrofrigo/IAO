@@ -170,6 +170,8 @@ async def serve(*, env: dict[str, str] | None = None) -> None:
             host, DHTMode.SERVER, enable_random_walk=True,
             persist_dir=str(dht_state),
         )
+        from omega.libp2p_dht_store import install_durable_dht_stores
+        install_durable_dht_stores(dht)
         # Seed the routing table with the bootstrappers we actually connected
         # to; DHT service startup alone does not populate this table.
         for peer_id in host.get_peerstore().peer_ids():
