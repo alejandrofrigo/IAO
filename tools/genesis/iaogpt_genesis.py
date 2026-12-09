@@ -24,6 +24,7 @@ from typing import Any
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.exceptions import InvalidSignature
 
 GENESIS_DOMAIN = b"IAOGPT-GENESIS-MANIFEST-V1\0"
 NETWORK_DOMAIN = b"IAO-MESH-NETWORK-v1\0"
@@ -291,7 +292,7 @@ def fetch_ipfs_manifest(cid: str, gateways: list[str], timeout: float = 10.0) ->
     raise RuntimeError("IPFS_GATEWAYS_UNAVAILABLE:" + ",".join(errors))
 
 
-async def fetch_nostr_events(relays: list[str], timeout: float = 8.0) -> list[dict[str, Any]]:
+async def fetch_nostr_events(relays: list[str], timeout: float = 8.0, tag: str = "iaogpt-genesis") -> list[dict[str, Any]]:
     try:
         import websockets
     except ImportError as exc:
@@ -307,7 +308,7 @@ async def fetch_nostr_events(relays: list[str], timeout: float = 8.0) -> list[di
             async with websockets.connect(relay, open_timeout=timeout, close_timeout=2,
                                           max_size=MAX_MANIFEST_BYTES) as ws:
                 await ws.send(json.dumps(["REQ", subscription, {
-                    "kinds": [30078], "#t": ["iaogpt-genesis"],
+                    "kinds": [30078], "#t": [tag],
                     "#d": [network_id()], "limit": 32,
                 }], separators=(",", ":")))
                 deadline = asyncio.get_running_loop().time() + timeout
@@ -332,6 +333,113 @@ async def fetch_nostr_events(relays: list[str], timeout: float = 8.0) -> list[di
     batches = await asyncio.gather(*(read_relay(relay) for relay in relays), return_exceptions=True)
     return [event for batch in batches if isinstance(batch, list) for event in batch]
 
+
+
+def _base58btc(raw: bytes) -> str:
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    number = int.from_bytes(raw, "big")
+    encoded = ""
+    while number:
+        number, remainder = divmod(number, 58)
+        encoded = alphabet[remainder] + encoded
+    leading = len(raw) - len(raw.lstrip(b"\0"))
+    return "1" * leading + encoded
+
+
+def verify_peer_announcement(announcement: dict[str, Any], expected_network_id: str) -> bool:
+    try:
+        if not isinstance(announcement, dict):
+            return False
+        signature_hex = announcement.get("signature")
+        public_hex = announcement.get("public_key")
+        peer_id = announcement.get("peer_id")
+        if (not isinstance(signature_hex, str) or not _is_lower_hex(signature_hex, 128)
+                or not isinstance(public_hex, str) or not _is_lower_hex(public_hex, 64)
+                or announcement.get("schema") != "iaogpt-peer-announcement"
+                or announcement.get("version") != 1
+                or announcement.get("network_id") != expected_network_id
+                or announcement.get("protocol_version") != "1.0"
+                or announcement.get("remote_code_execution") is not False
+                or announcement.get("private_data_access") is not False):
+            return False
+        public_bytes = bytes.fromhex(public_hex)
+        protobuf = bytes([0x08, 0x01, 0x12, 0x20]) + public_bytes
+        derived_peer = _base58btc(bytes([0x00, len(protobuf)]) + protobuf)
+        if peer_id != derived_peer:
+            return False
+        created, expires = announcement.get("created_at"), announcement.get("expires_at")
+        now = int(time.time())
+        if (not isinstance(created, int) or not isinstance(expires, int)
+                or created <= 0 or created > now or expires <= now
+                or expires <= created or expires - created > 7 * 24 * 60 * 60):
+            return False
+        addresses = announcement.get("multiaddrs")
+        if (not isinstance(addresses, list) or not 1 <= len(addresses) <= 16
+                or any(not isinstance(value, str) or len(value) > 512
+                       or not value.endswith("/p2p/" + peer_id) for value in addresses)
+                or len(set(addresses)) != len(addresses)):
+            return False
+        body = dict(announcement)
+        body.pop("signature", None)
+        Ed25519PublicKey.from_public_bytes(public_bytes).verify(
+            bytes.fromhex(signature_hex),
+            b"IAOGPT-PEER-ANNOUNCEMENT-V1\0" + canonical_json(body),
+        )
+        return True
+    except (ValueError, TypeError, KeyError, InvalidSignature):
+        return False
+
+
+async def discover_nodes(relays: list[str]) -> list[dict[str, Any]]:
+    events = await fetch_nostr_events(relays, tag="iaogpt-node")
+    found: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if not verify_nostr_event(event):
+            continue
+        try:
+            if event.get("kind") != 30078 or ["t", "iaogpt-node"] not in event.get("tags", []):
+                continue
+            content = json.loads(event["content"])
+            if (content.get("schema") != "iaogpt-node-announcement"
+                    or content.get("version") != 1
+                    or content.get("network_id") != network_id()):
+                continue
+            announcement = content.get("peer_announcement")
+            if not verify_peer_announcement(announcement, network_id()):
+                continue
+            found[announcement["peer_id"]] = {
+                "peer_announcement": announcement,
+                "nostr_event_id": event["id"],
+                "discovery_status": "FOUND_AUTHENTICATED_IDENTITY_NOT_ADMITTED",
+            }
+        except (ValueError, TypeError, KeyError):
+            continue
+    return list(found.values())
+
+
+async def publish_node_announcement(relays: list[str], announcement: dict[str, Any]) -> dict[str, str]:
+    if not verify_peer_announcement(announcement, network_id()):
+        raise ValueError("PEER_ANNOUNCEMENT_SIGNATURE_OR_NETWORK_INVALID")
+    secret = os.getenv("IAOGPT_NOSTR_ANNOUNCER_SECRET_HEX", "")
+    if not _is_lower_hex(secret, 64):
+        raise ValueError("IAOGPT_NOSTR_ANNOUNCER_SECRET_HEX_REQUIRED")
+    from coincurve import PrivateKey
+    signing_key = PrivateKey(bytes.fromhex(secret))
+    created = int(time.time())
+    content = canonical_json({
+        "schema": "iaogpt-node-announcement", "version": 1,
+        "network_id": network_id(), "peer_announcement": announcement,
+    }).decode()
+    tags = [["t", "iaogpt-node"], ["d", network_id()]]
+    serialized = canonical_json([0, signing_key.public_key_xonly.format().hex(),
+                                 created, 30078, tags, content])
+    event_id = hashlib.sha256(serialized).hexdigest()
+    event = {
+        "id": event_id, "pubkey": signing_key.public_key_xonly.format().hex(),
+        "created_at": created, "kind": 30078, "tags": tags, "content": content,
+        "sig": signing_key.sign_schnorr(bytes.fromhex(event_id), aux_randomness=bytes(32)).hex(),
+    }
+    return await publish_nostr(relays, event)
 
 async def discover_genesis(relays: list[str], gateways: list[str],
                            trusted_root_hex: str) -> dict[str, Any]:
