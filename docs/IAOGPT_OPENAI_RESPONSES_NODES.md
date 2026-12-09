@@ -93,14 +93,12 @@ Se añadió `python -m omega.libp2p_gpt_node` y la unidad
 libp2p entrante, registra `/iao/federation/1.0.0` y conecta el callback de
 razonamiento a un adaptador local directo, no al router federado. La escucha
 solo arranca si el operador configura `IAO_LIBP2P_CONSENT=true` y un adaptador
-local válido. Por defecto escucha en `/ip4/0.0.0.0/tcp/4001`; firewall, NAT,
-La publicación GPT en DHT solo se habilita si el operador configura
-`IAO_LIBP2P_ANNOUNCE_ADDRESSES` como multiaddrs IP/TCP globales verificables;
-sin esa configuración el nodo puede participar en Kademlia, pero no se anuncia
-como proveedor GPT.
-se rechazan direcciones wildcard, privadas y DNS. El operador sigue siendo
-responsable de firewall/NAT/port-forwarding y debe comprobar la alcanzabilidad
-desde otra red. Kademlia SERVER permite participar en el DHT; no prueba por sí
+local válido. Por defecto escucha en `/ip4/0.0.0.0/tcp/4001`. La publicación GPT en DHT
+solo se habilita si el operador configura `IAO_LIBP2P_ANNOUNCE_ADDRESSES` como
+multiaddrs IP/TCP globales verificables; sin esa configuración el nodo puede
+participar en Kademlia, pero no se anuncia como proveedor GPT. Se rechazan
+multiaddrs wildcard, privadas y DNS. El operador sigue siendo responsable de
+firewall/NAT/port-forwarding y debe comprobar la alcanzabilidad desde otra red. Kademlia SERVER permite participar en el DHT; no prueba por sí
 solo que la dirección anunciada sea alcanzable ni que un peer GPT haya sido
 admitido.
 
@@ -227,10 +225,15 @@ El cliente Rust expone `find_gpt_providers(network_id)` y
 `request_gpt_reasoning(peer_id, prompt, model)`; UniFFI los publica al wrapper
 Kotlin. Ambos métodos quedan condicionados en el servicio Android a un
 consentimiento de red firmado vigente. El descubrimiento usa el mismo
-rendezvous key que Python: SHA-256 de
-`IAOGPT_GPT_PROVIDER_V1:${network_id}`, con `iaogpt-mainnet-v1` como namespace
-predeterminado en ambos runtimes. Este namespace DHT es distinto del ID de malla
-derivado del manifiesto génesis, que se utiliza para admisión de peers. La
+rendezvous key que Python: los 32 bytes del SHA-256 de
+`IAOGPT_GPT_PROVIDER_V1:${network_id}`. Python presenta el digest como hex y
+py-libp2p lo decodifica a bytes; Rust consulta directamente esos mismos 32
+bytes. El namespace predeterminado en ambos runtimes es
+`iaogpt-mainnet-v1`. Este namespace DHT es distinto del ID de malla derivado
+del manifiesto génesis, que se utiliza para admisión de peers. Tras recibir
+resultados, Rust consulta los provider records, filtra multiaddrs IP/TCP
+globales y comienza el dial; los resultados DHT siguen siendo candidatos no
+confiables hasta verificar la respuesta GPT firmada. La
 solicitud usa el mismo protocolo `/iao/federation/1.0.0` y el codec de longitud
 de cuatro bytes que el handler Python ya registra.
 
