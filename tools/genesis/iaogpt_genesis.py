@@ -243,7 +243,7 @@ def verify_nostr_event(event: dict[str, Any]) -> bool:
                 or not isinstance(signature, str) or not _is_lower_hex(signature, 128)
                 or not isinstance(event_id, str) or not _is_lower_hex(event_id, 64)
                 or not isinstance(tags, list) or not isinstance(content, str)
-                or not isinstance(created, int) or not isinstance(kind, int)):
+                or not isinstance(created, int) or created <= 0 or kind != 30078):
             return False
         serialized = canonical_json([0, pubkey, created, kind, tags, content])
         calculated = hashlib.sha256(serialized).hexdigest()
@@ -257,7 +257,7 @@ def verify_nostr_event(event: dict[str, Any]) -> bool:
 
 
 def fetch_ipfs_manifest(cid: str, gateways: list[str], timeout: float = 10.0) -> bytes:
-    if not isinstance(cid, str) or not 10 <= len(cid) <= 128 or not cid.isalnum():
+    if (not isinstance(cid, str) or not cid.isascii() or not 10 <= len(cid) <= 128\n            or not cid.isalnum()):
         raise ValueError("IPFS_CID_INVALID")
     from urllib.request import HTTPRedirectHandler, build_opener
 
