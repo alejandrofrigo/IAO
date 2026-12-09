@@ -420,6 +420,42 @@ impl EdgeNode {
             .map_err(|_| EdgeNodeError::DialFailed)
     }
 
+    /// Dial a discovered multiaddress and complete the network-bound challenge.
+    /// The signed announcement is only a hint; this method is the admission gate.
+    pub fn connect_and_admit_peer(
+        &self,
+        multiaddr: String,
+        network_id: String,
+    ) -> Result<String, EdgeNodeError> {
+        let address = Multiaddr::from_str(&multiaddr)
+            .map_err(|_| EdgeNodeError::InvalidMultiaddr)?;
+        let peer_id = match address.iter().last() {
+            Some(libp2p::multiaddr::Protocol::P2p(peer)) => peer.to_string(),
+            _ => return Err(EdgeNodeError::InvalidMultiaddr),
+        };
+        self.dial(address.to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            if self.status().connected_peer_ids.contains(&peer_id) {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|_| EdgeNodeError::DialFailed)?;
+                let issued_at = now.as_secs() as i64;
+                let mut digest = sha2::Sha256::new();
+                use sha2::Digest;
+                digest.update(b"IAOGPT-ADMISSION-NONCE-V1\\0");
+                digest.update(self.identity_seed.as_slice());
+                digest.update(peer_id.as_bytes());
+                digest.update(now.as_nanos().to_be_bytes());
+                let nonce = digest.finalize().iter()
+                    .map(|byte| format!("{byte:02x}")).collect::<String>();
+                return self.authenticate_peer_identity(peer_id, network_id, nonce, issued_at);
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        Err(EdgeNodeError::DialFailed)
+    }
+
     /// Perform an authenticated, challenge-bound peer identity exchange.
     /// A valid self-signature yields provisional identity only, never capabilities.
     pub fn authenticate_peer_identity(
