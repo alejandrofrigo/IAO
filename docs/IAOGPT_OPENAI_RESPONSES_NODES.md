@@ -85,8 +85,13 @@ libp2p entrante, registra `/iao/federation/1.0.0` y conecta el callback de
 razonamiento a un adaptador local directo, no al router federado. La escucha
 solo arranca si el operador configura `IAO_LIBP2P_CONSENT=true` y un adaptador
 local válido. Por defecto escucha en `/ip4/0.0.0.0/tcp/4001`; firewall, NAT,
-dirección pública y anuncio/descubrimiento siguen siendo responsabilidad del
-host y deben verificarse desde otra red.
+La dirección pública debe configurarse explícitamente mediante
+`IAO_LIBP2P_ANNOUNCE_ADDRESSES` como multiaddrs IP/TCP globales verificables;
+se rechazan direcciones wildcard, privadas y DNS. El operador sigue siendo
+responsable de firewall/NAT/port-forwarding y debe comprobar la alcanzabilidad
+desde otra red. Kademlia SERVER permite participar en el DHT; no prueba por sí
+solo que la dirección anunciada sea alcanzable ni que un peer GPT haya sido
+admitido.
 
 El daemon ofrece `edge.resource.offer` y `llm.reasoning`. Un peer remoto no
 obtiene inferencia por anunciarse: primero debe presentar una oferta de
@@ -99,8 +104,10 @@ ejecuta código remoto.
 Configuración mínima del operador en el gestor de secretos/entorno del host:
 `IAO_LIBP2P_CONSENT=true`, `MODEL_ADAPTER=openai-responses`,
 `MODEL_PROVIDER=openai-responses`, `MODEL_ID=<modelo habilitado>` y
-`OPENAI_API_KEY`. La unidad systemd usa
-`/etc/iaogpt/edge.env`; no se deben guardar claves en el repositorio.
+`OPENAI_API_KEY`. Opcionalmente configura `IAO_LIBP2P_BOOTSTRAP_PEERS` (lista
+separada por comas; si se omite se usan los bootstrap predeterminados) y
+`IAO_LIBP2P_ANNOUNCE_ADDRESSES` (multiaddrs IP/TCP públicas del host). La unidad
+systemd usa `/etc/iaogpt/edge.env`; no se deben guardar claves en el repositorio.
 
 ## Qué prueba cada nivel
 
@@ -110,7 +117,7 @@ Configuración mínima del operador en el gestor de secretos/entorno del host:
 - La ruta de publicación/consumo HTTP GPT entre peers sigue pendiente: falta
   montar el endpoint en el servidor y exigir autenticación criptográfica por
   solicitud ligada al peer admitido y a su concesión de capacidad.
-- El daemon persistente de escucha y el callback GPT local ya están implementados en el repositorio, con admisión explícita de cómputo. Todavía no se ha ejecutado en dos hosts independientes ni verificado su dirección pública, firewall/NAT o descubrimiento exterior. El módulo Kademlia sigue siendo outbound-only; el daemon necesita una multiaddr alcanzable/anuncio por separado. La respuesta viaja por el stream libp2p autenticado; no debe describirse como una respuesta con firma Ed25519 independiente.
+- El daemon persistente de escucha, el callback GPT local, la participación Kademlia SERVER y la conexión a bootstrap peers están implementados en el repositorio, con admisión explícita de cómputo. Todavía no se han ejecutado en dos hosts independientes ni verificado su dirección pública, firewall/NAT, descubrimiento exterior o intercambio GPT. La dirección pública anunciada es una afirmación del operador y requiere verificación desde otra red. La respuesta viaja por el stream libp2p autenticado; no debe describirse como una respuesta con firma Ed25519 independiente.
 - Un intercambio federado real requiere dos hosts independientes, dos identidades Ed25519 distintas, direcciones alcanzables, descubrimiento/anuncio, handshake autenticado, consentimiento de ambos operadores, admisión de cómputo en el nodo receptor y una tarea y respuesta verificadas en ambas direcciones. El código y los tests unitarios no sustituyen esa prueba de red.
 - La disponibilidad del modelo GPT sigue dependiendo de OpenAI si ese nodo
   eligió OpenAI como proveedor de inferencia. Para evitar esa dependencia, el
