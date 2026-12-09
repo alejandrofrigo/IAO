@@ -1554,6 +1554,7 @@ async fn run_swarm(
                 // lets an IPFS/Tor/sidecar feed add fresh hints without restarting
                 // the node; every candidate still passes the same strict parser.
                 let now = Instant::now();
+                let mut added_peer_address = false;
                 for discovered in configured_bootstrap_addresses() {
                     if bootstrap_addresses.contains(&discovered) {
                         continue;
@@ -1580,7 +1581,7 @@ async fn run_swarm(
                                 Multiaddr::from_str(peer),
                             ) {
                                 swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
-                                let _ = swarm.behaviour_mut().dht.bootstrap();
+                                added_peer_address = true;
                             }
                         }
                     }
@@ -1591,6 +1592,9 @@ async fn run_swarm(
                         }
                     }
                 }
+                if added_peer_address {
+                    let _ = swarm.behaviour_mut().dht.bootstrap();
+                }
             }
             _ = bootstrap_retry_tick.tick() => {
                 let now = Instant::now();
@@ -1599,15 +1603,20 @@ async fn run_swarm(
                     .filter(|(_, state)| state.is_due(now))
                     .map(|(address, _)| address.clone())
                     .collect::<Vec<_>>();
+                let mut attempted_dial = false;
                 for cached in due {
                     if let Ok(address) = Multiaddr::from_str(&cached) {
                         let _ = swarm.dial(address);
+                        attempted_dial = true;
                     }
                     if let Some(state) = bootstrap_retry_states.get_mut(&cached) {
                         state.defer_after_failure(now);
                     }
                 }
-                if !bootstrap_retry_states.is_empty() {
+                // Do not refresh the DHT every five seconds while all seeds are
+                // connected or sleeping in backoff. Bootstrap only after a
+                // scheduled dial attempt actually occurs.
+                if attempted_dial {
                     let _ = swarm.behaviour_mut().dht.bootstrap();
                 }
             }
