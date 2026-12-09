@@ -122,7 +122,9 @@ jobs:
                   addresses = host.get_addrs()
                   if not addresses:
                       raise RuntimeError("PYTHON_GPT_PROVIDER_LISTEN_ADDRESS_MISSING")
-                  address = f"{addresses[0]}/p2p/{host.get_id()}"
+                  transport_address = str(addresses[0])
+                  peer_component = f"/p2p/{host.get_id()}"
+                  address = transport_address if transport_address.endswith(peer_component) else f"{transport_address}{peer_component}"
                   with open(os.environ["IAO_GPT_PROVIDER_READY_FILE"], "w", encoding="utf-8") as ready:
                       json.dump({"multiaddr": address, "peer_id": str(host.get_id())}, ready)
                   await trio.sleep_forever()
