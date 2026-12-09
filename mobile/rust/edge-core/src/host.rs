@@ -966,22 +966,14 @@ fn is_persistable_bootstrap_address(address: &str) -> bool {
                 }
                 has_public_ip = true;
             }
-            libp2p::multiaddr::Protocol::Dns(name)
-            | libp2p::multiaddr::Protocol::Dns4(name)
-            | libp2p::multiaddr::Protocol::Dns6(name) => {
-                let name = name.to_ascii_lowercase();
-                if name == "localhost"
-                    || name.ends_with(".localhost")
-                    || name.ends_with(".local")
-                    || name.ends_with(".lan")
-                    || name.ends_with(".internal")
-                    || name.ends_with(".test")
-                    || name.ends_with(".invalid")
-                    || name.ends_with(".example")
-                {
-                    return false;
-                }
-            }
+            // Do not persist unresolved DNS names. A hostname can change
+            // between validation and dialing (DNS rebinding), including from
+            // a public answer to a private or loopback address. Public IP
+            // multiaddrs and Tor onion addresses remain supported; DNS can be
+            // re-enabled once the resolver pins and validates the dial target.
+            libp2p::multiaddr::Protocol::Dns(_)
+            | libp2p::multiaddr::Protocol::Dns4(_)
+            | libp2p::multiaddr::Protocol::Dns6(_) => return false,
             _ => {}
         }
     }
@@ -1977,6 +1969,19 @@ mod tests {
             sources[1].as_str(),
         ]);
         assert_eq!(parsed, vec![first, second]);
+    }
+
+    #[test]
+    fn persistent_bootstrap_rejects_unresolved_dns_to_prevent_rebinding() {
+        let mut seed = [33u8; 32];
+        let peer_id = identity::Keypair::ed25519_from_bytes(&mut seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let dns = format!("/dns4/bootstrap.example.org/tcp/4001/p2p/{peer_id}");
+        let public_ip = format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer_id}");
+        assert!(!is_persistable_bootstrap_address(&dns));
+        assert!(is_persistable_bootstrap_address(&public_ip));
     }
 
     #[test]
