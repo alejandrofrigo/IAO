@@ -984,7 +984,7 @@ fn is_persistable_bootstrap_address(address: &str) -> bool {
         libp2p::multiaddr::Protocol::Dns(_)
             | libp2p::multiaddr::Protocol::Dns4(_)
             | libp2p::multiaddr::Protocol::Dns6(_)
-            | libp2p::multiaddr::Protocol::Onion(_)
+            | libp2p::multiaddr::Protocol::Onion(..)
             | libp2p::multiaddr::Protocol::Onion3(_)
     ))
 }
