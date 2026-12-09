@@ -71,18 +71,25 @@ consentimiento explícito:
 - `IAO_FEDERATION_PUBLIC_ORIGIN=https://<host-publico>` (o un origen onion v3 válido)
 - `IAO_FEDERATION_GPT_MODELS=<mismo-model-id-configurado>`
 
-El endpoint público de IAOGPT utiliza el adaptador local, no el router
-federado, para evitar llamadas recursivas entre pares. El anuncio firmado
-vincula el endpoint y la capacidad del modelo a la identidad Ed25519 del nodo.
-La publicación no reemplaza el descubrimiento ni la admisión autenticada del
-peer, y el consentimiento puede revocarse desactivando las dos opciones de
-peering público.
+La implementación actual del adaptador local no basta para ofrecer GPT a
+pares. La ruta `/fed/v1/llm/chat/completions` aún no está conectada al servidor
+HTTP de producción y el cliente HTTP compatible existente no demuestra una
+firma Ed25519 por solicitud. Por tanto, no debe publicarse ni habilitarse como
+servicio federado hasta cerrar esa integración autenticada. El consentimiento
+público por sí solo no sustituye la autenticación mutua ni la concesión de
+capacidad a cada peer.
 
 ## Qué prueba cada nivel
 
 - Una prueba unitaria confirma el contrato local del adaptador.
 - Una llamada real a Responses confirma que esa clave y ese proyecto pueden
   invocar el modelo configurado en ese momento.
+- La ruta de publicación/consumo HTTP GPT entre peers sigue pendiente: falta
+  montar el endpoint en el servidor y exigir autenticación criptográfica por
+  solicitud ligada al peer admitido y a su concesión de capacidad.
+- El protocolo nativo libp2p ya contiene un flujo de razonamiento con
+  autenticación mutua y consentimiento, pero aún debe demostrarse que el
+  daemon de nodo conecta ese callback al adaptador local OpenAI Responses.
 - Un intercambio federado real requiere dos hosts independientes, dos
   identidades Ed25519 distintas, direcciones alcanzables, descubrimiento,
   handshake autenticado, consentimiento de ambos operadores y una tarea y
@@ -101,5 +108,8 @@ peering público.
 - Render, Cloudflare u otro hosting pueden ser opciones voluntarias de
   despliegue, nunca requisitos para que la red P2P o la conexión directa a GPT
   funcionen.
-- No anunciar un nodo como externo o disponible hasta verificar su dirección,
-  handshake y un intercambio bidireccional desde otra red.
+- No anunciar un nodo como proveedor GPT externo hasta verificar su dirección,
+  handshake, autorización de capacidad, invocación real del adaptador local y
+  un intercambio bidireccional desde otra red.
+- El adaptador HTTP Responses rechaza redirecciones para no reenviar la
+  credencial Bearer a un destino distinto del endpoint oficial.
