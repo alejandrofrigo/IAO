@@ -667,7 +667,7 @@ impl EdgeNode {
         })
         .map_err(|_| EdgeNodeError::DialFailed)?;
         let response = reply_rx
-            .recv_timeout(Duration::from_secs(45))
+            .recv_timeout(Duration::from_secs(80))
             .map_err(|_| EdgeNodeError::DialFailed)?
             .map_err(|_| EdgeNodeError::DialFailed)?;
         let (authenticated_peer_id, response) = response;
@@ -1536,7 +1536,8 @@ fn build_swarm(
                         StreamProtocol::new(EDGE_FEDERATION_PROTOCOL),
                         request_response::ProtocolSupport::Full,
                     )],
-                    request_response::Config::default(),
+                    request_response::Config::default()
+                        .with_request_timeout(Duration::from_secs(75)),
                 ),
             }
         })
