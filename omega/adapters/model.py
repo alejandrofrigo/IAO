@@ -192,7 +192,8 @@ class OpenAIResponsesModelAdapter:
     """
 
     def __init__(self, model_id: str, api_key: str, *, timeout: float = 30.0,
-                 max_output_tokens: int = 1024, web_search: bool = False) -> None:
+                 max_output_tokens: int = 1024, web_search: bool = False,
+                 tool_registry: Any = None) -> None:
         if not _MODEL_ID_RE.fullmatch(model_id):
             raise ValueError("MODEL_ID invalid")
         if not api_key or any(char.isspace() for char in api_key):
@@ -204,6 +205,41 @@ class OpenAIResponsesModelAdapter:
         self.timeout = timeout
         self.max_output_tokens = max_output_tokens
         self.web_search = web_search
+        self.tool_registry = tool_registry
+
+    def _function_tool(self) -> dict[str, Any] | None:
+        if self.tool_registry is None:
+            return None
+        spec = self.tool_registry.get("knowledge.search")
+        if spec is None or spec.effect_class != "READ_ONLY":
+            return None
+        return {
+            "type": "function",
+            "name": "knowledge_search",
+            "description": "Search IAOGPT's local, curated knowledge corpus. Read-only; no URLs, file paths, or code.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "minLength": 2, "maxLength": 500},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                },
+                "required": ["query", "limit"],
+                "additionalProperties": False,
+            },
+            "strict": True,
+        }
+
+    def _execute_function(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if name != "knowledge_search" or self.tool_registry is None:
+            raise ValueError("TOOL_NOT_ALLOWED")
+        spec = self.tool_registry.get("knowledge.search")
+        if spec is None or spec.effect_class != "READ_ONLY":
+            raise ValueError("TOOL_NOT_ALLOWED")
+        validated = spec.validate_input(arguments)
+        result = spec.run(validated)
+        if spec.verify(result) != "PASS":
+            raise ValueError("TOOL_RESULT_UNVERIFIED")
+        return result
 
     def __repr__(self) -> str:
         return f"OpenAIResponsesModelAdapter(model_id={self.model_id!r})"
@@ -231,6 +267,10 @@ class OpenAIResponsesModelAdapter:
                 prepared,
                 timeout=self.timeout,
                 api_key=self._key,
+                function_tools=(
+                    [self._function_tool()] if self._function_tool() is not None else None
+                ),
+                tool_executor=self._execute_function if self._function_tool() is not None else None,
             )
         except (ValueError, RuntimeError) as exc:
             code = str(exc)
@@ -260,7 +300,7 @@ class OpenAIResponsesModelAdapter:
         return self.chat_with_metadata(messages)["reply"]
 
 
-def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
+def adapter_from_env(env: dict[str, str], *, tool_registry: Any = None) -> ModelAdapter | None:
     """Build the explicitly selected model adapter; never expose credentials."""
     mode = env.get("MODEL_ADAPTER", "").strip().lower()
     legacy_provider = env.get("MODEL_PROVIDER", "").strip().lower()
@@ -297,7 +337,7 @@ def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
         return OpenAIResponsesModelAdapter(
             env.get("MODEL_ID", ""), provider_key,
             timeout=timeout, max_output_tokens=max_tokens,
-            web_search=web_search,
+            web_search=web_search, tool_registry=tool_registry,
         )
     return HttpsModelAdapter(
         provider, env.get("MODEL_ID", ""), provider_key,
