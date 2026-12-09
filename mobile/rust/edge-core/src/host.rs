@@ -2581,36 +2581,15 @@ mod tests {
             .replace("/ip4/0.0.0.0/", "/ip4/127.0.0.1/");
         let target = format!("{tcp_address}/p2p/{}", status_b.peer_id);
         // Loopback addresses are valid for one-shot local tests but must
-        // never enter the persistent public bootstrap cache.
-        node_a.dial(target).expect("first node dials second PeerID");
-
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while !node_a
-            .status()
-            .connected_peer_ids
-            .contains(&status_b.peer_id)
-            && std::time::Instant::now() < deadline
-        {
-            thread::sleep(Duration::from_millis(50));
-        }
-        assert!(
-            node_a
-                .status()
-                .connected_peer_ids
-                .contains(&status_b.peer_id),
-            "the intended authenticated PeerID must be connected before requesting identity"
-        );
-
+        // never enter the persistent public bootstrap cache. Exercise the
+        // same public dial + wait + signed challenge path used by the client;
+        // calling authenticate_peer_identity immediately after observing
+        // ConnectionEstablished can race request-response substream negotiation.
         let network_id =
             crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned())
                 .unwrap();
-        let nonce = "c".repeat(64);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64;
         let descriptor = node_a
-            .authenticate_peer_identity(status_b.peer_id.clone(), network_id, nonce, now)
+            .connect_and_admit_peer(target, network_id)
             .expect("peer self-certification succeeds without shard-storage consent");
         let parsed: serde_json::Value = serde_json::from_str(&descriptor).unwrap();
         assert_eq!(parsed["peer_id"].as_str(), Some(status_b.peer_id.as_str()));
