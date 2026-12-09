@@ -6,7 +6,7 @@ on:
       - "mobile/rust/edge-core/**"
       - ".github/workflows/rust-mobile-edge-core.yml"
   push:
-    branches: [main, 'feat/**']
+    branches: [main, 'feat/**', 'fix/**', 'fix-*']
     paths:
       - "mobile/rust/edge-core/**"
       - ".github/workflows/rust-mobile-edge-core.yml"

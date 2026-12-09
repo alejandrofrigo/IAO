@@ -6,7 +6,7 @@ on:
       - "mobile/rust/edge-core/**"
       - ".github/workflows/android-edge-client.yml"
   push:
-    branches: [main, 'feat/**']
+    branches: [main, 'feat/**', 'fix/**', 'fix-*']
     paths:
       - "mobile/android/**"
       - "mobile/rust/edge-core/**"
@@ -74,6 +74,32 @@ jobs:
               echo "Android client failed to load a Rust native library"
               false
             fi
+      - name: Capture emulator diagnostics
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/iaogpt-android-diagnostics"
+          {
+            echo "=== adb devices ==="
+            adb devices -l || true
+            echo "=== emulator and adb processes ==="
+            ps -eo pid,stat,comm,args | grep -E '[e]mulator|[a]db' || true
+            echo "=== memory ==="
+            free -h || true
+            echo "=== Android SDK disk ==="
+            df -h "$ANDROID_HOME" || true
+            echo "=== emulator launch logs ==="
+            find "$HOME/.android" -type f \( -iname '*emulator*.log' -o -name 'emu-launch-params.txt' \) -print -exec tail -n 120 {} \; 2>/dev/null || true
+          } > "$RUNNER_TEMP/iaogpt-android-diagnostics/diagnostics.txt" 2>&1
+      - name: Upload emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-android-emulator-diagnostics
+          path: ${{ runner.temp }}/iaogpt-android-diagnostics/diagnostics.txt
+          if-no-files-found: warn
+          retention-days: 14
       - name: Verify native P2P libraries are packaged for both Android ABIs
         working-directory: mobile/android
         run: |
