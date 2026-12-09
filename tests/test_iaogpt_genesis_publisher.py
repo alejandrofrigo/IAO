@@ -180,3 +180,44 @@ def test_local_identity_endpoint_must_be_loopback():
         _fetch_local_peer_announcement("http://node.example/fed/v1/identity")
     with pytest.raises(ValueError, match="LOOPBACK"):
         _fetch_local_peer_announcement("https://127.0.0.1/fed/v1/identity")
+
+
+
+def test_nostr_event_rejects_stale_and_future_signed_events():
+    coincurve = pytest.importorskip("coincurve")
+    from tools.genesis.iaogpt_genesis import verify_nostr_event
+
+    key = coincurve.PrivateKey(bytes(range(1, 33)))
+    pubkey = key.public_key_xonly.format().hex()
+    now = int(time.time())
+
+    def signed_event(created_at):
+        tags = [["t", "iaogpt-node"], ["d", network_id()]]
+        content = "{}"
+        event_id = __import__("hashlib").sha256(
+            canonical_json([0, pubkey, created_at, 30078, tags, content])
+        ).hexdigest()
+        return {
+            "id": event_id, "pubkey": pubkey, "created_at": created_at,
+            "kind": 30078, "tags": tags, "content": content,
+            "sig": key.sign_schnorr(bytes.fromhex(event_id), aux_randomness=bytes(32)).hex(),
+        }
+
+    assert verify_nostr_event(signed_event(now))
+    assert not verify_nostr_event(signed_event(now - 7 * 24 * 60 * 60 - 1))
+    assert not verify_nostr_event(signed_event(now + 301))
+
+
+def test_nostr_event_rejects_boolean_timestamp_and_oversized_or_malformed_tags():
+    from tools.genesis.iaogpt_genesis import verify_nostr_event
+
+    base = {
+        "id": "0" * 64, "pubkey": "0" * 64, "sig": "0" * 128,
+        "created_at": True, "kind": 30078, "tags": [["t", "iaogpt-node"]],
+        "content": "{}",
+    }
+    assert not verify_nostr_event(base)
+    malformed = dict(base, created_at=int(time.time()), tags=[["t", 7]])
+    assert not verify_nostr_event(malformed)
+    oversized = dict(base, created_at=int(time.time()), content="x" * (64 * 1024 + 1))
+    assert not verify_nostr_event(oversized)
