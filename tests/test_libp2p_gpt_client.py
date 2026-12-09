@@ -176,6 +176,8 @@ def test_discovery_dials_verified_peer_then_requests_reasoning(monkeypatch):
 
 def test_two_independent_libp2p_hosts_exchange_admitted_gpt_reasoning(tmp_path):
     """Exercise real TCP/libp2p streams between two separately keyed hosts."""
+    pytest.importorskip("multiaddr")
+    pytest.importorskip("libp2p")
     import trio
     from multiaddr import Multiaddr
     from libp2p import new_host
