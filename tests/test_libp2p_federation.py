@@ -463,3 +463,68 @@ def test_local_gpt_reasoning_handler_rejects_router_without_chat_method():
 
     with pytest.raises(ValueError, match="P2P_LOCAL_MODEL_ADAPTER_REQUIRED"):
         make_local_gpt_reasoning_handler(None)
+
+
+def test_reasoning_stream_rejects_unadmitted_peer_before_model_callback(tmp_path, monkeypatch):
+    import json
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from omega.edge_admission import EdgeAdmissionRegistry
+    from omega.libp2p_federation import (
+        _canonical, _hello, make_stream_handler,
+    )
+
+    remote_key = Ed25519PrivateKey.generate()
+    local_key = Ed25519PrivateKey.generate()
+    remote_peer = "remote-reasoning-peer"
+    local_peer = "local-reasoning-peer"
+    hello = _hello(remote_key, remote_peer, ["llm.reasoning"], "a" * 64)
+    request = {
+        "type": "reasoning.request", "request_id": "request-1",
+        "capability": "llm.reasoning", "prompt": "hello",
+    }
+    incoming = b"".join(
+        len(raw).to_bytes(4, "big") + raw
+        for raw in (_canonical(hello), _canonical(request))
+    )
+
+    class Stream:
+        def __init__(self):
+            self.buffer = incoming
+            self.writes = []
+            self.muxed_conn = SimpleNamespace(peer_id=remote_peer)
+
+        async def read(self, count):
+            chunk, self.buffer = self.buffer[:count], self.buffer[count:]
+            return chunk
+
+        async def write(self, data):
+            self.writes.append(data)
+
+        async def close(self):
+            return None
+
+    class Host:
+        def get_id(self):
+            return local_peer
+
+    async def forbidden_callback(_request):
+        raise AssertionError("unadmitted peer reached local GPT adapter")
+
+    monkeypatch.setitem(
+        sys.modules, "trio",
+        SimpleNamespace(fail_after=lambda _seconds: nullcontext()),
+    )
+    registry = EdgeAdmissionRegistry(tmp_path / "empty-compute-admission.sqlite3")
+    handler = make_stream_handler(
+        Host(), local_key, ["llm.reasoning"], consent=True,
+        reasoning_handler=forbidden_callback, admission_registry=registry,
+    )
+    stream = Stream()
+    asyncio.run(handler(stream))
+    response = json.loads(stream.writes[-1][4:])
+    assert response == {
+        "type": "error",
+        "code": "P2P_REASONING_PEER_NOT_AUTHORIZED_FOR_COMPUTE",
+    }
