@@ -415,6 +415,7 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         replication_registry: Any | None = None):
     """Build the inbound handler; callers register it with host.set_stream_handler."""
     local_capabilities = _validated_capabilities(capabilities)
+    seen_request_nonces: dict[str, float] = {}
 
     async def handle(stream: Any) -> None:
         import trio
@@ -423,6 +424,94 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 remote_transport_id = _peer_text(stream.muxed_conn.peer_id)
                 hello = await _read_frame(stream)
                 remote = _verify_document(hello, expected_peer_id=remote_transport_id)
+            if hello.get("type") == "reasoning.request":
+                # One-shot request/response variant used by the Rust/Android
+                # request_response codec. The complete request is Ed25519-signed,
+                # bound to this Noise-authenticated transport peer and nonce.
+                request_id = hello.get("request_id")
+                request_nonce = hello.get("nonce")
+                valid_request_id = (
+                    isinstance(request_id, str)
+                    and re.fullmatch(r"[0-9a-f]{32}", request_id) is not None
+                )
+                if not valid_request_id:
+                    await _write_frame(stream, {"type": "error", "code": "P2P_REQUEST_ID_INVALID"})
+                    return
+                now = time.time()
+                for cached_nonce, cached_at in list(seen_request_nonces.items()):
+                    if now - cached_at > MAX_CLOCK_SKEW:
+                        del seen_request_nonces[cached_nonce]
+                if request_nonce in seen_request_nonces:
+                    code = "P2P_REQUEST_REPLAY"
+                else:
+                    if len(seen_request_nonces) >= 4096:
+                        oldest_nonce = min(seen_request_nonces, key=seen_request_nonces.get)
+                        del seen_request_nonces[oldest_nonce]
+                    seen_request_nonces[request_nonce] = now
+                    code = ""
+                capability = hello.get("capability")
+                prompt = hello.get("prompt")
+                model = hello.get("model", "")
+                if not code and consent is not True:
+                    code = "LOCAL_CONSENT_DISABLED"
+                if not code and local_compute_opt_in is not True:
+                    code = "P2P_PROVIDER_COMPUTE_CONSENT_DISABLED"
+                if not code and (
+                    not isinstance(capability, str)
+                    or capability not in REASONING_CAPABILITIES
+                    or capability not in remote["capabilities"]
+                    or capability not in local_capabilities
+                    or reasoning_handler is None
+                ):
+                    code = "CAPABILITY_NOT_AVAILABLE"
+                if not code and (
+                    not isinstance(prompt, str) or not 1 <= len(prompt) <= 16000
+                    or not isinstance(model, str) or len(model) > 120
+                ):
+                    code = "P2P_REASONING_REQUEST_INVALID"
+
+                local_peer_id = _peer_text(host.get_id())
+                local_node_id, local_public_key = _node_identity(key)
+                if code:
+                    response_document = {
+                        "type": "reasoning.error",
+                        "protocol": "iaogpt-federation",
+                        "version": 1,
+                        "node_id": local_node_id,
+                        "public_key": local_public_key,
+                        "libp2p_peer_id": local_peer_id,
+                        "timestamp": time.time(),
+                        "request_id": request_id,
+                        "code": code,
+                    }
+                else:
+                    result = reasoning_handler({
+                        "prompt": prompt,
+                        "model": model,
+                        "request_id": request_id,
+                        "remote_node_id": remote["node_id"],
+                        "capability": capability,
+                    })
+                    if inspect.isawaitable(result):
+                        with trio.fail_after(65):
+                            result = await result
+                    if not isinstance(result, dict):
+                        raise ValueError("P2P_REASONING_HANDLER_INVALID_RESULT")
+                    response_document = {
+                        "type": "reasoning.response",
+                        "protocol": "iaogpt-federation",
+                        "version": 1,
+                        "node_id": local_node_id,
+                        "public_key": local_public_key,
+                        "libp2p_peer_id": local_peer_id,
+                        "timestamp": time.time(),
+                        "request_id": request_id,
+                        "result": str(result.get("content", ""))[:24000],
+                        "model": str(result.get("model", ""))[:120],
+                        "usage": result.get("usage") if isinstance(result.get("usage"), dict) else {},
+                    }
+                await _write_frame(stream, _sign_document(key, response_document))
+                return
             if consent is not True:
                 await _write_frame(stream, {"type": "error", "code": "LOCAL_CONSENT_DISABLED"})
                 return
