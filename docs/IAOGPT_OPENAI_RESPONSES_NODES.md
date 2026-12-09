@@ -85,8 +85,10 @@ libp2p entrante, registra `/iao/federation/1.0.0` y conecta el callback de
 razonamiento a un adaptador local directo, no al router federado. La escucha
 solo arranca si el operador configura `IAO_LIBP2P_CONSENT=true` y un adaptador
 local válido. Por defecto escucha en `/ip4/0.0.0.0/tcp/4001`; firewall, NAT,
-La dirección pública debe configurarse explícitamente mediante
+La publicación GPT en DHT solo se habilita si el operador configura
 `IAO_LIBP2P_ANNOUNCE_ADDRESSES` como multiaddrs IP/TCP globales verificables;
+sin esa configuración el nodo puede participar en Kademlia, pero no se anuncia
+como proveedor GPT.
 se rechazan direcciones wildcard, privadas y DNS. El operador sigue siendo
 responsable de firewall/NAT/port-forwarding y debe comprobar la alcanzabilidad
 desde otra red. Kademlia SERVER permite participar en el DHT; no prueba por sí
