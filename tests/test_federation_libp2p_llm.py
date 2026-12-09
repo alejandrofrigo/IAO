@@ -220,7 +220,7 @@ def test_native_request_submits_signed_compute_offer_before_reasoning(monkeypatc
         timeout_budgets.append(seconds) or nullcontext()
     )
     trio.current_time = lambda: next(clock)
-    trio.run = lambda awaitable: asyncio.run(awaitable)
+    trio.run = lambda async_fn: asyncio.run(async_fn())
     monkeypatch.setitem(sys.modules, "trio", trio)
 
     multiaddr = ModuleType("multiaddr")
