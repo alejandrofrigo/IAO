@@ -174,11 +174,17 @@ def request(provider: dict, messages: list[dict], timeout: float):
     )
     local_capabilities = [OFFER_CAPABILITY, CAPABILITY]
 
+    budget = min(max(float(timeout), 3.0), 60.0)
+
     async def exchange():
         host = new_host(key_pair=key_pair)
         async with host.run(listen_addrs=[]):
             last_error = None
+            deadline = trio.current_time() + budget
             for raw_addr in provider["multiaddrs"]:
+                remaining = deadline - trio.current_time()
+                if remaining <= 0:
+                    break
                 try:
                     address = raw_addr
                     if "/p2p/" in address:
@@ -190,7 +196,7 @@ def request(provider: dict, messages: list[dict], timeout: float):
                     info = info_from_p2p_addr(Multiaddr(address))
                     if str(info.peer_id) != peer_id:
                         continue
-                    with trio.fail_after(min(max(float(timeout), 3), 60)):
+                    with trio.fail_after(remaining):
                         host.get_peerstore().add_addrs(
                             info.peer_id, info.addrs, 300,
                         )
