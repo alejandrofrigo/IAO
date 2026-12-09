@@ -73,12 +73,12 @@ def _extract_text(payload: dict) -> str:
     return text
 
 
-def request(provider: dict, messages: list[dict], timeout: float = 25):
+def request(provider: dict, messages: list[dict], timeout: float = 25, *, api_key: str | None = None):
     """Call Responses API and return (text, reported_model)."""
     key_env = provider.get("key_env")
     if not isinstance(key_env, str) or not key_env or not key_env.replace("_", "").isalnum():
         raise ValueError("OpenAI API key environment reference is required")
-    api_key = os.environ.get(key_env, "")
+    api_key = api_key if api_key is not None else os.environ.get(key_env, "")
     if not api_key:
         raise RuntimeError("OpenAI API key is not configured")
     model = provider.get("model")
