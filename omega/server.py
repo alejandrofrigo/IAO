@@ -417,6 +417,36 @@ def main() -> None:
         audit_fn=fed_ledger.append,
         served=served_caps,
     )
+    # The public GPT API and native libp2p GPT-serving daemon share one
+    # durable node state/identity. Start only with explicit operator consent.
+    # The daemon uses a direct local adapter, never the federated router.
+    if os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }:
+        os.environ.setdefault("IAO_STATE_DIR", str(state.resolve()))
+
+        def _run_persistent_gpt_node() -> None:
+            try:
+                from omega.libp2p_gpt_node import main as run_gpt_node
+                run_gpt_node()
+            except Exception as exc:
+                # Keep the HTTP control plane alive; report failure without
+                # leaking credentials, prompts, or exception details.
+                sys.stderr.write(json.dumps({
+                    "event": "libp2p_gpt_node_failed",
+                    "error_type": type(exc).__name__,
+                }) + chr(10))
+
+        gpt_node_thread = threading.Thread(
+            target=_run_persistent_gpt_node,
+            name="iaogpt-libp2p-gpt-node",
+            daemon=True,
+        )
+        gpt_node_thread.start()
+        sys.stderr.write(json.dumps({
+            "event": "libp2p_gpt_node_starting",
+            "state_dir": str(state.resolve()),
+        }) + chr(10))
     fed_ledger.append(
         "system", "FEDERATION_NODE_READY", fed_node.node_id,
         capabilities=sorted(served_caps),
