@@ -4,6 +4,7 @@ on:
     paths:
       - "mobile/android/**"
       - "mobile/rust/edge-core/**"
+      - "tests/android_emulator_gpt_provider.py"
       - ".github/workflows/android-edge-client.yml"
   push:
     branches: [main, 'feat/**', 'fix/**', 'fix-*']
