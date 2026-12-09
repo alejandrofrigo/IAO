@@ -1598,6 +1598,9 @@ async fn run_swarm(
                                     let _ = write_bootstrap_cache(path, &bootstrap_addresses);
                                 }
                             }
+                            bootstrap_retry_states
+                                .entry(canonical.clone())
+                                .or_insert_with(|| BootstrapRetryState::after_attempt(Instant::now()));
                             if let Some((peer, _)) = canonical.rsplit_once("/p2p/") {
                                 if let Some(peer_component) = canonical.rsplit('/').next() {
                                     if let Ok(peer_id) = PeerId::from_str(peer_component) {
@@ -1631,6 +1634,19 @@ async fn run_swarm(
                                     discovered,
                                     peer_cache_path.as_ref(),
                                 );
+                                let peer_suffix = format!("/p2p/{peer}");
+                                let dormant_until = Instant::now() + Duration::from_secs(24 * 60 * 60);
+                                for address in bootstrap_addresses
+                                    .iter()
+                                    .filter(|address| address.ends_with(&peer_suffix))
+                                {
+                                    bootstrap_retry_states
+                                        .entry(address.clone())
+                                        .or_insert(BootstrapRetryState {
+                                            attempts: 0,
+                                            next_attempt: dormant_until,
+                                        });
+                                }
                             }
                         }
                     }
@@ -1775,12 +1791,16 @@ async fn run_swarm(
                         let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
-                        // A successful connection retires the retry timer for this
-                        // identity; it will be re-armed if the final connection closes.
-                        let peer_text = peer_id.to_string();
-                        bootstrap_retry_states.retain(|address, _| {
-                            !address.ends_with(&format!("/p2p/{peer_text}"))
-                        });
+                        // Keep the address but suppress retries while the peer is
+                        // connected. A final disconnect re-arms bounded backoff.
+                        let peer_suffix = format!("/p2p/{peer_id}");
+                        let dormant_until = Instant::now() + Duration::from_secs(24 * 60 * 60);
+                        for (address, state) in bootstrap_retry_states.iter_mut() {
+                            if address.ends_with(&peer_suffix) {
+                                state.attempts = 0;
+                                state.next_attempt = dormant_until;
+                            }
+                        }
                         // Kademlia needs the live transport address even when it is
                         // loopback/private (for LAN peers and deterministic local
                         // recovery tests). Keep this address only in the in-memory
