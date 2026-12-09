@@ -98,10 +98,25 @@ def providers(*, report_path: Path | None = None) -> list[dict]:
         if peer_id in seen_peers:
             continue
         seen_peers.add(peer_id)
+        # Bind every discovered dial address to the PeerID returned by the
+        # DHT. Bare IP/TCP addresses are incomplete libp2p dial targets, and
+        # a conflicting /p2p suffix must never be silently rewritten.
+        bound_addrs = []
+        for raw_addr in peer["multiaddrs"][:16]:
+            if not isinstance(raw_addr, str):
+                continue
+            if "/p2p/" in raw_addr:
+                if raw_addr.rsplit("/p2p/", 1)[-1] != peer_id:
+                    continue
+                bound_addrs.append(raw_addr)
+            else:
+                bound_addrs.append(raw_addr.rstrip("/") + "/p2p/" + peer_id)
+        if not bound_addrs:
+            continue
         result.append({
             "id": f"libp2p:{peer_id}:discovered",
             "peer_id": peer_id,
-            "multiaddrs": peer["multiaddrs"][:8],
+            "multiaddrs": bound_addrs[:8],
             "model": "IAOGPT-native-reasoning",
             "enabled": True,
             "priority": 50,

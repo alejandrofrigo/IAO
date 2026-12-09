@@ -82,7 +82,7 @@ def test_responses_extracts_text_from_output_items():
                 {"type": "output_text", "text": "Segunda"},
             ],
         }],
-    }) == "Primera\\nSegunda"
+    }) == "Primera\nSegunda"
 
 
 def test_responses_request_rejects_non_user_facing_output():
