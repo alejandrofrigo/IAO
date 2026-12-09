@@ -14,6 +14,7 @@ from tools.genesis.iaogpt_genesis import (
     verify_peer_announcement,
     _base58btc,
     _public_dialable_multiaddr,
+    _fetch_local_peer_announcement,
 )
 
 
@@ -172,3 +173,10 @@ def test_local_control_url_requires_literal_loopback_ip():
     with pytest.raises(ValueError, match="LOOPBACK"):
         _post_local_admission("http://192.0.2.1:8080", "x" * 40,
                               "/ip4/8.8.8.8/tcp/4100/p2p/peer")
+
+
+def test_local_identity_endpoint_must_be_loopback():
+    with pytest.raises(ValueError, match="LOOPBACK"):
+        _fetch_local_peer_announcement("http://node.example/fed/v1/identity")
+    with pytest.raises(ValueError, match="LOOPBACK"):
+        _fetch_local_peer_announcement("https://127.0.0.1/fed/v1/identity")
