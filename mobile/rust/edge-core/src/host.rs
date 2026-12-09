@@ -2130,7 +2130,8 @@ async fn run_swarm(
                             }
                         }
                     }
-                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::OutboundFailure { request_id, .. })) => {
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::OutboundFailure { peer, request_id, error })) => {
+                        eprintln!("IAOGPT_EDGE_OUTBOUND_FAILURE peer={peer} error={error:?}");
                         if let Some((_peer, reply)) = pending.remove(&request_id) { let _ = reply.send(Err(())); }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
