@@ -146,8 +146,10 @@ jobs:
           api-level: 35
           target: google_apis
           arch: x86_64
-          disable-animations: true
-          emulator-boot-timeout: 900
+          # Avoid the runner's post-boot input/keyevent calls: on TCG-only hosted runners
+          # they can hit a transient ADB broken pipe immediately after sys.boot_completed.
+          disable-animations: false
+          emulator-boot-timeout: 1200
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none ${{ steps.android_acceleration.outputs.emulator_acceleration }} -no-snapshot -wipe-data
           force-avd-creation: true
           # The action executes each newline-delimited script item through sh -c.
