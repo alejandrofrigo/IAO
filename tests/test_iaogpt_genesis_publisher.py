@@ -8,6 +8,7 @@ from tools.genesis.iaogpt_genesis import (
     canonical_json,
     create_manifest,
     network_id,
+    verify_manifest,
 )
 
 
@@ -37,7 +38,11 @@ def test_manifest_rejects_out_of_range_ttl(ttl):
 def test_manifest_verifier_requires_out_of_band_root_and_detects_tampering():
     key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
     manifest = create_manifest(key, ["https://discovery.example.net/iaogpt/genesis.json"], 3600)
-    root_hex = key.public_key().public_bytes_raw().hex()
+    from cryptography.hazmat.primitives import serialization
+    root_hex = key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    ).hex()
     verify_manifest(manifest, root_hex)
     with pytest.raises(ValueError, match="TRUSTED_ROOT_MISMATCH"):
         verify_manifest(manifest, "00" * 32)
