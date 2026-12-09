@@ -520,7 +520,8 @@ async def supervise_nodes(relays: list[str], control_url: str, interval: int,
     state_file.parent.mkdir(parents=True, exist_ok=True)
     try:
         saved = json.loads(state_file.read_text())
-        if (saved.get("schema") != "iaogpt-discovery-state" or saved.get("version") != 1
+        if (not isinstance(saved, dict)
+                or saved.get("schema") != "iaogpt-discovery-state" or saved.get("version") != 1
                 or not isinstance(saved.get("admitted_peer_ids"), list)
                 or any(not isinstance(peer, str) or not peer for peer in saved["admitted_peer_ids"])):
             raise ValueError("DISCOVERY_STATE_FILE_SCHEMA_INVALID")
