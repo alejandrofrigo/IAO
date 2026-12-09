@@ -116,16 +116,31 @@ pub fn verify_signed_genesis_manifest(
 
 fn valid_genesis_source(value: &str) -> bool {
     if value.starts_with("https://") {
+        if value.contains('?') || value.contains('#') {
+            return false;
+        }
         let authority = value.trim_start_matches("https://").split('/').next().unwrap_or("");
-        return !authority.is_empty()
-            && !authority.contains('@')
-            && !authority.contains('#')
-            && !authority.contains('?')
-            && !authority.eq_ignore_ascii_case("localhost")
-            && !authority.starts_with("127.")
-            && !authority.starts_with("10.")
-            && !authority.starts_with("192.168.")
-            && !authority.starts_with("169.254.");
+        if authority.is_empty() || authority.contains('@') || authority.starts_with('[') {
+            return false;
+        }
+        let host = authority.split(':').next().unwrap_or("").to_ascii_lowercase();
+        let labels: Vec<&str> = host.split('.').collect();
+        return labels.len() >= 2
+            && labels.iter().all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && label.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || byte == b'-'
+                    })
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+            })
+            && labels.iter().any(|label| label.bytes().any(|byte| byte.is_ascii_alphabetic()))
+            && !host.ends_with(".localhost")
+            && !host.ends_with(".local")
+            && !host.ends_with(".internal")
+            && !host.ends_with(".test")
+            && !host.ends_with(".invalid");
     }
     if let Some(name) = value.strip_prefix("dns+txt://") {
         return !name.is_empty()
