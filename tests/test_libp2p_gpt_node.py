@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+import sys
+from types import ModuleType, SimpleNamespace
+
+import pytest
+
+from omega.libp2p_gpt_node import _listen_addresses, build_runtime
+
+
+def test_gpt_node_requires_explicit_local_network_consent():
+    with pytest.raises(RuntimeError, match="P2P_LOCAL_CONSENT_REQUIRED"):
+        build_runtime(env={"IAO_LIBP2P_CONSENT": "false"})
+
+
+def test_gpt_node_requires_a_direct_local_model_adapter(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "libp2p", SimpleNamespace(new_host=lambda **_kw: object()))
+    identity_utils = ModuleType("libp2p.identity_utils")
+    identity_utils.create_identity_from_seed = lambda _seed: object()
+    identity_utils.load_identity = lambda _path: object()
+    identity_utils.save_identity = lambda _key, _path: None
+    monkeypatch.setitem(sys.modules, "libp2p.identity_utils", identity_utils)
+    monkeypatch.setattr("omega.libp2p_discovery._load_or_create_identity", lambda *_args: object())
+    monkeypatch.setattr("omega.federation_identity.load_or_create_key", lambda _path: object())
+    monkeypatch.setattr("omega.adapters.model.adapter_from_env", lambda _env: None)
+
+    with pytest.raises(RuntimeError, match="P2P_LOCAL_GPT_ADAPTER_REQUIRED"):
+        build_runtime(env={
+            "IAO_LIBP2P_CONSENT": "true",
+            "IAO_STATE_DIR": str(tmp_path),
+            "MODEL_ADAPTER": "openai-responses",
+        })
+
+
+def test_gpt_node_builds_with_direct_adapter_and_persistent_admission(monkeypatch, tmp_path):
+    host = object()
+    adapter = SimpleNamespace(model_id="gpt-local", chat=lambda _messages: "answer")
+    monkeypatch.setitem(sys.modules, "libp2p", SimpleNamespace(new_host=lambda **_kw: host))
+    identity_utils = ModuleType("libp2p.identity_utils")
+    identity_utils.create_identity_from_seed = lambda _seed: object()
+    identity_utils.load_identity = lambda _path: object()
+    identity_utils.save_identity = lambda _key, _path: None
+    monkeypatch.setitem(sys.modules, "libp2p.identity_utils", identity_utils)
+    monkeypatch.setattr("omega.libp2p_discovery._load_or_create_identity", lambda *_args: "transport-key")
+    monkeypatch.setattr("omega.federation_identity.load_or_create_key", lambda _path: "ed25519-key")
+    monkeypatch.setattr("omega.adapters.model.adapter_from_env", lambda _env: adapter)
+
+    built_host, built_adapter, identity_key, admission = build_runtime(env={
+        "IAO_LIBP2P_CONSENT": "true",
+        "IAO_STATE_DIR": str(tmp_path),
+        "MODEL_ADAPTER": "openai-responses",
+        "MODEL_ID": "gpt-local",
+        "OPENAI_API_KEY": "test-secret",
+    })
+    assert built_host is host
+    assert built_adapter is adapter
+    assert identity_key == "ed25519-key"
+    assert admission.database.endswith("edge-admission.sqlite3")
+
+
+def test_gpt_node_listen_addresses_are_bounded_and_validated():
+    assert _listen_addresses("/ip4/0.0.0.0/tcp/4001") == [
+        "/ip4/0.0.0.0/tcp/4001"
+    ]
+    assert len(_listen_addresses("/ip4/0.0.0.0/tcp/4001,/ip6/::/tcp/4001")) == 2
+    with pytest.raises(ValueError, match="P2P_LISTEN_ADDRESSES_INVALID"):
+        _listen_addresses("")
+    with pytest.raises(ValueError, match="P2P_LISTEN_ADDRESSES_INVALID"):
+        _listen_addresses(",".join(f"/ip4/0.0.0.0/tcp/{4000+i}" for i in range(9)))
