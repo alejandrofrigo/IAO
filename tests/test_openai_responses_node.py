@@ -53,7 +53,7 @@ def test_openai_responses_node_is_not_public_without_explicit_consent(monkeypatc
 def test_responses_model_adapter_calls_model_and_returns_metadata(monkeypatch):
     captured = {}
 
-    def fake_request(provider, messages, timeout, *, api_key=None):
+    def fake_request(provider, messages, timeout, *, api_key=None, function_tools=None, tool_executor=None):
         captured["messages"] = messages
         assert provider["model"] == "gpt-6.2-astra"
         assert api_key == "test-secret"
