@@ -209,8 +209,14 @@ class OpenAIResponsesModelAdapter:
         return f"OpenAIResponsesModelAdapter(model_id={self.model_id!r})"
 
     def chat_with_metadata(self, messages: list[dict[str, str]]) -> dict[str, Any]:
-        prepared = messages[-20:]
-        if (not prepared or prepared[-1].get("role") != "user"
+        # Never let a remote federation caller replace this node's system policy.
+        conversation = [
+            {"role": item.get("role"), "content": item.get("content")}
+            for item in messages[-20:]
+            if isinstance(item, dict) and item.get("role") in {"user", "assistant"}
+        ]
+        prepared = [{"role": "system", "content": SYSTEM_PROMPT}, *conversation]
+        if (not conversation or conversation[-1].get("role") != "user"
                 or sum(len(str(item.get("content", ""))) for item in prepared) > 40_000):
             raise ModelError("INVALID_PROMPT", 400)
         from omega.openai_responses import request as responses_request
