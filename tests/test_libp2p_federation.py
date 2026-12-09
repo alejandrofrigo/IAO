@@ -526,3 +526,160 @@ def test_reasoning_stream_rejects_when_provider_has_not_opted_into_compute(tmp_p
         "type": "error",
         "code": "P2P_PROVIDER_COMPUTE_CONSENT_DISABLED",
     }
+
+
+def test_one_shot_gpt_request_response_is_signed_and_replay_protected(monkeypatch):
+    import json
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from omega.libp2p_federation import (
+        DOMAIN, _canonical, _hello, _sign_document, make_stream_handler,
+    )
+
+    remote_key = Ed25519PrivateKey.generate()
+    local_key = Ed25519PrivateKey.generate()
+    remote_peer = "remote-rust-peer"
+    local_peer = "local-python-peer"
+    request_id = "1" * 32
+    hello = _hello(remote_key, remote_peer, ["llm.reasoning"], "a" * 64)
+    hello.pop("signature")
+    hello.update({
+        "type": "reasoning.request",
+        "request_id": request_id,
+        "capability": "llm.reasoning",
+        "prompt": "Explica la federación GPT",
+        "model": "gpt-test",
+    })
+    signed_request = _sign_document(remote_key, hello)
+    incoming = _canonical(signed_request)
+    framed = len(incoming).to_bytes(4, "big") + incoming
+
+    class Stream:
+        def __init__(self):
+            self.buffer = framed
+            self.writes = []
+            self.muxed_conn = SimpleNamespace(peer_id=remote_peer)
+
+        async def read(self, count):
+            chunk, self.buffer = self.buffer[:count], self.buffer[count:]
+            return chunk
+
+        async def write(self, data):
+            self.writes.append(data)
+
+        async def close(self):
+            return None
+
+    class Host:
+        def get_id(self):
+            return local_peer
+
+    calls = []
+
+    def reasoning_handler(request):
+        calls.append(request)
+        return {"content": "Respuesta GPT federada", "model": "gpt-test", "usage": {}}
+
+    monkeypatch.setitem(
+        sys.modules, "trio",
+        SimpleNamespace(fail_after=lambda _seconds: nullcontext()),
+    )
+    handler = make_stream_handler(
+        Host(), local_key, ["llm.reasoning"], consent=True,
+        local_compute_opt_in=True, reasoning_handler=reasoning_handler,
+    )
+
+    def decode_response(stream):
+        frame = stream.writes[-1]
+        size = int.from_bytes(frame[:4], "big")
+        return json.loads(frame[4:4 + size])
+
+    first_stream = Stream()
+    asyncio.run(handler(first_stream))
+    first_response = decode_response(first_stream)
+    signature = bytes.fromhex(first_response.pop("signature"))
+    local_key.public_key().verify(
+        signature, DOMAIN + _canonical(first_response),
+    )
+    assert first_response["type"] == "reasoning.response"
+    assert first_response["request_id"] == request_id
+    assert first_response["result"] == "Respuesta GPT federada"
+    assert calls[0]["remote_node_id"]
+
+    replay_stream = Stream()
+    asyncio.run(handler(replay_stream))
+    replay_response = decode_response(replay_stream)
+    replay_signature = bytes.fromhex(replay_response.pop("signature"))
+    local_key.public_key().verify(
+        replay_signature, DOMAIN + _canonical(replay_response),
+    )
+    assert replay_response["type"] == "reasoning.error"
+    assert replay_response["code"] == "P2P_REQUEST_REPLAY"
+    assert len(calls) == 1
+
+
+def test_one_shot_gpt_request_requires_provider_compute_consent(monkeypatch):
+    import json
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from omega.libp2p_federation import (
+        DOMAIN, _canonical, _hello, _sign_document, make_stream_handler,
+    )
+
+    remote_key = Ed25519PrivateKey.generate()
+    local_key = Ed25519PrivateKey.generate()
+    remote_peer = "remote-rust-peer"
+    request = _hello(remote_key, remote_peer, ["llm.reasoning"], "b" * 64)
+    request.pop("signature")
+    request.update({
+        "type": "reasoning.request",
+        "request_id": "2" * 32,
+        "capability": "llm.reasoning",
+        "prompt": "No debe ejecutarse",
+        "model": "gpt-test",
+    })
+    raw = _canonical(_sign_document(remote_key, request))
+    framed = len(raw).to_bytes(4, "big") + raw
+
+    class Stream:
+        def __init__(self):
+            self.buffer = framed
+            self.writes = []
+            self.muxed_conn = SimpleNamespace(peer_id=remote_peer)
+
+        async def read(self, count):
+            chunk, self.buffer = self.buffer[:count], self.buffer[count:]
+            return chunk
+
+        async def write(self, data):
+            self.writes.append(data)
+
+        async def close(self):
+            return None
+
+    class Host:
+        def get_id(self):
+            return "local-python-peer"
+
+    def forbidden_handler(_request):
+        raise AssertionError("compute-disabled provider ran GPT inference")
+
+    monkeypatch.setitem(
+        sys.modules, "trio",
+        SimpleNamespace(fail_after=lambda _seconds: nullcontext()),
+    )
+    handler = make_stream_handler(
+        Host(), local_key, ["llm.reasoning"], consent=True,
+        local_compute_opt_in=False, reasoning_handler=forbidden_handler,
+    )
+    stream = Stream()
+    asyncio.run(handler(stream))
+    frame = stream.writes[-1]
+    size = int.from_bytes(frame[:4], "big")
+    response = json.loads(frame[4:4 + size])
+    signature = bytes.fromhex(response.pop("signature"))
+    local_key.public_key().verify(signature, DOMAIN + _canonical(response))
+    assert response["type"] == "reasoning.error"
+    assert response["code"] == "P2P_PROVIDER_COMPUTE_CONSENT_DISABLED"
