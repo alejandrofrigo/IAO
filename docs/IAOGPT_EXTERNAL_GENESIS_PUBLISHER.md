@@ -54,6 +54,27 @@ python tools/genesis/iaogpt_genesis.py publish \
 Replace example endpoints with real, independently operated services. These
 commands are instructions only; they do not imply that publication has occurred.
 
+## Discover a published genesis
+
+A joining node can query multiple independent Nostr relays and retrieve the
+announced manifest through one or more HTTPS IPFS gateways. The trusted root
+must already be pinned by the installer or another authenticated channel:
+
+```bash
+python tools/genesis/iaogpt_genesis.py discover \
+  --trusted-root-public-key <64-hex-root-public-key> \
+  --relay wss://relay-one.example \
+  --relay wss://relay-two.example \
+  --gateway https://ipfs.io \
+  --gateway https://dweb.link
+```
+
+The client validates the Nostr event ID/signature, announcement schema and
+network identifier, manifest digest, manifest Ed25519 signature, protocol,
+expiry, and source bounds. Relay and gateway responses are untrusted hints.
+This command retrieves a valid genesis manifest; it does not yet resolve the
+manifest's secondary discovery sources or connect to a libp2p peer.
+
 ## Trust and security contract
 
 - Manifest signatures use Ed25519, canonical JSON, and the same domain separator
