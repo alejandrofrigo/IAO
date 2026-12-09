@@ -54,6 +54,7 @@ def providers(*, report_path: Path | None = None) -> list[dict]:
             or not isinstance(report.get("peers"), list)):
         return []
     result = []
+    seen_peers = set()
     for peer in report["peers"][:MAX_PEERS]:
         if (not isinstance(peer, dict)
                 or peer.get("status") != "PROTOCOL_VERIFIED"
@@ -76,8 +77,10 @@ def providers(*, report_path: Path | None = None) -> list[dict]:
         ]
         if not addrs:
             continue
+        seen_peers.add(peer["peer_id"])
         result.append({
             "id": f"libp2p:{peer['peer_id']}:reasoning",
+            "discovery_status": "PROTOCOL_VERIFIED",
             "peer_id": peer["peer_id"],
             "multiaddrs": addrs[:8],
             "model": "IAOGPT-native-reasoning",
@@ -86,6 +89,27 @@ def providers(*, report_path: Path | None = None) -> list[dict]:
             "transport": "federation-libp2p",
             "network_transport": "libp2p",
         })
+    from omega.libp2p_discovery import load_gpt_provider_candidates
+    candidate_path = state / "federation" / "libp2p" / "gpt-provider-candidates.json"
+    for peer in load_gpt_provider_candidates(candidate_path):
+        peer_id = peer["peer_id"]
+        if peer_id in seen_peers:
+            continue
+        seen_peers.add(peer_id)
+        result.append({
+            "id": f"libp2p:{peer_id}:discovered",
+            "peer_id": peer_id,
+            "multiaddrs": peer["multiaddrs"][:8],
+            "model": "IAOGPT-native-reasoning",
+            "enabled": True,
+            "priority": 50,
+            "transport": "federation-libp2p",
+            "network_transport": "libp2p",
+            "discovery_status": "DISCOVERED_UNVERIFIED",
+            "negotiated_capabilities": [],
+        })
+        if len(result) >= MAX_PEERS:
+            break
     return result
 
 
