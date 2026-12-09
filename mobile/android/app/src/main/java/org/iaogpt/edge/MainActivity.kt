@@ -24,10 +24,23 @@ class MainActivity : Activity() {
     private lateinit var identity: EdgeIdentityStore
     private lateinit var transport: RustEdgeP2PTransport
     private lateinit var peerStatus: TextView
+    private lateinit var gptTranscript: TextView
     private var statusReceiverRegistered = false
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == EdgeNodeService.ACTION_GPT_RESULT) {
+                val error = intent.getStringExtra(EdgeNodeService.EXTRA_ERROR)
+                val answer = intent.getStringExtra(EdgeNodeService.EXTRA_GPT_ANSWER)
+                val peer = intent.getStringExtra(EdgeNodeService.EXTRA_GPT_PEER_ID).orEmpty()
+                runOnUiThread {
+                    gptTranscript.append(
+                        if (error != null) "\nIAOGPT · $peer · Error: $error"
+                        else "\nIAOGPT · $peer\n${answer.orEmpty()}"
+                    )
+                }
+                return
+            }
             if (intent?.action != EdgeNodeService.ACTION_STATUS) return
             val error = intent.getStringExtra(EdgeNodeService.EXTRA_ERROR)
             val message = intent.getStringExtra(EdgeNodeService.EXTRA_MESSAGE)
@@ -99,6 +112,50 @@ class MainActivity : Activity() {
             setSingleLine(true)
         }
         peerStatus = TextView(this).apply { textSize = 13f }
+
+        val gptTitle = TextView(this).apply {
+            text = "Conversación GPT federada"
+            textSize = 19f
+        }
+        val gptPrompt = EditText(this).apply {
+            hint = "Escribe un mensaje para el nodo GPT remoto"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 2
+        }
+        val gptModel = EditText(this).apply {
+            hint = "Modelo remoto (opcional)"
+            setSingleLine(true)
+        }
+        gptTranscript = TextView(this).apply {
+            text = "Las respuestas remotas aparecerán aquí. Requiere consentimiento de red y un peer conectado."
+            textSize = 14f
+        }
+        val askRemoteGpt = Button(this).apply {
+            text = "Enviar mensaje al nodo GPT"
+            setOnClickListener {
+                try {
+                    check(participation.isNetworkConsentActive()) {
+                        "EDGE_SIGNED_NETWORK_CONSENT_REQUIRED"
+                    }
+                    val enteredAddress = peerAddress.text.toString().trim()
+                    val peerId = enteredAddress.substringAfterLast("/p2p/").trim()
+                    require(peerId.isNotBlank() && peerId != enteredAddress) {
+                        "Conecta primero un peer e introduce su multiaddress /p2p/PeerID."
+                    }
+                    val prompt = gptPrompt.text.toString().trim()
+                    require(prompt.isNotBlank() && prompt.length <= 16000) {
+                        "El mensaje debe contener entre 1 y 16.000 caracteres."
+                    }
+                    gptTranscript.append("\nTú → $peerId\n$prompt")
+                    EdgeNodeService.requestGptReasoning(
+                        this@MainActivity, peerId, prompt, gptModel.text.toString().trim()
+                    )
+                    gptPrompt.text.clear()
+                } catch (failure: Exception) {
+                    gptTranscript.append("\nNo se pudo enviar: ${failure.message ?: "error"}")
+                }
+            }
+        }
         fun refreshPeerStatus() {
             val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
                 ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -260,6 +317,11 @@ class MainActivity : Activity() {
             addView(enable)
             addView(peerAddress)
             addView(connectPeer)
+            addView(gptTitle)
+            addView(gptModel)
+            addView(gptPrompt)
+            addView(askRemoteGpt)
+            addView(gptTranscript)
             addView(inspectNode)
             addView(peerStatus)
             addView(disable)
