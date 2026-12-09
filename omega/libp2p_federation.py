@@ -512,6 +512,10 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                     or not isinstance(prompt, str) or not 1 <= len(prompt) <= 16000):
                 await _write_frame(stream, {"type": "error", "code": "CAPABILITY_NOT_AVAILABLE"})
                 return
+            # Discovery and a signed handshake prove identity, not permission
+            # to consume this node's inference budget. Require a live, locally
+            # admitted compute offer with explicit compute_opt_in.
+            require_active_compute_peer(remote, admission_registry)
             result = reasoning_handler({
                 "prompt": prompt,
                 "model": str(request.get("model", ""))[:120],
@@ -666,6 +670,31 @@ async def submit_edge_revocation(
             await stream.close()
         except Exception:
             pass
+
+
+def require_active_compute_peer(attestation: dict[str, Any], admission_registry: Any) -> dict[str, Any]:
+    """Require a current, explicitly compute-opted-in lease for remote reasoning."""
+    if admission_registry is None:
+        raise ValueError("P2P_REASONING_PEER_ADMISSION_REQUIRED")
+    try:
+        public = bytes.fromhex(attestation["public_key"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("P2P_REASONING_PEER_IDENTITY_INVALID") from exc
+    if len(public) != 32:
+        raise ValueError("P2P_REASONING_PEER_IDENTITY_INVALID")
+    node_id = hashlib.sha256(public).hexdigest()
+    admission = admission_registry.get(node_id)
+    resources = admission.get("granted_resources", {}) if isinstance(admission, dict) else {}
+    if (not isinstance(admission, dict)
+            or admission.get("node_id") != node_id
+            or admission.get("status") != "ACTIVE_LIMITED"
+            or admission.get("role") not in {"compute", "hybrid"}
+            or admission.get("lease_expires_at", 0) <= int(time.time())
+            or admission.get("compute_opt_in") is not True
+            or resources.get("cpu_percent", 0) < 1
+            or resources.get("memory_bytes", 0) < 1):
+        raise ValueError("P2P_REASONING_PEER_NOT_AUTHORIZED_FOR_COMPUTE")
+    return admission
 
 
 def require_active_storage_peer(attestation: dict[str, Any], admission_registry: Any) -> dict[str, Any]:
