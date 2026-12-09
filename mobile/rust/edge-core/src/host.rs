@@ -382,9 +382,13 @@ impl EdgeNode {
             state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
         };
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        tx.send(HostCommand::FindProviders { key, reply: reply_tx })
-            .map_err(|_| EdgeNodeError::DialFailed)?;
-        reply_rx.recv_timeout(Duration::from_secs(30))
+        tx.send(HostCommand::FindProviders {
+            key,
+            reply: reply_tx,
+        })
+        .map_err(|_| EdgeNodeError::DialFailed)?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(30))
             .map_err(|_| EdgeNodeError::DialFailed)?
             .map_err(|_| EdgeNodeError::DialFailed)
     }
@@ -541,7 +545,7 @@ impl EdgeNode {
         prompt: String,
         model: String,
     ) -> Result<String, EdgeNodeError> {
-        use ed25519_dalek::{Signer, Verifier, SigningKey, Signature, VerifyingKey};
+        use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
         use sha2::{Digest, Sha256};
         use std::collections::BTreeMap;
         use std::time::{SystemTime, UNIX_EPOCH};
@@ -551,7 +555,9 @@ impl EdgeNode {
             return Err(EdgeNodeError::DialFailed);
         }
         let seed: Zeroizing<[u8; 32]> = Zeroizing::new(
-            self.identity_seed.as_slice().try_into()
+            self.identity_seed
+                .as_slice()
+                .try_into()
                 .map_err(|_| EdgeNodeError::InvalidIdentitySeed)?,
         );
         let signing_key = SigningKey::from_bytes(&*seed);
@@ -561,8 +567,12 @@ impl EdgeNode {
         transport_seed.zeroize();
         let transport_key = transport_key_result.map_err(|_| EdgeNodeError::InvalidIdentitySeed)?;
         let local_peer_id = transport_key.public().to_peer_id().to_string();
-        let running_peer_id = self.state.lock()
-            .map_err(|_| EdgeNodeError::NotRunning)?.peer_id.clone();
+        let running_peer_id = self
+            .state
+            .lock()
+            .map_err(|_| EdgeNodeError::NotRunning)?
+            .peer_id
+            .clone();
         if running_peer_id != local_peer_id {
             return Err(EdgeNodeError::DialFailed);
         }
@@ -571,22 +581,33 @@ impl EdgeNode {
         let mut request_id_bytes = [0u8; 16];
         getrandom::getrandom(&mut nonce).map_err(|_| EdgeNodeError::DialFailed)?;
         getrandom::getrandom(&mut request_id_bytes).map_err(|_| EdgeNodeError::DialFailed)?;
-        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)
-            .map_err(|_| EdgeNodeError::DialFailed)?.as_secs() as i64;
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| EdgeNodeError::DialFailed)?
+            .as_secs() as i64;
         let digest = Sha256::digest(public_key);
         let mut request = BTreeMap::<String, serde_json::Value>::new();
         request.insert("type".into(), serde_json::json!("reasoning.request"));
         request.insert("protocol".into(), serde_json::json!("iaogpt-federation"));
         request.insert("version".into(), serde_json::json!(1));
-        request.insert("node_id".into(), serde_json::json!(hex_encode(&digest[..8])));
-        request.insert("public_key".into(), serde_json::json!(hex_encode(&public_key)));
+        request.insert(
+            "node_id".into(),
+            serde_json::json!(hex_encode(&digest[..8])),
+        );
+        request.insert(
+            "public_key".into(),
+            serde_json::json!(hex_encode(&public_key)),
+        );
         request.insert("libp2p_peer_id".into(), serde_json::json!(local_peer_id));
         request.insert("nonce".into(), serde_json::json!(hex_encode(&nonce)));
         request.insert("timestamp".into(), serde_json::json!(timestamp));
         request.insert("consent".into(), serde_json::json!(true));
         request.insert("capabilities".into(), serde_json::json!(["llm.reasoning"]));
         request.insert("lease_seconds".into(), serde_json::json!(3600));
-        request.insert("request_id".into(), serde_json::json!(hex_encode(&request_id_bytes)));
+        request.insert(
+            "request_id".into(),
+            serde_json::json!(hex_encode(&request_id_bytes)),
+        );
         request.insert("capability".into(), serde_json::json!("llm.reasoning"));
         request.insert("prompt".into(), serde_json::json!(prompt));
         request.insert("model".into(), serde_json::json!(model));
@@ -594,53 +615,88 @@ impl EdgeNode {
         let mut signed_payload = b"IAOGPT_LIBP2P_FEDERATION_V1\0".to_vec();
         signed_payload.extend_from_slice(&canonical);
         let request_signature = signing_key.sign(&signed_payload);
-        request.insert("signature".into(), serde_json::json!(hex_encode(&request_signature.to_bytes())));
+        request.insert(
+            "signature".into(),
+            serde_json::json!(hex_encode(&request_signature.to_bytes())),
+        );
 
-        let request_json = serde_json::to_string(&request).map_err(|_| EdgeNodeError::DialFailed)?;
+        let request_json =
+            serde_json::to_string(&request).map_err(|_| EdgeNodeError::DialFailed)?;
         let envelope_json = self.request_peer(peer_id.clone(), request_json)?;
-        let envelope: serde_json::Value = serde_json::from_str(&envelope_json)
-            .map_err(|_| EdgeNodeError::DialFailed)?;
-        let authenticated_peer_id = envelope.get("peer_id").and_then(|value| value.as_str())
+        let envelope: serde_json::Value =
+            serde_json::from_str(&envelope_json).map_err(|_| EdgeNodeError::DialFailed)?;
+        let authenticated_peer_id = envelope
+            .get("peer_id")
+            .and_then(|value| value.as_str())
             .ok_or(EdgeNodeError::DialFailed)?;
         if authenticated_peer_id != peer_id {
             return Err(EdgeNodeError::DialFailed);
         }
-        let response_signed = envelope.get("response").cloned().ok_or(EdgeNodeError::DialFailed)?;
+        let response_signed = envelope
+            .get("response")
+            .cloned()
+            .ok_or(EdgeNodeError::DialFailed)?;
         let mut response_unsigned = response_signed.clone();
-        let signature_hex = response_unsigned.as_object_mut()
+        let signature_hex = response_unsigned
+            .as_object_mut()
             .and_then(|object| object.remove("signature"))
             .and_then(|value| value.as_str().map(str::to_owned))
             .ok_or(EdgeNodeError::DialFailed)?;
-        let response_canonical = serde_json::to_vec(&response_unsigned)
-            .map_err(|_| EdgeNodeError::DialFailed)?;
-        let response_object = response_unsigned.as_object().ok_or(EdgeNodeError::DialFailed)?;
-        let public_hex = response_object.get("public_key").and_then(|value| value.as_str())
+        let response_canonical =
+            serde_json::to_vec(&response_unsigned).map_err(|_| EdgeNodeError::DialFailed)?;
+        let response_object = response_unsigned
+            .as_object()
+            .ok_or(EdgeNodeError::DialFailed)?;
+        let public_hex = response_object
+            .get("public_key")
+            .and_then(|value| value.as_str())
             .ok_or(EdgeNodeError::DialFailed)?;
         let provider_public: [u8; 32] = hex_decode(public_hex)?;
         let signature_bytes: [u8; 64] = hex_decode(&signature_hex)?;
-        let verifying_key = VerifyingKey::from_bytes(&provider_public)
-            .map_err(|_| EdgeNodeError::DialFailed)?;
-        let mut response_payload = b"IAOGPT_LIBP2P_FEDERATION_V1\\0".to_vec();
+        let verifying_key =
+            VerifyingKey::from_bytes(&provider_public).map_err(|_| EdgeNodeError::DialFailed)?;
+        let mut response_payload = b"IAOGPT_LIBP2P_FEDERATION_V1\0".to_vec();
         response_payload.extend_from_slice(&response_canonical);
-        verifying_key.verify(&response_payload, &Signature::from_bytes(&signature_bytes))
+        verifying_key
+            .verify(&response_payload, &Signature::from_bytes(&signature_bytes))
             .map_err(|_| EdgeNodeError::DialFailed)?;
 
         let provider_digest = Sha256::digest(provider_public);
         let expected_provider_node_id = hex_encode(&provider_digest[..8]);
-        let response_peer_id = response_object.get("libp2p_peer_id").and_then(|value| value.as_str());
-        let response_node_id = response_object.get("node_id").and_then(|value| value.as_str());
-        let response_request_id = response_object.get("request_id").and_then(|value| value.as_str());
-        let response_request_nonce = response_object.get("request_nonce").and_then(|value| value.as_str());
+        let response_peer_id = response_object
+            .get("libp2p_peer_id")
+            .and_then(|value| value.as_str());
+        let response_node_id = response_object
+            .get("node_id")
+            .and_then(|value| value.as_str());
+        let response_request_id = response_object
+            .get("request_id")
+            .and_then(|value| value.as_str());
+        let response_request_nonce = response_object
+            .get("request_nonce")
+            .and_then(|value| value.as_str());
         let expected_request_nonce = request.get("nonce").and_then(|value| value.as_str());
-        let response_nonce = response_object.get("nonce").and_then(|value| value.as_str())
+        let response_nonce = response_object
+            .get("nonce")
+            .and_then(|value| value.as_str())
             .ok_or(EdgeNodeError::DialFailed)?;
         let _: [u8; 32] = hex_decode(response_nonce)?;
-        let response_timestamp = response_object.get("timestamp").and_then(|value| value.as_i64())
+        let response_timestamp = response_object
+            .get("timestamp")
+            .and_then(|value| value.as_i64())
             .ok_or(EdgeNodeError::DialFailed)?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH)
-            .map_err(|_| EdgeNodeError::DialFailed)?.as_secs() as i64;
-        if response_object.get("protocol").and_then(|value| value.as_str()) != Some("iaogpt-federation")
-            || response_object.get("version").and_then(|value| value.as_u64()) != Some(1)
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| EdgeNodeError::DialFailed)?
+            .as_secs() as i64;
+        if response_object
+            .get("protocol")
+            .and_then(|value| value.as_str())
+            != Some("iaogpt-federation")
+            || response_object
+                .get("version")
+                .and_then(|value| value.as_u64())
+                != Some(1)
             || response_peer_id != Some(authenticated_peer_id)
             || response_node_id != Some(expected_provider_node_id.as_str())
             || response_request_id != request.get("request_id").and_then(|value| value.as_str())
@@ -655,19 +711,31 @@ impl EdgeNode {
             let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
             state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
         };
-        admit_tx.send(HostCommand::AdmitPeer(authenticated_peer_id.to_owned()))
+        admit_tx
+            .send(HostCommand::AdmitPeer(authenticated_peer_id.to_owned()))
             .map_err(|_| EdgeNodeError::DialFailed)?;
 
         match response_object.get("type").and_then(|value| value.as_str()) {
             Some("reasoning.response") => {
-                if response_object.get("consent").and_then(|value| value.as_bool()) != Some(true)
-                    || !response_object.get("capabilities").and_then(|value| value.as_array())
-                        .map(|values| values.iter().any(|value| value.as_str() == Some("llm.reasoning")))
+                if response_object
+                    .get("consent")
+                    .and_then(|value| value.as_bool())
+                    != Some(true)
+                    || !response_object
+                        .get("capabilities")
+                        .and_then(|value| value.as_array())
+                        .map(|values| {
+                            values
+                                .iter()
+                                .any(|value| value.as_str() == Some("llm.reasoning"))
+                        })
                         .unwrap_or(false)
                 {
                     return Err(EdgeNodeError::DialFailed);
                 }
-                let result = response_object.get("result").and_then(|value| value.as_str())
+                let result = response_object
+                    .get("result")
+                    .and_then(|value| value.as_str())
                     .ok_or(EdgeNodeError::DialFailed)?;
                 if result.is_empty() || result.len() > 24000 {
                     return Err(EdgeNodeError::DialFailed);
@@ -1338,8 +1406,12 @@ fn hex_decode<const N: usize>(value: &str) -> Result<[u8; N], EdgeNodeError> {
     }
     let mut output = [0u8; N];
     for (index, chunk) in value.as_bytes().chunks_exact(2).enumerate() {
-        let high = (chunk[0] as char).to_digit(16).ok_or(EdgeNodeError::DialFailed)? as u8;
-        let low = (chunk[1] as char).to_digit(16).ok_or(EdgeNodeError::DialFailed)? as u8;
+        let high = (chunk[0] as char)
+            .to_digit(16)
+            .ok_or(EdgeNodeError::DialFailed)? as u8;
+        let low = (chunk[1] as char)
+            .to_digit(16)
+            .ok_or(EdgeNodeError::DialFailed)? as u8;
         output[index] = (high << 4) | low;
     }
     Ok(output)
@@ -1479,7 +1551,13 @@ fn dial_provider_records(
 
     // Provider records are untrusted hints. Only dial globally routable addresses;
     // the signed GPT response is still required before the peer is admitted.
-    let records = swarm.behaviour_mut().dht.store_mut().providers(key).cloned().collect::<Vec<_>>();
+    let records = swarm
+        .behaviour_mut()
+        .dht
+        .store_mut()
+        .providers(key)
+        .cloned()
+        .collect::<Vec<_>>();
     let mut dialable = HashSet::new();
     for record in records {
         if dialable.len() >= 16 {
@@ -1509,7 +1587,9 @@ fn dial_provider_records(
         }
         if !addresses.is_empty() {
             let provider = record.provider.clone();
-            let options = DialOpts::peer_id(provider.clone()).addresses(addresses).build();
+            let options = DialOpts::peer_id(provider.clone())
+                .addresses(addresses)
+                .build();
             let _ = swarm.dial(options);
             dialable.insert(provider);
         }
@@ -1522,7 +1602,11 @@ fn gpt_provider_content_key(network_id: &str) -> Result<Vec<u8>, EdgeNodeError> 
     if !(3..=64).contains(&bytes.len())
         || !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit()
         || !bytes[1..].iter().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'.' || *byte == b'_' || *byte == b'-'
+            byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || *byte == b'.'
+                || *byte == b'_'
+                || *byte == b'-'
         })
     {
         return Err(EdgeNodeError::DialFailed);
