@@ -1585,6 +1585,7 @@ fn dial_provider_records(
         if !addresses.is_empty() {
             let provider = record.provider.clone();
             let options = DialOpts::peer_id(provider.clone())
+                .condition(PeerCondition::DisconnectedAndNotDialing)
                 .addresses(addresses)
                 .build();
             let _ = swarm.dial(options);
@@ -1922,7 +1923,7 @@ async fn run_swarm(
             }
         }
         if let Ok(address) = Multiaddr::from_str(cached) {
-            let _ = swarm.dial(address);
+            dial_peer_once(&mut swarm, address);
         }
     }
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
@@ -1969,7 +1970,7 @@ async fn run_swarm(
                         }
                     }
                     if let Ok(address) = Multiaddr::from_str(&discovered) {
-                        let _ = swarm.dial(address);
+                        dial_peer_once(&mut swarm, address);
                         if let Some(state) = bootstrap_retry_states.get_mut(&discovered) {
                             state.defer_after_failure(now);
                         }
@@ -1989,7 +1990,7 @@ async fn run_swarm(
                 let mut attempted_dial = false;
                 for cached in due {
                     if let Ok(address) = Multiaddr::from_str(&cached) {
-                        let _ = swarm.dial(address);
+                        dial_peer_once(&mut swarm, address);
                         attempted_dial = true;
                     }
                     if let Some(state) = bootstrap_retry_states.get_mut(&cached) {
@@ -2020,7 +2021,7 @@ async fn run_swarm(
                 match command {
                     Some(HostCommand::Stop) | None => break,
                     Some(HostCommand::Dial(address)) => {
-                        if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
+                        if let Ok(address) = Multiaddr::from_str(&address) { dial_peer_once(&mut swarm, address); }
                     }
                     Some(HostCommand::Bootstrap(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) {
@@ -2047,7 +2048,7 @@ async fn run_swarm(
                                     }
                                 }
                             }
-                            let _ = swarm.dial(address);
+                            dial_peer_once(&mut swarm, address);
                         }
                     }
                     Some(HostCommand::EnableRelay(address)) => {
