@@ -148,6 +148,9 @@ def _record_federated_successes(results, messages=None):
 
 
 def _request(provider, messages, timeout):
+    if provider.get("transport") == "openai-responses":
+        from omega.openai_responses import request as responses_request
+        return responses_request(provider, messages, timeout)
     if provider.get("transport") == "federation-pinned-https":
         from omega.federation_llm import request as federated_request
         return federated_request(provider, messages, timeout)
