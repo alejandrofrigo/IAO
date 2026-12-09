@@ -106,7 +106,11 @@ Configuración mínima del operador en el gestor de secretos/entorno del host:
 `MODEL_PROVIDER=openai-responses`, `MODEL_ID=<modelo habilitado>` y
 `OPENAI_API_KEY`. Opcionalmente configura `IAO_LIBP2P_BOOTSTRAP_PEERS` (lista
 separada por comas; si se omite se usan los bootstrap predeterminados) y
-`IAO_LIBP2P_ANNOUNCE_ADDRESSES` (multiaddrs IP/TCP públicas del host). La unidad
+`IAO_LIBP2P_ANNOUNCE_ADDRESSES` (multiaddrs IP/TCP públicas del host) y
+`IAO_NETWORK_ID` (identificador de red validado; por defecto
+`iaogpt-mainnet-v1`). Los consumidores pueden usar
+`find_gpt_providers(dht, network_id)` para recuperar candidatos; esos resultados
+permanecen `DISCOVERED_UNVERIFIED` y no otorgan permisos. La unidad
 systemd usa `/etc/iaogpt/edge.env`; no se deben guardar claves en el repositorio.
 
 ## Qué prueba cada nivel
@@ -117,7 +121,7 @@ systemd usa `/etc/iaogpt/edge.env`; no se deben guardar claves en el repositorio
 - La ruta de publicación/consumo HTTP GPT entre peers sigue pendiente: falta
   montar el endpoint en el servidor y exigir autenticación criptográfica por
   solicitud ligada al peer admitido y a su concesión de capacidad.
-- El daemon persistente de escucha, el callback GPT local, la participación Kademlia SERVER y la conexión a bootstrap peers están implementados en el repositorio, con admisión explícita de cómputo. Todavía no se han ejecutado en dos hosts independientes ni verificado su dirección pública, firewall/NAT, descubrimiento exterior o intercambio GPT. La dirección pública anunciada es una afirmación del operador y requiere verificación desde otra red. La respuesta viaja por el stream libp2p autenticado; no debe describirse como una respuesta con firma Ed25519 independiente.
+- El daemon persistente de escucha, el callback GPT local, la participación Kademlia SERVER, la conexión a bootstrap peers y la publicación/consulta de proveedores GPT versionados están implementados en el repositorio, con admisión explícita de cómputo. Todavía no se han ejecutado en dos hosts independientes ni verificado su dirección pública, firewall/NAT, descubrimiento exterior o intercambio GPT. La dirección pública anunciada es una afirmación del operador y requiere verificación desde otra red. Los registros de proveedores DHT son pistas no confiables, nunca una admisión. La respuesta viaja por el stream libp2p autenticado; no debe describirse como una respuesta con firma Ed25519 independiente.
 - Un intercambio federado real requiere dos hosts independientes, dos identidades Ed25519 distintas, direcciones alcanzables, descubrimiento/anuncio, handshake autenticado, consentimiento de ambos operadores, admisión de cómputo en el nodo receptor y una tarea y respuesta verificadas en ambas direcciones. El código y los tests unitarios no sustituyen esa prueba de red.
 - La disponibilidad del modelo GPT sigue dependiendo de OpenAI si ese nodo
   eligió OpenAI como proveedor de inferencia. Para evitar esa dependencia, el
