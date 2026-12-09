@@ -18,7 +18,7 @@ use crate::{
 use futures::StreamExt;
 use libp2p::{
     autonat, dcutr, identify, identity, kad, mdns, noise, ping, relay, request_response,
-    swarm::{NetworkBehaviour, SwarmEvent},
+    swarm::{dial_opts::DialOpts, NetworkBehaviour, SwarmEvent},
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
 use std::path::PathBuf;
@@ -1468,6 +1468,42 @@ fn write_bootstrap_cache(path: &PathBuf, addresses: &[String]) -> bool {
     fs::rename(&temp_path, path).is_ok()
 }
 
+fn dial_provider_records(
+    swarm: &mut Swarm<EdgeBehaviour>,
+    key: &kad::RecordKey,
+    discovered: &HashSet<PeerId>,
+) {
+    use libp2p::kad::store::RecordStore;
+
+    // Provider records are untrusted hints. Only dial globally routable addresses;
+    // the signed GPT response is still required before the peer is admitted.
+    let records = swarm.behaviour().dht.store().providers(key);
+    for record in records {
+        if !discovered.contains(&record.provider) {
+            continue;
+        }
+        let mut addresses = Vec::new();
+        for advertised in record.addresses {
+            let Some(canonical) = discovered_peer_address(&advertised, &record.provider) else {
+                continue;
+            };
+            let Some((transport, _)) = canonical.rsplit_once("/p2p/") else {
+                continue;
+            };
+            let Ok(address) = Multiaddr::from_str(transport) else {
+                continue;
+            };
+            if !addresses.contains(&address) {
+                addresses.push(address);
+            }
+        }
+        if !addresses.is_empty() {
+            let options = DialOpts::peer_id(record.provider).addresses(addresses).build();
+            let _ = swarm.dial(options);
+        }
+    }
+}
+
 fn gpt_provider_content_key(network_id: &str) -> Result<Vec<u8>, EdgeNodeError> {
     let bytes = network_id.as_bytes();
     if !(3..=64).contains(&bytes.len())
@@ -2002,12 +2038,13 @@ async fn run_swarm(
                         if let Some((_peer, reply)) = pending.remove(&request_id) { let _ = reply.send(Err(())); }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
-                        id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FoundProviders { providers, .. })), step, ..
+                        id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FoundProviders { key, providers, .. })), step, ..
                     })) => {
                         provider_results.entry(id).or_default().extend(providers);
                         if step.last {
-                            let mut peers = provider_results.remove(&id).unwrap_or_default()
-                                .into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
+                            let found = provider_results.remove(&id).unwrap_or_default();
+                            dial_provider_records(&mut swarm, &key, &found);
+                            let mut peers = found.into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
                             peers.sort();
                             if let Some(reply) = provider_queries.remove(&id) {
                                 let _ = reply.send(Ok(peers));
@@ -2015,10 +2052,11 @@ async fn run_swarm(
                         }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
-                        id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FinishedWithNoAdditionalRecord { .. })), ..
+                        id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FinishedWithNoAdditionalRecord { key, .. })), ..
                     })) => {
-                        let mut peers = provider_results.remove(&id).unwrap_or_default()
-                            .into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
+                        let found = provider_results.remove(&id).unwrap_or_default();
+                        dial_provider_records(&mut swarm, &key, &found);
+                        let mut peers = found.into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
                         peers.sort();
                         if let Some(reply) = provider_queries.remove(&id) {
                             let _ = reply.send(Ok(peers));
