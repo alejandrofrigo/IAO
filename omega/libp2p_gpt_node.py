@@ -28,6 +28,26 @@ def _listen_addresses(value: str | None) -> list[str]:
     return addresses
 
 
+def _bootstrap_addresses(value: str | None) -> list[str]:
+    from omega.libp2p_discovery import DEFAULT_BOOTSTRAP, _validate_bootstrap
+
+    if value is None:
+        return _validate_bootstrap(DEFAULT_BOOTSTRAP)
+    values = [item.strip() for item in value.split(",") if item.strip()]
+    return _validate_bootstrap(values)
+
+
+def _announce_addresses(value: str | None) -> list[str]:
+    from omega.libp2p_federation import is_public_dialable_multiaddr
+
+    if value is None or not value.strip():
+        return []
+    values = [item.strip() for item in value.split(",") if item.strip()]
+    if len(values) > 8 or any(not is_public_dialable_multiaddr(item) for item in values):
+        raise ValueError("P2P_ANNOUNCE_ADDRESSES_MUST_BE_PUBLIC_IP_TCP")
+    return sorted(set(values))
+
+
 def build_runtime(*, env: dict[str, str] | None = None) -> tuple[Any, Any, Any, list[str]]:
     """Construct host, local adapter, signed identity and admission registry."""
     values = dict(os.environ if env is None else env)
@@ -71,10 +91,15 @@ async def serve(*, env: dict[str, str] | None = None) -> None:
     )
 
     values = dict(os.environ if env is None else env)
+    from libp2p.kad_dht.kad_dht import DHTMode, KadDHT
+    from libp2p.tools.anyio_service import background_trio_service
+    from libp2p.tools.utils import info_from_p2p_addr
+
     host, adapter, identity_key, admission = build_runtime(env=values)
-    addresses = [Multiaddr(item) for item in _listen_addresses(
-        values.get("IAO_LIBP2P_LISTEN_ADDRESSES")
-    )]
+    listen_addresses = _listen_addresses(values.get("IAO_LIBP2P_LISTEN_ADDRESSES"))
+    bootstrap_addresses = _bootstrap_addresses(values.get("IAO_LIBP2P_BOOTSTRAP_PEERS"))
+    announce_addresses = _announce_addresses(values.get("IAO_LIBP2P_ANNOUNCE_ADDRESSES"))
+    addresses = [Multiaddr(item) for item in listen_addresses]
     callback = make_local_gpt_reasoning_handler(adapter)
     register_protocol(
         host, identity_key, list(CAPABILITIES),
@@ -82,9 +107,40 @@ async def serve(*, env: dict[str, str] | None = None) -> None:
         admission_registry=admission,
     )
     async with host.run(listen_addrs=addresses):
-        # The host owns the listener and authenticated stream handler for the
-        # lifetime of this process. No remote code execution is registered.
-        await trio.sleep_forever()
+        # Public addresses are operator-asserted, strictly validated hints.
+        # Never publish wildcard/private addresses as globally dialable.
+        if announce_addresses:
+            host.get_peerstore().add_addrs(
+                host.get_id(), [Multiaddr(item) for item in announce_addresses], 3600
+            )
+        connected = 0
+        for address in bootstrap_addresses:
+            try:
+                peer_info = info_from_p2p_addr(Multiaddr(address))
+                host.get_peerstore().add_addrs(peer_info.peer_id, peer_info.addrs, 3600)
+                with trio.fail_after(8):
+                    await host.connect(peer_info)
+                connected += 1
+            except Exception:
+                continue
+
+        # Run Kademlia in SERVER mode on the same persistent host that serves
+        # authenticated GPT streams. Discovery remains inventory only: no
+        # discovered peer is admitted or granted compute by this operation.
+        dht = KadDHT(host, DHTMode.SERVER, enable_random_walk=True)
+        async with background_trio_service(dht):
+            if connected:
+                try:
+                    await dht.refresh_routing_table()
+                except Exception:
+                    pass
+            while True:
+                await trio.sleep(300)
+                try:
+                    await dht.refresh_routing_table()
+                except Exception:
+                    # Keep the GPT listener alive; discovery can recover later.
+                    continue
 
 
 def main() -> None:
