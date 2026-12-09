@@ -511,6 +511,11 @@ def main() -> int:
     discover.add_argument("--trusted-root-public-key", required=True)
     discover.add_argument("--relay", action="append", required=True)
     discover.add_argument("--gateway", action="append", default=["https://ipfs.io", "https://dweb.link"])
+    publish_node = sub.add_parser("publish-node", help="publish a self-signed P2P node announcement")
+    publish_node.add_argument("--announcement-file", type=Path, required=True)
+    publish_node.add_argument("--relay", action="append", required=True)
+    discover_nodes_cmd = sub.add_parser("discover-nodes", help="find and verify signed IAOGPT node announcements")
+    discover_nodes_cmd.add_argument("--relay", action="append", required=True)
     args = parser.parse_args()
     try:
         if args.command == "init-root":
@@ -533,6 +538,16 @@ def main() -> int:
         if args.command == "discover":
             result = asyncio.run(discover_genesis(args.relay, args.gateway,
                                                   args.trusted_root_public_key.lower()))
+            print(json.dumps(result, indent=2))
+            return 0
+        if args.command == "publish-node":
+            announcement = json.loads(args.announcement_file.read_bytes())
+            relay_results = asyncio.run(publish_node_announcement(args.relay, announcement))
+            print(json.dumps({"peer_id": announcement["peer_id"], "relay_results": relay_results,
+                              "membership_granted": False}, indent=2))
+            return 0 if any(value == "accepted" for value in relay_results.values()) else 2
+        if args.command == "discover-nodes":
+            result = asyncio.run(discover_nodes(args.relay))
             print(json.dumps(result, indent=2))
             return 0
 
