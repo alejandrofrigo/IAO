@@ -447,17 +447,19 @@ def _public_dialable_multiaddr(value: str, peer_id: str) -> bool:
     if not isinstance(value, str) or len(value) > 512 or not value.endswith("/p2p/" + peer_id):
         return False
     parts = value.strip("/").split("/")
-    if len(parts) != 6 or parts[0] not in ("ip4", "ip6") or parts[2] not in ("tcp", "udp"):
+    if parts[0] not in ("ip4", "ip6") or parts[2] not in ("tcp", "udp"):
         return False
     try:
         address = ipaddress.ip_address(parts[1])
         port = int(parts[3])
     except ValueError:
         return False
-    return address.is_global and 1 <= port <= 65535 and (
-        (parts[2] == "tcp" and parts[4:] == ["p2p", peer_id])
-        or (parts[2] == "udp" and parts[4:] == ["quic-v1", "p2p", peer_id])
+    suffix_ok = (
+        (parts[2] == "tcp" and len(parts) == 6 and parts[4:] == ["p2p", peer_id])
+        or (parts[2] == "udp" and len(parts) == 7
+            and parts[4:] == ["quic-v1", "p2p", peer_id])
     )
+    return address.is_global and 1 <= port <= 65535 and suffix_ok
 
 
 def _post_local_admission(control_url: str, token: str, multiaddr: str,
@@ -483,7 +485,7 @@ def _post_local_admission(control_url: str, token: str, multiaddr: str,
 
 
 async def supervise_nodes(relays: list[str], control_url: str, interval: int,
-                           max_candidates: int) -> None:
+                           max_candidates: int, state_file: Path) -> None:
     token = os.getenv("IAO_LOCAL_CONTROL_TOKEN", "")
     if len(token) < 32:
         raise ValueError("IAO_LOCAL_CONTROL_TOKEN_MUST_BE_AT_LEAST_32_CHARACTERS")
@@ -495,7 +497,14 @@ async def supervise_nodes(relays: list[str], control_url: str, interval: int,
     if parsed.scheme != "http" or not control_host.is_loopback:
         raise ValueError("LOCAL_CONTROL_URL_MUST_BE_LOOPBACK_HTTP")
 
-    admitted: set[str] = set()
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        saved = json.loads(state_file.read_text())
+        admitted: set[str] = set(saved.get("admitted_peer_ids", []))
+    except FileNotFoundError:
+        admitted = set()
+    except (ValueError, TypeError, OSError):
+        raise ValueError("DISCOVERY_STATE_FILE_INVALID")
     retry_after: dict[str, float] = {}
     loop = asyncio.get_running_loop()
     while True:
@@ -518,6 +527,12 @@ async def supervise_nodes(relays: list[str], control_url: str, interval: int,
                     )
                     if result.get("status") == "ADMITTED":
                         admitted.add(peer_id)
+                        temporary = state_file.with_suffix(state_file.suffix + ".tmp")
+                        temporary.write_bytes(canonical_json({
+                            "schema": "iaogpt-discovery-state", "version": 1,
+                            "admitted_peer_ids": sorted(admitted),
+                        }) + b"\n")
+                        os.replace(temporary, state_file)
                         print(json.dumps({
                             "peer_id": peer_id, "status": "ADMITTED",
                             "multiaddr": address, "membership_source": "signed_peer_announcement",
@@ -614,6 +629,9 @@ def main() -> int:
     supervise.add_argument("--control-url", default="http://127.0.0.1:8080")
     supervise.add_argument("--interval", type=int, default=60)
     supervise.add_argument("--max-candidates", type=int, default=8)
+    supervise.add_argument("--state-file", type=Path,
+                           default=Path(os.getenv("IAO_DISCOVERY_STATE_FILE",
+                                                  "/var/lib/iao-edge/discovery-state.json")))
     args = parser.parse_args()
     try:
         if args.command == "init-root":
@@ -652,7 +670,7 @@ def main() -> int:
             if args.interval < 15 or not 1 <= args.max_candidates <= 64:
                 raise ValueError("SUPERVISOR_INTERVAL_OR_CANDIDATE_LIMIT_INVALID")
             asyncio.run(supervise_nodes(args.relay, args.control_url, args.interval,
-                                        args.max_candidates))
+                                        args.max_candidates, args.state_file))
             return 0
 
         encoded = args.manifest_file.read_bytes()
