@@ -417,7 +417,7 @@ def main() -> int:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             descriptor = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
             with os.fdopen(descriptor, "wb") as stream:
-                stream.write(encoded + b"\\n")
+                stream.write(encoded + b"\n")
             print(json.dumps({"manifest_file": str(args.output), "root_public_key": public_key_hex(key),
                               "network_id": network_id()}, indent=2))
             return 0
