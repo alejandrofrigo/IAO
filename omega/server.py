@@ -423,7 +423,7 @@ def main() -> None:
     if os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {
         "1", "true", "yes", "on",
     }:
-        os.environ.setdefault("IAO_STATE_DIR", str(state.resolve()))
+        os.environ["IAO_STATE_DIR"] = str(state.resolve())
 
         def _run_persistent_gpt_node() -> None:
             try:
