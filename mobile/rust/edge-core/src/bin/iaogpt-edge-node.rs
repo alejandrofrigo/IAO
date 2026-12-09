@@ -102,7 +102,8 @@ fn serve_health(
             .min(4096);
         let expected = header_end + 4 + content_length;
         while size < expected && size < request.len() {
-            let read_end = expected.min(request.len());
+            let buffer_len = request.len();
+            let read_end = expected.min(buffer_len);
             match stream.read(&mut request[size..read_end]) {
                 Ok(0) | Err(_) => break,
                 Ok(read) => size += read,
