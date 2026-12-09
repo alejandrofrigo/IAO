@@ -95,13 +95,16 @@ desde otra red. Kademlia SERVER permite participar en el DHT; no prueba por sí
 solo que la dirección anunciada sea alcanzable ni que un peer GPT haya sido
 admitido.
 
-El daemon ofrece `edge.resource.offer` y `llm.reasoning`. Un peer remoto no
-obtiene inferencia por anunciarse: primero debe presentar una oferta de
-cómputo firmada por su identidad Ed25519, con `consent=true`,
-`compute_opt_in=true`, CPU y memoria acotadas. El nodo receptor conserva la
-admisión local en `edge-admission.sqlite3`; el callback rechaza peers sin
-admisión vigente, revocados, expirados o solo de almacenamiento. No se
-ejecuta código remoto.
+El daemon anuncia `llm.reasoning` y puede mantener `edge.resource.offer`
+para operaciones de recursos independientes. Un consumidor GPT necesita
+consentimiento local de uso de la red (`IAO_LIBP2P_CONSENT=true`), identidad
+Ed25519 y handshake mutuo; **no necesita ofrecer CPU ni memoria**. El nodo
+proveedor solo ejecuta su adaptador local si su propio operador habilitó
+`IAO_LIBP2P_COMPUTE_CONSENT=true` y configuró límites declarados válidos en
+`IAO_LIBP2P_COMPUTE_CPU_PERCENT` y
+`IAO_LIBP2P_COMPUTE_MEMORY_BYTES`. Los límites se validan como política
+configurada, pero todavía no son cuotas duras impuestas por cgroups u otro
+mecanismo del sistema operativo. No se ejecuta código remoto.
 
 Configuración mínima del operador en el gestor de secretos/entorno del host:
 `IAO_LIBP2P_CONSENT=true`, `MODEL_ADAPTER=openai-responses`,
@@ -146,72 +149,63 @@ systemd usa `/etc/iaogpt/edge.env`; no se deben guardar claves en el repositorio
   credencial Bearer a un destino distinto del endpoint oficial.
 
 
-## Cliente P2P GPT: descubrimiento → admisión → razonamiento
+## Cliente P2P GPT: descubrimiento → autenticación → razonamiento
 
 Se añade `omega.libp2p_gpt_client` para cerrar el tramo de salida del runtime.
 `discover_and_request_reasoning(dht, host, identity_key, capabilities, ...)`
 consume los proveedores obtenidos mediante `find_gpt_providers`, valida cada
 multiaddr como IP/TCP pública directa, liga el sufijo `/p2p/<PeerID>` al
 PeerID anunciado y comprueba de nuevo la identidad que devuelve el parser
-libp2p antes de marcar una conexión como utilizable.
+libp2p antes de iniciar el intercambio.
 
-El cliente exige consentimiento local explícito y una oferta de cómputo
-firmada por la misma identidad Ed25519 que realiza la conexión. La oferta debe
-tener rol `compute` o `hybrid`, `compute_opt_in=true`, CPU/memoria acotadas
-y capacidades locales `edge.resource.offer` y `llm.reasoning`. El orden de
-protocolo es estricto:
+El consumidor necesita consentimiento explícito para usar el transporte P2P
+y la capacidad `llm.reasoning`, pero no presenta una oferta de cómputo ni
+dona CPU/memoria. El proveedor aplica su propio consentimiento local antes
+de invocar el adaptador GPT. El protocolo es:
 
-1. Descubrir candidato DHT (estado sigue siendo `DISCOVERED_UNVERIFIED`).
+1. Descubrir candidato DHT (estado `DISCOVERED_UNVERIFIED`).
 2. Rechazar direcciones privadas, wildcard, DNS, relay o PeerID discordante.
 3. Conectar al PeerID esperado y completar handshake mutuo firmado.
-4. Enviar oferta de cómputo firmada; el nodo remoto valida y persiste la
-   admisión local `ACTIVE_LIMITED`.
-5. Solo tras recibir esa admisión, abrir un stream autenticado nuevo y pedir
-   razonamiento GPT.
-6. Devolver `GPT_REASONING_EXCHANGED` únicamente si llega una respuesta con
-   tipo y `request_id` coincidentes. Si ningún candidato completa la ruta,
-   devolver `NO_ADMITTED_GPT_PROVIDER` con errores diagnósticos acotados.
+4. Negociar `llm.reasoning` y enviar una petición acotada por stream autenticado.
+5. El proveedor verifica su propio `IAO_LIBP2P_COMPUTE_CONSENT=true`; si no
+   está habilitado, rechaza la inferencia. Si está habilitado, invoca solo su
+   adaptador local directo, nunca el router federado.
+6. El consumidor valida la identidad del peer y el tipo, contenido y
+   `request_id` de la respuesta antes de aceptar `GPT_REASONING_EXCHANGED`.
 
-La API no activa por sí sola el consentimiento ni crea ofertas en nombre del
-operador: quien la invoque debe suministrar una oferta válida y
-`consent=True`. No realiza ejecución remota de código ni concede acceso a
-archivos privados. Los permisos de cómputo son limitados por la oferta y
-revocables mediante el protocolo de recursos existente.
-
-Estas funciones y sus pruebas automatizadas verifican el orden y las
-validaciones locales; no constituyen evidencia de conexión a Internet ni de
-intercambio entre dos máquinas. Esa acreditación sigue requiriendo dos hosts
-independientes con direcciones públicas alcanzables, claves y adaptadores
-configurados por sus operadores.
+El descubrimiento no concede permisos. No se ejecuta código remoto ni se
+concede acceso a archivos privados. La respuesta viaja por el stream libp2p
+autenticado; todavía no tiene una firma Ed25519 de aplicación independiente.
+La prueba de dos hosts en loopback, si pasa CI, solo acredita el protocolo
+local; la conectividad pública entre redes independientes sigue pendiente.
 
 
 ### Enrutamiento del router GPT nativo
 
-El router `federation-libp2p` usa ahora el cliente anterior en lugar de
-enviar una petición de razonamiento sin admisión previa. Para que un nodo
-consuma inferencia remota mediante este transporte, el operador debe habilitar
-por separado su contribución de cómputo y fijar límites explícitos:
+El router `federation-libp2p` usa el cliente anterior. Para consumir
+razonamiento remoto, el operador solo necesita habilitar la participación P2P
+local (`IAO_LIBP2P_CONSENT=true`). No se exige
+`IAO_LIBP2P_COMPUTE_CONSENT` al consumidor ni se crea una oferta de recursos.
 
-- `IAO_LIBP2P_CONSENT=true` — participación del nodo en el protocolo P2P.
-- `IAO_LIBP2P_COMPUTE_CONSENT=true` — consentimiento separado para ofrecer CPU/memoria.
-- `IAO_LIBP2P_COMPUTE_CPU_PERCENT` — porcentaje máximo de CPU ofrecido (1–100).
-- `IAO_LIBP2P_COMPUTE_MEMORY_BYTES` — memoria máxima ofrecida (1 byte–1 TiB).
+El nodo que ofrece inferencia debe habilitar por separado:
 
-Sin ese consentimiento y límites válidos, el router no anuncia proveedores
-libp2p como elegibles para inferencia. Cada petición genera una oferta Ed25519
-de corta duración (10 minutos), la envía al peer y exige `ACTIVE_LIMITED`
-antes de pedir razonamiento. El catálogo también exige que el peer remoto haya
-negociado tanto `edge.resource.offer` como `llm.reasoning`. Esta reciprocidad
-evita que el mero descubrimiento o una identidad autenticada concedan uso de
-CPU/memoria. Los límites son locales y deben configurarse conscientemente por
-cada operador.
+- `IAO_LIBP2P_CONSENT=true` — escucha/participación en el protocolo P2P.
+- `IAO_LIBP2P_COMPUTE_CONSENT=true` — autorización local para ejecutar su
+  adaptador GPT al atender solicitudes remotas.
+- `IAO_LIBP2P_COMPUTE_CPU_PERCENT` — límite declarado de CPU (1–100).
+- `IAO_LIBP2P_COMPUTE_MEMORY_BYTES` — límite declarado de memoria (1 byte–1 TiB).
 
+El daemon rechaza el razonamiento si el consentimiento del proveedor no está
+autorizado o los límites configurados son inválidos. Los límites se validan,
+pero aún no se aplican como cuotas duras del sistema operativo; esa es una
+tarea de endurecimiento pendiente antes de producción. El catálogo del
+consumidor solo requiere que el peer autenticado anuncie
+`llm.reasoning`; los candidatos DHT permanecen
+`DISCOVERED_UNVERIFIED` hasta completar handshake y validación de respuesta.
 
-El daemon Kademlia refresca además `gpt-provider-candidates.json` de forma
-atómica y con permisos privados cada ciclo de mantenimiento. El router carga
-esa lista aunque todavía no exista un informe de peers autenticados; por eso
-un candidato DHT puede iniciar el recorrido de conexión. Se mantiene
-`DISCOVERED_UNVERIFIED`, sin capacidades concedidas, hasta que el cliente
-comprueba el PeerID y el handshake mutuo. La lista local caduca a los 15
-minutos y solo conserva multiaddrs IP/TCP públicas directas. Las direcciones
-DHT nunca se consideran prueba de disponibilidad.
+El daemon Kademlia refresca `gpt-provider-candidates.json` de forma atómica y
+con permisos privados cada ciclo de mantenimiento. El router carga esa lista
+aunque todavía no exista un informe de peers autenticados; por eso un
+candidato DHT puede iniciar el recorrido de conexión. La lista local caduca a
+los 15 minutos y solo conserva multiaddrs IP/TCP públicas directas. Las
+direcciones DHT nunca se consideran prueba de disponibilidad.
