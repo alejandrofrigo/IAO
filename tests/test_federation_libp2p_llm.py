@@ -176,3 +176,110 @@ def test_compute_provider_requires_separate_resource_opt_in(monkeypatch):
     assert federation_libp2p_llm._local_compute_limits() is None
     monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CPU_PERCENT", "10")
     assert federation_libp2p_llm._local_compute_limits() == (10, 268435456)
+
+
+def test_native_request_submits_signed_compute_offer_before_reasoning(monkeypatch, tmp_path):
+    import asyncio
+    import sys
+    from contextlib import nullcontext
+    from types import ModuleType, SimpleNamespace
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    monkeypatch.setenv("IAO_LIBP2P_CONSENT", "true")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CONSENT", "true")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CPU_PERCENT", "12")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", "134217728")
+    key = Ed25519PrivateKey.generate()
+    peer_id = "12D3KooWPeerRequest"
+
+    class Multiaddr:
+        def __init__(self, value):
+            self.value = value
+
+    class Host:
+        def run(self, **_kwargs):
+            class Context:
+                async def __aenter__(self):
+                    return self
+                async def __aexit__(self, *_args):
+                    return None
+            return Context()
+
+        def get_peerstore(self):
+            return SimpleNamespace(add_addrs=lambda *_args: None)
+
+        async def connect(self, _info):
+            return None
+
+    trio = ModuleType("trio")
+    trio.fail_after = lambda _seconds: nullcontext()
+    trio.run = lambda awaitable: asyncio.run(awaitable)
+    monkeypatch.setitem(sys.modules, "trio", trio)
+
+    multiaddr = ModuleType("multiaddr")
+    multiaddr.Multiaddr = Multiaddr
+    monkeypatch.setitem(sys.modules, "multiaddr", multiaddr)
+
+    libp2p = ModuleType("libp2p")
+    libp2p.__path__ = []
+    libp2p.new_host = lambda **_kwargs: Host()
+    monkeypatch.setitem(sys.modules, "libp2p", libp2p)
+
+    identity_utils = ModuleType("libp2p.identity_utils")
+    identity_utils.create_identity_from_seed = lambda _seed: object()
+    identity_utils.load_identity = lambda _path: object()
+    identity_utils.save_identity = lambda *_args: None
+    monkeypatch.setitem(sys.modules, "libp2p.identity_utils", identity_utils)
+
+    tools_pkg = ModuleType("libp2p.tools")
+    tools_pkg.__path__ = []
+    monkeypatch.setitem(sys.modules, "libp2p.tools", tools_pkg)
+    tools_utils = ModuleType("libp2p.tools.utils")
+    tools_utils.info_from_p2p_addr = lambda address: SimpleNamespace(
+        peer_id=peer_id, addrs=[address.value],
+    )
+    monkeypatch.setitem(sys.modules, "libp2p.tools.utils", tools_utils)
+
+    monkeypatch.setattr(
+        "omega.libp2p_discovery._load_or_create_identity",
+        lambda *_args: object(),
+    )
+    monkeypatch.setattr(
+        "omega.libp2p_discovery._state_dir",
+        lambda: tmp_path / "p2p",
+    )
+    monkeypatch.setattr(
+        "omega.federation_identity.load_or_create_key",
+        lambda _path: key,
+    )
+
+    captured = {}
+    async def fake_admitted(_host, _peer, _key, capabilities, **kwargs):
+        captured.update(capabilities=capabilities, offer=kwargs["offer"])
+        return {
+            "reasoning": {"response": {
+                "result": "respuesta de nodo remoto",
+                "model": "IAOGPT-test",
+            }}
+        }
+    monkeypatch.setattr(
+        "omega.libp2p_gpt_client.request_admitted_reasoning",
+        fake_admitted,
+    )
+
+    answer = federation_libp2p_llm.request(
+        {
+            "peer_id": peer_id,
+            "multiaddrs": ["/ip4/8.8.8.8/tcp/4001"],
+            "model": "IAOGPT-native-reasoning",
+        },
+        [{"role": "user", "content": "pregunta"}],
+        8,
+    )
+    assert answer == ("respuesta de nodo remoto", "IAOGPT-test")
+    assert captured["capabilities"] == ["edge.resource.offer", "llm.reasoning"]
+    assert captured["offer"]["role"] == "compute"
+    assert captured["offer"]["consent"] is True
+    assert captured["offer"]["compute_opt_in"] is True
+    assert captured["offer"]["cpu_percent"] == 12
+    assert captured["offer"]["memory_bytes"] == 134217728
