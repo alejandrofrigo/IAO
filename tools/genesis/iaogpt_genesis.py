@@ -195,7 +195,7 @@ def main() -> int:
             raise ValueError("GENESIS_MANIFEST_TOO_LARGE")
         cid = ipfs_add(args.ipfs_api, encoded)
         digest = hashlib.sha256(encoded).hexdigest()
-        relay_results = asyncio.run(publish_nostr(args.relay, nostr_event(cid, digest, key, os.getenv("IAOGPT_NOSTR_ANNOUNCER_SECRET_HEX", "")))) if args.relay else {}
+        event = nostr_event(cid, digest, key, os.getenv("IAOGPT_NOSTR_ANNOUNCER_SECRET_HEX", "")) if args.relay else None\n        relay_results = asyncio.run(publish_nostr(args.relay, event)) if event else {}
         print(json.dumps({
             "network_id": network_id(),
             "manifest_cid": cid,
