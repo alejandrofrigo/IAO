@@ -5,8 +5,12 @@ on:
     paths:
       - "omega/libp2p_gpt_client.py"
       - "omega/libp2p_federation.py"
+      - "omega/federation_libp2p_llm.py"
+      - "omega/libp2p_gpt_node.py"
       - "omega/edge_admission.py"
       - "tests/test_libp2p_gpt_client.py"
+      - "tests/test_federation_libp2p_llm.py"
+      - "tests/test_libp2p_gpt_node.py"
       - ".github/workflows/p2p-gpt-integration.yml"
       - "pyproject.toml"
   pull_request:
@@ -37,6 +41,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,p2p]"
-      - name: Verify two independently keyed libp2p hosts exchange admitted GPT reasoning
+      - name: Verify authenticated peer GPT exchange and provider-side consent
         run: |
-          python -m pytest -q tests/test_libp2p_gpt_client.py::test_two_independent_libp2p_hosts_exchange_admitted_gpt_reasoning
+          python -m pytest -q \
+            tests/test_libp2p_gpt_client.py::test_consumer_can_request_gpt_without_offering_compute \
+            tests/test_libp2p_gpt_client.py::test_two_independent_libp2p_hosts_exchange_gpt_without_consumer_compute_offer \
+            tests/test_libp2p_gpt_client.py::test_provider_refuses_reasoning_without_its_own_compute_consent \
+            tests/test_libp2p_gpt_node.py::test_gpt_node_separates_provider_compute_consent_from_network_consent
