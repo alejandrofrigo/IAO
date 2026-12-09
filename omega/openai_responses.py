@@ -67,7 +67,7 @@ def _extract_text(payload: dict) -> str:
                 and isinstance(part.get("text"), str)
             ):
                 chunks.append(part["text"])
-    text = "\\n".join(chunks).strip()
+    text = "\n".join(chunks).strip()
     if not text:
         raise ValueError("empty Responses API response")
     return text
