@@ -7,6 +7,7 @@ IAO_LIBP2P_CONSENT=true and selects a direct local model adapter.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,13 @@ def _listen_addresses(value: str | None) -> list[str]:
     if any(not item.startswith("/") or len(item) > 512 for item in addresses):
         raise ValueError("P2P_LISTEN_ADDRESSES_INVALID")
     return addresses
+
+
+def _network_id(value: str | None) -> str:
+    selected = value or "iaogpt-mainnet-v1"
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,63}", selected):
+        raise ValueError("P2P_NETWORK_ID_INVALID")
+    return selected
 
 
 def _bootstrap_addresses(value: str | None) -> list[str]:
@@ -89,6 +97,7 @@ async def serve(*, env: dict[str, str] | None = None) -> None:
     from omega.libp2p_federation import (
         make_local_gpt_reasoning_handler, register_protocol,
     )
+    from omega.libp2p_discovery import gpt_provider_content_id
 
     values = dict(os.environ if env is None else env)
     from libp2p.kad_dht.kad_dht import DHTMode, KadDHT
@@ -99,6 +108,7 @@ async def serve(*, env: dict[str, str] | None = None) -> None:
     listen_addresses = _listen_addresses(values.get("IAO_LIBP2P_LISTEN_ADDRESSES"))
     bootstrap_addresses = _bootstrap_addresses(values.get("IAO_LIBP2P_BOOTSTRAP_PEERS"))
     announce_addresses = _announce_addresses(values.get("IAO_LIBP2P_ANNOUNCE_ADDRESSES"))
+    network_id = _network_id(values.get("IAO_NETWORK_ID"))
     addresses = [Multiaddr(item) for item in listen_addresses]
     callback = make_local_gpt_reasoning_handler(adapter)
     register_protocol(
@@ -149,7 +159,18 @@ async def serve(*, env: dict[str, str] | None = None) -> None:
                     await dht.refresh_routing_table()
                 except Exception:
                     pass
+            provider_key = gpt_provider_content_id(network_id)
+            last_provider_announcement = 0.0
             while True:
+                now = trio.current_time()
+                if not last_provider_announcement or now - last_provider_announcement >= 4 * 60 * 60:
+                    try:
+                        if await dht.provide(provider_key):
+                            last_provider_announcement = now
+                    except Exception:
+                        # Retry on the next maintenance cycle; never report
+                        # discovery as successful merely because the daemon runs.
+                        pass
                 await trio.sleep(300)
                 try:
                     await dht.refresh_routing_table()
