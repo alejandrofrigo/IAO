@@ -1545,6 +1545,22 @@ fn write_bootstrap_cache(path: &PathBuf, addresses: &[String]) -> bool {
     fs::rename(&temp_path, path).is_ok()
 }
 
+fn reannounce_local_provider(swarm: &mut Swarm<EdgeBehaviour>, key: kad::RecordKey) {
+    use libp2p::kad::store::RecordStore;
+
+    // A persisted local provider record makes start_providing report
+    // AlreadyProviding after restart, which does not necessarily republish it
+    // to the current routing table. Remove only this node's local lease first,
+    // then publish it again to the peers currently reachable in the DHT.
+    let local_peer = swarm.local_peer_id().clone();
+    swarm
+        .behaviour_mut()
+        .dht
+        .store_mut()
+        .remove_provider(&key, &local_peer);
+    let _ = swarm.behaviour_mut().dht.start_providing(key);
+}
+
 fn dial_provider_records(
     swarm: &mut Swarm<EdgeBehaviour>,
     key: &kad::RecordKey,
@@ -1858,7 +1874,7 @@ async fn run_swarm(
                                         let key = kad::RecordKey::new(
                                             &shard_provider_key(&manifest_id, shard_index)
                                         );
-                                        let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                        reannounce_local_provider(&mut swarm, key);
                                     }
                                 }
                             }
@@ -2011,7 +2027,7 @@ async fn run_swarm(
                         if let Ok(shards) = store.verified_shards(&config.trusted_manifest_key) {
                             for (manifest_id, shard_index) in shards {
                                 let key = kad::RecordKey::new(&shard_provider_key(&manifest_id, shard_index));
-                                let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                reannounce_local_provider(&mut swarm, key);
                             }
                         }
                     }
@@ -2099,7 +2115,7 @@ async fn run_swarm(
                                 if let Ok(shards) = store.verified_shards(&config.trusted_manifest_key) {
                                     for (manifest_id, shard_index) in shards {
                                         let key = kad::RecordKey::new(&shard_provider_key(&manifest_id, shard_index));
-                                        let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                        reannounce_local_provider(&mut swarm, key);
                                     }
                                 }
                             }
@@ -2138,7 +2154,7 @@ async fn run_swarm(
                                 response.get("receipt").and_then(|v| v.get("shard_index")).and_then(|v| v.as_u64()),
                             ) {
                                 let key = kad::RecordKey::new(&shard_provider_key(manifest_id, index as u32));
-                                let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                reannounce_local_provider(&mut swarm, key);
                             }
                         }
                         let _ = swarm.behaviour_mut().edge.send_response(channel, response);
@@ -2283,7 +2299,7 @@ async fn run_swarm(
                                         let key = kad::RecordKey::new(
                                             &shard_provider_key(&manifest_id, shard_index)
                                         );
-                                        let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                        reannounce_local_provider(&mut swarm, key);
                                     }
                                 }
                             }
