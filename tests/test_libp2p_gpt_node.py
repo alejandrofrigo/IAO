@@ -124,8 +124,9 @@ def test_dht_gpt_provider_discovery_returns_unverified_candidates_only():
     class DHT:
         host = SimpleNamespace(get_peerstore=lambda: PeerStore())
 
-        async def find_providers(self, content_id):
+        async def find_providers(self, content_id, *, count):
             assert content_id == gpt_provider_content_id("testnet")
+            assert count == 64
             return [SimpleNamespace(peer_id=peer)]
 
     import asyncio
@@ -150,8 +151,9 @@ def test_dht_provider_discovery_uses_addresses_returned_with_provider_record():
     class DHT:
         host = SimpleNamespace(get_peerstore=lambda: EmptyPeerStore())
 
-        async def find_providers(self, content_id):
+        async def find_providers(self, content_id, *, count):
             assert content_id == gpt_provider_content_id("testnet")
+            assert count == 64
             return [SimpleNamespace(peer_id=peer, addrs=advertised)]
 
     import asyncio
