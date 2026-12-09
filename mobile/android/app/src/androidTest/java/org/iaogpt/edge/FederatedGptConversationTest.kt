@@ -58,6 +58,7 @@ class FederatedGptConversationTest {
         val addressField = device.findObjects(By.clazz(EditText::class.java))[1]
         addressField.click()
         addressField.setText(multiaddress)
+        device.pressBack()
 
         UiScrollable(UiSelector().scrollable(true))
             .scrollIntoView(UiSelector().text("Conectar con otro nodo P2P"))
@@ -72,6 +73,7 @@ class FederatedGptConversationTest {
         val promptField = device.findObjects(By.clazz(EditText::class.java))[2]
         promptField.click()
         promptField.setText(prompt)
+        device.pressBack()
 
         UiScrollable(UiSelector().scrollable(true))
             .scrollIntoView(UiSelector().text("Enviar mensaje al nodo GPT"))
