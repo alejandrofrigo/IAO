@@ -1,0 +1,23 @@
+[Unit]
+Description=IAOGPT autonomous peer discovery and admission supervisor
+After=network-online.target iaogpt-edge-node.service
+Wants=network-online.target
+Requires=iaogpt-edge-node.service
+
+[Service]
+Type=simple
+User=iaogpt
+Group=iaogpt
+WorkingDirectory=/opt/iaogpt
+EnvironmentFile=/etc/iaogpt/peer-discovery.env
+ExecStart=/opt/iaogpt/venv/bin/python /opt/iaogpt/tools/genesis/iaogpt_genesis.py supervise-nodes --relay wss://relay.damus.io --relay wss://nos.lol --publish-self --control-url http://127.0.0.1:8080 --identity-url http://127.0.0.1:8080/fed/v1/identity --state-file /var/lib/iao-edge/discovery-state.json
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/iao-edge
+
+[Install]
+WantedBy=multi-user.target

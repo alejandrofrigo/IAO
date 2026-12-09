@@ -420,6 +420,45 @@ impl EdgeNode {
             .map_err(|_| EdgeNodeError::DialFailed)
     }
 
+    /// Dial a discovered multiaddress and complete the network-bound challenge.
+    /// The signed announcement is only a hint; this method is the admission gate.
+    pub fn connect_and_admit_peer(
+        &self,
+        multiaddr: String,
+        network_id: String,
+    ) -> Result<String, EdgeNodeError> {
+        let address =
+            Multiaddr::from_str(&multiaddr).map_err(|_| EdgeNodeError::InvalidMultiaddr)?;
+        let peer_id = match address.iter().last() {
+            Some(libp2p::multiaddr::Protocol::P2p(peer)) => peer.to_string(),
+            _ => return Err(EdgeNodeError::InvalidMultiaddr),
+        };
+        self.dial(address.to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            if self.status().connected_peer_ids.contains(&peer_id) {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|_| EdgeNodeError::DialFailed)?;
+                let issued_at = now.as_secs() as i64;
+                let mut digest = sha2::Sha256::new();
+                use sha2::Digest;
+                digest.update(b"IAOGPT-ADMISSION-NONCE-V1\0");
+                digest.update(self.identity_seed.as_slice());
+                digest.update(peer_id.as_bytes());
+                digest.update(now.as_nanos().to_be_bytes());
+                let nonce = digest
+                    .finalize()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>();
+                return self.authenticate_peer_identity(peer_id, network_id, nonce, issued_at);
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        Err(EdgeNodeError::DialFailed)
+    }
+
     /// Perform an authenticated, challenge-bound peer identity exchange.
     /// A valid self-signature yields provisional identity only, never capabilities.
     pub fn authenticate_peer_identity(
@@ -2923,6 +2962,64 @@ mod tests {
 #[cfg(test)]
 mod peer_admission_tests {
     use super::*;
+    #[test]
+    fn discovered_multiaddr_is_dialed_and_admitted_with_one_call() {
+        let root = std::env::temp_dir().join(format!(
+            "iaogpt-auto-admission-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let joining = EdgeNode::new(vec![61; 32]).unwrap();
+        let remote = EdgeNode::new(vec![62; 32]).unwrap();
+        joining
+            .configure_peer_cache(root.join("joining.json").to_string_lossy().to_string())
+            .unwrap();
+        remote
+            .configure_peer_cache(root.join("remote.json").to_string_lossy().to_string())
+            .unwrap();
+        joining.start_node().unwrap();
+        let remote_status = remote.start_node().unwrap();
+        let tcp = remote_status
+            .listen_address
+            .split(" ; ")
+            .find(|value| value.contains("/tcp/"))
+            .unwrap();
+        let address = format!(
+            "{}/p2p/{}",
+            tcp.replace("/ip4/0.0.0.0", "/ip4/127.0.0.1"),
+            remote_status.peer_id
+        );
+        let network_id =
+            crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned())
+                .unwrap();
+        let descriptor = joining
+            .connect_and_admit_peer(address, network_id.clone())
+            .expect("discovered node must pass the signed network admission challenge");
+        let parsed: serde_json::Value = serde_json::from_str(&descriptor).unwrap();
+        let nonce = parsed
+            .get("nonce")
+            .and_then(|value| value.as_str())
+            .unwrap()
+            .to_owned();
+        let issued_at = parsed
+            .get("created_at")
+            .and_then(|value| value.as_i64())
+            .unwrap();
+        assert!(crate::self_certifying::verify_self_signed_peer_descriptor(
+            descriptor, network_id, nonce, issued_at
+        ));
+        assert!(joining
+            .status()
+            .connected_peer_ids
+            .contains(&remote_status.peer_id));
+        joining.stop_node().unwrap();
+        remote.stop_node().unwrap();
+        let _ = fs::remove_dir_all(root);
+    }
+
     #[test]
     fn hello_is_signed_without_storage_and_bound_to_nonce_and_libp2p_identity() {
         let seed = [11u8; 32];

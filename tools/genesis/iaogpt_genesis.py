@@ -24,6 +24,7 @@ from typing import Any
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.exceptions import InvalidSignature
 
 GENESIS_DOMAIN = b"IAOGPT-GENESIS-MANIFEST-V1\0"
 NETWORK_DOMAIN = b"IAO-MESH-NETWORK-v1\0"
@@ -239,11 +240,18 @@ def verify_nostr_event(event: dict[str, Any]) -> bool:
         content = event["content"]
         created = event["created_at"]
         kind = event["kind"]
+        now = int(time.time())
         if (not isinstance(pubkey, str) or not _is_lower_hex(pubkey, 64)
                 or not isinstance(signature, str) or not _is_lower_hex(signature, 128)
                 or not isinstance(event_id, str) or not _is_lower_hex(event_id, 64)
-                or not isinstance(tags, list) or not isinstance(content, str)
-                or not isinstance(created, int) or created <= 0 or kind != 30078):
+                or not isinstance(tags, list) or len(tags) > 64
+                or any(not isinstance(tag, list) or not 1 <= len(tag) <= 8
+                       or any(not isinstance(item, str) or len(item) > 256 for item in tag)
+                       for tag in tags)
+                or not isinstance(content, str) or len(content.encode("utf-8")) > MAX_MANIFEST_BYTES
+                or not isinstance(created, int) or isinstance(created, bool)
+                or created <= 0 or created > now + 300
+                or now - created > 7 * 24 * 60 * 60 or kind != 30078):
             return False
         serialized = canonical_json([0, pubkey, created, kind, tags, content])
         calculated = hashlib.sha256(serialized).hexdigest()
@@ -291,7 +299,7 @@ def fetch_ipfs_manifest(cid: str, gateways: list[str], timeout: float = 10.0) ->
     raise RuntimeError("IPFS_GATEWAYS_UNAVAILABLE:" + ",".join(errors))
 
 
-async def fetch_nostr_events(relays: list[str], timeout: float = 8.0) -> list[dict[str, Any]]:
+async def fetch_nostr_events(relays: list[str], timeout: float = 8.0, tag: str = "iaogpt-genesis") -> list[dict[str, Any]]:
     try:
         import websockets
     except ImportError as exc:
@@ -307,7 +315,7 @@ async def fetch_nostr_events(relays: list[str], timeout: float = 8.0) -> list[di
             async with websockets.connect(relay, open_timeout=timeout, close_timeout=2,
                                           max_size=MAX_MANIFEST_BYTES) as ws:
                 await ws.send(json.dumps(["REQ", subscription, {
-                    "kinds": [30078], "#t": ["iaogpt-genesis"],
+                    "kinds": [30078], "#t": [tag],
                     "#d": [network_id()], "limit": 32,
                 }], separators=(",", ":")))
                 deadline = asyncio.get_running_loop().time() + timeout
@@ -331,6 +339,268 @@ async def fetch_nostr_events(relays: list[str], timeout: float = 8.0) -> list[di
 
     batches = await asyncio.gather(*(read_relay(relay) for relay in relays), return_exceptions=True)
     return [event for batch in batches if isinstance(batch, list) for event in batch]
+
+
+
+def _base58btc(raw: bytes) -> str:
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    number = int.from_bytes(raw, "big")
+    encoded = ""
+    while number:
+        number, remainder = divmod(number, 58)
+        encoded = alphabet[remainder] + encoded
+    leading = len(raw) - len(raw.lstrip(b"\0"))
+    return "1" * leading + encoded
+
+
+def verify_peer_announcement(announcement: dict[str, Any], expected_network_id: str) -> bool:
+    try:
+        if not isinstance(announcement, dict):
+            return False
+        signature_hex = announcement.get("signature")
+        public_hex = announcement.get("public_key")
+        peer_id = announcement.get("peer_id")
+        if (not isinstance(signature_hex, str) or not _is_lower_hex(signature_hex, 128)
+                or not isinstance(public_hex, str) or not _is_lower_hex(public_hex, 64)
+                or announcement.get("schema") != "iaogpt-peer-announcement"
+                or announcement.get("version") != 1
+                or announcement.get("network_id") != expected_network_id
+                or announcement.get("protocol_version") != "1.0"
+                or announcement.get("remote_code_execution") is not False
+                or announcement.get("private_data_access") is not False):
+            return False
+        public_bytes = bytes.fromhex(public_hex)
+        protobuf = bytes([0x08, 0x01, 0x12, 0x20]) + public_bytes
+        derived_peer = _base58btc(bytes([0x00, len(protobuf)]) + protobuf)
+        if peer_id != derived_peer:
+            return False
+        created, expires = announcement.get("created_at"), announcement.get("expires_at")
+        now = int(time.time())
+        if (not isinstance(created, int) or not isinstance(expires, int)
+                or created <= 0 or created > now or expires <= now
+                or expires <= created or expires - created > 7 * 24 * 60 * 60):
+            return False
+        addresses = announcement.get("multiaddrs")
+        if (not isinstance(addresses, list) or not 1 <= len(addresses) <= 16
+                or any(not isinstance(value, str) or len(value) > 512
+                       or not value.endswith("/p2p/" + peer_id) for value in addresses)
+                or len(set(addresses)) != len(addresses)):
+            return False
+        body = dict(announcement)
+        body.pop("signature", None)
+        Ed25519PublicKey.from_public_bytes(public_bytes).verify(
+            bytes.fromhex(signature_hex),
+            b"IAOGPT-PEER-ANNOUNCEMENT-V1\0" + canonical_json(body),
+        )
+        return True
+    except (ValueError, TypeError, KeyError, InvalidSignature):
+        return False
+
+
+async def discover_nodes(relays: list[str]) -> list[dict[str, Any]]:
+    events = await fetch_nostr_events(relays, tag="iaogpt-node")
+    found: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if not verify_nostr_event(event):
+            continue
+        try:
+            if (event.get("kind") != 30078
+                    or ["t", "iaogpt-node"] not in event.get("tags", [])
+                    or ["d", network_id()] not in event.get("tags", [])):
+                continue
+            content = json.loads(event["content"])
+            if (content.get("schema") != "iaogpt-node-announcement"
+                    or content.get("version") != 1
+                    or content.get("network_id") != network_id()):
+                continue
+            announcement = content.get("peer_announcement")
+            if not verify_peer_announcement(announcement, network_id()):
+                continue
+            found[announcement["peer_id"]] = {
+                "peer_announcement": announcement,
+                "nostr_event_id": event["id"],
+                "discovery_status": "FOUND_AUTHENTICATED_IDENTITY_NOT_ADMITTED",
+            }
+        except (ValueError, TypeError, KeyError):
+            continue
+    return list(found.values())
+
+
+async def publish_node_announcement(relays: list[str], announcement: dict[str, Any]) -> dict[str, str]:
+    if not verify_peer_announcement(announcement, network_id()):
+        raise ValueError("PEER_ANNOUNCEMENT_SIGNATURE_OR_NETWORK_INVALID")
+    secret = os.getenv("IAOGPT_NOSTR_ANNOUNCER_SECRET_HEX", "")
+    if not _is_lower_hex(secret, 64):
+        raise ValueError("IAOGPT_NOSTR_ANNOUNCER_SECRET_HEX_REQUIRED")
+    from coincurve import PrivateKey
+    signing_key = PrivateKey(bytes.fromhex(secret))
+    created = int(time.time())
+    content = canonical_json({
+        "schema": "iaogpt-node-announcement", "version": 1,
+        "network_id": network_id(), "peer_announcement": announcement,
+    }).decode()
+    tags = [["t", "iaogpt-node"], ["d", network_id()]]
+    serialized = canonical_json([0, signing_key.public_key_xonly.format().hex(),
+                                 created, 30078, tags, content])
+    event_id = hashlib.sha256(serialized).hexdigest()
+    event = {
+        "id": event_id, "pubkey": signing_key.public_key_xonly.format().hex(),
+        "created_at": created, "kind": 30078, "tags": tags, "content": content,
+        "sig": signing_key.sign_schnorr(bytes.fromhex(event_id), aux_randomness=bytes(32)).hex(),
+    }
+    return await publish_nostr(relays, event)
+
+
+def _fetch_local_peer_announcement(identity_url: str) -> dict[str, Any]:
+    parsed = urllib.parse.urlsplit(identity_url)
+    try:
+        host = ipaddress.ip_address(parsed.hostname or "")
+    except ValueError as exc:
+        raise ValueError("LOCAL_IDENTITY_URL_MUST_USE_LOOPBACK_IP") from exc
+    if parsed.scheme != "http" or not host.is_loopback or parsed.username or parsed.password:
+        raise ValueError("LOCAL_IDENTITY_URL_MUST_BE_LOOPBACK_HTTP")
+    request = urllib.request.Request(identity_url, headers={"Accept": "application/json"})
+    with urllib.request.urlopen(request, timeout=5) as response:
+        payload = json.loads(response.read(16 * 1024))
+    announcement = payload.get("signed_peer_announcement")
+    if not verify_peer_announcement(announcement, network_id()):
+        raise ValueError("LOCAL_NODE_PEER_ANNOUNCEMENT_INVALID")
+    return announcement
+
+
+def _public_dialable_multiaddr(value: str, peer_id: str) -> bool:
+    if not isinstance(value, str) or len(value) > 512 or not value.endswith("/p2p/" + peer_id):
+        return False
+    parts = value.strip("/").split("/")
+    if (len(parts) not in (6, 7) or parts[0] not in ("ip4", "ip6")
+            or parts[2] not in ("tcp", "udp")):
+        return False
+    try:
+        address = ipaddress.ip_address(parts[1])
+        port = int(parts[3])
+    except ValueError:
+        return False
+    suffix_ok = (
+        (parts[2] == "tcp" and len(parts) == 6 and parts[4:] == ["p2p", peer_id])
+        or (parts[2] == "udp" and len(parts) == 7
+            and parts[4:] == ["quic-v1", "p2p", peer_id])
+    )
+    return address.is_global and 1 <= port <= 65535 and suffix_ok
+
+
+def _post_local_admission(control_url: str, token: str, multiaddr: str,
+                          timeout: float = 35.0) -> dict[str, Any]:
+    parsed = urllib.parse.urlsplit(control_url)
+    try:
+        host = ipaddress.ip_address(parsed.hostname or "")
+    except ValueError as exc:
+        raise ValueError("LOCAL_CONTROL_URL_MUST_USE_LOOPBACK_IP") from exc
+    if parsed.scheme != "http" or not host.is_loopback or parsed.username or parsed.password:
+        raise ValueError("LOCAL_CONTROL_URL_MUST_BE_LOOPBACK_HTTP")
+    request = urllib.request.Request(
+        control_url.rstrip("/") + "/fed/v1/connect",
+        data=canonical_json({"multiaddr": multiaddr}),
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        payload = json.loads(response.read(8192))
+        if response.status != 200 or payload.get("status") != "ADMITTED":
+            raise RuntimeError("LOCAL_NODE_DID_NOT_ADMIT_PEER")
+        return payload
+
+
+async def supervise_nodes(relays: list[str], control_url: str, interval: int,
+                           max_candidates: int, state_file: Path,
+                           publish_self: bool, identity_url: str) -> None:
+    token = os.getenv("IAO_LOCAL_CONTROL_TOKEN", "")
+    if len(token) < 32:
+        raise ValueError("IAO_LOCAL_CONTROL_TOKEN_MUST_BE_AT_LEAST_32_CHARACTERS")
+    parsed = urllib.parse.urlsplit(control_url)
+    try:
+        control_host = ipaddress.ip_address(parsed.hostname or "")
+    except ValueError as exc:
+        raise ValueError("LOCAL_CONTROL_URL_MUST_USE_LOOPBACK_IP") from exc
+    if parsed.scheme != "http" or not control_host.is_loopback:
+        raise ValueError("LOCAL_CONTROL_URL_MUST_BE_LOOPBACK_HTTP")
+
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        saved = json.loads(state_file.read_text())
+        if (not isinstance(saved, dict)
+                or saved.get("schema") != "iaogpt-discovery-state" or saved.get("version") != 1
+                or not isinstance(saved.get("admitted_peer_ids"), list)
+                or any(not isinstance(peer, str) or not peer for peer in saved["admitted_peer_ids"])):
+            raise ValueError("DISCOVERY_STATE_FILE_SCHEMA_INVALID")
+        admitted: set[str] = set(saved["admitted_peer_ids"])
+    except FileNotFoundError:
+        admitted = set()
+    except (ValueError, TypeError, OSError):
+        raise ValueError("DISCOVERY_STATE_FILE_INVALID")
+    retry_after: dict[str, float] = {}
+    loop = asyncio.get_running_loop()
+    last_self_publish = 0.0
+    self_peer_id = None
+    while True:
+        if publish_self and loop.time() - last_self_publish >= 1800:
+            try:
+                own_announcement = await asyncio.to_thread(_fetch_local_peer_announcement, identity_url)
+                self_peer_id = own_announcement["peer_id"]
+                relay_results = await publish_node_announcement(relays, own_announcement)
+                if any(value == "accepted" for value in relay_results.values()):
+                    last_self_publish = loop.time()
+                print(json.dumps({"self_peer_id": self_peer_id,
+                                  "publication": relay_results}), flush=True)
+            except Exception as exc:
+                print(json.dumps({"self_publication":"RETRY_PENDING",
+                                  "reason":type(exc).__name__}), flush=True)
+                last_self_publish = loop.time() - 1500
+        candidates = await discover_nodes(relays)
+        attempted = 0
+        for candidate in candidates:
+            announcement = candidate["peer_announcement"]
+            peer_id = announcement["peer_id"]
+            # Persisted admission is historical state, not proof of current reachability.
+            # Re-run the authenticated handshake periodically so a restarted/offline peer
+            # can be re-established without deleting local state or operator intervention.
+            if peer_id == self_peer_id or retry_after.get(peer_id, 0) > loop.time():
+                continue
+            addresses = [address for address in announcement["multiaddrs"]
+                         if _public_dialable_multiaddr(address, peer_id)]
+            for address in addresses:
+                if attempted >= max_candidates:
+                    break
+                attempted += 1
+                try:
+                    result = await asyncio.to_thread(
+                        _post_local_admission, control_url, token, address
+                    )
+                    if result.get("status") == "ADMITTED":
+                        admitted.add(peer_id)
+                        # Avoid hammering a healthy peer; reconcile it again after five minutes.
+                        retry_after[peer_id] = loop.time() + max(interval, 300)
+                        temporary = state_file.with_suffix(state_file.suffix + ".tmp")
+                        temporary.write_bytes(canonical_json({
+                            "schema": "iaogpt-discovery-state", "version": 1,
+                            "admitted_peer_ids": sorted(admitted),
+                        }) + b"\n")
+                        os.replace(temporary, state_file)
+                        print(json.dumps({
+                            "peer_id": peer_id, "status": "ADMITTED",
+                            "multiaddr": address, "membership_source": "signed_peer_announcement",
+                        }), flush=True)
+                        break
+                except Exception as exc:
+                    print(json.dumps({
+                        "peer_id": peer_id, "status": "RETRY_PENDING",
+                        "reason": type(exc).__name__,
+                    }), flush=True)
+                    retry_after[peer_id] = loop.time() + min(interval * 5, 900)
+            if not addresses:
+                retry_after[peer_id] = loop.time() + min(interval * 5, 900)
+            if attempted >= max_candidates:
+                break
+        await asyncio.sleep(interval)
 
 
 async def discover_genesis(relays: list[str], gateways: list[str],
@@ -403,6 +673,22 @@ def main() -> int:
     discover.add_argument("--trusted-root-public-key", required=True)
     discover.add_argument("--relay", action="append", required=True)
     discover.add_argument("--gateway", action="append", default=["https://ipfs.io", "https://dweb.link"])
+    publish_node = sub.add_parser("publish-node", help="publish a self-signed P2P node announcement")
+    publish_node.add_argument("--announcement-file", type=Path, required=True)
+    publish_node.add_argument("--relay", action="append", required=True)
+    discover_nodes_cmd = sub.add_parser("discover-nodes", help="find and verify signed IAOGPT node announcements")
+    discover_nodes_cmd.add_argument("--relay", action="append", required=True)
+    supervise = sub.add_parser("supervise-nodes", help="continuously discover and admit verified public peers")
+    supervise.add_argument("--relay", action="append", required=True)
+    supervise.add_argument("--control-url", default="http://127.0.0.1:8080")
+    supervise.add_argument("--interval", type=int, default=60)
+    supervise.add_argument("--max-candidates", type=int, default=8)
+    supervise.add_argument("--state-file", type=Path,
+                           default=Path(os.getenv("IAO_DISCOVERY_STATE_FILE",
+                                                  "/var/lib/iao-edge/discovery-state.json")))
+    supervise.add_argument("--publish-self", action="store_true",
+                           help="publish this node's signed /fed/v1/identity announcement")
+    supervise.add_argument("--identity-url", default="http://127.0.0.1:8080/fed/v1/identity")
     args = parser.parse_args()
     try:
         if args.command == "init-root":
@@ -426,6 +712,23 @@ def main() -> int:
             result = asyncio.run(discover_genesis(args.relay, args.gateway,
                                                   args.trusted_root_public_key.lower()))
             print(json.dumps(result, indent=2))
+            return 0
+        if args.command == "publish-node":
+            announcement = json.loads(args.announcement_file.read_bytes())
+            relay_results = asyncio.run(publish_node_announcement(args.relay, announcement))
+            print(json.dumps({"peer_id": announcement["peer_id"], "relay_results": relay_results,
+                              "membership_granted": False}, indent=2))
+            return 0 if any(value == "accepted" for value in relay_results.values()) else 2
+        if args.command == "discover-nodes":
+            result = asyncio.run(discover_nodes(args.relay))
+            print(json.dumps(result, indent=2))
+            return 0
+        if args.command == "supervise-nodes":
+            if args.interval < 15 or not 1 <= args.max_candidates <= 64:
+                raise ValueError("SUPERVISOR_INTERVAL_OR_CANDIDATE_LIMIT_INVALID")
+            asyncio.run(supervise_nodes(args.relay, args.control_url, args.interval,
+                                        args.max_candidates, args.state_file,
+                                        args.publish_self, args.identity_url))
             return 0
 
         encoded = args.manifest_file.read_bytes()
