@@ -2105,8 +2105,9 @@ async fn run_swarm(
                         }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
-                        peer: _, message: request_response::Message::Request { request, channel, .. }, ..
+                        peer, message: request_response::Message::Request { request, channel, .. }, ..
                     })) => {
+                        eprintln!("IAOGPT_EDGE_INBOUND_REQUEST peer={peer} type={}", request.get("type").and_then(|v| v.as_str()).unwrap_or("unknown"));
                         let response = handle_edge_request(request, &local_peer_id, &identity_seed, &storage);
                         if response.get("type").and_then(|v| v.as_str()) == Some("edge.shard.receipt") {
                             if let (Some(manifest_id), Some(index)) = (
@@ -2129,6 +2130,9 @@ async fn run_swarm(
                                 let _ = reply.send(Err(()));
                             }
                         }
+                    }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::InboundFailure { peer, request_id, error, .. })) => {
+                        eprintln!("IAOGPT_EDGE_INBOUND_FAILURE peer={peer} request_id={request_id:?} error={error:?}");
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::OutboundFailure { peer, request_id, error, .. })) => {
                         eprintln!("IAOGPT_EDGE_OUTBOUND_FAILURE peer={peer} error={error:?}");
@@ -2259,7 +2263,8 @@ async fn run_swarm(
                             }
                         }
                     }
-                    SwarmEvent::ConnectionClosed { peer_id, num_established, .. } => {
+                    SwarmEvent::ConnectionClosed { peer_id, num_established, cause, .. } => {
+                        eprintln!("IAOGPT_CONNECTION_CLOSED peer={peer_id} remaining={num_established} cause={cause:?}");
                         if num_established == 0 {
                             if let Ok(mut peers) = connected_peer_ids.lock() {
                                 peers.retain(|peer| peer != &peer_id.to_string());
