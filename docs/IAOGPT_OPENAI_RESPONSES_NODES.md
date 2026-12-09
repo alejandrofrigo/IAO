@@ -183,3 +183,25 @@ validaciones locales; no constituyen evidencia de conexión a Internet ni de
 intercambio entre dos máquinas. Esa acreditación sigue requiriendo dos hosts
 independientes con direcciones públicas alcanzables, claves y adaptadores
 configurados por sus operadores.
+
+
+### Enrutamiento del router GPT nativo
+
+El router `federation-libp2p` usa ahora el cliente anterior en lugar de
+enviar una petición de razonamiento sin admisión previa. Para que un nodo
+consuma inferencia remota mediante este transporte, el operador debe habilitar
+por separado su contribución de cómputo y fijar límites explícitos:
+
+- `IAO_LIBP2P_CONSENT=true` — participación del nodo en el protocolo P2P.
+- `IAO_LIBP2P_COMPUTE_CONSENT=true` — consentimiento separado para ofrecer CPU/memoria.
+- `IAO_LIBP2P_COMPUTE_CPU_PERCENT` — porcentaje máximo de CPU ofrecido (1–100).
+- `IAO_LIBP2P_COMPUTE_MEMORY_BYTES` — memoria máxima ofrecida (1 byte–1 TiB).
+
+Sin ese consentimiento y límites válidos, el router no anuncia proveedores
+libp2p como elegibles para inferencia. Cada petición genera una oferta Ed25519
+de corta duración (10 minutos), la envía al peer y exige `ACTIVE_LIMITED`
+antes de pedir razonamiento. El catálogo también exige que el peer remoto haya
+negociado tanto `edge.resource.offer` como `llm.reasoning`. Esta reciprocidad
+evita que el mero descubrimiento o una identidad autenticada concedan uso de
+CPU/memoria. Los límites son locales y deben configurarse conscientemente por
+cada operador.
