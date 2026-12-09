@@ -210,7 +210,7 @@ def test_native_request_submits_signed_compute_offer_before_reasoning(monkeypatc
             return SimpleNamespace(add_addrs=lambda *_args: None)
 
         async def connect(self, info):
-            if info.addrs[0].value.startswith("/ip4/8.8.8.8"):
+            if info.addrs[0].startswith("/ip4/8.8.8.8"):
                 raise OSError("first address unavailable")
 
     timeout_budgets = []
