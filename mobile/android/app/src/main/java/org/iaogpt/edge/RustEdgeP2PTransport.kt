@@ -58,6 +58,11 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
             peerId, networkId, nonce, nowSeconds
         )
 
+    /** Request remote GPT reasoning over the signed libp2p federation protocol. */
+    @Synchronized
+    fun requestGptReasoning(peerId: String, prompt: String, model: String): String =
+        checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.requestGptReasoning(peerId, prompt, model)
+
     @Synchronized
     fun bootstrapPeer(multiaddress: String) {
         checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.bootstrapPeer(multiaddress)
