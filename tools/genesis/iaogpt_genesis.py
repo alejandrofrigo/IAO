@@ -443,6 +443,97 @@ async def publish_node_announcement(relays: list[str], announcement: dict[str, A
     }
     return await publish_nostr(relays, event)
 
+def _public_dialable_multiaddr(value: str, peer_id: str) -> bool:
+    if not isinstance(value, str) or len(value) > 512 or not value.endswith("/p2p/" + peer_id):
+        return False
+    parts = value.strip("/").split("/")
+    if len(parts) != 6 or parts[0] not in ("ip4", "ip6") or parts[2] not in ("tcp", "udp"):
+        return False
+    try:
+        address = ipaddress.ip_address(parts[1])
+        port = int(parts[3])
+    except ValueError:
+        return False
+    return address.is_global and 1 <= port <= 65535 and (
+        (parts[2] == "tcp" and parts[4:] == ["p2p", peer_id])
+        or (parts[2] == "udp" and parts[4:] == ["quic-v1", "p2p", peer_id])
+    )
+
+
+def _post_local_admission(control_url: str, token: str, multiaddr: str,
+                          timeout: float = 35.0) -> dict[str, Any]:
+    parsed = urllib.parse.urlsplit(control_url)
+    try:
+        host = ipaddress.ip_address(parsed.hostname or "")
+    except ValueError as exc:
+        raise ValueError("LOCAL_CONTROL_URL_MUST_USE_LOOPBACK_IP") from exc
+    if parsed.scheme != "http" or not host.is_loopback or parsed.username or parsed.password:
+        raise ValueError("LOCAL_CONTROL_URL_MUST_BE_LOOPBACK_HTTP")
+    request = urllib.request.Request(
+        control_url.rstrip("/") + "/fed/v1/connect",
+        data=canonical_json({"multiaddr": multiaddr}),
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        payload = json.loads(response.read(8192))
+        if response.status != 200 or payload.get("status") != "ADMITTED":
+            raise RuntimeError("LOCAL_NODE_DID_NOT_ADMIT_PEER")
+        return payload
+
+
+async def supervise_nodes(relays: list[str], control_url: str, interval: int,
+                           max_candidates: int) -> None:
+    token = os.getenv("IAO_LOCAL_CONTROL_TOKEN", "")
+    if len(token) < 32:
+        raise ValueError("IAO_LOCAL_CONTROL_TOKEN_MUST_BE_AT_LEAST_32_CHARACTERS")
+    parsed = urllib.parse.urlsplit(control_url)
+    try:
+        control_host = ipaddress.ip_address(parsed.hostname or "")
+    except ValueError as exc:
+        raise ValueError("LOCAL_CONTROL_URL_MUST_USE_LOOPBACK_IP") from exc
+    if parsed.scheme != "http" or not control_host.is_loopback:
+        raise ValueError("LOCAL_CONTROL_URL_MUST_BE_LOOPBACK_HTTP")
+
+    admitted: set[str] = set()
+    retry_after: dict[str, float] = {}
+    loop = asyncio.get_running_loop()
+    while True:
+        candidates = await discover_nodes(relays)
+        attempted = 0
+        for candidate in candidates:
+            announcement = candidate["peer_announcement"]
+            peer_id = announcement["peer_id"]
+            if peer_id in admitted or retry_after.get(peer_id, 0) > loop.time():
+                continue
+            addresses = [address for address in announcement["multiaddrs"]
+                         if _public_dialable_multiaddr(address, peer_id)]
+            for address in addresses:
+                if attempted >= max_candidates:
+                    break
+                attempted += 1
+                try:
+                    result = await asyncio.to_thread(
+                        _post_local_admission, control_url, token, address
+                    )
+                    if result.get("status") == "ADMITTED":
+                        admitted.add(peer_id)
+                        print(json.dumps({
+                            "peer_id": peer_id, "status": "ADMITTED",
+                            "multiaddr": address, "membership_source": "signed_peer_announcement",
+                        }), flush=True)
+                        break
+                except Exception as exc:
+                    print(json.dumps({
+                        "peer_id": peer_id, "status": "RETRY_PENDING",
+                        "reason": type(exc).__name__,
+                    }), flush=True)
+                    retry_after[peer_id] = loop.time() + min(interval * 5, 900)
+            if attempted >= max_candidates:
+                break
+        await asyncio.sleep(interval)
+
+
 async def discover_genesis(relays: list[str], gateways: list[str],
                            trusted_root_hex: str) -> dict[str, Any]:
     events = await fetch_nostr_events(relays)
@@ -518,6 +609,11 @@ def main() -> int:
     publish_node.add_argument("--relay", action="append", required=True)
     discover_nodes_cmd = sub.add_parser("discover-nodes", help="find and verify signed IAOGPT node announcements")
     discover_nodes_cmd.add_argument("--relay", action="append", required=True)
+    supervise = sub.add_parser("supervise-nodes", help="continuously discover and admit verified public peers")
+    supervise.add_argument("--relay", action="append", required=True)
+    supervise.add_argument("--control-url", default="http://127.0.0.1:8080")
+    supervise.add_argument("--interval", type=int, default=60)
+    supervise.add_argument("--max-candidates", type=int, default=8)
     args = parser.parse_args()
     try:
         if args.command == "init-root":
@@ -551,6 +647,12 @@ def main() -> int:
         if args.command == "discover-nodes":
             result = asyncio.run(discover_nodes(args.relay))
             print(json.dumps(result, indent=2))
+            return 0
+        if args.command == "supervise-nodes":
+            if args.interval < 15 or not 1 <= args.max_candidates <= 64:
+                raise ValueError("SUPERVISOR_INTERVAL_OR_CANDIDATE_LIMIT_INVALID")
+            asyncio.run(supervise_nodes(args.relay, args.control_url, args.interval,
+                                        args.max_candidates))
             return 0
 
         encoded = args.manifest_file.read_bytes()
