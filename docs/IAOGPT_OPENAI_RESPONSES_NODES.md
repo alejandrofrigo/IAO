@@ -115,9 +115,11 @@ sides produce matching audit evidence.
 - If every node uses OpenAI for inference, model execution still depends on
   OpenAI availability and account billing. For stronger decentralization,
   configure independent model providers or local models as additional options.
-- The initial Responses adapter supports text conversations and the built-in
-  web search tool. Function calling, MCP tool routing, file search, and
-  code-interpreter execution require separately reviewed adapters and policy.
+- The initial Responses adapter supports text conversations, optional built-in
+  web search, and audited function calling for the existing read-only
+  `knowledge.search` tool. Remote MCP routing, file search, code interpreter,
+  and mutating tools remain disabled pending separately reviewed adapters,
+  operator authorization, and security policy.
 - Do not advertise a node as externally reachable until its public address,
   handshake, and bidirectional task exchange have been tested from another
   network.
