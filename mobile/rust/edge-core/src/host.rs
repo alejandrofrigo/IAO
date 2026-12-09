@@ -3104,13 +3104,32 @@ mod tests {
         );
         #[cfg(feature = "server-node")]
         {
-            let providers = sender
-                .find_shard_providers(manifest_id.clone(), 0)
-                .expect("DHT provider lookup succeeds after independent peers reconnect");
+            // Kademlia provider announcements are eventually consistent. A
+            // transport reconnection is not proof that both provider records
+            // have reached this node's routing table yet, so poll the real DHT
+            // lookup within a bounded recovery window instead of racing it.
+            let provider_deadline = std::time::Instant::now() + Duration::from_secs(15);
+            let mut providers = Vec::new();
+            let mut last_lookup_error = None;
+            while std::time::Instant::now() < provider_deadline {
+                match sender.find_shard_providers(manifest_id.clone(), 0) {
+                    Ok(found) => {
+                        providers = found;
+                        last_lookup_error = None;
+                    }
+                    Err(error) => last_lookup_error = Some(format!("{error:?}")),
+                }
+                if providers.contains(&restarted_status.peer_id)
+                    && providers.contains(&backup_status.peer_id)
+                {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(150));
+            }
             assert!(
                 providers.contains(&restarted_status.peer_id)
                     && providers.contains(&backup_status.peer_id),
-                "the DHT must rediscover both independent replicas after restart: {providers:?}"
+                "the DHT must rediscover both independent replicas after restart; providers={providers:?}, last_lookup_error={last_lookup_error:?}"
             );
         }
         let recovered = sender
