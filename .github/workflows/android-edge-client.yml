@@ -94,7 +94,7 @@ jobs:
             package_service_ready=false
             for attempt in $(seq 1 90); do
               packages="$(adb shell cmd package list packages 2>/dev/null || true)"
-              if printf '%s\\n' "$packages" | grep -q '^package:'; then
+              if printf '%s\n' "$packages" | grep -q '^package:'; then
                 package_service_ready=true
                 break
               fi
