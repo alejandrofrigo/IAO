@@ -183,7 +183,7 @@ def test_two_independent_libp2p_hosts_exchange_admitted_gpt_reasoning(tmp_path):
     from libp2p import new_host
     from libp2p.peer.peerinfo import PeerInfo
     from omega.edge_admission import EdgeAdmissionRegistry
-    from omega.libp2p_federation import register_protocol
+    from omega.libp2p_federation import make_local_gpt_reasoning_handler, register_protocol
 
     async def scenario():
         host_a = new_host()
@@ -193,9 +193,16 @@ def test_two_independent_libp2p_hosts_exchange_admitted_gpt_reasoning(tmp_path):
         caps = ["edge.resource.offer", "llm.reasoning"]
         remote_admission = EdgeAdmissionRegistry(tmp_path / "node-b-admission.sqlite3")
 
-        async def local_gpt(request):
-            assert request["prompt"] == "¿Qué nodo responde?"
-            return {"content": "Respuesta GPT desde el nodo B", "model": "gpt-node-b", "usage": {}}
+        class NodeBModelAdapter:
+            model_id = "gpt-node-b-test"
+
+            def chat(self, messages):
+                assert messages == [{
+                    "role": "user", "content": "¿Qué nodo responde?",
+                }]
+                return "Respuesta GPT desde el nodo B"
+
+        local_gpt = make_local_gpt_reasoning_handler(NodeBModelAdapter())
 
         async with host_b.run(listen_addrs=[Multiaddr("/ip4/127.0.0.1/tcp/0")]):
             register_protocol(
