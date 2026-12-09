@@ -288,7 +288,6 @@ fn run_gpt_interop_probe() -> Result<(), Box<dyn std::error::Error>> {
         .to_owned();
 
     let node = EdgeNode::new(seed.to_vec())?;
-    node.configure_peer_cache("/tmp/iaogpt-rust-python-gpt-interop-peer-cache.json".to_owned())?;
     node.start_node()?;
     node.bootstrap_peer(provider_address)?;
 
