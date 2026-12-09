@@ -497,6 +497,9 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                             result = await result
                     if not isinstance(result, dict):
                         raise ValueError("P2P_REASONING_HANDLER_INVALID_RESULT")
+                    result_content = str(result.get("content", "")).strip()
+                    if not 1 <= len(result_content) <= 24000:
+                        raise ValueError("P2P_REASONING_RESPONSE_INVALID")
                     response_document = {
                         "type": "reasoning.response",
                         "protocol": "iaogpt-federation",
@@ -506,9 +509,9 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         "libp2p_peer_id": local_peer_id,
                         "timestamp": int(time.time()),
                         "request_id": request_id,
-                        "result": str(result.get("content", ""))[:24000],
+                        "result": result_content,
                         "model": str(result.get("model", ""))[:120],
-                        "usage": result.get("usage") if isinstance(result.get("usage"), dict) else {},
+                        "usage": {},
                     }
                 await _write_frame(stream, _sign_document(key, response_document))
                 return
