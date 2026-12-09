@@ -134,7 +134,7 @@ async def find_gpt_providers(
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_PEERS:
         raise ValueError("P2P_PROVIDER_LIMIT_INVALID")
     content_id = gpt_provider_content_id(network_id)
-    providers = await dht.find_providers(content_id)
+    providers = await dht.find_providers(content_id, count=limit)
     records: dict[str, dict[str, Any]] = {}
     peerstore = dht.host.get_peerstore()
     for provider in providers[:limit]:
