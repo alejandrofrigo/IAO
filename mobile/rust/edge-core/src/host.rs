@@ -607,18 +607,20 @@ impl EdgeNode {
         }
         let response_signed = envelope.get("response").cloned().ok_or(EdgeNodeError::DialFailed)?;
         let mut response_unsigned = response_signed.clone();
-        let response_object = response_unsigned.as_object_mut().ok_or(EdgeNodeError::DialFailed)?;
-        let signature_hex = response_object.remove("signature").and_then(|value| value.as_str().map(str::to_owned))
+        let signature_hex = response_unsigned.as_object_mut()
+            .and_then(|object| object.remove("signature"))
+            .and_then(|value| value.as_str().map(str::to_owned))
             .ok_or(EdgeNodeError::DialFailed)?;
+        let response_canonical = serde_json::to_vec(&response_unsigned)
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+        let response_object = response_unsigned.as_object().ok_or(EdgeNodeError::DialFailed)?;
         let public_hex = response_object.get("public_key").and_then(|value| value.as_str())
             .ok_or(EdgeNodeError::DialFailed)?;
         let provider_public: [u8; 32] = hex_decode(public_hex)?;
         let signature_bytes: [u8; 64] = hex_decode(&signature_hex)?;
         let verifying_key = VerifyingKey::from_bytes(&provider_public)
             .map_err(|_| EdgeNodeError::DialFailed)?;
-        let response_canonical = serde_json::to_vec(&response_unsigned)
-            .map_err(|_| EdgeNodeError::DialFailed)?;
-        let mut response_payload = b"IAOGPT_LIBP2P_FEDERATION_V1\0".to_vec();
+        let mut response_payload = b"IAOGPT_LIBP2P_FEDERATION_V1\\0".to_vec();
         response_payload.extend_from_slice(&response_canonical);
         verifying_key.verify(&response_payload, &Signature::from_bytes(&signature_bytes))
             .map_err(|_| EdgeNodeError::DialFailed)?;
@@ -1477,7 +1479,7 @@ fn dial_provider_records(
 
     // Provider records are untrusted hints. Only dial globally routable addresses;
     // the signed GPT response is still required before the peer is admitted.
-    let records = swarm.behaviour().dht.store().providers(key);
+    let records = swarm.behaviour_mut().dht.store_mut().providers(key).cloned().collect::<Vec<_>>();
     let mut dialable = HashSet::new();
     for record in records {
         if dialable.len() >= 16 {
@@ -1695,6 +1697,7 @@ async fn run_swarm(
     // Kademlia streams provider results across progress events; retain them
     // until the query reaches its terminal event.
     let mut provider_results: HashMap<kad::QueryId, HashSet<PeerId>> = HashMap::new();
+    let mut provider_query_keys: HashMap<kad::QueryId, kad::RecordKey> = HashMap::new();
     let mut bootstrap_retry_states: HashMap<String, BootstrapRetryState> = HashMap::new();
     // Identify data is only a discovery hint. Keep it volatile until the
     // peer completes the IAOGPT network-bound Ed25519 challenge.
@@ -1762,9 +1765,11 @@ async fn run_swarm(
                         }
                     }
                     Some(HostCommand::FindProviders { key, reply }) => {
-                        let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
+                        let record_key = kad::RecordKey::new(&key);
+                        let query = swarm.behaviour_mut().dht.get_providers(record_key.clone());
                         provider_queries.insert(query, reply);
                         provider_results.insert(query, HashSet::new());
+                        provider_query_keys.insert(query, record_key);
                     }
                 }
             }
@@ -2001,9 +2006,11 @@ async fn run_swarm(
                         }
                     }
                     Some(HostCommand::FindProviders { key, reply }) => {
-                        let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
+                        let record_key = kad::RecordKey::new(&key);
+                        let query = swarm.behaviour_mut().dht.get_providers(record_key.clone());
                         provider_queries.insert(query, reply);
                         provider_results.insert(query, HashSet::new());
+                        provider_query_keys.insert(query, record_key);
                     }
                 }
             }
@@ -2053,6 +2060,7 @@ async fn run_swarm(
                     })) => {
                         provider_results.entry(id).or_default().extend(providers);
                         if step.last {
+                            provider_query_keys.remove(&id);
                             let found = provider_results.remove(&id).unwrap_or_default();
                             let dialable = dial_provider_records(&mut swarm, &key, &found);
                             let mut peers = dialable.into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
@@ -2063,10 +2071,12 @@ async fn run_swarm(
                         }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
-                        id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FinishedWithNoAdditionalRecord { key, .. })), ..
+                        id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FinishedWithNoAdditionalRecord { .. })), ..
                     })) => {
                         let found = provider_results.remove(&id).unwrap_or_default();
-                        let dialable = dial_provider_records(&mut swarm, &key, &found);
+                        let dialable = provider_query_keys.remove(&id)
+                            .map(|key| dial_provider_records(&mut swarm, &key, &found))
+                            .unwrap_or_default();
                         let mut peers = dialable.into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
                         peers.sort();
                         if let Some(reply) = provider_queries.remove(&id) {
@@ -2076,6 +2086,7 @@ async fn run_swarm(
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
                         id, result: kad::QueryResult::GetProviders(Err(_)), ..
                     })) => {
+                        provider_query_keys.remove(&id);
                         provider_results.remove(&id);
                         if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
                     }
