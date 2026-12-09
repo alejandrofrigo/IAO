@@ -1544,10 +1544,54 @@ async fn run_swarm(
     }
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
     let mut bootstrap_retry_tick = tokio::time::interval(Duration::from_secs(5));
+    let mut bootstrap_source_refresh_tick = tokio::time::interval(Duration::from_secs(30));
     let mut reannounce_tick = tokio::time::interval(Duration::from_secs(12 * 60 * 60));
 
     loop {
         tokio::select! {
+            _ = bootstrap_source_refresh_tick.tick() => {
+                // Re-read independent local discovery feeds while running. This
+                // lets an IPFS/Tor/sidecar feed add fresh hints without restarting
+                // the node; every candidate still passes the same strict parser.
+                let now = Instant::now();
+                for discovered in configured_bootstrap_addresses() {
+                    if bootstrap_addresses.contains(&discovered) {
+                        continue;
+                    }
+                    if bootstrap_addresses.len() >= MAX_CACHED_BOOTSTRAP_PEERS {
+                        let evicted = bootstrap_addresses.remove(0);
+                        bootstrap_retry_states.remove(&evicted);
+                    }
+                    bootstrap_addresses.push(discovered.clone());
+                    if let Some(path) = peer_cache_path.as_ref() {
+                        let _ = write_bootstrap_cache(path, &bootstrap_addresses);
+                    }
+                    bootstrap_retry_states.insert(
+                        discovered.clone(),
+                        BootstrapRetryState {
+                            attempts: 0,
+                            next_attempt: now,
+                        },
+                    );
+                    if let Some((peer, _)) = discovered.rsplit_once("/p2p/") {
+                        if let Some(peer_component) = discovered.rsplit('/').next() {
+                            if let (Ok(peer_id), Ok(peer_addr)) = (
+                                PeerId::from_str(peer_component),
+                                Multiaddr::from_str(peer),
+                            ) {
+                                swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
+                                let _ = swarm.behaviour_mut().dht.bootstrap();
+                            }
+                        }
+                    }
+                    if let Ok(address) = Multiaddr::from_str(&discovered) {
+                        let _ = swarm.dial(address);
+                        if let Some(state) = bootstrap_retry_states.get_mut(&discovered) {
+                            state.defer_after_failure(now);
+                        }
+                    }
+                }
+            }
             _ = bootstrap_retry_tick.tick() => {
                 let now = Instant::now();
                 let due = bootstrap_retry_states
