@@ -49,6 +49,38 @@ Use a model identifier enabled for the account and project that own the API key.
 API access, model availability, rate limits, and billing are controlled by the
 OpenAI project, not by IAOGPT.
 
+## Configure an IAOGPT node to use GPT locally
+
+For a host whose local IAOGPT inference should be powered by OpenAI Responses,
+configure these process environment variables (values shown are examples):
+
+- `MODEL_ADAPTER=openai-responses`
+- `MODEL_PROVIDER=openai-responses`
+- `MODEL_ID=gpt-6.2-astra`
+- `OPENAI_API_KEY` supplied by the host's secret manager/environment
+- `IAO_LLM_ROUTER=true`
+- `IAO_FEDERATED_GPT_ROUTER=true`
+
+The node can offer its locally configured GPT model to other IAOGPT peers only
+after its operator separately opts in:
+
+- `IAO_FEDERATION_PUBLIC_PEERING=true`
+- `IAO_FEDERATION_GPT_PUBLIC_CONSENT=true`
+- `IAO_FEDERATION_PUBLIC_ORIGIN=https://<public-host>` (or its valid v3 onion origin)
+- `IAO_FEDERATION_GPT_MODELS=gpt-6.2-astra`
+
+The public GPT endpoint uses the node's local model adapter, not its federated
+router. This prevents recursive peer fan-out. The signed publication binds the
+endpoint and model capability to the node's existing Ed25519 identity. A node
+must still complete the separate authenticated peer enrollment and advertise a
+reachable transport address. Public GPT consent is explicit and can be
+withdrawn by disabling the two public-peering flags.
+
+Optional hosted web search can be enabled on that node with
+`OPENAI_RESPONSES_WEB_SEARCH=true`. This is a provider-side tool, not a local
+IAOGPT function executor; local function calling and remote MCP execution
+remain disabled until separately implemented and reviewed.
+
 ## First external GPT nodes
 
 A first node is an independently operated IAOGPT installation configured with
