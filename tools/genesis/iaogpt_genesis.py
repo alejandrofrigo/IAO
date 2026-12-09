@@ -75,11 +75,16 @@ def create_manifest(key: Ed25519PrivateKey, sources: list[str], ttl: int) -> dic
 
 
 
+def _is_lower_hex(value: str, length: int) -> bool:
+    return len(value) == length and all(char in "0123456789abcdef" for char in value)
+
+
 def verify_manifest(manifest: dict[str, Any], trusted_root_hex: str) -> None:
     signature_hex = manifest.get("signature")
-    if not isinstance(signature_hex, str) or len(signature_hex) != 128:
+    if not isinstance(signature_hex, str) or not _is_lower_hex(signature_hex, 128):
         raise ValueError("GENESIS_SIGNATURE_ENCODING_INVALID")
-    if manifest.get("root_public_key") != trusted_root_hex or len(trusted_root_hex) != 64:
+    if (not _is_lower_hex(trusted_root_hex, 64)
+            or manifest.get("root_public_key") != trusted_root_hex):
         raise ValueError("GENESIS_TRUSTED_ROOT_MISMATCH")
     body = dict(manifest)
     body.pop("signature", None)
@@ -88,8 +93,24 @@ def verify_manifest(manifest: dict[str, Any], trusted_root_hex: str) -> None:
     if body.get("network_id") != network_id() or body.get("protocol") != PROTOCOL:
         raise ValueError("GENESIS_NETWORK_PROTOCOL_INVALID")
     sources = body.get("discovery_sources")
-    if not isinstance(sources, list) or not 1 <= len(sources) <= 16 or len(set(sources)) != len(sources):
+    if (not isinstance(sources, list) or not 1 <= len(sources) <= 16
+            or any(not isinstance(source, str) or not source or len(source) > 512 for source in sources)
+            or len(set(sources)) != len(sources)):
         raise ValueError("GENESIS_SOURCES_INVALID")
+    for source in sources:
+        parsed = urllib.parse.urlsplit(source)
+        if parsed.scheme == "https":
+            if (not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment
+                    or "." not in parsed.hostname or parsed.hostname.endswith((".local", ".localhost", ".internal"))):
+                raise ValueError("GENESIS_HTTPS_SOURCE_INVALID")
+        elif parsed.scheme == "dns+txt":
+            if not parsed.netloc or parsed.path or parsed.query or parsed.fragment:
+                raise ValueError("GENESIS_DNS_SOURCE_INVALID")
+        elif parsed.scheme == "ipfs":
+            if not parsed.netloc or parsed.path or parsed.query or parsed.fragment:
+                raise ValueError("GENESIS_IPFS_SOURCE_INVALID")
+        else:
+            raise ValueError("GENESIS_SOURCE_SCHEME_INVALID")
     created, expires = body.get("created_at"), body.get("expires_at")
     now = int(time.time())
     if (not isinstance(created, int) or not isinstance(expires, int) or created > now
@@ -104,6 +125,12 @@ def verify_manifest(manifest: dict[str, Any], trusted_root_hex: str) -> None:
 
 
 def ipfs_add(api: str, manifest: bytes, timeout: float = 15.0) -> str:
+    parsed_api = urllib.parse.urlsplit(api)
+    if (parsed_api.scheme not in ("http", "https") or not parsed_api.hostname
+            or parsed_api.username or parsed_api.password or parsed_api.query or parsed_api.fragment):
+        raise ValueError("IPFS_API_URL_INVALID")
+    if parsed_api.scheme == "http" and parsed_api.hostname not in ("127.0.0.1", "::1", "localhost"):
+        raise ValueError("IPFS_REMOTE_API_REQUIRES_HTTPS")
     boundary = "----IAOGPT" + secrets.token_hex(12)
     payload = (
         f"--{boundary}\r\n"
@@ -170,6 +197,9 @@ async def publish_nostr(relays: list[str], event: dict[str, Any], timeout: float
 
     async def publish(relay: str) -> tuple[str, str]:
         try:
+            parsed = urllib.parse.urlsplit(relay)
+            if parsed.scheme != "wss" or not parsed.hostname or parsed.username or parsed.password:
+                return relay, "rejected:WSS_URL_REQUIRED"
             async with websockets.connect(relay, open_timeout=timeout, close_timeout=2, max_size=64 * 1024) as ws:
                 await ws.send(json.dumps(["EVENT", event], separators=(",", ":")))
                 deadline = asyncio.get_running_loop().time() + timeout
