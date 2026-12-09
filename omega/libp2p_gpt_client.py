@@ -1,9 +1,10 @@
 """Outbound GPT requests to independently discovered IAOGPT providers.
 
 A DHT result is only a candidate. This client dials the advertised peer,
-checks the transport identity, completes the signed mutual handshake, submits
-an explicitly consented compute offer for local admission, and only then
-requests reasoning. It never grants capabilities based on discovery alone.
+checks the transport identity, completes the signed mutual handshake, and
+requests only the negotiated reasoning capability. The consuming node does
+not offer local compute; the serving node independently enforces its own
+operator compute consent before running its local model adapter.
 """
 from __future__ import annotations
 
