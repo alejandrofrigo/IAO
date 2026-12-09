@@ -831,4 +831,27 @@ mod tests {
         )
         .is_err());
     }
+
+    #[test]
+    fn signed_peer_announcement_binds_peer_id_and_multiaddresses() {
+        let seed = vec![27u8; 32];
+        let mut key_seed = [27u8; 32];
+        let key = libp2p::identity::Keypair::ed25519_from_bytes(&mut key_seed).unwrap();
+        let peer = key.public().to_peer_id();
+        let address = format!("/ip4/8.8.8.8/tcp/4100/p2p/{peer}");
+        let network = "a".repeat(64);
+        let announcement = create_signed_peer_announcement(
+            seed.clone(), network.clone(), vec![address.clone(), address.clone()], 100, 200
+        ).unwrap();
+        assert!(verify_signed_peer_announcement(announcement.clone(), network.clone(), 150));
+        assert!(!verify_signed_peer_announcement(announcement.clone(), "b".repeat(64), 150));
+        assert!(!verify_signed_peer_announcement(announcement.clone(), network.clone(), 201));
+        let mut changed: Value = serde_json::from_str(&announcement).unwrap();
+        changed["multiaddrs"] = json!([format!("/ip4/1.1.1.1/tcp/4100/p2p/{peer}")]);
+        assert!(!verify_signed_peer_announcement(changed.to_string(), network.clone(), 150));
+        assert!(create_signed_peer_announcement(
+            seed, network, vec!["/ip4/8.8.8.8/tcp/4100".into()], 100, 200
+        ).is_err());
+    }
+
 }
