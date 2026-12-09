@@ -24,7 +24,7 @@ descriptor:
 
 The manifest `network_id` must equal the SHA-256 network identifier derived
 by the edge core. The signed `protocol` value is currently
-`libp2p-kad/1.0`.
+`/iaogpt/kad/1.0.0`.
 
 ## Manifest shape
 
@@ -33,7 +33,7 @@ The signed JSON object contains exactly these fields:
 - `schema`: `iaogpt-network-genesis`
 - `version`: integer `1`
 - `network_id`: lowercase 64-character hexadecimal network identifier
-- `protocol`: `libp2p-kad/1.0`
+- `protocol`: `/iaogpt/kad/1.0.0`
 - `created_at`, `expires_at`: Unix seconds; validity is bounded to 30 days
 - `discovery_sources`: 1–16 unique source URIs
 - `root_public_key`: lowercase 64-character hex; must match the pinned key
