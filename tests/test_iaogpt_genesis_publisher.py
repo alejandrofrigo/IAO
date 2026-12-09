@@ -13,6 +13,7 @@ from tools.genesis.iaogpt_genesis import (
     verify_nostr_event,
     verify_peer_announcement,
     _base58btc,
+    _public_dialable_multiaddr,
 )
 
 
@@ -138,3 +139,36 @@ def test_peer_announcement_rejects_mismatched_peer_id():
     signature = key.sign(b"IAOGPT-PEER-ANNOUNCEMENT-V1\\0" + canonical_json(body))
     announcement = {**body, "signature": signature.hex()}
     assert not verify_peer_announcement(announcement, network_id())
+
+
+def test_discovery_supervisor_only_dials_public_ip_multiaddrs():
+    peer = "12D3KooWPeer"
+    assert _public_dialable_multiaddr(
+        f"/ip4/8.8.8.8/tcp/4100/p2p/{peer}", peer
+    )
+    assert _public_dialable_multiaddr(
+        f"/ip6/2606:4700:4700::1111/udp/4100/quic-v1/p2p/{peer}", peer
+    )
+    assert not _public_dialable_multiaddr(
+        f"/ip4/127.0.0.1/tcp/4100/p2p/{peer}", peer
+    )
+    assert not _public_dialable_multiaddr(
+        f"/ip4/10.0.0.2/tcp/4100/p2p/{peer}", peer
+    )
+    assert not _public_dialable_multiaddr(
+        f"/dns4/peer.example/tcp/4100/p2p/{peer}", peer
+    )
+    assert not _public_dialable_multiaddr(
+        f"/ip4/8.8.8.8/tcp/4100/p2p/12D3KooWOther", peer
+    )
+
+
+def test_local_control_url_requires_literal_loopback_ip():
+    from tools.genesis.iaogpt_genesis import _post_local_admission
+
+    with pytest.raises(ValueError, match="LOOPBACK"):
+        _post_local_admission("http://example.com:8080", "x" * 40,
+                              "/ip4/8.8.8.8/tcp/4100/p2p/peer")
+    with pytest.raises(ValueError, match="LOOPBACK"):
+        _post_local_admission("http://192.0.2.1:8080", "x" * 40,
+                              "/ip4/8.8.8.8/tcp/4100/p2p/peer")
