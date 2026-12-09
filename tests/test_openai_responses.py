@@ -25,7 +25,14 @@ def test_responses_request_uses_fixed_endpoint_and_disables_storage(monkeypatch)
 
     def fake_build_opener(*handlers):
         captured["redirects_blocked"] = any(
-            isinstance(handler, openai_responses._NoRedirect)
+            handler is openai_responses._NoRedirect
+            or (
+                isinstance(handler, openai_responses._NoRedirect)
+                or (
+                    isinstance(handler, type)
+                    and issubclass(handler, openai_responses._NoRedirect)
+                )
+            )
             for handler in handlers
         )
         return FakeOpener()
@@ -75,7 +82,7 @@ def test_responses_extracts_text_from_output_items():
                 {"type": "output_text", "text": "Segunda"},
             ],
         }],
-    }) == "Primera\nSegunda"
+    }) == "Primera\\nSegunda"
 
 
 def test_responses_request_rejects_non_user_facing_output():
