@@ -62,10 +62,14 @@ fn response(stream: &mut TcpStream, status: &str, body: &str) {
     let _ = stream.write_all(bytes);
 }
 
-
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() { return false; }
-    left.iter().zip(right).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter()
+        .zip(right)
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
 }
 
 fn serve_health(
@@ -91,37 +95,65 @@ fn serve_health(
     let path = first_line.split_whitespace().nth(1).unwrap_or("/");
     if path == "/fed/v1/connect" {
         let authorized = control_token.is_some_and(|token| {
-            let supplied = request_text.lines().find_map(|line| {
-                line.strip_prefix("Authorization: Bearer ")
-                    .or_else(|| line.strip_prefix("authorization: Bearer "))
-            }).unwrap_or("");
+            let supplied = request_text
+                .lines()
+                .find_map(|line| {
+                    line.strip_prefix("Authorization: Bearer ")
+                        .or_else(|| line.strip_prefix("authorization: Bearer "))
+                })
+                .unwrap_or("");
             !token.is_empty() && constant_time_eq(supplied.as_bytes(), token.as_bytes())
         });
         if method != "POST" || !authorized {
-            response(&mut stream, "403 Forbidden", &json!({"error":"LOCAL_CONTROL_AUTH_REQUIRED"}).to_string());
+            response(
+                &mut stream,
+                "403 Forbidden",
+                &json!({"error":"LOCAL_CONTROL_AUTH_REQUIRED"}).to_string(),
+            );
             return;
         }
         let body = request_text.split("\r\n\r\n").nth(1).unwrap_or("");
         if body.len() > 4096 {
-            response(&mut stream, "413 Content Too Large", &json!({"error":"REQUEST_TOO_LARGE"}).to_string());
+            response(
+                &mut stream,
+                "413 Content Too Large",
+                &json!({"error":"REQUEST_TOO_LARGE"}).to_string(),
+            );
             return;
         }
         let parsed: serde_json::Value = match serde_json::from_str(body) {
             Ok(value) => value,
             Err(_) => {
-                response(&mut stream, "400 Bad Request", &json!({"error":"INVALID_JSON"}).to_string());
+                response(
+                    &mut stream,
+                    "400 Bad Request",
+                    &json!({"error":"INVALID_JSON"}).to_string(),
+                );
                 return;
             }
         };
-        let address = parsed.get("multiaddr").and_then(|v| v.as_str()).unwrap_or("");
+        let address = parsed
+            .get("multiaddr")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         let network = derive_mesh_network_id(
-            r#"{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":1}"#.to_owned()
-        ).unwrap_or_default();
+            r#"{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":1}"#.to_owned(),
+        )
+        .unwrap_or_default();
         match node.connect_and_admit_peer(address.to_owned(), network) {
-            Ok(descriptor) => response(&mut stream, "200 OK", &json!({
-                "status":"ADMITTED", "descriptor":descriptor
-            }).to_string()),
-            Err(_) => response(&mut stream, "409 Conflict", &json!({"status":"REJECTED_OR_UNREACHABLE"}).to_string()),
+            Ok(descriptor) => response(
+                &mut stream,
+                "200 OK",
+                &json!({
+                    "status":"ADMITTED", "descriptor":descriptor
+                })
+                .to_string(),
+            ),
+            Err(_) => response(
+                &mut stream,
+                "409 Conflict",
+                &json!({"status":"REJECTED_OR_UNREACHABLE"}).to_string(),
+            ),
         }
         return;
     }
@@ -136,15 +168,27 @@ fn serve_health(
         .unwrap_or_default()
         .as_secs() as i64;
     let network_id = derive_mesh_network_id(
-        r#"{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":1}"#.to_owned()
-    ).ok();
-    let advertised_addresses = advertised.split(';').map(str::trim)
-        .filter(|value| !value.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+        r#"{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":1}"#.to_owned(),
+    )
+    .ok();
+    let advertised_addresses = advertised
+        .split(';')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
     let signed_peer_announcement = network_id.and_then(|network| {
-        if advertised_addresses.is_empty() { return None; }
+        if advertised_addresses.is_empty() {
+            return None;
+        }
         create_signed_peer_announcement(
-            identity_seed.to_vec(), network, advertised_addresses, now, now + 3600
-        ).ok()
+            identity_seed.to_vec(),
+            network,
+            advertised_addresses,
+            now,
+            now + 3600,
+        )
+        .ok()
     });
     let identity = json!({
         "schema": "iaogpt-edge-node-identity",
@@ -287,7 +331,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .parse::<std::net::IpAddr>()
         .map_err(|_| "IAO_HEALTH_BIND_MUST_BE_AN_IP_ADDRESS")?;
     let control_token = env::var("IAO_LOCAL_CONTROL_TOKEN").ok();
-    if control_token.as_ref().is_some_and(|token| !token.is_empty()) && !health_ip.is_loopback() {
+    if control_token
+        .as_ref()
+        .is_some_and(|token| !token.is_empty())
+        && !health_ip.is_loopback()
+    {
         return Err("LOCAL_CONTROL_REQUIRES_LOOPBACK_HEALTH_BIND".into());
     }
     let listener = TcpListener::bind((health_ip, port.parse::<u16>()?))?;
@@ -303,7 +351,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Health/identity requests are small and infrequent. Serve them
                 // sequentially with a bounded read timeout rather than spawning
                 // an unbounded thread for every inbound connection.
-                serve_health(stream, &node, storage_enabled, quota, advertised.clone(), &seed, control_token.as_deref());
+                serve_health(
+                    stream,
+                    &node,
+                    storage_enabled,
+                    quota,
+                    advertised.clone(),
+                    &seed,
+                    control_token.as_deref(),
+                );
             }
             Err(error) => {
                 eprintln!("IAOGPT_EDGE_NODE_HTTP_ACCEPT_ERROR type={}", error.kind())

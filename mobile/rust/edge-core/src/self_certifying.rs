@@ -278,7 +278,6 @@ pub fn create_self_signed_peer_descriptor(
     serde_json::to_string(&descriptor).map_err(|_| PeerAdmissionError::SerializationFailed)
 }
 
-
 /// Create a reusable, self-signed public discovery record for this libp2p identity.
 /// The record is a transport hint only; it never grants mesh admission.
 #[uniffi::export]
@@ -300,19 +299,22 @@ pub fn create_signed_peer_announcement(
     {
         return Err(PeerAdmissionError::InvalidInput);
     }
-    let seed: [u8; 32] = identity_seed.as_slice().try_into()
+    let seed: [u8; 32] = identity_seed
+        .as_slice()
+        .try_into()
         .map_err(|_| PeerAdmissionError::InvalidKey)?;
     let signing = SigningKey::from_bytes(&seed);
     let public = signing.verifying_key().to_bytes();
     let mut protobuf = vec![0x08, 0x01, 0x12, 0x20];
     protobuf.extend_from_slice(&public);
     let peer = identity::PublicKey::try_decode_protobuf(&protobuf)
-        .map_err(|_| PeerAdmissionError::InvalidKey)?.to_peer_id();
+        .map_err(|_| PeerAdmissionError::InvalidKey)?
+        .to_peer_id();
 
     let mut addresses = Vec::new();
     for raw in multiaddrs {
-        let address = libp2p::Multiaddr::from_str(&raw)
-            .map_err(|_| PeerAdmissionError::InvalidInput)?;
+        let address =
+            libp2p::Multiaddr::from_str(&raw).map_err(|_| PeerAdmissionError::InvalidInput)?;
         if !matches!(address.iter().last(),
             Some(libp2p::multiaddr::Protocol::P2p(ref advertised)) if advertised == &peer)
         {
@@ -340,15 +342,14 @@ pub fn create_signed_peer_announcement(
         "remote_code_execution":false,
         "private_data_access":false
     });
-    let canonical = serde_json::to_vec(&body)
-        .map_err(|_| PeerAdmissionError::SerializationFailed)?;
+    let canonical =
+        serde_json::to_vec(&body).map_err(|_| PeerAdmissionError::SerializationFailed)?;
     let mut signed = ANNOUNCEMENT_DOMAIN.to_vec();
     signed.extend_from_slice(&canonical);
     let signature = signing.sign(&signed);
     let mut announcement = body;
     announcement["signature"] = Value::String(hex(&signature.to_bytes()));
-    serde_json::to_string(&announcement)
-        .map_err(|_| PeerAdmissionError::SerializationFailed)
+    serde_json::to_string(&announcement).map_err(|_| PeerAdmissionError::SerializationFailed)
 }
 
 /// Verify a reusable node-discovery record. Authentication is provisional only;
@@ -366,50 +367,97 @@ pub fn verify_signed_peer_announcement(
     let Ok(mut announcement) = serde_json::from_str::<Value>(&announcement_json) else {
         return false;
     };
-    let Some(object) = announcement.as_object_mut() else { return false; };
-    let Some(signature_hex) = object.remove("signature").and_then(|v| v.as_str().map(str::to_owned))
-    else { return false; };
+    let Some(object) = announcement.as_object_mut() else {
+        return false;
+    };
+    let Some(signature_hex) = object
+        .remove("signature")
+        .and_then(|v| v.as_str().map(str::to_owned))
+    else {
+        return false;
+    };
     if object.len() != 11
         || announcement.get("schema").and_then(Value::as_str) != Some("iaogpt-peer-announcement")
         || announcement.get("version").and_then(Value::as_u64) != Some(1)
-        || announcement.get("network_id").and_then(Value::as_str) != Some(expected_network_id.as_str())
+        || announcement.get("network_id").and_then(Value::as_str)
+            != Some(expected_network_id.as_str())
         || announcement.get("protocol_version").and_then(Value::as_str) != Some("1.0")
-        || announcement.get("remote_code_execution").and_then(Value::as_bool) != Some(false)
-        || announcement.get("private_data_access").and_then(Value::as_bool) != Some(false)
+        || announcement
+            .get("remote_code_execution")
+            .and_then(Value::as_bool)
+            != Some(false)
+        || announcement
+            .get("private_data_access")
+            .and_then(Value::as_bool)
+            != Some(false)
     {
         return false;
     }
-    let Some(created) = announcement.get("created_at").and_then(Value::as_i64) else { return false; };
-    let Some(expires) = announcement.get("expires_at").and_then(Value::as_i64) else { return false; };
-    if created <= 0 || created > now || expires <= now || expires <= created || expires - created > MAX_TTL {
+    let Some(created) = announcement.get("created_at").and_then(Value::as_i64) else {
+        return false;
+    };
+    let Some(expires) = announcement.get("expires_at").and_then(Value::as_i64) else {
+        return false;
+    };
+    if created <= 0
+        || created > now
+        || expires <= now
+        || expires <= created
+        || expires - created > MAX_TTL
+    {
         return false;
     }
-    let Some(public_hex) = announcement.get("public_key").and_then(Value::as_str) else { return false; };
-    let Ok(public_bytes) = decode_hex(public_hex) else { return false; };
-    let Ok(public_array) = <[u8; 32]>::try_from(public_bytes.as_slice()) else { return false; };
-    let Ok(key) = VerifyingKey::from_bytes(&public_array) else { return false; };
-    let Ok(signature_bytes) = decode_hex(&signature_hex) else { return false; };
-    let Ok(signature) = Signature::from_slice(&signature_bytes) else { return false; };
+    let Some(public_hex) = announcement.get("public_key").and_then(Value::as_str) else {
+        return false;
+    };
+    let Ok(public_bytes) = decode_hex(public_hex) else {
+        return false;
+    };
+    let Ok(public_array) = <[u8; 32]>::try_from(public_bytes.as_slice()) else {
+        return false;
+    };
+    let Ok(key) = VerifyingKey::from_bytes(&public_array) else {
+        return false;
+    };
+    let Ok(signature_bytes) = decode_hex(&signature_hex) else {
+        return false;
+    };
+    let Ok(signature) = Signature::from_slice(&signature_bytes) else {
+        return false;
+    };
     let mut protobuf = vec![0x08, 0x01, 0x12, 0x20];
     protobuf.extend_from_slice(&public_array);
-    let Ok(libp2p_public) = identity::PublicKey::try_decode_protobuf(&protobuf) else { return false; };
+    let Ok(libp2p_public) = identity::PublicKey::try_decode_protobuf(&protobuf) else {
+        return false;
+    };
     let peer = libp2p_public.to_peer_id();
     if announcement.get("peer_id").and_then(Value::as_str) != Some(peer.to_string().as_str()) {
         return false;
     }
-    let Some(addresses) = announcement.get("multiaddrs").and_then(Value::as_array) else { return false; };
-    if addresses.is_empty() || addresses.len() > 16 { return false; }
+    let Some(addresses) = announcement.get("multiaddrs").and_then(Value::as_array) else {
+        return false;
+    };
+    if addresses.is_empty() || addresses.len() > 16 {
+        return false;
+    }
     let mut unique = std::collections::HashSet::new();
     for value in addresses {
-        let Some(raw) = value.as_str() else { return false; };
-        let Ok(address) = libp2p::Multiaddr::from_str(raw) else { return false; };
-        if !unique.insert(raw) || !matches!(address.iter().last(),
+        let Some(raw) = value.as_str() else {
+            return false;
+        };
+        let Ok(address) = libp2p::Multiaddr::from_str(raw) else {
+            return false;
+        };
+        if !unique.insert(raw)
+            || !matches!(address.iter().last(),
             Some(libp2p::multiaddr::Protocol::P2p(ref advertised)) if advertised == &peer)
         {
             return false;
         }
     }
-    let Ok(canonical) = serde_json::to_vec(&announcement) else { return false; };
+    let Ok(canonical) = serde_json::to_vec(&announcement) else {
+        return false;
+    };
     let mut signed = ANNOUNCEMENT_DOMAIN.to_vec();
     signed.extend_from_slice(&canonical);
     key.verify(&signed, &signature).is_ok()
@@ -842,17 +890,42 @@ mod tests {
         let address = format!("/ip4/8.8.8.8/tcp/4100/p2p/{peer}");
         let network = "a".repeat(64);
         let announcement = create_signed_peer_announcement(
-            seed.clone(), network.clone(), vec![address.clone(), address.clone()], 100, 200
-        ).unwrap();
-        assert!(verify_signed_peer_announcement(announcement.clone(), network.clone(), 150));
-        assert!(!verify_signed_peer_announcement(announcement.clone(), "b".repeat(64), 150));
-        assert!(!verify_signed_peer_announcement(announcement.clone(), network.clone(), 201));
+            seed.clone(),
+            network.clone(),
+            vec![address.clone(), address.clone()],
+            100,
+            200,
+        )
+        .unwrap();
+        assert!(verify_signed_peer_announcement(
+            announcement.clone(),
+            network.clone(),
+            150
+        ));
+        assert!(!verify_signed_peer_announcement(
+            announcement.clone(),
+            "b".repeat(64),
+            150
+        ));
+        assert!(!verify_signed_peer_announcement(
+            announcement.clone(),
+            network.clone(),
+            201
+        ));
         let mut changed: Value = serde_json::from_str(&announcement).unwrap();
         changed["multiaddrs"] = json!([format!("/ip4/1.1.1.1/tcp/4100/p2p/{peer}")]);
-        assert!(!verify_signed_peer_announcement(changed.to_string(), network.clone(), 150));
+        assert!(!verify_signed_peer_announcement(
+            changed.to_string(),
+            network.clone(),
+            150
+        ));
         assert!(create_signed_peer_announcement(
-            seed, network, vec!["/ip4/8.8.8.8/tcp/4100".into()], 100, 200
-        ).is_err());
+            seed,
+            network,
+            vec!["/ip4/8.8.8.8/tcp/4100".into()],
+            100,
+            200
+        )
+        .is_err());
     }
-
 }
