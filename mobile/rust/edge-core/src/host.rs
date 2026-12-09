@@ -1483,7 +1483,7 @@ fn dial_provider_records(
         if dialable.len() >= 16 {
             break;
         }
-        if record.provider == *swarm.local_peer_id() || !discovered.contains(&record.provider) {
+        if &record.provider == swarm.local_peer_id() || !discovered.contains(&record.provider) {
             continue;
         }
         if swarm.is_connected(&record.provider) {
