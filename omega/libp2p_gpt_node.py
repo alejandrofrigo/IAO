@@ -161,9 +161,15 @@ async def serve(*, env: dict[str, str] | None = None) -> None:
                     pass
             provider_key = gpt_provider_content_id(network_id)
             last_provider_announcement = 0.0
+            # Without an operator-asserted public dialable address, remain in
+            # the DHT but do not publish a GPT provider record that may contain
+            # an unusable wildcard/NAT address.
             while True:
                 now = trio.current_time()
-                if not last_provider_announcement or now - last_provider_announcement >= 4 * 60 * 60:
+                if announce_addresses and (
+                    not last_provider_announcement
+                    or now - last_provider_announcement >= 4 * 60 * 60
+                ):
                     try:
                         if await dht.provide(provider_key):
                             last_provider_announcement = now
