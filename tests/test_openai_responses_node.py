@@ -96,8 +96,10 @@ def test_responses_function_call_executes_only_verified_read_only_knowledge_tool
         },
         verify=lambda result: "PASS" if result.get("status") == "SUCCEEDED" else "FAIL",
     ))
+    audit_events = []
     adapter = OpenAIResponsesModelAdapter(
         "gpt-6.2-astra", "test-secret", tool_registry=registry,
+        tool_audit=lambda event, fields: audit_events.append((event, fields)),
     )
     responses = [
         {
@@ -131,3 +133,8 @@ def test_responses_function_call_executes_only_verified_read_only_knowledge_tool
     tool_output = json.loads(sent[1]["input"][-1]["output"])
     assert tool_output["tool"] == "knowledge.search"
     assert tool_output["items"][0]["snippet"] == "IAOGPT"
+    assert [event for event, _ in audit_events] == [
+        "GPT_TOOL_CALL_REQUESTED", "GPT_TOOL_CALL_SUCCEEDED",
+    ]
+    assert "arguments_sha256" in audit_events[0][1]
+    assert "result_sha256" in audit_events[1][1]
