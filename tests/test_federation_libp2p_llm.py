@@ -33,6 +33,9 @@ def test_native_provider_requires_verified_consent_and_reasoning_capability(tmp_
 
 def test_native_provider_rejects_unverified_or_expired_peer(tmp_path, monkeypatch):
     monkeypatch.setenv("IAO_LIBP2P_CONSENT", "true")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CONSENT", "true")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CPU_PERCENT", "10")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", "268435456")
     report = tmp_path / "report.json"
     report.write_text(json.dumps({
         "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
@@ -67,6 +70,9 @@ def test_native_provider_does_not_route_peer_without_reasoning_capability(
     tmp_path, monkeypatch,
 ):
     monkeypatch.setenv("IAO_LIBP2P_CONSENT", "true")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CONSENT", "true")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CPU_PERCENT", "10")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", "268435456")
     report = tmp_path / "report.json"
     report.write_text(json.dumps({
         "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
@@ -122,6 +128,9 @@ def test_router_provider_catalog_includes_native_verified_peers(monkeypatch):
 
 def test_stale_native_peer_report_is_not_routable(tmp_path, monkeypatch):
     monkeypatch.setenv("IAO_LIBP2P_CONSENT", "true")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CONSENT", "true")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CPU_PERCENT", "10")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", "268435456")
     report = tmp_path / "report.json"
     report.write_text(json.dumps({
         "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
@@ -131,7 +140,7 @@ def test_stale_native_peer_report_is_not_routable(tmp_path, monkeypatch):
             "multiaddrs": ["/ip4/9.9.9.9/tcp/4001"],
             "status": "PROTOCOL_VERIFIED",
             "consent": True,
-            "negotiated_capabilities": ["llm.reasoning"],
+            "negotiated_capabilities": ["edge.resource.offer", "llm.reasoning"],
             "lease_expires_at": time.time() + 3600,
         }],
     }), encoding="utf-8")
@@ -155,3 +164,15 @@ def test_public_multiaddr_filter_rejects_private_dns_and_mismatched_peer_ids():
         "/ip4/8.8.8.8/tcp/4001/p2p/other-peer",
         expected_peer_id="12D3KooWPeerA",
     )
+
+
+def test_compute_provider_requires_separate_resource_opt_in(monkeypatch):
+    monkeypatch.setenv("IAO_LIBP2P_CONSENT", "true")
+    monkeypatch.delenv("IAO_LIBP2P_COMPUTE_CONSENT", raising=False)
+    assert federation_libp2p_llm._local_compute_limits() is None
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CONSENT", "true")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CPU_PERCENT", "0")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", "268435456")
+    assert federation_libp2p_llm._local_compute_limits() is None
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CPU_PERCENT", "10")
+    assert federation_libp2p_llm._local_compute_limits() == (10, 268435456)
