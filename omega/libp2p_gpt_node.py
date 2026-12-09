@@ -80,7 +80,6 @@ def build_runtime(*, env: dict[str, str] | None = None) -> tuple[Any, Any, Any, 
     announce_addresses = _announce_addresses(
         values.get("IAO_LIBP2P_ANNOUNCE_ADDRESSES")
     )
-    from multiaddr import Multiaddr
     from libp2p.identity_utils import (
         create_identity_from_seed, load_identity, save_identity,
     )
@@ -106,11 +105,11 @@ def build_runtime(*, env: dict[str, str] | None = None) -> tuple[Any, Any, Any, 
     # py-libp2p uses announce_addrs in BasicHost.get_addrs(); this is the
     # address source consumed by Kademlia's provider records and signed peer
     # records. Adding addresses only to the peerstore would not change it.
-    advertised = [Multiaddr(item) for item in announce_addresses]
-    host = new_host(
-        key_pair=transport_key,
-        announce_addrs=advertised if advertised else None,
-    )
+    advertised = None
+    if announce_addresses:
+        from multiaddr import Multiaddr
+        advertised = [Multiaddr(item) for item in announce_addresses]
+    host = new_host(key_pair=transport_key, announce_addrs=advertised)
     admission = EdgeAdmissionRegistry(state / "edge-admission.sqlite3")
     return host, model_adapter, identity_key, admission
 
