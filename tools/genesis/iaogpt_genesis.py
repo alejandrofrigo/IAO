@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import ipaddress
 import json
 import os
 import secrets
@@ -100,8 +101,20 @@ def verify_manifest(manifest: dict[str, Any], trusted_root_hex: str) -> None:
     for source in sources:
         parsed = urllib.parse.urlsplit(source)
         if parsed.scheme == "https":
-            if (not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment
-                    or "." not in parsed.hostname or parsed.hostname.endswith((".local", ".localhost", ".internal"))):
+            try:
+                ipaddress.ip_address(parsed.hostname or "")
+                is_ip_literal = True
+            except ValueError:
+                is_ip_literal = False
+            try:
+                parsed.port
+                port_valid = True
+            except ValueError:
+                port_valid = False
+            if (not parsed.hostname or is_ip_literal or not port_valid or parsed.username or parsed.password
+                    or parsed.query or parsed.fragment or "." not in parsed.hostname
+                    or not any(char.isalpha() for char in parsed.hostname)
+                    or parsed.hostname.endswith((".local", ".localhost", ".internal", ".test", ".invalid"))):
                 raise ValueError("GENESIS_HTTPS_SOURCE_INVALID")
         elif parsed.scheme == "dns+txt":
             if not parsed.netloc or parsed.path or parsed.query or parsed.fragment:
