@@ -340,6 +340,10 @@ async def discover_genesis(relays: list[str], gateways: list[str],
         if not verify_nostr_event(event):
             continue
         try:
+            if event.get("kind") != 30078 or ["t", "iaogpt-genesis"] not in event.get("tags", []):
+                continue
+            if ["d", network_id()] not in event.get("tags", []):
+                continue
             announcement = json.loads(event["content"])
             if (announcement.get("schema") != "iaogpt-genesis-announcement"
                     or announcement.get("version") != 1
@@ -394,6 +398,10 @@ def main() -> int:
     publish.add_argument("--trusted-root-public-key", required=True)
     publish.add_argument("--ipfs-api", default=os.getenv("IAOGPT_IPFS_API", "http://127.0.0.1:5001"))
     publish.add_argument("--relay", action="append", default=[])
+    discover = sub.add_parser("discover", help="find and verify a signed genesis through Nostr and IPFS")
+    discover.add_argument("--trusted-root-public-key", required=True)
+    discover.add_argument("--relay", action="append", required=True)
+    discover.add_argument("--gateway", action="append", default=["https://ipfs.io", "https://dweb.link"])
     args = parser.parse_args()
     try:
         if args.command == "init-root":
@@ -411,6 +419,12 @@ def main() -> int:
                 stream.write(encoded + b"\\n")
             print(json.dumps({"manifest_file": str(args.output), "root_public_key": public_key_hex(key),
                               "network_id": network_id()}, indent=2))
+            return 0
+
+        if args.command == "discover":
+            result = asyncio.run(discover_genesis(args.relay, args.gateway,
+                                                  args.trusted_root_public_key.lower()))
+            print(json.dumps(result, indent=2))
             return 0
 
         encoded = args.manifest_file.read_bytes()
