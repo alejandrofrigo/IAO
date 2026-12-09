@@ -373,6 +373,22 @@ impl EdgeNode {
     }
 
     /// Find authenticated libp2p providers advertising a manifest shard in the DHT.
+    /// Discover untrusted GPT provider candidates using the same rendezvous key as Python.
+    /// Discovery never authenticates or admits a peer; request_gpt_reasoning verifies its signed response.
+    pub fn find_gpt_providers(&self, network_id: String) -> Result<Vec<String>, EdgeNodeError> {
+        let key = gpt_provider_content_id(&network_id)?;
+        let tx = {
+            let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+            state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
+        };
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        tx.send(HostCommand::FindProviders { key, reply: reply_tx })
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+        reply_rx.recv_timeout(Duration::from_secs(30))
+            .map_err(|_| EdgeNodeError::DialFailed)?
+            .map_err(|_| EdgeNodeError::DialFailed)
+    }
+
     pub fn find_shard_providers(
         &self,
         manifest_id: String,
@@ -1450,6 +1466,21 @@ fn write_bootstrap_cache(path: &PathBuf, addresses: &[String]) -> bool {
         return false;
     }
     fs::rename(&temp_path, path).is_ok()
+}
+
+fn gpt_provider_content_id(network_id: &str) -> Result<String, EdgeNodeError> {
+    let bytes = network_id.as_bytes();
+    if !(3..=64).contains(&bytes.len())
+        || !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit()
+        || !bytes[1..].iter().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'.' || *byte == b'_' || *byte == b'-'
+        })
+    {
+        return Err(EdgeNodeError::DialFailed);
+    }
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("IAOGPT_GPT_PROVIDER_V1:{network_id}").as_bytes());
+    Ok(hex_encode(&digest))
 }
 
 fn shard_provider_key(manifest_id: &str, shard_index: u32) -> String {
