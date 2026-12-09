@@ -1551,11 +1551,7 @@ fn dial_provider_records(
 
     // Provider records are untrusted hints. Only dial globally routable addresses;
     // the signed GPT response is still required before the peer is admitted.
-    let records = swarm
-        .behaviour_mut()
-        .dht
-        .store_mut()
-        .providers(key);
+    let records = swarm.behaviour_mut().dht.store_mut().providers(key);
     let mut dialable = HashSet::new();
     for record in records {
         if dialable.len() >= 16 {
