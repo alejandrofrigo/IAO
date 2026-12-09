@@ -46,7 +46,7 @@ pub fn verify_signed_genesis_manifest(
         || REQUIRED.iter().any(|field| !object.contains_key(*field))
         || manifest.get("schema").and_then(Value::as_str) != Some("iaogpt-network-genesis")
         || manifest.get("version").and_then(Value::as_u64) != Some(1)
-        || manifest.get("protocol").and_then(Value::as_str) != Some("libp2p-kad/1.0")
+        || manifest.get("protocol").and_then(Value::as_str) != Some("/iaogpt/kad/1.0.0")
         || manifest.get("root_public_key").and_then(Value::as_str)
             != Some(trusted_root_public_key_hex.as_str())
     {
@@ -425,7 +425,7 @@ mod tests {
             "schema": "iaogpt-network-genesis",
             "version": 1,
             "network_id": network_id,
-            "protocol": "libp2p-kad/1.0",
+            "protocol": "/iaogpt/kad/1.0.0",
             "created_at": 100,
             "expires_at": 200,
             "discovery_sources": [
