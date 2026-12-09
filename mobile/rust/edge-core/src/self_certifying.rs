@@ -7,6 +7,146 @@ const NETWORK_DOMAIN: &[u8] = b"IAO-MESH-NETWORK-v1\0";
 const DESCRIPTOR_DOMAIN: &[u8] = b"IAO-MESH-PEER-DESCRIPTOR-v1\0";
 const MAX_TTL: i64 = 604800;
 
+const GENESIS_DOMAIN: &[u8] = b"IAOGPT-GENESIS-MANIFEST-V1\\0";
+const GENESIS_MAX_TTL: i64 = 2_592_000;
+const GENESIS_MAX_SOURCES: usize = 16;
+
+#[uniffi::export]
+pub fn verify_signed_genesis_manifest(
+    manifest_json: String,
+    trusted_root_public_key_hex: String,
+    now: i64,
+) -> bool {
+    if !valid_hex(&trusted_root_public_key_hex, 64) || now <= 0 {
+        return false;
+    }
+    let Ok(mut manifest) = serde_json::from_str::<Value>(&manifest_json) else {
+        return false;
+    };
+    let Some(object) = manifest.as_object_mut() else {
+        return false;
+    };
+    let Some(signature_hex) = object
+        .remove("signature")
+        .and_then(|value| value.as_str().map(str::to_owned))
+    else {
+        return false;
+    };
+    const REQUIRED: [&str; 8] = [
+        "schema", "version", "network_id", "protocol", "created_at",
+        "expires_at", "discovery_sources", "root_public_key",
+    ];
+    if object.len() != REQUIRED.len()
+        || REQUIRED.iter().any(|field| !object.contains_key(*field))
+        || manifest.get("schema").and_then(Value::as_str) != Some("iaogpt-network-genesis")
+        || manifest.get("version").and_then(Value::as_u64) != Some(1)
+        || manifest.get("protocol").and_then(Value::as_str) != Some("libp2p-kad/1.0")
+        || manifest.get("root_public_key").and_then(Value::as_str)
+            != Some(trusted_root_public_key_hex.as_str())
+    {
+        return false;
+    }
+
+    // Genesis identity is derived from the protocol's immutable network
+    // descriptor, never from whichever discovery source returned the file.
+    let expected_network = match derive_mesh_network_id(
+        r#"{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":1}"#.to_owned()
+    ) {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    if manifest.get("network_id").and_then(Value::as_str)
+        != Some(expected_network.as_str())
+    {
+        return false;
+    }
+
+    let Some(created) = manifest.get("created_at").and_then(Value::as_i64) else {
+        return false;
+    };
+    let Some(expires) = manifest.get("expires_at").and_then(Value::as_i64) else {
+        return false;
+    };
+    if created <= 0 || created > now || expires <= now
+        || expires <= created || expires - created > GENESIS_MAX_TTL
+    {
+        return false;
+    }
+
+    let Some(sources) = manifest.get("discovery_sources").and_then(Value::as_array) else {
+        return false;
+    };
+    if sources.is_empty() || sources.len() > GENESIS_MAX_SOURCES {
+        return false;
+    }
+    let mut unique_sources = std::collections::HashSet::new();
+    for source in sources {
+        let Some(value) = source.as_str() else {
+            return false;
+        };
+        if value.len() > 512 || !unique_sources.insert(value)
+            || !valid_genesis_source(value)
+        {
+            return false;
+        }
+    }
+
+    let Ok(root_bytes) = decode_hex(&trusted_root_public_key_hex) else {
+        return false;
+    };
+    let Ok(root_array) = <[u8; 32]>::try_from(root_bytes.as_slice()) else {
+        return false;
+    };
+    let Ok(root_key) = VerifyingKey::from_bytes(&root_array) else {
+        return false;
+    };
+    let Ok(signature_bytes) = decode_hex(&signature_hex) else {
+        return false;
+    };
+    let Ok(signature) = Signature::from_slice(&signature_bytes) else {
+        return false;
+    };
+    let Ok(canonical) = serde_json::to_vec(&manifest) else {
+        return false;
+    };
+    let mut signed = GENESIS_DOMAIN.to_vec();
+    signed.extend_from_slice(&canonical);
+    root_key.verify(&signed, &signature).is_ok()
+}
+
+fn valid_genesis_source(value: &str) -> bool {
+    if value.starts_with("https://") {
+        let authority = value.trim_start_matches("https://").split('/').next().unwrap_or("");
+        return !authority.is_empty()
+            && !authority.contains('@')
+            && !authority.contains('#')
+            && !authority.contains('?')
+            && !authority.eq_ignore_ascii_case("localhost")
+            && !authority.starts_with("127.")
+            && !authority.starts_with("10.")
+            && !authority.starts_with("192.168.")
+            && !authority.starts_with("169.254.");
+    }
+    if let Some(name) = value.strip_prefix("dns+txt://") {
+        return !name.is_empty()
+            && name.len() <= 253
+            && name.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && label.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || byte == b'-'
+                    })
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+            });
+    }
+    if let Some(cid) = value.strip_prefix("ipfs://") {
+        return (32..=128).contains(&cid.len())
+            && cid.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    }
+    false
+}
+
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum PeerAdmissionError {
     #[error("PEER_ADMISSION_INVALID_INPUT")]
@@ -234,6 +374,49 @@ fn hex(value: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_genesis_manifest_requires_trusted_root_and_valid_sources() {
+        let signing = SigningKey::from_bytes(&[41u8; 32]);
+        let root_hex = hex(&signing.verifying_key().to_bytes());
+        let network_id = derive_mesh_network_id(
+            r#"{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":1}"#.into(),
+        ).unwrap();
+        let body = json!({
+            "schema": "iaogpt-network-genesis",
+            "version": 1,
+            "network_id": network_id,
+            "protocol": "libp2p-kad/1.0",
+            "created_at": 100,
+            "expires_at": 200,
+            "discovery_sources": [
+                "https://seed-a.example.org/iaogpt/genesis.json",
+                "dns+txt://_iaogpt._tcp.example.org",
+                "ipfs://bafybeigdyrzt5sfp7udm7hu76uh3wq2f3v6v6q6n6q6n6q6n6q6n6q6n6q"
+            ],
+            "root_public_key": root_hex
+        });
+        let mut signed = GENESIS_DOMAIN.to_vec();
+        signed.extend_from_slice(&serde_json::to_vec(&body).unwrap());
+        let mut manifest = body;
+        manifest["signature"] = Value::String(hex(&signing.sign(&signed).to_bytes()));
+        let encoded = serde_json::to_string(&manifest).unwrap();
+        assert!(verify_signed_genesis_manifest(encoded.clone(), root_hex.clone(), 150));
+        assert!(!verify_signed_genesis_manifest(encoded.clone(), hex(&[42u8; 32]), 150));
+        assert!(!verify_signed_genesis_manifest(encoded, root_hex, 201));
+    }
+
+    #[test]
+    fn signed_genesis_manifest_rejects_unsigned_or_untrusted_sources() {
+        assert!(!valid_genesis_source("https://user:pass@seed.example.org/genesis.json"));
+        assert!(!valid_genesis_source("https://127.0.0.1/genesis.json"));
+        assert!(!valid_genesis_source("https://seed.example.org/genesis.json?token=x"));
+        assert!(valid_genesis_source("dns+txt://_iaogpt._tcp.example.org"));
+        assert!(!valid_genesis_source("dns+txt://bad..example.org"));
+        assert!(valid_genesis_source("ipfs://bafybeigdyrzt5sfp7udm7hu76uh3wq2f3v6v6q6n6q6n6q6n6q6n6q6n6q"));
+        assert!(!valid_genesis_source("ipfs://short"));
+    }
+
     #[test]
     fn network_id_is_deterministic_and_key_order_independent() {
         let a = derive_mesh_network_id(
