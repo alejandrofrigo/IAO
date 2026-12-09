@@ -409,6 +409,7 @@ def make_local_gpt_reasoning_handler(model_adapter: Any, *, model_name: str | No
 
 def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         capabilities: list[str], *, consent: bool = False,
+                        local_compute_opt_in: bool = False,
                         reasoning_handler: ReasoningHandler | None = None,
                         admission_registry: Any | None = None,
                         replication_registry: Any | None = None):
@@ -543,10 +544,10 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                     or not isinstance(prompt, str) or not 1 <= len(prompt) <= 16000):
                 await _write_frame(stream, {"type": "error", "code": "CAPABILITY_NOT_AVAILABLE"})
                 return
-            # Discovery and a signed handshake prove identity, not permission
-            # to consume this node's inference budget. Require a live, locally
-            # admitted compute offer with explicit compute_opt_in.
-            require_active_compute_peer(remote, admission_registry)
+            # The provider's own operator consent controls its inference
+            # resources. A consumer is not required to donate CPU or memory.
+            if local_compute_opt_in is not True:
+                raise ValueError("P2P_PROVIDER_COMPUTE_CONSENT_DISABLED")
             result = reasoning_handler({
                 "prompt": prompt,
                 "model": str(request.get("model", ""))[:120],
@@ -622,6 +623,7 @@ async def request_reasoning(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 
 def register_protocol(host: Any, key: Ed25519PrivateKey,
                       capabilities: list[str], *, consent: bool = False,
+                      local_compute_opt_in: bool = False,
                       reasoning_handler: ReasoningHandler | None = None,
                       admission_registry: Any | None = None,
                       replication_registry: Any | None = None) -> None:
@@ -630,6 +632,7 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
         PROTOCOL_ID,
         make_stream_handler(
             host, key, capabilities, consent=consent,
+            local_compute_opt_in=local_compute_opt_in,
             reasoning_handler=reasoning_handler,
             admission_registry=admission_registry,
             replication_registry=replication_registry,
