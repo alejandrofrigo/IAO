@@ -71,11 +71,17 @@ consentimiento explícito:
 - `IAO_FEDERATION_PUBLIC_ORIGIN=https://<host-publico>` (o un origen onion v3 válido)
 - `IAO_FEDERATION_GPT_MODELS=<mismo-model-id-configurado>`
 
-La implementación actual del adaptador local no basta para ofrecer GPT a
-pares. La ruta `/fed/v1/llm/chat/completions` aún no está conectada al servidor
-HTTP de producción y el cliente HTTP compatible existente no demuestra una
-firma Ed25519 por solicitud. Por tanto, no debe publicarse ni habilitarse como
-servicio federado hasta cerrar esa integración autenticada. El consentimiento público por sí solo no sustituye la autenticación mutua ni la concesión de capacidad a cada peer. El callback nativo ahora exige una admisión local vigente para rol `compute` o `hybrid`, con `compute_opt_in=true`, CPU y memoria concedidas; los peers solo de almacenamiento, no admitidos, revocados o con lease vencido se rechazan. La oferta de recursos es firmada por la identidad Ed25519 del peer.
+El adaptador local puede ofrecer GPT por el protocolo nativo libp2p descrito
+más abajo, siempre que el operador active el consentimiento de cómputo del
+proveedor. La ruta HTTP compatible `/fed/v1/llm/chat/completions` sigue sin
+estar conectada al servidor HTTP de producción y el cliente HTTP existente no
+demuestra firma Ed25519 por solicitud; esa ruta debe permanecer deshabilitada
+hasta cerrar esa integración. En el transporte libp2p, el handshake mutuo
+firmado autentica ambas identidades y la respuesta se vincula al `request_id`,
+pero todavía no lleva una firma Ed25519 de aplicación independiente. La
+publicación externa y el intercambio entre dos hosts públicos siguen sin
+acreditarse. El proveedor nativo exige su propio consentimiento local; el
+consumidor no necesita presentar una oferta de CPU/memoria.
 
 ## Runtime P2P GPT persistente
 
