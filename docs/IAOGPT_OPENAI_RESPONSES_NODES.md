@@ -1,125 +1,105 @@
-# IAOGPT — OpenAI Responses runtime and GPT peer nodes
+# IAOGPT — conexión directa con GPT y nodos federados
 
-## Purpose
+## Decisión de arquitectura
 
-IAOGPT can use OpenAI models as an intelligence provider without making OpenAI
-the mandatory network coordinator or the owner of IAOGPT node identity. Each
-IAOGPT host keeps its own Ed25519 node identity, local policy, audit trail,
-storage, and peer connections. A configured node may call the OpenAI Responses
-API for model inference and then exchange bounded, authenticated task results
-with other IAOGPT peers using the existing federation transports.
+Render no forma parte del camino obligatorio de IAOGPT. Puede alojar una
+instancia de prueba si un operador lo elige, pero no es el coordinador, el
+proveedor de identidad, el directorio de pares ni el intermediario obligatorio
+de las llamadas a GPT. El nodo IAOGPT puede ejecutarse en cualquier host
+compatible que el operador controle.
 
-The Responses adapter is an upstream model adapter, not a P2P transport and
-not a hosted copy of an OpenAI model. Two API calls from one process are not
-two independent network nodes.
+La conexión de inferencia es directa:
 
-## Provider configuration
-
-Add an entry to the file configured by `IAO_LLM_PROVIDERS_CONFIG`
-(default: `~/.config/iao/llm-providers.json`):
-
-```json
-{
-  "providers": [
-    {
-      "id": "openai-responses-primary",
-      "enabled": true,
-      "priority": 10,
-      "url": "https://api.openai.com/v1",
-      "transport": "openai-responses",
-      "model": "gpt-6.2-astra",
-      "key_env": "OPENAI_API_KEY",
-      "tools": [
-        { "type": "web_search" }
-      ],
-      "max_output_tokens": 2048
-    }
-  ]
-}
+```text
+IAOGPT node
+   └── HTTPS + API key ──> https://api.openai.com/v1/responses
+                              └── modelo GPT habilitado en el proyecto API
+   <── respuesta del modelo ──┘
 ```
 
-Set `OPENAI_API_KEY` in the node's secret environment. Never put API keys in
-the provider JSON, source control, node announcements, or federation payloads.
-The adapter calls the fixed OpenAI Responses endpoint, sets `store: false`,
-limits response size and output tokens, and only enables the explicitly
-allowlisted `web_search` built-in tool. It does not expose arbitrary remote
-MCP servers or execute model-generated code in this initial integration.
+En una solicitud federada, el flujo es:
 
-Use a model identifier enabled for the account and project that own the API key.
-API access, model availability, rate limits, and billing are controlled by the
-OpenAI project, not by IAOGPT.
+```text
+IAOGPT peer A
+   └── transporte P2P + identidad autenticada
+       └── IAOGPT peer B
+           └── adaptador local OpenAI Responses
+               └── HTTPS directo a OpenAI API
+           <── resultado del modelo
+       <── respuesta firmada/auditada del peer B
+```
 
-## Configure an IAOGPT node to use GPT locally
+La API de OpenAI proporciona inferencia; no sustituye la identidad Ed25519,
+el descubrimiento, la admisión P2P, la persistencia ni la política local de
+cada nodo. Dos solicitudes API desde un solo proceso no son dos nodos
+independientes.
 
-For a host whose local IAOGPT inference should be powered by OpenAI Responses,
-configure these process environment variables (values shown are examples):
+## Conexión directa a OpenAI Responses
+
+El adaptador usa el endpoint fijo `https://api.openai.com/v1/responses`,
+autenticación Bearer y `store: false`. No enruta la llamada a través de
+Render ni de otro proveedor de alojamiento. La clave se lee desde el entorno
+secreto del nodo y nunca se guarda en el repositorio, manifiestos, anuncios o
+mensajes federados.
+
+Configura el nodo con:
 
 - `MODEL_ADAPTER=openai-responses`
 - `MODEL_PROVIDER=openai-responses`
-- `MODEL_ID=gpt-6.2-astra`
-- `OPENAI_API_KEY` supplied by the host's secret manager/environment
+- `MODEL_ID=<modelo habilitado para el proyecto API>`
+- `OPENAI_API_KEY` desde el gestor de secretos del host
 - `IAO_LLM_ROUTER=true`
-- `IAO_FEDERATED_GPT_ROUTER=true`
 
-The node can offer its locally configured GPT model to other IAOGPT peers only
-after its operator separately opts in:
+El valor de `MODEL_ID` debe ser un identificador de modelo que realmente esté
+habilitado para el proyecto API que posee la clave. No se fija aquí un nombre
+de modelo de ejemplo como si su disponibilidad estuviera garantizada.
+
+El adaptador limita el tamaño de entrada/salida, tiempo de espera y tokens.
+La búsqueda web integrada permanece desactivada salvo activación explícita
+mediante `OPENAI_RESPONSES_WEB_SEARCH=true`. La función local
+`knowledge.search` solo se ofrece si está registrada como herramienta
+`READ_ONLY`, valida argumentos, verifica el resultado y audita hashes. No se
+ejecuta código arbitrario ni se habilitan herramientas mutables o MCP remoto.
+
+## Publicación voluntaria de capacidad GPT a otros nodos
+
+Un operador puede ofrecer el modelo local de su nodo a pares IAOGPT solo con
+consentimiento explícito:
 
 - `IAO_FEDERATION_PUBLIC_PEERING=true`
 - `IAO_FEDERATION_GPT_PUBLIC_CONSENT=true`
-- `IAO_FEDERATION_PUBLIC_ORIGIN=https://<public-host>` (or its valid v3 onion origin)
-- `IAO_FEDERATION_GPT_MODELS=gpt-6.2-astra`
+- `IAO_FEDERATION_PUBLIC_ORIGIN=https://<host-publico>` (o un origen onion v3 válido)
+- `IAO_FEDERATION_GPT_MODELS=<mismo-model-id-configurado>`
 
-The public GPT endpoint uses the node's local model adapter, not its federated
-router. This prevents recursive peer fan-out. The signed publication binds the
-endpoint and model capability to the node's existing Ed25519 identity. A node
-must still complete the separate authenticated peer enrollment and advertise a
-reachable transport address. Public GPT consent is explicit and can be
-withdrawn by disabling the two public-peering flags.
+El endpoint público de IAOGPT utiliza el adaptador local, no el router
+federado, para evitar llamadas recursivas entre pares. El anuncio firmado
+vincula el endpoint y la capacidad del modelo a la identidad Ed25519 del nodo.
+La publicación no reemplaza el descubrimiento ni la admisión autenticada del
+peer, y el consentimiento puede revocarse desactivando las dos opciones de
+peering público.
 
-Optional hosted web search can be enabled on that node with
-`OPENAI_RESPONSES_WEB_SEARCH=true`. The adapter also exposes the existing
-`knowledge.search` tool through Responses function calling when that
-read-only tool is registered locally. Arguments are schema-validated, output
-is verified against the local corpus, results are size-bounded, and the model
-cannot execute arbitrary code or invoke arbitrary tools. Calls and verified
-results are recorded in the node's tamper-evident audit chain using digests,
-not raw prompts or returned corpus content. Mutating tools and
-remote MCP execution remain disabled pending separate authorization and
-security review.
+## Qué prueba cada nivel
 
-## First external GPT nodes
+- Una prueba unitaria confirma el contrato local del adaptador.
+- Una llamada real a Responses confirma que esa clave y ese proyecto pueden
+  invocar el modelo configurado en ese momento.
+- Un intercambio federado real requiere dos hosts independientes, dos
+  identidades Ed25519 distintas, direcciones alcanzables, descubrimiento,
+  handshake autenticado, consentimiento de ambos operadores y una tarea y
+  respuesta verificadas en ambas direcciones.
+- La disponibilidad del modelo GPT sigue dependiendo de OpenAI si ese nodo
+  eligió OpenAI como proveedor de inferencia. Para evitar esa dependencia, el
+  nodo debe poder cambiar a modelos locales u otros proveedores independientes.
 
-A first node is an independently operated IAOGPT installation configured with
-the Responses provider above, its own durable Ed25519 identity, a public
-reachable address, and explicit operator consent to offer the selected
-federation capabilities.
+## Límites operativos
 
-A second node must run on a separate host or isolated environment, with a
-different Ed25519 identity and its own operator-controlled API credentials.
-The nodes must discover one another, verify the signed network-bound identity,
-complete the nonce-bound admission handshake, and exchange a real task/result.
-The receiver must treat remote model output as untrusted data, enforce size and
-capability limits, and audit request/result digests without persisting prompts,
-replies, or secrets.
-
-A successful model API test proves only upstream inference. A successful local
-unit test proves only the adapter contract. External GPT federation is verified
-only after independent hosts complete the authenticated exchange and both
-sides produce matching audit evidence.
-
-## Operational requirements and limitations
-
-- No API key is bundled in the repository or copied between node operators.
-- OpenAI API access is an optional inference backend, not a prerequisite for
-  node identity, discovery, peer admission, or local-model operation.
-- If every node uses OpenAI for inference, model execution still depends on
-  OpenAI availability and account billing. For stronger decentralization,
-  configure independent model providers or local models as additional options.
-- The initial Responses adapter supports text conversations, optional built-in
-  web search, and audited function calling for the existing read-only
-  `knowledge.search` tool. Remote MCP routing, file search, code interpreter,
-  and mutating tools remain disabled pending separately reviewed adapters,
-  operator authorization, and security policy.
-- Do not advertise a node as externally reachable until its public address,
-  handshake, and bidirectional task exchange have been tested from another
-  network.
+- ChatGPT y OpenAI API tienen sistemas de acceso y facturación separados. Una
+  suscripción de ChatGPT no proporciona automáticamente una clave API ni
+  autoriza a IAOGPT a reutilizar una sesión de ChatGPT.
+- No se incluye ninguna clave API en el repositorio ni se copia entre
+  operadores.
+- Render, Cloudflare u otro hosting pueden ser opciones voluntarias de
+  despliegue, nunca requisitos para que la red P2P o la conexión directa a GPT
+  funcionen.
+- No anunciar un nodo como externo o disponible hasta verificar su dirección,
+  handshake y un intercambio bidireccional desde otra red.
