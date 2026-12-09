@@ -1,124 +1,76 @@
 from __future__ import annotations
 
 import asyncio
-import sys
-from contextlib import nullcontext
-from types import ModuleType, SimpleNamespace
-
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from omega.edge_admission import create_resource_offer
 from omega.libp2p_gpt_client import request_admitted_reasoning
 
 
-def _compute_offer(key):
-    return create_resource_offer(
-        key, role="compute", memory_bytes=1024 * 1024,
-        cpu_percent=10, consent=True, compute_opt_in=True,
-        lease_seconds=600,
-    )
-
-
-def test_outbound_gpt_requires_local_consent():
+def test_outbound_gpt_requires_local_network_consent():
     async def call():
         await request_admitted_reasoning(
             None, None, Ed25519PrivateKey.generate(),
-            ["edge.resource.offer", "llm.reasoning"],
-            offer={}, prompt="hola", consent=False,
+            ["llm.reasoning"], prompt="hola", consent=False,
         )
     with pytest.raises(ValueError, match="P2P_LOCAL_CONSENT_REQUIRED"):
         asyncio.run(call())
 
 
-def test_outbound_gpt_requires_signed_compute_opt_in():
-    key = Ed25519PrivateKey.generate()
-    offer = create_resource_offer(
-        key, role="storage", storage_bytes=4096,
-        consent=True, lease_seconds=600,
-    )
-    async def call():
-        await request_admitted_reasoning(
-            None, None, key, ["edge.resource.offer", "llm.reasoning"],
-            offer=offer, prompt="hola", consent=True,
-        )
-    with pytest.raises(ValueError, match="P2P_LOCAL_COMPUTE_OPT_IN_REQUIRED"):
-        asyncio.run(call())
-
-
-def test_outbound_gpt_rejects_offer_signed_by_another_identity():
-    key = Ed25519PrivateKey.generate()
-    other = Ed25519PrivateKey.generate()
-    offer = _compute_offer(other)
-    async def call():
-        await request_admitted_reasoning(
-            None, None, key, ["edge.resource.offer", "llm.reasoning"],
-            offer=offer, prompt="hola", consent=True,
-        )
-    with pytest.raises(ValueError, match="P2P_LOCAL_COMPUTE_OFFER_KEY_MISMATCH"):
-        asyncio.run(call())
-
-
-def test_outbound_gpt_admits_before_requesting_reasoning(monkeypatch):
+def test_consumer_can_request_gpt_without_offering_compute(monkeypatch):
     import omega.libp2p_federation as federation
 
-    key = Ed25519PrivateKey.generate()
-    offer = _compute_offer(key)
-    events = []
-
-    async def admit(*_args, **_kwargs):
-        events.append("admitted")
-        return {"attestation": {"verified": True, "transport": "libp2p", "libp2p_peer_id": "peer-test"}, "admission": {"status": "ACTIVE_LIMITED"}}
-
     async def reason(*_args, **_kwargs):
-        events.append("reasoning")
-        return {"attestation": {"verified": True, "transport": "libp2p", "libp2p_peer_id": "peer-test"}, "response": {
-            "type": "reasoning.response", "result": "respuesta GPT",
-        }}
+        return {
+            "attestation": {
+                "verified": True, "transport": "libp2p",
+                "libp2p_peer_id": "peer-test",
+            },
+            "response": {
+                "type": "reasoning.response", "result": "respuesta GPT",
+                "request_id": "bound-request",
+            },
+        }
 
-    monkeypatch.setattr(federation, "submit_resource_offer", admit)
     monkeypatch.setattr(federation, "request_reasoning", reason)
     result = asyncio.run(request_admitted_reasoning(
-        object(), "peer-test", key,
-        ["edge.resource.offer", "llm.reasoning"],
-        offer=offer, prompt="Explica la red", consent=True,
+        object(), "peer-test", Ed25519PrivateKey.generate(),
+        ["llm.reasoning"], prompt="Explica la red", consent=True,
     ))
-    assert events == ["admitted", "reasoning"]
     assert result["status"] == "GPT_REASONING_EXCHANGED"
+    assert result["states"] == ["AUTHENTICATED", "GPT_REASONING_EXCHANGED"]
     assert result["reasoning"]["response"]["result"] == "respuesta GPT"
 
 
-def test_outbound_gpt_does_not_reason_if_remote_admission_fails(monkeypatch):
+def test_outbound_gpt_rejects_unverified_remote_peer(monkeypatch):
     import omega.libp2p_federation as federation
 
-    key = Ed25519PrivateKey.generate()
-    offer = _compute_offer(key)
-    called = []
-
-    async def admit(*_args, **_kwargs):
-        return {"attestation": {"verified": True, "transport": "libp2p", "libp2p_peer_id": "peer-test"}, "admission": {"status": "REJECTED"}}
-
     async def reason(*_args, **_kwargs):
-        called.append(True)
-        return {}
+        return {
+            "attestation": {
+                "verified": False, "transport": "libp2p",
+                "libp2p_peer_id": "attacker-peer",
+            },
+            "response": {
+                "type": "reasoning.response", "result": "forged",
+            },
+        }
 
-    monkeypatch.setattr(federation, "submit_resource_offer", admit)
     monkeypatch.setattr(federation, "request_reasoning", reason)
-    with pytest.raises(ValueError, match="P2P_REMOTE_COMPUTE_ADMISSION_NOT_ACTIVE"):
+    with pytest.raises(ValueError, match="P2P_REMOTE_PEER_ATTESTATION_INVALID"):
         asyncio.run(request_admitted_reasoning(
-            object(), "peer-test", key,
-            ["edge.resource.offer", "llm.reasoning"],
-            offer=offer, prompt="hola", consent=True,
+            object(), "peer-test", Ed25519PrivateKey.generate(),
+            ["llm.reasoning"], prompt="hola", consent=True,
         ))
-    assert called == []
 
 
-def test_discovery_dials_verified_peer_then_requests_reasoning(monkeypatch):
+def test_discovery_dials_candidate_then_requests_gpt_without_compute_offer(monkeypatch):
+    import sys
+    from contextlib import nullcontext
+    from types import ModuleType, SimpleNamespace
     import omega.libp2p_discovery as discovery
     import omega.libp2p_gpt_client as client
 
-    key = Ed25519PrivateKey.generate()
-    offer = _compute_offer(key)
     peer_id = "12D3KooW" + "A" * 40
     candidate = {
         "peer_id": peer_id,
@@ -159,39 +111,35 @@ def test_discovery_dials_verified_peer_then_requests_reasoning(monkeypatch):
         return {
             "status": "GPT_REASONING_EXCHANGED",
             "peer_id": peer_id,
-            "admission": {"admission": {"status": "ACTIVE_LIMITED"}},
             "reasoning": {"response": {"result": "nodo independiente"}},
         }
     monkeypatch.setattr(client, "request_admitted_reasoning", admitted)
 
     result = asyncio.run(client.discover_and_request_reasoning(
-        object(), Host(), key,
-        ["edge.resource.offer", "llm.reasoning"],
-        offer=offer, prompt="saluda", consent=True, max_candidates=2,
+        object(), Host(), Ed25519PrivateKey.generate(),
+        ["llm.reasoning"], prompt="saluda", consent=True, max_candidates=2,
     ))
     assert connected == [peer_id]
     assert result["status"] == "GPT_REASONING_EXCHANGED"
     assert result["candidate_status"] == "DISCOVERED_UNVERIFIED"
 
 
-def test_two_independent_libp2p_hosts_exchange_admitted_gpt_reasoning(tmp_path):
-    """Exercise real TCP/libp2p streams between two separately keyed hosts."""
+def test_two_independent_libp2p_hosts_exchange_gpt_without_consumer_compute_offer(tmp_path):
+    """Exercise real TCP/libp2p streams between separately keyed hosts."""
     pytest.importorskip("multiaddr")
     pytest.importorskip("libp2p")
     import trio
     from multiaddr import Multiaddr
     from libp2p import new_host
     from libp2p.peer.peerinfo import PeerInfo
-    from omega.edge_admission import EdgeAdmissionRegistry
     from omega.libp2p_federation import make_local_gpt_reasoning_handler, register_protocol
 
-    async def scenario():
+    async def scenario(local_compute_opt_in):
         host_a = new_host()
         host_b = new_host()
         key_a = Ed25519PrivateKey.generate()
         key_b = Ed25519PrivateKey.generate()
-        caps = ["edge.resource.offer", "llm.reasoning"]
-        remote_admission = EdgeAdmissionRegistry(tmp_path / "node-b-admission.sqlite3")
+        caps = ["llm.reasoning"]
 
         class NodeBModelAdapter:
             model_id = "gpt-node-b-test"
@@ -203,38 +151,62 @@ def test_two_independent_libp2p_hosts_exchange_admitted_gpt_reasoning(tmp_path):
                 return "Respuesta GPT desde el nodo B"
 
         local_gpt = make_local_gpt_reasoning_handler(NodeBModelAdapter())
-
         async with host_b.run(listen_addrs=[Multiaddr("/ip4/127.0.0.1/tcp/0")]):
             register_protocol(
                 host_b, key_b, caps, consent=True,
+                local_compute_opt_in=local_compute_opt_in,
                 reasoning_handler=local_gpt,
-                admission_registry=remote_admission,
             )
             addresses = host_b.get_addrs()
-            assert addresses, "node B did not expose a listening address"
+            assert addresses
             peer_info = PeerInfo(peer_id=host_b.get_id(), addrs=addresses)
             async with host_a.run(listen_addrs=[Multiaddr("/ip4/127.0.0.1/tcp/0")]):
                 await host_a.connect(peer_info)
-                offer = create_resource_offer(
-                    key_a, role="compute", memory_bytes=1024 * 1024,
-                    cpu_percent=10, consent=True, compute_opt_in=True,
-                    lease_seconds=600,
-                )
-                result = await request_admitted_reasoning(
+                return await request_admitted_reasoning(
                     host_a, host_b.get_id(), key_a, caps,
-                    offer=offer, prompt="¿Qué nodo responde?",
-                    consent=True,
+                    prompt="¿Qué nodo responde?", consent=True,
                 )
-                assert result["status"] == "GPT_REASONING_EXCHANGED"
-                assert result["states"] == [
-                    "AUTHENTICATED", "ADMITTED", "GPT_REASONING_EXCHANGED",
-                ]
-                assert result["reasoning"]["response"]["result"] == "Respuesta GPT desde el nodo B"
-                assert result["reasoning"]["attestation"]["verified"] is True
-                assert remote_admission.get(offer["node_id"])["status"] == "ACTIVE_LIMITED"
 
-    async def bounded_scenario():
+    async def bounded():
+        with trio.fail_after(60):
+            result = await scenario(True)
+            assert result["status"] == "GPT_REASONING_EXCHANGED"
+            assert result["states"] == ["AUTHENTICATED", "GPT_REASONING_EXCHANGED"]
+            assert result["reasoning"]["response"]["result"] == "Respuesta GPT desde el nodo B"
+
+    trio.run(bounded)
+
+
+def test_provider_refuses_reasoning_without_its_own_compute_consent():
+    pytest.importorskip("multiaddr")
+    pytest.importorskip("libp2p")
+    import trio
+    from multiaddr import Multiaddr
+    from libp2p import new_host
+    from libp2p.peer.peerinfo import PeerInfo
+    from omega.libp2p_federation import make_local_gpt_reasoning_handler, register_protocol
+
+    async def scenario():
+        host_a, host_b = new_host(), new_host()
+        key_a, key_b = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+        adapter = type("Adapter", (), {"chat": lambda self, _messages: "must not run"})()
+        handler = make_local_gpt_reasoning_handler(adapter)
+        async with host_b.run(listen_addrs=[Multiaddr("/ip4/127.0.0.1/tcp/0")]):
+            register_protocol(
+                host_b, key_b, ["llm.reasoning"], consent=True,
+                local_compute_opt_in=False, reasoning_handler=handler,
+            )
+            info = PeerInfo(peer_id=host_b.get_id(), addrs=host_b.get_addrs())
+            async with host_a.run(listen_addrs=[Multiaddr("/ip4/127.0.0.1/tcp/0")]):
+                await host_a.connect(info)
+                with pytest.raises(ValueError, match="P2P_PROVIDER_COMPUTE_CONSENT_DISABLED"):
+                    await request_admitted_reasoning(
+                        host_a, host_b.get_id(), key_a, ["llm.reasoning"],
+                        prompt="hola", consent=True,
+                    )
+
+    async def bounded():
         with trio.fail_after(60):
             await scenario()
 
-    trio.run(bounded_scenario)
+    trio.run(bounded)
