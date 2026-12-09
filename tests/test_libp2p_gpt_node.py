@@ -8,6 +8,25 @@ import pytest
 from omega.libp2p_gpt_node import _listen_addresses, build_runtime
 
 
+def test_gpt_node_separates_provider_compute_consent_from_network_consent():
+    from omega.libp2p_gpt_node import _compute_opt_in
+
+    assert _compute_opt_in({"IAO_LIBP2P_CONSENT": "true"}) is False
+    with pytest.raises(RuntimeError, match="P2P_LOCAL_COMPUTE_LIMITS_INVALID"):
+        _compute_opt_in({"IAO_LIBP2P_COMPUTE_CONSENT": "true"})
+    with pytest.raises(RuntimeError, match="P2P_LOCAL_COMPUTE_LIMITS_INVALID"):
+        _compute_opt_in({
+            "IAO_LIBP2P_COMPUTE_CONSENT": "true",
+            "IAO_LIBP2P_COMPUTE_CPU_PERCENT": "0",
+            "IAO_LIBP2P_COMPUTE_MEMORY_BYTES": "1024",
+        })
+    assert _compute_opt_in({
+        "IAO_LIBP2P_COMPUTE_CONSENT": "true",
+        "IAO_LIBP2P_COMPUTE_CPU_PERCENT": "10",
+        "IAO_LIBP2P_COMPUTE_MEMORY_BYTES": "268435456",
+    }) is True
+
+
 def test_gpt_node_requires_explicit_local_network_consent():
     with pytest.raises(RuntimeError, match="P2P_LOCAL_CONSENT_REQUIRED"):
         build_runtime(env={"IAO_LIBP2P_CONSENT": "false"})
