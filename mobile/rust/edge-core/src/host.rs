@@ -18,7 +18,7 @@ use crate::{
 use futures::StreamExt;
 use libp2p::{
     autonat, dcutr, identify, identity, kad, mdns, noise, ping, relay, request_response,
-    swarm::{dial_opts::DialOpts, NetworkBehaviour, SwarmEvent},
+    swarm::{dial_opts::{DialOpts, PeerCondition}, NetworkBehaviour, SwarmEvent},
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
 use std::path::PathBuf;
@@ -1624,6 +1624,24 @@ fn decode_hex_key(value: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+fn dial_peer_once(swarm: &mut Swarm<EdgeBehaviour>, address: Multiaddr) {
+    let peer_id = address.iter().last().and_then(|protocol| match protocol {
+        libp2p::multiaddr::Protocol::P2p(peer_id) => Some(peer_id),
+        _ => None,
+    });
+    if let Some(peer_id) = peer_id {
+        let mut transport_address = address;
+        let _ = transport_address.pop();
+        let options = DialOpts::peer_id(peer_id)
+            .condition(PeerCondition::DisconnectedAndNotDialing)
+            .addresses(vec![transport_address])
+            .build();
+        let _ = swarm.dial(options);
+    } else {
+        let _ = swarm.dial(address);
+    }
+}
+
 fn build_swarm(
     identity_seed: Vec<u8>,
     dht_store_path: PathBuf,
@@ -1798,7 +1816,7 @@ async fn run_swarm(
                         }
                     }
                     Some(HostCommand::Dial(address)) => {
-                        if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
+                        if let Ok(address) = Multiaddr::from_str(&address) { dial_peer_once(&mut swarm, address); }
                     }
                     Some(HostCommand::Bootstrap(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) {
@@ -1811,7 +1829,7 @@ async fn run_swarm(
                                     }
                                 }
                             }
-                            let _ = swarm.dial(address);
+                            dial_peer_once(&mut swarm, address);
                             bootstrap_retry_states
                                 .entry(canonical)
                                 .or_insert_with(|| BootstrapRetryState::after_attempt(Instant::now()));
@@ -2101,7 +2119,8 @@ async fn run_swarm(
                         for (peer, address) in peers {
                             if peer == local_peer_id { continue; }
                             let address = address.with(libp2p::multiaddr::Protocol::P2p(peer));
-                            let _ = swarm.dial(address);
+                            eprintln!("IAOGPT_MDNS_DISCOVERED peer={peer} address={address}");
+                            dial_peer_once(&mut swarm, address);
                         }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
@@ -2217,6 +2236,9 @@ async fn run_swarm(
                         }
                         // Add addresses to the in-memory routing table only.
                         let _ = swarm.behaviour_mut().dht.bootstrap();
+                    }
+                    SwarmEvent::OutgoingConnectionError { peer_id, error, .. } => {
+                        eprintln!("IAOGPT_OUTGOING_CONNECTION_ERROR peer={peer_id:?} error={error:?}");
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
                         // Keep the address but suppress retries while the peer is
