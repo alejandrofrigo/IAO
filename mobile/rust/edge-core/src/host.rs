@@ -1226,6 +1226,10 @@ fn build_swarm(
         )
         .map_err(|_| ())?
         .with_quic()
+        // DNS is part of the transport stack so /dns*, TCP and QUIC
+        // bootstrap multiaddrs can actually be resolved when dialed.
+        .with_dns()
+        .map_err(|_| ())?
         .with_relay_client(noise::Config::new, yamux::Config::default)
         .map_err(|_| ())?
         .with_behaviour(move |key, relay_client| {
