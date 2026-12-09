@@ -50,3 +50,27 @@ def test_manifest_verifier_requires_out_of_band_root_and_detects_tampering():
     tampered["network_id"] = "0" * 64
     with pytest.raises(ValueError):
         verify_manifest(tampered, root_hex)
+
+
+@pytest.mark.parametrize("source", ["http://discovery.example.net/genesis.json", "file:///etc/passwd", "https://localhost/genesis.json"])
+def test_manifest_rejects_unsafe_discovery_sources(source):
+    key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    manifest = create_manifest(key, [source], 3600)
+    root_hex = key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    ).hex()
+    with pytest.raises(ValueError):
+        verify_manifest(manifest, root_hex)
+
+
+def test_manifest_rejects_non_string_discovery_source():
+    key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    manifest = create_manifest(key, ["https://discovery.example.net/a"], 3600)
+    manifest["discovery_sources"] = [{"url": "https://evil.example"}]
+    root_hex = key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    ).hex()
+    with pytest.raises(ValueError, match="SOURCES_INVALID"):
+        verify_manifest(manifest, root_hex)
