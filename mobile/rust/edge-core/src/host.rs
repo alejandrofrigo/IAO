@@ -2150,11 +2150,12 @@ mod tests {
             .public()
             .to_peer_id();
         let extra = format!("/ip4/1.1.1.1/tcp/4999/p2p/{peer_id}");
-        assert!(!persist_bootstrap_address(&path, &extra));
-        assert_eq!(
-            load_bootstrap_cache(&path).len(),
-            MAX_CACHED_BOOTSTRAP_PEERS
-        );
+        // The bounded cache rotates out its oldest hint when a new verified
+        // address is persisted; it must remain capped and retain the new hint.
+        assert!(persist_bootstrap_address(&path, &extra));
+        let cached = load_bootstrap_cache(&path);
+        assert_eq!(cached.len(), MAX_CACHED_BOOTSTRAP_PEERS);
+        assert!(cached.contains(&extra));
         let _ = fs::remove_dir_all(root);
     }
 
