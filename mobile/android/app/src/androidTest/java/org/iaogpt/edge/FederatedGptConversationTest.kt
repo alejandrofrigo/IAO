@@ -138,7 +138,7 @@ class FederatedGptConversationTest {
         assertTrue("Android transcript did not identify the responding peer", transcript!!.contains(peerId))
         val answer = transcript!!.substringAfter("IAOGPT · $peerId", "").trim()
         assertTrue("Verified provider response body was empty", answer.isNotBlank())
-        val evidence = transcript!!.replace("\\n", " ").replace("\\r", " ")
+        val evidence = transcript!!.replace("\n", " ").replace("\r", " ")
         println("IAOGPT_ANDROID_E2E_EVIDENCE consent=SIGNED_AND_RESTORED peer_id=$peerId marker=$marker response=$answer")
         println("IAOGPT_ANDROID_E2E_TRANSCRIPT $evidence")
     }
