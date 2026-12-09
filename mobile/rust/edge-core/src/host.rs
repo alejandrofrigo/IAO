@@ -1555,9 +1555,7 @@ fn dial_provider_records(
         .behaviour_mut()
         .dht
         .store_mut()
-        .providers(key)
-        .cloned()
-        .collect::<Vec<_>>();
+        .providers(key);
     let mut dialable = HashSet::new();
     for record in records {
         if dialable.len() >= 16 {
