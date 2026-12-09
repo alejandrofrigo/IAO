@@ -97,7 +97,10 @@ async def serve(*, env: dict[str, str] | None = None) -> None:
     from omega.libp2p_federation import (
         make_local_gpt_reasoning_handler, register_protocol,
     )
-    from omega.libp2p_discovery import gpt_provider_content_id
+    from omega.libp2p_discovery import (
+        find_gpt_providers, gpt_provider_content_id,
+        save_gpt_provider_candidates,
+    )
 
     values = dict(os.environ if env is None else env)
     from libp2p.kad_dht.kad_dht import DHTMode, KadDHT
@@ -160,6 +163,7 @@ async def serve(*, env: dict[str, str] | None = None) -> None:
                 except Exception:
                     pass
             provider_key = gpt_provider_content_id(network_id)
+            candidate_inventory = p2p_state / "gpt-provider-candidates.json"
             last_provider_announcement = 0.0
             # Without an operator-asserted public dialable address, remain in
             # the DHT but do not publish a GPT provider record that may contain
@@ -177,6 +181,21 @@ async def serve(*, env: dict[str, str] | None = None) -> None:
                         # Retry on the next maintenance cycle; never report
                         # discovery as successful merely because the daemon runs.
                         pass
+                try:
+                    with trio.fail_after(20):
+                        candidates = await find_gpt_providers(
+                            dht, network_id, limit=64,
+                        )
+                    local_peer_id = host.get_id().pretty()
+                    candidates = [
+                        item for item in candidates
+                        if item.get("peer_id") != local_peer_id
+                    ]
+                    save_gpt_provider_candidates(candidates, candidate_inventory)
+                except Exception:
+                    # Keep the GPT listener alive; stale inventories expire
+                    # independently and cannot authenticate or admit peers.
+                    pass
                 await trio.sleep(300)
                 try:
                     await dht.refresh_routing_table()
