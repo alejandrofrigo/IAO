@@ -99,6 +99,37 @@ class EdgeNodeService : Service() {
                 publishStatus(message = "Consentimiento de red firmado y verificado. Nodo P2P persistente durante la vigencia del permiso; almacenamiento, CPU e inferencia desactivados.")
                 return START_STICKY
             }
+            ACTION_GPT_REQUEST -> {
+                val peerId = intent?.getStringExtra(EXTRA_GPT_PEER_ID)?.trim().orEmpty()
+                val prompt = intent?.getStringExtra(EXTRA_GPT_PROMPT)?.trim().orEmpty()
+                val model = intent?.getStringExtra(EXTRA_GPT_MODEL)?.trim().orEmpty()
+                if (!participation.isNetworkConsentActive()) {
+                    publishGptResult(error = "EDGE_NETWORK_CONSENT_REQUIRED")
+                    return START_NOT_STICKY
+                }
+                if (peerId.isBlank() || prompt.isBlank() || prompt.length > 16000 || model.length > 120) {
+                    publishGptResult(error = "GPT_REQUEST_INPUT_INVALID")
+                    return START_NOT_STICKY
+                }
+                if (!ensureNodeStartedForExplicitDial(startId)) {
+                    publishGptResult(error = "EDGE_NODE_START_FAILED")
+                    return START_NOT_STICKY
+                }
+                if (!participation.isOwnerConsentActive()) scheduleNetworkConsentExpiryCheck()
+                Thread({
+                    try {
+                        val signedResponse = requestGptReasoning(peerId, prompt, model)
+                        val answer = org.json.JSONObject(signedResponse).optString("result")
+                        check(answer.isNotBlank()) { "GPT_RESPONSE_EMPTY" }
+                        publishGptResult(peerId = peerId, answer = answer)
+                    } catch (failure: Exception) {
+                        publishGptResult(peerId = peerId, error = failure.message ?: "GPT_PEER_REQUEST_FAILED")
+                    }
+                }, "iaogpt-android-gpt-request").apply { isDaemon = true }.start()
+                return if (EdgeServiceRecoveryPolicy.shouldStartSticky(
+                    participation.isOwnerConsentActive(), participation.isNetworkConsentActive()
+                )) START_STICKY else START_NOT_STICKY
+            }
             ACTION_STATUS_QUERY -> {
                 if (nodeReady) {
                     if (!participation.isNetworkConsentActive()) {
@@ -473,6 +504,14 @@ class EdgeNodeService : Service() {
         }
     }
 
+    private fun publishGptResult(peerId: String? = null, answer: String? = null, error: String? = null) {
+        val result = Intent(ACTION_GPT_RESULT).setPackage(packageName)
+            .putExtra(EXTRA_GPT_PEER_ID, peerId)
+            .putExtra(EXTRA_GPT_ANSWER, answer)
+            .putExtra(EXTRA_ERROR, error)
+        sendBroadcast(result)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
@@ -499,6 +538,12 @@ class EdgeNodeService : Service() {
         const val ACTION_NETWORK_START = "org.iaogpt.edge.action.NETWORK_START"
         const val ACTION_STOP = "org.iaogpt.edge.action.STOP"
         const val ACTION_STATUS = "org.iaogpt.edge.action.STATUS"
+        const val ACTION_GPT_REQUEST = "org.iaogpt.edge.action.GPT_REQUEST"
+        const val ACTION_GPT_RESULT = "org.iaogpt.edge.action.GPT_RESULT"
+        const val EXTRA_GPT_PEER_ID = "gpt_peer_id"
+        const val EXTRA_GPT_PROMPT = "gpt_prompt"
+        const val EXTRA_GPT_MODEL = "gpt_model"
+        const val EXTRA_GPT_ANSWER = "gpt_answer"
         const val ACTION_STATUS_QUERY = "org.iaogpt.edge.action.STATUS_QUERY"
         const val EXTRA_MULTIADDRESS = "multiaddress"
         const val EXTRA_MULTIADDRESSES = "multiaddresses"
@@ -541,6 +586,19 @@ class EdgeNodeService : Service() {
             val intent = Intent(context, EdgeNodeService::class.java)
                 .setAction(ACTION_DIAL)
                 .putExtra(EXTRA_MULTIADDRESS, multiaddress)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun requestGptReasoning(context: Context, peerId: String, prompt: String, model: String = "") {
+            val intent = Intent(context, EdgeNodeService::class.java)
+                .setAction(ACTION_GPT_REQUEST)
+                .putExtra(EXTRA_GPT_PEER_ID, peerId)
+                .putExtra(EXTRA_GPT_PROMPT, prompt)
+                .putExtra(EXTRA_GPT_MODEL, model)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
