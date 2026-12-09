@@ -534,7 +534,7 @@ impl EdgeNode {
         if peer_id.is_empty() || prompt.is_empty() || prompt.len() > 16000 || model.len() > 120 {
             return Err(EdgeNodeError::DialFailed);
         }
-        let seed = Zeroizing::new(
+        let seed: Zeroizing<[u8; 32]> = Zeroizing::new(
             self.identity_seed.as_slice().try_into()
                 .map_err(|_| EdgeNodeError::InvalidIdentitySeed)?,
         );
