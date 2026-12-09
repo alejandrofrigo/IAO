@@ -81,7 +81,9 @@ Optional hosted web search can be enabled on that node with
 `knowledge.search` tool through Responses function calling when that
 read-only tool is registered locally. Arguments are schema-validated, output
 is verified against the local corpus, results are size-bounded, and the model
-cannot execute arbitrary code or invoke arbitrary tools. Mutating tools and
+cannot execute arbitrary code or invoke arbitrary tools. Calls and verified
+results are recorded in the node's tamper-evident audit chain using digests,
+not raw prompts or returned corpus content. Mutating tools and
 remote MCP execution remain disabled pending separate authorization and
 security review.
 
