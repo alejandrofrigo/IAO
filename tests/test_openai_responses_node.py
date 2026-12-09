@@ -118,11 +118,15 @@ def test_responses_function_call_executes_only_verified_read_only_knowledge_tool
     ]
     sent = []
 
-    def fake_urlopen(request, timeout):
-        sent.append(json.loads(request.data.decode("utf-8")))
-        return io.BytesIO(json.dumps(responses.pop(0)).encode("utf-8"))
+    class FakeOpener:
+        def open(self, request, timeout):
+            sent.append(json.loads(request.data.decode("utf-8")))
+            return io.BytesIO(json.dumps(responses.pop(0)).encode("utf-8"))
 
-    monkeypatch.setattr("omega.openai_responses.urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        "omega.openai_responses.urllib.request.build_opener",
+        lambda *handlers: FakeOpener(),
+    )
     result = adapter.chat_with_metadata([
         {"role": "user", "content": "Busca información sobre IAOGPT."},
     ])
