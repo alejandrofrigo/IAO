@@ -112,6 +112,12 @@ multiaddress names that same PeerID. Results are marked
 `FOUND_AUTHENTICATED_IDENTITY_NOT_ADMITTED`: they are discovery candidates,
 not network members. A candidate still must be dialed and complete the existing
 nonce-bound IAOGPT admission challenge before its address can be durably trusted.
+The native Rust API now exposes `connect_and_admit_peer(multiaddr, network_id)`
+to perform those two steps in one call: it dials the advertised PeerID, waits
+for the connection, generates a fresh challenge nonce, verifies the returned
+Ed25519 descriptor against that exact libp2p identity and network, and only then
+requests durable admission. It does not trust the Nostr relay signature as
+membership proof.
 
 ## Trust and security contract
 
