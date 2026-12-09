@@ -68,11 +68,11 @@ def test_outbound_gpt_admits_before_requesting_reasoning(monkeypatch):
 
     async def admit(*_args, **_kwargs):
         events.append("admitted")
-        return {"attestation": {}, "admission": {"status": "ACTIVE_LIMITED"}}
+        return {"attestation": {"verified": True, "transport": "libp2p", "libp2p_peer_id": "peer-test"}, "admission": {"status": "ACTIVE_LIMITED"}}
 
     async def reason(*_args, **_kwargs):
         events.append("reasoning")
-        return {"attestation": {}, "response": {
+        return {"attestation": {"verified": True, "transport": "libp2p", "libp2p_peer_id": "peer-test"}, "response": {
             "type": "reasoning.response", "result": "respuesta GPT",
         }}
 
