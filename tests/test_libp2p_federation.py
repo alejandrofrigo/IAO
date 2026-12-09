@@ -465,12 +465,11 @@ def test_local_gpt_reasoning_handler_rejects_router_without_chat_method():
         make_local_gpt_reasoning_handler(None)
 
 
-def test_reasoning_stream_rejects_unadmitted_peer_before_model_callback(tmp_path, monkeypatch):
+def test_reasoning_stream_rejects_when_provider_has_not_opted_into_compute(tmp_path, monkeypatch):
     import json
     import sys
     from contextlib import nullcontext
     from types import SimpleNamespace
-    from omega.edge_admission import EdgeAdmissionRegistry
     from omega.libp2p_federation import (
         _canonical, _hello, make_stream_handler,
     )
@@ -510,21 +509,20 @@ def test_reasoning_stream_rejects_unadmitted_peer_before_model_callback(tmp_path
             return local_peer
 
     async def forbidden_callback(_request):
-        raise AssertionError("unadmitted peer reached local GPT adapter")
+        raise AssertionError("provider without compute consent reached local GPT adapter")
 
     monkeypatch.setitem(
         sys.modules, "trio",
         SimpleNamespace(fail_after=lambda _seconds: nullcontext()),
     )
-    registry = EdgeAdmissionRegistry(tmp_path / "empty-compute-admission.sqlite3")
     handler = make_stream_handler(
         Host(), local_key, ["llm.reasoning"], consent=True,
-        reasoning_handler=forbidden_callback, admission_registry=registry,
+        local_compute_opt_in=False, reasoning_handler=forbidden_callback,
     )
     stream = Stream()
     asyncio.run(handler(stream))
     response = json.loads(stream.writes[-1][4:])
     assert response == {
         "type": "error",
-        "code": "P2P_REASONING_PEER_NOT_AUTHORIZED_FOR_COMPUTE",
+        "code": "P2P_PROVIDER_COMPUTE_CONSENT_DISABLED",
     }
