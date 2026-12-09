@@ -604,6 +604,8 @@ def test_one_shot_gpt_request_response_is_signed_and_replay_protected(monkeypatc
     )
     assert first_response["type"] == "reasoning.response"
     assert first_response["request_id"] == request_id
+    assert first_response["request_nonce"] == "a" * 64
+    assert len(first_response["nonce"]) == 64
     assert first_response["result"] == "Respuesta GPT federada"
     assert calls[0]["remote_node_id"]
 
