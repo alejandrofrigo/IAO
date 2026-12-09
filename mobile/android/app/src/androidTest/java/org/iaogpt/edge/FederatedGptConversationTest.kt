@@ -1,0 +1,98 @@
+package org.iaogpt.edge
+
+import android.content.Intent
+import android.widget.EditText
+import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiScrollable
+import androidx.test.uiautomator.UiSelector
+import androidx.test.uiautomator.Until
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.concurrent.TimeUnit
+
+@RunWith(AndroidJUnit4::class)
+class FederatedGptConversationTest {
+    @Test
+    fun explicitConsentConnectsIndependentPythonPeerAndRendersVerifiedReply() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val arguments = InstrumentationRegistry.getArguments()
+        val multiaddress = arguments.getString("provider_multiaddr")
+            ?: error("ANDROID_GPT_PROVIDER_MULTIADDR_REQUIRED")
+        val peerId = multiaddress.substringAfterLast("/p2p/")
+        require(peerId.isNotBlank() && peerId != multiaddress) { "ANDROID_GPT_PROVIDER_PEER_ID_MISSING" }
+
+        val device = UiDevice.getInstance(instrumentation)
+        val context = instrumentation.targetContext
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            ?: error("IAOGPT_ANDROID_LAUNCH_INTENT_MISSING")
+        launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        context.startActivity(launch)
+        assertTrue("IAOGPT Android UI did not appear", device.wait(
+            Until.hasObject(By.textContains("IAOGPT — nodo móvil descentralizado")), 20_000
+        ))
+
+        // Android 13+ may show the notification permission dialog before the owner action.
+        device.findObject(By.text("Allow"))?.click()
+        val consentLabel = "Autorizo conexiones P2P"
+        UiScrollable(UiSelector().scrollable(true))
+            .scrollIntoView(UiSelector().textContains(consentLabel))
+        val consent = device.findObject(By.textContains(consentLabel))
+            ?: error("EXPLICIT_NETWORK_CONSENT_CONTROL_MISSING")
+        if (!consent.isChecked) consent.click()
+
+        UiScrollable(UiSelector().scrollable(true))
+            .scrollIntoView(UiSelector().text("Aceptar invitación de IAOGPT y activar P2P"))
+        device.findObject(By.text("Aceptar invitación de IAOGPT y activar P2P")).click()
+        assertTrue("Owner-signed network consent was not activated", device.wait(
+            Until.hasObject(By.textContains("Aceptación explícita firmada y guardada")), 15_000
+        ))
+
+        UiScrollable(UiSelector().scrollable(true))
+            .scrollIntoView(UiSelector().className(EditText::class.java.name).instance(1))
+        val addressField = device.findObjects(By.clazz(EditText::class.java))[1]
+        addressField.click()
+        addressField.setText(multiaddress)
+
+        UiScrollable(UiSelector().scrollable(true))
+            .scrollIntoView(UiSelector().text("Conectar con otro nodo P2P"))
+        device.findObject(By.text("Conectar con otro nodo P2P")).click()
+        assertTrue("Android did not authenticate the independent Python peer $peerId", device.wait(
+            Until.hasObject(By.textContains(peerId)), 45_000
+        ))
+
+        val prompt = "IAOGPT Android UI end-to-end verification"
+        UiScrollable(UiSelector().scrollable(true))
+            .scrollIntoView(UiSelector().className(EditText::class.java.name).instance(2))
+        val promptField = device.findObjects(By.clazz(EditText::class.java))[2]
+        promptField.click()
+        promptField.setText(prompt)
+
+        UiScrollable(UiSelector().scrollable(true))
+            .scrollIntoView(UiSelector().text("Enviar mensaje al nodo GPT"))
+        device.findObject(By.text("Enviar mensaje al nodo GPT")).click()
+
+        val marker = "IAOGPT_ANDROID_UI_GPT_RESPONSE_VERIFIED"
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
+        var transcript: String? = null
+        while (System.nanoTime() < deadline) {
+            instrumentation.waitForIdleSync()
+            transcript = device.findObjects(By.clazz(TextView::class.java))
+                .mapNotNull { it.text?.toString() }
+                .firstOrNull { it.contains(marker) && it.contains(peerId) }
+            if (transcript != null) break
+            Thread.sleep(500)
+        }
+        assertNotNull(
+            "Signed GPT response did not reach the Android transcript for expected peer $peerId",
+            transcript
+        )
+        assertTrue("Android transcript did not contain the exact provider response", transcript!!.contains(marker))
+        assertTrue("Android transcript did not identify the responding peer", transcript!!.contains(peerId))
+    }
+}
