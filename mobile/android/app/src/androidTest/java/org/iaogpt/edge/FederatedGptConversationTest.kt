@@ -1,6 +1,8 @@
 package org.iaogpt.edge
 
 import android.content.Intent
+import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -44,27 +46,35 @@ class FederatedGptConversationTest {
             "IAOGPT Android UI did not appear; foreground package=" + device.currentPackageName,
             device.wait(Until.hasObject(By.textContains("nodo móvil descentralizado")), 30_000)
         )
+        val scroll = UiScrollable(UiSelector().scrollable(true)).setAsVerticalList()
         val consentLabel = "Autorizo conexiones P2P"
-        UiScrollable(UiSelector().scrollable(true))
-            .scrollIntoView(UiSelector().textContains(consentLabel))
-        val consent = device.findObject(By.textContains(consentLabel))
-            ?: error("EXPLICIT_NETWORK_CONSENT_CONTROL_MISSING")
+        val consentSelector = UiSelector()
+            .className(CheckBox::class.java.name)
+            .textContains(consentLabel)
+        assertTrue(
+            "EXPLICIT_NETWORK_CONSENT_CONTROL_MISSING; checkboxes=" +
+                device.findObjects(By.clazz(CheckBox::class.java))
+                    .mapNotNull { it.text?.toString() }.joinToString(" | "),
+            scroll.scrollIntoView(consentSelector)
+        )
+        val consent = device.findObject(consentSelector)
         if (!consent.isChecked) consent.click()
 
+        // Match the actual Android Button class, not a generic text node. On
+        // this dynamically-created ScrollView UI, UiScrollable can resolve a
+        // UiSelector even when By.textContains does not expose the same node.
         val acceptLabel = "Aceptar invitación de IAOGPT y activar P2P"
-        val acceptVisible = UiScrollable(UiSelector().scrollable(true))
-            .scrollIntoView(UiSelector().textContains("Aceptar invitación de IAOGPT"))
-        assertTrue("Network-consent action did not become visible after scrolling", acceptVisible)
-        val acceptButton = device.wait(
-            Until.findObject(By.textContains("Aceptar invitación de IAOGPT")),
-            5_000
-        ) ?: error(
-            "NETWORK_CONSENT_ACCEPT_BUTTON_NOT_FOUND; visibleText=" +
-                device.findObjects(By.clazz(TextView::class.java))
-                    .mapNotNull { it.text?.toString() }
-                    .joinToString(" | ")
+        val acceptSelector = UiSelector()
+            .className(Button::class.java.name)
+            .textContains("Aceptar invitación de IAOGPT")
+        assertTrue(
+            "NETWORK_CONSENT_ACCEPT_BUTTON_NOT_VISIBLE; buttons=" +
+                device.findObjects(By.clazz(Button::class.java))
+                    .mapNotNull { it.text?.toString() }.joinToString(" | "),
+            scroll.scrollIntoView(acceptSelector)
         )
-        assertTrue("Unexpected consent action label", acceptButton.text.toString().contains(acceptLabel))
+        val acceptButton = device.findObject(acceptSelector)
+        assertTrue("Unexpected consent action label: ${acceptButton.text}", acceptButton.text.toString().contains(acceptLabel))
         acceptButton.click()
         assertTrue("Owner-signed network consent was not activated", device.wait(
             Until.hasObject(By.textContains("Aceptación explícita firmada y guardada")), 15_000
@@ -85,9 +95,11 @@ class FederatedGptConversationTest {
         ))
 
         val prompt = "IAOGPT Android UI end-to-end verification"
+        // MainActivity EditText order: publisher key, peer address,
+        // optional model, then the actual GPT prompt.
         UiScrollable(UiSelector().scrollable(true))
-            .scrollIntoView(UiSelector().className(EditText::class.java.name).instance(2))
-        val promptField = device.findObjects(By.clazz(EditText::class.java))[2]
+            .scrollIntoView(UiSelector().className(EditText::class.java.name).instance(3))
+        val promptField = device.findObjects(By.clazz(EditText::class.java))[3]
         promptField.click()
         promptField.setText(prompt)
         device.pressBack()
