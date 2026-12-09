@@ -19,6 +19,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -47,7 +51,7 @@ jobs:
         run: cargo ndk -t arm64-v8a -t x86_64 -o ../../../mobile/android/app/src/main/jniLibs build --release --lib
       - name: Assemble native Android client
         working-directory: mobile/android
-        run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
+        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
       - name: Verify native P2P libraries are packaged for both Android ABIs
         working-directory: mobile/android
         run: |
@@ -61,6 +65,34 @@ jobs:
           path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+      - name: Start independent Python GPT provider for Android emulator
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[p2p]"
+          export IAO_ANDROID_GPT_PROVIDER_READY_FILE="$RUNNER_TEMP/iaogpt-android-provider.json"
+          nohup python tests/android_emulator_gpt_provider.py > "$RUNNER_TEMP/iaogpt-android-provider.log" 2>&1 < /dev/null &
+          provider_pid=$!
+          echo "$provider_pid" > "$RUNNER_TEMP/iaogpt-android-provider.pid"
+          python - <<'PY'
+          import json, os, time
+          ready_path = os.environ["RUNNER_TEMP"] + "/iaogpt-android-provider.json"
+          deadline = time.monotonic() + 90
+          while time.monotonic() < deadline:
+              if os.path.exists(ready_path):
+                  with open(ready_path, encoding="utf-8") as ready:
+                      provider = json.load(ready)
+                  with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+                      env.write("IAO_ANDROID_GPT_MULTIADDR=" + provider["multiaddr"] + "\n")
+                  print("Android emulator GPT provider ready:", provider["peer_id"], provider["multiaddr"])
+                  break
+              time.sleep(0.25)
+          else:
+              log_path = os.environ["RUNNER_TEMP"] + "/iaogpt-android-provider.log"
+              if os.path.exists(log_path):
+                  print(open(log_path, encoding="utf-8").read())
+              raise SystemExit("ANDROID_UI_GPT_PROVIDER_START_TIMEOUT")
+          PY
       - name: Enable KVM when the hosted runner exposes it
         shell: bash
         run: |
@@ -80,6 +112,7 @@ jobs:
         uses: ReactiveCircus/android-emulator-runner@v2
         env:
           ANDROID_I_WANT_MY_TCG: "yes"
+          IAO_ANDROID_GPT_MULTIADDR: ${{ env.IAO_ANDROID_GPT_MULTIADDR }}
         with:
           api-level: 35
           target: google_apis
@@ -91,7 +124,7 @@ jobs:
           # The action executes each newline-delimited script item through sh -c.
           # Keep the smoke test as one command and run it explicitly with bash.
           script: >-
-            bash -e -c 'package_service_ready=false; for attempt in $(seq 1 90); do packages="$(adb shell cmd package list packages 2>/dev/null || true)"; if printf "%s\\n" "$packages" | grep -q "^package:"; then package_service_ready=true; break; fi; sleep 2; done; if [ "$package_service_ready" != true ]; then echo "Android package manager did not become ready after system boot"; adb shell getprop sys.boot_completed || true; adb shell service check package || true; false; fi; adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk; adb shell am start -n org.iaogpt.edge/.MainActivity; sleep 5; adb shell pidof org.iaogpt.edge; if adb shell dumpsys activity services org.iaogpt.edge | grep -Fq "org.iaogpt.edge.EdgeNodeService"; then echo "P2P foreground service must remain stopped without prior owner consent"; false; fi; if adb logcat -d | grep -A 12 "FATAL EXCEPTION" | grep -Fq "Process: org.iaogpt.edge"; then echo "Android client crashed during launch"; false; fi; if adb logcat -d | grep -Fq "UnsatisfiedLinkError"; then echo "Android client failed to load a Rust native library"; false; fi'
+            bash -e -c 'package_service_ready=false; for attempt in $(seq 1 90); do packages="$(adb shell cmd package list packages 2>/dev/null || true)"; if printf "%s\\n" "$packages" | grep -q "^package:"; then package_service_ready=true; break; fi; sleep 2; done; if [ "$package_service_ready" != true ]; then echo "Android package manager did not become ready after system boot"; adb shell getprop sys.boot_completed || true; adb shell service check package || true; false; fi; adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk; adb shell am start -n org.iaogpt.edge/.MainActivity; sleep 5; adb shell pidof org.iaogpt.edge; if adb shell dumpsys activity services org.iaogpt.edge | grep -Fq "org.iaogpt.edge.EdgeNodeService"; then echo "P2P foreground service must remain stopped without prior owner consent"; false; fi; if adb logcat -d | grep -A 12 "FATAL EXCEPTION" | grep -Fq "Process: org.iaogpt.edge"; then echo "Android client crashed during launch"; false; fi; if adb logcat -d | grep -Fq "UnsatisfiedLinkError"; then echo "Android client failed to load a Rust native library"; false; fi; test -n "$IAO_ANDROID_GPT_MULTIADDR"; adb install mobile/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk; instrumentation_output="$(adb shell am instrument -w -e provider_multiaddr "$IAO_ANDROID_GPT_MULTIADDR" org.iaogpt.edge.test/androidx.test.runner.AndroidJUnitRunner 2>&1)"; printf "%s\\n" "$instrumentation_output"; printf "%s" "$instrumentation_output" | grep -Fq "OK ("'
       - name: Capture emulator diagnostics
         if: always()
         continue-on-error: true
