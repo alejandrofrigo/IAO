@@ -25,7 +25,6 @@ def _local_compute_limits() -> tuple[int, int] | None:
     return cpu, memory
 
 
-
 def providers(*, report_path: Path | None = None) -> list[dict]:
     """Expose verified peers and fresh DHT hints; hints remain unverified."""
     if os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() not in TRUTHY:
@@ -132,12 +131,17 @@ def request(provider: dict, messages: list[dict], timeout: float):
     from libp2p.tools.utils import info_from_p2p_addr
 
     from omega.federation_identity import load_or_create_key
-    from omega.libp2p_discovery import _load_or_create_identity, _state_dir
+    from omega.libp2p_discovery import _load_or_create_identity
     from omega.edge_admission import create_resource_offer
     from omega.libp2p_gpt_client import request_admitted_reasoning
 
+    # Keep the outbound client identity in exactly the same durable state
+    # directory used by the persistent GPT daemon. Falling back to
+    # libp2p_discovery._state_dir() here split identities when IAO_STATE_DIR
+    # was unset (daemon: /var/lib/iao; client: repository/.state).
     state = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao")).expanduser()
-    p2p_state = _state_dir()
+    p2p_state = state / "federation" / "libp2p"
+    p2p_state.mkdir(parents=True, exist_ok=True)
     key_pair = _load_or_create_identity(
         p2p_state / "peer-identity.key",
         create_identity_from_seed, load_identity, save_identity,
