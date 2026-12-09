@@ -397,7 +397,9 @@ async def discover_nodes(relays: list[str]) -> list[dict[str, Any]]:
         if not verify_nostr_event(event):
             continue
         try:
-            if event.get("kind") != 30078 or ["t", "iaogpt-node"] not in event.get("tags", []):
+            if (event.get("kind") != 30078
+                    or ["t", "iaogpt-node"] not in event.get("tags", [])
+                    or ["d", network_id()] not in event.get("tags", [])):
                 continue
             content = json.loads(event["content"])
             if (content.get("schema") != "iaogpt-node-announcement"
