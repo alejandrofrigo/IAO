@@ -378,3 +378,50 @@ def test_authenticated_libp2p_stream_stores_and_fetches_opaque_shard(tmp_path, m
     fetched = json.loads(fetch_stream.writes[-1][4:])
     assert fetched["type"] == "edge.shard.data"
     assert base64.b64decode(fetched["ciphertext"]) == shards[0]
+
+
+def test_reasoning_requires_active_explicit_compute_admission(tmp_path):
+    from omega.edge_admission import EdgeAdmissionRegistry, create_resource_offer
+    from omega.libp2p_federation import require_active_compute_peer
+
+    key = Ed25519PrivateKey.generate()
+    offer = create_resource_offer(
+        key, role="compute", memory_bytes=4096, cpu_percent=10,
+        compute_opt_in=True, consent=True, lease_seconds=600,
+    )
+    registry = EdgeAdmissionRegistry(tmp_path / "compute-peers.sqlite3")
+    with pytest.raises(ValueError, match="P2P_REASONING_PEER_NOT_AUTHORIZED_FOR_COMPUTE"):
+        require_active_compute_peer({"public_key": offer["public_key"]}, registry)
+
+    registry.admit(offer)
+    attestation = {"public_key": offer["public_key"]}
+    admitted = require_active_compute_peer(attestation, registry)
+    assert admitted["status"] == "ACTIVE_LIMITED"
+    assert admitted["compute_opt_in"] is True
+    assert admitted["granted_resources"]["cpu_percent"] == 10
+
+    assert registry.revoke(offer["node_id"]) is True
+    with pytest.raises(ValueError, match="P2P_REASONING_PEER_NOT_AUTHORIZED_FOR_COMPUTE"):
+        require_active_compute_peer(attestation, registry)
+
+
+def test_reasoning_admission_rejects_storage_only_offer(tmp_path):
+    from omega.edge_admission import EdgeAdmissionRegistry, create_resource_offer
+    from omega.libp2p_federation import require_active_compute_peer
+
+    key = Ed25519PrivateKey.generate()
+    offer = create_resource_offer(
+        key, role="storage", storage_bytes=4096, consent=True,
+        lease_seconds=600,
+    )
+    registry = EdgeAdmissionRegistry(tmp_path / "storage-only.sqlite3")
+    registry.admit(offer)
+    with pytest.raises(ValueError, match="P2P_REASONING_PEER_NOT_AUTHORIZED_FOR_COMPUTE"):
+        require_active_compute_peer({"public_key": offer["public_key"]}, registry)
+
+
+def test_reasoning_admission_fails_closed_without_registry():
+    from omega.libp2p_federation import require_active_compute_peer
+
+    with pytest.raises(ValueError, match="P2P_REASONING_PEER_ADMISSION_REQUIRED"):
+        require_active_compute_peer({"public_key": "00" * 32}, None)
