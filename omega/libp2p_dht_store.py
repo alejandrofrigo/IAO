@@ -131,6 +131,8 @@ def install_durable_dht_stores(
         if len(addresses) > 8 or any(len(str(address)) > 512 for address in addresses):
             raise ValueError("IAOGPT_DHT_PROVIDER_ADDRESSES_INVALID")
         peer_id = str(getattr(peer_info, "peer_id", ""))
+        if not peer_id:
+            raise ValueError("IAOGPT_DHT_PROVIDER_PEER_ID_INVALID")
         existing = peer_id in self.providers.get(key, {})
         evicted = False
         while not existing and self.size() >= max_provider_records:
