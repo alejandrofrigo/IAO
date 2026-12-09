@@ -80,6 +80,17 @@ class FederatedGptConversationTest {
             Until.hasObject(By.textContains("Aceptación explícita firmada y guardada")), 15_000
         ))
 
+        // Recreate the Activity to prove the owner-signed network consent was
+        // persisted, not merely reflected by the transient success message.
+        val restoredLaunch = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            ?: error("IAOGPT_ANDROID_RESTORE_LAUNCH_INTENT_MISSING")
+        restoredLaunch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(restoredLaunch)
+        assertTrue(
+            "SIGNED_NETWORK_CONSENT_NOT_RESTORED_AFTER_ACTIVITY_RESTART",
+            device.wait(Until.hasObject(By.textContains("Consentimiento previo detectado")), 15_000)
+        )
+
         UiScrollable(UiSelector().scrollable(true))
             .scrollIntoView(UiSelector().className(EditText::class.java.name).instance(1))
         val addressField = device.findObjects(By.clazz(EditText::class.java))[1]
@@ -125,5 +136,10 @@ class FederatedGptConversationTest {
         )
         assertTrue("Android transcript did not contain the exact provider response", transcript!!.contains(marker))
         assertTrue("Android transcript did not identify the responding peer", transcript!!.contains(peerId))
+        val answer = transcript!!.substringAfter("IAOGPT · $peerId", "").trim()
+        assertTrue("Verified provider response body was empty", answer.isNotBlank())
+        val evidence = transcript!!.replace("\\n", " ").replace("\\r", " ")
+        println("IAOGPT_ANDROID_E2E_EVIDENCE consent=SIGNED_AND_RESTORED peer_id=$peerId marker=$marker response=$answer")
+        println("IAOGPT_ANDROID_E2E_TRANSCRIPT $evidence")
     }
 }
