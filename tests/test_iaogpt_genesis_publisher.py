@@ -10,6 +10,7 @@ from tools.genesis.iaogpt_genesis import (
     create_manifest,
     network_id,
     verify_manifest,
+    verify_nostr_event,
 )
 
 
@@ -74,3 +75,12 @@ def test_manifest_rejects_non_string_discovery_source():
     ).hex()
     with pytest.raises(ValueError, match="SOURCES_INVALID"):
         verify_manifest(manifest, root_hex)
+
+
+def test_nostr_discovery_event_rejects_malformed_or_unsigned_payload():
+    assert not verify_nostr_event({})
+    assert not verify_nostr_event({
+        "id": "0" * 64, "pubkey": "0" * 64, "sig": "0" * 128,
+        "created_at": 1, "kind": 30078, "tags": [["t", "iaogpt-genesis"]],
+        "content": "{}",
+    })
