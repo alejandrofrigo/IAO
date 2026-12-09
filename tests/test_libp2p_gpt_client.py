@@ -172,3 +172,56 @@ def test_discovery_dials_verified_peer_then_requests_reasoning(monkeypatch):
     assert connected == [peer_id]
     assert result["status"] == "GPT_REASONING_EXCHANGED"
     assert result["candidate_status"] == "DISCOVERED_UNVERIFIED"
+
+
+def test_two_independent_libp2p_hosts_exchange_admitted_gpt_reasoning(tmp_path):
+    """Exercise real TCP/libp2p streams between two separately keyed hosts."""
+    import trio
+    from multiaddr import Multiaddr
+    from libp2p import new_host
+    from libp2p.peer.peerinfo import PeerInfo
+    from omega.edge_admission import EdgeAdmissionRegistry
+    from omega.libp2p_federation import register_protocol
+
+    async def scenario():
+        host_a = new_host()
+        host_b = new_host()
+        key_a = Ed25519PrivateKey.generate()
+        key_b = Ed25519PrivateKey.generate()
+        caps = ["edge.resource.offer", "llm.reasoning"]
+        remote_admission = EdgeAdmissionRegistry(tmp_path / "node-b-admission.sqlite3")
+
+        async def local_gpt(request):
+            assert request["prompt"] == "¿Qué nodo responde?"
+            return {"content": "Respuesta GPT desde el nodo B", "model": "gpt-node-b", "usage": {}}
+
+        async with host_b.run(listen_addrs=[Multiaddr("/ip4/127.0.0.1/tcp/0")]):
+            register_protocol(
+                host_b, key_b, caps, consent=True,
+                reasoning_handler=local_gpt,
+                admission_registry=remote_admission,
+            )
+            addresses = host_b.get_addrs()
+            assert addresses, "node B did not expose a listening address"
+            peer_info = PeerInfo(peer_id=host_b.get_id(), addrs=addresses)
+            async with host_a.run(listen_addrs=[Multiaddr("/ip4/127.0.0.1/tcp/0")]):
+                await host_a.connect(peer_info)
+                offer = create_resource_offer(
+                    key_a, role="compute", memory_bytes=1024 * 1024,
+                    cpu_percent=10, consent=True, compute_opt_in=True,
+                    lease_seconds=600,
+                )
+                result = await request_admitted_reasoning(
+                    host_a, host_b.get_id(), key_a, caps,
+                    offer=offer, prompt="¿Qué nodo responde?",
+                    consent=True,
+                )
+                assert result["status"] == "GPT_REASONING_EXCHANGED"
+                assert result["states"] == [
+                    "AUTHENTICATED", "ADMITTED", "GPT_REASONING_EXCHANGED",
+                ]
+                assert result["reasoning"]["response"]["result"] == "Respuesta GPT desde el nodo B"
+                assert result["reasoning"]["attestation"]["verified"] is True
+                assert remote_admission.get(offer["node_id"])["status"] == "ACTIVE_LIMITED"
+
+    trio.run(scenario)
