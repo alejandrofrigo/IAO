@@ -74,14 +74,17 @@ consentimiento explícito:
 El adaptador local puede ofrecer GPT por el protocolo nativo libp2p descrito
 más abajo, siempre que el operador active el consentimiento de cómputo del
 proveedor. La ruta HTTP compatible `/fed/v1/llm/chat/completions` sigue sin
-estar conectada al servidor HTTP de producción y el cliente HTTP existente no
-demuestra firma Ed25519 por solicitud; esa ruta debe permanecer deshabilitada
-hasta cerrar esa integración. En el transporte libp2p, el handshake mutuo
-firmado autentica ambas identidades y la respuesta se vincula al `request_id`,
-pero todavía no lleva una firma Ed25519 de aplicación independiente. La
-publicación externa y el intercambio entre dos hosts públicos siguen sin
-acreditarse. El proveedor nativo exige su propio consentimiento local; el
-consumidor no necesita presentar una oferta de CPU/memoria.
+estar conectada al servidor HTTP de producción y debe permanecer deshabilitada
+hasta cerrar esa integración. En libp2p, el handshake mutuo autentica ambas
+identidades y las respuestas de razonamiento incluyen una firma Ed25519 de
+aplicación ligada al PeerID del transporte y al `request_id`. El cliente Python
+verifica esa firma; el nuevo intercambio de un solo mensaje Rust/Android también
+firma la solicitud y vincula la respuesta al nonce original. La protección
+anti-replay del handler Python es actualmente en memoria (máximo 4.096 nonces,
+ventana temporal de 180 segundos), no persistente entre reinicios. La publicación
+externa y el intercambio entre dos hosts públicos siguen sin acreditarse. El
+proveedor nativo exige su propio consentimiento local; el consumidor no necesita
+presentar una oferta de CPU/memoria.
 
 ## Runtime P2P GPT persistente
 
@@ -132,7 +135,7 @@ systemd usa `/etc/iaogpt/edge.env`; no se deben guardar claves en el repositorio
 - La ruta de publicación/consumo HTTP GPT entre peers sigue pendiente: falta
   montar el endpoint en el servidor y exigir autenticación criptográfica por
   solicitud ligada al peer admitido y a su concesión de capacidad.
-- El daemon persistente de escucha, el callback GPT local, la participación Kademlia SERVER, la conexión a bootstrap peers y la publicación/consulta de proveedores GPT versionados están implementados en el repositorio, con admisión explícita de cómputo. Todavía no se han ejecutado en dos hosts independientes ni verificado su dirección pública, firewall/NAT, descubrimiento exterior o intercambio GPT. La dirección pública anunciada es una afirmación del operador y requiere verificación desde otra red. Los registros de proveedores DHT son pistas no confiables, nunca una admisión. La respuesta viaja por el stream libp2p autenticado; no debe describirse como una respuesta con firma Ed25519 independiente.
+- El daemon persistente de escucha, el callback GPT local, la participación Kademlia SERVER, la conexión a bootstrap peers y la publicación/consulta de proveedores GPT versionados están implementados en el repositorio, con admisión explícita de cómputo. Todavía no se han ejecutado en dos hosts independientes ni verificado su dirección pública, firewall/NAT, descubrimiento exterior o intercambio GPT. La dirección pública anunciada es una afirmación del operador y requiere verificación desde otra red. Los registros de proveedores DHT son pistas no confiables, nunca una admisión. Las respuestas de razonamiento incluyen firma Ed25519 de aplicación, pero el intercambio público entre redes sigue pendiente.
 - Un intercambio federado real requiere dos hosts independientes, dos identidades Ed25519 distintas, direcciones alcanzables, descubrimiento/anuncio, handshake autenticado, consentimiento de ambos operadores, admisión de cómputo en el nodo receptor y una tarea y respuesta verificadas en ambas direcciones. El código y los tests unitarios no sustituyen esa prueba de red.
 - La disponibilidad del modelo GPT sigue dependiendo de OpenAI si ese nodo
   eligió OpenAI como proveedor de inferencia. Para evitar esa dependencia, el
@@ -180,10 +183,11 @@ de invocar el adaptador GPT. El protocolo es:
    `request_id` de la respuesta antes de aceptar `GPT_REASONING_EXCHANGED`.
 
 El descubrimiento no concede permisos. No se ejecuta código remoto ni se
-concede acceso a archivos privados. La respuesta viaja por el stream libp2p
-autenticado; todavía no tiene una firma Ed25519 de aplicación independiente.
-La prueba de dos hosts en loopback, si pasa CI, solo acredita el protocolo
-local; la conectividad pública entre redes independientes sigue pendiente.
+concede acceso a archivos privados. La respuesta GPT está firmada por la
+identidad Ed25519 del proveedor y el consumidor verifica firma, PeerID, tipo,
+contenido y `request_id`. La prueba de dos hosts en loopback solo acredita el
+protocolo local; la conectividad pública entre redes independientes sigue
+pendiente.
 
 
 ### Enrutamiento del router GPT nativo
@@ -215,3 +219,31 @@ aunque todavía no exista un informe de peers autenticados; por eso un
 candidato DHT puede iniciar el recorrido de conexión. La lista local caduca a
 los 15 minutos y solo conserva multiaddrs IP/TCP públicas directas. Las
 direcciones DHT nunca se consideran prueba de disponibilidad.
+
+
+## Interoperabilidad Rust/Android → Python GPT
+
+El cliente Rust expone `request_gpt_reasoning(peer_id, prompt, model)`; UniFFI lo
+publica al wrapper Kotlin. El servicio Android solo permite invocarlo cuando el
+consentimiento de red firmado del dispositivo sigue vigente. La solicitud usa
+el mismo protocolo `/iao/federation/1.0.0` y el codec de longitud de cuatro bytes
+que el handler Python ya registra.
+
+El mensaje de un solo intercambio incluye protocolo/versión, node ID derivado
+de la clave Ed25519, clave pública, PeerID libp2p, nonce aleatorio, timestamp,
+capacidad `llm.reasoning`, consentimiento de red, request ID, modelo y prompt;
+todo queda cubierto por la firma Ed25519 y ligado al PeerID del stream Noise.
+El proveedor Python valida la identidad y el PeerID del transporte, exige su
+propio consentimiento de cómputo, comprueba el nonce y ejecuta solo el callback
+local autorizado. Devuelve un resultado firmado con un nonce nuevo y el nonce
+original de la solicitud. El cliente Rust verifica firma, PeerID, node ID,
+timestamp, request ID y nonce original antes de aceptar el resultado y solo
+entonces persiste la dirección del peer autenticado.
+
+El proveedor puede tardar hasta 65 segundos en la inferencia; el cliente Rust
+configura 75 segundos de timeout libp2p y 80 segundos para recoger la respuesta.
+La llamada aún no está conectada a una interfaz de chat Android y no existe
+prueba end-to-end Rust/Android → Python completada. El CI debe compilar ambos
+extremos y ejecutar una prueba cruzada antes de considerar esta interoperabilidad
+acreditada. La protección anti-replay actual se pierde al reiniciar el proveedor;
+su persistencia es requisito pendiente.
