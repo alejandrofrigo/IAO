@@ -75,6 +75,44 @@ expiry, and source bounds. Relay and gateway responses are untrusted hints.
 This command retrieves a valid genesis manifest; it does not yet resolve the
 manifest's secondary discovery sources or connect to a libp2p peer.
 
+## Publish and discover participating nodes
+
+The standalone node's `/fed/v1/identity` response includes
+`signed_peer_announcement` when `IAO_P2P_PUBLIC_MULTIADDR` is configured with
+one or more reachable libp2p multiaddresses ending in that node's exact
+`/p2p/<PeerID>`. The node signs the network ID, PeerID, Ed25519 public key,
+multiaddresses, protocol version, and one-hour validity window with its own
+libp2p identity key.
+
+Save that object as a JSON file (not the whole HTTP identity envelope), then
+publish it using a separately provisioned Nostr announcer key:
+
+```bash
+curl -fsS https://<node-host>/fed/v1/identity |
+  jq -c '.signed_peer_announcement' > ./out/peer-announcement.json
+
+IAOGPT_NOSTR_ANNOUNCER_SECRET_HEX=<separate-64-hex-key> \
+python tools/genesis/iaogpt_genesis.py publish-node \
+  --announcement-file ./out/peer-announcement.json \
+  --relay wss://relay-one.example \
+  --relay wss://relay-two.example
+```
+
+A new node can search the same independent relays:
+
+```bash
+python tools/genesis/iaogpt_genesis.py discover-nodes \
+  --relay wss://relay-one.example \
+  --relay wss://relay-two.example
+```
+
+The client verifies the Nostr event signature, the node's Ed25519 signature,
+the PeerID derived from that public key, the network ID, expiry, and that every
+multiaddress names that same PeerID. Results are marked
+`FOUND_AUTHENTICATED_IDENTITY_NOT_ADMITTED`: they are discovery candidates,
+not network members. A candidate still must be dialed and complete the existing
+nonce-bound IAOGPT admission challenge before its address can be durably trusted.
+
 ## Trust and security contract
 
 - Manifest signatures use Ed25519, canonical JSON, and the same domain separator
