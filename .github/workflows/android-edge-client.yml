@@ -11,6 +11,8 @@ on:
     paths:
       - "mobile/android/**"
       - "mobile/rust/edge-core/**"
+      - "tests/android_emulator_gpt_provider.py"
+      - "mobile/android/app/src/androidTest/**"
       - ".github/workflows/android-edge-client.yml"
 permissions:
   contents: read
