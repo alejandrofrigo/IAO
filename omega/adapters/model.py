@@ -9,6 +9,7 @@ Security properties (tested in tests/test_model_adapter.py):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import ssl
