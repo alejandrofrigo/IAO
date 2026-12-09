@@ -283,3 +283,30 @@ def test_native_request_submits_signed_compute_offer_before_reasoning(monkeypatc
     assert captured["offer"]["compute_opt_in"] is True
     assert captured["offer"]["cpu_percent"] == 12
     assert captured["offer"]["memory_bytes"] == 134217728
+
+
+def test_router_can_route_fresh_dht_candidates_without_verified_report(tmp_path, monkeypatch):
+    from omega.libp2p_discovery import save_gpt_provider_candidates
+
+    monkeypatch.setenv("IAO_LIBP2P_CONSENT", "true")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CONSENT", "true")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CPU_PERCENT", "10")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", "268435456")
+    monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path))
+    peer_id = "12D3KooW" + "B" * 40
+    inventory = tmp_path / "federation" / "libp2p" / "gpt-provider-candidates.json"
+    assert save_gpt_provider_candidates([{
+        "peer_id": peer_id,
+        "multiaddrs": ["/ip4/8.8.8.8/tcp/4001"],
+    }], inventory) == 1
+
+    peers = federation_libp2p_llm.providers(
+        report_path=tmp_path / "missing-federation-report.json",
+    )
+    assert len(peers) == 1
+    assert peers[0]["peer_id"] == peer_id
+    assert peers[0]["discovery_status"] == "DISCOVERED_UNVERIFIED"
+    assert peers[0]["negotiated_capabilities"] == []
+    assert peers[0]["multiaddrs"] == [
+        "/ip4/8.8.8.8/tcp/4001/p2p/" + peer_id
+    ]
