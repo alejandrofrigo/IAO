@@ -51,7 +51,9 @@ class MainActivity : Activity() {
         // Keep DHT records and authenticated bootstrap hints in app-private durable storage.
         transport.configurePeerCache(File(filesDir, "iaogpt-peer-cache.json").absolutePath)
         participation = EdgeParticipationController(this, transport)
-        val restored = participation.isOwnerConsentActive()
+        // Reuse only an already persisted and still-valid signed consent.
+        // Network-only consent can restore the Swarm without enabling storage.
+        val restored = participation.isOwnerConsentActive() || participation.isNetworkConsentActive()
 
         val offerFile = File(filesDir, "iaogpt-edge-resource-offer.json")
         val revocationOutbox = File(noBackupFilesDir, "iaogpt-edge-revocation-outbox.json")
@@ -285,9 +287,10 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != REQUEST_NOTIFICATIONS) return
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            if (::participation.isInitialized && participation.isOwnerConsentActive()) {
+            if (::participation.isInitialized &&
+                (participation.isOwnerConsentActive() || participation.isNetworkConsentActive())) {
                 EdgeNodeService.start(this)
-                peerStatus.text = "Permiso de notificaciones concedido. Reanudando el servicio P2P con consentimiento previo."
+                peerStatus.text = "Permiso de notificaciones concedido. Reanudando el servicio P2P con consentimiento firmado vigente."
             }
         } else {
             if (::peerStatus.isInitialized) peerStatus.text = "Notificaciones denegadas: el nodo permanece detenido hasta que concedas permiso y vuelvas a activar la participación."
