@@ -96,7 +96,7 @@ def test_outbound_gpt_does_not_reason_if_remote_admission_fails(monkeypatch):
     called = []
 
     async def admit(*_args, **_kwargs):
-        return {"admission": {"status": "REJECTED"}}
+        return {"attestation": {"verified": True, "transport": "libp2p", "libp2p_peer_id": "peer-test"}, "admission": {"status": "REJECTED"}}
 
     async def reason(*_args, **_kwargs):
         called.append(True)
