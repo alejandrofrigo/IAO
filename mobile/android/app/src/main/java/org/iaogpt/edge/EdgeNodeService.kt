@@ -298,6 +298,14 @@ class EdgeNodeService : Service() {
      * valid; this never creates or restores a storage offer. Storage and
      * compute remain disabled unless separately consented.
      */
+    /** Discover GPT-serving candidates only while the signed network lease is active. */
+    internal fun findGptProviders(networkId: String): List<String> {
+        check(nodeReady && participation.isNetworkConsentActive()) {
+            "EDGE_NETWORK_CONSENT_REQUIRED"
+        }
+        return transport.findGptProviders(networkId)
+    }
+
     /** Consume remote GPT reasoning only while a signed network-only or owner lease is active. */
     internal fun requestGptReasoning(peerId: String, prompt: String, model: String): String {
         check(nodeReady && participation.isNetworkConsentActive()) {
