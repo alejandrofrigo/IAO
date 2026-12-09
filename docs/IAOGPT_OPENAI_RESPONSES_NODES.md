@@ -1,0 +1,85 @@
+# IAOGPT — OpenAI Responses runtime and GPT peer nodes
+
+## Purpose
+
+IAOGPT can use OpenAI models as an intelligence provider without making OpenAI
+the mandatory network coordinator or the owner of IAOGPT node identity. Each
+IAOGPT host keeps its own Ed25519 node identity, local policy, audit trail,
+storage, and peer connections. A configured node may call the OpenAI Responses
+API for model inference and then exchange bounded, authenticated task results
+with other IAOGPT peers using the existing federation transports.
+
+The Responses adapter is an upstream model adapter, not a P2P transport and
+not a hosted copy of an OpenAI model. Two API calls from one process are not
+two independent network nodes.
+
+## Provider configuration
+
+Add an entry to the file configured by `IAO_LLM_PROVIDERS_CONFIG`
+(default: `~/.config/iao/llm-providers.json`):
+
+```json
+{
+  "providers": [
+    {
+      "id": "openai-responses-primary",
+      "enabled": true,
+      "priority": 10,
+      "url": "https://api.openai.com/v1",
+      "transport": "openai-responses",
+      "model": "gpt-6.2-astra",
+      "key_env": "OPENAI_API_KEY",
+      "tools": [
+        { "type": "web_search" }
+      ],
+      "max_output_tokens": 2048
+    }
+  ]
+}
+```
+
+Set `OPENAI_API_KEY` in the node's secret environment. Never put API keys in
+the provider JSON, source control, node announcements, or federation payloads.
+The adapter calls the fixed OpenAI Responses endpoint, sets `store: false`,
+limits response size and output tokens, and only enables the explicitly
+allowlisted `web_search` built-in tool. It does not expose arbitrary remote
+MCP servers or execute model-generated code in this initial integration.
+
+Use a model identifier enabled for the account and project that own the API key.
+API access, model availability, rate limits, and billing are controlled by the
+OpenAI project, not by IAOGPT.
+
+## First external GPT nodes
+
+A first node is an independently operated IAOGPT installation configured with
+the Responses provider above, its own durable Ed25519 identity, a public
+reachable address, and explicit operator consent to offer the selected
+federation capabilities.
+
+A second node must run on a separate host or isolated environment, with a
+different Ed25519 identity and its own operator-controlled API credentials.
+The nodes must discover one another, verify the signed network-bound identity,
+complete the nonce-bound admission handshake, and exchange a real task/result.
+The receiver must treat remote model output as untrusted data, enforce size and
+capability limits, and audit request/result digests without persisting prompts,
+replies, or secrets.
+
+A successful model API test proves only upstream inference. A successful local
+unit test proves only the adapter contract. External GPT federation is verified
+only after independent hosts complete the authenticated exchange and both
+sides produce matching audit evidence.
+
+## Operational requirements and limitations
+
+- No API key is bundled in the repository or copied between node operators.
+- OpenAI API access is an optional inference backend, not a prerequisite for
+  node identity, discovery, peer admission, or local-model operation.
+- If every node uses OpenAI for inference, model execution still depends on
+  OpenAI availability and account billing. For stronger decentralization,
+  configure independent model providers or local models as additional options.
+- The initial Responses adapter supports text conversations and the built-in
+  web search tool. Function calling, MCP tool routing, file search, and
+  code-interpreter execution require separately reviewed adapters and policy.
+- Do not advertise a node as externally reachable until its public address,
+  handshake, and bidirectional task exchange have been tested from another
+  network.
