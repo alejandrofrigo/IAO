@@ -33,8 +33,14 @@ pub fn verify_signed_genesis_manifest(
         return false;
     };
     const REQUIRED: [&str; 8] = [
-        "schema", "version", "network_id", "protocol", "created_at",
-        "expires_at", "discovery_sources", "root_public_key",
+        "schema",
+        "version",
+        "network_id",
+        "protocol",
+        "created_at",
+        "expires_at",
+        "discovery_sources",
+        "root_public_key",
     ];
     if object.len() != REQUIRED.len()
         || REQUIRED.iter().any(|field| !object.contains_key(*field))
@@ -50,14 +56,12 @@ pub fn verify_signed_genesis_manifest(
     // Genesis identity is derived from the protocol's immutable network
     // descriptor, never from whichever discovery source returned the file.
     let expected_network = match derive_mesh_network_id(
-        r#"{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":1}"#.to_owned()
+        r#"{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":1}"#.to_owned(),
     ) {
         Ok(value) => value,
         Err(_) => return false,
     };
-    if manifest.get("network_id").and_then(Value::as_str)
-        != Some(expected_network.as_str())
-    {
+    if manifest.get("network_id").and_then(Value::as_str) != Some(expected_network.as_str()) {
         return false;
     }
 
@@ -67,8 +71,11 @@ pub fn verify_signed_genesis_manifest(
     let Some(expires) = manifest.get("expires_at").and_then(Value::as_i64) else {
         return false;
     };
-    if created <= 0 || created > now || expires <= now
-        || expires <= created || expires - created > GENESIS_MAX_TTL
+    if created <= 0
+        || created > now
+        || expires <= now
+        || expires <= created
+        || expires - created > GENESIS_MAX_TTL
     {
         return false;
     }
@@ -84,9 +91,7 @@ pub fn verify_signed_genesis_manifest(
         let Some(value) = source.as_str() else {
             return false;
         };
-        if value.len() > 512 || !unique_sources.insert(value)
-            || !valid_genesis_source(value)
-        {
+        if value.len() > 512 || !unique_sources.insert(value) || !valid_genesis_source(value) {
             return false;
         }
     }
@@ -119,7 +124,11 @@ fn valid_genesis_source(value: &str) -> bool {
         if value.contains('?') || value.contains('#') {
             return false;
         }
-        let authority = value.trim_start_matches("https://").split('/').next().unwrap_or("");
+        let authority = value
+            .trim_start_matches("https://")
+            .split('/')
+            .next()
+            .unwrap_or("");
         if authority.is_empty() || authority.contains('@') || authority.starts_with('[') {
             return false;
         }
@@ -138,13 +147,15 @@ fn valid_genesis_source(value: &str) -> bool {
             && labels.iter().all(|label| {
                 !label.is_empty()
                     && label.len() <= 63
-                    && label.bytes().all(|byte| {
-                        byte.is_ascii_alphanumeric() || byte == b'-'
-                    })
+                    && label
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
                     && !label.starts_with('-')
                     && !label.ends_with('-')
             })
-            && labels.iter().any(|label| label.bytes().any(|byte| byte.is_ascii_alphabetic()))
+            && labels
+                .iter()
+                .any(|label| label.bytes().any(|byte| byte.is_ascii_alphabetic()))
             && !host.ends_with(".localhost")
             && !host.ends_with(".local")
             && !host.ends_with(".internal")
@@ -160,9 +171,9 @@ fn valid_genesis_source(value: &str) -> bool {
                 let body = if service_label { &label[1..] } else { *label };
                 !body.is_empty()
                     && body.len() <= 63
-                    && body.bytes().all(|byte| {
-                        byte.is_ascii_alphanumeric() || byte == b'-'
-                    })
+                    && body
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
                     && !body.starts_with('-')
                     && !body.ends_with('-')
             });
@@ -408,7 +419,8 @@ mod tests {
         let root_hex = hex(&signing.verifying_key().to_bytes());
         let network_id = derive_mesh_network_id(
             r#"{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":1}"#.into(),
-        ).unwrap();
+        )
+        .unwrap();
         let body = json!({
             "schema": "iaogpt-network-genesis",
             "version": 1,
@@ -428,20 +440,36 @@ mod tests {
         let mut manifest = body;
         manifest["signature"] = Value::String(hex(&signing.sign(&signed).to_bytes()));
         let encoded = serde_json::to_string(&manifest).unwrap();
-        assert!(verify_signed_genesis_manifest(encoded.clone(), root_hex.clone(), 150));
-        assert!(!verify_signed_genesis_manifest(encoded.clone(), hex(&[42u8; 32]), 150));
+        assert!(verify_signed_genesis_manifest(
+            encoded.clone(),
+            root_hex.clone(),
+            150
+        ));
+        assert!(!verify_signed_genesis_manifest(
+            encoded.clone(),
+            hex(&[42u8; 32]),
+            150
+        ));
         assert!(!verify_signed_genesis_manifest(encoded, root_hex, 201));
     }
 
     #[test]
     fn signed_genesis_manifest_rejects_unsigned_or_untrusted_sources() {
-        assert!(!valid_genesis_source("https://user:pass@seed.example.org/genesis.json"));
+        assert!(!valid_genesis_source(
+            "https://user:pass@seed.example.org/genesis.json"
+        ));
         assert!(!valid_genesis_source("https://127.0.0.1/genesis.json"));
-        assert!(!valid_genesis_source("https://seed.example.org/genesis.json?token=x"));
+        assert!(!valid_genesis_source(
+            "https://seed.example.org/genesis.json?token=x"
+        ));
         assert!(valid_genesis_source("dns+txt://_iaogpt._tcp.example.org"));
         assert!(!valid_genesis_source("dns+txt://bad..example.org"));
-        assert!(!valid_genesis_source("https://seed.example.org:notaport/genesis.json"));
-        assert!(valid_genesis_source("ipfs://bafybeigdyrzt5sfp7udm7hu76uh3wq2f3v6v6q6n6q6n6q6n6q6n6q6n6q"));
+        assert!(!valid_genesis_source(
+            "https://seed.example.org:notaport/genesis.json"
+        ));
+        assert!(valid_genesis_source(
+            "ipfs://bafybeigdyrzt5sfp7udm7hu76uh3wq2f3v6v6q6n6q6n6q6n6q6n6q6n6q"
+        ));
         assert!(!valid_genesis_source("ipfs://short"));
     }
 

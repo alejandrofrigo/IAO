@@ -979,14 +979,17 @@ fn is_persistable_bootstrap_address(address: &str) -> bool {
     }
     // DNS names remain unresolved hints until dialing; this check only rejects
     // locally scoped names and never claims that a DNS target is reachable.
-    has_public_ip || parsed.iter().any(|component| matches!(
-        component,
-        libp2p::multiaddr::Protocol::Dns(_)
-            | libp2p::multiaddr::Protocol::Dns4(_)
-            | libp2p::multiaddr::Protocol::Dns6(_)
-            | libp2p::multiaddr::Protocol::Onion(..)
-            | libp2p::multiaddr::Protocol::Onion3(_)
-    ))
+    has_public_ip
+        || parsed.iter().any(|component| {
+            matches!(
+                component,
+                libp2p::multiaddr::Protocol::Dns(_)
+                    | libp2p::multiaddr::Protocol::Dns4(_)
+                    | libp2p::multiaddr::Protocol::Dns6(_)
+                    | libp2p::multiaddr::Protocol::Onion(..)
+                    | libp2p::multiaddr::Protocol::Onion3(_)
+            )
+        })
 }
 
 fn is_globally_routable_ipv4(ip: std::net::Ipv4Addr) -> bool {
@@ -1181,8 +1184,7 @@ fn remember_admitted_peer_addresses(
         let Some(canonical) = canonical_bootstrap_address(&candidate) else {
             continue;
         };
-        if !is_persistable_bootstrap_address(&canonical)
-            || bootstrap_addresses.contains(&canonical)
+        if !is_persistable_bootstrap_address(&canonical) || bootstrap_addresses.contains(&canonical)
         {
             continue;
         }
@@ -1964,10 +1966,7 @@ mod tests {
             format!("# public seed list\n{first}; invalid"),
             format!("{first}\n{second}, /ip4/127.0.0.1/tcp/4001/p2p/{peer_a}"),
         ];
-        let parsed = parse_bootstrap_sources(&[
-            sources[0].as_str(),
-            sources[1].as_str(),
-        ]);
+        let parsed = parse_bootstrap_sources(&[sources[0].as_str(), sources[1].as_str()]);
         assert_eq!(parsed, vec![first, second]);
     }
 
@@ -1990,11 +1989,17 @@ mod tests {
         let mut state = BootstrapRetryState::after_attempt(now);
         assert!(state.is_due(now + Duration::from_secs(5)));
         state.defer_after_failure(now);
-        assert_eq!(state.next_attempt.duration_since(now), Duration::from_secs(5));
+        assert_eq!(
+            state.next_attempt.duration_since(now),
+            Duration::from_secs(5)
+        );
         for _ in 0..20 {
             state.defer_after_failure(now);
         }
-        assert_eq!(state.next_attempt.duration_since(now), Duration::from_secs(300));
+        assert_eq!(
+            state.next_attempt.duration_since(now),
+            Duration::from_secs(300)
+        );
     }
 
     #[test]
@@ -2822,9 +2827,7 @@ mod tests {
         let public = format!("/ip4/8.8.4.4/tcp/4001/p2p/{peer}");
         let private = format!("/ip4/127.0.0.1/tcp/4001/p2p/{peer}");
         assert!(canonical_public_bootstrap_addresses(&[private]).is_err());
-        assert!(canonical_public_bootstrap_addresses(&[
-            "/ip4/8.8.8.8/tcp/4001".into()
-        ]).is_err());
+        assert!(canonical_public_bootstrap_addresses(&["/ip4/8.8.8.8/tcp/4001".into()]).is_err());
         assert!(canonical_public_bootstrap_addresses(&vec![
             public;
             MAX_CACHED_BOOTSTRAP_PEERS + 1
@@ -2850,7 +2853,10 @@ mod tests {
             &path,
             &addresses[..MAX_CACHED_BOOTSTRAP_PEERS]
         ));
-        assert_eq!(load_bootstrap_cache(&path).len(), MAX_CACHED_BOOTSTRAP_PEERS);
+        assert_eq!(
+            load_bootstrap_cache(&path).len(),
+            MAX_CACHED_BOOTSTRAP_PEERS
+        );
         assert!(write_bootstrap_cache(
             &path,
             &addresses[1..=MAX_CACHED_BOOTSTRAP_PEERS]
