@@ -14,7 +14,6 @@ use std::{
     time::Duration,
 };
 use zeroize::Zeroizing;
-use std::net::IpAddr;
 
 fn required(name: &str) -> Result<String, String> {
     env::var(name).map_err(|_| format!("MISSING_REQUIRED_CONFIG:{name}"))
@@ -80,7 +79,7 @@ fn serve_health(
 ) {
     // A public health socket must not let idle clients pin handler threads.
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let mut request = [0u8; 2048];
+    let mut request = [0u8; 8192];
     let size = stream.read(&mut request).unwrap_or(0);
     let first_line = String::from_utf8_lossy(&request[..size])
         .lines()
@@ -102,7 +101,7 @@ fn serve_health(
             response(&mut stream, "403 Forbidden", &json!({"error":"LOCAL_CONTROL_AUTH_REQUIRED"}).to_string());
             return;
         }
-        let body = request_text.split("\\r\\n\\r\\n").nth(1).unwrap_or("");
+        let body = request_text.split("\r\n\r\n").nth(1).unwrap_or("");
         if body.len() > 4096 {
             response(&mut stream, "413 Content Too Large", &json!({"error":"REQUEST_TOO_LARGE"}).to_string());
             return;
