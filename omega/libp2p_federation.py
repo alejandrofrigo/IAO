@@ -480,7 +480,7 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         "node_id": local_node_id,
                         "public_key": local_public_key,
                         "libp2p_peer_id": local_peer_id,
-                        "timestamp": time.time(),
+                        "timestamp": int(time.time()),
                         "request_id": request_id,
                         "code": code,
                     }
