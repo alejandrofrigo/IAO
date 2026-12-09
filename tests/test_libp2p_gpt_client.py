@@ -224,4 +224,8 @@ def test_two_independent_libp2p_hosts_exchange_admitted_gpt_reasoning(tmp_path):
                 assert result["reasoning"]["attestation"]["verified"] is True
                 assert remote_admission.get(offer["node_id"])["status"] == "ACTIVE_LIMITED"
 
-    trio.run(scenario)
+    async def bounded_scenario():
+        with trio.fail_after(60):
+            await scenario()
+
+    trio.run(bounded_scenario)
