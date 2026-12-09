@@ -127,7 +127,6 @@ async def discover_and_request_reasoning(
                 result["states"] = [
                     "DISCOVERED_UNVERIFIED",
                     "AUTHENTICATED",
-                    "ADMITTED",
                     "GPT_REASONING_EXCHANGED",
                 ]
                 return result
