@@ -443,6 +443,24 @@ async def publish_node_announcement(relays: list[str], announcement: dict[str, A
     }
     return await publish_nostr(relays, event)
 
+
+def _fetch_local_peer_announcement(identity_url: str) -> dict[str, Any]:
+    parsed = urllib.parse.urlsplit(identity_url)
+    try:
+        host = ipaddress.ip_address(parsed.hostname or "")
+    except ValueError as exc:
+        raise ValueError("LOCAL_IDENTITY_URL_MUST_USE_LOOPBACK_IP") from exc
+    if parsed.scheme != "http" or not host.is_loopback or parsed.username or parsed.password:
+        raise ValueError("LOCAL_IDENTITY_URL_MUST_BE_LOOPBACK_HTTP")
+    request = urllib.request.Request(identity_url, headers={"Accept": "application/json"})
+    with urllib.request.urlopen(request, timeout=5) as response:
+        payload = json.loads(response.read(16 * 1024))
+    announcement = payload.get("signed_peer_announcement")
+    if not verify_peer_announcement(announcement, network_id()):
+        raise ValueError("LOCAL_NODE_PEER_ANNOUNCEMENT_INVALID")
+    return announcement
+
+
 def _public_dialable_multiaddr(value: str, peer_id: str) -> bool:
     if not isinstance(value, str) or len(value) > 512 or not value.endswith("/p2p/" + peer_id):
         return False
@@ -485,7 +503,8 @@ def _post_local_admission(control_url: str, token: str, multiaddr: str,
 
 
 async def supervise_nodes(relays: list[str], control_url: str, interval: int,
-                           max_candidates: int, state_file: Path) -> None:
+                           max_candidates: int, state_file: Path,
+                           publish_self: bool, identity_url: str) -> None:
     token = os.getenv("IAO_LOCAL_CONTROL_TOKEN", "")
     if len(token) < 32:
         raise ValueError("IAO_LOCAL_CONTROL_TOKEN_MUST_BE_AT_LEAST_32_CHARACTERS")
@@ -507,13 +526,28 @@ async def supervise_nodes(relays: list[str], control_url: str, interval: int,
         raise ValueError("DISCOVERY_STATE_FILE_INVALID")
     retry_after: dict[str, float] = {}
     loop = asyncio.get_running_loop()
+    last_self_publish = 0.0
+    self_peer_id = None
     while True:
+        if publish_self and loop.time() - last_self_publish >= 1800:
+            try:
+                own_announcement = await asyncio.to_thread(_fetch_local_peer_announcement, identity_url)
+                self_peer_id = own_announcement["peer_id"]
+                relay_results = await publish_node_announcement(relays, own_announcement)
+                if any(value == "accepted" for value in relay_results.values()):
+                    last_self_publish = loop.time()
+                print(json.dumps({"self_peer_id": self_peer_id,
+                                  "publication": relay_results}), flush=True)
+            except Exception as exc:
+                print(json.dumps({"self_publication":"RETRY_PENDING",
+                                  "reason":type(exc).__name__}), flush=True)
+                last_self_publish = loop.time() - 1500
         candidates = await discover_nodes(relays)
         attempted = 0
         for candidate in candidates:
             announcement = candidate["peer_announcement"]
             peer_id = announcement["peer_id"]
-            if peer_id in admitted or retry_after.get(peer_id, 0) > loop.time():
+            if peer_id == self_peer_id or peer_id in admitted or retry_after.get(peer_id, 0) > loop.time():
                 continue
             addresses = [address for address in announcement["multiaddrs"]
                          if _public_dialable_multiaddr(address, peer_id)]
@@ -632,6 +666,9 @@ def main() -> int:
     supervise.add_argument("--state-file", type=Path,
                            default=Path(os.getenv("IAO_DISCOVERY_STATE_FILE",
                                                   "/var/lib/iao-edge/discovery-state.json")))
+    supervise.add_argument("--publish-self", action="store_true",
+                           help="publish this node's signed /fed/v1/identity announcement")
+    supervise.add_argument("--identity-url", default="http://127.0.0.1:8080/fed/v1/identity")
     args = parser.parse_args()
     try:
         if args.command == "init-root":
@@ -670,7 +707,8 @@ def main() -> int:
             if args.interval < 15 or not 1 <= args.max_candidates <= 64:
                 raise ValueError("SUPERVISOR_INTERVAL_OR_CANDIDATE_LIMIT_INVALID")
             asyncio.run(supervise_nodes(args.relay, args.control_url, args.interval,
-                                        args.max_candidates, args.state_file))
+                                        args.max_candidates, args.state_file,
+                                        args.publish_self, args.identity_url))
             return 0
 
         encoded = args.manifest_file.read_bytes()
