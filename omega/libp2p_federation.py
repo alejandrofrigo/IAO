@@ -376,6 +376,37 @@ async def open_verified_stream(host: Any, peer_id: Any, key: Ed25519PrivateKey,
         raise
 
 
+def make_local_gpt_reasoning_handler(model_adapter: Any, *, model_name: str | None = None) -> ReasoningHandler:
+    """Adapt one node-local model adapter to the authenticated P2P reasoning callback.
+
+    Pass a direct local adapter (for example OpenAIResponsesModelAdapter), never
+    RouterModelAdapter: a router may call federation again and create recursion.
+    """
+    if model_adapter is None or not callable(getattr(model_adapter, "chat", None)):
+        raise ValueError("P2P_LOCAL_MODEL_ADAPTER_REQUIRED")
+    selected_model = (
+        model_name or getattr(model_adapter, "model_id", None)
+        or getattr(model_adapter, "model", None) or type(model_adapter).__name__
+    )
+    if not isinstance(selected_model, str) or not selected_model.strip():
+        raise ValueError("P2P_LOCAL_MODEL_NAME_INVALID")
+
+    async def handle(request: dict[str, Any]) -> dict[str, Any]:
+        prompt = request.get("prompt") if isinstance(request, dict) else None
+        if not isinstance(prompt, str) or not 1 <= len(prompt) <= 16000:
+            raise ValueError("P2P_REASONING_PROMPT_INVALID")
+        import trio
+        answer = await trio.to_thread.run_sync(
+            model_adapter.chat,
+            [{"role": "user", "content": prompt}],
+        )
+        if not isinstance(answer, str) or not answer.strip():
+            raise ValueError("P2P_LOCAL_MODEL_EMPTY_OUTPUT")
+        return {"content": answer[:24000], "model": selected_model[:120], "usage": {}}
+
+    return handle
+
+
 def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         capabilities: list[str], *, consent: bool = False,
                         reasoning_handler: ReasoningHandler | None = None,
