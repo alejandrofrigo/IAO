@@ -61,15 +61,24 @@ def build_service(state_dir: Path, token_key: str, corpus_dir: Path, **kw: objec
         from omega.llm_router import RouterModelAdapter
         kw["model_adapter"] = RouterModelAdapter(
             fallback=adapter_from_env(
-            dict(os.environ),
-            tool_registry=reg,
-            tool_audit=lambda event, fields: store.audit(
-                "system", event, "knowledge.search", **fields,
-            ),
-        )
+                dict(os.environ),
+                tool_registry=reg,
+                tool_audit=lambda event, fields: store.audit(
+                    "system", event, "knowledge.search", **fields,
+                ),
+            )
         )
     else:
-        kw.setdefault("model_adapter", adapter_from_env(dict(os.environ)))
+        kw.setdefault(
+            "model_adapter",
+            adapter_from_env(
+                dict(os.environ),
+                tool_registry=reg,
+                tool_audit=lambda event, fields: store.audit(
+                    "system", event, "knowledge.search", **fields,
+                ),
+            ),
+        )
     kw.setdefault(
         "device_authority",
         DeviceAuthority(
