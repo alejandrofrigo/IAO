@@ -32,3 +32,16 @@ def test_manifest_rejects_out_of_range_ttl(ttl):
     key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
     with pytest.raises(ValueError, match="TTL_OUT_OF_RANGE"):
         create_manifest(key, ["https://discovery.example.net/a"], ttl)
+
+
+def test_manifest_verifier_requires_out_of_band_root_and_detects_tampering():
+    key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    manifest = create_manifest(key, ["https://discovery.example.net/iaogpt/genesis.json"], 3600)
+    root_hex = key.public_key().public_bytes_raw().hex()
+    verify_manifest(manifest, root_hex)
+    with pytest.raises(ValueError, match="TRUSTED_ROOT_MISMATCH"):
+        verify_manifest(manifest, "00" * 32)
+    tampered = dict(manifest)
+    tampered["network_id"] = "0" * 64
+    with pytest.raises(ValueError):
+        verify_manifest(tampered, root_hex)
