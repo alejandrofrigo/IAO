@@ -204,7 +204,7 @@ def main() -> int:
             "manifest_cid": cid,
             "manifest_sha256": digest,
             "root_public_key": public_key_hex(key),
-            "nostr_event_id": nostr_event(cid, digest, key)["id"] if args.relay else None,
+            "nostr_event_id": event["id"] if event else None,
             "relay_results": relay_results,
             "membership_granted": False,
             "node_started": False,
