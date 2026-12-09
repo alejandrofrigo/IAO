@@ -2,18 +2,20 @@ from __future__ import annotations
 
 import stat
 import time
+import unittest
 
 import pytest
 
-pytest.importorskip("libp2p")
-pytest.importorskip("multiaddr")
-
-from libp2p import new_host
-from libp2p.kad_dht.kad_dht import DHTMode, KadDHT
-from libp2p.peer.peerinfo import PeerInfo
-from multiaddr import Multiaddr
-
 from omega.libp2p_dht_store import install_durable_dht_stores
+
+try:
+    from libp2p import new_host
+    from libp2p.kad_dht.kad_dht import DHTMode, KadDHT
+    from libp2p.peer.peerinfo import PeerInfo
+    from multiaddr import Multiaddr
+    LIBP2P_AVAILABLE = True
+except ImportError:
+    LIBP2P_AVAILABLE = False
 
 
 def _new_dht(host, path, *, limit=256, **store_limits):
@@ -24,6 +26,7 @@ def _new_dht(host, path, *, limit=256, **store_limits):
     return dht
 
 
+@unittest.skipUnless(LIBP2P_AVAILABLE, "install the optional libp2p extra")
 def test_provider_records_survive_restart_and_expire(tmp_path):
     host = new_host()
     provider_host = new_host()
@@ -52,6 +55,7 @@ def test_provider_records_survive_restart_and_expire(tmp_path):
     assert restarted.provider_store.get_providers(key) == []
 
 
+@unittest.skipUnless(LIBP2P_AVAILABLE, "install the optional libp2p extra")
 def test_provider_store_enforces_a_global_record_limit(tmp_path):
     host = new_host()
     providers = [new_host() for _ in range(3)]
@@ -71,6 +75,7 @@ def test_provider_store_enforces_a_global_record_limit(tmp_path):
     assert len(dht.provider_store.get_providers(key)) == 2
 
 
+@unittest.skipUnless(LIBP2P_AVAILABLE, "install the optional libp2p extra")
 def test_signed_value_records_survive_restart_and_expired_values_are_pruned(tmp_path):
     host = new_host()
     key = b"iaogpt-durable-value"
@@ -93,6 +98,7 @@ def test_signed_value_records_survive_restart_and_expired_values_are_pruned(tmp_
     assert after_expiry.value_store.get(key) is None
 
 
+@unittest.skipUnless(LIBP2P_AVAILABLE, "install the optional libp2p extra")
 def test_value_store_enforces_per_record_and_total_byte_limits(tmp_path):
     host = new_host()
     dht = _new_dht(
