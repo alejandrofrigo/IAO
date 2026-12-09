@@ -18,6 +18,13 @@ MAX_TOOL_ROUNDS = 3
 _ALLOWED_TOOLS = {"web_search"}
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never forward an API credential to a redirect target."""
+
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        return None
+
+
 def _configured_tools(provider: dict) -> list[dict]:
     raw = provider.get("tools", [])
     if not isinstance(raw, list) or len(raw) > 4:
@@ -107,7 +114,8 @@ def _send(provider: dict, input_items: list[dict], tools: list[dict],
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as response:
+        opener = urllib.request.build_opener(_NoRedirect)
+        with opener.open(req, timeout=timeout) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         # Never surface provider response bodies, which may contain sensitive data.
