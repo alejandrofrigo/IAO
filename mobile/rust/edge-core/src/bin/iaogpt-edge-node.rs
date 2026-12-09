@@ -3,7 +3,7 @@
 //! The libp2p listener is separate from the small HTTP health/identity listener.
 //! Storage remains disabled unless the operator explicitly sets
 //! IAO_EDGE_STORAGE_CONSENT=true and pins a trusted manifest publisher key.
-use iaogpt_mobile_edge_core::EdgeNode;
+use iaogpt_mobile_edge_core::{create_signed_peer_announcement, derive_mesh_network_id, EdgeNode};
 use serde_json::json;
 use std::{
     env, fs,
@@ -68,6 +68,7 @@ fn serve_health(
     storage_enabled: bool,
     quota: u64,
     advertised: String,
+    identity_seed: &[u8],
 ) {
     // A public health socket must not let idle clients pin handler threads.
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
@@ -85,6 +86,21 @@ fn serve_health(
     let onion_address = fs::read_to_string(onion_file)
         .ok()
         .and_then(|hostname| onion_peer_uri(&hostname, &status.peer_id));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let network_id = derive_mesh_network_id(
+        r#"{"crypto":"ed25519","network":"opaque-peer-mesh","protocol":1}"#.to_owned()
+    ).ok();
+    let advertised_addresses = advertised.split(';').map(str::trim)
+        .filter(|value| !value.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+    let signed_peer_announcement = network_id.and_then(|network| {
+        if advertised_addresses.is_empty() { return None; }
+        create_signed_peer_announcement(
+            identity_seed.to_vec(), network, advertised_addresses, now, now + 3600
+        ).ok()
+    });
     let identity = json!({
         "schema": "iaogpt-edge-node-identity",
         "version": 1,
@@ -92,6 +108,7 @@ fn serve_health(
         "peer_id": status.peer_id.clone(),
         "listen_addresses": status.listen_address.split(" ; ").collect::<Vec<_>>(),
         "advertised_multiaddr": advertised,
+        "signed_peer_announcement": signed_peer_announcement,
         "onion_address": onion_address,
         "active_connections": status.active_connections,
         "connected_peer_ids": status.connected_peer_ids,
@@ -237,7 +254,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Health/identity requests are small and infrequent. Serve them
                 // sequentially with a bounded read timeout rather than spawning
                 // an unbounded thread for every inbound connection.
-                serve_health(stream, &node, storage_enabled, quota, advertised.clone());
+                serve_health(stream, &node, storage_enabled, quota, advertised.clone(), &seed);
             }
             Err(error) => {
                 eprintln!("IAOGPT_EDGE_NODE_HTTP_ACCEPT_ERROR type={}", error.kind())
