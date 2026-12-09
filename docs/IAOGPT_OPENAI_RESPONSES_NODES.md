@@ -22,11 +22,11 @@ En una solicitud federada, el flujo es:
 ```text
 IAOGPT peer A
    └── transporte P2P + identidad autenticada
-       └── IAOGPT peer B
+       └── IAOGPT peer B (handshake Ed25519 + transporte autenticado)
            └── adaptador local OpenAI Responses
                └── HTTPS directo a OpenAI API
            <── resultado del modelo
-       <── respuesta firmada/auditada del peer B
+       <── respuesta por el stream P2P autenticado
 ```
 
 La API de OpenAI proporciona inferencia; no sustituye la identidad Ed25519,
@@ -75,9 +75,7 @@ La implementación actual del adaptador local no basta para ofrecer GPT a
 pares. La ruta `/fed/v1/llm/chat/completions` aún no está conectada al servidor
 HTTP de producción y el cliente HTTP compatible existente no demuestra una
 firma Ed25519 por solicitud. Por tanto, no debe publicarse ni habilitarse como
-servicio federado hasta cerrar esa integración autenticada. El consentimiento
-público por sí solo no sustituye la autenticación mutua ni la concesión de
-capacidad a cada peer.
+servicio federado hasta cerrar esa integración autenticada. El consentimiento público por sí solo no sustituye la autenticación mutua ni la concesión de capacidad a cada peer. El callback nativo ahora exige una admisión local vigente para rol `compute` o `hybrid`, con `compute_opt_in=true`, CPU y memoria concedidas; los peers solo de almacenamiento, no admitidos, revocados o con lease vencido se rechazan. La oferta de recursos es firmada por la identidad Ed25519 del peer.
 
 ## Qué prueba cada nivel
 
@@ -87,13 +85,8 @@ capacidad a cada peer.
 - La ruta de publicación/consumo HTTP GPT entre peers sigue pendiente: falta
   montar el endpoint en el servidor y exigir autenticación criptográfica por
   solicitud ligada al peer admitido y a su concesión de capacidad.
-- El protocolo nativo libp2p ya contiene un flujo de razonamiento con
-  autenticación mutua y consentimiento, pero aún debe demostrarse que el
-  daemon de nodo conecta ese callback al adaptador local OpenAI Responses.
-- Un intercambio federado real requiere dos hosts independientes, dos
-  identidades Ed25519 distintas, direcciones alcanzables, descubrimiento,
-  handshake autenticado, consentimiento de ambos operadores y una tarea y
-  respuesta verificadas en ambas direcciones.
+- El protocolo nativo libp2p contiene autenticación mutua, consentimiento y negociación de capacidad. El callback ahora puede adaptar un motor GPT local directo y exige admisión de cómputo explícita y vigente. Aún no está registrado por un daemon persistente de escucha: el módulo actual de descubrimiento Kademlia es outbound-only. La respuesta viaja por el stream libp2p autenticado; no debe describirse como una respuesta con firma Ed25519 independiente.
+- Un intercambio federado real requiere dos hosts independientes, dos identidades Ed25519 distintas, direcciones alcanzables, descubrimiento, handshake autenticado, consentimiento de ambos operadores, admisión de cómputo en el nodo receptor y una tarea y respuesta verificadas en ambas direcciones.
 - La disponibilidad del modelo GPT sigue dependiendo de OpenAI si ese nodo
   eligió OpenAI como proveedor de inferencia. Para evitar esa dependencia, el
   nodo debe poder cambiar a modelos locales u otros proveedores independientes.
