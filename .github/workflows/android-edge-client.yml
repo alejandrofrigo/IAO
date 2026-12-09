@@ -63,6 +63,10 @@ jobs:
           retention-days: 30
       - name: Install and launch APK in Android 15 emulator
         uses: ReactiveCircus/android-emulator-runner@v2
+        env:
+          # GitHub hosted runners may lack KVM; explicitly allow the emulator's
+          # software CPU translator instead of waiting for an unavailable device.
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           target: google_apis
