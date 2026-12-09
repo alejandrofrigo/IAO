@@ -121,6 +121,10 @@ def test_discovery_dials_candidate_then_requests_gpt_without_compute_offer(monke
     ))
     assert connected == [peer_id]
     assert result["status"] == "GPT_REASONING_EXCHANGED"
+    assert result["states"] == [
+        "DISCOVERED_UNVERIFIED", "AUTHENTICATED", "GPT_REASONING_EXCHANGED",
+    ]
+    assert "ADMITTED" not in result["states"]
     assert result["candidate_status"] == "DISCOVERED_UNVERIFIED"
 
 
