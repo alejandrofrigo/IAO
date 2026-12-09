@@ -31,7 +31,7 @@ class FederatedGptConversationTest {
         val context = instrumentation.targetContext
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?: error("IAOGPT_ANDROID_LAUNCH_INTENT_MISSING")
-        launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(launch)
         assertTrue("IAOGPT Android UI did not appear", device.wait(
             Until.hasObject(By.textContains("IAOGPT — nodo móvil descentralizado")), 20_000
