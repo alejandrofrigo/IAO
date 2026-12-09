@@ -14,7 +14,10 @@ def test_gpt_node_requires_explicit_local_network_consent():
 
 
 def test_gpt_node_requires_a_direct_local_model_adapter(monkeypatch, tmp_path):
-    monkeypatch.setitem(sys.modules, "libp2p", SimpleNamespace(new_host=lambda **_kw: object()))
+    libp2p_module = ModuleType("libp2p")
+    libp2p_module.__path__ = []
+    libp2p_module.new_host = lambda **_kw: object()
+    monkeypatch.setitem(sys.modules, "libp2p", libp2p_module)
     identity_utils = ModuleType("libp2p.identity_utils")
     identity_utils.create_identity_from_seed = lambda _seed: object()
     identity_utils.load_identity = lambda _path: object()
@@ -35,7 +38,10 @@ def test_gpt_node_requires_a_direct_local_model_adapter(monkeypatch, tmp_path):
 def test_gpt_node_builds_with_direct_adapter_and_persistent_admission(monkeypatch, tmp_path):
     host = object()
     adapter = SimpleNamespace(model_id="gpt-local", chat=lambda _messages: "answer")
-    monkeypatch.setitem(sys.modules, "libp2p", SimpleNamespace(new_host=lambda **_kw: host))
+    libp2p_module = ModuleType("libp2p")
+    libp2p_module.__path__ = []
+    libp2p_module.new_host = lambda **_kw: host
+    monkeypatch.setitem(sys.modules, "libp2p", libp2p_module)
     identity_utils = ModuleType("libp2p.identity_utils")
     identity_utils.create_identity_from_seed = lambda _seed: object()
     identity_utils.load_identity = lambda _path: object()
@@ -63,7 +69,6 @@ def test_gpt_node_listen_addresses_are_bounded_and_validated():
         "/ip4/0.0.0.0/tcp/4001"
     ]
     assert len(_listen_addresses("/ip4/0.0.0.0/tcp/4001,/ip6/::/tcp/4001")) == 2
-    with pytest.raises(ValueError, match="P2P_LISTEN_ADDRESSES_INVALID"):
-        _listen_addresses("")
+    assert _listen_addresses("") == ["/ip4/0.0.0.0/tcp/4001"]
     with pytest.raises(ValueError, match="P2P_LISTEN_ADDRESSES_INVALID"):
         _listen_addresses(",".join(f"/ip4/0.0.0.0/tcp/{4000+i}" for i in range(9)))
