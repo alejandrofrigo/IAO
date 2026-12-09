@@ -21,11 +21,13 @@ on:
       - "omega/libp2p_federation.py"
       - "omega/federation_libp2p_llm.py"
       - "omega/libp2p_gpt_node.py"
+      - "omega/libp2p_dht_store.py"
       - "omega/edge_admission.py"
       - "tests/test_libp2p_gpt_client.py"
       - "tests/test_libp2p_federation.py"
       - "tests/test_federation_libp2p_llm.py"
       - "tests/test_libp2p_gpt_node.py"
+      - "tests/test_libp2p_dht_store.py"
       - ".github/workflows/p2p-gpt-integration.yml"
       - "pyproject.toml"
 
