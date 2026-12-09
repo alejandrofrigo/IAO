@@ -538,7 +538,7 @@ impl EdgeNode {
             self.identity_seed.as_slice().try_into()
                 .map_err(|_| EdgeNodeError::InvalidIdentitySeed)?,
         );
-        let signing_key = SigningKey::from_bytes(&seed);
+        let signing_key = SigningKey::from_bytes(&*seed);
         let public_key = signing_key.verifying_key().to_bytes();
         let mut transport_seed = *seed;
         let transport_key_result = identity::Keypair::ed25519_from_bytes(&mut transport_seed);
