@@ -77,6 +77,10 @@ def build_runtime(*, env: dict[str, str] | None = None) -> tuple[Any, Any, Any, 
         raise RuntimeError("P2P_LOCAL_CONSENT_REQUIRED")
 
     from libp2p import new_host
+    announce_addresses = _announce_addresses(
+        values.get("IAO_LIBP2P_ANNOUNCE_ADDRESSES")
+    )
+    from multiaddr import Multiaddr
     from libp2p.identity_utils import (
         create_identity_from_seed, load_identity, save_identity,
     )
@@ -99,7 +103,14 @@ def build_runtime(*, env: dict[str, str] | None = None) -> tuple[Any, Any, Any, 
     model_adapter = adapter_from_env(values)
     if model_adapter is None:
         raise RuntimeError("P2P_LOCAL_GPT_ADAPTER_REQUIRED")
-    host = new_host(key_pair=transport_key)
+    # py-libp2p uses announce_addrs in BasicHost.get_addrs(); this is the
+    # address source consumed by Kademlia's provider records and signed peer
+    # records. Adding addresses only to the peerstore would not change it.
+    advertised = [Multiaddr(item) for item in announce_addresses]
+    host = new_host(
+        key_pair=transport_key,
+        announce_addrs=advertised if advertised else None,
+    )
     admission = EdgeAdmissionRegistry(state / "edge-admission.sqlite3")
     return host, model_adapter, identity_key, admission
 
@@ -124,7 +135,6 @@ async def serve(*, env: dict[str, str] | None = None) -> None:
     host, adapter, identity_key, admission = build_runtime(env=values)
     listen_addresses = _listen_addresses(values.get("IAO_LIBP2P_LISTEN_ADDRESSES"))
     bootstrap_addresses = _bootstrap_addresses(values.get("IAO_LIBP2P_BOOTSTRAP_PEERS"))
-    announce_addresses = _announce_addresses(values.get("IAO_LIBP2P_ANNOUNCE_ADDRESSES"))
     network_id = _network_id(values.get("IAO_NETWORK_ID"))
     addresses = [Multiaddr(item) for item in listen_addresses]
     callback = make_local_gpt_reasoning_handler(adapter)
@@ -135,12 +145,9 @@ async def serve(*, env: dict[str, str] | None = None) -> None:
         reasoning_handler=callback, admission_registry=admission,
     )
     async with host.run(listen_addrs=addresses):
-        # Public addresses are operator-asserted, strictly validated hints.
-        # Never publish wildcard/private addresses as globally dialable.
-        if announce_addresses:
-            host.get_peerstore().add_addrs(
-                host.get_id(), [Multiaddr(item) for item in announce_addresses], 3600
-            )
+        # Public addresses were installed as BasicHost.announce_addrs before
+        # startup, so get_addrs() and DHT signed records advertise only the
+        # validated operator-supplied addresses, never wildcard bind addresses.
         connected = 0
         for address in bootstrap_addresses:
             try:
