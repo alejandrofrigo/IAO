@@ -223,11 +223,16 @@ direcciones DHT nunca se consideran prueba de disponibilidad.
 
 ## Interoperabilidad Rust/Android → Python GPT
 
-El cliente Rust expone `request_gpt_reasoning(peer_id, prompt, model)`; UniFFI lo
-publica al wrapper Kotlin. El servicio Android solo permite invocarlo cuando el
-consentimiento de red firmado del dispositivo sigue vigente. La solicitud usa
-el mismo protocolo `/iao/federation/1.0.0` y el codec de longitud de cuatro bytes
-que el handler Python ya registra.
+El cliente Rust expone `find_gpt_providers(network_id)` y
+`request_gpt_reasoning(peer_id, prompt, model)`; UniFFI los publica al wrapper
+Kotlin. Ambos métodos quedan condicionados en el servicio Android a un
+consentimiento de red firmado vigente. El descubrimiento usa el mismo
+rendezvous key que Python: SHA-256 de
+`IAOGPT_GPT_PROVIDER_V1:${network_id}`, con `iaogpt-mainnet-v1` como namespace
+predeterminado en ambos runtimes. Este namespace DHT es distinto del ID de malla
+derivado del manifiesto génesis, que se utiliza para admisión de peers. La
+solicitud usa el mismo protocolo `/iao/federation/1.0.0` y el codec de longitud
+de cuatro bytes que el handler Python ya registra.
 
 El mensaje de un solo intercambio incluye protocolo/versión, node ID derivado
 de la clave Ed25519, clave pública, PeerID libp2p, nonce aleatorio, timestamp,
