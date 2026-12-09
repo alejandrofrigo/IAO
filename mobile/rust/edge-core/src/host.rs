@@ -1472,14 +1472,19 @@ fn dial_provider_records(
     swarm: &mut Swarm<EdgeBehaviour>,
     key: &kad::RecordKey,
     discovered: &HashSet<PeerId>,
-) {
+) -> HashSet<PeerId> {
     use libp2p::kad::store::RecordStore;
 
     // Provider records are untrusted hints. Only dial globally routable addresses;
     // the signed GPT response is still required before the peer is admitted.
     let records = swarm.behaviour().dht.store().providers(key);
+    let mut dialable = HashSet::new();
     for record in records {
         if !discovered.contains(&record.provider) {
+            continue;
+        }
+        if swarm.is_connected(&record.provider) {
+            dialable.insert(record.provider.clone());
             continue;
         }
         let mut addresses = Vec::new();
@@ -1498,10 +1503,13 @@ fn dial_provider_records(
             }
         }
         if !addresses.is_empty() {
-            let options = DialOpts::peer_id(record.provider).addresses(addresses).build();
+            let provider = record.provider.clone();
+            let options = DialOpts::peer_id(provider.clone()).addresses(addresses).build();
             let _ = swarm.dial(options);
+            dialable.insert(provider);
         }
     }
+    dialable
 }
 
 fn gpt_provider_content_key(network_id: &str) -> Result<Vec<u8>, EdgeNodeError> {
@@ -2043,8 +2051,8 @@ async fn run_swarm(
                         provider_results.entry(id).or_default().extend(providers);
                         if step.last {
                             let found = provider_results.remove(&id).unwrap_or_default();
-                            dial_provider_records(&mut swarm, &key, &found);
-                            let mut peers = found.into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
+                            let dialable = dial_provider_records(&mut swarm, &key, &found);
+                            let mut peers = dialable.into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
                             peers.sort();
                             if let Some(reply) = provider_queries.remove(&id) {
                                 let _ = reply.send(Ok(peers));
@@ -2055,8 +2063,8 @@ async fn run_swarm(
                         id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FinishedWithNoAdditionalRecord { key, .. })), ..
                     })) => {
                         let found = provider_results.remove(&id).unwrap_or_default();
-                        dial_provider_records(&mut swarm, &key, &found);
-                        let mut peers = found.into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
+                        let dialable = dial_provider_records(&mut swarm, &key, &found);
+                        let mut peers = dialable.into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
                         peers.sort();
                         if let Some(reply) = provider_queries.remove(&id) {
                             let _ = reply.send(Ok(peers));
