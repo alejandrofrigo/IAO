@@ -19,6 +19,20 @@ def _enabled(value: str | None) -> bool:
     return isinstance(value, str) and value.strip().lower() in TRUTHY
 
 
+def _compute_opt_in(values: dict[str, str]) -> bool:
+    """Validate provider-side compute consent and its declared resource bounds."""
+    if not _enabled(values.get("IAO_LIBP2P_COMPUTE_CONSENT")):
+        return False
+    try:
+        cpu = int(values.get("IAO_LIBP2P_COMPUTE_CPU_PERCENT", ""))
+        memory = int(values.get("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", ""))
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("P2P_LOCAL_COMPUTE_LIMITS_INVALID") from exc
+    if not 1 <= cpu <= 100 or not 1 <= memory <= (1 << 40):
+        raise RuntimeError("P2P_LOCAL_COMPUTE_LIMITS_INVALID")
+    return True
+
+
 def _listen_addresses(value: str | None) -> list[str]:
     raw = value or "/ip4/0.0.0.0/tcp/4001"
     addresses = [item.strip() for item in raw.split(",") if item.strip()]
@@ -114,15 +128,7 @@ async def serve(*, env: dict[str, str] | None = None) -> None:
     network_id = _network_id(values.get("IAO_NETWORK_ID"))
     addresses = [Multiaddr(item) for item in listen_addresses]
     callback = make_local_gpt_reasoning_handler(adapter)
-    compute_opt_in = _enabled(values.get("IAO_LIBP2P_COMPUTE_CONSENT"))
-    if compute_opt_in:
-        try:
-            cpu = int(values.get("IAO_LIBP2P_COMPUTE_CPU_PERCENT", ""))
-            memory = int(values.get("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", ""))
-        except (TypeError, ValueError) as exc:
-            raise RuntimeError("P2P_LOCAL_COMPUTE_LIMITS_INVALID") from exc
-        if not 1 <= cpu <= 100 or not 1 <= memory <= (1 << 40):
-            raise RuntimeError("P2P_LOCAL_COMPUTE_LIMITS_INVALID")
+    compute_opt_in = _compute_opt_in(values)
     register_protocol(
         host, identity_key, list(CAPABILITIES),
         consent=True, local_compute_opt_in=compute_opt_in,
