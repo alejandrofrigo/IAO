@@ -31,6 +31,28 @@ def test_native_provider_requires_verified_consent_and_reasoning_capability(tmp_
     assert peers[0]["peer_id"] == "12D3KooWPeerA"
 
 
+def test_native_provider_can_be_consumed_without_local_compute_donation(tmp_path, monkeypatch):
+    monkeypatch.setenv("IAO_LIBP2P_CONSENT", "true")
+    monkeypatch.delenv("IAO_LIBP2P_COMPUTE_CONSENT", raising=False)
+    monkeypatch.delenv("IAO_LIBP2P_COMPUTE_CPU_PERCENT", raising=False)
+    monkeypatch.delenv("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", raising=False)
+    report = tmp_path / "report-no-donation.json"
+    report.write_text(json.dumps({
+        "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
+        "local_consent_enabled": True,
+        "peers": [{
+            "peer_id": "12D3KooWPeerNoDonation",
+            "multiaddrs": ["/ip4/8.8.8.8/tcp/4001"],
+            "status": "PROTOCOL_VERIFIED",
+            "consent": True,
+            "negotiated_capabilities": ["llm.reasoning"],
+            "lease_expires_at": time.time() + 3600,
+        }],
+    }), encoding="utf-8")
+    peers = federation_libp2p_llm.providers(report_path=report)
+    assert [peer["peer_id"] for peer in peers] == ["12D3KooWPeerNoDonation"]
+
+
 def test_native_provider_rejects_unverified_or_expired_peer(tmp_path, monkeypatch):
     monkeypatch.setenv("IAO_LIBP2P_CONSENT", "true")
     monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CONSENT", "true")
@@ -178,7 +200,7 @@ def test_compute_provider_requires_separate_resource_opt_in(monkeypatch):
     assert federation_libp2p_llm._local_compute_limits() == (10, 268435456)
 
 
-def test_native_request_submits_signed_compute_offer_before_reasoning(monkeypatch, tmp_path):
+def test_native_request_consumes_remote_gpt_without_local_compute_offer(monkeypatch, tmp_path):
     import asyncio
     import sys
     from contextlib import nullcontext
@@ -186,9 +208,9 @@ def test_native_request_submits_signed_compute_offer_before_reasoning(monkeypatc
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     monkeypatch.setenv("IAO_LIBP2P_CONSENT", "true")
-    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CONSENT", "true")
-    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CPU_PERCENT", "12")
-    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", "134217728")
+    monkeypatch.delenv("IAO_LIBP2P_COMPUTE_CONSENT", raising=False)
+    monkeypatch.delenv("IAO_LIBP2P_COMPUTE_CPU_PERCENT", raising=False)
+    monkeypatch.delenv("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", raising=False)
     monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path))
     key = Ed25519PrivateKey.generate()
     peer_id = "12D3KooWPeerRequest"
@@ -226,18 +248,15 @@ def test_native_request_submits_signed_compute_offer_before_reasoning(monkeypatc
     multiaddr = ModuleType("multiaddr")
     multiaddr.Multiaddr = Multiaddr
     monkeypatch.setitem(sys.modules, "multiaddr", multiaddr)
-
     libp2p = ModuleType("libp2p")
     libp2p.__path__ = []
     libp2p.new_host = lambda **_kwargs: Host()
     monkeypatch.setitem(sys.modules, "libp2p", libp2p)
-
     identity_utils = ModuleType("libp2p.identity_utils")
     identity_utils.create_identity_from_seed = lambda _seed: object()
     identity_utils.load_identity = lambda _path: object()
     identity_utils.save_identity = lambda *_args: None
     monkeypatch.setitem(sys.modules, "libp2p.identity_utils", identity_utils)
-
     tools_pkg = ModuleType("libp2p.tools")
     tools_pkg.__path__ = []
     monkeypatch.setitem(sys.modules, "libp2p.tools", tools_pkg)
@@ -258,8 +277,8 @@ def test_native_request_submits_signed_compute_offer_before_reasoning(monkeypatc
     )
 
     captured = {}
-    async def fake_admitted(_host, _peer, _key, capabilities, **kwargs):
-        captured.update(capabilities=capabilities, offer=kwargs["offer"])
+    async def fake_request(_host, _peer, _key, capabilities, **kwargs):
+        captured.update(capabilities=capabilities, kwargs=kwargs)
         return {
             "reasoning": {"response": {
                 "result": "respuesta de nodo remoto",
@@ -268,7 +287,7 @@ def test_native_request_submits_signed_compute_offer_before_reasoning(monkeypatc
         }
     monkeypatch.setattr(
         "omega.libp2p_gpt_client.request_admitted_reasoning",
-        fake_admitted,
+        fake_request,
     )
 
     answer = federation_libp2p_llm.request(
@@ -288,12 +307,9 @@ def test_native_request_submits_signed_compute_offer_before_reasoning(monkeypatc
     assert identity_paths == [
         tmp_path / "federation" / "libp2p" / "peer-identity.key"
     ]
-    assert captured["capabilities"] == ["edge.resource.offer", "llm.reasoning"]
-    assert captured["offer"]["role"] == "compute"
-    assert captured["offer"]["consent"] is True
-    assert captured["offer"]["compute_opt_in"] is True
-    assert captured["offer"]["cpu_percent"] == 12
-    assert captured["offer"]["memory_bytes"] == 134217728
+    assert captured["capabilities"] == ["llm.reasoning"]
+    assert captured["kwargs"]["consent"] is True
+    assert "offer" not in captured["kwargs"]
 
 
 def test_router_can_route_fresh_dht_candidates_without_verified_report(tmp_path, monkeypatch):
