@@ -16,9 +16,11 @@ from multiaddr import Multiaddr
 from omega.libp2p_dht_store import install_durable_dht_stores
 
 
-def _new_dht(host, path, *, limit=256):
+def _new_dht(host, path, *, limit=256, **store_limits):
     dht = KadDHT(host, DHTMode.SERVER, persist_dir=str(path))
-    install_durable_dht_stores(dht, max_provider_records=limit)
+    install_durable_dht_stores(
+        dht, max_provider_records=limit, **store_limits,
+    )
     return dht
 
 
@@ -89,3 +91,22 @@ def test_signed_value_records_survive_restart_and_expired_values_are_pruned(tmp_
     restarted.value_store._save()
     after_expiry = _new_dht(host, tmp_path)
     assert after_expiry.value_store.get(key) is None
+
+
+def test_value_store_enforces_per_record_and_total_byte_limits(tmp_path):
+    host = new_host()
+    dht = _new_dht(
+        host, tmp_path, max_value_records=2,
+        max_value_store_bytes=6, max_value_record_bytes=4,
+    )
+
+    dht.value_store.put(b"first-key", b"1234")
+    dht.value_store.put(b"second-key", b"5678")
+    assert dht.value_store.get(b"first-key") is None
+    second = dht.value_store.get(b"second-key")
+    assert second is not None
+    assert second.value == b"5678"
+    assert dht.value_store.size() == 1
+
+    with pytest.raises(ValueError, match="IAOGPT_DHT_VALUE_RECORD_TOO_LARGE"):
+        dht.value_store.put(b"oversized-key", b"12345")
