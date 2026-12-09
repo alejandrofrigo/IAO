@@ -114,10 +114,19 @@ async def serve(*, env: dict[str, str] | None = None) -> None:
     network_id = _network_id(values.get("IAO_NETWORK_ID"))
     addresses = [Multiaddr(item) for item in listen_addresses]
     callback = make_local_gpt_reasoning_handler(adapter)
+    compute_opt_in = _enabled(values.get("IAO_LIBP2P_COMPUTE_CONSENT"))
+    if compute_opt_in:
+        try:
+            cpu = int(values.get("IAO_LIBP2P_COMPUTE_CPU_PERCENT", ""))
+            memory = int(values.get("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", ""))
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("P2P_LOCAL_COMPUTE_LIMITS_INVALID") from exc
+        if not 1 <= cpu <= 100 or not 1 <= memory <= (1 << 40):
+            raise RuntimeError("P2P_LOCAL_COMPUTE_LIMITS_INVALID")
     register_protocol(
         host, identity_key, list(CAPABILITIES),
-        consent=True, reasoning_handler=callback,
-        admission_registry=admission,
+        consent=True, local_compute_opt_in=compute_opt_in,
+        reasoning_handler=callback, admission_registry=admission,
     )
     async with host.run(listen_addrs=addresses):
         # Public addresses are operator-asserted, strictly validated hints.
