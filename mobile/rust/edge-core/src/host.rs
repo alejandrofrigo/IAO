@@ -2960,6 +2960,33 @@ mod tests {
 mod peer_admission_tests {
     use super::*;
     #[test]
+    fn discovered_multiaddr_is_dialed_and_admitted_with_one_call() {
+        let root = test_dht_store_path().with_extension("auto-admission");
+        let joining = EdgeNode::new(vec![61; 32]).unwrap();
+        let remote = EdgeNode::new(vec![62; 32]).unwrap();
+        joining.configure_peer_cache(root.join("joining.json").to_string_lossy().to_string()).unwrap();
+        remote.configure_peer_cache(root.join("remote.json").to_string_lossy().to_string()).unwrap();
+        joining.start_node().unwrap();
+        let remote_status = remote.start_node().unwrap();
+        let tcp = remote_status.listen_address.split(" ; ")
+            .find(|value| value.contains("/tcp/")).unwrap();
+        let address = format!("{}/p2p/{}", tcp.replace("/ip4/0.0.0.0", "/ip4/127.0.0.1"),
+                              remote_status.peer_id);
+        let network_id = crate::self_certifying::derive_mesh_network_id(
+            MESH_GENESIS_MANIFEST.to_owned()
+        ).unwrap();
+        let descriptor = joining.connect_and_admit_peer(address, network_id.clone())
+            .expect("discovered node must pass the signed network admission challenge");
+        assert!(crate::self_certifying::verify_self_signed_peer_descriptor(
+            descriptor, network_id, "0".repeat(64), 1
+        ) == false, "descriptor is bound to the private challenge, not a public zero nonce");
+        assert!(joining.status().connected_peer_ids.contains(&remote_status.peer_id));
+        joining.stop_node().unwrap();
+        remote.stop_node().unwrap();
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn hello_is_signed_without_storage_and_bound_to_nonce_and_libp2p_identity() {
         let seed = [11u8; 32];
         let mut libp2p_seed = seed;
