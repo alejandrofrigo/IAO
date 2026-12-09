@@ -87,9 +87,25 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
+          emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           force-avd-creation: true
           script: |
+            package_service_ready=false
+            for attempt in $(seq 1 90); do
+              packages="$(adb shell cmd package list packages 2>/dev/null || true)"
+              if printf '%s\\n' "$packages" | grep -q '^package:'; then
+                package_service_ready=true
+                break
+              fi
+              sleep 2
+            done
+            if [ "$package_service_ready" != true ]; then
+              echo "Android package manager did not become ready after system boot"
+              adb shell getprop sys.boot_completed || true
+              adb shell service check package || true
+              false
+            fi
             adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -n org.iaogpt.edge/.MainActivity
             sleep 5
