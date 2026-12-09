@@ -100,3 +100,37 @@ def test_gpt_node_only_announces_explicit_public_dialable_addresses():
         _announce_addresses("/ip4/192.168.1.20/tcp/4001")
     with pytest.raises(ValueError, match="P2P_ANNOUNCE_ADDRESSES_MUST_BE_PUBLIC_IP_TCP"):
         _announce_addresses("/dns4/node.example/tcp/4001")
+
+
+def test_gpt_node_network_id_is_validated_and_stable():
+    from omega.libp2p_gpt_node import _network_id
+    from omega.libp2p_discovery import gpt_provider_content_id
+
+    assert _network_id(None) == "iaogpt-mainnet-v1"
+    assert gpt_provider_content_id("network-a") == gpt_provider_content_id("network-a")
+    assert gpt_provider_content_id("network-a") != gpt_provider_content_id("network-b")
+    with pytest.raises(ValueError, match="P2P_NETWORK_ID_INVALID"):
+        _network_id("Main Net!")
+
+
+def test_dht_gpt_provider_discovery_returns_unverified_candidates_only():
+    from types import SimpleNamespace
+    from omega.libp2p_discovery import find_gpt_providers, gpt_provider_content_id
+
+    peer = SimpleNamespace(pretty=lambda: "12D3KooW" + "A" * 40)
+    class PeerStore:
+        def addrs(self, _peer_id):
+            return ["/ip4/8.8.8.8/tcp/4001"]
+    class DHT:
+        host = SimpleNamespace(get_peerstore=lambda: PeerStore())
+
+        async def find_providers(self, content_id):
+            assert content_id == gpt_provider_content_id("testnet")
+            return [SimpleNamespace(peer_id=peer)]
+
+    import asyncio
+    records = asyncio.run(find_gpt_providers(DHT(), "testnet"))
+    assert len(records) == 1
+    assert records[0]["status"] == "DISCOVERED_UNVERIFIED"
+    assert records[0]["granted_capabilities"] == []
+    assert records[0]["source"] == "libp2p_kad_dht_gpt_provider"
