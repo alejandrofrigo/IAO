@@ -228,6 +228,141 @@ async def publish_nostr(relays: list[str], event: dict[str, Any], timeout: float
     return dict(results)
 
 
+
+def verify_nostr_event(event: dict[str, Any]) -> bool:
+    try:
+        from coincurve import PublicKeyXOnly
+        pubkey = event["pubkey"]
+        signature = event["sig"]
+        event_id = event["id"]
+        tags = event["tags"]
+        content = event["content"]
+        created = event["created_at"]
+        kind = event["kind"]
+        if (not isinstance(pubkey, str) or not _is_lower_hex(pubkey, 64)
+                or not isinstance(signature, str) or not _is_lower_hex(signature, 128)
+                or not isinstance(event_id, str) or not _is_lower_hex(event_id, 64)
+                or not isinstance(tags, list) or not isinstance(content, str)
+                or not isinstance(created, int) or not isinstance(kind, int)):
+            return False
+        serialized = canonical_json([0, pubkey, created, kind, tags, content])
+        calculated = hashlib.sha256(serialized).hexdigest()
+        if calculated != event_id:
+            return False
+        return PublicKeyXOnly(bytes.fromhex(pubkey)).verify(
+            bytes.fromhex(signature), bytes.fromhex(event_id)
+        )
+    except (ImportError, KeyError, TypeError, ValueError):
+        return False
+
+
+def fetch_ipfs_manifest(cid: str, gateways: list[str], timeout: float = 10.0) -> bytes:
+    if not isinstance(cid, str) or not 10 <= len(cid) <= 128 or not cid.isalnum():
+        raise ValueError("IPFS_CID_INVALID")
+    from urllib.request import HTTPRedirectHandler, build_opener
+
+    class RejectRedirect(HTTPRedirectHandler):
+        def redirect_request(self, request, response, code, message, headers, new_url):
+            return None
+
+    def fetch(gateway: str) -> bytes:
+        parsed = urllib.parse.urlsplit(gateway)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("IPFS_GATEWAY_MUST_BE_HTTPS")
+        url = gateway.rstrip("/") + "/ipfs/" + cid
+        request = urllib.request.Request(url, headers={"Accept": "application/json"})
+        with build_opener(RejectRedirect).open(request, timeout=timeout) as response:
+            if response.status != 200:
+                raise RuntimeError(f"IPFS_GATEWAY_HTTP_{response.status}")
+            data = response.read(MAX_MANIFEST_BYTES + 1)
+        if len(data) > MAX_MANIFEST_BYTES:
+            raise ValueError("GENESIS_MANIFEST_TOO_LARGE")
+        return data
+
+    if not gateways:
+        raise ValueError("IPFS_GATEWAYS_REQUIRED")
+    errors = []
+    for gateway in gateways:
+        try:
+            return fetch(gateway)
+        except Exception as exc:
+            errors.append(type(exc).__name__)
+    raise RuntimeError("IPFS_GATEWAYS_UNAVAILABLE:" + ",".join(errors))
+
+
+async def fetch_nostr_events(relays: list[str], timeout: float = 8.0) -> list[dict[str, Any]]:
+    try:
+        import websockets
+    except ImportError as exc:
+        raise RuntimeError("Install genesis dependencies: websockets") from exc
+
+    async def read_relay(relay: str) -> list[dict[str, Any]]:
+        parsed = urllib.parse.urlsplit(relay)
+        if parsed.scheme != "wss" or not parsed.hostname or parsed.username or parsed.password:
+            return []
+        subscription = "iaogpt-" + secrets.token_hex(8)
+        events: list[dict[str, Any]] = []
+        try:
+            async with websockets.connect(relay, open_timeout=timeout, close_timeout=2,
+                                          max_size=MAX_MANIFEST_BYTES) as ws:
+                await ws.send(json.dumps(["REQ", subscription, {
+                    "kinds": [30078], "#t": ["iaogpt-genesis"],
+                    "#d": [network_id()], "limit": 32,
+                }], separators=(",", ":")))
+                deadline = asyncio.get_running_loop().time() + timeout
+                while asyncio.get_running_loop().time() < deadline:
+                    remaining = max(0.1, deadline - asyncio.get_running_loop().time())
+                    raw = await asyncio.wait_for(ws.recv(), timeout=remaining)
+                    message = json.loads(raw)
+                    if isinstance(message, list) and len(message) >= 2:
+                        if message[0] == "EOSE" and message[1] == subscription:
+                            break
+                        if (message[0] == "EVENT" and message[1] == subscription
+                                and isinstance(message[2], dict)):
+                            events.append(message[2])
+                try:
+                    await ws.send(json.dumps(["CLOSE", subscription]))
+                except Exception:
+                    pass
+        except Exception:
+            return []
+        return events
+
+    batches = await asyncio.gather(*(read_relay(relay) for relay in relays), return_exceptions=True)
+    return [event for batch in batches if isinstance(batch, list) for event in batch]
+
+
+async def discover_genesis(relays: list[str], gateways: list[str],
+                           trusted_root_hex: str) -> dict[str, Any]:
+    events = await fetch_nostr_events(relays)
+    errors = []
+    for event in events:
+        if not verify_nostr_event(event):
+            continue
+        try:
+            announcement = json.loads(event["content"])
+            if (announcement.get("schema") != "iaogpt-genesis-announcement"
+                    or announcement.get("version") != 1
+                    or announcement.get("network_id") != network_id()):
+                continue
+            cid = announcement.get("manifest_cid")
+            digest = announcement.get("manifest_sha256")
+            if not isinstance(digest, str) or not _is_lower_hex(digest, 64):
+                continue
+            encoded = await asyncio.to_thread(fetch_ipfs_manifest, cid, gateways)
+            if hashlib.sha256(encoded).hexdigest() != digest:
+                continue
+            manifest = json.loads(encoded)
+            verify_manifest(manifest, trusted_root_hex)
+            if manifest.get("root_public_key") != announcement.get("root_public_key"):
+                continue
+            return {"manifest": manifest, "manifest_cid": cid,
+                    "manifest_sha256": digest, "source_event_id": event["id"]}
+        except Exception as exc:
+            errors.append(type(exc).__name__)
+    raise RuntimeError("NO_VALID_SIGNED_GENESIS_FOUND:" + ",".join(errors[:8]))
+
+
 def init_root(path: Path) -> None:
     if path.exists():
         raise FileExistsError("GENESIS_ROOT_ALREADY_EXISTS; refusing to overwrite")
