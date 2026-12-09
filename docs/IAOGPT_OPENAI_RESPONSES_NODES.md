@@ -77,9 +77,13 @@ reachable transport address. Public GPT consent is explicit and can be
 withdrawn by disabling the two public-peering flags.
 
 Optional hosted web search can be enabled on that node with
-`OPENAI_RESPONSES_WEB_SEARCH=true`. This is a provider-side tool, not a local
-IAOGPT function executor; local function calling and remote MCP execution
-remain disabled until separately implemented and reviewed.
+`OPENAI_RESPONSES_WEB_SEARCH=true`. The adapter also exposes the existing
+`knowledge.search` tool through Responses function calling when that
+read-only tool is registered locally. Arguments are schema-validated, output
+is verified against the local corpus, results are size-bounded, and the model
+cannot execute arbitrary code or invoke arbitrary tools. Mutating tools and
+remote MCP execution remain disabled pending separate authorization and
+security review.
 
 ## First external GPT nodes
 
