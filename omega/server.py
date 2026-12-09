@@ -141,6 +141,30 @@ def build_service(state_dir: Path, token_key: str, corpus_dir: Path, **kw: objec
     return OmegaService(store, reg, token_key, **kw)  # type: ignore[arg-type]
 
 
+def start_persistent_gpt_node(state_dir: Path) -> threading.Thread:
+    """Start the opt-in inbound GPT peer using the API node's durable state."""
+    os.environ["IAO_STATE_DIR"] = str(state_dir.resolve())
+
+    def run_node() -> None:
+        try:
+            from omega.libp2p_gpt_node import main as run_gpt_node
+            run_gpt_node()
+        except Exception as exc:
+            # Keep the HTTP control plane alive; never log secrets or prompts.
+            sys.stderr.write(json.dumps({
+                "event": "libp2p_gpt_node_failed",
+                "error_type": type(exc).__name__,
+            }) + chr(10))
+
+    thread = threading.Thread(
+        target=run_node,
+        name="iaogpt-libp2p-gpt-node",
+        daemon=True,
+    )
+    thread.start()
+    return thread
+
+
 def make_handler(svc: OmegaService, fed_node: Node | None = None) -> type[BaseHTTPRequestHandler]:
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -423,26 +447,7 @@ def main() -> None:
     if os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {
         "1", "true", "yes", "on",
     }:
-        os.environ["IAO_STATE_DIR"] = str(state.resolve())
-
-        def _run_persistent_gpt_node() -> None:
-            try:
-                from omega.libp2p_gpt_node import main as run_gpt_node
-                run_gpt_node()
-            except Exception as exc:
-                # Keep the HTTP control plane alive; report failure without
-                # leaking credentials, prompts, or exception details.
-                sys.stderr.write(json.dumps({
-                    "event": "libp2p_gpt_node_failed",
-                    "error_type": type(exc).__name__,
-                }) + chr(10))
-
-        gpt_node_thread = threading.Thread(
-            target=_run_persistent_gpt_node,
-            name="iaogpt-libp2p-gpt-node",
-            daemon=True,
-        )
-        gpt_node_thread.start()
+        start_persistent_gpt_node(state)
         sys.stderr.write(json.dumps({
             "event": "libp2p_gpt_node_starting",
             "state_dir": str(state.resolve()),
