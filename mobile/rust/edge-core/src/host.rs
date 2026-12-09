@@ -1480,7 +1480,10 @@ fn dial_provider_records(
     let records = swarm.behaviour().dht.store().providers(key);
     let mut dialable = HashSet::new();
     for record in records {
-        if !discovered.contains(&record.provider) {
+        if dialable.len() >= 16 {
+            break;
+        }
+        if record.provider == *swarm.local_peer_id() || !discovered.contains(&record.provider) {
             continue;
         }
         if swarm.is_connected(&record.provider) {
