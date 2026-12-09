@@ -9,6 +9,9 @@ from omega import federation_libp2p_llm
 
 def test_native_provider_requires_verified_consent_and_reasoning_capability(tmp_path, monkeypatch):
     monkeypatch.setenv("IAO_LIBP2P_CONSENT", "true")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CONSENT", "true")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_CPU_PERCENT", "10")
+    monkeypatch.setenv("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", "268435456")
     report = tmp_path / "report.json"
     report.write_text(json.dumps({
         "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
@@ -18,7 +21,7 @@ def test_native_provider_requires_verified_consent_and_reasoning_capability(tmp_
             "multiaddrs": ["/ip4/8.8.8.8/tcp/4001"],
             "status": "PROTOCOL_VERIFIED",
             "consent": True,
-            "negotiated_capabilities": ["llm.reasoning"],
+            "negotiated_capabilities": ["edge.resource.offer", "llm.reasoning"],
             "lease_expires_at": time.time() + 3600,
         }],
     }), encoding="utf-8")
