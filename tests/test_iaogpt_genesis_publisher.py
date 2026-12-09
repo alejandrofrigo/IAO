@@ -11,6 +11,8 @@ from tools.genesis.iaogpt_genesis import (
     network_id,
     verify_manifest,
     verify_nostr_event,
+    verify_peer_announcement,
+    _base58btc,
 )
 
 
@@ -84,3 +86,55 @@ def test_nostr_discovery_event_rejects_malformed_or_unsigned_payload():
         "created_at": 1, "kind": 30078, "tags": [["t", "iaogpt-genesis"]],
         "content": "{}",
     })
+
+
+def test_peer_announcement_binds_ed25519_peer_identity_and_multiaddr():
+    seed = bytes([27]) * 32
+    key = Ed25519PrivateKey.from_private_bytes(seed)
+    public = key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    protobuf = bytes([0x08, 0x01, 0x12, 0x20]) + public
+    peer_id = _base58btc(bytes([0x00, len(protobuf)]) + protobuf)
+    now = int(time.time())
+    body = {
+        "schema": "iaogpt-peer-announcement",
+        "version": 1,
+        "network_id": network_id(),
+        "protocol_version": "1.0",
+        "peer_id": peer_id,
+        "public_key": public.hex(),
+        "multiaddrs": [f"/ip4/8.8.8.8/tcp/4100/p2p/{peer_id}"],
+        "created_at": now - 1,
+        "expires_at": now + 600,
+        "remote_code_execution": False,
+        "private_data_access": False,
+    }
+    signature = key.sign(b"IAOGPT-PEER-ANNOUNCEMENT-V1\\0" + canonical_json(body))
+    announcement = {**body, "signature": signature.hex()}
+    assert verify_peer_announcement(announcement, network_id())
+    changed = dict(announcement)
+    changed["multiaddrs"] = [f"/ip4/1.1.1.1/tcp/4100/p2p/{peer_id}"]
+    assert not verify_peer_announcement(changed, network_id())
+    assert not verify_peer_announcement(announcement, "0" * 64)
+
+
+def test_peer_announcement_rejects_mismatched_peer_id():
+    key = Ed25519PrivateKey.from_private_bytes(bytes([28]) * 32)
+    public = key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    now = int(time.time())
+    body = {
+        "schema": "iaogpt-peer-announcement", "version": 1,
+        "network_id": network_id(), "protocol_version": "1.0",
+        "peer_id": "12D3KooWInvalidPeerId", "public_key": public.hex(),
+        "multiaddrs": ["/ip4/8.8.8.8/tcp/4100/p2p/12D3KooWInvalidPeerId"],
+        "created_at": now - 1, "expires_at": now + 600,
+        "remote_code_execution": False, "private_data_access": False,
+    }
+    signature = key.sign(b"IAOGPT-PEER-ANNOUNCEMENT-V1\\0" + canonical_json(body))
+    announcement = {**body, "signature": signature.hex()}
+    assert not verify_peer_announcement(announcement, network_id())
