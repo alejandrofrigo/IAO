@@ -732,6 +732,15 @@ async def request_reasoning(host: Any, peer_id: Any, key: Ed25519PrivateKey,
             raise ValueError(str(response.get("code", "P2P_REASONING_FAILED")))
         if response.get("request_id") != request_id:
             raise ValueError("P2P_REASONING_REQUEST_ID_MISMATCH")
+        verified_response = _verify_document(
+            response, expected_peer_id=_peer_text(peer_id),
+        )
+        if (verified_response["node_id"] != attestation["node_id"]
+                or verified_response["public_key"] != attestation["public_key"]
+                or verified_response["libp2p_peer_id"] != attestation["libp2p_peer_id"]):
+            raise ValueError("P2P_REASONING_RESPONSE_IDENTITY_MISMATCH")
+        if not isinstance(response.get("result"), str) or not response["result"].strip():
+            raise ValueError("P2P_REASONING_RESPONSE_INVALID")
         return {"attestation": attestation, "response": response}
     finally:
         try:
