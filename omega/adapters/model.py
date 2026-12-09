@@ -193,7 +193,7 @@ class OpenAIResponsesModelAdapter:
 
     def __init__(self, model_id: str, api_key: str, *, timeout: float = 30.0,
                  max_output_tokens: int = 1024, web_search: bool = False,
-                 tool_registry: Any = None) -> None:
+                 tool_registry: Any = None, tool_audit: Any = None) -> None:
         if not _MODEL_ID_RE.fullmatch(model_id):
             raise ValueError("MODEL_ID invalid")
         if not api_key or any(char.isspace() for char in api_key):
@@ -206,6 +206,7 @@ class OpenAIResponsesModelAdapter:
         self.max_output_tokens = max_output_tokens
         self.web_search = web_search
         self.tool_registry = tool_registry
+        self.tool_audit = tool_audit
 
     def _function_tool(self) -> dict[str, Any] | None:
         if self.tool_registry is None:
@@ -235,10 +236,27 @@ class OpenAIResponsesModelAdapter:
         spec = self.tool_registry.get("knowledge.search")
         if spec is None or spec.effect_class != "READ_ONLY":
             raise ValueError("TOOL_NOT_ALLOWED")
+        argument_digest = hashlib.sha256(
+            json.dumps(arguments, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        if self.tool_audit is not None:
+            self.tool_audit("GPT_TOOL_CALL_REQUESTED", {
+                "tool": "knowledge.search",
+                "arguments_sha256": argument_digest,
+            })
         validated = spec.validate_input(arguments)
         result = spec.run(validated)
         if spec.verify(result) != "PASS":
             raise ValueError("TOOL_RESULT_UNVERIFIED")
+        result_digest = hashlib.sha256(
+            json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        if self.tool_audit is not None:
+            self.tool_audit("GPT_TOOL_CALL_SUCCEEDED", {
+                "tool": "knowledge.search",
+                "arguments_sha256": argument_digest,
+                "result_sha256": result_digest,
+            })
         return result
 
     def __repr__(self) -> str:
@@ -300,7 +318,8 @@ class OpenAIResponsesModelAdapter:
         return self.chat_with_metadata(messages)["reply"]
 
 
-def adapter_from_env(env: dict[str, str], *, tool_registry: Any = None) -> ModelAdapter | None:
+def adapter_from_env(env: dict[str, str], *, tool_registry: Any = None,
+                     tool_audit: Any = None) -> ModelAdapter | None:
     """Build the explicitly selected model adapter; never expose credentials."""
     mode = env.get("MODEL_ADAPTER", "").strip().lower()
     legacy_provider = env.get("MODEL_PROVIDER", "").strip().lower()
@@ -338,6 +357,7 @@ def adapter_from_env(env: dict[str, str], *, tool_registry: Any = None) -> Model
             env.get("MODEL_ID", ""), provider_key,
             timeout=timeout, max_output_tokens=max_tokens,
             web_search=web_search, tool_registry=tool_registry,
+            tool_audit=tool_audit,
         )
     return HttpsModelAdapter(
         provider, env.get("MODEL_ID", ""), provider_key,
