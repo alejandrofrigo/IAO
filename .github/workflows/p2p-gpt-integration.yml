@@ -103,11 +103,29 @@ jobs:
 
           class ProviderModel:
               model_id = "IAOGPT-CI-Python-Provider"
+
+              def __init__(self):
+                  self.live_adapter = None
+                  api_key = os.environ.get("OPENAI_API_KEY", "")
+                  if api_key:
+                      from omega.adapters.model import OpenAIResponsesModelAdapter
+                      self.live_adapter = OpenAIResponsesModelAdapter(
+                          os.environ.get("IAOGPT_LIVE_MODEL_ID", "gpt-4.1-mini"),
+                          api_key,
+                          timeout=45,
+                          max_output_tokens=512,
+                      )
+                      self.model_id = "openai-responses:" + self.live_adapter.model_id
+
               def chat(self, messages):
+                  if self.live_adapter is not None:
+                      print("IAOGPT_LIVE_INFERENCE_PROVIDER=openai-responses", flush=True)
+                      return self.live_adapter.chat(messages)
                   assert messages == [{
                       "role": "user",
                       "content": "IAOGPT cross-runtime verification",
                   }]
+                  print("IAOGPT_LIVE_INFERENCE_SKIPPED_NO_OPENAI_API_KEY", flush=True)
                   return "IAOGPT_CROSS_RUNTIME_SIGNED_RESPONSE_OK"
 
           async def serve():
@@ -151,6 +169,8 @@ jobs:
           else:
               raise SystemExit("PYTHON_GPT_PROVIDER_START_TIMEOUT")
           PY
+          export OPENAI_API_KEY="${{ secrets.OPENAI_API_KEY }}"
+          export IAOGPT_LIVE_MODEL_ID="${{ vars.IAOGPT_LIVE_MODEL_ID || 'gpt-4.1-mini' }}"
           export IAO_GPT_INTEROP_PROBE=true
           export IAO_NODE_IDENTITY_SEED_HEX=69616f6770742d727573742d707974686f6e2d696e7465726f702d7631212121
           export IAO_GPT_INTEROP_PROVIDER_MULTIADDR="$(cat "$RUNNER_TEMP/iaogpt-provider-multiaddr")"
