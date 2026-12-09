@@ -34,10 +34,30 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Install Android NDK
+      - name: Configure Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: ndk;27.2.12479018
+      - name: Install Android NDK with download recovery
+        shell: bash
+        run: |
+          sdkmanager_path="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$sdkmanager_path" ]; then
+            sdkmanager_path="$(command -v sdkmanager)"
+          fi
+          installed=false
+          for attempt in 1 2 3 4 5; do
+            echo "Installing Android NDK (attempt $attempt/5)"
+            if "$sdkmanager_path" --install "ndk;27.2.12479018"; then
+              installed=true
+              break
+            fi
+            rm -rf "$ANDROID_HOME/ndk/27.2.12479018" "$ANDROID_HOME/.temp"
+            sleep $((attempt * 5))
+          done
+          if [ "$installed" != true ]; then
+            echo "ANDROID_NDK_INSTALL_FAILED_AFTER_RETRIES"
+            exit 1
+          fi
+          test -d "$ANDROID_HOME/ndk/27.2.12479018"
       - name: Install Rust host and Android targets
         uses: dtolnay/rust-toolchain@stable
         with:
