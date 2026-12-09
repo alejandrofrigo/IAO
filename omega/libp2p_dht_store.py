@@ -124,6 +124,7 @@ def install_durable_dht_stores(
     original_add_provider = provider.add_provider
 
     def bounded_add_provider(self: Any, key: bytes, peer_info: Any) -> None:
+        self.cleanup_expired()
         if not isinstance(key, bytes) or not 1 <= len(key) <= 128:
             raise ValueError("IAOGPT_DHT_PROVIDER_KEY_INVALID")
         addresses = list(getattr(peer_info, "addrs", []))
@@ -165,6 +166,10 @@ def install_durable_dht_stores(
     if evicted:
         provider._save()
     values.cleanup_expired()
+    # Rewrite both stores after pruning so startup recovery leaves a complete,
+    # permission-restricted snapshot even if the previous process was cut off.
+    provider._save()
+    values._save()
 
     return {
         "provider_records": provider.size(),
