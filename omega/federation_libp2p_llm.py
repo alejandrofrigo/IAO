@@ -7,13 +7,30 @@ from pathlib import Path
 
 MAX_PEERS = 64
 CAPABILITY = "llm.reasoning"
+OFFER_CAPABILITY = "edge.resource.offer"
+TRUTHY = {"1", "true", "yes", "on"}
+
+
+def _local_compute_limits() -> tuple[int, int] | None:
+    """Require a separate, explicit opt-in and operator-defined resource caps."""
+    if os.environ.get("IAO_LIBP2P_COMPUTE_CONSENT", "").strip().lower() not in TRUTHY:
+        return None
+    try:
+        cpu = int(os.environ.get("IAO_LIBP2P_COMPUTE_CPU_PERCENT", ""))
+        memory = int(os.environ.get("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", ""))
+    except (TypeError, ValueError):
+        return None
+    if not 1 <= cpu <= 100 or not 1 <= memory <= (1 << 40):
+        return None
+    return cpu, memory
+
 
 
 def providers(*, report_path: Path | None = None) -> list[dict]:
     """Expose only currently verified, consented peers advertising reasoning."""
-    if os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() not in {
-        "1", "true", "yes", "on",
-    }:
+    if os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() not in TRUTHY:
+        return []
+    if _local_compute_limits() is None:
         return []
     state = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao")).expanduser()
     report_path = report_path or (
@@ -41,7 +58,9 @@ def providers(*, report_path: Path | None = None) -> list[dict]:
         if (not isinstance(peer, dict)
                 or peer.get("status") != "PROTOCOL_VERIFIED"
                 or peer.get("consent") is not True
-                or CAPABILITY not in peer.get("negotiated_capabilities", [])
+                or not {CAPABILITY, OFFER_CAPABILITY}.issubset(
+                    set(peer.get("negotiated_capabilities", []))
+                )
                 or not isinstance(peer.get("peer_id"), str)
                 or not isinstance(peer.get("multiaddrs"), list)
                 or not peer.get("multiaddrs")):
@@ -72,10 +91,11 @@ def providers(*, report_path: Path | None = None) -> list[dict]:
 
 def request(provider: dict, messages: list[dict], timeout: float):
     """Send one bounded reasoning request over a mutually authenticated stream."""
-    if os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() not in {
-        "1", "true", "yes", "on",
-    }:
+    if os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() not in TRUTHY:
         raise RuntimeError("P2P_LOCAL_CONSENT_REQUIRED")
+    compute_limits = _local_compute_limits()
+    if compute_limits is None:
+        raise RuntimeError("P2P_LOCAL_COMPUTE_OPT_IN_REQUIRED")
     import trio
     from multiaddr import Multiaddr
     from libp2p import new_host
@@ -86,7 +106,8 @@ def request(provider: dict, messages: list[dict], timeout: float):
 
     from omega.federation_identity import load_or_create_key
     from omega.libp2p_discovery import _load_or_create_identity, _state_dir
-    from omega.libp2p_federation import request_reasoning
+    from omega.edge_admission import create_resource_offer
+    from omega.libp2p_gpt_client import request_admitted_reasoning
 
     state = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao")).expanduser()
     p2p_state = _state_dir()
@@ -114,6 +135,13 @@ def request(provider: dict, messages: list[dict], timeout: float):
     prompt = "\n\n".join(prompt_parts)[-15000:]
     if not prompt:
         raise ValueError("P2P_PROVIDER_PROMPT_EMPTY")
+    cpu_percent, memory_bytes = compute_limits
+    offer = create_resource_offer(
+        app_key, role="compute", memory_bytes=memory_bytes,
+        cpu_percent=cpu_percent, consent=True, compute_opt_in=True,
+        lease_seconds=600,
+    )
+    local_capabilities = [OFFER_CAPABILITY, CAPABILITY]
 
     async def exchange():
         host = new_host(key_pair=key_pair)
@@ -136,12 +164,12 @@ def request(provider: dict, messages: list[dict], timeout: float):
                             info.peer_id, info.addrs, 300,
                         )
                         await host.connect(info)
-                        response = await request_reasoning(
-                            host, info.peer_id, app_key, [CAPABILITY],
-                            prompt=prompt, model=provider["model"],
-                            capability=CAPABILITY, consent=True,
+                        response = await request_admitted_reasoning(
+                            host, info.peer_id, app_key, local_capabilities,
+                            offer=offer, prompt=prompt, model=provider["model"],
+                            consent=True,
                         )
-                    payload = response["response"]
+                    payload = response["reasoning"]["response"]
                     answer = payload.get("result")
                     if not isinstance(answer, str) or not answer.strip():
                         raise ValueError("P2P_REASONING_RESPONSE_EMPTY")
