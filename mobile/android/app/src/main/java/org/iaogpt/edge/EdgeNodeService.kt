@@ -96,22 +96,28 @@ class EdgeNodeService : Service() {
                 }
                 schedulePeerAdmissionSweep()
                 scheduleNetworkConsentExpiryCheck()
-                publishStatus(message = "Consentimiento de red firmado y verificado. Nodo P2P activo temporalmente; almacenamiento, CPU e inferencia desactivados.")
-                return START_NOT_STICKY
+                publishStatus(message = "Consentimiento de red firmado y verificado. Nodo P2P persistente durante la vigencia del permiso; almacenamiento, CPU e inferencia desactivados.")
+                return START_STICKY
             }
             ACTION_STATUS_QUERY -> {
                 if (nodeReady) {
-                    publishStatus()
-                    return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
-                }
-                if (participation.isOwnerConsentActive()) {
-                    if (!ensureNodeStarted(startId)) return START_STICKY
+                    if (!participation.isNetworkConsentActive()) {
+                        nodeReady = false
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        foregroundStarted = false
+                        stopSelf(startId)
+                        publishStatus(error = "EDGE_NETWORK_CONSENT_EXPIRED_OR_REVOKED")
+                        return START_NOT_STICKY
+                    }
                     publishStatus()
                     return START_STICKY
                 }
-                publishStatus(message = if (participation.isNetworkConsentActive())
-                    "Consentimiento de red válido; el nodo temporal no se restaura automáticamente. Pulsa aceptar para iniciarlo."
-                    else "Sin consentimiento activo; nodo detenido.")
+                if (participation.isOwnerConsentActive() || participation.isNetworkConsentActive()) {
+                    if (!ensureNodeStarted(startId)) return START_NOT_STICKY
+                    publishStatus()
+                    return START_STICKY
+                }
+                publishStatus(message = "Sin consentimiento firmado activo; nodo detenido.")
                 return START_NOT_STICKY
             }
             ACTION_BOOTSTRAP_PEERS -> {
@@ -130,7 +136,9 @@ class EdgeNodeService : Service() {
                 } catch (failure: Exception) {
                     publishStatus(error = failure.message ?: "EDGE_BOOTSTRAP_BATCH_FAILED")
                 }
-                return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
+                return if (EdgeServiceRecoveryPolicy.shouldStartSticky(
+                    participation.isOwnerConsentActive(), participation.isNetworkConsentActive()
+                )) START_STICKY else START_NOT_STICKY
             }
             ACTION_DIAL -> {
                 if (!participation.isNetworkConsentActive()) {
@@ -161,7 +169,9 @@ class EdgeNodeService : Service() {
                 } catch (failure: Exception) {
                     publishStatus(error = failure.message ?: "EDGE_DIAL_FAILED")
                 }
-                return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
+                return if (EdgeServiceRecoveryPolicy.shouldStartSticky(
+                    participation.isOwnerConsentActive(), participation.isNetworkConsentActive()
+                )) START_STICKY else START_NOT_STICKY
             }
             ACTION_STOP -> {
                 nodeReady = false
@@ -283,9 +293,10 @@ class EdgeNodeService : Service() {
     }
 
     /**
-     * A foreground user-initiated dial grants only transient network access.
-     * It never creates or restores a storage offer and is not sticky across
-     * process death. Storage remains disabled unless separately consented.
+     * A foreground user-initiated dial uses the already persisted, signed
+     * network-only lease. Android may restart the service while that lease is
+     * valid; this never creates or restores a storage offer. Storage and
+     * compute remain disabled unless separately consented.
      */
     private fun ensureNodeStartedForExplicitDial(startId: Int): Boolean {
         if (nodeReady) return true
@@ -310,6 +321,28 @@ class EdgeNodeService : Service() {
     }
 
     private fun restoreConsentedNode(startId: Int): Boolean {
+        if (EdgeServiceRecoveryPolicy.shouldRestoreNetworkOnly(
+                participation.isOwnerConsentActive(), participation.isNetworkConsentActive()
+            )) {
+            return runCatching {
+                if (!nodeReady) {
+                    transport.start()
+                    nodeReady = true
+                    acquireMdnsMulticastLock()
+                }
+                schedulePeerAdmissionSweep()
+                scheduleNetworkConsentExpiryCheck()
+                publishStatus(message = "Consentimiento de red firmado restaurado; nodo P2P activo sin almacenamiento, CPU ni inferencia.")
+                true
+            }.getOrElse {
+                nodeReady = false
+                publishStatus(error = "NETWORK_ONLY_NODE_RESTORE_FAILED: ${it.message ?: "unknown"}")
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                foregroundStarted = false
+                stopSelf(startId)
+                false
+            }
+        }
         if (!participation.isOwnerConsentActive()) {
             publishStatus(error = "No existe consentimiento firmado vigente; nodo detenido.")
             stopForeground(STOP_FOREGROUND_REMOVE)
