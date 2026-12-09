@@ -113,6 +113,40 @@ def _validate_bootstrap(values: Any) -> list[str]:
     return result
 
 
+def gpt_provider_content_id(network_id: str = "iaogpt-mainnet-v1") -> str:
+    """Stable DHT rendezvous key; provider records remain untrusted discovery hints."""
+    import hashlib
+    import re
+
+    if not isinstance(network_id, str) or not re.fullmatch(
+        r"[a-z0-9][a-z0-9._-]{2,63}", network_id
+    ):
+        raise ValueError("P2P_NETWORK_ID_INVALID")
+    return hashlib.sha256(
+        ("IAOGPT_GPT_PROVIDER_V1:" + network_id).encode("ascii")
+    ).hexdigest()
+
+
+async def find_gpt_providers(
+    dht: Any, network_id: str = "iaogpt-mainnet-v1", *, limit: int = 64,
+) -> list[dict[str, Any]]:
+    """Find advertised GPT-serving peer candidates; never authenticates/admit them."""
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_PEERS:
+        raise ValueError("P2P_PROVIDER_LIMIT_INVALID")
+    content_id = gpt_provider_content_id(network_id)
+    providers = await dht.find_providers(content_id)
+    records: dict[str, dict[str, Any]] = {}
+    peerstore = dht.host.get_peerstore()
+    for provider in providers[:limit]:
+        record = _peer_record(
+            provider.peer_id, peerstore.addrs(provider.peer_id)
+        )
+        if record:
+            record["source"] = "libp2p_kad_dht_gpt_provider"
+            records[record["peer_id"]] = record
+    return list(records.values())
+
+
 def _peer_record(peer_id: Any, addrs: Any) -> dict[str, Any] | None:
     try:
         pretty = peer_id.pretty()
