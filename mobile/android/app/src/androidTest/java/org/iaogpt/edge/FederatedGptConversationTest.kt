@@ -33,12 +33,17 @@ class FederatedGptConversationTest {
             ?: error("IAOGPT_ANDROID_LAUNCH_INTENT_MISSING")
         launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(launch)
-        assertTrue("IAOGPT Android UI did not appear", device.wait(
-            Until.hasObject(By.textContains("IAOGPT — nodo móvil descentralizado")), 20_000
-        ))
 
-        // Android 13+ may show the notification permission dialog before the owner action.
-        device.findObject(By.text("Allow"))?.click()
+        // Android 13+ displays a system notification-permission window on first launch.
+        // Dismiss it before searching the app window: UI Automator only queries the
+        // active system dialog while it is in front of the activity.
+        if (device.wait(Until.hasObject(By.text("Allow")), 5_000)) {
+            device.findObject(By.text("Allow"))?.click()
+        }
+        assertTrue(
+            "IAOGPT Android UI did not appear; foreground package=" + device.currentPackageName,
+            device.wait(Until.hasObject(By.textContains("nodo móvil descentralizado")), 30_000)
+        )
         val consentLabel = "Autorizo conexiones P2P"
         UiScrollable(UiSelector().scrollable(true))
             .scrollIntoView(UiSelector().textContains(consentLabel))
