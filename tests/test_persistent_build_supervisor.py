@@ -68,6 +68,22 @@ def test_supervisor_checkpoint_and_success(tmp_path) -> None:
     queue.close()
 
 
+def test_queue_requires_primary_authorization_when_configured(tmp_path) -> None:
+    queue = PersistentBuildQueue(
+        tmp_path / "build.sqlite3",
+        authorization_verifier=lambda digest, kind, payload: digest == "approved",
+    )
+    try:
+        queue.enqueue(kind="self_check", payload={}, authorization_digest="rejected")
+    except ValueError as exc:
+        assert str(exc) == "BUILD_AUTHORIZATION_NOT_AUTHORIZED"
+    else:
+        raise AssertionError("expected primary-device authorization rejection")
+    task_id = queue.enqueue(kind="self_check", payload={}, authorization_digest="approved")
+    assert queue.status(task_id)["state"] == "QUEUED"
+    queue.close()
+
+
 def test_supervisor_rejects_unbounded_concurrency(tmp_path) -> None:
     queue = PersistentBuildQueue(tmp_path / "build.sqlite3")
     try:
