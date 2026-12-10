@@ -102,6 +102,7 @@ class MainActivity : Activity() {
                 else -> "Participación desactivada. No se almacenan fragmentos ni se inicia el nodo P2P."
             }
         }
+        lateinit var refreshPeerStatus: () -> Unit
         val acceptNetworkOnly = Button(this).apply {
             text = "Aceptar participación de solo red P2P"
             setOnClickListener {
@@ -184,7 +185,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        fun refreshPeerStatus() {
+        refreshPeerStatus = {
             val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
                 ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
             if (participation.isNetworkConsentActive() && notificationsAllowed) {
