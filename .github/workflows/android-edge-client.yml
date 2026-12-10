@@ -7,7 +7,8 @@ on:
       - "tests/android_emulator_gpt_provider.py"
       - ".github/workflows/android-edge-client.yml"
   push:
-    branches: [main, 'feat/**', 'fix/**', 'fix-*']
+    # Feature branches are validated by pull_request; avoid duplicate emulator builds.
+    branches: [main]
     paths:
       - "mobile/android/**"
       - "mobile/rust/edge-core/**"
