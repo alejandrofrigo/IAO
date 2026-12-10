@@ -344,7 +344,8 @@ class MainActivity : Activity() {
         if (restored) {
             if (Build.VERSION.SDK_INT < 33 ||
                 ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
-                EdgeNodeService.start(this)
+                if (participation.isOwnerConsentActive()) EdgeNodeService.start(this)
+                else if (participation.isNetworkConsentActive()) EdgeNodeService.startNetworkOnly(this)
             } else {
                 refresh("Consentimiento anterior detectado. Concede permiso de notificaciones para reanudar el nodo visible.")
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
