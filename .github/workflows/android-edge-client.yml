@@ -173,10 +173,18 @@ jobs:
           IAO_ANDROID_GPT_MULTIADDR: ${{ env.IAO_ANDROID_GPT_MULTIADDR }}
         run: |
           set -euo pipefail
-          # Fail at AVD creation, not later with the misleading "Unknown AVD name".
+          # Keep avdmanager and emulator on the same explicit AVD home.
+          # Ubuntu's Android tools may resolve avdmanager under ~/.config/.android
+          # while emulator defaults to ~/.android, making a created AVD invisible.
+          avd_home="$HOME/.config/.android/avd"
+          mkdir -p "$avd_home"
+          export ANDROID_AVD_HOME="$avd_home"
           printf 'no\n' | avdmanager create avd --force --name iaogpt-api35 --package "system-images;android-35;google_apis;x86_64" --device pixel_2
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME"
           avdmanager list avd
-          emulator -list-avds | grep -Fxq iaogpt-api35
+          avd_list="$(emulator -list-avds)"
+          printf '%s\n' "$avd_list"
+          printf '%s\n' "$avd_list" | grep -Fxq iaogpt-api35
           adb start-server
           nohup emulator -avd iaogpt-api35 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none ${{ steps.android_acceleration.outputs.emulator_acceleration }} -no-snapshot -wipe-data > "$RUNNER_TEMP/iaogpt-emulator.log" 2>&1 < /dev/null &
           echo "$!" > "$RUNNER_TEMP/iaogpt-emulator.pid"
@@ -274,6 +282,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: iaogpt-android-emulator-diagnostics
-          path: ${{ runner.temp }}/iaogpt-android-diagnostics/diagnostics.txt
+          path: ${{ runner.temp }}/iaogpt-android-diagnostics/
           if-no-files-found: warn
           retention-days: 14
