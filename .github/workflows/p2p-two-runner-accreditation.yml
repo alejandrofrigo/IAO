@@ -1,0 +1,224 @@
+name: IAOGPT two-runner real P2P accreditation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'feat/**', 'fix/**', 'fix-*']
+    paths:
+      - "mobile/rust/edge-core/**"
+      - "omega/libp2p_federation.py"
+      - ".github/workflows/p2p-two-runner-accreditation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  provider-peer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Require authorized ephemeral tailnet credential
+        env:
+          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+        run: |
+          if [ -z "$TAILSCALE_AUTHKEY" ]; then
+            echo "P2P_DIGITAL_ACCREDITATION_BLOCKED: configure repository Actions secret TAILSCALE_AUTHKEY"
+            exit 1
+          fi
+      - name: Join independent peer overlay
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          hostname: iaogpt-p2p-peer-a
+          version: latest
+      - name: Start signed Python GPT provider and rendezvous endpoint
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,p2p]"
+          export IAO_PROVIDER_READY="$RUNNER_TEMP/provider.json"
+          export IAO_PROVIDER_TS_IP="$(tailscale ip -4)"
+          export IAO_PROVIDER_LOG="$RUNNER_TEMP/provider.log"
+          cat > "$RUNNER_TEMP/provider.py" <<'PY'
+          import json, os, trio
+          from multiaddr import Multiaddr
+          from libp2p import new_host
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          from omega.libp2p_federation import make_local_gpt_reasoning_handler, register_protocol
+
+          class ProviderModel:
+              model_id = "IAOGPT-TWO-RUNNER-P2P-TEST"
+              def chat(self, messages):
+                  expected = [{"role":"user","content":"IAOGPT independent runner peer verification"}]
+                  if messages != expected:
+                      raise ValueError("TWO_RUNNER_PROMPT_MISMATCH")
+                  return "IAOGPT_TWO_RUNNER_SIGNED_P2P_RESPONSE_OK"
+
+          async def serve():
+              host = new_host()
+              key = Ed25519PrivateKey.generate()
+              async with host.run(listen_addrs=[Multiaddr("/ip4/0.0.0.0/tcp/0")]):
+                  register_protocol(host, key, ["llm.reasoning"], consent=True,
+                      local_compute_opt_in=True,
+                      reasoning_handler=make_local_gpt_reasoning_handler(ProviderModel()))
+                  addrs = host.get_addrs()
+                  if not addrs:
+                      raise RuntimeError("TWO_RUNNER_PROVIDER_NO_LISTEN_ADDRESS")
+                  raw = str(addrs[0])
+                  port = raw.split("/tcp/",1)[1].split("/",1)[0]
+                  peer_id = str(host.get_id())
+                  advertised = f"/ip4/{os.environ['IAO_PROVIDER_TS_IP']}/tcp/{port}/p2p/{peer_id}"
+                  with open(os.environ["IAO_PROVIDER_READY"],"w",encoding="utf-8") as f:
+                      json.dump({"multiaddr":advertised,"peer_id":peer_id,
+                          "tailscale_ip":os.environ["IAO_PROVIDER_TS_IP"]},f)
+                  print("IAOGPT_TWO_RUNNER_PROVIDER_READY", advertised, flush=True)
+                  await trio.sleep_forever()
+          trio.run(serve)
+          PY
+          python "$RUNNER_TEMP/provider.py" > "$IAO_PROVIDER_LOG" 2>&1 &
+          echo $! > "$RUNNER_TEMP/provider.pid"
+          python - <<'PY'
+          import json, os, time
+          p=os.environ["IAO_PROVIDER_READY"]
+          deadline=time.monotonic()+60
+          while time.monotonic()<deadline:
+              if os.path.exists(p):
+                  break
+              time.sleep(.25)
+          else:
+              raise SystemExit("TWO_RUNNER_PROVIDER_START_TIMEOUT")
+          with open(p,encoding="utf-8") as f: print("Provider ready:",json.load(f))
+          PY
+          cat > "$RUNNER_TEMP/rendezvous.py" <<'PY'
+          import json, os
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+          ready=os.environ["IAO_PROVIDER_READY"]
+          result=os.environ["RUNNER_TEMP"]+"/consumer-result.json"
+          class Handler(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  if self.path!="/provider.json":
+                      self.send_error(404); return
+                  body=open(ready,"rb").read()
+                  self.send_response(200); self.send_header("Content-Type","application/json")
+                  self.send_header("Content-Length",str(len(body))); self.end_headers(); self.wfile.write(body)
+              def do_POST(self):
+                  if self.path!="/done":
+                      self.send_error(404); return
+                  size=int(self.headers.get("Content-Length","0"))
+                  data=self.rfile.read(min(size,8192))
+                  with open(result,"wb") as f: f.write(data)
+                  self.send_response(200); self.end_headers(); self.wfile.write(b"accepted")
+              def log_message(self,*args): pass
+          ThreadingHTTPServer(("0.0.0.0",8787),Handler).serve_forever()
+          PY
+          export IAO_PROVIDER_READY="$RUNNER_TEMP/provider.json"
+          python "$RUNNER_TEMP/rendezvous.py" &
+          echo $! > "$RUNNER_TEMP/rendezvous.pid"
+          echo "Provider public egress IP: $(curl -fsS https://api.ipify.org)"
+          echo "Provider Tailscale IP: $(tailscale ip -4)"
+          deadline=$((SECONDS+540))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            if [ -s "$RUNNER_TEMP/consumer-result.json" ]; then
+              cat "$RUNNER_TEMP/consumer-result.json"
+              python - <<'PY'
+          import json, os
+          with open(os.environ["RUNNER_TEMP"]+"/consumer-result.json",encoding="utf-8") as f: r=json.load(f)
+          with open(os.environ["IAO_PROVIDER_READY"],encoding="utf-8") as f: p=json.load(f)
+          assert r["marker"]=="IAOGPT_TWO_RUNNER_P2P_VERIFIED"
+          assert r["provider_peer_id"]==p["peer_id"]
+          assert r["consumer_tailscale_ip"]!=p["tailscale_ip"]
+          print("IAOGPT_TWO_RUNNER_P2P_VERIFIED")
+          PY
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "TWO_RUNNER_CONSUMER_RESULT_TIMEOUT"
+          cat "$IAO_PROVIDER_LOG"
+          exit 1
+      - name: Preserve peer accreditation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-two-runner-peer-a-evidence
+          path: |
+            ${{ runner.temp }}/provider.json
+            ${{ runner.temp }}/provider.log
+            ${{ runner.temp }}/consumer-result.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  consumer-peer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Require authorized ephemeral tailnet credential
+        env:
+          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+        run: |
+          if [ -z "$TAILSCALE_AUTHKEY" ]; then
+            echo "P2P_DIGITAL_ACCREDITATION_BLOCKED: configure repository Actions secret TAILSCALE_AUTHKEY"
+            exit 1
+          fi
+      - name: Join independent peer overlay
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          hostname: iaogpt-p2p-peer-b
+          version: latest
+      - name: Build Rust peer and perform authenticated remote inference exchange
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,p2p]"
+          cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node
+          ready=""
+          for attempt in $(seq 1 90); do
+            if ready="$(curl --connect-timeout 2 --max-time 4 -fsS http://iaogpt-p2p-peer-a:8787/provider.json 2>/dev/null)"; then
+              break
+            fi
+            sleep 2
+          done
+          test -n "$ready" || { echo "TWO_RUNNER_PROVIDER_RENDEZVOUS_UNREACHABLE"; exit 1; }
+          provider_multiaddr="$(python -c 'import json,sys; print(json.load(sys.stdin)["multiaddr"])' <<< "$ready")"
+          provider_peer_id="$(python -c 'import json,sys; print(json.load(sys.stdin)["peer_id"])' <<< "$ready")"
+          provider_tailscale_ip="$(python -c 'import json,sys; print(json.load(sys.stdin)["tailscale_ip"])' <<< "$ready")"
+          consumer_tailscale_ip="$(tailscale ip -4)"
+          consumer_public_ip="$(curl -fsS https://api.ipify.org)"
+          echo "Provider peer ID: $provider_peer_id"
+          echo "Provider Tailscale IP: $provider_tailscale_ip"
+          echo "Consumer Tailscale IP: $consumer_tailscale_ip"
+          echo "Consumer public egress IP: $consumer_public_ip"
+          test "$consumer_tailscale_ip" != "$provider_tailscale_ip"
+          export IAO_GPT_INTEROP_PROBE=true
+          export IAO_NODE_IDENTITY_SEED_HEX=69616f6770742d727573742d707974686f6e2d696e7465726f702d7631212121
+          export IAO_GPT_INTEROP_PROVIDER_MULTIADDR="$provider_multiaddr"
+          output="$(mobile/rust/edge-core/target/release/iaogpt-edge-node 2>&1)" || { printf '%s\n' "$output"; exit 1; }
+          printf '%s\n' "$output"
+          printf '%s\n' "$output" | grep -F "IAOGPT_CROSS_RUNTIME_GPT_VERIFIED"
+          printf '%s\n' "$output" | grep -F "$provider_peer_id"
+          python - <<'PY'
+          import json, os, urllib.request
+          result={"marker":"IAOGPT_TWO_RUNNER_P2P_VERIFIED",
+            "provider_peer_id":os.environ["PROVIDER_PEER_ID"],
+            "consumer_tailscale_ip":os.environ["CONSUMER_TS_IP"],
+            "consumer_public_ip":os.environ["CONSUMER_PUBLIC_IP"]}
+          req=urllib.request.Request("http://iaogpt-p2p-peer-a:8787/done",
+            data=json.dumps(result).encode(),headers={"Content-Type":"application/json"},method="POST")
+          with urllib.request.urlopen(req,timeout=10) as response:
+            assert response.status==200
+          print("IAOGPT_TWO_RUNNER_P2P_VERIFIED",json.dumps(result))
+          PY
+        env:
+          PROVIDER_PEER_ID: ${{ env.PROVIDER_PEER_ID }}
+          CONSUMER_TS_IP: ${{ env.CONSUMER_TS_IP }}
+          CONSUMER_PUBLIC_IP: ${{ env.CONSUMER_PUBLIC_IP }}
