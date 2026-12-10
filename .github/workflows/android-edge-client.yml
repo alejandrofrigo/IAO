@@ -113,7 +113,7 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           unzip -l "$APK" | grep -F "lib/arm64-v8a/libiaogpt_mobile_edge_core.so"
           unzip -l "$APK" | grep -F "lib/x86_64/libiaogpt_mobile_edge_core.so"
-      - name: Publish opt-in Android debug APK for physical-device qualification
+      - name: Publish Android debug APK artifact for digital emulator qualification
         uses: actions/upload-artifact@v4
         with:
           name: iaogpt-android-edge-debug
