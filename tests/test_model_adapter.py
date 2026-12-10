@@ -153,6 +153,28 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(payload["messages"][0]["role"], "system")
         self.assertEqual(payload["messages"][-1], {"role": "user", "content": "hi"})
 
+    def test_nvidia_nemotron_uses_fixed_nim_openai_compatible_endpoint(self) -> None:
+        seen: list = []  # type: ignore[type-arg]
+        adapter = adapter_from_env({
+            "MODEL_ADAPTER": "nvidia",
+            "MODEL_ID": "nvidia/nemotron-3-ultra-550b-a55b",
+            "NVIDIA_API_KEY": SECRET,
+        })
+        self.assertIsInstance(adapter, HttpsModelAdapter)
+        self.assertEqual(adapter._key, SECRET)
+        live_shape = HttpsModelAdapter(
+            "nvidia", "nvidia/nemotron-3-ultra-550b-a55b", SECRET, None,
+            fake(200, {"choices": [{"message": {"content": "Nemotron respondió"}}]}, seen),
+        )
+        self.assertEqual(live_shape.chat(MSG), "Nemotron respondió")
+        url, headers, payload, _timeout = seen[0]
+        self.assertEqual(url, "https://integrate.api.nvidia.com/v1/chat/completions")
+        self.assertEqual(headers["Authorization"], "Bearer " + SECRET)
+        self.assertEqual(payload["model"], "nvidia/nemotron-3-ultra-550b-a55b")
+        self.assertEqual(payload["messages"][0]["role"], "system")
+        self.assertEqual(payload["messages"][-1], {"role": "user", "content": "hi"})
+        self.assertNotIn(SECRET, repr(live_shape))
+
     def test_env_loader(self) -> None:
         self.assertIsNone(adapter_from_env({}))
         self.assertIsNone(adapter_from_env({"MODEL_PROVIDER": "disabled"}))

@@ -12,6 +12,10 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_settings({"APP_ENV": "prod-ish"})
 
+    def test_nvidia_provider_is_allowed(self) -> None:
+        s = load_settings({"MODEL_ADAPTER": "nvidia"})
+        self.assertEqual(s.model_adapter, "nvidia")
+
     def test_rejects_bad_port(self) -> None:
         with self.assertRaises(ValueError):
             load_settings({"PORT": "99999"})
