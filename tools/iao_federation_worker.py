@@ -84,7 +84,7 @@ def save_report(cycle, results):
         "cycle": cycle,
         "interval_seconds": INTERVAL,
         "results": results,
-        "continuous_discovery": True,
+        "continuous_discovery": True,\n        "libp2p_discovery_pipeline_scheduled": True,\n        "external_p2p_assimilation_verified": False,
         "identity_verification_attempted": True,
         "automatic_enrollment_enabled": bool(
             autojoin_report and autojoin_report.get("status") != "FEDERATION_POLICY_DISABLED"
@@ -131,6 +131,17 @@ def main():
             log(f"CYCLE={cycle} START")
 
             results = []
+            # Run the signed federation pipeline in the persistent worker.
+            # It performs the configured discovery cycle, including libp2p
+            # Kademlia inventory, and keeps raw P2P peers separate from HTTP
+            # federation candidates. Its own policy still controls admission.
+            results.append(run_engine(
+                "SIGNED_P2P_FEDERATION_PIPELINE",
+                ["tools/iao_federation_autonomous.py"],
+            ))
+            if STOP:
+                break
+
             results.append(run_engine(
                 "FEDERATION_DISCOVERY_AND_AUTOJOIN",
                 ["tools/iao_federation_autojoin.py", "--once"],
