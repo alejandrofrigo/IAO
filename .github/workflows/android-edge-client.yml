@@ -16,6 +16,9 @@ on:
       - ".github/workflows/android-edge-client.yml"
 permissions:
   contents: read
+concurrency:
+  group: iaogpt-android-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 jobs:
   android:
     runs-on: ubuntu-24.04
@@ -148,7 +151,7 @@ jobs:
           arch: x86_64
           # Avoid the runner's post-boot input/keyevent calls: on TCG-only hosted runners
           # they can hit a transient ADB broken pipe immediately after sys.boot_completed.
-          disable-animations: false
+          disable-animations: true
           emulator-boot-timeout: 1200
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none ${{ steps.android_acceleration.outputs.emulator_acceleration }} -no-snapshot -wipe-data
           force-avd-creation: true
