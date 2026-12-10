@@ -228,6 +228,12 @@ class EdgeAdmissionRegistry:
         if status == "ACTIVE_LIMITED" and row["lease_expires_at"] <= current:
             status = "EXPIRED"
         offer = json.loads(row["offer_json"])
-        return {"node_id": row["node_id"], "role": row["role"], "status": status,
-                "lease_expires_at": row["lease_expires_at"],
-                "granted_resources": verify_resource_offer(offer, now=min(current, row["lease_expires_at"] - 1)).get("granted_resources", {})}
+        verified = verify_resource_offer(
+            offer, now=min(current, row["lease_expires_at"] - 1)
+        )
+        return {
+            "node_id": row["node_id"], "role": row["role"], "status": status,
+            "lease_expires_at": row["lease_expires_at"],
+            "compute_opt_in": verified.get("compute_opt_in") is True,
+            "granted_resources": verified.get("granted_resources", {}),
+        }

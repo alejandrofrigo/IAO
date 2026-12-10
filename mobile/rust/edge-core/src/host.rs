@@ -18,7 +18,10 @@ use crate::{
 use futures::StreamExt;
 use libp2p::{
     autonat, dcutr, identify, identity, kad, mdns, noise, ping, relay, request_response,
-    swarm::{NetworkBehaviour, SwarmEvent},
+    swarm::{
+        dial_opts::{DialOpts, PeerCondition},
+        NetworkBehaviour, SwarmEvent,
+    },
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
 use std::path::PathBuf;
@@ -53,7 +56,7 @@ enum HostCommand {
         reply: mpsc::SyncSender<Result<(String, serde_json::Value), ()>>,
     },
     FindProviders {
-        key: String,
+        key: Vec<u8>,
         reply: mpsc::SyncSender<Result<Vec<String>, ()>>,
     },
     Reannounce,
@@ -373,6 +376,26 @@ impl EdgeNode {
     }
 
     /// Find authenticated libp2p providers advertising a manifest shard in the DHT.
+    /// Discover untrusted GPT provider candidates using the same rendezvous key as Python.
+    /// Discovery never authenticates or admits a peer; request_gpt_reasoning verifies its signed response.
+    pub fn find_gpt_providers(&self, network_id: String) -> Result<Vec<String>, EdgeNodeError> {
+        let key = gpt_provider_content_key(&network_id)?;
+        let tx = {
+            let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+            state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
+        };
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        tx.send(HostCommand::FindProviders {
+            key,
+            reply: reply_tx,
+        })
+        .map_err(|_| EdgeNodeError::DialFailed)?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|_| EdgeNodeError::DialFailed)?
+            .map_err(|_| EdgeNodeError::DialFailed)
+    }
+
     pub fn find_shard_providers(
         &self,
         manifest_id: String,
@@ -387,7 +410,7 @@ impl EdgeNode {
         };
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         tx.send(HostCommand::FindProviders {
-            key: shard_provider_key(&manifest_id, shard_index),
+            key: shard_provider_key(&manifest_id, shard_index).into_bytes(),
             reply: reply_tx,
         })
         .map_err(|_| EdgeNodeError::DialFailed)?;
@@ -433,28 +456,67 @@ impl EdgeNode {
             Some(libp2p::multiaddr::Protocol::P2p(peer)) => peer.to_string(),
             _ => return Err(EdgeNodeError::InvalidMultiaddr),
         };
-        self.dial(address.to_string())?;
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while Instant::now() < deadline {
-            if self.status().connected_peer_ids.contains(&peer_id) {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_err(|_| EdgeNodeError::DialFailed)?;
-                let issued_at = now.as_secs() as i64;
-                let mut digest = sha2::Sha256::new();
-                use sha2::Digest;
-                digest.update(b"IAOGPT-ADMISSION-NONCE-V1\0");
-                digest.update(self.identity_seed.as_slice());
-                digest.update(peer_id.as_bytes());
-                digest.update(now.as_nanos().to_be_bytes());
-                let nonce = digest
-                    .finalize()
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect::<String>();
-                return self.authenticate_peer_identity(peer_id, network_id, nonce, issued_at);
+        // Connection establishment can race request-response substream negotiation,
+        // and a remote peer can close the first transport while parallel discovery
+        // paths are converging. Retry the signed challenge on a fresh dial rather
+        // than treating a transient transport close as a permanent admission failure.
+        for attempt in 0..4u32 {
+            if let Err(error) = self.dial(address.to_string()) {
+                if attempt < 3 {
+                    eprintln!(
+                        "IAOGPT_ADMISSION_DIAL_RETRY peer={} attempt={} error={:?}",
+                        peer_id,
+                        attempt + 1,
+                        error
+                    );
+                    thread::sleep(Duration::from_millis(150 * (attempt + 1) as u64));
+                    continue;
+                }
+                return Err(error);
             }
-            thread::sleep(Duration::from_millis(25));
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while Instant::now() < deadline {
+                if self.status().connected_peer_ids.contains(&peer_id) {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_err(|_| EdgeNodeError::DialFailed)?;
+                    let issued_at = now.as_secs() as i64;
+                    let mut digest = sha2::Sha256::new();
+                    use sha2::Digest;
+                    digest.update(b"IAOGPT-ADMISSION-NONCE-V1\0");
+                    digest.update(self.identity_seed.as_slice());
+                    digest.update(peer_id.as_bytes());
+                    digest.update(now.as_nanos().to_be_bytes());
+                    let nonce = digest
+                        .finalize()
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>();
+                    match self.authenticate_peer_identity(
+                        peer_id.clone(),
+                        network_id.clone(),
+                        nonce,
+                        issued_at,
+                    ) {
+                        Ok(descriptor) => return Ok(descriptor),
+                        Err(error) if attempt < 3 => {
+                            eprintln!(
+                                "IAOGPT_ADMISSION_RETRY peer={} attempt={} error={:?}",
+                                peer_id,
+                                attempt + 1,
+                                error
+                            );
+                            thread::sleep(Duration::from_millis(150 * (attempt + 1) as u64));
+                            break;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            if attempt == 3 {
+                return Err(EdgeNodeError::DialFailed);
+            }
         }
         Err(EdgeNodeError::DialFailed)
     }
@@ -517,6 +579,216 @@ impl EdgeNode {
         Ok(descriptor.to_owned())
     }
 
+    /// Request GPT reasoning from an authenticated Python/libp2p federation peer.
+    /// The signed one-shot envelope is wire-compatible with the Python stream handler.
+    pub fn request_gpt_reasoning(
+        &self,
+        peer_id: String,
+        prompt: String,
+        model: String,
+    ) -> Result<String, EdgeNodeError> {
+        use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+        use sha2::{Digest, Sha256};
+        use std::collections::BTreeMap;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let prompt = prompt.trim();
+        if peer_id.is_empty() || prompt.is_empty() || prompt.len() > 16000 || model.len() > 120 {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let seed: Zeroizing<[u8; 32]> = Zeroizing::new(
+            self.identity_seed
+                .as_slice()
+                .try_into()
+                .map_err(|_| EdgeNodeError::InvalidIdentitySeed)?,
+        );
+        let signing_key = SigningKey::from_bytes(&*seed);
+        let public_key = signing_key.verifying_key().to_bytes();
+        let mut transport_seed = *seed;
+        let transport_key_result = identity::Keypair::ed25519_from_bytes(&mut transport_seed);
+        transport_seed.zeroize();
+        let transport_key = transport_key_result.map_err(|_| EdgeNodeError::InvalidIdentitySeed)?;
+        let local_peer_id = transport_key.public().to_peer_id().to_string();
+        let running_peer_id = self
+            .state
+            .lock()
+            .map_err(|_| EdgeNodeError::NotRunning)?
+            .peer_id
+            .clone();
+        if running_peer_id != local_peer_id {
+            return Err(EdgeNodeError::DialFailed);
+        }
+
+        let mut nonce = [0u8; 32];
+        let mut request_id_bytes = [0u8; 16];
+        getrandom::getrandom(&mut nonce).map_err(|_| EdgeNodeError::DialFailed)?;
+        getrandom::getrandom(&mut request_id_bytes).map_err(|_| EdgeNodeError::DialFailed)?;
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| EdgeNodeError::DialFailed)?
+            .as_secs() as i64;
+        let digest = Sha256::digest(public_key);
+        let mut request = BTreeMap::<String, serde_json::Value>::new();
+        request.insert("type".into(), serde_json::json!("reasoning.request"));
+        request.insert("protocol".into(), serde_json::json!("iaogpt-federation"));
+        request.insert("version".into(), serde_json::json!(1));
+        request.insert(
+            "node_id".into(),
+            serde_json::json!(hex_encode(&digest[..8])),
+        );
+        request.insert(
+            "public_key".into(),
+            serde_json::json!(hex_encode(&public_key)),
+        );
+        request.insert("libp2p_peer_id".into(), serde_json::json!(local_peer_id));
+        request.insert("nonce".into(), serde_json::json!(hex_encode(&nonce)));
+        request.insert("timestamp".into(), serde_json::json!(timestamp));
+        request.insert("consent".into(), serde_json::json!(true));
+        request.insert("capabilities".into(), serde_json::json!(["llm.reasoning"]));
+        request.insert("lease_seconds".into(), serde_json::json!(3600));
+        request.insert(
+            "request_id".into(),
+            serde_json::json!(hex_encode(&request_id_bytes)),
+        );
+        request.insert("capability".into(), serde_json::json!("llm.reasoning"));
+        request.insert("prompt".into(), serde_json::json!(prompt));
+        request.insert("model".into(), serde_json::json!(model));
+        let canonical = serde_json::to_vec(&request).map_err(|_| EdgeNodeError::DialFailed)?;
+        let mut signed_payload = b"IAOGPT_LIBP2P_FEDERATION_V1\0".to_vec();
+        signed_payload.extend_from_slice(&canonical);
+        let request_signature = signing_key.sign(&signed_payload);
+        request.insert(
+            "signature".into(),
+            serde_json::json!(hex_encode(&request_signature.to_bytes())),
+        );
+
+        let request_json =
+            serde_json::to_string(&request).map_err(|_| EdgeNodeError::DialFailed)?;
+        let envelope_json = self.request_peer(peer_id.clone(), request_json)?;
+        let envelope: serde_json::Value =
+            serde_json::from_str(&envelope_json).map_err(|_| EdgeNodeError::DialFailed)?;
+        let authenticated_peer_id = envelope
+            .get("peer_id")
+            .and_then(|value| value.as_str())
+            .ok_or(EdgeNodeError::DialFailed)?;
+        if authenticated_peer_id != peer_id {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let response_signed = envelope
+            .get("response")
+            .cloned()
+            .ok_or(EdgeNodeError::DialFailed)?;
+        let mut response_unsigned = response_signed.clone();
+        let signature_hex = response_unsigned
+            .as_object_mut()
+            .and_then(|object| object.remove("signature"))
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .ok_or(EdgeNodeError::DialFailed)?;
+        let response_canonical =
+            serde_json::to_vec(&response_unsigned).map_err(|_| EdgeNodeError::DialFailed)?;
+        let response_object = response_unsigned
+            .as_object()
+            .ok_or(EdgeNodeError::DialFailed)?;
+        let public_hex = response_object
+            .get("public_key")
+            .and_then(|value| value.as_str())
+            .ok_or(EdgeNodeError::DialFailed)?;
+        let provider_public: [u8; 32] = hex_decode(public_hex)?;
+        let signature_bytes: [u8; 64] = hex_decode(&signature_hex)?;
+        let verifying_key =
+            VerifyingKey::from_bytes(&provider_public).map_err(|_| EdgeNodeError::DialFailed)?;
+        let mut response_payload = b"IAOGPT_LIBP2P_FEDERATION_V1\0".to_vec();
+        response_payload.extend_from_slice(&response_canonical);
+        verifying_key
+            .verify(&response_payload, &Signature::from_bytes(&signature_bytes))
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+
+        let provider_digest = Sha256::digest(provider_public);
+        let expected_provider_node_id = hex_encode(&provider_digest[..8]);
+        let response_peer_id = response_object
+            .get("libp2p_peer_id")
+            .and_then(|value| value.as_str());
+        let response_node_id = response_object
+            .get("node_id")
+            .and_then(|value| value.as_str());
+        let response_request_id = response_object
+            .get("request_id")
+            .and_then(|value| value.as_str());
+        let response_request_nonce = response_object
+            .get("request_nonce")
+            .and_then(|value| value.as_str());
+        let expected_request_nonce = request.get("nonce").and_then(|value| value.as_str());
+        let response_nonce = response_object
+            .get("nonce")
+            .and_then(|value| value.as_str())
+            .ok_or(EdgeNodeError::DialFailed)?;
+        let _: [u8; 32] = hex_decode(response_nonce)?;
+        let response_timestamp = response_object
+            .get("timestamp")
+            .and_then(|value| value.as_i64())
+            .ok_or(EdgeNodeError::DialFailed)?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| EdgeNodeError::DialFailed)?
+            .as_secs() as i64;
+        if response_object
+            .get("protocol")
+            .and_then(|value| value.as_str())
+            != Some("iaogpt-federation")
+            || response_object
+                .get("version")
+                .and_then(|value| value.as_u64())
+                != Some(1)
+            || response_peer_id != Some(authenticated_peer_id)
+            || response_node_id != Some(expected_provider_node_id.as_str())
+            || response_request_id != request.get("request_id").and_then(|value| value.as_str())
+            || response_request_nonce != expected_request_nonce
+            || response_timestamp.abs_diff(now) > 180
+        {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        // Persist the peer address only after the signed response is bound to
+        // the exact authenticated transport PeerID and this request nonce.
+        let admit_tx = {
+            let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+            state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
+        };
+        admit_tx
+            .send(HostCommand::AdmitPeer(authenticated_peer_id.to_owned()))
+            .map_err(|_| EdgeNodeError::DialFailed)?;
+
+        match response_object.get("type").and_then(|value| value.as_str()) {
+            Some("reasoning.response") => {
+                if response_object
+                    .get("consent")
+                    .and_then(|value| value.as_bool())
+                    != Some(true)
+                    || !response_object
+                        .get("capabilities")
+                        .and_then(|value| value.as_array())
+                        .map(|values| {
+                            values
+                                .iter()
+                                .any(|value| value.as_str() == Some("llm.reasoning"))
+                        })
+                        .unwrap_or(false)
+                {
+                    return Err(EdgeNodeError::DialFailed);
+                }
+                let result = response_object
+                    .get("result")
+                    .and_then(|value| value.as_str())
+                    .ok_or(EdgeNodeError::DialFailed)?;
+                if result.is_empty() || result.len() > 24000 {
+                    return Err(EdgeNodeError::DialFailed);
+                }
+            }
+            Some("reasoning.error") => return Err(EdgeNodeError::DialFailed),
+            _ => return Err(EdgeNodeError::DialFailed),
+        }
+        serde_json::to_string(&response_signed).map_err(|_| EdgeNodeError::DialFailed)
+    }
+
     fn request_peer(&self, peer_id: String, request_json: String) -> Result<String, EdgeNodeError> {
         let request: serde_json::Value =
             serde_json::from_str(&request_json).map_err(|_| EdgeNodeError::DialFailed)?;
@@ -532,7 +804,7 @@ impl EdgeNode {
         })
         .map_err(|_| EdgeNodeError::DialFailed)?;
         let response = reply_rx
-            .recv_timeout(Duration::from_secs(45))
+            .recv_timeout(Duration::from_secs(80))
             .map_err(|_| EdgeNodeError::DialFailed)?
             .map_err(|_| EdgeNodeError::DialFailed)?;
         let (authenticated_peer_id, response) = response;
@@ -1160,6 +1432,33 @@ fn discovered_peer_address(address: &Multiaddr, peer_id: &PeerId) -> Option<Stri
     is_persistable_bootstrap_address(&canonical).then_some(canonical)
 }
 
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
+}
+
+fn hex_decode<const N: usize>(value: &str) -> Result<[u8; N], EdgeNodeError> {
+    if value.len() != N * 2 {
+        return Err(EdgeNodeError::DialFailed);
+    }
+    let mut output = [0u8; N];
+    for (index, chunk) in value.as_bytes().chunks_exact(2).enumerate() {
+        let high = (chunk[0] as char)
+            .to_digit(16)
+            .ok_or(EdgeNodeError::DialFailed)? as u8;
+        let low = (chunk[1] as char)
+            .to_digit(16)
+            .ok_or(EdgeNodeError::DialFailed)? as u8;
+        output[index] = (high << 4) | low;
+    }
+    Ok(output)
+}
+
 fn load_bootstrap_cache(path: &PathBuf) -> Vec<String> {
     if fs::metadata(path)
         .map(|metadata| metadata.len() > 16_384)
@@ -1285,6 +1584,91 @@ fn write_bootstrap_cache(path: &PathBuf, addresses: &[String]) -> bool {
     fs::rename(&temp_path, path).is_ok()
 }
 
+fn reannounce_local_provider(swarm: &mut Swarm<EdgeBehaviour>, key: kad::RecordKey) {
+    use libp2p::kad::store::RecordStore;
+
+    // A persisted local provider record makes start_providing report
+    // AlreadyProviding after restart, which does not necessarily republish it
+    // to the current routing table. Remove only this node's local lease first,
+    // then publish it again to the peers currently reachable in the DHT.
+    let local_peer = swarm.local_peer_id().clone();
+    swarm
+        .behaviour_mut()
+        .dht
+        .store_mut()
+        .remove_provider(&key, &local_peer);
+    let _ = swarm.behaviour_mut().dht.start_providing(key);
+}
+
+fn dial_provider_records(
+    swarm: &mut Swarm<EdgeBehaviour>,
+    key: &kad::RecordKey,
+    discovered: &HashSet<PeerId>,
+) -> HashSet<PeerId> {
+    use libp2p::kad::store::RecordStore;
+
+    // Provider records are untrusted hints. Only dial globally routable addresses;
+    // the signed GPT response is still required before the peer is admitted.
+    let records = swarm.behaviour_mut().dht.store_mut().providers(key);
+    let mut dialable = HashSet::new();
+    for record in records {
+        if dialable.len() >= 16 {
+            break;
+        }
+        if &record.provider == swarm.local_peer_id() || !discovered.contains(&record.provider) {
+            continue;
+        }
+        if swarm.is_connected(&record.provider) {
+            dialable.insert(record.provider.clone());
+            continue;
+        }
+        let mut addresses = Vec::new();
+        for advertised in record.addresses {
+            let Some(canonical) = discovered_peer_address(&advertised, &record.provider) else {
+                continue;
+            };
+            let Some((transport, _)) = canonical.rsplit_once("/p2p/") else {
+                continue;
+            };
+            let Ok(address) = Multiaddr::from_str(transport) else {
+                continue;
+            };
+            if !addresses.contains(&address) {
+                addresses.push(address);
+            }
+        }
+        if !addresses.is_empty() {
+            let provider = record.provider.clone();
+            let options = DialOpts::peer_id(provider.clone())
+                .condition(PeerCondition::DisconnectedAndNotDialing)
+                .addresses(addresses)
+                .build();
+            let _ = swarm.dial(options);
+            dialable.insert(provider);
+        }
+    }
+    dialable
+}
+
+fn gpt_provider_content_key(network_id: &str) -> Result<Vec<u8>, EdgeNodeError> {
+    let bytes = network_id.as_bytes();
+    if !(3..=64).contains(&bytes.len())
+        || !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit()
+        || !bytes[1..].iter().all(|byte| {
+            byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || *byte == b'.'
+                || *byte == b'_'
+                || *byte == b'-'
+        })
+    {
+        return Err(EdgeNodeError::DialFailed);
+    }
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("IAOGPT_GPT_PROVIDER_V1:{network_id}").as_bytes());
+    Ok(digest.to_vec())
+}
+
 fn shard_provider_key(manifest_id: &str, shard_index: u32) -> String {
     format!("/iao/shard/{manifest_id}/{shard_index}")
 }
@@ -1297,6 +1681,24 @@ fn decode_hex_key(value: &str) -> Option<Vec<u8>> {
         .step_by(2)
         .map(|i| u8::from_str_radix(&value[i..i + 2], 16).ok())
         .collect()
+}
+
+fn dial_peer_once(swarm: &mut Swarm<EdgeBehaviour>, address: Multiaddr) {
+    let peer_id = address.iter().last().and_then(|protocol| match protocol {
+        libp2p::multiaddr::Protocol::P2p(peer_id) => Some(peer_id),
+        _ => None,
+    });
+    if let Some(peer_id) = peer_id {
+        let mut transport_address = address;
+        let _ = transport_address.pop();
+        let options = DialOpts::peer_id(peer_id)
+            .condition(PeerCondition::DisconnectedAndNotDialing)
+            .addresses(vec![transport_address])
+            .build();
+        let _ = swarm.dial(options);
+    } else {
+        let _ = swarm.dial(address);
+    }
 }
 
 fn build_swarm(
@@ -1378,7 +1780,8 @@ fn build_swarm(
                         StreamProtocol::new(EDGE_FEDERATION_PROTOCOL),
                         request_response::ProtocolSupport::Full,
                     )],
-                    request_response::Config::default(),
+                    request_response::Config::default()
+                        .with_request_timeout(Duration::from_secs(75)),
                 ),
             }
         })
@@ -1449,6 +1852,7 @@ async fn run_swarm(
     // Kademlia streams provider results across progress events; retain them
     // until the query reaches its terminal event.
     let mut provider_results: HashMap<kad::QueryId, HashSet<PeerId>> = HashMap::new();
+    let mut provider_query_keys: HashMap<kad::QueryId, kad::RecordKey> = HashMap::new();
     let mut bootstrap_retry_states: HashMap<String, BootstrapRetryState> = HashMap::new();
     // Identify data is only a discovery hint. Keep it volatile until the
     // peer completes the IAOGPT network-bound Ed25519 challenge.
@@ -1471,7 +1875,7 @@ async fn run_swarm(
                         }
                     }
                     Some(HostCommand::Dial(address)) => {
-                        if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
+                        if let Ok(address) = Multiaddr::from_str(&address) { dial_peer_once(&mut swarm, address); }
                     }
                     Some(HostCommand::Bootstrap(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) {
@@ -1484,7 +1888,7 @@ async fn run_swarm(
                                     }
                                 }
                             }
-                            let _ = swarm.dial(address);
+                            dial_peer_once(&mut swarm, address);
                             bootstrap_retry_states
                                 .entry(canonical)
                                 .or_insert_with(|| BootstrapRetryState::after_attempt(Instant::now()));
@@ -1509,16 +1913,18 @@ async fn run_swarm(
                                         let key = kad::RecordKey::new(
                                             &shard_provider_key(&manifest_id, shard_index)
                                         );
-                                        let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                        reannounce_local_provider(&mut swarm, key);
                                     }
                                 }
                             }
                         }
                     }
                     Some(HostCommand::FindProviders { key, reply }) => {
-                        let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
+                        let record_key = kad::RecordKey::new(&key);
+                        let query = swarm.behaviour_mut().dht.get_providers(record_key.clone());
                         provider_queries.insert(query, reply);
                         provider_results.insert(query, HashSet::new());
+                        provider_query_keys.insert(query, record_key);
                     }
                 }
             }
@@ -1572,7 +1978,7 @@ async fn run_swarm(
             }
         }
         if let Ok(address) = Multiaddr::from_str(cached) {
-            let _ = swarm.dial(address);
+            dial_peer_once(&mut swarm, address);
         }
     }
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
@@ -1619,7 +2025,7 @@ async fn run_swarm(
                         }
                     }
                     if let Ok(address) = Multiaddr::from_str(&discovered) {
-                        let _ = swarm.dial(address);
+                        dial_peer_once(&mut swarm, address);
                         if let Some(state) = bootstrap_retry_states.get_mut(&discovered) {
                             state.defer_after_failure(now);
                         }
@@ -1639,7 +2045,7 @@ async fn run_swarm(
                 let mut attempted_dial = false;
                 for cached in due {
                     if let Ok(address) = Multiaddr::from_str(&cached) {
-                        let _ = swarm.dial(address);
+                        dial_peer_once(&mut swarm, address);
                         attempted_dial = true;
                     }
                     if let Some(state) = bootstrap_retry_states.get_mut(&cached) {
@@ -1660,7 +2066,7 @@ async fn run_swarm(
                         if let Ok(shards) = store.verified_shards(&config.trusted_manifest_key) {
                             for (manifest_id, shard_index) in shards {
                                 let key = kad::RecordKey::new(&shard_provider_key(&manifest_id, shard_index));
-                                let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                reannounce_local_provider(&mut swarm, key);
                             }
                         }
                     }
@@ -1670,7 +2076,7 @@ async fn run_swarm(
                 match command {
                     Some(HostCommand::Stop) | None => break,
                     Some(HostCommand::Dial(address)) => {
-                        if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
+                        if let Ok(address) = Multiaddr::from_str(&address) { dial_peer_once(&mut swarm, address); }
                     }
                     Some(HostCommand::Bootstrap(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) {
@@ -1697,7 +2103,7 @@ async fn run_swarm(
                                     }
                                 }
                             }
-                            let _ = swarm.dial(address);
+                            dial_peer_once(&mut swarm, address);
                         }
                     }
                     Some(HostCommand::EnableRelay(address)) => {
@@ -1748,16 +2154,18 @@ async fn run_swarm(
                                 if let Ok(shards) = store.verified_shards(&config.trusted_manifest_key) {
                                     for (manifest_id, shard_index) in shards {
                                         let key = kad::RecordKey::new(&shard_provider_key(&manifest_id, shard_index));
-                                        let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                        reannounce_local_provider(&mut swarm, key);
                                     }
                                 }
                             }
                         }
                     }
                     Some(HostCommand::FindProviders { key, reply }) => {
-                        let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
+                        let record_key = kad::RecordKey::new(&key);
+                        let query = swarm.behaviour_mut().dht.get_providers(record_key.clone());
                         provider_queries.insert(query, reply);
                         provider_results.insert(query, HashSet::new());
+                        provider_query_keys.insert(query, record_key);
                     }
                 }
             }
@@ -1770,12 +2178,14 @@ async fn run_swarm(
                         for (peer, address) in peers {
                             if peer == local_peer_id { continue; }
                             let address = address.with(libp2p::multiaddr::Protocol::P2p(peer));
-                            let _ = swarm.dial(address);
+                            eprintln!("IAOGPT_MDNS_DISCOVERED peer={peer} address={address}");
+                            dial_peer_once(&mut swarm, address);
                         }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
-                        peer: _, message: request_response::Message::Request { request, channel, .. }, ..
+                        peer, message: request_response::Message::Request { request, channel, .. }, ..
                     })) => {
+                        eprintln!("IAOGPT_EDGE_INBOUND_REQUEST peer={peer} type={}", request.get("type").and_then(|v| v.as_str()).unwrap_or("unknown"));
                         let response = handle_edge_request(request, &local_peer_id, &identity_seed, &storage);
                         if response.get("type").and_then(|v| v.as_str()) == Some("edge.shard.receipt") {
                             if let (Some(manifest_id), Some(index)) = (
@@ -1783,7 +2193,7 @@ async fn run_swarm(
                                 response.get("receipt").and_then(|v| v.get("shard_index")).and_then(|v| v.as_u64()),
                             ) {
                                 let key = kad::RecordKey::new(&shard_provider_key(manifest_id, index as u32));
-                                let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                reannounce_local_provider(&mut swarm, key);
                             }
                         }
                         let _ = swarm.behaviour_mut().edge.send_response(channel, response);
@@ -1799,16 +2209,22 @@ async fn run_swarm(
                             }
                         }
                     }
-                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::OutboundFailure { request_id, .. })) => {
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::InboundFailure { peer, request_id, error, .. })) => {
+                        eprintln!("IAOGPT_EDGE_INBOUND_FAILURE peer={peer} request_id={request_id:?} error={error:?}");
+                    }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::OutboundFailure { peer, request_id, error, .. })) => {
+                        eprintln!("IAOGPT_EDGE_OUTBOUND_FAILURE peer={peer} error={error:?}");
                         if let Some((_peer, reply)) = pending.remove(&request_id) { let _ = reply.send(Err(())); }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
-                        id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FoundProviders { providers, .. })), step, ..
+                        id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FoundProviders { key, providers, .. })), step, ..
                     })) => {
                         provider_results.entry(id).or_default().extend(providers);
                         if step.last {
-                            let mut peers = provider_results.remove(&id).unwrap_or_default()
-                                .into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
+                            provider_query_keys.remove(&id);
+                            let found = provider_results.remove(&id).unwrap_or_default();
+                            let dialable = dial_provider_records(&mut swarm, &key, &found);
+                            let mut peers = dialable.into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
                             peers.sort();
                             if let Some(reply) = provider_queries.remove(&id) {
                                 let _ = reply.send(Ok(peers));
@@ -1818,8 +2234,11 @@ async fn run_swarm(
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
                         id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FinishedWithNoAdditionalRecord { .. })), ..
                     })) => {
-                        let mut peers = provider_results.remove(&id).unwrap_or_default()
-                            .into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
+                        let found = provider_results.remove(&id).unwrap_or_default();
+                        let dialable = provider_query_keys.remove(&id)
+                            .map(|key| dial_provider_records(&mut swarm, &key, &found))
+                            .unwrap_or_default();
+                        let mut peers = dialable.into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
                         peers.sort();
                         if let Some(reply) = provider_queries.remove(&id) {
                             let _ = reply.send(Ok(peers));
@@ -1828,6 +2247,7 @@ async fn run_swarm(
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
                         id, result: kad::QueryResult::GetProviders(Err(_)), ..
                     })) => {
+                        provider_query_keys.remove(&id);
                         provider_results.remove(&id);
                         if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
                     }
@@ -1876,6 +2296,9 @@ async fn run_swarm(
                         // Add addresses to the in-memory routing table only.
                         let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
+                    SwarmEvent::OutgoingConnectionError { peer_id, error, .. } => {
+                        eprintln!("IAOGPT_OUTGOING_CONNECTION_ERROR peer={peer_id:?} error={error:?}");
+                    }
                     SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
                         // Keep the address but suppress retries while the peer is
                         // connected. A final disconnect re-arms bounded backoff.
@@ -1915,13 +2338,14 @@ async fn run_swarm(
                                         let key = kad::RecordKey::new(
                                             &shard_provider_key(&manifest_id, shard_index)
                                         );
-                                        let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                        reannounce_local_provider(&mut swarm, key);
                                     }
                                 }
                             }
                         }
                     }
-                    SwarmEvent::ConnectionClosed { peer_id, num_established, .. } => {
+                    SwarmEvent::ConnectionClosed { peer_id, num_established, cause, .. } => {
+                        eprintln!("IAOGPT_CONNECTION_CLOSED peer={peer_id} remaining={num_established} cause={cause:?}");
                         if num_established == 0 {
                             if let Ok(mut peers) = connected_peer_ids.lock() {
                                 peers.retain(|peer| peer != &peer_id.to_string());
@@ -2244,36 +2668,15 @@ mod tests {
             .replace("/ip4/0.0.0.0/", "/ip4/127.0.0.1/");
         let target = format!("{tcp_address}/p2p/{}", status_b.peer_id);
         // Loopback addresses are valid for one-shot local tests but must
-        // never enter the persistent public bootstrap cache.
-        node_a.dial(target).expect("first node dials second PeerID");
-
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while !node_a
-            .status()
-            .connected_peer_ids
-            .contains(&status_b.peer_id)
-            && std::time::Instant::now() < deadline
-        {
-            thread::sleep(Duration::from_millis(50));
-        }
-        assert!(
-            node_a
-                .status()
-                .connected_peer_ids
-                .contains(&status_b.peer_id),
-            "the intended authenticated PeerID must be connected before requesting identity"
-        );
-
+        // never enter the persistent public bootstrap cache. Exercise the
+        // same public dial + wait + signed challenge path used by the client;
+        // calling authenticate_peer_identity immediately after observing
+        // ConnectionEstablished can race request-response substream negotiation.
         let network_id =
             crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned())
                 .unwrap();
-        let nonce = "c".repeat(64);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64;
         let descriptor = node_a
-            .authenticate_peer_identity(status_b.peer_id.clone(), network_id, nonce, now)
+            .connect_and_admit_peer(target, network_id)
             .expect("peer self-certification succeeds without shard-storage consent");
         let parsed: serde_json::Value = serde_json::from_str(&descriptor).unwrap();
         assert_eq!(parsed["peer_id"].as_str(), Some(status_b.peer_id.as_str()));
@@ -2767,13 +3170,32 @@ mod tests {
         );
         #[cfg(feature = "server-node")]
         {
-            let providers = sender
-                .find_shard_providers(manifest_id.clone(), 0)
-                .expect("DHT provider lookup succeeds after independent peers reconnect");
+            // Kademlia provider announcements are eventually consistent. A
+            // transport reconnection is not proof that both provider records
+            // have reached this node's routing table yet, so poll the real DHT
+            // lookup within a bounded recovery window instead of racing it.
+            let provider_deadline = std::time::Instant::now() + Duration::from_secs(15);
+            let mut providers = Vec::new();
+            let mut last_lookup_error = None;
+            while std::time::Instant::now() < provider_deadline {
+                match sender.find_shard_providers(manifest_id.clone(), 0) {
+                    Ok(found) => {
+                        providers = found;
+                        last_lookup_error = None;
+                    }
+                    Err(error) => last_lookup_error = Some(format!("{error:?}")),
+                }
+                if providers.contains(&restarted_status.peer_id)
+                    && providers.contains(&backup_status.peer_id)
+                {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(150));
+            }
             assert!(
                 providers.contains(&restarted_status.peer_id)
                     && providers.contains(&backup_status.peer_id),
-                "the DHT must rediscover both independent replicas after restart: {providers:?}"
+                "the DHT must rediscover both independent replicas after restart; providers={providers:?}, last_lookup_error={last_lookup_error:?}"
             );
         }
         let recovered = sender
@@ -3018,6 +3440,16 @@ mod peer_admission_tests {
         joining.stop_node().unwrap();
         remote.stop_node().unwrap();
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn gpt_provider_rendezvous_key_matches_python_contract() {
+        assert_eq!(
+            hex_encode(&gpt_provider_content_key("iaogpt-mainnet-v1").unwrap()),
+            "59f72ccb34f61893bc06fc26856750efcb2832dd52017dc34b0f887fc03cd985",
+        );
+        assert!(gpt_provider_content_key("Invalid-Network").is_err());
+        assert!(gpt_provider_content_key("ab").is_err());
     }
 
     #[test]

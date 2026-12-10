@@ -96,22 +96,59 @@ class EdgeNodeService : Service() {
                 }
                 schedulePeerAdmissionSweep()
                 scheduleNetworkConsentExpiryCheck()
-                publishStatus(message = "Consentimiento de red firmado y verificado. Nodo P2P activo temporalmente; almacenamiento, CPU e inferencia desactivados.")
-                return START_NOT_STICKY
+                publishStatus(message = "Consentimiento de red firmado y verificado. Nodo P2P persistente durante la vigencia del permiso; almacenamiento, CPU e inferencia desactivados.")
+                return START_STICKY
+            }
+            ACTION_GPT_REQUEST -> {
+                val peerId = intent?.getStringExtra(EXTRA_GPT_PEER_ID)?.trim().orEmpty()
+                val prompt = intent?.getStringExtra(EXTRA_GPT_PROMPT)?.trim().orEmpty()
+                val model = intent?.getStringExtra(EXTRA_GPT_MODEL)?.trim().orEmpty()
+                if (!participation.isNetworkConsentActive()) {
+                    publishGptResult(error = "EDGE_NETWORK_CONSENT_REQUIRED")
+                    return START_NOT_STICKY
+                }
+                if (peerId.isBlank() || prompt.isBlank() || prompt.length > 16000 || model.length > 120) {
+                    publishGptResult(error = "GPT_REQUEST_INPUT_INVALID")
+                    return START_NOT_STICKY
+                }
+                if (!ensureNodeStartedForExplicitDial(startId)) {
+                    publishGptResult(error = "EDGE_NODE_START_FAILED")
+                    return START_NOT_STICKY
+                }
+                if (!participation.isOwnerConsentActive()) scheduleNetworkConsentExpiryCheck()
+                Thread({
+                    try {
+                        val signedResponse = requestGptReasoning(peerId, prompt, model)
+                        val answer = org.json.JSONObject(signedResponse).optString("result")
+                        check(answer.isNotBlank()) { "GPT_RESPONSE_EMPTY" }
+                        publishGptResult(peerId = peerId, answer = answer)
+                    } catch (failure: Exception) {
+                        publishGptResult(peerId = peerId, error = failure.message ?: "GPT_PEER_REQUEST_FAILED")
+                    }
+                }, "iaogpt-android-gpt-request").apply { isDaemon = true }.start()
+                return if (EdgeServiceRecoveryPolicy.shouldStartSticky(
+                    participation.isOwnerConsentActive(), participation.isNetworkConsentActive()
+                )) START_STICKY else START_NOT_STICKY
             }
             ACTION_STATUS_QUERY -> {
                 if (nodeReady) {
-                    publishStatus()
-                    return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
-                }
-                if (participation.isOwnerConsentActive()) {
-                    if (!ensureNodeStarted(startId)) return START_STICKY
+                    if (!participation.isNetworkConsentActive()) {
+                        nodeReady = false
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        foregroundStarted = false
+                        stopSelf(startId)
+                        publishStatus(error = "EDGE_NETWORK_CONSENT_EXPIRED_OR_REVOKED")
+                        return START_NOT_STICKY
+                    }
                     publishStatus()
                     return START_STICKY
                 }
-                publishStatus(message = if (participation.isNetworkConsentActive())
-                    "Consentimiento de red válido; el nodo temporal no se restaura automáticamente. Pulsa aceptar para iniciarlo."
-                    else "Sin consentimiento activo; nodo detenido.")
+                if (participation.isOwnerConsentActive() || participation.isNetworkConsentActive()) {
+                    if (!ensureNodeStarted(startId)) return START_NOT_STICKY
+                    publishStatus()
+                    return START_STICKY
+                }
+                publishStatus(message = "Sin consentimiento firmado activo; nodo detenido.")
                 return START_NOT_STICKY
             }
             ACTION_BOOTSTRAP_PEERS -> {
@@ -130,7 +167,9 @@ class EdgeNodeService : Service() {
                 } catch (failure: Exception) {
                     publishStatus(error = failure.message ?: "EDGE_BOOTSTRAP_BATCH_FAILED")
                 }
-                return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
+                return if (EdgeServiceRecoveryPolicy.shouldStartSticky(
+                    participation.isOwnerConsentActive(), participation.isNetworkConsentActive()
+                )) START_STICKY else START_NOT_STICKY
             }
             ACTION_DIAL -> {
                 if (!participation.isNetworkConsentActive()) {
@@ -161,7 +200,9 @@ class EdgeNodeService : Service() {
                 } catch (failure: Exception) {
                     publishStatus(error = failure.message ?: "EDGE_DIAL_FAILED")
                 }
-                return if (participation.isOwnerConsentActive()) START_STICKY else START_NOT_STICKY
+                return if (EdgeServiceRecoveryPolicy.shouldStartSticky(
+                    participation.isOwnerConsentActive(), participation.isNetworkConsentActive()
+                )) START_STICKY else START_NOT_STICKY
             }
             ACTION_STOP -> {
                 nodeReady = false
@@ -283,10 +324,27 @@ class EdgeNodeService : Service() {
     }
 
     /**
-     * A foreground user-initiated dial grants only transient network access.
-     * It never creates or restores a storage offer and is not sticky across
-     * process death. Storage remains disabled unless separately consented.
+     * A foreground user-initiated dial uses the already persisted, signed
+     * network-only lease. Android may restart the service while that lease is
+     * valid; this never creates or restores a storage offer. Storage and
+     * compute remain disabled unless separately consented.
      */
+    /** Discover GPT-serving candidates only while the signed network lease is active. */
+    internal fun findGptProviders(networkId: String = "iaogpt-mainnet-v1"): List<String> {
+        check(nodeReady && participation.isNetworkConsentActive()) {
+            "EDGE_NETWORK_CONSENT_REQUIRED"
+        }
+        return transport.findGptProviders(networkId)
+    }
+
+    /** Consume remote GPT reasoning only while a signed network-only or owner lease is active. */
+    internal fun requestGptReasoning(peerId: String, prompt: String, model: String): String {
+        check(nodeReady && participation.isNetworkConsentActive()) {
+            "EDGE_NETWORK_CONSENT_REQUIRED"
+        }
+        return transport.requestGptReasoning(peerId, prompt, model)
+    }
+
     private fun ensureNodeStartedForExplicitDial(startId: Int): Boolean {
         if (nodeReady) return true
         startVisibleForeground()
@@ -310,6 +368,28 @@ class EdgeNodeService : Service() {
     }
 
     private fun restoreConsentedNode(startId: Int): Boolean {
+        if (EdgeServiceRecoveryPolicy.shouldRestoreNetworkOnly(
+                participation.isOwnerConsentActive(), participation.isNetworkConsentActive()
+            )) {
+            return runCatching {
+                if (!nodeReady) {
+                    transport.start()
+                    nodeReady = true
+                    acquireMdnsMulticastLock()
+                }
+                schedulePeerAdmissionSweep()
+                scheduleNetworkConsentExpiryCheck()
+                publishStatus(message = "Consentimiento de red firmado restaurado; nodo P2P activo sin almacenamiento, CPU ni inferencia.")
+                true
+            }.getOrElse {
+                nodeReady = false
+                publishStatus(error = "NETWORK_ONLY_NODE_RESTORE_FAILED: ${it.message ?: "unknown"}")
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                foregroundStarted = false
+                stopSelf(startId)
+                false
+            }
+        }
         if (!participation.isOwnerConsentActive()) {
             publishStatus(error = "No existe consentimiento firmado vigente; nodo detenido.")
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -424,6 +504,14 @@ class EdgeNodeService : Service() {
         }
     }
 
+    private fun publishGptResult(peerId: String? = null, answer: String? = null, error: String? = null) {
+        val result = Intent(ACTION_GPT_RESULT).setPackage(packageName)
+            .putExtra(EXTRA_GPT_PEER_ID, peerId)
+            .putExtra(EXTRA_GPT_ANSWER, answer)
+            .putExtra(EXTRA_ERROR, error)
+        sendBroadcast(result)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
@@ -450,6 +538,12 @@ class EdgeNodeService : Service() {
         const val ACTION_NETWORK_START = "org.iaogpt.edge.action.NETWORK_START"
         const val ACTION_STOP = "org.iaogpt.edge.action.STOP"
         const val ACTION_STATUS = "org.iaogpt.edge.action.STATUS"
+        const val ACTION_GPT_REQUEST = "org.iaogpt.edge.action.GPT_REQUEST"
+        const val ACTION_GPT_RESULT = "org.iaogpt.edge.action.GPT_RESULT"
+        const val EXTRA_GPT_PEER_ID = "gpt_peer_id"
+        const val EXTRA_GPT_PROMPT = "gpt_prompt"
+        const val EXTRA_GPT_MODEL = "gpt_model"
+        const val EXTRA_GPT_ANSWER = "gpt_answer"
         const val ACTION_STATUS_QUERY = "org.iaogpt.edge.action.STATUS_QUERY"
         const val EXTRA_MULTIADDRESS = "multiaddress"
         const val EXTRA_MULTIADDRESSES = "multiaddresses"
@@ -499,6 +593,19 @@ class EdgeNodeService : Service() {
             }
         }
 
+        fun requestGptReasoning(context: Context, peerId: String, prompt: String, model: String = "") {
+            val intent = Intent(context, EdgeNodeService::class.java)
+                .setAction(ACTION_GPT_REQUEST)
+                .putExtra(EXTRA_GPT_PEER_ID, peerId)
+                .putExtra(EXTRA_GPT_PROMPT, prompt)
+                .putExtra(EXTRA_GPT_MODEL, model)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
         fun requestStatus(context: Context) {
             context.startService(Intent(context, EdgeNodeService::class.java).setAction(ACTION_STATUS_QUERY))
         }
@@ -507,4 +614,14 @@ class EdgeNodeService : Service() {
             context.startService(Intent(context, EdgeNodeService::class.java).setAction(ACTION_STOP))
         }
     }
+}
+
+
+/** Pure policy for recovering a previously signed network-only Android node. */
+internal object EdgeServiceRecoveryPolicy {
+    fun shouldRestoreNetworkOnly(ownerConsentActive: Boolean, networkConsentActive: Boolean): Boolean =
+        !ownerConsentActive && networkConsentActive
+
+    fun shouldStartSticky(ownerConsentActive: Boolean, networkConsentActive: Boolean): Boolean =
+        ownerConsentActive || networkConsentActive
 }

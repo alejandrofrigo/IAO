@@ -9,6 +9,7 @@ Security properties (tested in tests/test_model_adapter.py):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import ssl
@@ -184,7 +185,142 @@ class HttpsModelAdapter:
         return self._redact(text)[: self.limits.max_prompt_chars]
 
 
-def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
+class OpenAIResponsesModelAdapter:
+    """OpenAI Responses API adapter implementing the local model contract.
+
+    This adapter can be exposed by an IAOGPT node only when the operator
+    explicitly enables the existing public GPT federation consent gates.
+    """
+
+    def __init__(self, model_id: str, api_key: str, *, timeout: float = 30.0,
+                 max_output_tokens: int = 1024, web_search: bool = False,
+                 tool_registry: Any = None, tool_audit: Any = None) -> None:
+        if not _MODEL_ID_RE.fullmatch(model_id):
+            raise ValueError("MODEL_ID invalid")
+        if not api_key or any(char.isspace() for char in api_key):
+            raise ValueError("MODEL_API_KEY missing or malformed")
+        if not (0 < timeout <= 120 and 0 < max_output_tokens <= 8192):
+            raise ValueError("limits out of range")
+        self.model_id = model_id
+        self._key = api_key
+        self.timeout = timeout
+        self.max_output_tokens = max_output_tokens
+        self.web_search = web_search
+        self.tool_registry = tool_registry
+        self.tool_audit = tool_audit
+
+    def _function_tool(self) -> dict[str, Any] | None:
+        if self.tool_registry is None:
+            return None
+        spec = self.tool_registry.get("knowledge.search")
+        if spec is None or spec.effect_class != "READ_ONLY":
+            return None
+        return {
+            "type": "function",
+            "name": "knowledge_search",
+            "description": "Search IAOGPT's local, curated knowledge corpus. Read-only; no URLs, file paths, or code.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "minLength": 2, "maxLength": 500},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                },
+                "required": ["query", "limit"],
+                "additionalProperties": False,
+            },
+            "strict": True,
+        }
+
+    def _execute_function(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if name != "knowledge_search" or self.tool_registry is None:
+            raise ValueError("TOOL_NOT_ALLOWED")
+        spec = self.tool_registry.get("knowledge.search")
+        if spec is None or spec.effect_class != "READ_ONLY":
+            raise ValueError("TOOL_NOT_ALLOWED")
+        argument_digest = hashlib.sha256(
+            json.dumps(arguments, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        if self.tool_audit is not None:
+            self.tool_audit("GPT_TOOL_CALL_REQUESTED", {
+                "tool": "knowledge.search",
+                "arguments_sha256": argument_digest,
+            })
+        validated = spec.validate_input(arguments)
+        result = spec.run(validated)
+        if spec.verify(result) != "PASS":
+            raise ValueError("TOOL_RESULT_UNVERIFIED")
+        result_digest = hashlib.sha256(
+            json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        if self.tool_audit is not None:
+            self.tool_audit("GPT_TOOL_CALL_SUCCEEDED", {
+                "tool": "knowledge.search",
+                "arguments_sha256": argument_digest,
+                "result_sha256": result_digest,
+            })
+        return result
+
+    def __repr__(self) -> str:
+        return f"OpenAIResponsesModelAdapter(model_id={self.model_id!r})"
+
+    def chat_with_metadata(self, messages: list[dict[str, str]]) -> dict[str, Any]:
+        # Never let a remote federation caller replace this node's system policy.
+        conversation = [
+            {"role": item.get("role"), "content": item.get("content")}
+            for item in messages[-20:]
+            if isinstance(item, dict) and item.get("role") in {"user", "assistant"}
+        ]
+        prepared = [{"role": "system", "content": SYSTEM_PROMPT}, *conversation]
+        if (not conversation or conversation[-1].get("role") != "user"
+                or sum(len(str(item.get("content", ""))) for item in prepared) > 40_000):
+            raise ModelError("INVALID_PROMPT", 400)
+        from omega.openai_responses import request as responses_request
+        try:
+            answer, upstream_model = responses_request(
+                {
+                    "key_env": "OPENAI_API_KEY",
+                    "model": self.model_id,
+                    "max_output_tokens": self.max_output_tokens,
+                    "tools": ([{"type": "web_search"}] if self.web_search else []),
+                },
+                prepared,
+                timeout=self.timeout,
+                api_key=self._key,
+                function_tools=(
+                    [self._function_tool()] if self._function_tool() is not None else None
+                ),
+                tool_executor=self._execute_function if self._function_tool() is not None else None,
+            )
+        except (ValueError, RuntimeError) as exc:
+            code = str(exc)
+            if "not configured" in code.lower():
+                raise ModelError("PROVIDER_AUTH_REJECTED", 502) from None
+            if "empty" in code.lower():
+                raise ModelError("PROVIDER_EMPTY_OUTPUT", 502) from None
+            raise ModelError("PROVIDER_ERROR", 502) from None
+        except (TimeoutError, urllib.error.URLError, OSError):
+            raise ModelError("PROVIDER_UNREACHABLE", 502) from None
+        if not isinstance(answer, str) or not answer.strip():
+            raise ModelError("PROVIDER_EMPTY_OUTPUT", 502)
+        return {
+            "reply": answer[:40_000],
+            "model_identity": {
+                "provider_id": "openai-responses",
+                "configured_model": self.model_id,
+                "upstream_model": upstream_model,
+                "identity_status": (
+                    "upstream_model_reported" if upstream_model
+                    else "configured_model_only"
+                ),
+            },
+        }
+
+    def chat(self, messages: list[dict[str, str]]) -> str:
+        return self.chat_with_metadata(messages)["reply"]
+
+
+def adapter_from_env(env: dict[str, str], *, tool_registry: Any = None,
+                     tool_audit: Any = None) -> ModelAdapter | None:
     """Build the explicitly selected model adapter; never expose credentials."""
     mode = env.get("MODEL_ADAPTER", "").strip().lower()
     legacy_provider = env.get("MODEL_PROVIDER", "").strip().lower()
@@ -192,8 +328,8 @@ def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
     if mode == "disabled":
         return None
     if mode:
-        if mode not in _PROVIDERS:
-            raise ValueError("MODEL_ADAPTER must be disabled, openai, anthropic, gemini, groq, or deepseek")
+        if mode not in {*_PROVIDERS, "openai-responses"}:
+            raise ValueError("MODEL_ADAPTER must be disabled, openai, openai-responses, anthropic, gemini, groq, or deepseek")
         if legacy_provider and legacy_provider != mode:
             raise ValueError("MODEL_ADAPTER and MODEL_PROVIDER must match")
         provider = mode
@@ -210,8 +346,20 @@ def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
             "groq": "GROQ_API_KEY",
             "deepseek": "DEEPSEEK_API_KEY",
             "openai": "OPENAI_API_KEY",
+            "openai-responses": "OPENAI_API_KEY",
         }.get(provider, ""), "")
+    timeout = float(env.get("MODEL_TIMEOUT_SECONDS", "30"))
+    max_tokens = int(env.get("MODEL_MAX_OUTPUT_TOKENS", "1024"))
+    if provider == "openai-responses":
+        web_search = env.get("OPENAI_RESPONSES_WEB_SEARCH", "").strip().lower() in {
+            "1", "true", "yes", "on",
+        }
+        return OpenAIResponsesModelAdapter(
+            env.get("MODEL_ID", ""), provider_key,
+            timeout=timeout, max_output_tokens=max_tokens,
+            web_search=web_search, tool_registry=tool_registry,
+            tool_audit=tool_audit,
+        )
     return HttpsModelAdapter(
         provider, env.get("MODEL_ID", ""), provider_key,
-        AdapterLimits(timeout_seconds=float(env.get("MODEL_TIMEOUT_SECONDS", "30")),
-                      max_output_tokens=int(env.get("MODEL_MAX_OUTPUT_TOKENS", "1024"))))
+        AdapterLimits(timeout_seconds=timeout, max_output_tokens=max_tokens))

@@ -113,6 +113,44 @@ def _validate_bootstrap(values: Any) -> list[str]:
     return result
 
 
+def gpt_provider_content_id(network_id: str = "iaogpt-mainnet-v1") -> str:
+    """Stable DHT rendezvous key; provider records remain untrusted discovery hints."""
+    import hashlib
+    import re
+
+    if not isinstance(network_id, str) or not re.fullmatch(
+        r"[a-z0-9][a-z0-9._-]{2,63}", network_id
+    ):
+        raise ValueError("P2P_NETWORK_ID_INVALID")
+    return hashlib.sha256(
+        ("IAOGPT_GPT_PROVIDER_V1:" + network_id).encode("ascii")
+    ).hexdigest()
+
+
+async def find_gpt_providers(
+    dht: Any, network_id: str = "iaogpt-mainnet-v1", *, limit: int = 64,
+) -> list[dict[str, Any]]:
+    """Find advertised GPT-serving peer candidates; never authenticates/admit them."""
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_PEERS:
+        raise ValueError("P2P_PROVIDER_LIMIT_INVALID")
+    content_id = gpt_provider_content_id(network_id)
+    providers = await dht.find_providers(content_id, count=limit)
+    records: dict[str, dict[str, Any]] = {}
+    peerstore = dht.host.get_peerstore()
+    for provider in providers[:limit]:
+        # ProviderStore returns PeerInfo records with their advertised
+        # multiaddrs. Prefer those addresses; peerstore may not have been
+        # populated yet by a remote GET_PROVIDERS response in every runtime.
+        provider_addrs = getattr(provider, "addrs", None)
+        if not provider_addrs:
+            provider_addrs = peerstore.addrs(provider.peer_id)
+        record = _peer_record(provider.peer_id, provider_addrs)
+        if record:
+            record["source"] = "libp2p_kad_dht_gpt_provider"
+            records[record["peer_id"]] = record
+    return list(records.values())
+
+
 def _peer_record(peer_id: Any, addrs: Any) -> dict[str, Any] | None:
     try:
         pretty = peer_id.pretty()
@@ -295,3 +333,122 @@ def discover_sync(bootstrap_addrs: Any = None, *, timeout: float = DISCOVERY_TIM
     """Synchronous entry point for the autonomous coordinator."""
     import trio
     return trio.run(discover_peers, bootstrap_addrs, timeout=timeout)
+
+
+def save_gpt_provider_candidates(
+    records: Any, path: str | Path,
+) -> int:
+    """Atomically persist bounded, unverified public DHT provider hints."""
+    import time
+    from omega.libp2p_federation import is_public_dialable_multiaddr
+
+    if not isinstance(records, list):
+        raise ValueError("P2P_PROVIDER_CANDIDATES_INVALID")
+    clean = []
+    seen = set()
+    for item in records[:MAX_PEERS]:
+        if not isinstance(item, dict):
+            continue
+        peer_id = item.get("peer_id")
+        addresses = item.get("multiaddrs")
+        if not isinstance(peer_id, str) or not 20 <= len(peer_id) <= 120:
+            continue
+        if peer_id in seen or not isinstance(addresses, list):
+            continue
+        public_addresses = sorted({
+            address for address in addresses[:16]
+            if isinstance(address, str)
+            and is_public_dialable_multiaddr(
+                address if "/p2p/" in address else address.rstrip("/") + "/p2p/" + peer_id,
+                expected_peer_id=peer_id,
+            )
+        })
+        if not public_addresses:
+            continue
+        seen.add(peer_id)
+        clean.append({
+            "peer_id": peer_id,
+            "multiaddrs": public_addresses[:8],
+            "status": "DISCOVERED_UNVERIFIED",
+            "granted_capabilities": [],
+        })
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_symlink():
+        raise RuntimeError("P2P_PROVIDER_INVENTORY_SYMLINK_REFUSED")
+    fd, temporary = tempfile.mkstemp(
+        prefix=".gpt-provider-candidates-", suffix=".tmp",
+        dir=str(target.parent),
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump({
+                "schema": "IAOGPT_GPT_PROVIDER_CANDIDATES_V1",
+                "generated_at": int(time.time()),
+                "peers": clean,
+            }, handle, sort_keys=True, separators=(",", ":"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, target)
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+    return len(clean)
+
+
+def load_gpt_provider_candidates(
+    path: str | Path, *, max_age_seconds: int = 900,
+) -> list[dict[str, Any]]:
+    """Load fresh local DHT hints; always preserve unverified/no-capability state."""
+    import time
+    from omega.libp2p_federation import is_public_dialable_multiaddr
+
+    target = Path(path)
+    if target.is_symlink() or not target.is_file():
+        return []
+    try:
+        stat_result = target.stat()
+        if not stat.S_ISREG(stat_result.st_mode):
+            return []
+        payload = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if (not isinstance(payload, dict)
+            or payload.get("schema") != "IAOGPT_GPT_PROVIDER_CANDIDATES_V1"
+            or isinstance(payload.get("generated_at"), bool)
+            or not isinstance(payload.get("generated_at"), int)
+            or time.time() - payload["generated_at"] > max_age_seconds
+            or payload["generated_at"] > time.time() + 60
+            or not isinstance(payload.get("peers"), list)):
+        return []
+    result = []
+    seen = set()
+    for item in payload["peers"][:MAX_PEERS]:
+        if not isinstance(item, dict):
+            continue
+        peer_id = item.get("peer_id")
+        addresses = item.get("multiaddrs")
+        if (not isinstance(peer_id, str) or not 20 <= len(peer_id) <= 120
+                or peer_id in seen or not isinstance(addresses, list)):
+            continue
+        valid = [
+            address for address in addresses[:8]
+            if isinstance(address, str)
+            and is_public_dialable_multiaddr(
+                address if "/p2p/" in address else address.rstrip("/") + "/p2p/" + peer_id,
+                expected_peer_id=peer_id,
+            )
+        ]
+        if not valid:
+            continue
+        seen.add(peer_id)
+        result.append({
+            "peer_id": peer_id,
+            "multiaddrs": valid,
+            "status": "DISCOVERED_UNVERIFIED",
+            "granted_capabilities": [],
+        })
+    return result

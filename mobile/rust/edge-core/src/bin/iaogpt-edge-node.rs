@@ -274,7 +274,75 @@ fn serve_health(
     }
 }
 
+fn run_gpt_interop_probe() -> Result<(), Box<dyn std::error::Error>> {
+    let seed = Zeroizing::new(decode_hex(&required("IAO_NODE_IDENTITY_SEED_HEX")?)?);
+    if seed.len() != 32 {
+        return Err("IDENTITY_SEED_MUST_BE_32_BYTES".into());
+    }
+    let provider_address = required("IAO_GPT_INTEROP_PROVIDER_MULTIADDR")?;
+    let provider_peer_id = provider_address
+        .rsplit_once("/p2p/")
+        .map(|(_, peer)| peer)
+        .filter(|peer| !peer.is_empty())
+        .ok_or("GPT_INTEROP_PROVIDER_PEER_ID_REQUIRED")?
+        .to_owned();
+
+    let node = EdgeNode::new(seed.to_vec())?;
+    node.start_node()?;
+    node.bootstrap_peer(provider_address)?;
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let mut connected = false;
+    while std::time::Instant::now() < deadline {
+        if node.status().connected_peer_ids.contains(&provider_peer_id) {
+            connected = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if !connected {
+        return Err("GPT_INTEROP_LIBP2P_CONNECTION_NOT_ESTABLISHED".into());
+    }
+
+    // This call signs the request and verifies the provider signature,
+    // transport PeerID, response nonce, request ID and timestamp in Rust.
+    let signed_response = node.request_gpt_reasoning(
+        provider_peer_id.clone(),
+        "IAOGPT cross-runtime verification".to_owned(),
+        "IAOGPT-CI-Python-Provider".to_owned(),
+    )?;
+    let response: serde_json::Value = serde_json::from_str(&signed_response)?;
+    if response.get("type").and_then(|value| value.as_str()) != Some("reasoning.response")
+        || response.get("result").and_then(|value| value.as_str())
+            != Some("IAOGPT_CROSS_RUNTIME_SIGNED_RESPONSE_OK")
+        || response
+            .get("libp2p_peer_id")
+            .and_then(|value| value.as_str())
+            != Some(provider_peer_id.as_str())
+    {
+        return Err("GPT_INTEROP_SIGNED_RESPONSE_ASSERTION_FAILED".into());
+    }
+
+    println!(
+        "IAOGPT_CROSS_RUNTIME_GPT_VERIFIED peer_id={} model={}",
+        provider_peer_id,
+        response
+            .get("model")
+            .and_then(|value| value.as_str())
+            .unwrap_or("unknown"),
+    );
+    node.stop_node()?;
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if env::var("IAO_GPT_INTEROP_PROBE")
+        .map(|value| truthy(&value))
+        .unwrap_or(false)
+    {
+        return run_gpt_interop_probe();
+    }
+
     let seed = Zeroizing::new(decode_hex(&required("IAO_NODE_IDENTITY_SEED_HEX")?)?);
     if seed.len() != 32 {
         return Err("IDENTITY_SEED_MUST_BE_32_BYTES".into());
