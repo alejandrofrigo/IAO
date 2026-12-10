@@ -1,6 +1,9 @@
 package org.iaogpt.edge
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -31,6 +34,19 @@ class FederatedGptConversationTest {
 
         val device = UiDevice.getInstance(instrumentation)
         val context = instrumentation.targetContext
+        // Notification permission is an Android OS prerequisite for the foreground
+        // P2P service, not the owner's network-consent decision. Pre-grant it in CI
+        // so the consent button cannot return early into an unhandled system dialog.
+        if (Build.VERSION.SDK_INT >= 33) {
+            val grantOutput = device.executeShellCommand(
+                "pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}"
+            )
+            assertTrue(
+                "ANDROID_NOTIFICATION_PERMISSION_PREGRANT_FAILED: $grantOutput",
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+            )
+        }
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?: error("IAOGPT_ANDROID_LAUNCH_INTENT_MISSING")
         launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
