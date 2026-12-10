@@ -39,7 +39,7 @@ jobs:
       - name: Start independent libp2p provider and public v3 onion service
         shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/iaogpt-tor/hidden-service"
+          mkdir -p "$RUNNER_TEMP/iaogpt-tor/hidden-service" "$RUNNER_TEMP/iaogpt-tor/data"
           chmod 700 "$RUNNER_TEMP/iaogpt-tor" "$RUNNER_TEMP/iaogpt-tor/hidden-service"
           cat > "$RUNNER_TEMP/provider.py" <<'PY'
           import json, os, trio
@@ -84,6 +84,17 @@ jobs:
             sleep 1
           done
           test -s "$RUNNER_TEMP/iaogpt-tor/hidden-service/hostname"
+          tor_ready=false
+          for attempt in $(seq 1 180); do
+            if curl --silent --show-error --fail --max-time 8 --socks5-hostname 127.0.0.1:9050 https://check.torproject.org/api/ip -o "$RUNNER_TEMP/tor-check.json"; then
+              if python -c 'import json,sys; raise SystemExit(0 if json.load(open(sys.argv[1]))["IsTor"] else 1)' "$RUNNER_TEMP/tor-check.json"; then
+                tor_ready=true
+                break
+              fi
+            fi
+            sleep 2
+          done
+          test "$tor_ready" = true
           python - <<'PY'
           import json, os, urllib.request
           onion=open(os.environ["RUNNER_TEMP"]+"/iaogpt-tor/hidden-service/hostname",encoding="utf-8").read().strip()
@@ -165,17 +176,22 @@ jobs:
           chmod 700 "$RUNNER_TEMP/iaogpt-consumer-tor"
           tor --RunAsDaemon 1 --DataDirectory "$RUNNER_TEMP/iaogpt-consumer-tor" --SocksPort 9050
           python - <<'PY'
-          import socket, time
-          deadline=time.monotonic()+180
+          import json, subprocess, time
+          deadline=time.monotonic()+240
           while time.monotonic()<deadline:
-              try:
-                  with socket.create_connection(("127.0.0.1",9050),timeout=2):
-                      print("IAOGPT_CONSUMER_TOR_SOCKS_READY")
-                      break
-              except OSError:
-                  time.sleep(1)
+              probe=subprocess.run(["curl","--silent","--show-error","--fail","--max-time","8",
+                  "--socks5-hostname","127.0.0.1:9050","https://check.torproject.org/api/ip"],
+                  capture_output=True,text=True)
+              if probe.returncode==0:
+                  try:
+                      if json.loads(probe.stdout).get("IsTor") is True:
+                          print("IAOGPT_CONSUMER_PUBLIC_TOR_NETWORK_VERIFIED",probe.stdout)
+                          break
+                  except ValueError:
+                      pass
+              time.sleep(2)
           else:
-              raise SystemExit("CONSUMER_TOR_SOCKS_START_TIMEOUT")
+              raise SystemExit("CONSUMER_PUBLIC_TOR_BOOTSTRAP_FAILED")
           PY
       - name: Build Rust edge peer and exchange signed request over public Tor
         shell: bash
