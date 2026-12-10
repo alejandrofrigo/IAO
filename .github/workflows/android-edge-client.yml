@@ -172,8 +172,11 @@ jobs:
         env:
           IAO_ANDROID_GPT_MULTIADDR: ${{ env.IAO_ANDROID_GPT_MULTIADDR }}
         run: |
-          set -o pipefail
-          avdmanager create avd --force --name iaogpt-api35 --package "system-images;android-35;google_apis;x86_64" --device pixel_2
+          set -euo pipefail
+          # Fail at AVD creation, not later with the misleading "Unknown AVD name".
+          printf 'no\n' | avdmanager create avd --force --name iaogpt-api35 --package "system-images;android-35;google_apis;x86_64" --device pixel_2
+          avdmanager list avd
+          emulator -list-avds | grep -Fxq iaogpt-api35
           adb start-server
           nohup emulator -avd iaogpt-api35 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none ${{ steps.android_acceleration.outputs.emulator_acceleration }} -no-snapshot -wipe-data > "$RUNNER_TEMP/iaogpt-emulator.log" 2>&1 < /dev/null &
           echo "$!" > "$RUNNER_TEMP/iaogpt-emulator.pid"
@@ -257,7 +260,14 @@ jobs:
             echo "=== Android SDK disk ==="
             df -h "$ANDROID_HOME" || true
             echo "=== emulator launch logs ==="
+            if [ -f "$RUNNER_TEMP/iaogpt-emulator.log" ]; then
+              tail -n 200 "$RUNNER_TEMP/iaogpt-emulator.log"
+            fi
             find "$HOME/.android" -type f \( -iname '*emulator*.log' -o -name 'emu-launch-params.txt' \) -print -exec tail -n 120 {} \; 2>/dev/null || true
+            echo "=== Python provider logs ==="
+            if [ -f "$RUNNER_TEMP/iaogpt-android-provider.log" ]; then
+              tail -n 120 "$RUNNER_TEMP/iaogpt-android-provider.log"
+            fi
           } > "$RUNNER_TEMP/iaogpt-android-diagnostics/diagnostics.txt" 2>&1
       - name: Upload emulator diagnostics
         if: always()
