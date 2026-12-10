@@ -40,10 +40,15 @@ jobs:
       - name: Configure Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: |
-            platform-tools
-            emulator
-            system-images;android-35;google_apis;x86_64
+          packages: platform-tools
+      - name: Install Android emulator image
+        shell: bash
+        run: |
+          sdkmanager_path="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$sdkmanager_path" ]; then
+            sdkmanager_path="$(command -v sdkmanager)"
+          fi
+          "$sdkmanager_path" --install "emulator" "system-images;android-35;google_apis;x86_64"
       - name: Install Android NDK with download recovery
         shell: bash
         run: |
@@ -151,7 +156,7 @@ jobs:
           set -o pipefail
           avdmanager create avd --force --name iaogpt-api35 --package "system-images;android-35;google_apis;x86_64" --device pixel_2
           adb start-server
-          nohup emulator -avd iaogpt-api35 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -accel off -no-snapshot -wipe-data > "$RUNNER_TEMP/iaogpt-emulator.log" 2>&1 < /dev/null &
+          nohup emulator -avd iaogpt-api35 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none ${{ steps.android_acceleration.outputs.emulator_acceleration }} -no-snapshot -wipe-data > "$RUNNER_TEMP/iaogpt-emulator.log" 2>&1 < /dev/null &
           echo "$!" > "$RUNNER_TEMP/iaogpt-emulator.pid"
           booted=false
           for attempt in $(seq 1 900); do
