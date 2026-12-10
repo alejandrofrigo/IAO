@@ -316,10 +316,22 @@ class MainActivity : Activity() {
         // recreation cannot restart or shorten the owner's standing-policy delay.
         if (!restored && !participation.isNetworkConsentActive() &&
             !autoConsentPrefs.getBoolean(KEY_AUTO_CONSENT_COMPLETED, false)) {
-            layout.post {
+            var publicationAttempts = 0
+            lateinit var publishInvitation: Runnable
+            publishInvitation = Runnable {
+                if (isFinishing || participation.isNetworkConsentActive() ||
+                    autoConsentPrefs.getBoolean(KEY_AUTO_CONSENT_COMPLETED, false)) {
+                    return@Runnable
+                }
                 if (!layout.isAttachedToWindow || !layout.isShown || layout.width <= 0 || layout.height <= 0) {
-                    autoConsentStatus.text = "Invitación aún no visible; el consentimiento automático permanece pendiente."
-                    return@post
+                    publicationAttempts += 1
+                    autoConsentStatus.text = "Preparando invitación visible; publicación pendiente."
+                    if (publicationAttempts < MAX_INVITATION_PUBLICATION_ATTEMPTS && !isFinishing) {
+                        autoConsentHandler.postDelayed(publishInvitation, INVITATION_PUBLICATION_RETRY_MS)
+                    } else {
+                        autoConsentStatus.text = "Invitación pendiente de visibilidad; se reintentará al reabrir la pantalla."
+                    }
+                    return@Runnable
                 }
                 val publishedAt = autoConsentPrefs.getLong(KEY_INVITATION_PUBLISHED_AT, 0L)
                     .takeIf { it > 0L } ?: System.currentTimeMillis().also { timestamp ->
@@ -337,13 +349,13 @@ class MainActivity : Activity() {
                         val signedConsent = EdgeNetworkConsent.create(seed, bandwidthBps = 1_000_000L)
                         participation.enableNetworkOnlyByOwnerAction(signedConsent)
                         val completedAt = System.currentTimeMillis()
+                        check(completedAt - publishedAt >= AUTO_CONSENT_DELAY_MS) {
+                            "EDGE_AUTO_CONSENT_PREMATURE_BEFORE_PUBLICATION_DELAY"
+                        }
                         check(autoConsentPrefs.edit()
                             .putBoolean(KEY_AUTO_CONSENT_COMPLETED, true)
                             .putLong(KEY_AUTO_CONSENT_COMPLETED_AT, completedAt)
                             .commit()) { "EDGE_AUTO_CONSENT_STATE_PERSISTENCE_FAILED" }
-                        check(completedAt - publishedAt >= AUTO_CONSENT_DELAY_MS) {
-                            "EDGE_AUTO_CONSENT_PREMATURE_BEFORE_PUBLICATION_DELAY"
-                        }
                         autoConsentStatus.text = "Consentimiento automático firmado y guardado tras 2 segundos. Solo red P2P; almacenamiento y cómputo desactivados."
                         refresh("Consentimiento de red automático firmado y persistido. No se habilitó almacenamiento ni cómputo.")
                         val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
@@ -363,6 +375,7 @@ class MainActivity : Activity() {
                     }
                 }, remainingDelay)
             }
+            layout.post(publishInvitation)
         } else if (participation.isNetworkConsentActive()) {
             autoConsentStatus.text = "Consentimiento de red firmado y persistido. Solo red P2P; almacenamiento y cómputo siguen desactivados."
         } else {
@@ -440,5 +453,7 @@ class MainActivity : Activity() {
         private const val KEY_INVITATION_PUBLISHED_AT = "invitation_published_at"
         private const val KEY_AUTO_CONSENT_COMPLETED_AT = "completed_at"
         private const val AUTO_CONSENT_DELAY_MS = 2_000L
+        private const val INVITATION_PUBLICATION_RETRY_MS = 250L
+        private const val MAX_INVITATION_PUBLICATION_ATTEMPTS = 40
     }
 }
