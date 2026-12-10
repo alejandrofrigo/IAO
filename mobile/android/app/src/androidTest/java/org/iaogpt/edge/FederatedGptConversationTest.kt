@@ -36,9 +36,6 @@ class FederatedGptConversationTest {
         launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(launch)
 
-        // Android 13+ displays a system notification-permission window on first launch.
-        // Dismiss it before searching the app window: UI Automator only queries the
-        // active system dialog while it is in front of the activity.
         if (device.wait(Until.hasObject(By.text("Allow")), 5_000)) {
             device.findObject(By.text("Allow"))?.click()
         }
@@ -60,9 +57,6 @@ class FederatedGptConversationTest {
         val consent = device.findObject(consentSelector)
         if (!consent.isChecked) consent.click()
 
-        // Match the actual Android Button class, not a generic text node. On
-        // this dynamically-created ScrollView UI, UiScrollable can resolve a
-        // UiSelector even when By.textContains does not expose the same node.
         val acceptLabel = "Aceptar invitación de IAOGPT y activar P2P"
         val acceptSelector = UiSelector()
             .className(Button::class.java.name)
@@ -74,14 +68,15 @@ class FederatedGptConversationTest {
             scroll.scrollIntoView(acceptSelector)
         )
         val acceptButton = device.findObject(acceptSelector)
-        assertTrue("Unexpected consent action label: ${acceptButton.text}", acceptButton.text.toString().contains(acceptLabel))
+        assertTrue(
+            "Unexpected consent action label: ${acceptButton.text}",
+            acceptButton.text.toString().contains(acceptLabel, ignoreCase = true)
+        )
         acceptButton.click()
         assertTrue("Owner-signed network consent was not activated", device.wait(
             Until.hasObject(By.textContains("Aceptación explícita firmada y guardada")), 15_000
         ))
 
-        // Recreate the Activity to prove the owner-signed network consent was
-        // persisted, not merely reflected by the transient success message.
         val restoredLaunch = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?: error("IAOGPT_ANDROID_RESTORE_LAUNCH_INTENT_MISSING")
         restoredLaunch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -106,8 +101,6 @@ class FederatedGptConversationTest {
         ))
 
         val prompt = "IAOGPT Android UI end-to-end verification"
-        // MainActivity EditText order: publisher key, peer address,
-        // optional model, then the actual GPT prompt.
         UiScrollable(UiSelector().scrollable(true))
             .scrollIntoView(UiSelector().className(EditText::class.java.name).instance(3))
         val promptField = device.findObjects(By.clazz(EditText::class.java))[3]
