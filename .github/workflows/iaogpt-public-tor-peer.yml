@@ -1,4 +1,4 @@
-name: IAOGPT public Tor peer accreditation
+name: IAOGPT cross-runtime verification
 
 on:
   pull_request:
@@ -40,7 +40,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/iaogpt-tor/hidden-service" "$RUNNER_TEMP/iaogpt-tor/data"
-          chmod 700 "$RUNNER_TEMP/iaogpt-tor" "$RUNNER_TEMP/iaogpt-tor/hidden-service"
+          chmod 700 "$RUNNER_TEMP/iaogpt-tor" "$RUNNER_TEMP/iaogpt-tor/hidden-service" "$RUNNER_TEMP/iaogpt-tor/data"
           cat > "$RUNNER_TEMP/provider.py" <<'PY'
           import json, os, trio
           from multiaddr import Multiaddr
@@ -54,7 +54,7 @@ jobs:
                   expected = [{"role":"user","content":"IAOGPT public Tor peer accreditation"}]
                   if messages != expected:
                       raise ValueError("PUBLIC_TOR_PROBE_PROMPT_MISMATCH")
-                  return "IAOGPT_PUBLIC_TOR_SIGNED_PEER_RESPONSE_OK"
+                  return "IAOGPT_CROSS_RUNTIME_SIGNED_RESPONSE_OK"
 
           async def serve():
               host = new_host()
