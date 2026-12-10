@@ -74,6 +74,7 @@ class MainActivity : Activity() {
 
         val offerFile = File(filesDir, "iaogpt-edge-resource-offer.json")
         val revocationOutbox = File(noBackupFilesDir, "iaogpt-edge-revocation-outbox.json")
+        val autoConsentPrefs = getSharedPreferences(AUTO_CONSENT_PREFS, MODE_PRIVATE)
         val title = TextView(this).apply {
             text = "IAOGPT — nodo móvil descentralizado"
             textSize = 22f
@@ -313,7 +314,6 @@ class MainActivity : Activity() {
         // A published network invitation carries the owner's standing policy:
         // sign and persist network-only consent exactly two seconds later.
         // This never enables storage, donated CPU, or model inference.
-        val autoConsentPrefs = getSharedPreferences(AUTO_CONSENT_PREFS, MODE_PRIVATE)
         if (!restored && !participation.isNetworkConsentActive() &&
             !autoConsentPrefs.getBoolean(KEY_AUTO_CONSENT_COMPLETED, false)) {
             autoConsentStatus.text = "Invitación publicada. Aprobación automática en 2 segundos: solo red P2P."
