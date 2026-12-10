@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping
 
+AuthorizationVerifier = Callable[[str, str, Mapping[str, object]], bool]
+
 SCHEMA_VERSION = 1
 DEFAULT_LEASE_SECONDS = 120
 DEFAULT_HEARTBEAT_SECONDS = 20
@@ -42,8 +44,9 @@ class BuildTask:
 
 
 class PersistentBuildQueue:
-    def __init__(self, db_path: str | Path) -> None:
+    def __init__(self, db_path: str | Path, *, authorization_verifier: AuthorizationVerifier | None = None) -> None:
         self.db_path = Path(db_path)
+        self.authorization_verifier = authorization_verifier
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(
@@ -111,6 +114,8 @@ class PersistentBuildQueue:
             raise ValueError("BUILD_TASK_KIND_NOT_ALLOWLISTED")
         if not authorization_digest or len(authorization_digest) > 128:
             raise ValueError("BUILD_AUTHORIZATION_DIGEST_REQUIRED")
+        if self.authorization_verifier is not None and not self.authorization_verifier(authorization_digest, kind, payload):
+            raise ValueError("BUILD_AUTHORIZATION_NOT_AUTHORIZED")
         dedupe = dedupe_key or _digest({"kind": kind, "payload": payload})
         task_id = "build-" + uuid.uuid4().hex
         now = time.time()
@@ -355,7 +360,18 @@ def default_handlers() -> dict[str, Callable[[BuildTask, Callable[[Mapping[str, 
 
 def main() -> None:
     state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
-    queue = PersistentBuildQueue(state_dir / "build-supervisor.sqlite3")
+    expected_digest = os.environ.get("IAO_BUILD_AUTHORIZATION_DIGEST")
+    if not expected_digest:
+        raise RuntimeError("BLOCKED_PRIMARY_DEVICE_AUTHORIZATION_REQUIRED")
+
+    def verify_authorization(digest: str, kind: str, payload: Mapping[str, object]) -> bool:
+        del kind, payload
+        return digest == expected_digest
+
+    queue = PersistentBuildQueue(
+        state_dir / "build-supervisor.sqlite3",
+        authorization_verifier=verify_authorization,
+    )
     supervisor = BuildSupervisor(
         queue,
         default_handlers(),
