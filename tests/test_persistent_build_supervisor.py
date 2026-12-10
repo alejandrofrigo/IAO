@@ -85,7 +85,7 @@ def test_queue_requires_primary_authorization(tmp_path) -> None:
 
 
 def test_supervisor_rejects_unbounded_concurrency(tmp_path) -> None:
-    queue = PersistentBuildQueue(tmp_path / "build.sqlite3")
+    queue = PersistentBuildQueue(tmp_path / "build.sqlite3", authorization_verifier=lambda digest, kind, payload: True)
     try:
         BuildSupervisor(queue, {}, max_concurrency=5)
     except ValueError as exc:
@@ -116,7 +116,7 @@ def test_claim_revalidates_persisted_authorization(tmp_path) -> None:
 def test_default_placeholder_handlers_never_report_success(tmp_path) -> None:
     from omega.persistent_build_supervisor import default_handlers
 
-    queue = PersistentBuildQueue(tmp_path / "build.sqlite3")
+    queue = PersistentBuildQueue(tmp_path / "build.sqlite3", authorization_verifier=lambda digest, kind, payload: True)
     task_id = queue.enqueue(
         kind="self_check", payload={"target": "repo"}, authorization_digest="auth-digest"
     )
@@ -137,7 +137,7 @@ def test_default_placeholder_handlers_never_report_success(tmp_path) -> None:
 def test_graceful_shutdown_waits_for_inflight_task_before_queue_close(tmp_path) -> None:
     import threading
 
-    queue = PersistentBuildQueue(tmp_path / "build.sqlite3")
+    queue = PersistentBuildQueue(tmp_path / "build.sqlite3", authorization_verifier=lambda digest, kind, payload: True)
     task_id = queue.enqueue(
         kind="self_check", payload={"target": "repo"}, authorization_digest="auth-digest"
     )
@@ -170,7 +170,7 @@ def test_graceful_shutdown_waits_for_inflight_task_before_queue_close(tmp_path) 
 
 
 def test_stopped_supervisor_does_not_claim_new_tasks(tmp_path) -> None:
-    queue = PersistentBuildQueue(tmp_path / "build.sqlite3")
+    queue = PersistentBuildQueue(tmp_path / "build.sqlite3", authorization_verifier=lambda digest, kind, payload: True)
     task_id = queue.enqueue(
         kind="self_check", payload={}, authorization_digest="auth-digest"
     )
