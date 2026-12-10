@@ -182,6 +182,27 @@ class PersistentBuildQueue:
                 if row is None:
                     self._conn.execute("COMMIT")
                     return None
+                # Revalidate persisted authorization at claim time. Queue contents
+                # may survive process restarts and must not become trusted merely
+                # because they were once written to SQLite.
+                if self.authorization_verifier is not None:
+                    payload = json.loads(row["payload_json"])
+                    if not self.authorization_verifier(
+                        str(row["authorization_digest"]), str(row["kind"]), payload
+                    ):
+                        self._conn.execute(
+                            """UPDATE build_tasks SET state='FAILED',
+                               error_code='BUILD_AUTHORIZATION_NOT_AUTHORIZED',
+                               updated_at=? WHERE task_id=? AND state='QUEUED'""",
+                            (now, row["task_id"]),
+                        )
+                        self._event(
+                            str(row["task_id"]),
+                            "AUTHORIZATION_REJECTED_AT_CLAIM",
+                            {},
+                        )
+                        self._conn.execute("COMMIT")
+                        return None
                 until = now + lease_seconds
                 self._conn.execute(
                     """UPDATE build_tasks SET state='RUNNING', lease_owner=?,
@@ -351,11 +372,16 @@ class BuildSupervisor:
 
 
 def default_handlers() -> dict[str, Callable[[BuildTask, Callable[[Mapping[str, object]], None]], Mapping[str, object]]]:
-    def _handler(task: BuildTask, checkpoint: Callable[[Mapping[str, object]], None]) -> Mapping[str, object]:
-        checkpoint({"phase": "accepted", "kind": task.kind})
-        return {"status": "accepted", "kind": task.kind}
+    """Return fail-closed placeholders until real, audited task handlers are wired.
 
-    return {kind: _handler for kind in ALLOWED_KINDS}
+    A placeholder must never report success: doing so would turn an accepted
+    queue item into fabricated evidence that a build or diagnostic ran.
+    """
+    def _unimplemented(task: BuildTask, checkpoint: Callable[[Mapping[str, object]], None]) -> Mapping[str, object]:
+        del task, checkpoint
+        raise RuntimeError("BUILD_HANDLER_NOT_IMPLEMENTED")
+
+    return {kind: _unimplemented for kind in ALLOWED_KINDS}
 
 
 def main() -> None:
