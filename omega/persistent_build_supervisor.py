@@ -44,7 +44,9 @@ class BuildTask:
 
 
 class PersistentBuildQueue:
-    def __init__(self, db_path: str | Path, *, authorization_verifier: AuthorizationVerifier | None = None) -> None:
+    def __init__(self, db_path: str | Path, *, authorization_verifier: AuthorizationVerifier) -> None:
+        if not callable(authorization_verifier):
+            raise RuntimeError("BUILD_AUTHORIZATION_VERIFIER_REQUIRED")
         self.db_path = Path(db_path)
         self.authorization_verifier = authorization_verifier
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -114,7 +116,7 @@ class PersistentBuildQueue:
             raise ValueError("BUILD_TASK_KIND_NOT_ALLOWLISTED")
         if not authorization_digest or len(authorization_digest) > 128:
             raise ValueError("BUILD_AUTHORIZATION_DIGEST_REQUIRED")
-        if self.authorization_verifier is not None and not self.authorization_verifier(authorization_digest, kind, payload):
+        if not self.authorization_verifier(authorization_digest, kind, payload):
             raise ValueError("BUILD_AUTHORIZATION_NOT_AUTHORIZED")
         dedupe = dedupe_key or _digest({"kind": kind, "payload": payload})
         task_id = "build-" + uuid.uuid4().hex
@@ -185,11 +187,10 @@ class PersistentBuildQueue:
                 # Revalidate persisted authorization at claim time. Queue contents
                 # may survive process restarts and must not become trusted merely
                 # because they were once written to SQLite.
-                if self.authorization_verifier is not None:
-                    payload = json.loads(row["payload_json"])
-                    if not self.authorization_verifier(
-                        str(row["authorization_digest"]), str(row["kind"]), payload
-                    ):
+                payload = json.loads(row["payload_json"])
+                if not self.authorization_verifier(
+                    str(row["authorization_digest"]), str(row["kind"]), payload
+                ):
                         self._conn.execute(
                             """UPDATE build_tasks SET state='FAILED',
                                error_code='BUILD_AUTHORIZATION_NOT_AUTHORIZED',
@@ -410,19 +411,17 @@ def default_handlers() -> dict[str, Callable[[BuildTask, Callable[[Mapping[str, 
     return {kind: _unimplemented for kind in ALLOWED_KINDS}
 
 
-def main() -> None:
+def main(*, authorization_verifier: AuthorizationVerifier | None = None) -> None:
+    # A matching environment digest is not proof of device possession, operator
+    # identity, request integrity, expiry, or nonce freshness. The real API/device
+    # authority integration must inject a verifier backed by DeviceAuthority.
+    if authorization_verifier is None:
+        raise RuntimeError("BLOCKED_DEVICE_AUTHORITY_VERIFIER_NOT_CONFIGURED")
     state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
-    expected_digest = os.environ.get("IAO_BUILD_AUTHORIZATION_DIGEST")
-    if not expected_digest:
-        raise RuntimeError("BLOCKED_PRIMARY_DEVICE_AUTHORIZATION_REQUIRED")
-
-    def verify_authorization(digest: str, kind: str, payload: Mapping[str, object]) -> bool:
-        del kind, payload
-        return digest == expected_digest
 
     queue = PersistentBuildQueue(
         state_dir / "build-supervisor.sqlite3",
-        authorization_verifier=verify_authorization,
+        authorization_verifier=authorization_verifier,
     )
     supervisor = BuildSupervisor(
         queue,
