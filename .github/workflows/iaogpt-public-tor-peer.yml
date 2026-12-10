@@ -1,0 +1,231 @@
+name: IAOGPT public Tor peer accreditation
+
+on:
+  pull_request:
+    paths:
+      - "mobile/rust/edge-core/**"
+      - "scripts/tor_peer_tunnel.py"
+      - ".github/workflows/iaogpt-public-tor-peer.yml"
+  push:
+    branches: ["main", "fix/**"]
+    paths:
+      - "mobile/rust/edge-core/**"
+      - "scripts/tor_peer_tunnel.py"
+      - ".github/workflows/iaogpt-public-tor-peer.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: iaogpt-public-tor-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  provider-onion-peer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Tor and Python libp2p provider
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes tor
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[p2p]"
+      - name: Start independent libp2p provider and public v3 onion service
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/iaogpt-tor/hidden-service"
+          chmod 700 "$RUNNER_TEMP/iaogpt-tor" "$RUNNER_TEMP/iaogpt-tor/hidden-service"
+          cat > "$RUNNER_TEMP/provider.py" <<'PY'
+          import json, os, trio
+          from multiaddr import Multiaddr
+          from libp2p import new_host
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          from omega.libp2p_federation import make_local_gpt_reasoning_handler, register_protocol
+
+          class ProviderModel:
+              model_id = "IAOGPT-PUBLIC-TOR-TRANSPORT-PROBE"
+              def chat(self, messages):
+                  expected = [{"role":"user","content":"IAOGPT public Tor peer accreditation"}]
+                  if messages != expected:
+                      raise ValueError("PUBLIC_TOR_PROBE_PROMPT_MISMATCH")
+                  return "IAOGPT_PUBLIC_TOR_SIGNED_PEER_RESPONSE_OK"
+
+          async def serve():
+              host = new_host()
+              key = Ed25519PrivateKey.generate()
+              async with host.run(listen_addrs=[Multiaddr("/ip4/0.0.0.0/tcp/4001")]):
+                  register_protocol(host, key, ["llm.reasoning"], consent=True,
+                      local_compute_opt_in=True,
+                      reasoning_handler=make_local_gpt_reasoning_handler(ProviderModel()))
+                  peer_id = str(host.get_id())
+                  with open(os.environ["IAO_PROVIDER_PEER_ID_FILE"], "w", encoding="utf-8") as f:
+                      f.write(peer_id)
+                  print("IAOGPT_PUBLIC_TOR_PROVIDER_LISTENING", peer_id, flush=True)
+                  await trio.sleep_forever()
+          trio.run(serve)
+          PY
+          export IAO_PROVIDER_PEER_ID_FILE="$RUNNER_TEMP/provider-peer-id"
+          nohup python "$RUNNER_TEMP/provider.py" > "$RUNNER_TEMP/provider.log" 2>&1 < /dev/null &
+          echo "$!" > "$RUNNER_TEMP/provider.pid"
+          for attempt in $(seq 1 120); do
+            test -s "$IAO_PROVIDER_PEER_ID_FILE" && break
+            sleep 1
+          done
+          test -s "$IAO_PROVIDER_PEER_ID_FILE"
+          tor --RunAsDaemon 1             --DataDirectory "$RUNNER_TEMP/iaogpt-tor/data"             --SocksPort 9050             --HiddenServiceDir "$RUNNER_TEMP/iaogpt-tor/hidden-service"             --HiddenServiceVersion 3             --HiddenServicePort 4001 127.0.0.1:4001
+          for attempt in $(seq 1 180); do
+            test -s "$RUNNER_TEMP/iaogpt-tor/hidden-service/hostname" && break
+            sleep 1
+          done
+          test -s "$RUNNER_TEMP/iaogpt-tor/hidden-service/hostname"
+          python - <<'PY'
+          import json, os, urllib.request
+          onion=open(os.environ["RUNNER_TEMP"]+"/iaogpt-tor/hidden-service/hostname",encoding="utf-8").read().strip()
+          peer=open(os.environ["RUNNER_TEMP"]+"/provider-peer-id",encoding="utf-8").read().strip()
+          public_ip=urllib.request.urlopen("https://api.ipify.org",timeout=15).read().decode()
+          with open(os.environ["RUNNER_TEMP"]+"/provider.json","w",encoding="utf-8") as f:
+              json.dump({"onion":onion,"peer_id":peer,"provider_public_ip":public_ip,"port":4001},f)
+          print("IAOGPT_PUBLIC_TOR_ONION_READY",onion,"peer_id="+peer,"public_ip="+public_ip)
+          PY
+      - name: Publish onion rendezvous metadata for the independent consumer runner
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-public-tor-provider
+          path: |
+            ${{ runner.temp }}/provider.json
+            ${{ runner.temp }}/provider.log
+          if-no-files-found: error
+          retention-days: 3
+      - name: Keep public onion peer available for consumer accreditation
+        shell: bash
+        run: |
+          for attempt in $(seq 1 600); do
+            if ! kill -0 "$(cat "$RUNNER_TEMP/provider.pid")" 2>/dev/null; then
+              cat "$RUNNER_TEMP/provider.log"
+              echo "PUBLIC_TOR_PROVIDER_STOPPED_EARLY"
+              false
+            fi
+            sleep 1
+          done
+      - name: Preserve provider diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-public-tor-provider-diagnostics
+          path: |
+            ${{ runner.temp }}/provider.log
+            ${{ runner.temp }}/iaogpt-tor/hidden-service/hostname
+          if-no-files-found: warn
+          retention-days: 14
+
+  consumer-onion-peer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - name: Install Tor and Python P2P dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes tor
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[p2p]"
+      - name: Retrieve provider onion address from this workflow run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/provider-artifact"
+          downloaded=false
+          for attempt in $(seq 1 90); do
+            if gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name iaogpt-public-tor-provider --dir "$RUNNER_TEMP/provider-artifact" >/dev/null 2>&1; then
+              downloaded=true
+              break
+            fi
+            sleep 2
+          done
+          test "$downloaded" = true
+          test -s "$RUNNER_TEMP/provider-artifact/provider.json"
+          cat "$RUNNER_TEMP/provider-artifact/provider.json"
+      - name: Start consumer Tor SOCKS proxy and await bootstrap
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/iaogpt-consumer-tor"
+          chmod 700 "$RUNNER_TEMP/iaogpt-consumer-tor"
+          tor --RunAsDaemon 1 --DataDirectory "$RUNNER_TEMP/iaogpt-consumer-tor" --SocksPort 9050
+          python - <<'PY'
+          import socket, time
+          deadline=time.monotonic()+180
+          while time.monotonic()<deadline:
+              try:
+                  with socket.create_connection(("127.0.0.1",9050),timeout=2):
+                      print("IAOGPT_CONSUMER_TOR_SOCKS_READY")
+                      break
+              except OSError:
+                  time.sleep(1)
+          else:
+              raise SystemExit("CONSUMER_TOR_SOCKS_START_TIMEOUT")
+          PY
+      - name: Build Rust edge peer and exchange signed request over public Tor
+        shell: bash
+        run: |
+          cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node
+          python - <<'PY'
+          import json, os, subprocess
+          root=os.environ["RUNNER_TEMP"]+"/provider-artifact/provider.json"
+          with open(root,encoding="utf-8") as f: p=json.load(f)
+          if not p["onion"].endswith(".onion") or len(p["onion"])!=62:
+              raise SystemExit("PUBLIC_TOR_PROVIDER_ONION_INVALID")
+          env=os.environ.copy()
+          env["IAO_TOR_BOOTSTRAP_PEERS"]=json.dumps([{
+              "onion":p["onion"],"peer_id":p["peer_id"],"local_port":14001,"remote_port":4001
+          }])
+          env["IAO_TOR_SOCKS_HOST"]="127.0.0.1"
+          env["IAO_TOR_SOCKS_PORT"]="9050"
+          env["IAO_GPT_INTEROP_PROBE"]="true"
+          env["IAO_NODE_IDENTITY_SEED_HEX"]="69616f6770742d727573742d707974686f6e2d696e7465726f702d7631212121"
+          env["IAO_GPT_INTEROP_PROVIDER_MULTIADDR"]="/ip4/127.0.0.1/tcp/14001/p2p/"+p["peer_id"]
+          command=["python","scripts/tor_peer_tunnel.py","--",
+              "mobile/rust/edge-core/target/release/iaogpt-edge-node"]
+          result=subprocess.run(command,env=env,text=True,capture_output=True,timeout=120)
+          print(result.stdout)
+          print(result.stderr)
+          if result.returncode:
+              raise SystemExit("PUBLIC_TOR_P2P_EXCHANGE_FAILED")
+          if "IAOGPT_CROSS_RUNTIME_GPT_VERIFIED" not in result.stdout:
+              raise SystemExit("PUBLIC_TOR_SIGNED_RESPONSE_NOT_VERIFIED")
+          if p["provider_public_ip"]=="":
+              raise SystemExit("PROVIDER_PUBLIC_EGRESS_IP_MISSING")
+          evidence={
+              "marker":"IAOGPT_PUBLIC_TOR_PEER_VERIFIED",
+              "provider_peer_id":p["peer_id"],
+              "provider_onion":p["onion"],
+              "provider_public_ip":p["provider_public_ip"],
+              "consumer_public_ip":__import__("urllib.request").request.urlopen(
+                  "https://api.ipify.org",timeout=15).read().decode(),
+              "transport":"Tor v3 onion service + SOCKS5",
+              "result":"signed libp2p request/response verified by Rust client"
+          }
+          with open(os.environ["RUNNER_TEMP"]+"/public-tor-accreditation.json","w",encoding="utf-8") as f:
+              json.dump(evidence,f,indent=2)
+          print("IAOGPT_PUBLIC_TOR_PEER_VERIFIED",json.dumps(evidence))
+          PY
+      - name: Publish independent public Tor peer evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-public-tor-consumer-evidence
+          path: ${{ runner.temp }}/public-tor-accreditation.json
+          if-no-files-found: warn
+          retention-days: 30
