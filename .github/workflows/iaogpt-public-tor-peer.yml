@@ -1,4 +1,4 @@
-name: IAOGPT cross-runtime verification
+name: IAOGPT public Tor peer and live GPT inference
 
 on:
   pull_request:
@@ -36,25 +36,52 @@ jobs:
           sudo apt-get install --yes tor
           python -m pip install --upgrade pip
           python -m pip install -e ".[p2p]"
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install transformers
       - name: Start independent libp2p provider and public v3 onion service
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/iaogpt-tor/hidden-service" "$RUNNER_TEMP/iaogpt-tor/data"
           chmod 700 "$RUNNER_TEMP/iaogpt-tor" "$RUNNER_TEMP/iaogpt-tor/hidden-service" "$RUNNER_TEMP/iaogpt-tor/data"
           cat > "$RUNNER_TEMP/provider.py" <<'PY'
-          import json, os, trio
+          import hashlib, json, os, trio, torch
+          from transformers import AutoModelForCausalLM, AutoTokenizer
           from multiaddr import Multiaddr
           from libp2p import new_host
           from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
           from omega.libp2p_federation import make_local_gpt_reasoning_handler, register_protocol
 
+          MODEL_ID = "distilgpt2"
+          torch.set_num_threads(2)
+          tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
+          model = AutoModelForCausalLM.from_pretrained(MODEL_ID)
+          model.eval()
+          print("IAOGPT_LIVE_GPT_MODEL_LOADED", MODEL_ID,
+                "revision=" + str(getattr(model.config, "_commit_hash", "unknown")), flush=True)
+
           class ProviderModel:
-              model_id = "IAOGPT-PUBLIC-TOR-TRANSPORT-PROBE"
+              model_id = MODEL_ID
               def chat(self, messages):
-                  expected = [{"role":"user","content":"IAOGPT public Tor peer accreditation"}]
-                  if messages != expected:
-                      raise ValueError("PUBLIC_TOR_PROBE_PROMPT_MISMATCH")
-                  return "IAOGPT_CROSS_RUNTIME_SIGNED_RESPONSE_OK"
+                  if not messages or not all(isinstance(m.get("content"), str) for m in messages):
+                      raise ValueError("LIVE_GPT_INPUT_INVALID")
+                  prompt = "\\n".join(m["content"] for m in messages)
+                  inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=512)
+                  with torch.inference_mode():
+                      generated = model.generate(
+                          **inputs, max_new_tokens=32, do_sample=False,
+                          pad_token_id=tokenizer.eos_token_id,
+                      )
+                  output = tokenizer.decode(
+                      generated[0][inputs["input_ids"].shape[1]:],
+                      skip_special_tokens=True,
+                  ).strip()
+                  if not output:
+                      raise RuntimeError("LIVE_GPT_MODEL_RETURNED_EMPTY_OUTPUT")
+                  digest = hashlib.sha256(output.encode("utf-8")).hexdigest()
+                  print("IAOGPT_LIVE_GPT_INFERENCE_EXECUTED",
+                        "model=" + MODEL_ID, "output_chars=" + str(len(output)),
+                        "output_sha256=" + digest, flush=True)
+                  return output
 
           async def serve():
               host = new_host()
@@ -210,6 +237,8 @@ jobs:
           env["IAO_TOR_SOCKS_HOST"]="127.0.0.1"
           env["IAO_TOR_SOCKS_PORT"]="9050"
           env["IAO_GPT_INTEROP_PROBE"]="true"
+          env["IAO_GPT_INTEROP_EXPECT_LIVE_MODEL"]="true"
+          env["IAO_GPT_INTEROP_MODEL_ID"]="distilgpt2"
           env["IAO_NODE_IDENTITY_SEED_HEX"]="69616f6770742d727573742d707974686f6e2d696e7465726f702d7631212121"
           env["IAO_GPT_INTEROP_PROVIDER_MULTIADDR"]="/ip4/127.0.0.1/tcp/14001/p2p/"+p["peer_id"]
           command=["python","scripts/tor_peer_tunnel.py","--",
@@ -219,8 +248,8 @@ jobs:
           print(result.stderr)
           if result.returncode:
               raise SystemExit("PUBLIC_TOR_P2P_EXCHANGE_FAILED")
-          if "IAOGPT_CROSS_RUNTIME_GPT_VERIFIED" not in result.stdout:
-              raise SystemExit("PUBLIC_TOR_SIGNED_RESPONSE_NOT_VERIFIED")
+          if "IAOGPT_LIVE_MODEL_INFERENCE_VERIFIED" not in result.stdout:
+              raise SystemExit("PUBLIC_TOR_LIVE_GPT_INFERENCE_NOT_VERIFIED")
           if p["provider_public_ip"]=="":
               raise SystemExit("PROVIDER_PUBLIC_EGRESS_IP_MISSING")
           evidence={
