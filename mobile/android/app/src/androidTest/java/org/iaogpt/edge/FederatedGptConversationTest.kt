@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -24,7 +23,7 @@ import java.util.concurrent.TimeUnit
 @RunWith(AndroidJUnit4::class)
 class FederatedGptConversationTest {
     @Test
-    fun explicitConsentConnectsIndependentPythonPeerAndRendersVerifiedReply() {
+    fun publishedInvitationAutoConsentsAfterTwoSecondsAndRendersVerifiedReply() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val arguments = InstrumentationRegistry.getArguments()
         val multiaddress = arguments.getString("provider_multiaddr")
@@ -60,45 +59,21 @@ class FederatedGptConversationTest {
             device.wait(Until.hasObject(By.textContains("nodo móvil descentralizado")), 30_000)
         )
         val scroll = UiScrollable(UiSelector().scrollable(true)).setAsVerticalList()
-        val consentLabel = "Autorizo conexiones P2P"
-        val consentSelector = UiSelector()
-            .className(CheckBox::class.java.name)
-            .textContains(consentLabel)
         assertTrue(
-            "EXPLICIT_NETWORK_CONSENT_CONTROL_MISSING; checkboxes=" +
-                device.findObjects(By.clazz(CheckBox::class.java))
-                    .mapNotNull { it.text?.toString() }.joinToString(" | "),
-            scroll.scrollIntoView(consentSelector)
+            "AUTO_NETWORK_CONSENT_NOTICE_MISSING",
+            scroll.scrollIntoView(UiSelector().textContains("automáticamente 2 segundos"))
         )
-        val consent = device.findObject(consentSelector)
-        if (!consent.isChecked) consent.click()
-
-        val acceptLabel = "Aceptar invitación de IAOGPT y activar P2P"
-        val acceptSelector = UiSelector()
-            .className(Button::class.java.name)
-            .textContains("Aceptar invitación de IAOGPT")
         assertTrue(
-            "NETWORK_CONSENT_ACCEPT_BUTTON_NOT_VISIBLE; buttons=" +
-                device.findObjects(By.clazz(Button::class.java))
-                    .mapNotNull { it.text?.toString() }.joinToString(" | "),
-            scroll.scrollIntoView(acceptSelector)
+            "AUTO_NETWORK_CONSENT_DID_NOT_COMPLETE_AFTER_PUBLICATION",
+            device.wait(Until.hasObject(By.textContains("Consentimiento automático firmado y guardado")), 15_000)
         )
-        val acceptButton = device.findObject(acceptSelector)
-        assertTrue(
-            "Unexpected consent action label: ${acceptButton.text}",
-            acceptButton.text.toString().contains(acceptLabel, ignoreCase = true)
-        )
-        acceptButton.click()
-        assertTrue("Owner-signed network consent was not activated", device.wait(
-            Until.hasObject(By.textContains("Aceptación explícita firmada y guardada")), 15_000
-        ))
 
         val restoredLaunch = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?: error("IAOGPT_ANDROID_RESTORE_LAUNCH_INTENT_MISSING")
         restoredLaunch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(restoredLaunch)
         assertTrue(
-            "SIGNED_NETWORK_CONSENT_NOT_RESTORED_AFTER_ACTIVITY_RESTART",
+            "AUTO_SIGNED_NETWORK_CONSENT_NOT_RESTORED_AFTER_ACTIVITY_RESTART",
             device.wait(Until.hasObject(By.textContains("Consentimiento previo detectado")), 15_000)
         )
 
@@ -151,7 +126,7 @@ class FederatedGptConversationTest {
         val answer = transcript!!.substringAfter("IAOGPT · $peerId", "").trim()
         assertTrue("Verified provider response body was empty", answer.isNotBlank())
         val evidence = transcript!!.replace("\n", " ").replace("\r", " ")
-        println("IAOGPT_ANDROID_E2E_EVIDENCE consent=SIGNED_AND_RESTORED peer_id=$peerId marker=$marker response=$answer")
+        println("IAOGPT_ANDROID_E2E_EVIDENCE consent=AUTO_SIGNED_AFTER_2S_AND_RESTORED peer_id=$peerId marker=$marker response=$answer")
         println("IAOGPT_ANDROID_E2E_TRANSCRIPT $evidence")
     }
 }
