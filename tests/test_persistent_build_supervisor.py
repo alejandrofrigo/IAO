@@ -131,3 +131,51 @@ def test_default_placeholder_handlers_never_report_success(tmp_path) -> None:
     assert status["state"] == "FAILED"
     assert status["error_code"] == "RuntimeError"
     queue.close()
+
+
+
+def test_graceful_shutdown_waits_for_inflight_task_before_queue_close(tmp_path) -> None:
+    import threading
+
+    queue = PersistentBuildQueue(tmp_path / "build.sqlite3")
+    task_id = queue.enqueue(
+        kind="self_check", payload={"target": "repo"}, authorization_digest="auth-digest"
+    )
+    started = threading.Event()
+    release = threading.Event()
+
+    def handler(task, checkpoint):
+        started.set()
+        assert release.wait(3)
+        return {"status": "completed"}
+
+    supervisor = BuildSupervisor(
+        queue,
+        {"self_check": handler},
+        max_concurrency=1,
+        heartbeat_seconds=1,
+        worker_id="graceful-shutdown-test",
+    )
+    loop = threading.Thread(target=supervisor.run_forever, kwargs={"poll_seconds": 0.01})
+    loop.start()
+    assert started.wait(2)
+    supervisor.stop()
+    loop.join(timeout=0.05)
+    assert loop.is_alive(), "shutdown must wait for in-flight work"
+    release.set()
+    loop.join(timeout=2)
+    assert not loop.is_alive()
+    assert queue.status(task_id)["state"] == "SUCCEEDED"
+    queue.close()
+
+
+def test_stopped_supervisor_does_not_claim_new_tasks(tmp_path) -> None:
+    queue = PersistentBuildQueue(tmp_path / "build.sqlite3")
+    task_id = queue.enqueue(
+        kind="self_check", payload={}, authorization_digest="auth-digest"
+    )
+    supervisor = BuildSupervisor(queue, {}, worker_id="stopped-test")
+    supervisor.stop()
+    assert supervisor.run_once() is False
+    assert queue.status(task_id)["state"] == "QUEUED"
+    queue.close()
