@@ -164,7 +164,10 @@ jobs:
               echo "Android emulator hardware acceleration unavailable; TCG fallback enabled"
             fi
           else
-            echo "No /dev/kvm on this runner; TCG fallback enabled"
+            # Recent Android Emulator builds reject software CPU emulation unless
+            # the operator explicitly opts in to the TCG fallback.
+            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
+            echo "No /dev/kvm on this runner; explicitly enabling Android TCG fallback"
           fi
           echo "emulator_acceleration=$acceleration" >> "$GITHUB_OUTPUT"
       - name: Install and launch APK in Android 15 emulator
