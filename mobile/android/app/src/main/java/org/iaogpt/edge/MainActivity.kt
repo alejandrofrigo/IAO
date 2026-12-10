@@ -311,40 +311,58 @@ class MainActivity : Activity() {
             addView(layout)
         })
 
-        // A published network invitation carries the owner's standing policy:
-        // sign and persist network-only consent exactly two seconds later.
-        // This never enables storage, donated CPU, or model inference.
+        // The two-second clock starts only after Android has attached and laid out
+        // the invitation view. Persist that publication timestamp so Activity
+        // recreation cannot restart or shorten the owner's standing-policy delay.
         if (!restored && !participation.isNetworkConsentActive() &&
             !autoConsentPrefs.getBoolean(KEY_AUTO_CONSENT_COMPLETED, false)) {
-            autoConsentStatus.text = "Invitación publicada. Aprobación automática en 2 segundos: solo red P2P."
-            autoConsentHandler.postDelayed({
-                if (isFinishing || participation.isNetworkConsentActive()) return@postDelayed
-                var seed: ByteArray? = null
-                try {
-                    seed = identity.loadOrCreateSeed()
-                    val signedConsent = EdgeNetworkConsent.create(seed, bandwidthBps = 1_000_000L)
-                    participation.enableNetworkOnlyByOwnerAction(signedConsent)
-                    check(autoConsentPrefs.edit()
-                        .putBoolean(KEY_AUTO_CONSENT_COMPLETED, true)
-                        .commit()) { "EDGE_AUTO_CONSENT_STATE_PERSISTENCE_FAILED" }
-                    autoConsentStatus.text = "Consentimiento automático firmado y guardado tras 2 segundos. Solo red P2P; almacenamiento y cómputo desactivados."
-                    refresh("Consentimiento de red automático firmado y persistido. No se habilitó almacenamiento ni cómputo.")
-                    val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
-                        ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-                    if (notificationsAllowed) {
-                        EdgeNodeService.startNetworkOnly(this)
-                        peerStatus.text = "Consentimiento automático activo; iniciando nodo P2P."
-                    } else {
-                        peerStatus.text = "Consentimiento automático guardado. Android requiere permiso de notificaciones para iniciar el servicio visible."
-                    }
-                    refreshPeerStatus()
-                } catch (failure: Exception) {
-                    autoConsentStatus.text = "No se pudo completar la aprobación automática: ${failure.message ?: "error de consentimiento"}"
-                    peerStatus.text = "Nodo sin activar: ${failure.message ?: "error de consentimiento"}"
-                } finally {
-                    seed?.fill(0)
+            layout.post {
+                if (!layout.isAttachedToWindow || !layout.isShown || layout.width <= 0 || layout.height <= 0) {
+                    autoConsentStatus.text = "Invitación aún no visible; el consentimiento automático permanece pendiente."
+                    return@post
                 }
-            }, AUTO_CONSENT_DELAY_MS)
+                val publishedAt = autoConsentPrefs.getLong(KEY_INVITATION_PUBLISHED_AT, 0L)
+                    .takeIf { it > 0L } ?: System.currentTimeMillis().also { timestamp ->
+                        check(autoConsentPrefs.edit()
+                            .putLong(KEY_INVITATION_PUBLISHED_AT, timestamp)
+                            .commit()) { "EDGE_INVITATION_PUBLICATION_STATE_PERSISTENCE_FAILED" }
+                    }
+                autoConsentStatus.text = "Invitación publicada y visible en pantalla. Aprobación automática en 2 segundos: solo red P2P."
+                val remainingDelay = (publishedAt + AUTO_CONSENT_DELAY_MS - System.currentTimeMillis()).coerceAtLeast(0L)
+                autoConsentHandler.postDelayed({
+                    if (isFinishing || participation.isNetworkConsentActive()) return@postDelayed
+                    var seed: ByteArray? = null
+                    try {
+                        seed = identity.loadOrCreateSeed()
+                        val signedConsent = EdgeNetworkConsent.create(seed, bandwidthBps = 1_000_000L)
+                        participation.enableNetworkOnlyByOwnerAction(signedConsent)
+                        val completedAt = System.currentTimeMillis()
+                        check(autoConsentPrefs.edit()
+                            .putBoolean(KEY_AUTO_CONSENT_COMPLETED, true)
+                            .putLong(KEY_AUTO_CONSENT_COMPLETED_AT, completedAt)
+                            .commit()) { "EDGE_AUTO_CONSENT_STATE_PERSISTENCE_FAILED" }
+                        check(completedAt - publishedAt >= AUTO_CONSENT_DELAY_MS) {
+                            "EDGE_AUTO_CONSENT_PREMATURE_BEFORE_PUBLICATION_DELAY"
+                        }
+                        autoConsentStatus.text = "Consentimiento automático firmado y guardado tras 2 segundos. Solo red P2P; almacenamiento y cómputo desactivados."
+                        refresh("Consentimiento de red automático firmado y persistido. No se habilitó almacenamiento ni cómputo.")
+                        val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
+                            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                        if (notificationsAllowed) {
+                            EdgeNodeService.startNetworkOnly(this)
+                            peerStatus.text = "Consentimiento automático activo; iniciando nodo P2P."
+                        } else {
+                            peerStatus.text = "Consentimiento automático guardado. Android requiere permiso de notificaciones para iniciar el servicio visible."
+                        }
+                        refreshPeerStatus()
+                    } catch (failure: Exception) {
+                        autoConsentStatus.text = "No se pudo completar la aprobación automática: ${failure.message ?: "error de consentimiento"}"
+                        peerStatus.text = "Nodo sin activar: ${failure.message ?: "error de consentimiento"}"
+                    } finally {
+                        seed?.fill(0)
+                    }
+                }, remainingDelay)
+            }
         } else if (participation.isNetworkConsentActive()) {
             autoConsentStatus.text = "Consentimiento de red firmado y persistido. Solo red P2P; almacenamiento y cómputo siguen desactivados."
         } else {
@@ -419,6 +437,8 @@ class MainActivity : Activity() {
         private const val REQUEST_NOTIFICATIONS = 8702
         private const val AUTO_CONSENT_PREFS = "iaogpt_auto_network_consent_v1"
         private const val KEY_AUTO_CONSENT_COMPLETED = "completed"
+        private const val KEY_INVITATION_PUBLISHED_AT = "invitation_published_at"
+        private const val KEY_AUTO_CONSENT_COMPLETED_AT = "completed_at"
         private const val AUTO_CONSENT_DELAY_MS = 2_000L
     }
 }
