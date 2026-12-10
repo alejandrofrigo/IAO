@@ -316,9 +316,11 @@ class BuildSupervisor:
         self._stop.set()
 
     def run_once(self) -> bool:
+        if self._stop.is_set():
+            return False
         self.queue.recover_expired()
         claimed = 0
-        while len(self._threads) < self.max_concurrency:
+        while not self._stop.is_set() and len(self._threads) < self.max_concurrency:
             row = self.queue.claim(self.worker_id, self.lease_seconds)
             if row is None:
                 break
@@ -364,11 +366,35 @@ class BuildSupervisor:
             stop_heartbeat.set()
             hb.join(timeout=max(1.0, self.heartbeat_seconds))
 
+    def wait_for_workers(self, timeout: float | None = None) -> bool:
+        """Wait for every claimed task to finish before the queue is closed.
+
+        Returns False only when a finite timeout expires. The production
+        shutdown path uses an unbounded wait so an in-flight handler cannot
+        race a closed SQLite connection or lose its final audit event.
+        """
+        deadline = None if timeout is None else time.monotonic() + max(0.0, timeout)
+        while True:
+            alive = [thread for thread in self._threads if thread.is_alive()]
+            self._threads = set(alive)
+            if not alive:
+                return True
+            for thread in alive:
+                remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+                if remaining == 0.0:
+                    return False
+                thread.join(timeout=remaining)
+
     def run_forever(self, poll_seconds: float = 1.0) -> None:
-        while not self._stop.is_set():
-            did_work = self.run_once()
-            if not did_work:
-                self._stop.wait(poll_seconds)
+        try:
+            while not self._stop.is_set():
+                did_work = self.run_once()
+                if not did_work:
+                    self._stop.wait(poll_seconds)
+        finally:
+            # SIGTERM/SIGINT stops new claims, but lets already leased work
+            # finish and persist its terminal state before main() closes SQLite.
+            self.wait_for_workers()
 
 
 def default_handlers() -> dict[str, Callable[[BuildTask, Callable[[Mapping[str, object]], None]], Mapping[str, object]]]:
