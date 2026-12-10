@@ -93,3 +93,41 @@ def test_supervisor_rejects_unbounded_concurrency(tmp_path) -> None:
     else:
         raise AssertionError("expected bounded concurrency rejection")
     queue.close()
+
+
+
+def test_claim_revalidates_persisted_authorization(tmp_path) -> None:
+    authorized = {"value": True}
+    queue = PersistentBuildQueue(
+        tmp_path / "build.sqlite3",
+        authorization_verifier=lambda digest, kind, payload: authorized["value"] and digest == "approved",
+    )
+    task_id = queue.enqueue(
+        kind="self_check", payload={"target": "repo"}, authorization_digest="approved"
+    )
+    authorized["value"] = False
+    assert queue.claim("worker-a") is None
+    status = queue.status(task_id)
+    assert status["state"] == "FAILED"
+    assert status["error_code"] == "BUILD_AUTHORIZATION_NOT_AUTHORIZED"
+    queue.close()
+
+
+def test_default_placeholder_handlers_never_report_success(tmp_path) -> None:
+    from omega.persistent_build_supervisor import default_handlers
+
+    queue = PersistentBuildQueue(tmp_path / "build.sqlite3")
+    task_id = queue.enqueue(
+        kind="self_check", payload={"target": "repo"}, authorization_digest="auth-digest"
+    )
+    supervisor = BuildSupervisor(
+        queue, default_handlers(), max_concurrency=1, worker_id="placeholder-test"
+    )
+    assert supervisor.run_once() is True
+    deadline = time.time() + 2
+    while time.time() < deadline and queue.status(task_id)["state"] == "RUNNING":
+        time.sleep(0.05)
+    status = queue.status(task_id)
+    assert status["state"] == "FAILED"
+    assert status["error_code"] == "RuntimeError"
+    queue.close()
