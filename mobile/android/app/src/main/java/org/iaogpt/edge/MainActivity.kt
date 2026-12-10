@@ -93,6 +93,15 @@ class MainActivity : Activity() {
             text = "La participación de red está desactivada. La conexión P2P requiere una aceptación explícita y firmada."
             textSize = 14f
         }
+        val status = TextView(this).apply { textSize = 14f }
+        fun refresh(message: String? = null) {
+            status.text = when {
+                message != null -> message
+                participation.isNetworkConsentActive() ->
+                    "Consentimiento de red firmado y verificado. El nodo puede conectarse; almacenamiento y cómputo siguen desactivados salvo autorización independiente."
+                else -> "Participación desactivada. No se almacenan fragmentos ni se inicia el nodo P2P."
+            }
+        }
         val acceptNetworkOnly = Button(this).apply {
             text = "Aceptar participación de solo red P2P"
             setOnClickListener {
@@ -125,16 +134,6 @@ class MainActivity : Activity() {
             text = "Para almacenamiento opcional: permito consumo adicional de batería; el nodo se pausará por debajo del 35%."
             isChecked = false
         }
-        val status = TextView(this).apply { textSize = 14f }
-        fun refresh(message: String? = null) {
-            status.text = when {
-                message != null -> message
-                participation.isNetworkConsentActive() ->
-                    "Consentimiento de red firmado y verificado. El nodo puede conectarse; almacenamiento y cómputo siguen desactivados salvo autorización independiente."
-                else -> "Participación desactivada. No se almacenan fragmentos ni se inicia el nodo P2P."
-            }
-        }
-
         val peerAddress = EditText(this).apply {
             hint = "Multiaddress P2P (/ip4/.../p2p/...) o Tor tor://<v3-onion>.onion/<PeerID> (Orbot SOCKS5 127.0.0.1:9050 activo)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
