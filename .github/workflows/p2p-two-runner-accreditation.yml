@@ -53,10 +53,10 @@ jobs:
           class ProviderModel:
               model_id = "IAOGPT-TWO-RUNNER-P2P-TEST"
               def chat(self, messages):
-                  expected = [{"role":"user","content":"IAOGPT independent runner peer verification"}]
+                  expected = [{"role":"user","content":"IAOGPT cross-runtime verification"}]
                   if messages != expected:
                       raise ValueError("TWO_RUNNER_PROMPT_MISMATCH")
-                  return "IAOGPT_TWO_RUNNER_SIGNED_P2P_RESPONSE_OK"
+                  return "IAOGPT_CROSS_RUNTIME_SIGNED_RESPONSE_OK"
 
           async def serve():
               host = new_host()
@@ -202,6 +202,9 @@ jobs:
           export IAO_GPT_INTEROP_PROBE=true
           export IAO_NODE_IDENTITY_SEED_HEX=69616f6770742d727573742d707974686f6e2d696e7465726f702d7631212121
           export IAO_GPT_INTEROP_PROVIDER_MULTIADDR="$provider_multiaddr"
+          export PROVIDER_PEER_ID="$provider_peer_id"
+          export CONSUMER_TS_IP="$consumer_tailscale_ip"
+          export CONSUMER_PUBLIC_IP="$consumer_public_ip"
           output="$(mobile/rust/edge-core/target/release/iaogpt-edge-node 2>&1)" || { printf '%s\n' "$output"; exit 1; }
           printf '%s\n' "$output"
           printf '%s\n' "$output" | grep -F "IAOGPT_CROSS_RUNTIME_GPT_VERIFIED"
@@ -218,7 +221,3 @@ jobs:
             assert response.status==200
           print("IAOGPT_TWO_RUNNER_P2P_VERIFIED",json.dumps(result))
           PY
-        env:
-          PROVIDER_PEER_ID: ${{ env.PROVIDER_PEER_ID }}
-          CONSUMER_TS_IP: ${{ env.CONSUMER_TS_IP }}
-          CONSUMER_PUBLIC_IP: ${{ env.CONSUMER_PUBLIC_IP }}
