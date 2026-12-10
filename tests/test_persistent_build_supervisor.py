@@ -10,7 +10,7 @@ from omega.persistent_build_supervisor import (
 
 def test_durable_queue_deduplicates_and_recovers_expired(tmp_path) -> None:
     db = tmp_path / "build.sqlite3"
-    queue = PersistentBuildQueue(db)
+    queue = PersistentBuildQueue(db, authorization_verifier=lambda digest, kind, payload: digest == "auth-digest")
     first = queue.enqueue(
         kind="self_check",
         payload={"target": "repo"},
@@ -35,7 +35,7 @@ def test_durable_queue_deduplicates_and_recovers_expired(tmp_path) -> None:
 
 
 def test_supervisor_checkpoint_and_success(tmp_path) -> None:
-    queue = PersistentBuildQueue(tmp_path / "build.sqlite3")
+    queue = PersistentBuildQueue(tmp_path / "build.sqlite3", authorization_verifier=lambda digest, kind, payload: True)
     seen = []
 
     def handler(task, checkpoint):
@@ -68,7 +68,7 @@ def test_supervisor_checkpoint_and_success(tmp_path) -> None:
     queue.close()
 
 
-def test_queue_requires_primary_authorization_when_configured(tmp_path) -> None:
+def test_queue_requires_primary_authorization(tmp_path) -> None:
     queue = PersistentBuildQueue(
         tmp_path / "build.sqlite3",
         authorization_verifier=lambda digest, kind, payload: digest == "approved",
@@ -179,3 +179,12 @@ def test_stopped_supervisor_does_not_claim_new_tasks(tmp_path) -> None:
     assert supervisor.run_once() is False
     assert queue.status(task_id)["state"] == "QUEUED"
     queue.close()
+
+
+def test_queue_refuses_to_start_without_a_verifier(tmp_path) -> None:
+    try:
+        PersistentBuildQueue(tmp_path / "unverified.sqlite3", authorization_verifier=None)
+    except RuntimeError as exc:
+        assert str(exc) == "BUILD_AUTHORIZATION_VERIFIER_REQUIRED"
+    else:
+        raise AssertionError("queue must fail closed without cryptographic authority")
