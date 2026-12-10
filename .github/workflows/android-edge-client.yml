@@ -50,11 +50,9 @@ jobs:
           echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           command -v adb
-          command -v emulator
           command -v avdmanager
           command -v sdkmanager
           adb version
-          emulator -version
       - name: Install Android emulator image
         shell: bash
         run: |
@@ -63,6 +61,8 @@ jobs:
             sdkmanager_path="$(command -v sdkmanager)"
           fi
           "$sdkmanager_path" --install "emulator" "system-images;android-35;google_apis;x86_64"
+          command -v emulator
+          emulator -version
       - name: Install Android NDK with download recovery
         shell: bash
         run: |
