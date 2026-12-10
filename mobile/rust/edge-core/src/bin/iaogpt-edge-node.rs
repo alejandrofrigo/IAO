@@ -306,15 +306,28 @@ fn run_gpt_interop_probe() -> Result<(), Box<dyn std::error::Error>> {
 
     // This call signs the request and verifies the provider signature,
     // transport PeerID, response nonce, request ID and timestamp in Rust.
+    let live_model = env::var("IAO_GPT_INTEROP_EXPECT_LIVE_MODEL")
+        .map(|value| truthy(&value))
+        .unwrap_or(false);
+    let model_id = env::var("IAO_GPT_INTEROP_MODEL_ID")
+        .unwrap_or_else(|_| "IAOGPT-CI-Python-Provider".to_owned());
     let signed_response = node.request_gpt_reasoning(
         provider_peer_id.clone(),
         "IAOGPT cross-runtime verification".to_owned(),
-        "IAOGPT-CI-Python-Provider".to_owned(),
+        model_id,
     )?;
     let response: serde_json::Value = serde_json::from_str(&signed_response)?;
+    let result_text = response.get("result").and_then(|value| value.as_str()).unwrap_or("");
+    let response_model = response.get("model").and_then(|value| value.as_str()).unwrap_or("unknown");
+    let result_valid = if live_model {
+        !result_text.trim().is_empty()
+            && result_text != "IAOGPT_CROSS_RUNTIME_SIGNED_RESPONSE_OK"
+            && response_model == "distilgpt2"
+    } else {
+        result_text == "IAOGPT_CROSS_RUNTIME_SIGNED_RESPONSE_OK"
+    };
     if response.get("type").and_then(|value| value.as_str()) != Some("reasoning.response")
-        || response.get("result").and_then(|value| value.as_str())
-            != Some("IAOGPT_CROSS_RUNTIME_SIGNED_RESPONSE_OK")
+        || !result_valid
         || response
             .get("libp2p_peer_id")
             .and_then(|value| value.as_str())
@@ -323,14 +336,20 @@ fn run_gpt_interop_probe() -> Result<(), Box<dyn std::error::Error>> {
         return Err("GPT_INTEROP_SIGNED_RESPONSE_ASSERTION_FAILED".into());
     }
 
-    println!(
-        "IAOGPT_CROSS_RUNTIME_GPT_VERIFIED peer_id={} model={}",
-        provider_peer_id,
-        response
-            .get("model")
-            .and_then(|value| value.as_str())
-            .unwrap_or("unknown"),
-    );
+    if live_model {
+        use sha2::Digest;
+        let digest = sha2::Sha256::digest(result_text.as_bytes());
+        let digest_hex = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        println!(
+            "IAOGPT_LIVE_MODEL_INFERENCE_VERIFIED peer_id={} model={} output_chars={} output_sha256={}",
+            provider_peer_id, response_model, result_text.chars().count(), digest_hex,
+        );
+    } else {
+        println!(
+            "IAOGPT_CROSS_RUNTIME_GPT_VERIFIED peer_id={} model={}",
+            provider_peer_id, response_model,
+        );
+    }
     node.stop_node()?;
     Ok(())
 }
