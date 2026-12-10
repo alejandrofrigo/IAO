@@ -2177,7 +2177,22 @@ async fn run_swarm(
                         // Noise authenticates the advertised PeerID on every dial.
                         for (peer, address) in peers {
                             if peer == local_peer_id { continue; }
-                            let address = address.with(libp2p::multiaddr::Protocol::P2p(peer));
+                            // mDNS may already return a peer-qualified multiaddr. Appending
+                            // another /p2p component creates an invalid dial target.
+                            let address_peer = address.iter().find_map(|protocol| {
+                                match protocol {
+                                    libp2p::multiaddr::Protocol::P2p(existing) => Some(existing),
+                                    _ => None,
+                                }
+                            });
+                            let address = match address_peer {
+                                Some(existing) if existing == peer => address,
+                                Some(_) => {
+                                    eprintln!("IAOGPT_MDNS_PEER_ADDRESS_MISMATCH discovered={peer} address={address}");
+                                    continue;
+                                }
+                                None => address.with(libp2p::multiaddr::Protocol::P2p(peer)),
+                            };
                             eprintln!("IAOGPT_MDNS_DISCOVERED peer={peer} address={address}");
                             dial_peer_once(&mut swarm, address);
                         }
