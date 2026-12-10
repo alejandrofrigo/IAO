@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
 @RunWith(AndroidJUnit4::class)
 class FederatedGptConversationTest {
     @Test
-    fun visibleInvitationAutoConsentsAfterTwoSecondsAndRendersVerifiedReply() {
+    fun explicitSignedNetworkConsentPersistsAndRendersVerifiedReply() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val arguments = InstrumentationRegistry.getArguments()
         val multiaddress = arguments.getString("provider_multiaddr")
@@ -60,33 +60,23 @@ class FederatedGptConversationTest {
         )
         val scroll = UiScrollable(UiSelector().scrollable(true)).setAsVerticalList()
         assertTrue(
-            "AUTO_NETWORK_CONSENT_NOTICE_MISSING",
-            scroll.scrollIntoView(UiSelector().textContains("automáticamente 2 segundos"))
+            "EXPLICIT_NETWORK_CONSENT_BUTTON_MISSING",
+            scroll.scrollIntoView(UiSelector().text("Aceptar participación de solo red P2P"))
         )
+        device.findObject(By.text("Aceptar participación de solo red P2P")).click()
         assertTrue(
-            "AUTO_NETWORK_CONSENT_DID_NOT_COMPLETE_AFTER_VISIBLE_PUBLICATION",
-            device.wait(Until.hasObject(By.textContains("Consentimiento automático firmado y guardado")), 15_000)
+            "EXPLICIT_SIGNED_NETWORK_CONSENT_NOT_PERSISTED",
+            device.wait(Until.hasObject(By.textContains("Consentimiento de red aceptado explícitamente")), 15_000)
         )
-        val consentPrefs = context.getSharedPreferences("iaogpt_auto_network_consent_v1", 0)
-        val invitationPublishedAt = consentPrefs.getLong("invitation_published_at", 0L)
-        val consentCompletedAt = consentPrefs.getLong("completed_at", 0L)
-        assertTrue("ANDROID_INVITATION_WAS_NOT_PERSISTED_AS_VISIBLE", invitationPublishedAt > 0L)
-        assertTrue("ANDROID_AUTO_CONSENT_COMPLETION_TIMESTAMP_MISSING", consentCompletedAt > 0L)
-        assertTrue(
-            "ANDROID_AUTO_CONSENT_OCCURRED_BEFORE_TWO_SECONDS_AFTER_VISIBLE_INVITATION",
-            consentCompletedAt - invitationPublishedAt >= 2_000L
-        )
-        assertTrue(
-            "ANDROID_AUTO_CONSENT_DELAY_EXCEEDED_TEST_BOUND",
-            consentCompletedAt - invitationPublishedAt <= 15_000L
-        )
+        val signedConsentFile = java.io.File(context.filesDir, "iaogpt-edge-network-consent.json")
+        assertTrue("SIGNED_NETWORK_CONSENT_FILE_MISSING", signedConsentFile.isFile && signedConsentFile.length() > 0L)
 
         val restoredLaunch = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?: error("IAOGPT_ANDROID_RESTORE_LAUNCH_INTENT_MISSING")
         restoredLaunch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(restoredLaunch)
         assertTrue(
-            "AUTO_SIGNED_NETWORK_CONSENT_NOT_RESTORED_AFTER_ACTIVITY_RESTART",
+            "EXPLICIT_SIGNED_NETWORK_CONSENT_NOT_RESTORED_AFTER_ACTIVITY_RESTART",
             device.wait(Until.hasObject(By.textContains("Consentimiento previo detectado")), 15_000)
         )
 
@@ -139,7 +129,7 @@ class FederatedGptConversationTest {
         val answer = transcript!!.substringAfter("IAOGPT · $peerId", "").trim()
         assertTrue("Verified provider response body was empty", answer.isNotBlank())
         val evidence = transcript!!.replace("\n", " ").replace("\r", " ")
-        println("IAOGPT_ANDROID_E2E_EVIDENCE consent=AUTO_SIGNED_AFTER_2S_AND_RESTORED invitation_published_at=$invitationPublishedAt consent_completed_at=$consentCompletedAt peer_id=$peerId marker=$marker response=$answer")
+        println("IAOGPT_ANDROID_E2E_EVIDENCE consent=EXPLICIT_USER_SIGNED_AND_RESTORED peer_id=$peerId marker=$marker response=$answer")
         println("IAOGPT_ANDROID_E2E_TRANSCRIPT $evidence")
     }
 }
