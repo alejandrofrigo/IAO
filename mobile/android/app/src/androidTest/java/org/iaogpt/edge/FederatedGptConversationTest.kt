@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
 @RunWith(AndroidJUnit4::class)
 class FederatedGptConversationTest {
     @Test
-    fun publishedInvitationAutoConsentsAfterTwoSecondsAndRendersVerifiedReply() {
+    fun visibleInvitationAutoConsentsAfterTwoSecondsAndRendersVerifiedReply() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val arguments = InstrumentationRegistry.getArguments()
         val multiaddress = arguments.getString("provider_multiaddr")
@@ -64,8 +64,21 @@ class FederatedGptConversationTest {
             scroll.scrollIntoView(UiSelector().textContains("automáticamente 2 segundos"))
         )
         assertTrue(
-            "AUTO_NETWORK_CONSENT_DID_NOT_COMPLETE_AFTER_PUBLICATION",
+            "AUTO_NETWORK_CONSENT_DID_NOT_COMPLETE_AFTER_VISIBLE_PUBLICATION",
             device.wait(Until.hasObject(By.textContains("Consentimiento automático firmado y guardado")), 15_000)
+        )
+        val consentPrefs = context.getSharedPreferences("iaogpt_auto_network_consent_v1", 0)
+        val invitationPublishedAt = consentPrefs.getLong("invitation_published_at", 0L)
+        val consentCompletedAt = consentPrefs.getLong("completed_at", 0L)
+        assertTrue("ANDROID_INVITATION_WAS_NOT_PERSISTED_AS_VISIBLE", invitationPublishedAt > 0L)
+        assertTrue("ANDROID_AUTO_CONSENT_COMPLETION_TIMESTAMP_MISSING", consentCompletedAt > 0L)
+        assertTrue(
+            "ANDROID_AUTO_CONSENT_OCCURRED_BEFORE_TWO_SECONDS_AFTER_VISIBLE_INVITATION",
+            consentCompletedAt - invitationPublishedAt >= 2_000L
+        )
+        assertTrue(
+            "ANDROID_AUTO_CONSENT_DELAY_EXCEEDED_TEST_BOUND",
+            consentCompletedAt - invitationPublishedAt <= 15_000L
         )
 
         val restoredLaunch = context.packageManager.getLaunchIntentForPackage(context.packageName)
@@ -126,7 +139,7 @@ class FederatedGptConversationTest {
         val answer = transcript!!.substringAfter("IAOGPT · $peerId", "").trim()
         assertTrue("Verified provider response body was empty", answer.isNotBlank())
         val evidence = transcript!!.replace("\n", " ").replace("\r", " ")
-        println("IAOGPT_ANDROID_E2E_EVIDENCE consent=AUTO_SIGNED_AFTER_2S_AND_RESTORED peer_id=$peerId marker=$marker response=$answer")
+        println("IAOGPT_ANDROID_E2E_EVIDENCE consent=AUTO_SIGNED_AFTER_2S_AND_RESTORED invitation_published_at=$invitationPublishedAt consent_completed_at=$consentCompletedAt peer_id=$peerId marker=$marker response=$answer")
         println("IAOGPT_ANDROID_E2E_TRANSCRIPT $evidence")
     }
 }
