@@ -41,6 +41,11 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
+      - name: Install Android emulator host libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libpulse0
+          ldconfig -p | grep -F "libpulse.so.0"
       - name: Export Android SDK tools on PATH and verify emulator toolchain
         shell: bash
         run: |
