@@ -117,9 +117,12 @@ class FederatedGptConversationTest {
         ))
 
         val prompt = "IAOGPT Android UI end-to-end verification"
+        // MainActivity creates EditTexts in this order:
+        // publisher key (0), peer address (1), GPT prompt (2), model (3).
+        // Selecting index 3 silently typed the prompt into the optional model field.
         UiScrollable(UiSelector().scrollable(true))
-            .scrollIntoView(UiSelector().className(EditText::class.java.name).instance(3))
-        val promptField = device.findObjects(By.clazz(EditText::class.java))[3]
+            .scrollIntoView(UiSelector().className(EditText::class.java.name).instance(2))
+        val promptField = device.findObjects(By.clazz(EditText::class.java))[2]
         promptField.click()
         promptField.setText(prompt)
         device.pressBack()
