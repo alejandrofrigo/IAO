@@ -368,7 +368,7 @@ impl EdgeNode {
             .iter()
             .map(|address| {
                 canonical_bootstrap_address(address)
-                    .filter(|value| is_persistable_bootstrap_address(value))
+                    .filter(|value| is_direct_public_ip_bootstrap_address(value))
                     .ok_or(EdgeNodeError::ExternalOfferRejected)
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -924,6 +924,14 @@ const MAX_CACHED_BOOTSTRAP_PEERS: usize = 32;
 
 // Loopback addresses are valid for one-shot transports (including the local
 // Tor SOCKS bridge) but are never useful after process restart.
+fn is_direct_public_ip_bootstrap_address(address: &str) -> bool {
+    // External advertisements are untrusted input. Do not resolve DNS names
+    // while processing an offer: DNS rebinding could redirect a dial toward
+    // loopback or private services. Require a literal globally-routable IP.
+    matches!(address.split('/').nth(1), Some("ip4" | "ip6"))
+        && is_persistable_bootstrap_address(address)
+}
+
 fn is_persistable_bootstrap_address(address: &str) -> bool {
     use std::net::{Ipv4Addr, Ipv6Addr};
 
