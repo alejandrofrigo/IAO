@@ -330,7 +330,7 @@ def assimilate_open_onion_peer(node: Any, candidate: dict[str, Any], *,
         public = bytes.fromhex(public_hex)
     except (TypeError, ValueError) as exc:
         raise ValueError("ONION_PEER_PUBLIC_KEY_INVALID") from exc
-    if hashlib.sha256(public).hexdigest() != publication.get("node_id"):
+    if hashlib.sha256(public).hexdigest()[:16] != publication.get("node_id"):
         raise ValueError("ONION_PEER_FEDERATION_IDENTITY_MISMATCH")
     endpoint = publication.get("endpoint")
     endpoint_parsed = urlsplit(endpoint) if isinstance(endpoint, str) else None
