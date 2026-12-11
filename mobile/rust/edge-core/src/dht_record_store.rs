@@ -285,9 +285,9 @@ fn decode_field(item: &Value, field: &str) -> std::io::Result<Vec<u8>> {
         .map_err(|_| invalid_data("DHT_STORE_BASE64_INVALID"))
 }
 
-fn validate_record(key: &[u8], value: &[u8]) -> Result<(), kad::store::Error> {
+fn validate_record(key: &[u8], value: &[u8]) -> std::io::Result<()> {
     if key.is_empty() || key.len() > MAX_KEY_BYTES || value.len() > MAX_VALUE_BYTES {
-        return Err(kad::store::Error::ValueTooLarge);
+        return Err(invalid_data("DHT_STORE_RECORD_INVALID"));
     }
     Ok(())
 }
@@ -332,7 +332,7 @@ impl kad::store::RecordStore for DurableRecordStore {
 
     fn put(&mut self, mut record: kad::Record) -> Result<(), kad::store::Error> {
         let key = record.key.to_vec();
-        validate_record(&key, &record.value)?;
+        validate_record(&key, &record.value).map_err(|_| kad::store::Error::ValueTooLarge)?;
         self.prune_expired();
         let old_size = self.records.get(&key).map(record_size).unwrap_or(0);
         let new_size = record_size(&record);
