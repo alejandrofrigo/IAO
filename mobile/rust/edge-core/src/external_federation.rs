@@ -342,6 +342,36 @@ pub fn verify_external_peer_offer(offer_json: String, now: i64) -> bool {
     verify_offer(&mut offer, now)
 }
 
+/// Extract globally routable libp2p dial addresses only after verifying the signed offer.
+/// Tor URIs remain advertisements until a native Tor transport is integrated.
+pub(crate) fn verified_external_peer_addresses(
+    offer_json: &str,
+    now: i64,
+) -> Result<Vec<String>, ExternalFederationError> {
+    if offer_json.len() > MAX_OFFER_BYTES {
+        return Err(ExternalFederationError::InvalidOffer);
+    }
+    let mut offer: Value =
+        serde_json::from_str(offer_json).map_err(|_| ExternalFederationError::InvalidOffer)?;
+    if !verify_offer(&mut offer, now) {
+        return Err(ExternalFederationError::InvalidSignature);
+    }
+    let addresses = offer
+        .get("addresses")
+        .and_then(Value::as_array)
+        .ok_or(ExternalFederationError::InvalidOffer)?;
+    let dialable = addresses
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|address| !address.starts_with("tor://"))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if dialable.is_empty() {
+        return Err(ExternalFederationError::InvalidOffer);
+    }
+    Ok(dialable)
+}
+
 /// Durable local cache of public external advertisements; it grants no resource access.
 #[uniffi::export]
 pub fn cache_external_peer_offer(
