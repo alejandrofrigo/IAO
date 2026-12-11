@@ -1,7 +1,7 @@
 //! Interoperable signed advertisements for peers that are not IAOGPT nodes.
 //! Discovery is public/read-only; resource use is gated by the owner's signed grants.
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use libp2p::{identity, Multiaddr};
+use libp2p::{identity, Multiaddr, PeerId};
 use serde_json::{json, Value};
 use std::{
     fs::{self, OpenOptions},
@@ -53,6 +53,26 @@ fn valid_token(s: &str, max: usize) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b))
 }
+fn valid_address_for_peer(address: &str, expected_peer: &PeerId) -> bool {
+    if let Some(rest) = address.strip_prefix("tor://") {
+        let mut parts = rest.split('/');
+        let host = parts.next().unwrap_or("");
+        let advertised_peer = parts.next().and_then(|value| PeerId::from_str(value).ok());
+        return valid_address(address)
+            && !host.is_empty()
+            && advertised_peer.as_ref() == Some(expected_peer)
+            && parts.next().is_none();
+    }
+    let Ok(multiaddr) = Multiaddr::from_str(address) else {
+        return false;
+    };
+    matches!(
+        multiaddr.iter().last(),
+        Some(libp2p::multiaddr::Protocol::P2p(address_peer))
+            if address_peer == *expected_peer
+    )
+}
+
 fn valid_address(s: &str) -> bool {
     if let Some(rest) = s.strip_prefix("tor://") {
         let mut parts = rest.split('/');
@@ -111,10 +131,16 @@ pub fn create_external_peer_offer(
     let public = signing.verifying_key().to_bytes();
     let mut protobuf = vec![0x08, 0x01, 0x12, 0x20];
     protobuf.extend_from_slice(&public);
-    let peer_id = identity::PublicKey::try_decode_protobuf(&protobuf)
+    let peer_id_value = identity::PublicKey::try_decode_protobuf(&protobuf)
         .map_err(|_| ExternalFederationError::InvalidOffer)?
-        .to_peer_id()
-        .to_string();
+        .to_peer_id();
+    if addresses
+        .iter()
+        .any(|address| !valid_address_for_peer(address, &peer_id_value))
+    {
+        return Err(ExternalFederationError::InvalidOffer);
+    }
+    let peer_id = peer_id_value.to_string();
     let mut addresses = addresses;
     addresses.sort();
     addresses.dedup();
@@ -242,6 +268,20 @@ fn verify_offer(value: &mut Value, now: i64) -> bool {
         return false;
     };
     if nonce.len() != 64 || decode_hex(nonce).is_none() {
+        return false;
+    }
+    let Some(peer_text) = value.get("peer_id").and_then(Value::as_str) else {
+        return false;
+    };
+    let Ok(expected_peer) = PeerId::from_str(peer_text) else {
+        return false;
+    };
+    if addresses.iter().any(|address| {
+        address
+            .as_str()
+            .map(|value| !valid_address_for_peer(value, &expected_peer))
+            .unwrap_or(true)
+    }) {
         return false;
     }
     let Some(public_hex) = value.get("public_key").and_then(Value::as_str) else {
@@ -404,11 +444,14 @@ mod tests {
     use super::*;
 
     fn offer() -> String {
+        let mut seed = vec![23; 32];
+        let keypair = identity::Keypair::ed25519_from_bytes(&mut seed).unwrap();
+        let peer = keypair.public().to_peer_id();
         create_external_peer_offer(
             vec![23; 32],
             "linux".into(),
             "libp2p/0.56".into(),
-            vec!["/ip4/127.0.0.1/tcp/4001".into()],
+            vec![format!("/ip4/127.0.0.1/tcp/4001/p2p/{peer}")],
             vec!["knowledge.search".into()],
             true,
             0,
