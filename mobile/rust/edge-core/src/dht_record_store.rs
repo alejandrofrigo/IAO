@@ -132,7 +132,9 @@ impl DurableRecordStore {
                 expires: Some(Instant::now() + remaining.min(RECORD_TTL)),
             };
             self.used_bytes = self.used_bytes.saturating_add(record_size(&record));
-            self.records.insert(key, record);
+            if self.records.insert(key, record).is_some() {
+                return Err(invalid_data("DHT_STORE_DUPLICATE_RECORD_KEY"));
+            }
         }
 
         for item in providers {
@@ -174,7 +176,9 @@ impl DurableRecordStore {
                 expires: Some(Instant::now() + remaining.min(RECORD_TTL)),
                 addresses,
             };
-            self.providers.insert((key, provider), record);
+            if self.providers.insert((key, provider), record).is_some() {
+                return Err(invalid_data("DHT_STORE_DUPLICATE_PROVIDER_ENTRY"));
+            }
         }
         self.recount_and_validate()
     }
@@ -657,6 +661,54 @@ mod tests {
             1
         );
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn duplicate_snapshot_entries_are_rejected_without_silent_overwrite() {
+        let peer = test_peer();
+        let record_path = path("duplicate-record");
+        let encoded_key = STANDARD.encode(b"same-record-key");
+        let encoded_value = STANDARD.encode(b"value");
+        let record = json!({
+            "key": encoded_key,
+            "value": encoded_value,
+            "publisher": peer.to_string(),
+            "expires_unix_ms": SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64 + 60_000,
+        });
+        fs::write(
+            &record_path,
+            serde_json::to_vec(&json!({
+                "version": FORMAT_VERSION,
+                "records": [record.clone(), record],
+                "providers": [],
+            })).unwrap(),
+        ).unwrap();
+        assert!(DurableRecordStore::open(&record_path, peer).is_err());
+        let _ = fs::remove_file(record_path);
+
+        let provider_path = path("duplicate-provider");
+        let provider = json!({
+            "key": STANDARD.encode(b"same-provider-key"),
+            "provider": peer.to_string(),
+            "addresses": [],
+            "expires_unix_ms": SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64 + 60_000,
+        });
+        fs::write(
+            &provider_path,
+            serde_json::to_vec(&json!({
+                "version": FORMAT_VERSION,
+                "records": [],
+                "providers": [provider.clone(), provider],
+            })).unwrap(),
+        ).unwrap();
+        assert!(DurableRecordStore::open(&provider_path, peer).is_err());
+        let _ = fs::remove_file(provider_path);
     }
 
     #[test]
