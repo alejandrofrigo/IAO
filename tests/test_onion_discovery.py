@@ -280,8 +280,8 @@ def test_revocation_is_persistent_and_not_cleared_by_rediscovery(tmp_path):
 
 def test_tor_federation_request_uses_http_crlf_framing():
     request = _build_http_request("POST", "peer.onion", "/fed/v1/handshake", {"nonce": "abc"})
-    header, body = request.split(b"\\r\\n\\r\\n", 1)
-    assert header.startswith(b"POST /fed/v1/handshake HTTP/1.1\\r\\n")
+    header, body = request.split(b"\r\n\r\n", 1)
+    assert header.startswith(b"POST /fed/v1/handshake HTTP/1.1\r\n")
     assert b"Content-Type: application/json" in header
     assert b"Content-Length: " + str(len(body)).encode("ascii") in header
     assert body == b'{"nonce":"abc"}'
