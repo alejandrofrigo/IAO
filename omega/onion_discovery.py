@@ -353,7 +353,7 @@ def _build_http_request(method: str, hostname: str, path: str,
     ]
     if payload is not None:
         headers.extend(["Content-Type: application/json", f"Content-Length: {len(body)}"])
-    return ("\r\n".join(headers) + "\\r\\n\\r\\n").encode("ascii") + body
+    return ("\r\n".join(headers) + "\r\n\r\n").encode("ascii") + body
 
 
 def _tor_json_request(url: str, *, method: str = "GET", payload: dict[str, Any] | None = None,
