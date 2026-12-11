@@ -929,7 +929,8 @@ fn parse_bootstrap_addresses(raw: &str) -> Vec<String> {
         // Persist only globally routable candidates; private transports remain one-shot.
         if is_persistable_bootstrap_address(&canonical)
             && !result.contains(&canonical)
-            && result.len() < MAX_CACHED_BOOTSTRAP_PEERS {
+            && result.len() < MAX_CACHED_BOOTSTRAP_PEERS
+        {
             result.push(canonical);
         }
     }
