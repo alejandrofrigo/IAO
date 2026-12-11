@@ -14,6 +14,8 @@ import json
 import os
 import re
 import ssl
+import secrets
+import threading
 import tempfile
 import time
 import urllib.parse
@@ -140,6 +142,7 @@ def verify_peer_manifest(manifest: Any, *, expected_network_id: str, now: int | 
         "status": "CONSENTED_CANDIDATE_HANDSHAKE_REQUIRED",
         "lease_expires_at": expires,
         "identity_status": "SIGNATURE_VERIFIED",
+        "public_key": public_hex,
     }
 
 
@@ -229,6 +232,177 @@ class OnionCandidateStore:
                 os.unlink(temporary)
             except FileNotFoundError:
                 pass
+
+
+    def mark_admitted(self, peer_id: str, federation_node_id: str, *, admitted_at: int | None = None) -> None:
+        state = self.load()
+        item = state["candidates"].get(peer_id)
+        if not isinstance(item, dict):
+            raise ValueError("ONION_CANDIDATE_NOT_FOUND")
+        item["admission_status"] = "ACTIVE_LIMITED"
+        item["federation_node_id"] = federation_node_id
+        item["admitted_at"] = int(time.time()) if admitted_at is None else admitted_at
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(prefix=".onion-candidates-", dir=str(self.path.parent))
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(canonical_json(state) + b"\\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, self.path)
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+
+
+def _tor_json_request(url: str, *, method: str = "GET", payload: dict[str, Any] | None = None,
+                      socks_host: str = "127.0.0.1", socks_port: int = 9050,
+                      timeout: float = 15.0) -> dict[str, Any]:
+    parsed = validate_onion_url(url)
+    try:
+        import socks
+    except ImportError as exc:
+        raise RuntimeError("TOR_OPTIONAL_DEPENDENCY_PYSOCKS_REQUIRED") from exc
+    raw = socks.socksocket()
+    raw.set_proxy(socks.SOCKS5, addr=socks_host, port=socks_port, rdns=True)
+    raw.settimeout(timeout)
+    try:
+        raw.connect((parsed.hostname, 443))
+        secure = ssl.create_default_context().wrap_socket(raw, server_hostname=parsed.hostname)
+        body = canonical_json(payload) if payload is not None else b""
+        headers = (
+            f"{method} {parsed.path or '/'} HTTP/1.1\\r\\n"
+            f"Host: {parsed.hostname}\\r\\nAccept: application/json\\r\\n"
+            "Connection: close\\r\\nUser-Agent: IAOGPT-Dark-P2P/1\\r\\n"
+        )
+        if payload is not None:
+            headers += "Content-Type: application/json\\r\\n"
+            headers += f"Content-Length: {len(body)}\\r\\n"
+        secure.sendall(headers.encode("ascii") + b"\\r\\n" + body)
+        response = http.client.HTTPResponse(secure)
+        response.begin()
+        if response.status != 200 or response.getheader("Location"):
+            raise RuntimeError(f"ONION_FEDERATION_HTTP_{response.status}")
+        data = response.read(64 * 1024 + 1)
+        if len(data) > 64 * 1024:
+            raise ValueError("ONION_FEDERATION_RESPONSE_TOO_LARGE")
+        value = json.loads(data)
+        if not isinstance(value, dict):
+            raise ValueError("ONION_FEDERATION_RESPONSE_INVALID")
+        return value
+    finally:
+        try:
+            raw.close()
+        except OSError:
+            pass
+
+
+def assimilate_open_onion_peer(node: Any, candidate: dict[str, Any], *,
+                               socks_host: str = "127.0.0.1", socks_port: int = 9050) -> str:
+    """Complete opt-in publication + nonce challenge + local READ_ONLY admission."""
+    from urllib.parse import urlsplit
+
+    parsed = validate_onion_url(candidate["onion_url"])
+    origin = f"https://{parsed.hostname}"
+    publication = _tor_json_request(
+        origin + "/fed/v1/publication", socks_host=socks_host, socks_port=socks_port
+    )
+    if not node.verify_publication(publication) or publication.get("consent") is not True:
+        raise ValueError("ONION_PEER_PUBLICATION_NOT_CONSENTED_OR_INVALID")
+    public_hex = publication.get("public_key")
+    if public_hex != candidate.get("public_key"):
+        raise ValueError("ONION_PEER_SIGNING_KEY_MISMATCH")
+    try:
+        public = bytes.fromhex(public_hex)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("ONION_PEER_PUBLIC_KEY_INVALID") from exc
+    if hashlib.sha256(public).hexdigest() != publication.get("node_id"):
+        raise ValueError("ONION_PEER_FEDERATION_IDENTITY_MISMATCH")
+    endpoint = publication.get("endpoint")
+    endpoint_parsed = urlsplit(endpoint) if isinstance(endpoint, str) else None
+    if (endpoint_parsed is None or endpoint_parsed.scheme != "https"
+            or endpoint_parsed.hostname != parsed.hostname
+            or endpoint_parsed.port not in (None, 443)
+            or endpoint_parsed.path != "/fed/v1/message"
+            or endpoint_parsed.username or endpoint_parsed.password
+            or endpoint_parsed.query or endpoint_parsed.fragment):
+        raise ValueError("ONION_PEER_ENDPOINT_MISMATCH")
+    nonce = secrets.token_hex(32)
+    request_ts = float(node.clock())
+    challenge_request = {
+        "v": 1, "protocol": "iao-federation", "from": node.node_id,
+        "to": publication["node_id"], "nonce": nonce, "ts": request_ts,
+    }
+    challenge_response = _tor_json_request(
+        origin + "/fed/v1/handshake", method="POST", payload=challenge_request,
+        socks_host=socks_host, socks_port=socks_port,
+    )
+    return node.auto_enroll_open_publication(
+        publication, challenge_request, challenge_response
+    )
+
+
+def start_onion_federation_discovery(node: Any, state_path: str | Path, *,
+                                     registries: list[str] | None = None,
+                                     interval: int = 300,
+                                     socks_host: str = "127.0.0.1",
+                                     socks_port: int = 9050) -> threading.Thread | None:
+    """Start the persistent in-process discover/verify/auto-admit supervisor."""
+    configured = registries if registries is not None else [
+        item.strip() for item in os.getenv("IAOGPT_ONION_REGISTRIES", "").split(",") if item.strip()
+    ]
+    network_id = os.getenv("IAOGPT_ONION_NETWORK_ID", os.getenv("IAOGPT_NETWORK_ID", ""))
+    if not configured:
+        return None
+    if not re.fullmatch(r"[a-f0-9]{64}", network_id):
+        raise ValueError("IAOGPT_ONION_NETWORK_ID_REQUIRED")
+    if not 60 <= interval <= 86400:
+        raise ValueError("ONION_DISCOVERY_INTERVAL_INVALID")
+    store = OnionCandidateStore(state_path)
+
+    def worker() -> None:
+        while True:
+            try:
+                result = discover_open_onion_peers(
+                    configured, store, expected_network_id=network_id,
+                    socks_host=socks_host, socks_port=socks_port,
+                )
+                admitted = 0
+                for candidate in result["discovered"]:
+                    try:
+                        peer_id = assimilate_open_onion_peer(
+                            node, candidate, socks_host=socks_host, socks_port=socks_port
+                        )
+                        store.mark_admitted(candidate["peer_id"], peer_id)
+                        admitted += 1
+                    except Exception as exc:
+                        print(json.dumps({
+                            "component": "iaogpt-dark-p2p-assimilation",
+                            "peer_id": candidate.get("peer_id"),
+                            "status": "QUARANTINED",
+                            "error": type(exc).__name__,
+                        }, sort_keys=True), flush=True)
+                print(json.dumps({
+                    "component": "iaogpt-dark-p2p-assimilation",
+                    "status": "CYCLE_COMPLETE",
+                    "discovered_count": result["discovered_count"],
+                    "admitted_count": admitted,
+                    "membership_grants": "READ_ONLY_INTERSECTION",
+                }, sort_keys=True), flush=True)
+            except Exception as exc:
+                print(json.dumps({
+                    "component": "iaogpt-dark-p2p-assimilation",
+                    "status": "CYCLE_FAILED",
+                    "error": type(exc).__name__,
+                }, sort_keys=True), flush=True)
+            time.sleep(interval)
+
+    thread = threading.Thread(target=worker, name="iaogpt-onion-assimilation", daemon=True)
+    thread.start()
+    return thread
 
 
 def discover_open_onion_peers(registries: list[str], store: OnionCandidateStore, *,
