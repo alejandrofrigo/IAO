@@ -105,6 +105,7 @@ class MainActivity : Activity() {
         lateinit var refreshPeerStatus: () -> Unit
         val acceptNetworkOnly = Button(this).apply {
             text = "Aceptar participación de solo red P2P"
+            contentDescription = "iaogpt-network-consent"
             setOnClickListener {
                 var seed: ByteArray? = null
                 try {
