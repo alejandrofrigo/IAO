@@ -92,7 +92,7 @@ class MainActivity : Activity() {
         }
 
         val peerAddress = EditText(this).apply {
-            hint = "Multiaddress P2P (/ip4/.../p2p/...) o Tor tor://<v3-onion>.onion/<PeerID> (Orbot SOCKS5 127.0.0.1:9050 activo)"
+            hint = "Multiaddress P2P (/ip4/.../p2p/...) o Tor tor://<v3-onion>.onion[:puerto]/<PeerID> (Orbot SOCKS5 127.0.0.1:9050 activo)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine(true)
         }
