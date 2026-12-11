@@ -881,35 +881,63 @@ const MAX_CACHED_BOOTSTRAP_PEERS: usize = 32;
 // Loopback addresses are valid for one-shot transports (including the local
 // Tor SOCKS bridge) but are never useful after process restart.
 fn is_persistable_bootstrap_address(address: &str) -> bool {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
     let lower = address.to_ascii_lowercase();
-    !(lower.starts_with("/ip4/0.")
-        || lower.starts_with("/ip4/10.")
-        || lower.starts_with("/ip4/127.")
-        || lower.starts_with("/ip4/169.254.")
-        || lower.starts_with("/ip4/192.168.")
-        || lower.starts_with("/ip4/224.")
-        || lower.starts_with("/ip4/239.")
-        || lower.starts_with("/ip4/255.")
-        || (lower.starts_with("/ip4/172.")
-            && lower
-                .split('/')
-                .nth(2)
-                .and_then(|ip| ip.split('.').nth(1))
-                .and_then(|part| part.parse::<u8>().ok())
-                .is_some_and(|octet| (16..=31).contains(&octet)))
-        || lower.starts_with("/ip6/::/")
-        || lower.starts_with("/ip6/::1/")
-        || lower.starts_with("/ip6/fc")
-        || lower.starts_with("/ip6/fd")
-        || lower.starts_with("/ip6/fe8")
-        || lower.starts_with("/ip6/fe9")
-        || lower.starts_with("/ip6/fea")
-        || lower.starts_with("/ip6/feb")
-        || lower.starts_with("/ip6/ff")
-        || lower.starts_with("/dns/localhost/")
-        || lower.starts_with("/dns4/localhost/")
-        || lower.starts_with("/dns6/localhost/")
-        || lower.contains(".local/"))
+    let Some(protocol) = lower.split('/').nth(1) else {
+        return false;
+    };
+    let Some(host) = lower.split('/').nth(2) else {
+        return false;
+    };
+
+    match protocol {
+        "ip4" => {
+            let Ok(ip) = host.parse::<Ipv4Addr>() else {
+                return false;
+            };
+            let octets = ip.octets();
+            let in_shared_address_space = octets[0] == 100 && (64..=127).contains(&octets[1]);
+            let in_protocol_assignments = octets[0] == 192
+                && octets[1] == 0
+                && octets[2] == 0;
+            let in_benchmarking = octets[0] == 198 && (18..=19).contains(&octets[1]);
+            let in_documentation = (octets[0] == 192 && octets[1] == 0 && octets[2] == 2)
+                || (octets[0] == 198 && octets[1] == 51 && octets[2] == 100)
+                || (octets[0] == 203 && octets[1] == 0 && octets[2] == 113);
+            !(ip.is_unspecified()
+                || ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_multicast()
+                || ip.is_broadcast()
+                || in_shared_address_space
+                || in_protocol_assignments
+                || in_benchmarking
+                || in_documentation
+                || octets[0] >= 240)
+        }
+        "ip6" => {
+            let Ok(ip) = host.parse::<Ipv6Addr>() else {
+                return false;
+            };
+            let segments = ip.segments();
+            !(ip.is_unspecified()
+                || ip.is_loopback()
+                || ip.is_multicast()
+                || (segments[0] & 0xfe00) == 0xfc00
+                || (segments[0] & 0xffc0) == 0xfe80
+                || (segments[0] == 0x2001 && segments[1] == 0x0db8)
+                || (segments[0] == 0x2001 && segments[1] == 0x0002))
+        }
+        "dns" | "dns4" | "dns6" => {
+            !host.is_empty()
+                && host != "localhost"
+                && !host.ends_with(".localhost")
+                && !host.ends_with(".local")
+        }
+        _ => false,
+    }
 }
 
 /// Read optional multi-source bootstrap hints from
@@ -1613,7 +1641,12 @@ mod tests {
             "/ip4/10.1.2.3/tcp/4001",
             "/ip4/172.16.0.1/tcp/4001",
             "/ip4/192.168.1.10/tcp/4001",
+            "/ip4/100.64.0.1/tcp/4001",
+            "/ip4/192.0.2.10/tcp/4001",
+            "/ip4/198.18.0.1/tcp/4001",
+            "/ip4/203.0.113.10/tcp/4001",
             "/ip6/fd00::1/tcp/4001",
+            "/ip6/2001:db8::1/tcp/4001",
         ] {
             let private = Multiaddr::from_str(private_address).unwrap();
             assert!(discovered_peer_address(&private, &peer_id).is_none());
