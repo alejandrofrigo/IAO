@@ -18,6 +18,10 @@ const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_OFFER_BYTES: usize = 64 * 1024;
 const MAX_STORAGE_BYTES: u64 = 500_000;
 
+// Serialize read-modify-write catalog updates within this process. Atomic rename
+// protects readers from partial files, but alone does not prevent lost updates.
+static EXTERNAL_CATALOG_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum ExternalFederationError {
     #[error("EXTERNAL_OFFER_INVALID")]
@@ -358,6 +362,9 @@ pub fn cache_external_peer_offer(
         .and_then(Value::as_str)
         .ok_or(ExternalFederationError::InvalidOffer)?
         .to_owned();
+    let _catalog_guard = EXTERNAL_CATALOG_WRITE_LOCK
+        .lock()
+        .map_err(|_| ExternalFederationError::IoFailed)?;
     let path = Path::new(&path);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|_| ExternalFederationError::IoFailed)?;
@@ -455,12 +462,12 @@ pub fn list_external_peer_offers(
 mod tests {
     use super::*;
 
-    fn offer() -> String {
-        let mut seed = vec![23; 32];
+    fn offer_for(seed_byte: u8, nonce_byte: u8) -> String {
+        let mut seed = vec![seed_byte; 32];
         let keypair = identity::Keypair::ed25519_from_bytes(&mut seed).unwrap();
         let peer = keypair.public().to_peer_id();
         create_external_peer_offer(
-            vec![23; 32],
+            vec![seed_byte; 32],
             "linux".into(),
             "libp2p/0.56".into(),
             vec![format!("/ip4/127.0.0.1/tcp/4001/p2p/{peer}")],
@@ -471,9 +478,13 @@ mod tests {
             false,
             100,
             200,
-            "ab".repeat(32),
+            format!("{:02x}", nonce_byte).repeat(32),
         )
         .unwrap()
+    }
+
+    fn offer() -> String {
+        offer_for(23, 0xab)
     }
 
     #[test]
@@ -574,6 +585,30 @@ mod tests {
                 .len(),
             1
         );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn concurrent_catalog_writers_preserve_distinct_peer_offers() {
+        let path = std::env::temp_dir().join(format!(
+            "iao-external-catalog-concurrent-{}.json",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&path);
+        let path_text = path.to_string_lossy().into_owned();
+        let writers = (30u8..38)
+            .map(|seed| {
+                let path = path_text.clone();
+                std::thread::spawn(move || {
+                    cache_external_peer_offer(path, offer_for(seed, seed), 150).unwrap();
+                })
+            })
+            .collect::<Vec<_>>();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+        let offers = list_external_peer_offers(path_text, 150).unwrap();
+        assert_eq!(offers.len(), 8, "no concurrent peer offer may be lost");
         let _ = fs::remove_file(path);
     }
 
