@@ -32,11 +32,29 @@ MAX_MANIFESTS = 256
 MAX_MANIFEST_TTL = 7 * 24 * 60 * 60
 MAX_CLOCK_SKEW = 300
 ONION_RE = re.compile(r"^[a-z2-7]{56}$")
-PEER_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{20,128}$")
 
 
 def canonical_json(value: Any) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def _base58btc(data: bytes) -> str:
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    number = int.from_bytes(data, "big")
+    encoded = ""
+    while number:
+        number, remainder = divmod(number, 58)
+        encoded = alphabet[remainder] + encoded
+    zeros = len(data) - len(data.lstrip(b"\\0"))
+    return "1" * zeros + (encoded or ("" if zeros else "1"))
+
+
+def libp2p_ed25519_peer_id(public_key: bytes) -> str:
+    if len(public_key) != 32:
+        raise ValueError("ONION_MANIFEST_PUBLIC_KEY_INVALID")
+    protobuf = b"\\x08\\x01\\x12\\x20" + public_key
+    multihash = b"\\x00" + bytes([len(protobuf)]) + protobuf
+    return _base58btc(multihash)
 
 
 def valid_onion_v3(host: str) -> bool:
@@ -70,7 +88,7 @@ def validate_onion_url(value: str) -> urllib.parse.SplitResult:
     return parsed
 
 
-def verify_peer_manifest(manifest: Any, *, now: int | None = None) -> dict[str, Any]:
+def verify_peer_manifest(manifest: Any, *, expected_network_id: str, now: int | None = None) -> dict[str, Any]:
     """Verify peer identity, signature, lease and explicit federation opt-in."""
     if not isinstance(manifest, dict):
         raise ValueError("ONION_MANIFEST_INVALID")
@@ -86,12 +104,13 @@ def verify_peer_manifest(manifest: Any, *, now: int | None = None) -> dict[str, 
             or not isinstance(signature_hex, str) or not re.fullmatch(r"[0-9a-f]{128}", signature_hex)):
         raise ValueError("ONION_MANIFEST_KEY_OR_SIGNATURE_INVALID")
     public = bytes.fromhex(public_hex)
-    if hashlib.sha256(public).hexdigest() != manifest["peer_id"]:
+    if libp2p_ed25519_peer_id(public) != manifest["peer_id"]:
         raise ValueError("ONION_MANIFEST_PEER_ID_MISMATCH")
     parsed = validate_onion_url(manifest["onion_url"])
     if (manifest["schema"] != SCHEMA or manifest["version"] != VERSION
-            or not isinstance(manifest["network_id"], str)
-            or not re.fullmatch(r"[a-f0-9]{64}", manifest["network_id"])
+            or not isinstance(expected_network_id, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", expected_network_id)
+            or manifest["network_id"] != expected_network_id
             or not isinstance(manifest["protocols"], list)
             or not 1 <= len(manifest["protocols"]) <= 16
             or any(not isinstance(p, str) or not re.fullmatch(r"/[a-zA-Z0-9._/-]{1,96}", p)
@@ -214,7 +233,7 @@ class OnionCandidateStore:
 
 
 def discover_open_onion_peers(registries: list[str], store: OnionCandidateStore, *,
-                              socks_host: str = "127.0.0.1", socks_port: int = 9050) -> dict[str, Any]:
+                              expected_network_id: str, socks_host: str = "127.0.0.1", socks_port: int = 9050) -> dict[str, Any]:
     """Discover only peers listed by configured voluntary registries."""
     if not isinstance(registries, list) or not 1 <= len(registries) <= 32:
         raise ValueError("ONION_REGISTRIES_REQUIRED_OR_LIMIT_EXCEEDED")
@@ -228,7 +247,7 @@ def discover_open_onion_peers(registries: list[str], store: OnionCandidateStore,
             )
             for manifest in manifests:
                 try:
-                    candidate = verify_peer_manifest(manifest)
+                    candidate = verify_peer_manifest(manifest, expected_network_id=expected_network_id)
                     store.record(candidate, source=registry_url)
                     discovered[candidate["peer_id"]] = candidate
                 except (TypeError, ValueError):
