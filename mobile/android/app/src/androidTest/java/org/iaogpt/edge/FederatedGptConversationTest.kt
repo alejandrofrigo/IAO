@@ -96,11 +96,9 @@ class FederatedGptConversationTest {
             device.wait(Until.hasObject(By.textContains("Consentimiento previo detectado")), 15_000)
         )
 
-        scrollToAny(
-            listOf(By.clazz(EditText::class.java).instance(1)),
-            "ANDROID_PEER_ADDRESS_FIELD_MISSING",
-        )
-        val addressField = device.findObjects(By.clazz(EditText::class.java))[1]
+        val peerAddressSelector = By.desc("iaogpt-peer-address")
+        scrollToAny(listOf(peerAddressSelector), "ANDROID_PEER_ADDRESS_FIELD_MISSING")
+        val addressField = device.findObject(peerAddressSelector)!!
         addressField.click()
         addressField.setText(multiaddress)
         device.pressBack()
@@ -118,11 +116,9 @@ class FederatedGptConversationTest {
         // MainActivity creates EditTexts in this order:
         // publisher key (0), peer address (1), GPT prompt (2), model (3).
         // Selecting index 3 silently typed the prompt into the optional model field.
-        scrollToAny(
-            listOf(By.clazz(EditText::class.java).instance(2)),
-            "ANDROID_GPT_PROMPT_FIELD_MISSING",
-        )
-        val promptField = device.findObjects(By.clazz(EditText::class.java))[2]
+        val gptPromptSelector = By.desc("iaogpt-gpt-prompt")
+        scrollToAny(listOf(gptPromptSelector), "ANDROID_GPT_PROMPT_FIELD_MISSING")
+        val promptField = device.findObject(gptPromptSelector)!!
         promptField.click()
         promptField.setText(prompt)
         device.pressBack()
