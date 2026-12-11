@@ -155,7 +155,7 @@ jobs:
         id: android_acceleration
         shell: bash
         run: |
-          acceleration="-accel off"
+          acceleration=""
           if [ -e /dev/kvm ]; then
             echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-iaogpt-kvm.rules
             sudo udevadm control --reload-rules
