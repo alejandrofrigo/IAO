@@ -299,10 +299,7 @@ fn validate_record(key: &[u8], value: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn validate_provider_addresses(
-    provider: &PeerId,
-    addresses: &[Multiaddr],
-) -> std::io::Result<()> {
+fn validate_provider_addresses(provider: &PeerId, addresses: &[Multiaddr]) -> std::io::Result<()> {
     if addresses.len() > 16 {
         return Err(invalid_data("DHT_STORE_PROVIDER_ADDRESS_LIMIT"));
     }
