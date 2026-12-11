@@ -359,11 +359,9 @@ impl EdgeNode {
         offer_json: String,
         now: i64,
     ) -> Result<u32, EdgeNodeError> {
-        let addresses = crate::external_federation::verified_external_peer_addresses(
-            &offer_json,
-            now,
-        )
-        .map_err(|_| EdgeNodeError::ExternalOfferRejected)?;
+        let addresses =
+            crate::external_federation::verified_external_peer_addresses(&offer_json, now)
+                .map_err(|_| EdgeNodeError::ExternalOfferRejected)?;
         let canonical = addresses
             .iter()
             .map(|address| {
@@ -950,9 +948,7 @@ fn is_persistable_bootstrap_address(address: &str) -> bool {
             };
             let octets = ip.octets();
             let in_shared_address_space = octets[0] == 100 && (64..=127).contains(&octets[1]);
-            let in_protocol_assignments = octets[0] == 192
-                && octets[1] == 0
-                && octets[2] == 0;
+            let in_protocol_assignments = octets[0] == 192 && octets[1] == 0 && octets[2] == 0;
             let in_benchmarking = octets[0] == 198 && (18..=19).contains(&octets[1]);
             let in_documentation = (octets[0] == 192 && octets[1] == 0 && octets[2] == 2)
                 || (octets[0] == 198 && octets[1] == 51 && octets[2] == 100)
