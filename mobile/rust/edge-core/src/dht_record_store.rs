@@ -541,10 +541,12 @@ mod tests {
 
         let maximum = Instant::now() + RECORD_TTL + Duration::from_secs(1);
         assert!(store.records.get(&key).unwrap().expires.unwrap() <= maximum);
-        assert!(store.providers(&kad::RecordKey::new(&key))[0]
-            .expires
-            .unwrap()
-            <= maximum);
+        assert!(
+            store.providers(&kad::RecordKey::new(&key))[0]
+                .expires
+                .unwrap()
+                <= maximum
+        );
         let _ = fs::remove_file(path);
     }
 
