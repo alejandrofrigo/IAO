@@ -190,3 +190,18 @@ def test_open_onion_peer_rejects_endpoint_host_substitution(monkeypatch):
     monkeypatch.setattr(onion_discovery, "_tor_json_request", lambda *a, **k: publication)
     with pytest.raises(ValueError, match="SIGNING_KEY_MISMATCH|FEDERATION_IDENTITY"):
         onion_discovery.assimilate_open_onion_peer(FakeNode(), candidate)
+
+
+
+def test_candidate_inventory_preserves_active_admission_across_discovery_cycles(tmp_path):
+    key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    candidate = verify_peer_manifest(signed_manifest(key), expected_network_id="a" * 64)
+    store = OnionCandidateStore(tmp_path / "candidates.json")
+    registry = "https://" + candidate["onion_url"].split("//", 1)[1].split("/", 1)[0] + "/registry"
+    store.record(candidate, source=registry, observed_at=100)
+    store.mark_admitted(candidate["peer_id"], "f" * 64, admitted_at=101)
+    store.record(candidate, source=registry, observed_at=200)
+    saved = store.load()["candidates"][candidate["peer_id"]]
+    assert saved["admission_status"] == "ACTIVE_LIMITED"
+    assert saved["federation_node_id"] == "f" * 64
+    assert saved["admitted_at"] == 101
