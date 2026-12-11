@@ -217,3 +217,16 @@ def test_rejects_unsafe_registry_path_and_boolean_manifest_version():
     manifest["version"] = True
     with pytest.raises(ValueError, match="POLICY"):
         verify_peer_manifest(manifest, expected_network_id="a" * 64)
+
+
+
+def test_failed_assimilation_candidate_is_persistently_quarantined(tmp_path):
+    key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    candidate = verify_peer_manifest(signed_manifest(key), expected_network_id="a" * 64)
+    store = OnionCandidateStore(tmp_path / "candidates.json")
+    registry = "https://" + candidate["onion_url"].split("//", 1)[1].split("/", 1)[0] + "/registry"
+    store.record(candidate, source=registry, observed_at=100)
+    store.mark_quarantined(candidate["peer_id"], "ONION_PEER_PUBLICATION_NOT_CONSENTED", observed_at=101)
+    saved = store.load()["candidates"][candidate["peer_id"]]
+    assert saved["admission_status"] == "QUARANTINED"
+    assert saved["last_error_code"] == "ONION_PEER_PUBLICATION_NOT_CONSENTED"
