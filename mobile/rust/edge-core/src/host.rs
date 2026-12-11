@@ -1081,7 +1081,10 @@ fn add_explicit_dht_peer_address(swarm: &mut Swarm<EdgeBehaviour>, address: &Mul
     else {
         return false;
     };
-    swarm.behaviour_mut().dht.add_address(&peer_id, transport_address);
+    swarm
+        .behaviour_mut()
+        .dht
+        .add_address(&peer_id, transport_address);
     let _ = swarm.behaviour_mut().dht.bootstrap();
     true
 }
@@ -1639,10 +1642,8 @@ mod tests {
             .unwrap()
             .public()
             .to_peer_id();
-        let address = Multiaddr::from_str(&format!(
-            "/ip4/127.0.0.1/tcp/41001/p2p/{remote_peer}"
-        ))
-        .unwrap();
+        let address =
+            Multiaddr::from_str(&format!("/ip4/127.0.0.1/tcp/41001/p2p/{remote_peer}")).unwrap();
         assert!(add_explicit_dht_peer_address(&mut swarm, &address));
         let closest = swarm
             .behaviour_mut()
