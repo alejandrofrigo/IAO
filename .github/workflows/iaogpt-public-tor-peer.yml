@@ -108,7 +108,7 @@ jobs:
           cat > "$RUNNER_TEMP/iaogpt-tor/torrc" <<TORRC
           RunAsDaemon 1
           DataDirectory $RUNNER_TEMP/iaogpt-tor/data
-          SocksPort 9050
+          SocksPort 19050
           HiddenServiceDir $RUNNER_TEMP/iaogpt-tor/hidden-service
           HiddenServiceVersion 3
           HiddenServicePort 4001 127.0.0.1:4001
@@ -121,7 +121,7 @@ jobs:
           test -s "$RUNNER_TEMP/iaogpt-tor/hidden-service/hostname"
           tor_ready=false
           for attempt in $(seq 1 180); do
-            if curl --silent --show-error --fail --max-time 8 --socks5-hostname 127.0.0.1:9050 https://check.torproject.org/api/ip -o "$RUNNER_TEMP/tor-check.json"; then
+            if curl --silent --show-error --fail --max-time 8 --socks5-hostname 127.0.0.1:19050 https://check.torproject.org/api/ip -o "$RUNNER_TEMP/tor-check.json"; then
               if python -c 'import json,sys; raise SystemExit(0 if json.load(open(sys.argv[1]))["IsTor"] else 1)' "$RUNNER_TEMP/tor-check.json"; then
                 tor_ready=true
                 break
@@ -209,13 +209,13 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/iaogpt-consumer-tor"
           chmod 700 "$RUNNER_TEMP/iaogpt-consumer-tor"
-          tor --RunAsDaemon 1 --DataDirectory "$RUNNER_TEMP/iaogpt-consumer-tor" --SocksPort 9050
+          tor --RunAsDaemon 1 --DataDirectory "$RUNNER_TEMP/iaogpt-consumer-tor" --SocksPort 19051
           python - <<'PY'
           import json, subprocess, time
           deadline=time.monotonic()+240
           while time.monotonic()<deadline:
               probe=subprocess.run(["curl","--silent","--show-error","--fail","--max-time","8",
-                  "--socks5-hostname","127.0.0.1:9050","https://check.torproject.org/api/ip"],
+                  "--socks5-hostname","127.0.0.1:19051","https://check.torproject.org/api/ip"],
                   capture_output=True,text=True)
               if probe.returncode==0:
                   try:
@@ -243,7 +243,7 @@ jobs:
               "onion":p["onion"],"peer_id":p["peer_id"],"local_port":14001,"remote_port":4001
           }])
           env["IAO_TOR_SOCKS_HOST"]="127.0.0.1"
-          env["IAO_TOR_SOCKS_PORT"]="9050"
+          env["IAO_TOR_SOCKS_PORT"]="19051"
           env["IAO_GPT_INTEROP_PROBE"]="true"
           env["IAO_GPT_INTEROP_EXPECT_LIVE_MODEL"]="true"
           env["IAO_GPT_INTEROP_MODEL_ID"]="distilgpt2"
