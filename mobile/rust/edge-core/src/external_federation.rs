@@ -131,10 +131,13 @@ pub fn create_external_peer_offer(
 }
 
 fn verify_offer(value: &mut Value, now: i64) -> bool {
-    let Some(fields) = value.as_object_mut() else { return false; };
-    let Some(signature_hex) = fields.remove("signature").and_then(|v| v.as_str().map(str::to_owned)) else { return false; };
-    if fields.len() != 12
-        || value.get("schema").and_then(Value::as_str) != Some("iaogpt-external-peer-offer")
+    let signature_hex = {
+        let Some(fields) = value.as_object_mut() else { return false; };
+        let Some(signature) = fields.remove("signature").and_then(|v| v.as_str().map(str::to_owned)) else { return false; };
+        if fields.len() != 12 { return false; }
+        signature
+    };
+    if value.get("schema").and_then(Value::as_str) != Some("iaogpt-external-peer-offer")
         || value.get("version").and_then(Value::as_u64) != Some(1)
     { return false; }
     let Some(created) = value.get("created_at").and_then(Value::as_i64) else { return false; };
@@ -204,7 +207,7 @@ pub fn cache_external_peer_offer(path: String, offer_json: String, now: i64) -> 
         serde_json::from_slice(&bytes).map_err(|_| ExternalFederationError::IoFailed)?
     } else { Vec::new() };
     if offers.len() > MAX_OFFERS { return Err(ExternalFederationError::LimitExceeded); }
-    offers.retain(|existing| existing.get("peer_id").and_then(Value::as_str) != Some(&peer_id));
+    offers.retain(|existing| existing.get("peer_id").and_then(Value::as_str) != Some(peer_id.as_str()));
     offers.push(offer);
     if offers.len() > MAX_OFFERS { return Err(ExternalFederationError::LimitExceeded); }
     let bytes = serde_json::to_vec(&offers).map_err(|_| ExternalFederationError::IoFailed)?;
