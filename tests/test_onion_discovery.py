@@ -71,10 +71,10 @@ def test_rejects_tampered_signature_and_expired_manifest():
     manifest = signed_manifest(key)
     manifest["protocols"] = ["/attacker/protocol"]
     with pytest.raises(ValueError, match="SIGNATURE"):
-        verify_peer_manifest(manifest)
+        verify_peer_manifest(manifest, expected_network_id="a" * 64)
     expired = signed_manifest(key, now=1)
     with pytest.raises(ValueError, match="LEASE"):
-        verify_peer_manifest(expired, now=999999)
+        verify_peer_manifest(expired, expected_network_id="a" * 64, now=999999)
 
 
 def test_candidate_store_persists_as_not_admitted(tmp_path):
