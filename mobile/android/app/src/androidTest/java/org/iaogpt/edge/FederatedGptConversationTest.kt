@@ -59,7 +59,8 @@ class FederatedGptConversationTest {
             device.wait(Until.hasObject(By.textContains("nodo móvil descentralizado")), 30_000)
         )
         val consentLabel = "Aceptar participación de solo red P2P"
-        var consentButton = device.findObject(By.text(consentLabel))
+        var consentButton = device.findObject(By.desc("iaogpt-network-consent"))
+            ?: device.findObject(By.text(consentLabel))
         var consentScrollAttempts = 0
         while (consentButton == null && consentScrollAttempts < 12) {
             device.swipe(
@@ -70,7 +71,8 @@ class FederatedGptConversationTest {
                 30,
             )
             device.waitForIdle()
-            consentButton = device.findObject(By.text(consentLabel))
+            consentButton = device.findObject(By.desc("iaogpt-network-consent"))
+                ?: device.findObject(By.text(consentLabel))
             consentScrollAttempts += 1
         }
         assertTrue("EXPLICIT_NETWORK_CONSENT_BUTTON_MISSING", consentButton != null)
