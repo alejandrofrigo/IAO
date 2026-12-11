@@ -370,7 +370,11 @@ impl kad::store::RecordStore for DurableRecordStore {
             return Err(kad::store::Error::MaxRecords);
         }
         let expiry_limit = Instant::now() + RECORD_TTL;
-        record.expires = Some(record.expires.map_or(expiry_limit, |expiry| expiry.min(expiry_limit)));
+        record.expires = Some(
+            record
+                .expires
+                .map_or(expiry_limit, |expiry| expiry.min(expiry_limit)),
+        );
         let previous = self.records.insert(key.clone(), record);
         self.used_bytes = self.records.values().map(record_size).sum();
         if self.persist().is_err() {
@@ -443,7 +447,11 @@ impl kad::store::RecordStore for DurableRecordStore {
             return Err(kad::store::Error::MaxProvidedKeys);
         }
         let expiry_limit = Instant::now() + RECORD_TTL;
-        record.expires = Some(record.expires.map_or(expiry_limit, |expiry| expiry.min(expiry_limit)));
+        record.expires = Some(
+            record
+                .expires
+                .map_or(expiry_limit, |expiry| expiry.min(expiry_limit)),
+        );
         let previous = self.providers.insert(id.clone(), record);
         if self.persist().is_err() {
             if let Some(previous) = previous {
@@ -549,11 +557,8 @@ mod tests {
         record.expires = Some(far_future);
         store.put(record).unwrap();
 
-        let mut provider = kad::ProviderRecord::new(
-            b"long-lived-provider".to_vec(),
-            peer,
-            Vec::new(),
-        );
+        let mut provider =
+            kad::ProviderRecord::new(b"long-lived-provider".to_vec(), peer, Vec::new());
         provider.expires = Some(far_future);
         store.add_provider(provider).unwrap();
 
@@ -563,10 +568,12 @@ mod tests {
             .expires
             .unwrap()
             <= Instant::now() + RECORD_TTL);
-        assert!(store.providers(&kad::RecordKey::new(b"long-lived-provider"))[0]
-            .expires
-            .unwrap()
-            <= Instant::now() + RECORD_TTL);
+        assert!(
+            store.providers(&kad::RecordKey::new(b"long-lived-provider"))[0]
+                .expires
+                .unwrap()
+                <= Instant::now() + RECORD_TTL
+        );
 
         drop(store);
         let reopened = DurableRecordStore::open(&path, peer).unwrap();
@@ -576,10 +583,12 @@ mod tests {
             .expires
             .unwrap()
             <= Instant::now() + RECORD_TTL);
-        assert!(reopened.providers(&kad::RecordKey::new(b"long-lived-provider"))[0]
-            .expires
-            .unwrap()
-            <= Instant::now() + RECORD_TTL);
+        assert!(
+            reopened.providers(&kad::RecordKey::new(b"long-lived-provider"))[0]
+                .expires
+                .unwrap()
+                <= Instant::now() + RECORD_TTL
+        );
         let _ = fs::remove_file(path);
     }
 
@@ -646,10 +655,11 @@ mod tests {
         }
 
         let mut overflow_seed = [99u8; 32];
-        let overflow_provider = libp2p::identity::Keypair::ed25519_from_bytes(&mut overflow_seed)
-            .unwrap()
-            .public()
-            .to_peer_id();
+        let overflow_provider =
+            libp2p::identity::Keypair::ed25519_from_bytes(&mut overflow_seed)
+                .unwrap()
+                .public()
+                .to_peer_id();
         assert!(matches!(
             store.add_provider(kad::ProviderRecord::new(
                 key.clone(),
@@ -680,7 +690,8 @@ mod tests {
         let mismatched = format!("/ip4/8.8.8.8/tcp/4001/p2p/{other}")
             .parse::<Multiaddr>()
             .unwrap();
-        let mut record = kad::ProviderRecord::new(b"provider-key".to_vec(), peer, vec![mismatched]);
+        let mut record =
+            kad::ProviderRecord::new(b"provider-key".to_vec(), peer, vec![mismatched]);
         assert!(matches!(
             store.add_provider(record.clone()),
             Err(kad::store::Error::ValueTooLarge)
