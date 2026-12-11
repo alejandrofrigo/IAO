@@ -230,3 +230,18 @@ def test_failed_assimilation_candidate_is_persistently_quarantined(tmp_path):
     saved = store.load()["candidates"][candidate["peer_id"]]
     assert saved["admission_status"] == "QUARANTINED"
     assert saved["last_error_code"] == "ONION_PEER_PUBLICATION_NOT_CONSENTED"
+
+
+
+def test_revocation_is_persistent_and_not_cleared_by_rediscovery(tmp_path):
+    key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    candidate = verify_peer_manifest(signed_manifest(key), expected_network_id="a" * 64)
+    store = OnionCandidateStore(tmp_path / "candidates.json")
+    registry = "https://" + candidate["onion_url"].split("//", 1)[1].split("/", 1)[0] + "/registry"
+    store.record(candidate, source=registry, observed_at=100)
+    store.mark_admitted(candidate["peer_id"], "f" * 16, admitted_at=101)
+    store.mark_revoked(candidate["peer_id"], revoked_at=102)
+    store.record(candidate, source=registry, observed_at=200)
+    saved = store.load()["candidates"][candidate["peer_id"]]
+    assert saved["admission_status"] == "REVOKED"
+    assert saved["revoked_at"] == 102
