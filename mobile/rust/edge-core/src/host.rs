@@ -1549,7 +1549,7 @@ mod tests {
     #[test]
     fn mobile_build_does_not_force_kademlia_server_mode() {
         let swarm =
-            build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
+            build_test_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Client);
     }
 
@@ -2086,14 +2086,21 @@ mod tests {
             .dial(backup_address)
             .expect("sender dials independent backup peer");
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while sender.status().active_connections < 2 && std::time::Instant::now() < deadline {
+        while std::time::Instant::now() < deadline {
+            let status = sender.status();
+            let receiver_connected = status.connected_peer_ids.contains(&receiver_status.peer_id);
+            let backup_connected = status.connected_peer_ids.contains(&backup_status.peer_id);
+            if status.active_connections >= 2 && receiver_connected && backup_connected {
+                break;
+            }
             thread::sleep(Duration::from_millis(25));
         }
+        let sender_status = sender.status();
         assert!(
-            sender.status().active_connections >= 2,
+            sender_status.active_connections >= 2,
             "three Swarms establish two authenticated peer connections"
         );
-        let connected = sender.status().connected_peer_ids;
+        let connected = sender_status.connected_peer_ids;
         assert!(
             connected.contains(&receiver_status.peer_id),
             "status exposes authenticated receiver PeerID"
