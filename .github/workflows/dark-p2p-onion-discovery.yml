@@ -2,18 +2,8 @@ name: IAOGPT Dark-P2P onion discovery contracts
 
 on:
   pull_request:
-    paths:
-      - "omega/onion_discovery.py"
-      - "tests/test_onion_discovery.py"
-      - ".github/workflows/dark-p2p-onion-discovery.yml"
-      - "pyproject.toml"
   push:
-    branches: [main]
-    paths:
-      - "omega/onion_discovery.py"
-      - "tests/test_onion_discovery.py"
-      - ".github/workflows/dark-p2p-onion-discovery.yml"
-      - "pyproject.toml"
+    branches: ["**"]
 
 permissions:
   contents: read
