@@ -1,0 +1,246 @@
+"""Opt-in Tor v3 discovery for voluntarily published IAOGPT federation peers.
+
+This module queries explicitly configured public onion registries. It does not
+scan hidden services, execute remote code, or grant membership. Signed peer
+manifests with federation_open=true become handshake-eligible candidates only.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import http.client
+import ipaddress
+import json
+import os
+import re
+import socket
+import ssl
+import tempfile
+import time
+import urllib.parse
+from pathlib import Path
+from typing import Any
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+DOMAIN = b"IAOGPT-ONION-PEER-MANIFEST-V1\0"
+SCHEMA = "iaogpt-onion-peer-manifest"
+VERSION = 1
+MAX_REGISTRY_BYTES = 512 * 1024
+MAX_MANIFESTS = 256
+MAX_MANIFEST_TTL = 7 * 24 * 60 * 60
+MAX_CLOCK_SKEW = 300
+ONION_RE = re.compile(r"^[a-z2-7]{56}$")
+PEER_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{20,128}$")
+
+
+def canonical_json(value: Any) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def valid_onion_v3(host: str) -> bool:
+    """Validate v3 onion checksum, version and base32 encoding."""
+    if not isinstance(host, str) or not ONION_RE.fullmatch(host):
+        return False
+    try:
+        decoded = base64.b32decode(host.upper() + ".ONION".replace(".", ""), casefold=True)
+    except Exception:
+        return False
+    if len(decoded) != 35:
+        return False
+    public_key, checksum, version = decoded[:32], decoded[32:34], decoded[34]
+    expected = hashlib.sha3_256(b".onion checksum" + public_key + bytes([version])).digest()[:2]
+    return version == 3 and checksum == expected
+
+
+def validate_onion_url(value: str) -> urllib.parse.SplitResult:
+    if not isinstance(value, str) or len(value) > 512:
+        raise ValueError("ONION_URL_INVALID")
+    parsed = urllib.parse.urlsplit(value)
+    try:
+        port = parsed.port or 443
+    except ValueError as exc:
+        raise ValueError("ONION_URL_PORT_INVALID") from exc
+    if (parsed.scheme != "https" or not parsed.hostname or not parsed.hostname.endswith(".onion")
+            or not valid_onion_v3(parsed.hostname[:-6]) or port != 443
+            or parsed.username or parsed.password or parsed.query or parsed.fragment
+            or not parsed.path.startswith("/") or parsed.path.startswith("//")):
+        raise ValueError("ONION_URL_MUST_BE_HTTPS_V3")
+    return parsed
+
+
+def verify_peer_manifest(manifest: Any, *, now: int | None = None) -> dict[str, Any]:
+    """Verify peer identity, signature, lease and explicit federation opt-in."""
+    if not isinstance(manifest, dict):
+        raise ValueError("ONION_MANIFEST_INVALID")
+    required = {
+        "schema", "version", "peer_id", "public_key", "onion_url",
+        "network_id", "protocols", "federation_open", "issued_at",
+        "expires_at", "remote_code_execution", "private_data_access", "signature",
+    }
+    if set(manifest) != required:
+        raise ValueError("ONION_MANIFEST_FIELDS_INVALID")
+    public_hex, signature_hex = manifest["public_key"], manifest["signature"]
+    if (not isinstance(public_hex, str) or not re.fullmatch(r"[0-9a-f]{64}", public_hex)
+            or not isinstance(signature_hex, str) or not re.fullmatch(r"[0-9a-f]{128}", signature_hex)):
+        raise ValueError("ONION_MANIFEST_KEY_OR_SIGNATURE_INVALID")
+    public = bytes.fromhex(public_hex)
+    if hashlib.sha256(public).hexdigest() != manifest["peer_id"]:
+        raise ValueError("ONION_MANIFEST_PEER_ID_MISMATCH")
+    parsed = validate_onion_url(manifest["onion_url"])
+    if (manifest["schema"] != SCHEMA or manifest["version"] != VERSION
+            or not isinstance(manifest["network_id"], str)
+            or not re.fullmatch(r"[a-f0-9]{64}", manifest["network_id"])
+            or not isinstance(manifest["protocols"], list)
+            or not 1 <= len(manifest["protocols"]) <= 16
+            or any(not isinstance(p, str) or not re.fullmatch(r"/[a-zA-Z0-9._/-]{1,96}", p)
+                   for p in manifest["protocols"])
+            or manifest["federation_open"] is not True
+            or manifest["remote_code_execution"] is not False
+            or manifest["private_data_access"] is not False):
+        raise ValueError("ONION_MANIFEST_POLICY_INVALID")
+    issued, expires = manifest["issued_at"], manifest["expires_at"]
+    current = int(time.time()) if now is None else now
+    if (not isinstance(issued, int) or isinstance(issued, bool)
+            or not isinstance(expires, int) or isinstance(expires, bool)
+            or issued > current + MAX_CLOCK_SKEW or expires <= current
+            or expires <= issued or expires - issued > MAX_MANIFEST_TTL):
+        raise ValueError("ONION_MANIFEST_LEASE_INVALID")
+    body = {key: value for key, value in manifest.items() if key != "signature"}
+    try:
+        Ed25519PublicKey.from_public_bytes(public).verify(
+            bytes.fromhex(signature_hex), DOMAIN + canonical_json(body)
+        )
+    except (ValueError, InvalidSignature) as exc:
+        raise ValueError("ONION_MANIFEST_SIGNATURE_INVALID") from exc
+    return {
+        "peer_id": manifest["peer_id"],
+        "onion_url": urllib.parse.urlunsplit(parsed),
+        "network_id": manifest["network_id"],
+        "protocols": list(manifest["protocols"]),
+        "status": "CONSENTED_CANDIDATE_HANDSHAKE_REQUIRED",
+        "lease_expires_at": expires,
+        "identity_status": "SIGNATURE_VERIFIED",
+    }
+
+
+def fetch_onion_registry(url: str, *, socks_host: str = "127.0.0.1",
+                         socks_port: int = 9050, timeout: float = 15.0) -> list[dict[str, Any]]:
+    """Fetch a public registry through the local Tor SOCKS5 proxy; no redirects."""
+    parsed = validate_onion_url(url)
+    if not isinstance(socks_port, int) or not 1 <= socks_port <= 65535:
+        raise ValueError("TOR_SOCKS_PORT_INVALID")
+    try:
+        import socks
+    except ImportError as exc:
+        raise RuntimeError("TOR_OPTIONAL_DEPENDENCY_PYSOCKS_REQUIRED") from exc
+    raw = socks.socksocket()
+    raw.set_proxy(socks.SOCKS5, addr=socks_host, port=socks_port, rdns=True)
+    raw.settimeout(timeout)
+    try:
+        raw.connect((parsed.hostname, 443))
+        secure = ssl.create_default_context().wrap_socket(raw, server_hostname=parsed.hostname)
+        path = parsed.path or "/"
+        secure.sendall(
+            f"GET {path} HTTP/1.1\r\nHost: {parsed.hostname}\r\n"
+            "Accept: application/json\r\nConnection: close\r\n"
+            "User-Agent: IAOGPT-Onion-Discovery/1\r\n\r\n".encode("ascii")
+        )
+        response = http.client.HTTPResponse(secure)
+        response.begin()
+        if response.status != 200:
+            raise RuntimeError(f"ONION_REGISTRY_HTTP_{response.status}")
+        if response.getheader("Location"):
+            raise ValueError("ONION_REGISTRY_REDIRECT_REFUSED")
+        body = response.read(MAX_REGISTRY_BYTES + 1)
+        if len(body) > MAX_REGISTRY_BYTES:
+            raise ValueError("ONION_REGISTRY_RESPONSE_TOO_LARGE")
+        payload = json.loads(body)
+        manifests = payload.get("manifests") if isinstance(payload, dict) else None
+        if not isinstance(manifests, list) or len(manifests) > MAX_MANIFESTS:
+            raise ValueError("ONION_REGISTRY_SCHEMA_INVALID")
+        return manifests
+    finally:
+        try:
+            raw.close()
+        except OSError:
+            pass
+
+
+class OnionCandidateStore:
+    """Atomic local inventory; discovery never silently grants network membership."""
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+
+    def load(self) -> dict[str, Any]:
+        if not self.path.exists():
+            return {"schema": "iaogpt-onion-candidate-state", "version": 1, "candidates": {}}
+        state = json.loads(self.path.read_text(encoding="utf-8"))
+        if (not isinstance(state, dict) or state.get("schema") != "iaogpt-onion-candidate-state"
+                or state.get("version") != 1 or not isinstance(state.get("candidates"), dict)):
+            raise ValueError("ONION_CANDIDATE_STATE_INVALID")
+        return state
+
+    def record(self, candidate: dict[str, Any], *, source: str,
+               observed_at: int | None = None) -> None:
+        if candidate.get("status") != "CONSENTED_CANDIDATE_HANDSHAKE_REQUIRED":
+            raise ValueError("ONION_CANDIDATE_NOT_ELIGIBLE")
+        registry = validate_onion_url(source)
+        current = int(time.time()) if observed_at is None else observed_at
+        state = self.load()
+        peer_id = candidate["peer_id"]
+        state["candidates"][peer_id] = {
+            **candidate, "source_registry": urllib.parse.urlunsplit(registry),
+            "first_seen_at": state["candidates"].get(peer_id, {}).get("first_seen_at", current),
+            "last_seen_at": current,
+            "admission_status": "NOT_ADMITTED",
+        }
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(prefix=".onion-candidates-", dir=str(self.path.parent))
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(canonical_json(state) + b"\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, self.path)
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+
+
+def discover_open_onion_peers(registries: list[str], store: OnionCandidateStore, *,
+                              socks_host: str = "127.0.0.1", socks_port: int = 9050) -> dict[str, Any]:
+    """Discover only peers listed by configured voluntary registries."""
+    if not isinstance(registries, list) or not 1 <= len(registries) <= 32:
+        raise ValueError("ONION_REGISTRIES_REQUIRED_OR_LIMIT_EXCEEDED")
+    discovered: dict[str, Any] = {}
+    errors: list[dict[str, str]] = []
+    for registry_url in registries:
+        try:
+            validate_onion_url(registry_url)
+            manifests = fetch_onion_registry(
+                registry_url, socks_host=socks_host, socks_port=socks_port
+            )
+            for manifest in manifests:
+                try:
+                    candidate = verify_peer_manifest(manifest)
+                    store.record(candidate, source=registry_url)
+                    discovered[candidate["peer_id"]] = candidate
+                except (TypeError, ValueError):
+                    continue
+        except Exception as exc:
+            errors.append({"registry": registry_url, "error": type(exc).__name__})
+    return {
+        "discovered": list(discovered.values()),
+        "discovered_count": len(discovered),
+        "registry_count": len(registries),
+        "errors": errors,
+        "admitted_count": 0,
+        "membership_granted": False,
+        "scope": "VOLUNTARY_PUBLIC_ONION_REGISTRIES_ONLY",
+    }
