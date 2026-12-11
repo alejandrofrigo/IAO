@@ -302,7 +302,7 @@ def test_quarantined_or_revoked_candidate_cannot_be_re_admitted(tmp_path):
 
 def test_tor_http_request_rejects_crlf_path_injection():
     with pytest.raises(ValueError, match="ONION_HTTP_REQUEST_TARGET_INVALID"):
-        _build_http_request("GET", "peer.onion", "/fed/v1/publication\\r\\nHost: attacker")
+        _build_http_request("GET", "peer.onion", "/fed/v1/publication\r\nHost: attacker")
 
 
 def test_tor_federation_request_uses_http_crlf_framing():
