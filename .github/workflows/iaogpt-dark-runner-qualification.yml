@@ -1,0 +1,41 @@
+name: IAOGPT persistent Dark-P2P runner qualification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iaogpt-dark-runner-qualification
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    name: Qualify persistent Tor runner
+    runs-on: [self-hosted, linux, x64, iaogpt-dark-p2p]
+    timeout-minutes: 10
+    steps:
+      - name: Verify runner transport configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_NAME:-}"
+          test -n "${RUNNER_OS:-}"
+          test -n "${RUNNER_ARCH:-}"
+          python3 - <<'PY'
+          import os
+          import urllib.parse
+          proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+          assert proxy, "HTTPS_PROXY_MISSING"
+          parsed = urllib.parse.urlparse(proxy)
+          assert parsed.scheme == "http" and parsed.hostname == "127.0.0.1", "TOR_PRIVoxy_PROXY_REQUIRED"
+          print("RUNNER_IDENTITY_PRESENT=PASS")
+          print("TOR_PRIVoxy_PROXY_CONFIGURED=PASS")
+          PY
+      - name: Verify persistent node configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -r /etc/iaogpt-runner/runner.env
+          echo "PERSISTENT_RUNNER_CONFIGURATION=PASS"
