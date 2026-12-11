@@ -1631,6 +1631,28 @@ mod tests {
     }
 
     #[test]
+    fn explicit_dial_address_is_added_to_kademlia_routing_table() {
+        let mut swarm = build_test_swarm(vec![30u8; 32], test_dht_store_path())
+            .expect("valid local test swarm");
+        let mut remote_seed = [32u8; 32];
+        let remote_peer = identity::Keypair::ed25519_from_bytes(&mut remote_seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let address = Multiaddr::from_str(&format!(
+            "/ip4/127.0.0.1/tcp/41001/p2p/{remote_peer}"
+        ))
+        .unwrap();
+        assert!(add_explicit_dht_peer_address(&mut swarm, &address));
+        let closest = swarm
+            .behaviour_mut()
+            .dht
+            .get_closest_local_peers(&kad::RecordKey::new(b"provider-routing-test"))
+            .map(|peer| peer.to_string())
+            .collect::<Vec<_>>();
+        assert!(closest.contains(&remote_peer.to_string()));
+    }
+    #[test]
     fn configured_bootstrap_parser_rejects_invalid_and_deduplicates_hints() {
         let mut seed = [31u8; 32];
         let peer_id = identity::Keypair::ed25519_from_bytes(&mut seed)
