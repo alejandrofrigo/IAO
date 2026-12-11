@@ -49,3 +49,20 @@ this discovery process.
 Tor has no complete global onion-service index. Coverage is therefore limited to
 the configured registries and any additional voluntary discovery feeds integrated
 later; exhaustive discovery of all onion services cannot be claimed.
+
+
+## Integrated admission worker
+
+When `IAOGPT_ONION_REGISTRIES` is configured on the IAO server process, the
+federation runtime starts an in-process discovery and assimilation supervisor.
+It fetches each candidate's signed `/fed/v1/publication` over Tor, requires the
+publication signing key to match the registry manifest, requires the endpoint to
+be the same onion host, obtains a fresh nonce-bound `/fed/v1/handshake` proof,
+and delegates final admission to `Node.auto_enroll_open_publication`. That
+existing federation method grants only the intersection of locally served
+READ_ONLY capabilities. Failed candidates remain quarantined; discovery alone
+never enrolls them.
+
+The standalone systemd discovery unit is for inventory-only operation. Do not
+run it alongside the integrated IAO server worker against the same registries
+and state file.
