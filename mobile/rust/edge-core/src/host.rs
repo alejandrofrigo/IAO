@@ -98,6 +98,8 @@ pub enum EdgeNodeError {
     InvalidIdentitySeed,
     #[error("EDGE_STORAGE_POLICY_REJECTED")]
     StoragePolicyRejected,
+    #[error("EDGE_NODE_EXTERNAL_OFFER_REJECTED")]
+    ExternalOfferRejected,
 }
 
 #[derive(uniffi::Record, Clone, Debug)]
@@ -348,6 +350,48 @@ impl EdgeNode {
         command_tx
             .send(HostCommand::Bootstrap(canonical))
             .map_err(|_| EdgeNodeError::DialFailed)
+    }
+
+    /// Verify a signed external-peer offer and dial its globally routable libp2p addresses.
+    /// Onion URIs are not dialed here because this Swarm has no native Tor transport.
+    pub fn connect_external_peer_offer(
+        &self,
+        offer_json: String,
+        now: i64,
+    ) -> Result<u32, EdgeNodeError> {
+        let addresses = crate::external_federation::verified_external_peer_addresses(
+            &offer_json,
+            now,
+        )
+        .map_err(|_| EdgeNodeError::ExternalOfferRejected)?;
+        let canonical = addresses
+            .iter()
+            .map(|address| {
+                canonical_bootstrap_address(address)
+                    .filter(|value| is_persistable_bootstrap_address(value))
+                    .ok_or(EdgeNodeError::ExternalOfferRejected)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+        let command_tx = state.command_tx.as_ref().ok_or(EdgeNodeError::NotRunning)?;
+        if let Some(path) = self
+            .peer_cache_path
+            .lock()
+            .map_err(|_| EdgeNodeError::DialFailed)?
+            .as_ref()
+        {
+            for address in &canonical {
+                if !persist_bootstrap_address(path, address) {
+                    return Err(EdgeNodeError::DialFailed);
+                }
+            }
+        }
+        for address in &canonical {
+            command_tx
+                .send(HostCommand::Bootstrap(address.clone()))
+                .map_err(|_| EdgeNodeError::DialFailed)?;
+        }
+        Ok(canonical.len() as u32)
     }
 
     /// Find authenticated libp2p providers advertising a manifest shard in the DHT.
