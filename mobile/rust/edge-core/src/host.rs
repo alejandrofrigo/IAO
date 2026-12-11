@@ -2368,7 +2368,10 @@ mod tests {
             // Provider announcements and Kademlia lookups are asynchronous.
             // Require eventual rediscovery rather than assuming the routing
             // table converges in the same instant as the transport connection.
-            let expected = [restarted_status.peer_id.clone(), backup_status.peer_id.clone()];
+            let expected = [
+                restarted_status.peer_id.clone(),
+                backup_status.peer_id.clone(),
+            ];
             let deadline = std::time::Instant::now() + Duration::from_secs(15);
             let mut providers = Vec::new();
             while std::time::Instant::now() < deadline {
