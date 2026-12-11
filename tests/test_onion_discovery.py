@@ -128,7 +128,7 @@ def test_open_onion_peer_uses_signed_federation_publication_and_challenge(monkey
     host = urlsplit(candidate["onion_url"]).hostname
     publication = {
         "public_key": candidate["public_key"],
-        "node_id": hashlib.sha256(bytes.fromhex(candidate["public_key"])).hexdigest(),
+        "node_id": hashlib.sha256(bytes.fromhex(candidate["public_key"])).hexdigest()[:16],
         "endpoint": f"https://{host}/fed/v1/message",
         "consent": True,
     }
@@ -173,7 +173,7 @@ def test_open_onion_peer_rejects_endpoint_host_substitution(monkeypatch):
     )
     publication = {
         "public_key": candidate["public_key"],
-        "node_id": "b" * 64,
+        "node_id": "b" * 16,
         "endpoint": "https://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.onion/fed/v1/message",
         "consent": True,
     }
