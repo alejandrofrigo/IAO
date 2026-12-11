@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.onion_discovery import (
     DOMAIN, OnionCandidateStore, canonical_json, valid_onion_v3, libp2p_ed25519_peer_id,
-    verify_peer_manifest, validate_onion_url,
+    verify_peer_manifest, validate_onion_url, _build_http_request,
 )
 
 
@@ -273,3 +273,12 @@ def test_revocation_is_persistent_and_not_cleared_by_rediscovery(tmp_path):
     saved = store.load()["candidates"][candidate["peer_id"]]
     assert saved["admission_status"] == "REVOKED"
     assert saved["revoked_at"] == 102
+
+
+def test_tor_federation_request_uses_http_crlf_framing():
+    request = _build_http_request("POST", "peer.onion", "/fed/v1/handshake", {"nonce": "abc"})
+    header, body = request.split(b"\\r\\n\\r\\n", 1)
+    assert header.startswith(b"POST /fed/v1/handshake HTTP/1.1\\r\\n")
+    assert b"Content-Type: application/json" in header
+    assert b"Content-Length: " + str(len(body)).encode("ascii") in header
+    assert body == b'{"nonce":"abc"}'
