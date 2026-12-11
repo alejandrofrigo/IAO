@@ -46,14 +46,14 @@ def _base58btc(data: bytes) -> str:
     while number:
         number, remainder = divmod(number, 58)
         encoded = alphabet[remainder] + encoded
-    zeros = len(data) - len(data.lstrip(b"\\0"))
+    zeros = len(data) - len(data.lstrip(b"\0"))
     return "1" * zeros + (encoded or ("" if zeros else "1"))
 
 
 def libp2p_ed25519_peer_id(public_key: bytes) -> str:
     if len(public_key) != 32:
         raise ValueError("ONION_MANIFEST_PUBLIC_KEY_INVALID")
-    protobuf = b"\\x08\\x01\\x12\\x20" + public_key
+    protobuf = b"\x08\x01\x12\x20" + public_key
     multihash = b"\\x00" + bytes([len(protobuf)]) + protobuf
     return _base58btc(multihash)
 
@@ -120,6 +120,9 @@ def verify_peer_manifest(manifest: Any, *, expected_network_id: str, now: int | 
     if libp2p_ed25519_peer_id(public) != manifest["peer_id"]:
         raise ValueError("ONION_MANIFEST_PEER_ID_MISMATCH")
     parsed = validate_onion_url(manifest["onion_url"])
+    onion_public_key = base64.b32decode(parsed.hostname[:-6].upper(), casefold=True)[:32]
+    if onion_public_key != public:
+        raise ValueError("ONION_MANIFEST_ONION_KEY_MISMATCH")
     if (manifest["schema"] != SCHEMA or isinstance(manifest["version"], bool)
             or not isinstance(manifest["version"], int) or manifest["version"] != VERSION
             or not isinstance(expected_network_id, str)
