@@ -50,7 +50,7 @@ fn valid_address(s: &str) -> bool {
         let label = host.strip_suffix(".onion").unwrap_or("");
         return label.len() == 56
             && label.bytes().all(|b| matches!(b, b'a'..=b'z' | b'2'..=b'7'))
-            && parts.next().map(valid_token).unwrap_or(false)
+            && parts.next().map(|peer| valid_token(peer, 128)).unwrap_or(false)
             && parts.next().is_none();
     }
     Multiaddr::from_str(s).is_ok()
