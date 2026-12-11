@@ -1519,7 +1519,6 @@ mod tests {
         ))
     }
 
-    #[test]
     fn build_test_swarm(seed: Vec<u8>, path: PathBuf) -> Result<Swarm<EdgeBehaviour>, ()> {
         // SwarmBuilder::with_tokio initializes Tokio-backed network interfaces;
         // construct test swarms while a reactor is entered just like production.
