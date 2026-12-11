@@ -341,7 +341,7 @@ class OnionCandidateStore:
 def _build_http_request(method: str, hostname: str, path: str,
                         payload: dict[str, Any] | None = None) -> bytes:
     """Build a minimal HTTP/1.1 request with real CRLF delimiters."""
-    if method not in {"GET", "POST"} or not path.startswith("/") or "\\r" in path or "\\n" in path:
+    if method not in {"GET", "POST"} or not path.startswith("/") or "\r" in path or "\n" in path:
         raise ValueError("ONION_HTTP_REQUEST_TARGET_INVALID")
     body = canonical_json(payload) if payload is not None else b""
     headers = [
@@ -353,7 +353,7 @@ def _build_http_request(method: str, hostname: str, path: str,
     ]
     if payload is not None:
         headers.extend(["Content-Type: application/json", f"Content-Length: {len(body)}"])
-    return ("\\r\\n".join(headers) + "\\r\\n\\r\\n").encode("ascii") + body
+    return ("\r\n".join(headers) + "\\r\\n\\r\\n").encode("ascii") + body
 
 
 def _tor_json_request(url: str, *, method: str = "GET", payload: dict[str, Any] | None = None,
