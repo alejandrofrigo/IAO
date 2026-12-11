@@ -1147,12 +1147,13 @@ fn build_swarm(
                 .set_provider_publication_interval(Some(DHT_PROVIDER_PUBLICATION_INTERVAL));
             let mut dht = kad::Behaviour::with_config(local_peer_id, record_store, dht_config);
 
-            // Only the separately operated server-node binary participates as
-            // a DHT server. Mobile devices remain in libp2p's automatic/client
-            // mode so NAT-limited phones are not advertised as public routers.
-            // Operators must still provide at least one independently reachable
-            // seed; this flag does not manufacture public reachability.
-            #[cfg(feature = "server-node")]
+            // Every node that stores consented shards must be able to publish
+            // provider records and answer DHT lookups. Kademlia Client mode is
+            // query-only: it cannot reliably serve provider records, which made
+            // replica announcements invisible to other peers. Server mode does
+            // not imply public reachability; NAT/relay/AutoNAT still determine
+            // whether an address is externally dialable. The standalone
+            // server-node feature additionally enables the relay server binary.
             dht.set_mode(Some(kad::Mode::Server));
 
             EdgeBehaviour {
@@ -1647,10 +1648,10 @@ mod tests {
 
     #[cfg(not(feature = "server-node"))]
     #[test]
-    fn mobile_build_does_not_force_kademlia_server_mode() {
+    fn mobile_replica_nodes_participate_as_kademlia_servers() {
         let swarm =
             build_test_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
-        assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Client);
+        assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Server);
     }
 
     #[test]
