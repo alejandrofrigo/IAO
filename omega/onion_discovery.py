@@ -236,12 +236,15 @@ class OnionCandidateStore:
             **candidate, "source_registry": urllib.parse.urlunsplit(registry),
             "first_seen_at": previous.get("first_seen_at", current),
             "last_seen_at": current,
-            "admission_status": prior_status if prior_status in {"ACTIVE_LIMITED", "REVOKED"} else "NOT_ADMITTED",
+            "admission_status": prior_status if prior_status in {"ACTIVE_LIMITED", "REVOKED", "QUARANTINED"} else "NOT_ADMITTED",
             **({"federation_node_id": previous["federation_node_id"], "admitted_at": previous["admitted_at"]}
                if same_identity and prior_status == "ACTIVE_LIMITED"
                and "federation_node_id" in previous and "admitted_at" in previous else {}),
             **({"revoked_at": previous["revoked_at"]}
                if same_identity and prior_status == "REVOKED" and "revoked_at" in previous else {}),
+            **({"last_error_code": previous["last_error_code"], "last_attempt_at": previous["last_attempt_at"]}
+               if same_identity and prior_status == "QUARANTINED"
+               and "last_error_code" in previous and "last_attempt_at" in previous else {}),
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd, temporary = tempfile.mkstemp(prefix=".onion-candidates-", dir=str(self.path.parent))
@@ -472,7 +475,7 @@ def start_onion_federation_discovery(node: Any, state_path: str | Path, *,
                         if (isinstance(enrolled, dict) and enrolled.get("revoked") is True):
                             store.mark_revoked(candidate["peer_id"])
                             continue
-                        if previous.get("admission_status") == "REVOKED":
+                        if previous.get("admission_status") in {"REVOKED", "QUARANTINED"}:
                             continue
                         if (previous.get("admission_status") == "ACTIVE_LIMITED"
                                 and isinstance(enrolled, dict)
