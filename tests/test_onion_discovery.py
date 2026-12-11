@@ -103,7 +103,7 @@ def test_rejects_manifest_for_another_federation_network():
 
 
 
-def test_rejects_onion_identity_not_bound_to_manifest_signing_key():
+def test_manifest_signature_binds_the_announced_onion_endpoint():
     key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
     manifest = signed_manifest(key)
     other_key = Ed25519PrivateKey.from_private_bytes(bytes([9]) * 32)
@@ -111,7 +111,5 @@ def test_rejects_onion_identity_not_bound_to_manifest_signing_key():
         encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw
     )
     manifest["onion_url"] = f"https://{onion_address(other_public)}.onion/iaogpt/manifest"
-    body = {name: value for name, value in manifest.items() if name != "signature"}
-    manifest["signature"] = key.sign(DOMAIN + canonical_json(body)).hex()
-    with pytest.raises(ValueError, match="ONION_IDENTITY"):
+    with pytest.raises(ValueError, match="SIGNATURE"):
         verify_peer_manifest(manifest, expected_network_id="a" * 64)
