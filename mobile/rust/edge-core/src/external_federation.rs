@@ -133,7 +133,7 @@ pub fn create_external_peer_offer(
 fn verify_offer(value: &mut Value, now: i64) -> bool {
     let Some(fields) = value.as_object_mut() else { return false; };
     let Some(signature_hex) = fields.remove("signature").and_then(|v| v.as_str().map(str::to_owned)) else { return false; };
-    if fields.len() != 13
+    if fields.len() != 12
         || value.get("schema").and_then(Value::as_str) != Some("iaogpt-external-peer-offer")
         || value.get("version").and_then(Value::as_u64) != Some(1)
     { return false; }
@@ -173,7 +173,7 @@ fn verify_offer(value: &mut Value, now: i64) -> bool {
     let Ok(canonical) = serde_json::to_vec(value) else { return false; };
     let mut message = DOMAIN.to_vec();
     message.extend_from_slice(&canonical);
-    key.verify(&message, &signature).is_ok()
+    let verified = key.verify(&message, &signature).is_ok();\n    if let Some(fields) = value.as_object_mut() {\n        fields.insert(\"signature\".into(), Value::String(signature_hex));\n    }\n    verified
 }
 
 /// Verifies an externally published offer. A valid signature proves key ownership,
