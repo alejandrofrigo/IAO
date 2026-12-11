@@ -100,6 +100,7 @@ def validate_onion_url(value: str) -> urllib.parse.SplitResult:
         raise ValueError("ONION_URL_MUST_BE_HTTPS_V3")
     return parsed
 
+
 def verify_peer_manifest(manifest: Any, *, expected_network_id: str, now: int | None = None) -> dict[str, Any]:
     """Verify peer identity, signature, lease and explicit federation opt-in."""
     if not isinstance(manifest, dict):
