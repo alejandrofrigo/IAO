@@ -445,13 +445,36 @@ impl EdgeNode {
         let request: serde_json::Value =
             serde_json::from_str(&request_json).map_err(|_| EdgeNodeError::DialFailed)?;
 
-        // A successful dial command or a non-zero connection counter does not
-        // prove that this particular peer has completed Noise authentication.
-        // Wait for the exact PeerID before opening the request-response stream;
-        // otherwise the first challenge can race connection establishment and
-        // fail even though the peer becomes reachable moments later.
-        let deadline = std::time::Instant::now() + Duration::from_secs(15);
-        loop {
+        // Dial completion and a global connection counter are insufficient:
+        // require this exact Noise-authenticated PeerID before every attempt.
+        // A connection can close between the check and opening the request-
+        // response stream, so retry transient outbound failures with the same
+        // challenge/request. The protocol handlers are idempotent for repeated
+        // identity challenges and content-addressed shard writes.
+        let tx = {
+            let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
+            state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
+        };
+        for attempt in 0..3 {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let connected = self
+                    .state
+                    .lock()
+                    .map_err(|_| EdgeNodeError::DialFailed)?
+                    .connected_peer_ids
+                    .lock()
+                    .map_err(|_| EdgeNodeError::DialFailed)?
+                    .iter()
+                    .any(|connected_peer| connected_peer == &peer_id);
+                if connected {
+                    break;
+                }
+                if std::time::Instant::now() >= deadline {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
             let connected = self
                 .state
                 .lock()
@@ -461,35 +484,37 @@ impl EdgeNode {
                 .map_err(|_| EdgeNodeError::DialFailed)?
                 .iter()
                 .any(|connected_peer| connected_peer == &peer_id);
-            if connected {
-                break;
+            if !connected {
+                continue;
             }
-            if std::time::Instant::now() >= deadline {
-                return Err(EdgeNodeError::DialFailed);
-            }
-            thread::sleep(Duration::from_millis(25));
-        }
 
-        let tx = {
-            let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
-            state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
-        };
-        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        tx.send(HostCommand::Request {
-            peer_id,
-            request,
-            reply: reply_tx,
-        })
-        .map_err(|_| EdgeNodeError::DialFailed)?;
-        let response = reply_rx
-            .recv_timeout(Duration::from_secs(45))
-            .map_err(|_| EdgeNodeError::DialFailed)?
+            let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+            tx.send(HostCommand::Request {
+                peer_id: peer_id.clone(),
+                request: request.clone(),
+                reply: reply_tx,
+            })
             .map_err(|_| EdgeNodeError::DialFailed)?;
-        let (authenticated_peer_id, response) = response;
-        serde_json::to_string(
-            &serde_json::json!({"peer_id":authenticated_peer_id,"response":response}),
-        )
-        .map_err(|_| EdgeNodeError::DialFailed)
+            match reply_rx.recv_timeout(Duration::from_secs(10)) {
+                Ok(Ok((authenticated_peer_id, response)))
+                    if authenticated_peer_id == peer_id =>
+                {
+                    return serde_json::to_string(
+                        &serde_json::json!({"peer_id":authenticated_peer_id,"response":response}),
+                    )
+                    .map_err(|_| EdgeNodeError::DialFailed);
+                }
+                Ok(Ok(_)) | Ok(Err(())) | Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if attempt < 2 {
+                        thread::sleep(Duration::from_millis(100 * (attempt + 1)));
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(EdgeNodeError::DialFailed);
+                }
+            }
+        }
+        Err(EdgeNodeError::DialFailed)
     }
 
     pub fn store_shard_on_peer(
