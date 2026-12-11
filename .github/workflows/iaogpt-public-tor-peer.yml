@@ -105,7 +105,15 @@ jobs:
             sleep 1
           done
           test -s "$IAO_PROVIDER_PEER_ID_FILE"
-          tor --RunAsDaemon 1             --DataDirectory "$RUNNER_TEMP/iaogpt-tor/data"             --SocksPort 9050             --HiddenServiceDir "$RUNNER_TEMP/iaogpt-tor/hidden-service"             --HiddenServiceVersion 3             --HiddenServicePort="4001 127.0.0.1:4001"
+          cat > "$RUNNER_TEMP/iaogpt-tor/torrc" <<TORRC
+          RunAsDaemon 1
+          DataDirectory $RUNNER_TEMP/iaogpt-tor/data
+          SocksPort 9050
+          HiddenServiceDir $RUNNER_TEMP/iaogpt-tor/hidden-service
+          HiddenServiceVersion 3
+          HiddenServicePort 4001 127.0.0.1:4001
+          TORRC
+          tor -f "$RUNNER_TEMP/iaogpt-tor/torrc"
           for attempt in $(seq 1 180); do
             test -s "$RUNNER_TEMP/iaogpt-tor/hidden-service/hostname" && break
             sleep 1
