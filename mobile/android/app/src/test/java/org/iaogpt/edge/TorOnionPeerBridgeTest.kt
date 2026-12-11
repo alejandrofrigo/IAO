@@ -10,10 +10,28 @@ class TorOnionPeerBridgeTest {
     private val peerId = "12D3KooW" + "A".repeat(40)
 
     @Test
-    fun parsesPinnedTorV3OnionAndPeerIdentity() {
+    fun parsesPinnedTorV3OnionAndPeerIdentityWithDefaultPort() {
         val target = TorOnionPeerBridge.parseTarget("tor://$onion/$peerId")
         assertEquals(onion, target.onion)
+        assertEquals(4001, target.port)
         assertEquals(peerId, target.peerId)
+    }
+
+    @Test
+    fun parsesExplicitOnionServicePort() {
+        val target = TorOnionPeerBridge.parseTarget("tor://$onion:443/$peerId")
+        assertEquals(onion, target.onion)
+        assertEquals(443, target.port)
+        assertEquals(peerId, target.peerId)
+    }
+
+    @Test
+    fun rejectsInvalidOnionServicePorts() {
+        listOf(0, 65536, 99999).forEach { port ->
+            assertThrows(IllegalArgumentException::class.java) {
+                TorOnionPeerBridge.parseTarget("tor://$onion:$port/$peerId")
+            }
+        }
     }
 
     @Test
