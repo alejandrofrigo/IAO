@@ -84,7 +84,10 @@ def validate_onion_url(value: str) -> urllib.parse.SplitResult:
     if (parsed.scheme != "https" or not parsed.hostname or not parsed.hostname.endswith(".onion")
             or not valid_onion_v3(parsed.hostname[:-6]) or port != 443
             or parsed.username or parsed.password or parsed.query or parsed.fragment
-            or not parsed.path.startswith("/") or parsed.path.startswith("//")):
+            or not parsed.path.startswith("/") or parsed.path.startswith("//")
+            or not re.fullmatch(r"/[A-Za-z0-9._~!            or parsed.username or parsed.password or parsed.query or parsed.fragment
+            or not parsed.path.startswith("/") or parsed.path.startswith("//")):'()*+,;=:@%/-]*", parsed.path)
+            or re.search(r"%(?![0-9A-Fa-f]{2})", parsed.path)):
         raise ValueError("ONION_URL_MUST_BE_HTTPS_V3")
     return parsed
 
@@ -108,12 +111,14 @@ def verify_peer_manifest(manifest: Any, *, expected_network_id: str, now: int | 
     if libp2p_ed25519_peer_id(public) != manifest["peer_id"]:
         raise ValueError("ONION_MANIFEST_PEER_ID_MISMATCH")
     parsed = validate_onion_url(manifest["onion_url"])
-    if (manifest["schema"] != SCHEMA or manifest["version"] != VERSION
+    if (manifest["schema"] != SCHEMA or isinstance(manifest["version"], bool)
+            or not isinstance(manifest["version"], int) or manifest["version"] != VERSION
             or not isinstance(expected_network_id, str)
             or not re.fullmatch(r"[a-f0-9]{64}", expected_network_id)
             or manifest["network_id"] != expected_network_id
             or not isinstance(manifest["protocols"], list)
             or not 1 <= len(manifest["protocols"]) <= 16
+            or len(manifest["protocols"]) != len(set(manifest["protocols"]))
             or any(not isinstance(p, str) or not re.fullmatch(r"/[a-zA-Z0-9._/-]{1,96}", p)
                    for p in manifest["protocols"])
             or manifest["federation_open"] is not True
