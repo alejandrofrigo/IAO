@@ -403,6 +403,12 @@ pub fn cache_external_peer_offer(
         .and_then(|_| file.sync_all())
         .map_err(|_| ExternalFederationError::IoFailed)?;
     fs::rename(&temp, path).map_err(|_| ExternalFederationError::IoFailed)?;
+    // Make the directory entry durable where the platform supports directory fsync.
+    if let Some(parent) = path.parent() {
+        if let Ok(directory) = fs::File::open(parent) {
+            let _ = directory.sync_all();
+        }
+    }
     Ok(offers.len() as u32)
 }
 
