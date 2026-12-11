@@ -433,6 +433,12 @@ def start_onion_federation_discovery(node: Any, state_path: str | Path, *,
     ]
     network_id = os.getenv("IAOGPT_ONION_NETWORK_ID", os.getenv("IAOGPT_NETWORK_ID", ""))
     if not configured:
+        print(json.dumps({
+            "component": "iaogpt-dark-p2p-assimilation",
+            "status": "DISABLED_NO_VOLUNTARY_REGISTRIES",
+            "required_config": "IAOGPT_ONION_REGISTRIES",
+            "membership_granted": False,
+        }, sort_keys=True), flush=True)
         return None
     if not re.fullmatch(r"[a-f0-9]{64}", network_id):
         raise ValueError("IAOGPT_ONION_NETWORK_ID_REQUIRED")
