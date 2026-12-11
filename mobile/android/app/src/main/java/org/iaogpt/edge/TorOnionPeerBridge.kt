@@ -24,7 +24,7 @@ internal class TorOnionPeerBridge(
     private val socksHost: String = "127.0.0.1",
     private val socksPort: Int = 9050,
 ) : Closeable {
-    internal data class Target(val onion: String, val peerId: String)
+    internal data class Target(val onion: String, val port: Int, val peerId: String)
 
     private data class LocalBridge(
         val server: ServerSocket,
@@ -48,7 +48,7 @@ internal class TorOnionPeerBridge(
     fun dial(address: String, transport: RustEdgeP2PTransport): String {
         val target = parseTarget(address)
         preflightSocks()
-        val key = "${target.onion}/${target.peerId}"
+        val key = "${target.onion}/${target.port}/${target.peerId}"
         val bridge = bridges[key] ?: run {
             val created = createBridge(target)
             val previous = bridges.putIfAbsent(key, created)
@@ -85,7 +85,7 @@ internal class TorOnionPeerBridge(
                     val local = server.accept()
                     clients.add(local)
                     try {
-                        executor.execute { relay(local, target.onion, clients) }
+                        executor.execute { relay(local, target, clients) }
                     } catch (_: Exception) {
                         clients.remove(local)
                         runCatching { local.close() }
@@ -121,7 +121,7 @@ internal class TorOnionPeerBridge(
 
     private fun relay(
         local: Socket,
-        onion: String,
+        target: Target,
         clients: MutableSet<Socket>,
     ) {
         var remote: Socket? = null
@@ -140,9 +140,10 @@ internal class TorOnionPeerBridge(
                 "TOR_SOCKS5_AUTH_NEGOTIATION_FAILED"
             }
 
-            val host = onion.toByteArray(Charsets.US_ASCII)
+            val host = target.onion.toByteArray(Charsets.US_ASCII)
+            val port = target.port
             val request = byteArrayOf(5, 1, 0, 3, host.size.toByte()) +
-                host + byteArrayOf(0x0f, 0xa1.toByte()) // remote port 4001
+                host + byteArrayOf((port shr 8).toByte(), port.toByte())
             output.write(request)
             output.flush()
             val response = readExact(input, 4)
@@ -212,19 +213,24 @@ internal class TorOnionPeerBridge(
     }
 
     companion object {
-        private val onionPattern = Regex("^[a-z2-7]{56}\\.onion$")
+        private val onionPattern = Regex("^([a-z2-7]{56}\\.onion)(?::([0-9]{1,5}))?$")
         private val peerPattern = Regex("^[1-9A-HJ-NP-Za-km-z]{20,100}$")
+        private const val DEFAULT_ONION_PORT = 4001
 
         internal fun parseTarget(address: String): Target {
             require(address.startsWith("tor://")) { "TOR_ONION_URI_REQUIRED" }
             val value = address.removePrefix("tor://")
             val separator = value.lastIndexOf('/')
             require(separator > 0 && separator < value.lastIndex) { "TOR_ONION_URI_INVALID" }
-            val onion = value.substring(0, separator)
+            val authority = value.substring(0, separator)
             val peerId = value.substring(separator + 1)
-            require(onionPattern.matches(onion)) { "TOR_V3_ONION_ADDRESS_INVALID" }
+            val match = onionPattern.matchEntire(authority)
+                ?: throw IllegalArgumentException("TOR_V3_ONION_ADDRESS_INVALID")
+            val port = match.groupValues[2].takeIf { it.isNotEmpty() }?.toInt()
+                ?: DEFAULT_ONION_PORT
+            require(port in 1..65535) { "TOR_ONION_PORT_INVALID" }
             require(peerPattern.matches(peerId)) { "TOR_LIBP2P_PEER_ID_INVALID" }
-            return Target(onion, peerId)
+            return Target(match.groupValues[1], port, peerId)
         }
     }
 }
