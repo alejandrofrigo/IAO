@@ -269,6 +269,34 @@ class OnionCandidateStore:
                 pass
 
 
+    def mark_quarantined(self, peer_id: str, reason_code: str, *, observed_at: int | None = None) -> None:
+        if not isinstance(reason_code, str) or not re.fullmatch(r"[A-Z0-9_]{1,96}", reason_code):
+            raise ValueError("ONION_QUARANTINE_REASON_INVALID")
+        state = self.load()
+        item = state["candidates"].get(peer_id)
+        if not isinstance(item, dict):
+            raise ValueError("ONION_CANDIDATE_NOT_FOUND")
+        if item.get("admission_status") != "REVOKED":
+            item["admission_status"] = "QUARANTINED"
+        item["last_error_code"] = reason_code
+        item["last_attempt_at"] = int(time.time()) if observed_at is None else observed_at
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(prefix=".onion-candidates-", dir=str(self.path.parent))
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(canonical_json(state) + b"\\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, self.path)
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+
+
+
 def _tor_json_request(url: str, *, method: str = "GET", payload: dict[str, Any] | None = None,
                       socks_host: str = "127.0.0.1", socks_port: int = 9050,
                       timeout: float = 15.0) -> dict[str, Any]:
@@ -400,6 +428,10 @@ def start_onion_federation_discovery(node: Any, state_path: str | Path, *,
                         store.mark_admitted(candidate["peer_id"], peer_id)
                         admitted += 1
                     except Exception as exc:
+                        try:
+                            store.mark_quarantined(candidate["peer_id"], type(exc).__name__)
+                        except Exception:
+                            pass
                         print(json.dumps({
                             "component": "iaogpt-dark-p2p-assimilation",
                             "peer_id": candidate.get("peer_id"),
