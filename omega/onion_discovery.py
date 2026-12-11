@@ -54,7 +54,7 @@ def libp2p_ed25519_peer_id(public_key: bytes) -> str:
     if len(public_key) != 32:
         raise ValueError("ONION_MANIFEST_PUBLIC_KEY_INVALID")
     protobuf = b"\x08\x01\x12\x20" + public_key
-    multihash = b"\\x00" + bytes([len(protobuf)]) + protobuf
+    multihash = b"\x00" + bytes([len(protobuf)]) + protobuf
     return _base58btc(multihash)
 
 
