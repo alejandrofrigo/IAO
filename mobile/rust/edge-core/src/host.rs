@@ -496,9 +496,7 @@ impl EdgeNode {
             })
             .map_err(|_| EdgeNodeError::DialFailed)?;
             match reply_rx.recv_timeout(Duration::from_secs(10)) {
-                Ok(Ok((authenticated_peer_id, response)))
-                    if authenticated_peer_id == peer_id =>
-                {
+                Ok(Ok((authenticated_peer_id, response))) if authenticated_peer_id == peer_id => {
                     return serde_json::to_string(
                         &serde_json::json!({"peer_id":authenticated_peer_id,"response":response}),
                     )
