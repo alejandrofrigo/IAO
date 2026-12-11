@@ -278,6 +278,33 @@ def test_revocation_is_persistent_and_not_cleared_by_rediscovery(tmp_path):
     assert saved["revoked_at"] == 102
 
 
+def test_manifest_rejects_unhashable_protocol_entries_as_policy_errors():
+    key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    manifest = signed_manifest(key)
+    manifest["protocols"] = [{"unexpected": "object"}]
+    with pytest.raises(ValueError, match="ONION_MANIFEST_POLICY_INVALID"):
+        verify_peer_manifest(manifest, expected_network_id="a" * 64)
+
+
+def test_quarantined_or_revoked_candidate_cannot_be_re_admitted(tmp_path):
+    key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    candidate = verify_peer_manifest(signed_manifest(key), expected_network_id="a" * 64)
+    store = OnionCandidateStore(tmp_path / "candidates.json")
+    registry = "https://" + candidate["onion_url"].split("//", 1)[1].split("/", 1)[0] + "/registry"
+    store.record(candidate, source=registry, observed_at=100)
+    store.mark_quarantined(candidate["peer_id"], "POLICY_REJECTED", observed_at=101)
+    with pytest.raises(ValueError, match="ONION_CANDIDATE_ADMISSION_BLOCKED"):
+        store.mark_admitted(candidate["peer_id"], "f" * 16, admitted_at=102)
+    store.mark_revoked(candidate["peer_id"], revoked_at=103)
+    with pytest.raises(ValueError, match="ONION_CANDIDATE_ADMISSION_BLOCKED"):
+        store.mark_admitted(candidate["peer_id"], "f" * 16, admitted_at=104)
+
+
+def test_tor_http_request_rejects_crlf_path_injection():
+    with pytest.raises(ValueError, match="ONION_HTTP_REQUEST_TARGET_INVALID"):
+        _build_http_request("GET", "peer.onion", "/fed/v1/publication\\r\\nHost: attacker")
+
+
 def test_tor_federation_request_uses_http_crlf_framing():
     request = _build_http_request("POST", "peer.onion", "/fed/v1/handshake", {"nonce": "abc"})
     header, body = request.split(b"\r\n\r\n", 1)
