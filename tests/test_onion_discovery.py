@@ -98,7 +98,7 @@ def test_rejects_tampered_signature_and_expired_manifest():
     key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
     manifest = signed_manifest(key)
     manifest["protocols"] = ["/attacker/protocol"]
-    with pytest.raises(ValueError, match="SIGNATURE"):
+    with pytest.raises(ValueError, match="ONION_KEY_MISMATCH"):
         verify_peer_manifest(manifest, expected_network_id="a" * 64)
     expired = signed_manifest(key, now=1)
     with pytest.raises(ValueError, match="LEASE"):
