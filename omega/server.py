@@ -410,6 +410,12 @@ def main() -> None:
     start_federation_autojoin(fed_node, state)
     from omega.federation_discovery import start_federation_discovery
     start_federation_discovery(state)
+    from omega.onion_discovery import start_onion_federation_discovery
+    start_onion_federation_discovery(
+        fed_node,
+        state / "onion-candidates.json",
+        interval=int(os.environ.get("IAOGPT_ONION_DISCOVERY_INTERVAL", "300")),
+    )
     from omega.external_network import start_external_network
     start_external_network(state / "external-network", fed_node=fed_node)
     httpd = ThreadingHTTPServer((s.host, s.port), make_handler(svc, fed_node))
