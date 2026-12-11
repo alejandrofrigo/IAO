@@ -131,6 +131,12 @@ def test_rejects_manifest_for_another_federation_network():
 
 
 
+def test_valid_onion_origin_defaults_to_root_registry_path():
+    host = onion_address(bytes(range(32))) + ".onion"
+    parsed = validate_onion_url(f"https://{host}")
+    assert parsed.path == ""
+
+
 def test_manifest_signature_binds_the_announced_onion_endpoint():
     key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
     manifest = signed_manifest(key)
