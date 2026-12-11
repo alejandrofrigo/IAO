@@ -278,6 +278,30 @@ class OnionCandidateStore:
                 pass
 
 
+
+    def mark_revoked(self, peer_id: str, *, revoked_at: int | None = None) -> None:
+        state = self.load()
+        item = state["candidates"].get(peer_id)
+        if not isinstance(item, dict):
+            raise ValueError("ONION_CANDIDATE_NOT_FOUND")
+        item["admission_status"] = "REVOKED"
+        item["revoked_at"] = int(time.time()) if revoked_at is None else revoked_at
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(prefix=".onion-candidates-", dir=str(self.path.parent))
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(canonical_json(state) + b"\\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, self.path)
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+
+
     def mark_quarantined(self, peer_id: str, reason_code: str, *, observed_at: int | None = None) -> None:
         if not isinstance(reason_code, str) or not re.fullmatch(r"[A-Z0-9_]{1,96}", reason_code):
             raise ValueError("ONION_QUARANTINE_REASON_INVALID")
@@ -424,6 +448,9 @@ def start_onion_federation_discovery(node: Any, state_path: str | Path, *,
                         previous = store.load()["candidates"].get(candidate["peer_id"], {})
                         federation_id = previous.get("federation_node_id")
                         enrolled = node.peers.get(federation_id) if isinstance(federation_id, str) else None
+                        if (isinstance(enrolled, dict) and enrolled.get("revoked") is True):
+                            store.mark_revoked(candidate["peer_id"])
+                            continue
                         if previous.get("admission_status") == "REVOKED":
                             continue
                         if (previous.get("admission_status") == "ACTIVE_LIMITED"
