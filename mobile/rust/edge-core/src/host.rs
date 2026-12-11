@@ -1538,6 +1538,26 @@ async fn run_swarm(
                         // addresses; bootstrap now that Kademlia can route to it.
                         let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::RoutingUpdated { .. })) => {
+                        // Kademlia may learn a usable routing peer only after the
+                        // authenticated connection/Identify exchange. A provider
+                        // announcement sent before that point is stored locally
+                        // but may have no remote recipients. Retry publication at
+                        // the routing-table transition, not only at TCP connect.
+                        let config = storage.lock().ok().and_then(|guard| guard.clone());
+                        if let Some(config) = config {
+                            if let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) {
+                                if let Ok(shards) = store.verified_shards(&config.trusted_manifest_key) {
+                                    for (manifest_id, shard_index) in shards {
+                                        let key = kad::RecordKey::new(
+                                            &shard_provider_key(&manifest_id, shard_index)
+                                        );
+                                        let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     SwarmEvent::ConnectionEstablished { peer_id, .. } => {
                         if let Ok(mut peers) = connected_peer_ids.lock() {
                             let peer = peer_id.to_string();
