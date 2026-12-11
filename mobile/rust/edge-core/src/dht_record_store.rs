@@ -365,9 +365,8 @@ impl kad::store::RecordStore for DurableRecordStore {
         {
             return Err(kad::store::Error::MaxRecords);
         }
-        if record.expires.is_none() {
-            record.expires = Some(Instant::now() + RECORD_TTL);
-        }
+        let expiry_limit = Instant::now() + RECORD_TTL;
+        record.expires = Some(record.expires.map_or(expiry_limit, |expiry| expiry.min(expiry_limit)));
         let previous = self.records.insert(key.clone(), record);
         self.used_bytes = self.records.values().map(record_size).sum();
         if self.persist().is_err() {
@@ -439,9 +438,8 @@ impl kad::store::RecordStore for DurableRecordStore {
         if is_new && self.providers.len() >= MAX_PROVIDER_ENTRIES {
             return Err(kad::store::Error::MaxProvidedKeys);
         }
-        if record.expires.is_none() {
-            record.expires = Some(Instant::now() + RECORD_TTL);
-        }
+        let expiry_limit = Instant::now() + RECORD_TTL;
+        record.expires = Some(record.expires.map_or(expiry_limit, |expiry| expiry.min(expiry_limit)));
         let previous = self.providers.insert(id.clone(), record);
         if self.persist().is_err() {
             if let Some(previous) = previous {
@@ -533,6 +531,51 @@ mod tests {
         assert_eq!(restored_providers.len(), 1);
         assert!(restored_providers[0].expires.unwrap() <= Instant::now() + RECORD_TTL);
         assert_eq!(reopened.provided().count(), 1);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn record_and_provider_expiries_are_clamped_to_the_store_ttl() {
+        let path = path("ttl-clamp");
+        let peer = test_peer();
+        let far_future = Instant::now() + RECORD_TTL * 10;
+        let mut store = DurableRecordStore::open(&path, peer).unwrap();
+
+        let mut record = kad::Record::new(b"long-lived-record".to_vec(), b"value".to_vec());
+        record.expires = Some(far_future);
+        store.put(record).unwrap();
+
+        let mut provider = kad::ProviderRecord::new(
+            b"long-lived-provider".to_vec(),
+            peer,
+            Vec::new(),
+        );
+        provider.expires = Some(far_future);
+        store.add_provider(provider).unwrap();
+
+        assert!(store
+            .get(&kad::RecordKey::new(b"long-lived-record"))
+            .unwrap()
+            .expires
+            .unwrap()
+            <= Instant::now() + RECORD_TTL);
+        assert!(store.providers(&kad::RecordKey::new(b"long-lived-provider"))[0]
+            .expires
+            .unwrap()
+            <= Instant::now() + RECORD_TTL);
+
+        drop(store);
+        let reopened = DurableRecordStore::open(&path, peer).unwrap();
+        assert!(reopened
+            .get(&kad::RecordKey::new(b"long-lived-record"))
+            .unwrap()
+            .expires
+            .unwrap()
+            <= Instant::now() + RECORD_TTL);
+        assert!(reopened.providers(&kad::RecordKey::new(b"long-lived-provider"))[0]
+            .expires
+            .unwrap()
+            <= Instant::now() + RECORD_TTL);
         let _ = fs::remove_file(path);
     }
 
