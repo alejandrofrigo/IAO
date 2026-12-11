@@ -497,6 +497,41 @@ mod tests {
     }
 
     #[test]
+    fn rejects_tor_address_bound_to_a_different_peer_id() {
+        let mut seed = vec![23; 32];
+        let signing_peer = identity::Keypair::ed25519_from_bytes(&mut seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let mut other_seed = vec![24; 32];
+        let other_peer = identity::Keypair::ed25519_from_bytes(&mut other_seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let address = format!("tor://{}.onion/{other_peer}", "b".repeat(56));
+        assert_ne!(signing_peer, other_peer);
+        assert_eq!(
+            create_external_peer_offer(
+                vec![23; 32],
+                "linux".into(),
+                "libp2p/0.56".into(),
+                vec![address],
+                vec!["knowledge.search".into()],
+                true,
+                0,
+                false,
+                false,
+                100,
+                200,
+                "cd".repeat(32),
+            )
+            .unwrap_err()
+            .to_string(),
+            "EXTERNAL_OFFER_INVALID"
+        );
+    }
+
+    #[test]
     fn signed_offer_verifies_and_expires() {
         let signed = offer();
         assert!(verify_external_peer_offer(signed.clone(), 150));
