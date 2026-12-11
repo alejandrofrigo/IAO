@@ -1552,7 +1552,7 @@ mod tests {
     #[test]
     fn mobile_build_does_not_force_kademlia_server_mode() {
         let swarm =
-            build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
+            build_test_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Client);
     }
 
