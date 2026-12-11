@@ -9,11 +9,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.client
-import ipaddress
 import json
 import os
 import re
-import socket
 import ssl
 import tempfile
 import time
@@ -107,6 +105,9 @@ def verify_peer_manifest(manifest: Any, *, expected_network_id: str, now: int | 
     if libp2p_ed25519_peer_id(public) != manifest["peer_id"]:
         raise ValueError("ONION_MANIFEST_PEER_ID_MISMATCH")
     parsed = validate_onion_url(manifest["onion_url"])
+    onion_key = base64.b32decode(parsed.hostname[:-6].upper(), casefold=True)[:32]
+    if onion_key != public:
+        raise ValueError("ONION_MANIFEST_ONION_IDENTITY_MISMATCH")
     if (manifest["schema"] != SCHEMA or manifest["version"] != VERSION
             or not isinstance(expected_network_id, str)
             or not re.fullmatch(r"[a-f0-9]{64}", expected_network_id)
