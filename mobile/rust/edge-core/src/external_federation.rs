@@ -176,7 +176,11 @@ fn verify_offer(value: &mut Value, now: i64) -> bool {
     let Ok(canonical) = serde_json::to_vec(value) else { return false; };
     let mut message = DOMAIN.to_vec();
     message.extend_from_slice(&canonical);
-    let verified = key.verify(&message, &signature).is_ok();\n    if let Some(fields) = value.as_object_mut() {\n        fields.insert(\"signature\".into(), Value::String(signature_hex));\n    }\n    verified
+    let verified = key.verify(&message, &signature).is_ok();
+    if let Some(fields) = value.as_object_mut() {
+        fields.insert("signature".into(), Value::String(signature_hex));
+    }
+    verified
 }
 
 /// Verifies an externally published offer. A valid signature proves key ownership,
