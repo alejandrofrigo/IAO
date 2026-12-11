@@ -2090,9 +2090,7 @@ mod tests {
             .dial(backup_address)
             .expect("sender dials independent backup peer");
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while sender.status().connected_peer_ids.len() < 2
-            && std::time::Instant::now() < deadline
-        {
+        while sender.status().connected_peer_ids.len() < 2 && std::time::Instant::now() < deadline {
             thread::sleep(Duration::from_millis(25));
         }
         assert!(
