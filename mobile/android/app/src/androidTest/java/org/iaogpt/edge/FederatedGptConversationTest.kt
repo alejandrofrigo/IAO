@@ -10,9 +10,8 @@ import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.UiScrollable
-import androidx.test.uiautomator.UiSelector
 import androidx.test.uiautomator.Until
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -32,6 +31,21 @@ class FederatedGptConversationTest {
         require(peerId.isNotBlank() && peerId != multiaddress) { "ANDROID_GPT_PROVIDER_PEER_ID_MISSING" }
 
         val device = UiDevice.getInstance(instrumentation)
+        fun scrollToAny(selectors: List<BySelector>, failureMessage: String) {
+            var attempts = 0
+            while (selectors.none { device.findObject(it) != null } && attempts < 12) {
+                device.swipe(
+                    device.displayWidth / 2,
+                    device.displayHeight * 3 / 4,
+                    device.displayWidth / 2,
+                    device.displayHeight / 4,
+                    30,
+                )
+                device.waitForIdle()
+                attempts += 1
+            }
+            assertTrue(failureMessage, selectors.any { device.findObject(it) != null })
+        }
         val context = instrumentation.targetContext
         // Notification permission is an Android OS prerequisite for the foreground
         // P2P service, not the owner's network-consent decision. Pre-grant it in CI
@@ -59,24 +73,13 @@ class FederatedGptConversationTest {
             device.wait(Until.hasObject(By.textContains("nodo móvil descentralizado")), 30_000)
         )
         val consentLabel = "Aceptar participación de solo red P2P"
-        var consentButton = device.findObject(By.desc("iaogpt-network-consent"))
-            ?: device.findObject(By.text(consentLabel))
-        var consentScrollAttempts = 0
-        while (consentButton == null && consentScrollAttempts < 12) {
-            device.swipe(
-                device.displayWidth / 2,
-                device.displayHeight * 3 / 4,
-                device.displayWidth / 2,
-                device.displayHeight / 4,
-                30,
-            )
-            device.waitForIdle()
-            consentButton = device.findObject(By.desc("iaogpt-network-consent"))
-                ?: device.findObject(By.text(consentLabel))
-            consentScrollAttempts += 1
-        }
-        assertTrue("EXPLICIT_NETWORK_CONSENT_BUTTON_MISSING", consentButton != null)
-        consentButton!!.click()
+        val consentDescription = By.desc("iaogpt-network-consent")
+        val consentText = By.text(consentLabel)
+        scrollToAny(
+            listOf(consentDescription, consentText),
+            "EXPLICIT_NETWORK_CONSENT_BUTTON_MISSING",
+        )
+        (device.findObject(consentDescription) ?: device.findObject(consentText))!!.click()
         assertTrue(
             "EXPLICIT_SIGNED_NETWORK_CONSENT_NOT_PERSISTED",
             device.wait(Until.hasObject(By.textContains("Consentimiento de red aceptado explícitamente")), 15_000)
@@ -93,15 +96,19 @@ class FederatedGptConversationTest {
             device.wait(Until.hasObject(By.textContains("Consentimiento previo detectado")), 15_000)
         )
 
-        UiScrollable(UiSelector().scrollable(true))
-            .scrollIntoView(UiSelector().className(EditText::class.java.name).instance(1))
+        scrollToAny(
+            listOf(By.clazz(EditText::class.java).instance(1)),
+            "ANDROID_PEER_ADDRESS_FIELD_MISSING",
+        )
         val addressField = device.findObjects(By.clazz(EditText::class.java))[1]
         addressField.click()
         addressField.setText(multiaddress)
         device.pressBack()
 
-        UiScrollable(UiSelector().scrollable(true))
-            .scrollIntoView(UiSelector().text("Conectar con otro nodo P2P"))
+        scrollToAny(
+            listOf(By.text("Conectar con otro nodo P2P")),
+            "ANDROID_CONNECT_PEER_BUTTON_MISSING",
+        )
         device.findObject(By.text("Conectar con otro nodo P2P")).click()
         assertTrue("Android did not authenticate the independent Python peer $peerId", device.wait(
             Until.hasObject(By.textContains(peerId)), 45_000
@@ -111,15 +118,19 @@ class FederatedGptConversationTest {
         // MainActivity creates EditTexts in this order:
         // publisher key (0), peer address (1), GPT prompt (2), model (3).
         // Selecting index 3 silently typed the prompt into the optional model field.
-        UiScrollable(UiSelector().scrollable(true))
-            .scrollIntoView(UiSelector().className(EditText::class.java.name).instance(2))
+        scrollToAny(
+            listOf(By.clazz(EditText::class.java).instance(2)),
+            "ANDROID_GPT_PROMPT_FIELD_MISSING",
+        )
         val promptField = device.findObjects(By.clazz(EditText::class.java))[2]
         promptField.click()
         promptField.setText(prompt)
         device.pressBack()
 
-        UiScrollable(UiSelector().scrollable(true))
-            .scrollIntoView(UiSelector().text("Enviar mensaje al nodo GPT"))
+        scrollToAny(
+            listOf(By.text("Enviar mensaje al nodo GPT")),
+            "ANDROID_SEND_GPT_BUTTON_MISSING",
+        )
         device.findObject(By.text("Enviar mensaje al nodo GPT")).click()
 
         val marker = "IAOGPT_ANDROID_UI_GPT_RESPONSE_VERIFIED"
