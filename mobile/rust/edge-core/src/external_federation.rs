@@ -35,13 +35,23 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 fn decode_hex(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 || !s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+    if s.len() % 2 != 0
+        || !s
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
         return None;
     }
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
 }
 fn valid_token(s: &str, max: usize) -> bool {
-    !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b))
+    !s.is_empty()
+        && s.len() <= max
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b))
 }
 fn valid_address(s: &str) -> bool {
     if let Some(rest) = s.strip_prefix("tor://") {
@@ -49,8 +59,13 @@ fn valid_address(s: &str) -> bool {
         let host = parts.next().unwrap_or("");
         let label = host.strip_suffix(".onion").unwrap_or("");
         return label.len() == 56
-            && label.bytes().all(|b| matches!(b, b'a'..=b'z' | b'2'..=b'7'))
-            && parts.next().map(|peer| valid_token(peer, 128)).unwrap_or(false)
+            && label
+                .bytes()
+                .all(|b| matches!(b, b'a'..=b'z' | b'2'..=b'7'))
+            && parts
+                .next()
+                .map(|peer| valid_token(peer, 128))
+                .unwrap_or(false)
             && parts.next().is_none();
     }
     Multiaddr::from_str(s).is_ok()
@@ -88,13 +103,18 @@ pub fn create_external_peer_offer(
     {
         return Err(ExternalFederationError::InvalidOffer);
     }
-    let seed: [u8; 32] = identity_seed.as_slice().try_into().map_err(|_| ExternalFederationError::InvalidOffer)?;
+    let seed: [u8; 32] = identity_seed
+        .as_slice()
+        .try_into()
+        .map_err(|_| ExternalFederationError::InvalidOffer)?;
     let signing = SigningKey::from_bytes(&seed);
     let public = signing.verifying_key().to_bytes();
     let mut protobuf = vec![0x08, 0x01, 0x12, 0x20];
     protobuf.extend_from_slice(&public);
     let peer_id = identity::PublicKey::try_decode_protobuf(&protobuf)
-        .map_err(|_| ExternalFederationError::InvalidOffer)?.to_peer_id().to_string();
+        .map_err(|_| ExternalFederationError::InvalidOffer)?
+        .to_peer_id()
+        .to_string();
     let mut addresses = addresses;
     addresses.sort();
     addresses.dedup();
@@ -132,48 +152,129 @@ pub fn create_external_peer_offer(
 
 fn verify_offer(value: &mut Value, now: i64) -> bool {
     let signature_hex = {
-        let Some(fields) = value.as_object_mut() else { return false; };
-        let Some(signature) = fields.remove("signature").and_then(|v| v.as_str().map(str::to_owned)) else { return false; };
-        if fields.len() != 12 { return false; }
+        let Some(fields) = value.as_object_mut() else {
+            return false;
+        };
+        let Some(signature) = fields
+            .remove("signature")
+            .and_then(|v| v.as_str().map(str::to_owned))
+        else {
+            return false;
+        };
+        if fields.len() != 12 {
+            return false;
+        }
         signature
     };
     if value.get("schema").and_then(Value::as_str) != Some("iaogpt-external-peer-offer")
         || value.get("version").and_then(Value::as_u64) != Some(1)
-    { return false; }
-    let Some(created) = value.get("created_at").and_then(Value::as_i64) else { return false; };
-    let Some(expires) = value.get("expires_at").and_then(Value::as_i64) else { return false; };
-    if now <= 0 || created <= 0 || created > now || expires <= now || expires <= created || expires - created > MAX_TTL { return false; }
-    let Some(platform) = value.get("platform").and_then(Value::as_str) else { return false; };
-    if !["windows", "macos", "linux", "android", "unknown"].contains(&platform) { return false; }
-    let Some(protocol) = value.get("protocol").and_then(Value::as_str) else { return false; };
-    if !valid_token(protocol, 64) { return false; }
-    let Some(addresses) = value.get("addresses").and_then(Value::as_array) else { return false; };
-    if addresses.len() > 16 || addresses.iter().any(|a| a.as_str().map(|s| !valid_address(s)).unwrap_or(true)) { return false; }
-    let Some(capabilities) = value.get("capabilities").and_then(Value::as_array) else { return false; };
-    if capabilities.len() > 32 || capabilities.iter().any(|c| c.as_str().map(|s| !valid_token(s, 64)).unwrap_or(true)) { return false; }
-    let Some(grants) = value.get("grants").and_then(Value::as_object) else { return false; };
+    {
+        return false;
+    }
+    let Some(created) = value.get("created_at").and_then(Value::as_i64) else {
+        return false;
+    };
+    let Some(expires) = value.get("expires_at").and_then(Value::as_i64) else {
+        return false;
+    };
+    if now <= 0
+        || created <= 0
+        || created > now
+        || expires <= now
+        || expires <= created
+        || expires - created > MAX_TTL
+    {
+        return false;
+    }
+    let Some(platform) = value.get("platform").and_then(Value::as_str) else {
+        return false;
+    };
+    if !["windows", "macos", "linux", "android", "unknown"].contains(&platform) {
+        return false;
+    }
+    let Some(protocol) = value.get("protocol").and_then(Value::as_str) else {
+        return false;
+    };
+    if !valid_token(protocol, 64) {
+        return false;
+    }
+    let Some(addresses) = value.get("addresses").and_then(Value::as_array) else {
+        return false;
+    };
+    if addresses.len() > 16
+        || addresses
+            .iter()
+            .any(|a| a.as_str().map(|s| !valid_address(s)).unwrap_or(true))
+    {
+        return false;
+    }
+    let Some(capabilities) = value.get("capabilities").and_then(Value::as_array) else {
+        return false;
+    };
+    if capabilities.len() > 32
+        || capabilities
+            .iter()
+            .any(|c| c.as_str().map(|s| !valid_token(s, 64)).unwrap_or(true))
+    {
+        return false;
+    }
+    let Some(grants) = value.get("grants").and_then(Value::as_object) else {
+        return false;
+    };
     if grants.len() != 6
         || grants.get("network").and_then(Value::as_bool).is_none()
         || grants.get("compute").and_then(Value::as_bool).is_none()
         || grants.get("inference").and_then(Value::as_bool).is_none()
         || grants.get("code_execution").and_then(Value::as_bool) != Some(false)
         || grants.get("private_data_access").and_then(Value::as_bool) != Some(false)
-    { return false; }
-    let Some(storage) = grants.get("storage_bytes").and_then(Value::as_u64) else { return false; };
-    if storage > MAX_STORAGE_BYTES || (storage > 0 && grants.get("network").and_then(Value::as_bool) != Some(true)) { return false; }
-    let Some(nonce) = value.get("nonce").and_then(Value::as_str) else { return false; };
-    if nonce.len() != 64 || decode_hex(nonce).is_none() { return false; }
-    let Some(public_hex) = value.get("public_key").and_then(Value::as_str) else { return false; };
-    let Some(public_bytes) = decode_hex(public_hex) else { return false; };
-    let Ok(public_array) = <[u8; 32]>::try_from(public_bytes.as_slice()) else { return false; };
-    let Ok(key) = VerifyingKey::from_bytes(&public_array) else { return false; };
-    let Some(signature_bytes) = decode_hex(&signature_hex) else { return false; };
-    let Ok(signature) = Signature::from_slice(&signature_bytes) else { return false; };
+    {
+        return false;
+    }
+    let Some(storage) = grants.get("storage_bytes").and_then(Value::as_u64) else {
+        return false;
+    };
+    if storage > MAX_STORAGE_BYTES
+        || (storage > 0 && grants.get("network").and_then(Value::as_bool) != Some(true))
+    {
+        return false;
+    }
+    let Some(nonce) = value.get("nonce").and_then(Value::as_str) else {
+        return false;
+    };
+    if nonce.len() != 64 || decode_hex(nonce).is_none() {
+        return false;
+    }
+    let Some(public_hex) = value.get("public_key").and_then(Value::as_str) else {
+        return false;
+    };
+    let Some(public_bytes) = decode_hex(public_hex) else {
+        return false;
+    };
+    let Ok(public_array) = <[u8; 32]>::try_from(public_bytes.as_slice()) else {
+        return false;
+    };
+    let Ok(key) = VerifyingKey::from_bytes(&public_array) else {
+        return false;
+    };
+    let Some(signature_bytes) = decode_hex(&signature_hex) else {
+        return false;
+    };
+    let Ok(signature) = Signature::from_slice(&signature_bytes) else {
+        return false;
+    };
     let mut protobuf = vec![0x08, 0x01, 0x12, 0x20];
     protobuf.extend_from_slice(&public_array);
-    let Ok(public_key) = identity::PublicKey::try_decode_protobuf(&protobuf) else { return false; };
-    if value.get("peer_id").and_then(Value::as_str) != Some(public_key.to_peer_id().to_string().as_str()) { return false; }
-    let Ok(canonical) = serde_json::to_vec(value) else { return false; };
+    let Ok(public_key) = identity::PublicKey::try_decode_protobuf(&protobuf) else {
+        return false;
+    };
+    if value.get("peer_id").and_then(Value::as_str)
+        != Some(public_key.to_peer_id().to_string().as_str())
+    {
+        return false;
+    }
+    let Ok(canonical) = serde_json::to_vec(value) else {
+        return false;
+    };
     let mut message = DOMAIN.to_vec();
     message.extend_from_slice(&canonical);
     let verified = key.verify(&message, &signature).is_ok();
@@ -187,59 +288,112 @@ fn verify_offer(value: &mut Value, now: i64) -> bool {
 /// not that the peer is reachable or that its advertised service works.
 #[uniffi::export]
 pub fn verify_external_peer_offer(offer_json: String, now: i64) -> bool {
-    if offer_json.len() > MAX_OFFER_BYTES { return false; }
-    let Ok(mut offer) = serde_json::from_str::<Value>(&offer_json) else { return false; };
+    if offer_json.len() > MAX_OFFER_BYTES {
+        return false;
+    }
+    let Ok(mut offer) = serde_json::from_str::<Value>(&offer_json) else {
+        return false;
+    };
     verify_offer(&mut offer, now)
 }
 
 /// Durable local cache of public external advertisements; it grants no resource access.
 #[uniffi::export]
-pub fn cache_external_peer_offer(path: String, offer_json: String, now: i64) -> Result<u32, ExternalFederationError> {
+pub fn cache_external_peer_offer(
+    path: String,
+    offer_json: String,
+    now: i64,
+) -> Result<u32, ExternalFederationError> {
     if offer_json.len() > MAX_OFFER_BYTES || !Path::new(&path).is_absolute() {
         return Err(ExternalFederationError::InvalidPath);
     }
-    let mut offer: Value = serde_json::from_str(&offer_json).map_err(|_| ExternalFederationError::InvalidOffer)?;
-    if !verify_offer(&mut offer, now) { return Err(ExternalFederationError::InvalidSignature); }
-    let peer_id = offer.get("peer_id").and_then(Value::as_str).ok_or(ExternalFederationError::InvalidOffer)?.to_owned();
+    let mut offer: Value =
+        serde_json::from_str(&offer_json).map_err(|_| ExternalFederationError::InvalidOffer)?;
+    if !verify_offer(&mut offer, now) {
+        return Err(ExternalFederationError::InvalidSignature);
+    }
+    let peer_id = offer
+        .get("peer_id")
+        .and_then(Value::as_str)
+        .ok_or(ExternalFederationError::InvalidOffer)?
+        .to_owned();
     let path = Path::new(&path);
-    if let Some(parent) = path.parent() { fs::create_dir_all(parent).map_err(|_| ExternalFederationError::IoFailed)?; }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|_| ExternalFederationError::IoFailed)?;
+    }
     let mut offers: Vec<Value> = if path.exists() {
         let meta = fs::metadata(path).map_err(|_| ExternalFederationError::IoFailed)?;
-        if meta.len() > MAX_FILE_BYTES { return Err(ExternalFederationError::LimitExceeded); }
+        if meta.len() > MAX_FILE_BYTES {
+            return Err(ExternalFederationError::LimitExceeded);
+        }
         let mut bytes = Vec::new();
-        fs::File::open(path).and_then(|mut f| f.read_to_end(&mut bytes)).map_err(|_| ExternalFederationError::IoFailed)?;
+        fs::File::open(path)
+            .and_then(|mut f| f.read_to_end(&mut bytes))
+            .map_err(|_| ExternalFederationError::IoFailed)?;
         serde_json::from_slice(&bytes).map_err(|_| ExternalFederationError::IoFailed)?
-    } else { Vec::new() };
-    if offers.len() > MAX_OFFERS { return Err(ExternalFederationError::LimitExceeded); }
-    offers.retain(|existing| existing.get("peer_id").and_then(Value::as_str) != Some(peer_id.as_str()));
+    } else {
+        Vec::new()
+    };
+    if offers.len() > MAX_OFFERS {
+        return Err(ExternalFederationError::LimitExceeded);
+    }
+    offers.retain(|existing| {
+        existing.get("peer_id").and_then(Value::as_str) != Some(peer_id.as_str())
+    });
     offers.push(offer);
-    if offers.len() > MAX_OFFERS { return Err(ExternalFederationError::LimitExceeded); }
+    if offers.len() > MAX_OFFERS {
+        return Err(ExternalFederationError::LimitExceeded);
+    }
     let bytes = serde_json::to_vec(&offers).map_err(|_| ExternalFederationError::IoFailed)?;
-    if bytes.len() as u64 > MAX_FILE_BYTES { return Err(ExternalFederationError::LimitExceeded); }
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(ExternalFederationError::LimitExceeded);
+    }
     let temp = path.with_extension(format!("tmp-{}", std::process::id()));
     let mut options = OpenOptions::new();
     options.create(true).truncate(true).write(true);
-    #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
-    let mut file = options.open(&temp).map_err(|_| ExternalFederationError::IoFailed)?;
-    file.write_all(&bytes).and_then(|_| file.sync_all()).map_err(|_| ExternalFederationError::IoFailed)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&temp)
+        .map_err(|_| ExternalFederationError::IoFailed)?;
+    file.write_all(&bytes)
+        .and_then(|_| file.sync_all())
+        .map_err(|_| ExternalFederationError::IoFailed)?;
     fs::rename(&temp, path).map_err(|_| ExternalFederationError::IoFailed)?;
     Ok(offers.len() as u32)
 }
 
 #[uniffi::export]
-pub fn list_external_peer_offers(path: String, now: i64) -> Result<Vec<String>, ExternalFederationError> {
-    if !Path::new(&path).is_absolute() { return Err(ExternalFederationError::InvalidPath); }
+pub fn list_external_peer_offers(
+    path: String,
+    now: i64,
+) -> Result<Vec<String>, ExternalFederationError> {
+    if !Path::new(&path).is_absolute() {
+        return Err(ExternalFederationError::InvalidPath);
+    }
     let path = Path::new(&path);
-    if !path.exists() { return Ok(Vec::new()); }
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
     let meta = fs::metadata(path).map_err(|_| ExternalFederationError::IoFailed)?;
-    if meta.len() > MAX_FILE_BYTES { return Err(ExternalFederationError::LimitExceeded); }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(ExternalFederationError::LimitExceeded);
+    }
     let mut bytes = Vec::new();
-    fs::File::open(path).and_then(|mut f| f.read_to_end(&mut bytes)).map_err(|_| ExternalFederationError::IoFailed)?;
-    let offers: Vec<Value> = serde_json::from_slice(&bytes).map_err(|_| ExternalFederationError::IoFailed)?;
+    fs::File::open(path)
+        .and_then(|mut f| f.read_to_end(&mut bytes))
+        .map_err(|_| ExternalFederationError::IoFailed)?;
+    let offers: Vec<Value> =
+        serde_json::from_slice(&bytes).map_err(|_| ExternalFederationError::IoFailed)?;
     let mut valid = Vec::new();
     for mut offer in offers {
         if verify_offer(&mut offer, now) {
-            valid.push(serde_json::to_string(&offer).map_err(|_| ExternalFederationError::IoFailed)?);
+            valid.push(
+                serde_json::to_string(&offer).map_err(|_| ExternalFederationError::IoFailed)?,
+            );
         }
     }
     Ok(valid)
@@ -251,10 +405,20 @@ mod tests {
 
     fn offer() -> String {
         create_external_peer_offer(
-            vec![23; 32], "linux".into(), "libp2p/0.56".into(),
-            vec!["/ip4/127.0.0.1/tcp/4001".into()], vec!["knowledge.search".into()],
-            true, 0, false, false, 100, 200, "ab".repeat(32),
-        ).unwrap()
+            vec![23; 32],
+            "linux".into(),
+            "libp2p/0.56".into(),
+            vec!["/ip4/127.0.0.1/tcp/4001".into()],
+            vec!["knowledge.search".into()],
+            true,
+            0,
+            false,
+            false,
+            100,
+            200,
+            "ab".repeat(32),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -276,12 +440,24 @@ mod tests {
 
     #[test]
     fn catalog_persists_and_replaces_by_peer_identity() {
-        let path = std::env::temp_dir().join(format!("iao-external-catalog-{}.json", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("iao-external-catalog-{}.json", std::process::id()));
         let _ = fs::remove_file(&path);
         let signed = offer();
-        assert_eq!(cache_external_peer_offer(path.to_string_lossy().into(), signed.clone(), 150).unwrap(), 1);
-        assert_eq!(cache_external_peer_offer(path.to_string_lossy().into(), signed, 150).unwrap(), 1);
-        assert_eq!(list_external_peer_offers(path.to_string_lossy().into(), 150).unwrap().len(), 1);
+        assert_eq!(
+            cache_external_peer_offer(path.to_string_lossy().into(), signed.clone(), 150).unwrap(),
+            1
+        );
+        assert_eq!(
+            cache_external_peer_offer(path.to_string_lossy().into(), signed, 150).unwrap(),
+            1
+        );
+        assert_eq!(
+            list_external_peer_offers(path.to_string_lossy().into(), 150)
+                .unwrap()
+                .len(),
+            1
+        );
         let _ = fs::remove_file(path);
     }
 
