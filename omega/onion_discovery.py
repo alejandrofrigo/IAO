@@ -81,7 +81,8 @@ def validate_onion_url(value: str) -> urllib.parse.SplitResult:
         port = parsed.port or 443
     except ValueError as exc:
         raise ValueError("ONION_URL_PORT_INVALID") from exc
-    if ((
+    path = parsed.path or "/"
+    if (
         parsed.scheme != "https"
         or not parsed.hostname
         or not parsed.hostname.endswith(".onion")
@@ -91,17 +92,13 @@ def validate_onion_url(value: str) -> urllib.parse.SplitResult:
         or parsed.password
         or parsed.query
         or parsed.fragment
-        or (parsed.path and not parsed.path.startswith("/"))
         or parsed.path.startswith("//")
-        or not re.fullmatch(r"/[A-Za-z0-9._~!        or not parsed.path.startswith("/")
-        or parsed.path.startswith("//")
-        or not re.fullmatch(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*", parsed.path)'()*+,;=:@%/-]*", parsed.path or "/")
-        or re.search(r"%(?![0-9A-Fa-f]{2})", parsed.path)
-        or re.search(r"%(?:0[0-9A-Fa-f]|1[0-9A-Fa-f]|7[fF])", parsed.path)
-    )):
+        or not re.fullmatch(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*", path)
+        or re.search(r"%(?![0-9A-Fa-f]{2})", path)
+        or re.search(r"%(?:0[0-9A-Fa-f]|1[0-9A-Fa-f]|7[fF])", path)
+    ):
         raise ValueError("ONION_URL_MUST_BE_HTTPS_V3")
     return parsed
-
 
 def verify_peer_manifest(manifest: Any, *, expected_network_id: str, now: int | None = None) -> dict[str, Any]:
     """Verify peer identity, signature, lease and explicit federation opt-in."""
