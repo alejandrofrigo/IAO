@@ -518,6 +518,15 @@ mod tests {
     }
 
     #[test]
+    fn verified_offer_exposes_only_libp2p_dial_addresses() {
+        let signed = offer();
+        let addresses = verified_external_peer_addresses(&signed, 150).unwrap();
+        assert_eq!(addresses.len(), 1);
+        assert!(addresses[0].starts_with("/ip4/127.0.0.1/tcp/4001/p2p/"));
+        assert!(verified_external_peer_addresses(&signed, 201).is_err());
+    }
+
+    #[test]
     fn tor_offer_address_is_bound_to_the_signing_peer_id() {
         let mut seed = vec![23; 32];
         let peer = identity::Keypair::ed25519_from_bytes(&mut seed)
