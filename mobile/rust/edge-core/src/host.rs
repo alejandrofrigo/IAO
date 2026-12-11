@@ -1566,7 +1566,19 @@ async fn run_swarm(
                             }
                         }
                     }
-                    SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+                    SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
+                        // Identify intentionally filters loopback/private listener
+                        // addresses from the durable bootstrap cache. That is right
+                        // for restart hints, but it also meant the accepting peer
+                        // never learned a usable *live* Kademlia route back to the
+                        // authenticated dialer. Add the transport-observed remote
+                        // address to this Swarm's in-memory routing table; do not
+                        // persist it unless Identify later advertises a globally
+                        // routable address.
+                        swarm.behaviour_mut().dht.add_address(
+                            &peer_id,
+                            endpoint.get_remote_address().clone(),
+                        );
                         if let Ok(mut peers) = connected_peer_ids.lock() {
                             let peer = peer_id.to_string();
                             if !peers.contains(&peer) { peers.push(peer); }
