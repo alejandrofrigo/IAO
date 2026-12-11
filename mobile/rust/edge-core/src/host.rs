@@ -433,7 +433,14 @@ impl EdgeNode {
                 descriptor.to_owned(),
                 network_id,
                 nonce,
-                now,
+                // The responder creates the descriptor after receiving the
+                // challenge. Verifying against the caller's pre-request
+                // timestamp rejects every descriptor created even milliseconds
+                // later. Use a fresh local verification time after the response.
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64,
             )
         {
             return Err(EdgeNodeError::DialFailed);
