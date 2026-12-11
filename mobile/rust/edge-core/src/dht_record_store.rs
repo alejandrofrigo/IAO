@@ -567,12 +567,14 @@ mod tests {
         provider.expires = Some(far_future);
         store.add_provider(provider).unwrap();
 
-        assert!(store
-            .get(&kad::RecordKey::new(b"long-lived-record"))
-            .unwrap()
-            .expires
-            .unwrap()
-            <= Instant::now() + RECORD_TTL);
+        assert!(
+            store
+                .get(&kad::RecordKey::new(b"long-lived-record"))
+                .unwrap()
+                .expires
+                .unwrap()
+                <= Instant::now() + RECORD_TTL
+        );
         assert!(
             store.providers(&kad::RecordKey::new(b"long-lived-provider"))[0]
                 .expires
@@ -582,12 +584,14 @@ mod tests {
 
         drop(store);
         let reopened = DurableRecordStore::open(&path, peer).unwrap();
-        assert!(reopened
-            .get(&kad::RecordKey::new(b"long-lived-record"))
-            .unwrap()
-            .expires
-            .unwrap()
-            <= Instant::now() + RECORD_TTL);
+        assert!(
+            reopened
+                .get(&kad::RecordKey::new(b"long-lived-record"))
+                .unwrap()
+                .expires
+                .unwrap()
+                <= Instant::now() + RECORD_TTL
+        );
         assert!(
             reopened.providers(&kad::RecordKey::new(b"long-lived-provider"))[0]
                 .expires
@@ -660,11 +664,10 @@ mod tests {
         }
 
         let mut overflow_seed = [99u8; 32];
-        let overflow_provider =
-            libp2p::identity::Keypair::ed25519_from_bytes(&mut overflow_seed)
-                .unwrap()
-                .public()
-                .to_peer_id();
+        let overflow_provider = libp2p::identity::Keypair::ed25519_from_bytes(&mut overflow_seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
         assert!(matches!(
             store.add_provider(kad::ProviderRecord::new(
                 key.clone(),
@@ -695,23 +698,22 @@ mod tests {
         let mismatched = format!("/ip4/8.8.8.8/tcp/4001/p2p/{other}")
             .parse::<Multiaddr>()
             .unwrap();
-        let mut record =
-            kad::ProviderRecord::new(b"provider-key".to_vec(), peer, vec![mismatched]);
+        let mut record = kad::ProviderRecord::new(b"provider-key".to_vec(), peer, vec![mismatched]);
         assert!(matches!(
             store.add_provider(record.clone()),
             Err(kad::store::Error::ValueTooLarge)
         ));
 
-        record.addresses = vec![
-            format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer}")
-                .parse::<Multiaddr>()
-                .unwrap()
-        ];
+        record.addresses = vec![format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer}")
+            .parse::<Multiaddr>()
+            .unwrap()];
         store.add_provider(record).unwrap();
         drop(store);
         let reopened = DurableRecordStore::open(&path, peer).unwrap();
         assert_eq!(
-            reopened.providers(&kad::RecordKey::new(b"provider-key")).len(),
+            reopened
+                .providers(&kad::RecordKey::new(b"provider-key"))
+                .len(),
             1
         );
         let _ = fs::remove_file(path);
@@ -738,8 +740,10 @@ mod tests {
                 "version": FORMAT_VERSION,
                 "records": [record.clone(), record],
                 "providers": [],
-            })).unwrap(),
-        ).unwrap();
+            }))
+            .unwrap(),
+        )
+        .unwrap();
         assert!(DurableRecordStore::open(&record_path, peer).is_err());
         let _ = fs::remove_file(record_path);
 
@@ -759,8 +763,10 @@ mod tests {
                 "version": FORMAT_VERSION,
                 "records": [],
                 "providers": [provider.clone(), provider],
-            })).unwrap(),
-        ).unwrap();
+            }))
+            .unwrap(),
+        )
+        .unwrap();
         assert!(DurableRecordStore::open(&provider_path, peer).is_err());
         let _ = fs::remove_file(provider_path);
     }
