@@ -255,9 +255,12 @@ def test_failed_assimilation_candidate_is_persistently_quarantined(tmp_path):
     registry = "https://" + candidate["onion_url"].split("//", 1)[1].split("/", 1)[0] + "/registry"
     store.record(candidate, source=registry, observed_at=100)
     store.mark_quarantined(candidate["peer_id"], "ONION_PEER_PUBLICATION_NOT_CONSENTED", observed_at=101)
+    # A later registry refresh must not erase quarantine or retry admission.
+    store.record(candidate, source=registry, observed_at=200)
     saved = store.load()["candidates"][candidate["peer_id"]]
     assert saved["admission_status"] == "QUARANTINED"
     assert saved["last_error_code"] == "ONION_PEER_PUBLICATION_NOT_CONSENTED"
+    assert saved["last_attempt_at"] == 101
 
 
 
