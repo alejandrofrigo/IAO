@@ -2216,14 +2216,24 @@ mod tests {
             .dial(backup_address)
             .expect("sender dials independent backup peer");
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while sender.status().connected_peer_ids.len() < 2 && std::time::Instant::now() < deadline {
+        let connected = loop {
+            let status = sender.status();
+            let has_receiver = status.connected_peer_ids.contains(&receiver_status.peer_id);
+            let has_backup = status.connected_peer_ids.contains(&backup_status.peer_id);
+            if has_receiver && has_backup {
+                break status.connected_peer_ids;
+            }
+            if std::time::Instant::now() >= deadline {
+                panic!(
+                    "three Swarms must expose both authenticated PeerIDs; expected receiver={} backup={}, got={:?}, active_connections={}",
+                    receiver_status.peer_id,
+                    backup_status.peer_id,
+                    status.connected_peer_ids,
+                    status.active_connections
+                );
+            }
             thread::sleep(Duration::from_millis(25));
-        }
-        assert!(
-            sender.status().active_connections >= 2,
-            "three Swarms establish two authenticated peer connections"
-        );
-        let connected = sender.status().connected_peer_ids;
+        };
         assert!(
             connected.contains(&receiver_status.peer_id),
             "status exposes authenticated receiver PeerID"
