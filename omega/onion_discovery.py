@@ -382,6 +382,8 @@ def start_onion_federation_discovery(node: Any, state_path: str | Path, *,
                         previous = store.load()["candidates"].get(candidate["peer_id"], {})
                         federation_id = previous.get("federation_node_id")
                         enrolled = node.peers.get(federation_id) if isinstance(federation_id, str) else None
+                        if previous.get("admission_status") == "REVOKED":
+                            continue
                         if (previous.get("admission_status") == "ACTIVE_LIMITED"
                                 and isinstance(enrolled, dict)
                                 and enrolled.get("revoked") is False
