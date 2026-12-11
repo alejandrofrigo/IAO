@@ -415,6 +415,8 @@ def main() -> None:
         fed_node,
         state / "onion-candidates.json",
         interval=int(os.environ.get("IAOGPT_ONION_DISCOVERY_INTERVAL", "300")),
+        socks_host=os.environ.get("IAOGPT_TOR_SOCKS_HOST", "127.0.0.1"),
+        socks_port=int(os.environ.get("IAOGPT_TOR_SOCKS_PORT", "9050")),
     )
     from omega.external_network import start_external_network
     start_external_network(state / "external-network", fed_node=fed_node)
