@@ -285,7 +285,7 @@ class OnionCandidateStore:
         try:
             os.fchmod(fd, 0o600)
             with os.fdopen(fd, "wb") as stream:
-                stream.write(canonical_json(state) + b"\\n")
+                stream.write(canonical_json(state) + b"\n")
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, self.path)
