@@ -7,7 +7,8 @@ on:
       - "scripts/tor_peer_tunnel.py"
       - ".github/workflows/iaogpt-public-tor-peer.yml"
   push:
-    branches: ["main", "fix/**"]
+    # Feature branches are validated by pull_request; avoid duplicate public Tor runs.
+    branches: ["main"]
     paths:
       - "mobile/rust/edge-core/**"
       - "scripts/tor_peer_tunnel.py"
