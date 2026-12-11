@@ -113,3 +113,80 @@ def test_manifest_signature_binds_the_announced_onion_endpoint():
     manifest["onion_url"] = f"https://{onion_address(other_public)}.onion/iaogpt/manifest"
     with pytest.raises(ValueError, match="SIGNATURE"):
         verify_peer_manifest(manifest, expected_network_id="a" * 64)
+
+
+
+def test_open_onion_peer_uses_signed_federation_publication_and_challenge(monkeypatch):
+    import hashlib
+    from urllib.parse import urlsplit
+    from omega import onion_discovery
+
+    key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    candidate = verify_peer_manifest(
+        signed_manifest(key), expected_network_id="a" * 64
+    )
+    host = urlsplit(candidate["onion_url"]).hostname
+    publication = {
+        "public_key": candidate["public_key"],
+        "node_id": hashlib.sha256(bytes.fromhex(candidate["public_key"])).hexdigest(),
+        "endpoint": f"https://{host}/fed/v1/message",
+        "consent": True,
+    }
+
+    class FakeNode:
+        node_id = "a" * 16
+
+        @staticmethod
+        def clock():
+            return 1700000000.0
+
+        @staticmethod
+        def verify_publication(value):
+            return value is publication
+
+        def auto_enroll_open_publication(self, value, request, response):
+            assert value is publication
+            assert request["from"] == self.node_id
+            assert request["to"] == publication["node_id"]
+            assert len(request["nonce"]) == 64
+            assert response == {"proof": "signed"}
+            return publication["node_id"]
+
+    calls = []
+    def fake_request(url, **kwargs):
+        calls.append((url, kwargs))
+        return publication if kwargs.get("method", "GET") == "GET" else {"proof": "signed"}
+
+    monkeypatch.setattr(onion_discovery, "_tor_json_request", fake_request)
+    admitted = onion_discovery.assimilate_open_onion_peer(FakeNode(), candidate)
+    assert admitted == publication["node_id"]
+    assert [item[0].rsplit("/", 1)[-1] for item in calls] == ["publication", "handshake"]
+
+
+def test_open_onion_peer_rejects_endpoint_host_substitution(monkeypatch):
+    from urllib.parse import urlsplit
+    from omega import onion_discovery
+
+    key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    candidate = verify_peer_manifest(
+        signed_manifest(key), expected_network_id="a" * 64
+    )
+    publication = {
+        "public_key": candidate["public_key"],
+        "node_id": "b" * 64,
+        "endpoint": "https://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.onion/fed/v1/message",
+        "consent": True,
+    }
+
+    class FakeNode:
+        node_id = "a" * 16
+        @staticmethod
+        def clock():
+            return 1700000000.0
+        @staticmethod
+        def verify_publication(value):
+            return True
+
+    monkeypatch.setattr(onion_discovery, "_tor_json_request", lambda *a, **k: publication)
+    with pytest.raises(ValueError, match="SIGNING_KEY_MISMATCH|FEDERATION_IDENTITY"):
+        onion_discovery.assimilate_open_onion_peer(FakeNode(), candidate)
