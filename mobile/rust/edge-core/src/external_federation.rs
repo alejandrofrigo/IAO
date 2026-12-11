@@ -8,6 +8,7 @@ use std::{
     io::{Read, Write},
     path::Path,
     str::FromStr,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const DOMAIN: &[u8] = b"IAOGPT-EXTERNAL-PEER-OFFER-V1\0";
@@ -388,9 +389,14 @@ pub fn cache_external_peer_offer(
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(ExternalFederationError::LimitExceeded);
     }
-    let temp = path.with_extension(format!("tmp-{}", std::process::id()));
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temp = path.with_extension(format!("tmp-{}-{nonce}", std::process::id()));
     let mut options = OpenOptions::new();
-    options.create(true).truncate(true).write(true);
+    // create_new prevents following a pre-created symlink at the temp path.
+    options.create_new(true).write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
