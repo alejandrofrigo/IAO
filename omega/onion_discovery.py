@@ -212,11 +212,17 @@ class OnionCandidateStore:
         current = int(time.time()) if observed_at is None else observed_at
         state = self.load()
         peer_id = candidate["peer_id"]
+        previous = state["candidates"].get(peer_id, {})
+        same_identity = previous.get("public_key") == candidate.get("public_key")
+        prior_status = previous.get("admission_status") if same_identity else None
         state["candidates"][peer_id] = {
             **candidate, "source_registry": urllib.parse.urlunsplit(registry),
-            "first_seen_at": state["candidates"].get(peer_id, {}).get("first_seen_at", current),
+            "first_seen_at": previous.get("first_seen_at", current),
             "last_seen_at": current,
-            "admission_status": "NOT_ADMITTED",
+            "admission_status": prior_status if prior_status in {"ACTIVE_LIMITED", "REVOKED"} else "NOT_ADMITTED",
+            **({"federation_node_id": previous["federation_node_id"], "admitted_at": previous["admitted_at"]}
+               if same_identity and prior_status == "ACTIVE_LIMITED"
+               and "federation_node_id" in previous and "admitted_at" in previous else {}),
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd, temporary = tempfile.mkstemp(prefix=".onion-candidates-", dir=str(self.path.parent))
@@ -373,6 +379,14 @@ def start_onion_federation_discovery(node: Any, state_path: str | Path, *,
                 admitted = 0
                 for candidate in result["discovered"]:
                     try:
+                        previous = store.load()["candidates"].get(candidate["peer_id"], {})
+                        federation_id = previous.get("federation_node_id")
+                        enrolled = node.peers.get(federation_id) if isinstance(federation_id, str) else None
+                        if (previous.get("admission_status") == "ACTIVE_LIMITED"
+                                and isinstance(enrolled, dict)
+                                and enrolled.get("revoked") is False
+                                and float(enrolled.get("lease_expires_at", 0)) > float(node.clock())):
+                            continue
                         peer_id = assimilate_open_onion_peer(
                             node, candidate, socks_host=socks_host, socks_port=socks_port
                         )
