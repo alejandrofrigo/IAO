@@ -1033,6 +1033,8 @@ fn build_swarm(
     let mut seed = Zeroizing::new(identity_seed);
     let keypair = identity::Keypair::ed25519_from_bytes(&mut seed).map_err(|_| ())?;
     seed.zeroize();
+    let local_peer_id = keypair.public().to_peer_id();
+    let record_store = DurableRecordStore::open(&dht_store_path, local_peer_id).map_err(|_| ())?;
     let swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_tcp(
@@ -1067,8 +1069,6 @@ fn build_swarm(
                 .set_publication_interval(Some(DHT_PUBLICATION_INTERVAL))
                 .set_provider_record_ttl(Some(DHT_RECORD_TTL))
                 .set_provider_publication_interval(Some(DHT_PROVIDER_PUBLICATION_INTERVAL));
-            let record_store =
-                DurableRecordStore::open(&dht_store_path, local_peer_id).map_err(|_| ())?;
             let mut dht = kad::Behaviour::with_config(local_peer_id, record_store, dht_config);
 
             // Only the separately operated server-node binary participates as
