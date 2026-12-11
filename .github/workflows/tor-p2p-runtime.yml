@@ -11,7 +11,7 @@ on:
       - "mobile/rust/edge-core/**"
       - ".github/workflows/tor-p2p-runtime.yml"
   push:
-    branches: [main, "feat/**"]
+    branches: [main]
     paths:
       - "deploy/tor/**"
       - "deploy/systemd/**"
@@ -20,6 +20,10 @@ on:
       - "tests/test_tor_deployment_config.py"
       - "mobile/rust/edge-core/**"
       - ".github/workflows/tor-p2p-runtime.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

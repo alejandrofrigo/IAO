@@ -1,0 +1,41 @@
+# Example only. Replace every PLACEHOLDER before use.
+# This file is deliberately not deployable as committed.
+---
+version: "2.0"
+
+services:
+  iaogpt-worker:
+    image: ghcr.io/REPLACE_OWNER/REPLACE_IMAGE@sha256:REPLACE_WITH_64_HEX_DIGEST
+    expose:
+      - port: 4001
+        as: 4001
+        to:
+          - global: false
+
+profiles:
+  compute:
+    iaogpt-worker:
+      resources:
+        cpu:
+          units: 2
+        memory:
+          size: 4Gi
+        storage:
+          - size: 2Gi
+          - name: iaogpt-state
+            size: 20Gi
+            attributes:
+              persistent: true
+              class: beta3
+  placement:
+    akash:
+      pricing:
+        iaogpt-worker:
+          denom: uact
+          amount: REPLACE_WITH_REVIEWED_MAX_UACT_PER_BLOCK
+
+deployment:
+  iaogpt-worker:
+    akash:
+      profile: iaogpt-worker
+      count: 1

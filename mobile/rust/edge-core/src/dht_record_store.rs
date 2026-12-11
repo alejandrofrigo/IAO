@@ -116,7 +116,7 @@ impl DurableRecordStore {
             let Some(remaining) = remaining_until(expires_ms) else {
                 continue;
             };
-            validate_record(&key, &value)?;
+            validate_record(&key, &value).map_err(|_| invalid_data("DHT_STORE_RECORD_INVALID"))?;
             let publisher = match item.get("publisher") {
                 Some(Value::String(value)) => Some(
                     PeerId::from_str(value)
@@ -347,9 +347,13 @@ impl kad::store::RecordStore for DurableRecordStore {
         {
             return Err(kad::store::Error::MaxRecords);
         }
-        if record.expires.is_none() {
-            record.expires = Some(Instant::now() + RECORD_TTL);
-        }
+        let maximum_expiry = Instant::now() + RECORD_TTL;
+        record.expires = Some(
+            record
+                .expires
+                .map(|expiry| expiry.min(maximum_expiry))
+                .unwrap_or(maximum_expiry),
+        );
         let previous = self.records.insert(key.clone(), record);
         self.used_bytes = self.records.values().map(record_size).sum();
         if self.persist().is_err() {
@@ -418,9 +422,13 @@ impl kad::store::RecordStore for DurableRecordStore {
         if is_new && self.providers.len() >= MAX_PROVIDER_ENTRIES {
             return Err(kad::store::Error::MaxProvidedKeys);
         }
-        if record.expires.is_none() {
-            record.expires = Some(Instant::now() + RECORD_TTL);
-        }
+        let maximum_expiry = Instant::now() + RECORD_TTL;
+        record.expires = Some(
+            record
+                .expires
+                .map(|expiry| expiry.min(maximum_expiry))
+                .unwrap_or(maximum_expiry),
+        );
         let previous = self.providers.insert(id.clone(), record);
         if self.persist().is_err() {
             if let Some(previous) = previous {
@@ -512,6 +520,33 @@ mod tests {
         assert_eq!(restored_providers.len(), 1);
         assert!(restored_providers[0].expires.unwrap() <= Instant::now() + RECORD_TTL);
         assert_eq!(reopened.provided().count(), 1);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn incoming_record_and_provider_expiries_are_capped_to_maximum_ttl() {
+        let path = path("ttl-cap");
+        let peer = test_peer();
+        let mut store = DurableRecordStore::open(&path, peer).unwrap();
+        let far_future = Instant::now() + Duration::from_secs(30 * 24 * 60 * 60);
+        let key = b"ttl-cap".to_vec();
+
+        let mut record = kad::Record::new(key.clone(), b"value".to_vec());
+        record.expires = Some(far_future);
+        store.put(record).unwrap();
+
+        let mut provider = kad::ProviderRecord::new(key.clone(), peer, Vec::new());
+        provider.expires = Some(far_future);
+        store.add_provider(provider).unwrap();
+
+        let maximum = Instant::now() + RECORD_TTL + Duration::from_secs(1);
+        assert!(store.records.get(&key).unwrap().expires.unwrap() <= maximum);
+        assert!(
+            store.providers(&kad::RecordKey::new(&key))[0]
+                .expires
+                .unwrap()
+                <= maximum
+        );
         let _ = fs::remove_file(path);
     }
 

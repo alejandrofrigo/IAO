@@ -1,0 +1,26 @@
+[Unit]
+Description=IAOGPT Dark-P2P voluntary onion peer discovery
+After=network-online.target tor.service
+Wants=network-online.target
+Requires=tor.service
+
+[Service]
+Type=simple
+User=iaogpt
+Group=iaogpt
+WorkingDirectory=/opt/iaogpt
+EnvironmentFile=/etc/iaogpt/onion-discovery.env
+ExecStart=/opt/iaogpt/venv/bin/python -m omega.onion_discovery --interval 300 --state-file /var/lib/iaogpt/onion-candidates.json
+StateDirectory=iaogpt
+StateDirectoryMode=0700
+UMask=0077
+Restart=always
+RestartSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/iaogpt
+
+[Install]
+WantedBy=multi-user.target

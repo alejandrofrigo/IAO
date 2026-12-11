@@ -1,8 +1,6 @@
 name: IAOGPT GitHub Execution Node
 
 on:
-  pull_request:
-    branches: [main]
   workflow_dispatch:
     inputs:
       qualification:
@@ -12,10 +10,6 @@ on:
         type: choice
         options:
           - full
-  repository_dispatch:
-    types: [iaogpt_node_execute]
-  schedule:
-    - cron: "17 */6 * * *"
 
 permissions:
   contents: read
@@ -26,6 +20,7 @@ concurrency:
 
 jobs:
   execute-node:
+    if: false # GitHub-hosted execution is not an IAOGPT production node.
     name: Ephemeral IAOGPT execution node
     runs-on: ubuntu-latest
     timeout-minutes: 45

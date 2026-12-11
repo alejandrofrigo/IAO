@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: false # Disabled: centralized Cloud Run is outside the Dark-P2P-only architecture.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

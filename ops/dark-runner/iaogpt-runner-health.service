@@ -1,0 +1,23 @@
+[Unit]
+Description=IAOGPT runner read-only onion health endpoint
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=iaogpt-runner
+Group=iaogpt-runner
+WorkingDirectory=/opt/iaogpt
+Environment=IAOGPT_HEALTH_BIND=127.0.0.1
+Environment=IAOGPT_HEALTH_PORT=8765
+ExecStart=/usr/bin/python3 /opt/iaogpt/ops/dark-runner/runner-health.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/iaogpt
+
+[Install]
+WantedBy=multi-user.target

@@ -6,11 +6,15 @@ on:
       - "mobile/rust/edge-core/**"
       - ".github/workflows/android-edge-client.yml"
   push:
-    branches: [main, 'feat/**']
+    branches: [main]
     paths:
       - "mobile/android/**"
       - "mobile/rust/edge-core/**"
       - ".github/workflows/android-edge-client.yml"
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:
@@ -50,6 +54,8 @@ jobs:
         run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
       - name: Install and launch APK in Android 15 emulator
         uses: ReactiveCircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           target: google_apis
