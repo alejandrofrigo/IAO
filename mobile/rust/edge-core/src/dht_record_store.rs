@@ -250,11 +250,16 @@ impl DurableRecordStore {
                 "DHT_STORE_SNAPSHOT_LIMIT",
             ));
         }
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
         let temp = self
             .path
-            .with_extension(format!("tmp-{}", std::process::id()));
+            .with_extension(format!("tmp-{}-{nonce}", std::process::id()));
         let mut options = OpenOptions::new();
-        options.create(true).truncate(true).write(true);
+        // create_new prevents following a pre-created symlink at the temp path.
+        options.create_new(true).write(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
