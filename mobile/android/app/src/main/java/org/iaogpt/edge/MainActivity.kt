@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -330,6 +331,11 @@ class MainActivity : Activity() {
             addView(peerStatus)
             addView(disable)
         }
+        // Keep the consent controls visible on first launch; do not auto-open
+        // the keyboard over the explicit network-participation action.
+        layout.isFocusableInTouchMode = true
+        layout.requestFocus()
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         setContentView(ScrollView(this).apply {
             isFillViewport = true
             addView(layout)
