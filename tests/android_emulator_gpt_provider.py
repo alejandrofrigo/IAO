@@ -1,9 +1,12 @@
 """Independent Python libp2p GPT provider for the Android emulator UI test."""
 
+import hashlib
 import json
 import os
 
+import torch
 import trio
+from transformers import AutoModelForCausalLM, AutoTokenizer
 from multiaddr import Multiaddr
 from libp2p import new_host
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -15,7 +18,19 @@ from omega.libp2p_federation import (
 
 
 class AndroidUiTestProvider:
-    model_id = "IAOGPT-ANDROID-UI-CI-PROVIDER"
+    model_id = "distilgpt2"
+
+    def __init__(self):
+        torch.set_num_threads(2)
+        self.tokenizer = AutoTokenizer.from_pretrained(self.model_id)
+        self.model = AutoModelForCausalLM.from_pretrained(self.model_id)
+        self.model.eval()
+        print(
+            "IAOGPT_ANDROID_LIVE_GPT_MODEL_LOADED",
+            self.model_id,
+            "revision=" + str(getattr(self.model.config, "_commit_hash", "unknown")),
+            flush=True,
+        )
 
     def chat(self, messages):
         expected = [{
@@ -24,7 +39,29 @@ class AndroidUiTestProvider:
         }]
         if messages != expected:
             raise ValueError("ANDROID_UI_GPT_PROMPT_MISMATCH")
-        return "IAOGPT_ANDROID_UI_GPT_RESPONSE_VERIFIED"
+        inputs = self.tokenizer(
+            messages[0]["content"], return_tensors="pt", truncation=True, max_length=256
+        )
+        with torch.inference_mode():
+            generated = self.model.generate(
+                **inputs, max_new_tokens=24, do_sample=False,
+                pad_token_id=self.tokenizer.eos_token_id,
+            )
+        output = self.tokenizer.decode(
+            generated[0][inputs["input_ids"].shape[1]:],
+            skip_special_tokens=True,
+        ).strip()
+        if not output:
+            raise RuntimeError("ANDROID_LIVE_GPT_EMPTY_OUTPUT")
+        digest = hashlib.sha256(output.encode("utf-8")).hexdigest()
+        print(
+            "IAOGPT_ANDROID_LIVE_GPT_INFERENCE_EXECUTED",
+            "model=" + self.model_id,
+            "output_chars=" + str(len(output)),
+            "output_sha256=" + digest,
+            flush=True,
+        )
+        return "IAOGPT_ANDROID_UI_GPT_RESPONSE_VERIFIED " + output
 
 
 async def serve():
