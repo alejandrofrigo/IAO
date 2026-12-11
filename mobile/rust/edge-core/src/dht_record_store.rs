@@ -116,7 +116,7 @@ impl DurableRecordStore {
             let Some(remaining) = remaining_until(expires_ms) else {
                 continue;
             };
-            validate_record(&key, &value)?;
+            validate_record(&key, &value).map_err(|_| invalid_data("DHT_STORE_RECORD_INVALID"))?;
             let publisher = match item.get("publisher") {
                 Some(Value::String(value)) => Some(
                     PeerId::from_str(value)
