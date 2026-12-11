@@ -2298,13 +2298,29 @@ mod tests {
         );
         #[cfg(feature = "server-node")]
         {
-            let providers = sender
-                .find_shard_providers(manifest_id.clone(), 0)
-                .expect("DHT provider lookup succeeds after independent peers reconnect");
+            // Provider records are disseminated asynchronously by Kademlia.
+            // Re-query until both independent replicas are visible or the
+            // bounded recovery window expires; a single empty lookup directly
+            // after reconnect is not proof that durable provider recovery failed.
+            let provider_deadline = std::time::Instant::now() + Duration::from_secs(15);
+            let providers = loop {
+                let providers = sender
+                    .find_shard_providers(manifest_id.clone(), 0)
+                    .expect("DHT provider lookup succeeds after independent peers reconnect");
+                if providers.contains(&restarted_status.peer_id)
+                    && providers.contains(&backup_status.peer_id)
+                {
+                    break providers;
+                }
+                if std::time::Instant::now() >= provider_deadline {
+                    break providers;
+                }
+                thread::sleep(Duration::from_millis(250));
+            };
             assert!(
                 providers.contains(&restarted_status.peer_id)
                     && providers.contains(&backup_status.peer_id),
-                "the DHT must rediscover both independent replicas after restart: {providers:?}"
+                "the DHT must rediscover both independent replicas within the recovery window: {providers:?}"
             );
         }
         let recovered = sender
