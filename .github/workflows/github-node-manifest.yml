@@ -1,44 +1,15 @@
-name: IAOGPT GitHub node manifest
+name: IAOGPT public GitHub node manifest disabled - Dark-P2P only
 
+# GitHub-hosted descriptors are not Dark Web peer discovery.
 on:
-  push:
-    paths:
-      - "web/iaogpt-node.json"
-      - "docs/GITHUB_NODE_BOOTSTRAP.md"
-      - ".github/workflows/github-node-manifest.yml"
-  pull_request:
-    paths:
-      - "web/iaogpt-node.json"
-      - "docs/GITHUB_NODE_BOOTSTRAP.md"
-      - ".github/workflows/github-node-manifest.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  validate:
+  disabled:
+    if: false
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Validate public discovery descriptor and fail-closed claims
-        run: |
-          python - <<'PY'
-          import json
-          from pathlib import Path
-
-          p = Path("web/iaogpt-node.json")
-          data = json.loads(p.read_text(encoding="utf-8"))
-          assert data["node_id"] == "iaogpt.github.discovery"
-          assert data["role"] == "public-discovery-descriptor"
-          assert data["frontend_https"].startswith("https://")
-          assert data["api"]["base_url"] is None or data["api"]["base_url"].startswith("https://")
-          assert data["transports"]["tor_onion"]["address"] is None or data["transports"]["tor_onion"]["address"].endswith(".onion")
-          assert data["trust"]["external_gpt_acceptance_claimed"] is False or data["trust"]["independent_gpt_peers_verified"] > 0
-          assert data["runtime"]["availability"] in {"descriptor_only", "runtime_verified"}
-          if data["runtime"]["availability"] == "descriptor_only":
-              assert data["api"]["status"] == "not_published"
-              assert data["transports"]["tor_onion"]["status"] == "not_running"
-              assert data["runtime"]["persistent_worker"] == "not_verified"
-          print("IAOGPT GitHub discovery descriptor: PASS")
-          PY
+      - run: echo "Public GitHub node discovery is disabled."
