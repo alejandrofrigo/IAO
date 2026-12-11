@@ -13,8 +13,8 @@ from omega.onion_discovery import (
 )
 
 
-def onion_address(seed: bytes) -> str:
-    public = hashlib.sha3_256(seed).digest()
+def onion_address(public: bytes) -> str:
+    assert len(public) == 32
     version = bytes([3])
     checksum = hashlib.sha3_256(b".onion checksum" + public + version).digest()[:2]
     return base64.b32encode(public + checksum + version).decode("ascii").lower()
@@ -63,7 +63,7 @@ def test_rejects_manifest_without_open_federation_consent():
     manifest = signed_manifest(key)
     manifest["federation_open"] = False
     with pytest.raises(ValueError, match="POLICY"):
-        verify_peer_manifest(manifest)
+        verify_peer_manifest(manifest, expected_network_id="a" * 64)
 
 
 def test_rejects_tampered_signature_and_expired_manifest():
@@ -100,3 +100,18 @@ def test_rejects_manifest_for_another_federation_network():
     key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
     with pytest.raises(ValueError, match="POLICY"):
         verify_peer_manifest(signed_manifest(key), expected_network_id="b" * 64)
+
+
+
+def test_rejects_onion_identity_not_bound_to_manifest_signing_key():
+    key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    manifest = signed_manifest(key)
+    other_key = Ed25519PrivateKey.from_private_bytes(bytes([9]) * 32)
+    other_public = other_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw
+    )
+    manifest["onion_url"] = f"https://{onion_address(other_public)}.onion/iaogpt/manifest"
+    body = {name: value for name, value in manifest.items() if name != "signature"}
+    manifest["signature"] = key.sign(DOMAIN + canonical_json(body)).hex()
+    with pytest.raises(ValueError, match="ONION_IDENTITY"):
+        verify_peer_manifest(manifest, expected_network_id="a" * 64)
