@@ -24,7 +24,7 @@ internal class TorOnionPeerBridge(
     private val socksHost: String = "127.0.0.1",
     private val socksPort: Int = 9050,
 ) : Closeable {
-    internal data class Target(val onion: String, val peerId: String)
+    internal data class Target(val onion: String, val port: Int, val peerId: String)
 
     private data class LocalBridge(
         val server: ServerSocket,
