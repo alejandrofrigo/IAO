@@ -18,7 +18,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: iaogpt-public-tor-${{ github.ref }}
+  group: iaogpt-public-tor-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
