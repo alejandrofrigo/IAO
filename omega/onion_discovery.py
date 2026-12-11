@@ -95,6 +95,7 @@ def validate_onion_url(value: str) -> urllib.parse.SplitResult:
         or parsed.path.startswith("//")
         or not re.fullmatch(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*", parsed.path)
         or re.search(r"%(?![0-9A-Fa-f]{2})", parsed.path)
+        or re.search(r"%(?:0[0-9A-Fa-f]|1[0-9A-Fa-f]|7[fF])", parsed.path)
     )):
         raise ValueError("ONION_URL_MUST_BE_HTTPS_V3")
     return parsed
