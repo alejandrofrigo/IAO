@@ -1545,6 +1545,26 @@ async fn run_swarm(
                         // Identify supplies the authenticated peer's reachable
                         // addresses; bootstrap now that Kademlia can route to it.
                         let _ = swarm.behaviour_mut().dht.bootstrap();
+
+                        // ConnectionEstablished can arrive before Identify has
+                        // populated Kademlia's routing table. A provider lease
+                        // announced at that earlier point may therefore remain
+                        // local. Re-announce verified local shards after the
+                        // authenticated address is inserted, so restart recovery
+                        // does not depend on a later connection or 12-hour timer.
+                        let config = storage.lock().ok().and_then(|guard| guard.clone());
+                        if let Some(config) = config {
+                            if let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) {
+                                if let Ok(shards) = store.verified_shards(&config.trusted_manifest_key) {
+                                    for (manifest_id, shard_index) in shards {
+                                        let key = kad::RecordKey::new(
+                                            &shard_provider_key(&manifest_id, shard_index)
+                                        );
+                                        let _ = swarm.behaviour_mut().dht.start_providing(key);
+                                    }
+                                }
+                            }
+                        }
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, .. } => {
                         if let Ok(mut peers) = connected_peer_ids.lock() {
