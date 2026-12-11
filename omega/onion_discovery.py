@@ -130,9 +130,9 @@ def verify_peer_manifest(manifest: Any, *, expected_network_id: str, now: int | 
             or manifest["network_id"] != expected_network_id
             or not isinstance(manifest["protocols"], list)
             or not 1 <= len(manifest["protocols"]) <= 16
-            or len(manifest["protocols"]) != len(set(manifest["protocols"]))
             or any(not isinstance(p, str) or not re.fullmatch(r"/[a-zA-Z0-9._/-]{1,96}", p)
                    for p in manifest["protocols"])
+            or len(manifest["protocols"]) != len(set(manifest["protocols"]))
             or manifest["federation_open"] is not True
             or manifest["remote_code_execution"] is not False
             or manifest["private_data_access"] is not False):
@@ -176,6 +176,7 @@ def fetch_onion_registry(url: str, *, socks_host: str = "127.0.0.1",
     raw = socks.socksocket()
     raw.set_proxy(socks.SOCKS5, addr=socks_host, port=socks_port, rdns=True)
     raw.settimeout(timeout)
+    secure = None
     try:
         raw.connect((parsed.hostname, 443))
         secure = ssl.create_default_context().wrap_socket(raw, server_hostname=parsed.hostname)
@@ -201,7 +202,7 @@ def fetch_onion_registry(url: str, *, socks_host: str = "127.0.0.1",
         return manifests
     finally:
         try:
-            raw.close()
+            (secure if secure is not None else raw).close()
         except OSError:
             pass
 
@@ -267,6 +268,8 @@ class OnionCandidateStore:
         item = state["candidates"].get(peer_id)
         if not isinstance(item, dict):
             raise ValueError("ONION_CANDIDATE_NOT_FOUND")
+        if item.get("admission_status") in {"REVOKED", "QUARANTINED"}:
+            raise ValueError("ONION_CANDIDATE_ADMISSION_BLOCKED")
         item["admission_status"] = "ACTIVE_LIMITED"
         item["federation_node_id"] = federation_node_id
         item["admitted_at"] = int(time.time()) if admitted_at is None else admitted_at
@@ -367,6 +370,7 @@ def _tor_json_request(url: str, *, method: str = "GET", payload: dict[str, Any] 
     raw = socks.socksocket()
     raw.set_proxy(socks.SOCKS5, addr=socks_host, port=socks_port, rdns=True)
     raw.settimeout(timeout)
+    secure = None
     try:
         raw.connect((parsed.hostname, 443))
         secure = ssl.create_default_context().wrap_socket(raw, server_hostname=parsed.hostname)
@@ -385,7 +389,7 @@ def _tor_json_request(url: str, *, method: str = "GET", payload: dict[str, Any] 
         return value
     finally:
         try:
-            raw.close()
+            (secure if secure is not None else raw).close()
         except OSError:
             pass
 
@@ -487,15 +491,28 @@ def start_onion_federation_discovery(node: Any, state_path: str | Path, *,
                         )
                         store.mark_admitted(candidate["peer_id"], peer_id)
                         admitted += 1
-                    except Exception as exc:
+                    except ValueError as exc:
+                        reason = str(exc)
+                        if not re.fullmatch(r"[A-Z0-9_]{1,96}", reason):
+                            reason = "ONION_CANDIDATE_REJECTED"
                         try:
-                            store.mark_quarantined(candidate["peer_id"], type(exc).__name__)
+                            store.mark_quarantined(candidate["peer_id"], reason)
                         except Exception:
                             pass
                         print(json.dumps({
                             "component": "iaogpt-dark-p2p-assimilation",
                             "peer_id": candidate.get("peer_id"),
                             "status": "QUARANTINED",
+                            "error": reason,
+                        }, sort_keys=True), flush=True)
+                    except Exception as exc:
+                        # Tor timeouts, transient HTTP failures, and local runtime
+                        # faults must remain retryable; do not permanently quarantine
+                        # a peer for a temporary transport outage.
+                        print(json.dumps({
+                            "component": "iaogpt-dark-p2p-assimilation",
+                            "peer_id": candidate.get("peer_id"),
+                            "status": "RETRY_PENDING",
                             "error": type(exc).__name__,
                         }, sort_keys=True), flush=True)
                 print(json.dumps({
