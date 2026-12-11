@@ -1,0 +1,184 @@
+name: IAOGPT independent GPT peer integration
+
+on:
+  push:
+    paths:
+      - "mobile/rust/edge-core/src/host.rs"
+      - "mobile/rust/edge-core/src/protocol.rs"
+      - "mobile/rust/edge-core/src/bin/iaogpt-edge-node.rs"
+      - "omega/libp2p_gpt_client.py"
+      - "omega/libp2p_federation.py"
+      - "omega/federation_libp2p_llm.py"
+      - "omega/libp2p_gpt_node.py"
+      - "omega/libp2p_dht_store.py"
+      - "omega/edge_admission.py"
+      - "tests/test_libp2p_gpt_client.py"
+      - "tests/test_libp2p_federation.py"
+      - "tests/test_federation_libp2p_llm.py"
+      - "tests/test_libp2p_gpt_node.py"
+      - "tests/test_libp2p_dht_store.py"
+      - ".github/workflows/p2p-gpt-integration.yml"
+      - "pyproject.toml"
+  pull_request:
+    paths:
+      - "mobile/rust/edge-core/src/host.rs"
+      - "mobile/rust/edge-core/src/protocol.rs"
+      - "mobile/rust/edge-core/src/bin/iaogpt-edge-node.rs"
+      - "omega/libp2p_gpt_client.py"
+      - "omega/libp2p_federation.py"
+      - "omega/federation_libp2p_llm.py"
+      - "omega/libp2p_gpt_node.py"
+      - "omega/libp2p_dht_store.py"
+      - "omega/edge_admission.py"
+      - "tests/test_libp2p_gpt_client.py"
+      - "tests/test_libp2p_federation.py"
+      - "tests/test_federation_libp2p_llm.py"
+      - "tests/test_libp2p_gpt_node.py"
+      - "tests/test_libp2p_dht_store.py"
+      - ".github/workflows/p2p-gpt-integration.yml"
+      - "pyproject.toml"
+
+permissions:
+  contents: read
+
+jobs:
+  two-peer-gpt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install optional libp2p runtime and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,p2p]"
+      - name: Verify authenticated peer GPT exchange and provider-side consent
+        run: |
+          python -m pytest -q \
+            tests/test_libp2p_gpt_client.py::test_consumer_can_request_gpt_without_offering_compute \
+            tests/test_libp2p_gpt_client.py::test_two_independent_libp2p_hosts_exchange_gpt_without_consumer_compute_offer \
+            tests/test_libp2p_gpt_client.py::test_provider_refuses_reasoning_without_its_own_compute_consent \
+            tests/test_libp2p_federation.py::test_reasoning_stream_rejects_when_provider_has_not_opted_into_compute \
+            tests/test_libp2p_federation.py::test_one_shot_gpt_request_response_is_signed_and_replay_protected \
+            tests/test_libp2p_federation.py::test_one_shot_gpt_request_requires_provider_compute_consent \
+            tests/test_libp2p_gpt_node.py::test_gpt_node_separates_provider_compute_consent_from_network_consent \
+            tests/test_libp2p_dht_store.py
+
+  rust-python-gpt-interop:
+    name: Rust Android-core ↔ independent Python GPT provider
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install Python libp2p provider dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,p2p]"
+      - name: Build the shared Rust edge node used by Android
+        run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node
+      - name: Start an independent signed Python GPT provider
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/iaogpt-python-gpt-provider.py" <<'PY'
+          import json
+          import os
+          import trio
+          from multiaddr import Multiaddr
+          from libp2p import new_host
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          from omega.libp2p_federation import make_local_gpt_reasoning_handler, register_protocol
+
+          class ProviderModel:
+              model_id = "IAOGPT-CI-Python-Provider"
+
+              def __init__(self):
+                  self.live_adapter = None
+                  api_key = os.environ.get("OPENAI_API_KEY", "")
+                  if api_key:
+                      from omega.adapters.model import OpenAIResponsesModelAdapter
+                      self.live_adapter = OpenAIResponsesModelAdapter(
+                          os.environ.get("IAOGPT_LIVE_MODEL_ID", "gpt-4.1-mini"),
+                          api_key,
+                          timeout=45,
+                          max_output_tokens=512,
+                      )
+                      self.model_id = "openai-responses:" + self.live_adapter.model_id
+
+              def chat(self, messages):
+                  if self.live_adapter is not None:
+                      print("IAOGPT_LIVE_INFERENCE_PROVIDER=openai-responses", flush=True)
+                      return self.live_adapter.chat(messages)
+                  assert messages == [{
+                      "role": "user",
+                      "content": "IAOGPT cross-runtime verification",
+                  }]
+                  print("IAOGPT_LIVE_INFERENCE_SKIPPED_NO_OPENAI_API_KEY", flush=True)
+                  return "IAOGPT_CROSS_RUNTIME_SIGNED_RESPONSE_OK"
+
+          async def serve():
+              host = new_host()
+              key = Ed25519PrivateKey.generate()
+              async with host.run(listen_addrs=[Multiaddr("/ip4/127.0.0.1/tcp/0")]):
+                  register_protocol(
+                      host, key, ["llm.reasoning"],
+                      consent=True, local_compute_opt_in=True,
+                      reasoning_handler=make_local_gpt_reasoning_handler(ProviderModel()),
+                  )
+                  addresses = host.get_addrs()
+                  if not addresses:
+                      raise RuntimeError("PYTHON_GPT_PROVIDER_LISTEN_ADDRESS_MISSING")
+                  transport_address = str(addresses[0])
+                  peer_component = f"/p2p/{host.get_id()}"
+                  address = transport_address if transport_address.endswith(peer_component) else f"{transport_address}{peer_component}"
+                  with open(os.environ["IAO_GPT_PROVIDER_READY_FILE"], "w", encoding="utf-8") as ready:
+                      json.dump({"multiaddr": address, "peer_id": str(host.get_id())}, ready)
+                  await trio.sleep_forever()
+
+          trio.run(serve)
+          PY
+          export IAO_GPT_PROVIDER_READY_FILE="$RUNNER_TEMP/iaogpt-python-provider.json"
+          export OPENAI_API_KEY="${{ secrets.OPENAI_API_KEY }}"
+          export IAOGPT_LIVE_MODEL_ID="${{ vars.IAOGPT_LIVE_MODEL_ID || 'gpt-4.1-mini' }}"
+          if [ -n "$OPENAI_API_KEY" ]; then
+            echo "IAOGPT_LIVE_INFERENCE_CREDENTIAL=present"
+          else
+            echo "IAOGPT_LIVE_INFERENCE_CREDENTIAL=missing"
+          fi
+          python "$RUNNER_TEMP/iaogpt-python-gpt-provider.py" > "$RUNNER_TEMP/iaogpt-python-provider.log" 2>&1 &
+          PROVIDER_PID=$!
+          trap 'kill "$PROVIDER_PID" 2>/dev/null || true' EXIT
+          python - <<'PY'
+          import json, os, time
+          path = os.environ["RUNNER_TEMP"] + "/iaogpt-python-provider.json"
+          deadline = time.monotonic() + 45
+          while time.monotonic() < deadline:
+              if os.path.exists(path):
+                  with open(path, encoding="utf-8") as ready:
+                      data = json.load(ready)
+                  with open(os.environ["RUNNER_TEMP"] + "/iaogpt-provider-multiaddr", "w", encoding="utf-8") as out:
+                      out.write(data["multiaddr"])
+                  print("Python GPT provider ready:", data["peer_id"])
+                  break
+              time.sleep(0.25)
+          else:
+              raise SystemExit("PYTHON_GPT_PROVIDER_START_TIMEOUT")
+          PY
+          export IAO_GPT_INTEROP_PROBE=true
+          export IAO_NODE_IDENTITY_SEED_HEX=69616f6770742d727573742d707974686f6e2d696e7465726f702d7631212121
+          export IAO_GPT_INTEROP_PROVIDER_MULTIADDR="$(cat "$RUNNER_TEMP/iaogpt-provider-multiaddr")"
+          mobile/rust/edge-core/target/release/iaogpt-edge-node
+          echo "=== Independent Python GPT provider diagnostics ==="
+          cat "$RUNNER_TEMP/iaogpt-python-provider.log"

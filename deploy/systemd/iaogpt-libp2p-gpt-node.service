@@ -1,0 +1,26 @@
+[Unit]
+Description=IAOGPT authenticated P2P GPT-serving node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=iaogpt
+Group=iaogpt
+WorkingDirectory=/opt/iaogpt
+EnvironmentFile=-/etc/iaogpt/edge.env
+Environment=IAO_STATE_DIR=/var/lib/iao
+ExecStart=/usr/bin/python3 -m omega.libp2p_gpt_node
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/iao
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

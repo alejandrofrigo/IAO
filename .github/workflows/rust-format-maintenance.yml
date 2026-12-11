@@ -3,7 +3,8 @@ name: IAOGPT Rust format repair and verification
 on:
   push:
     branches:
-      - feat/self-certifying-open-peer-admission-20261207
+      - feat/autonomous-genesis-bootstrap-20261209
+      - feat/iaogpt-peer-discovery-announcements-20261209
     paths:
       - "mobile/rust/edge-core/**"
       - ".github/workflows/rust-format-maintenance.yml"
@@ -13,7 +14,7 @@ permissions:
 
 jobs:
   format-and-verify:
-    if: github.ref == 'refs/heads/feat/self-certifying-open-peer-admission-20261207'
+    if: github.ref == 'refs/heads/feat/autonomous-genesis-bootstrap-20261209' || github.ref == 'refs/heads/feat/iaogpt-peer-discovery-announcements-20261209'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout PR source branch

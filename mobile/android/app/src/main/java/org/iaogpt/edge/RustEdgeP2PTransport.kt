@@ -58,10 +58,20 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
             peerId, networkId, nonce, nowSeconds
         )
 
+    /** Request remote GPT reasoning over the signed libp2p federation protocol. */
+    @Synchronized
+    fun requestGptReasoning(peerId: String, prompt: String, model: String): String =
+        checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.requestGptReasoning(peerId, prompt, model)
+
     @Synchronized
     fun bootstrapPeer(multiaddress: String) {
         checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.bootstrapPeer(multiaddress)
     }
+
+    /** Add multiple independent public bootstrap peers after validating the whole batch. */
+    @Synchronized
+    fun bootstrapPeers(multiaddresses: List<String>): UInt =
+        checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.bootstrapPeers(multiaddresses)
 
     /** Requests a circuit-relay v2 reservation through an owner-selected relay peer. */
     @Synchronized
@@ -77,6 +87,11 @@ class RustEdgeP2PTransport(private val identity: EdgeIdentityStore) {
     @Synchronized
     fun findShardProviders(manifestId: String, shardIndex: UInt): List<String> =
         checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.findShardProviders(manifestId, shardIndex)
+
+    /** Discover untrusted GPT provider PeerIDs using the Python-compatible DHT key. */
+    @Synchronized
+    fun findGptProviders(networkId: String): List<String> =
+        checkNotNull(node) { "EDGE_NODE_NOT_RUNNING" }.findGptProviders(networkId)
 
     @Synchronized
     fun enableStorage(root: String, offeredBytes: ULong, trustedManifestKeyHex: String) {

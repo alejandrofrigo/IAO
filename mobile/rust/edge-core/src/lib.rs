@@ -8,8 +8,9 @@ mod shard_store;
 
 pub use host::{EdgeNode, EdgeNodeError, EdgeNodeStatus};
 pub use self_certifying::{
-    create_self_signed_peer_descriptor, derive_mesh_network_id, verify_self_signed_peer_descriptor,
-    PeerAdmissionError,
+    create_self_signed_peer_descriptor, create_signed_peer_announcement, derive_mesh_network_id,
+    verify_self_signed_peer_descriptor, verify_signed_genesis_manifest,
+    verify_signed_peer_announcement, PeerAdmissionError,
 };
 
 /// Hard protocol limits shared by Android edge clients and standalone federation nodes.

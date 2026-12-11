@@ -4,21 +4,32 @@ on:
     paths:
       - "mobile/android/**"
       - "mobile/rust/edge-core/**"
+      - "tests/android_emulator_gpt_provider.py"
       - ".github/workflows/android-edge-client.yml"
   push:
-    branches: [main, 'feat/**']
+    # Feature branches are validated by pull_request; avoid duplicate emulator builds.
+    branches: [main]
     paths:
       - "mobile/android/**"
       - "mobile/rust/edge-core/**"
+      - "tests/android_emulator_gpt_provider.py"
+      - "mobile/android/app/src/androidTest/**"
       - ".github/workflows/android-edge-client.yml"
 permissions:
   contents: read
+concurrency:
+  group: iaogpt-android-${{ github.head_ref || github.ref_name }}-${{ github.sha }}
+  cancel-in-progress: false
 jobs:
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -27,10 +38,59 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Install Android NDK
+      - name: Configure Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: ndk;27.2.12479018
+          packages: platform-tools
+      - name: Install Android emulator host libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libpulse0
+          ldconfig -p | grep -F "libpulse.so.0"
+      - name: Export Android SDK tools on PATH and verify emulator toolchain
+        shell: bash
+        run: |
+          test -n "$ANDROID_HOME"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          command -v adb
+          command -v avdmanager
+          command -v sdkmanager
+          adb version
+      - name: Install Android emulator image
+        shell: bash
+        run: |
+          sdkmanager_path="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$sdkmanager_path" ]; then
+            sdkmanager_path="$(command -v sdkmanager)"
+          fi
+          "$sdkmanager_path" --install "emulator" "system-images;android-35;google_apis;x86_64"
+          command -v emulator
+          emulator -version
+      - name: Install Android NDK with download recovery
+        shell: bash
+        run: |
+          sdkmanager_path="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$sdkmanager_path" ]; then
+            sdkmanager_path="$(command -v sdkmanager)"
+          fi
+          installed=false
+          for attempt in 1 2 3 4 5; do
+            echo "Installing Android NDK (attempt $attempt/5)"
+            if "$sdkmanager_path" --install "ndk;27.2.12479018"; then
+              installed=true
+              break
+            fi
+            rm -rf "$ANDROID_HOME/ndk/27.2.12479018" "$ANDROID_HOME/.temp"
+            sleep $((attempt * 5))
+          done
+          if [ "$installed" != true ]; then
+            echo "ANDROID_NDK_INSTALL_FAILED_AFTER_RETRIES"
+            exit 1
+          fi
+          test -d "$ANDROID_HOME/ndk/27.2.12479018"
       - name: Install Rust host and Android targets
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -47,43 +107,187 @@ jobs:
         run: cargo ndk -t arm64-v8a -t x86_64 -o ../../../mobile/android/app/src/main/jniLibs build --release --lib
       - name: Assemble native Android client
         working-directory: mobile/android
-        run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
-      - name: Install and launch APK in Android 15 emulator
-        uses: ReactiveCircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          force-avd-creation: true
-          script: |
-            adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
-            adb shell am start -n org.iaogpt.edge/.MainActivity
-            sleep 5
-            adb shell pidof org.iaogpt.edge
-            if adb shell dumpsys activity services org.iaogpt.edge | grep -Fq "org.iaogpt.edge.EdgeNodeService"; then
-              echo "P2P foreground service must remain stopped without prior owner consent"
-              false
-            fi
-            if adb logcat -d | grep -A 12 "FATAL EXCEPTION" | grep -Fq "Process: org.iaogpt.edge"; then
-              echo "Android client crashed during launch"
-              false
-            fi
-            if adb logcat -d | grep -Fq "UnsatisfiedLinkError"; then
-              echo "Android client failed to load a Rust native library"
-              false
-            fi
+        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
       - name: Verify native P2P libraries are packaged for both Android ABIs
         working-directory: mobile/android
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
           unzip -l "$APK" | grep -F "lib/arm64-v8a/libiaogpt_mobile_edge_core.so"
           unzip -l "$APK" | grep -F "lib/x86_64/libiaogpt_mobile_edge_core.so"
-      - name: Publish opt-in Android debug APK for physical-device qualification
+      - name: Publish Android debug APK artifact for digital emulator qualification
         uses: actions/upload-artifact@v4
         with:
           name: iaogpt-android-edge-debug
           path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+      - name: Start independent Python GPT provider for Android emulator
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[p2p]"
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install transformers
+          export IAO_ANDROID_GPT_PROVIDER_READY_FILE="$RUNNER_TEMP/iaogpt-android-provider.json"
+          nohup python tests/android_emulator_gpt_provider.py > "$RUNNER_TEMP/iaogpt-android-provider.log" 2>&1 < /dev/null &
+          provider_pid=$!
+          echo "$provider_pid" > "$RUNNER_TEMP/iaogpt-android-provider.pid"
+          python - <<'PY'
+          import json, os, time
+          ready_path = os.environ["RUNNER_TEMP"] + "/iaogpt-android-provider.json"
+          deadline = time.monotonic() + 90
+          while time.monotonic() < deadline:
+              if os.path.exists(ready_path):
+                  with open(ready_path, encoding="utf-8") as ready:
+                      provider = json.load(ready)
+                  with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+                      env.write("IAO_ANDROID_GPT_MULTIADDR=" + provider["multiaddr"] + "\n")
+                  print("Android emulator GPT provider ready:", provider["peer_id"], provider["multiaddr"])
+                  break
+              time.sleep(0.25)
+          else:
+              log_path = os.environ["RUNNER_TEMP"] + "/iaogpt-android-provider.log"
+              if os.path.exists(log_path):
+                  print(open(log_path, encoding="utf-8").read())
+              raise SystemExit("ANDROID_UI_GPT_PROVIDER_START_TIMEOUT")
+          PY
+      - name: Enable KVM when the hosted runner exposes it
+        id: android_acceleration
+        shell: bash
+        run: |
+          acceleration=""
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-iaogpt-kvm.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+              acceleration="-accel on"
+              echo "Android emulator hardware acceleration: KVM available"
+            else
+              echo "Android emulator hardware acceleration unavailable; TCG fallback enabled"
+            fi
+          else
+            # Recent Android Emulator builds reject software CPU emulation unless
+            # the operator explicitly opts in to the TCG fallback.
+            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
+            echo "No /dev/kvm on this runner; explicitly enabling Android TCG fallback"
+          fi
+          echo "emulator_acceleration=$acceleration" >> "$GITHUB_OUTPUT"
+      - name: Install and launch APK in Android 15 emulator
+        shell: bash
+        env:
+          IAO_ANDROID_GPT_MULTIADDR: ${{ env.IAO_ANDROID_GPT_MULTIADDR }}
+        run: |
+          set -euo pipefail
+          # Keep avdmanager and emulator on the same explicit AVD home.
+          # Ubuntu's Android tools may resolve avdmanager under ~/.config/.android
+          # while emulator defaults to ~/.android, making a created AVD invisible.
+          avd_home="$HOME/.config/.android/avd"
+          mkdir -p "$avd_home"
+          export ANDROID_AVD_HOME="$avd_home"
+          printf 'no\n' | avdmanager create avd --force --name iaogpt-api35 --package "system-images;android-35;google_apis;x86_64" --device pixel_2
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME"
+          avdmanager list avd
+          avd_list="$(emulator -list-avds)"
+          printf '%s\n' "$avd_list"
+          printf '%s\n' "$avd_list" | grep -Fxq iaogpt-api35
+          adb start-server
+          nohup emulator -avd iaogpt-api35 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none ${{ steps.android_acceleration.outputs.emulator_acceleration }} -no-snapshot -wipe-data > "$RUNNER_TEMP/iaogpt-emulator.log" 2>&1 < /dev/null &
+          echo "$!" > "$RUNNER_TEMP/iaogpt-emulator.pid"
+          booted=false
+          for attempt in $(seq 1 900); do
+            state="$(adb -s emulator-5554 get-state 2>/dev/null || true)"
+            if [ "$state" = "device" ]; then
+              completed="$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+              if [ "$completed" = "1" ]; then
+                booted=true
+                break
+              fi
+            elif [ "$state" = "offline" ]; then
+              adb reconnect offline >/dev/null 2>&1 || true
+            fi
+            sleep 1
+          done
+          if [ "$booted" != true ]; then
+            echo "ANDROID_EMULATOR_BOOT_TIMEOUT"
+            adb devices -l || true
+            tail -n 200 "$RUNNER_TEMP/iaogpt-emulator.log" || true
+            false
+          fi
+          package_ready=false
+          for attempt in $(seq 1 120); do
+            packages="$(adb -s emulator-5554 shell cmd package list packages 2>/dev/null || true)"
+            if printf '%s\n' "$packages" | grep -q '^package:'; then
+              package_ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$package_ready" != true ]; then
+            echo "ANDROID_PACKAGE_MANAGER_NOT_READY"
+            adb -s emulator-5554 shell service check package || true
+            false
+          fi
+          adb -s emulator-5554 shell settings put global window_animation_scale 0
+          adb -s emulator-5554 shell settings put global transition_animation_scale 0
+          adb -s emulator-5554 install mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          adb -s emulator-5554 shell am start -W -n org.iaogpt.edge/.MainActivity
+          sleep 5
+          app_pid="$(adb -s emulator-5554 shell pidof org.iaogpt.edge || true)"
+          if [ -z "$app_pid" ]; then
+            echo "ANDROID_CLIENT_PROCESS_NOT_RUNNING"
+            adb -s emulator-5554 logcat -d -t 500 || true
+            false
+          fi
+          echo "Android client PID: $app_pid"
+          if adb -s emulator-5554 shell dumpsys activity services org.iaogpt.edge | grep -Fq "org.iaogpt.edge.EdgeNodeService"; then
+            echo "P2P service unexpectedly started without owner consent"
+            false
+          fi
+          if adb -s emulator-5554 logcat -d | grep -A 12 "FATAL EXCEPTION" | grep -Fq "Process: org.iaogpt.edge"; then
+            echo "ANDROID_CLIENT_CRASHED"
+            false
+          fi
+          if adb -s emulator-5554 logcat -d | grep -Fq "UnsatisfiedLinkError"; then
+            echo "ANDROID_NATIVE_LIBRARY_LOAD_FAILED"
+            false
+          fi
+          test -n "$IAO_ANDROID_GPT_MULTIADDR"
+          adb -s emulator-5554 install mobile/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          mkdir -p "$RUNNER_TEMP/iaogpt-android-diagnostics"
+          instrumentation_output="$(adb -s emulator-5554 shell am instrument -w -e provider_multiaddr "$IAO_ANDROID_GPT_MULTIADDR" org.iaogpt.edge.test/androidx.test.runner.AndroidJUnitRunner 2>&1)"
+          printf '%s\n' "$instrumentation_output" | tee "$RUNNER_TEMP/iaogpt-android-diagnostics/transcript.txt"
+          printf '%s' "$instrumentation_output" | grep -Fq "OK ("
+      - name: Capture emulator diagnostics
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/iaogpt-android-diagnostics"
+          {
+            echo "=== adb devices ==="
+            adb devices -l || true
+            echo "=== emulator and adb processes ==="
+            ps -eo pid,stat,comm,args | grep -E '[e]mulator|[a]db' || true
+            echo "=== memory ==="
+            free -h || true
+            echo "=== Android SDK disk ==="
+            df -h "$ANDROID_HOME" || true
+            echo "=== emulator launch logs ==="
+            if [ -f "$RUNNER_TEMP/iaogpt-emulator.log" ]; then
+              tail -n 200 "$RUNNER_TEMP/iaogpt-emulator.log"
+            fi
+            find "$HOME/.android" -type f \( -iname '*emulator*.log' -o -name 'emu-launch-params.txt' \) -print -exec tail -n 120 {} \; 2>/dev/null || true
+            echo "=== Python provider logs ==="
+            if [ -f "$RUNNER_TEMP/iaogpt-android-provider.log" ]; then
+              tail -n 120 "$RUNNER_TEMP/iaogpt-android-provider.log"
+            fi
+          } > "$RUNNER_TEMP/iaogpt-android-diagnostics/diagnostics.txt" 2>&1
+      - name: Upload emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-android-emulator-diagnostics
+          path: ${{ runner.temp }}/iaogpt-android-diagnostics/
+          if-no-files-found: warn
+          retention-days: 14

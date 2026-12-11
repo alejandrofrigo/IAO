@@ -7,74 +7,128 @@ from pathlib import Path
 
 MAX_PEERS = 64
 CAPABILITY = "llm.reasoning"
+OFFER_CAPABILITY = "edge.resource.offer"
+TRUTHY = {"1", "true", "yes", "on"}
+
+
+def _local_compute_limits() -> tuple[int, int] | None:
+    """Require a separate, explicit opt-in and operator-defined resource caps."""
+    if os.environ.get("IAO_LIBP2P_COMPUTE_CONSENT", "").strip().lower() not in TRUTHY:
+        return None
+    try:
+        cpu = int(os.environ.get("IAO_LIBP2P_COMPUTE_CPU_PERCENT", ""))
+        memory = int(os.environ.get("IAO_LIBP2P_COMPUTE_MEMORY_BYTES", ""))
+    except (TypeError, ValueError):
+        return None
+    if not 1 <= cpu <= 100 or not 1 <= memory <= (1 << 40):
+        return None
+    return cpu, memory
 
 
 def providers(*, report_path: Path | None = None) -> list[dict]:
-    """Expose only currently verified, consented peers advertising reasoning."""
-    if os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() not in {
-        "1", "true", "yes", "on",
-    }:
+    """Expose verified peers and fresh DHT hints; hints remain unverified."""
+    if os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() not in TRUTHY:
         return []
     state = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao")).expanduser()
     report_path = report_path or (
         state / "federation" / "libp2p" / "federation-report.json"
     )
-    if report_path.is_symlink() or not report_path.is_file():
-        return []
-    try:
-        if time.time() - report_path.stat().st_mtime > 900:
-            return []
-    except OSError:
-        return []
-    try:
-        import json
-        report = json.loads(report_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    if (not isinstance(report, dict)
-            or report.get("schema") != "IAOGPT_LIBP2P_FEDERATION_V1"
-            or report.get("local_consent_enabled") is not True
-            or not isinstance(report.get("peers"), list)):
-        return []
-    result = []
-    for peer in report["peers"][:MAX_PEERS]:
-        if (not isinstance(peer, dict)
-                or peer.get("status") != "PROTOCOL_VERIFIED"
-                or peer.get("consent") is not True
-                or CAPABILITY not in peer.get("negotiated_capabilities", [])
-                or not isinstance(peer.get("peer_id"), str)
-                or not isinstance(peer.get("multiaddrs"), list)
-                or not peer.get("multiaddrs")):
-            continue
-        lease = peer.get("lease_expires_at")
-        if (isinstance(lease, bool) or not isinstance(lease, (int, float))
-                or lease <= time.time()):
-            continue
+    result: list[dict] = []
+    seen_peers: set[str] = set()
+    report = {}
+    if not report_path.is_symlink() and report_path.is_file():
+        try:
+            if time.time() - report_path.stat().st_mtime <= 900:
+                import json
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            report = {}
+    if (isinstance(report, dict)
+            and report.get("schema") == "IAOGPT_LIBP2P_FEDERATION_V1"
+            and report.get("local_consent_enabled") is True
+            and isinstance(report.get("peers"), list)):
         from omega.libp2p_federation import is_public_dialable_multiaddr
-        addrs = [
-            item for item in peer["multiaddrs"]
-            if is_public_dialable_multiaddr(item, expected_peer_id=peer["peer_id"])
-        ]
-        if not addrs:
+        for peer in report["peers"][:MAX_PEERS]:
+            if (not isinstance(peer, dict)
+                    or peer.get("status") != "PROTOCOL_VERIFIED"
+                    or peer.get("consent") is not True
+                    or CAPABILITY not in set(peer.get("negotiated_capabilities", []))
+                    or not isinstance(peer.get("peer_id"), str)
+                    or not isinstance(peer.get("multiaddrs"), list)
+                    or not peer.get("multiaddrs")):
+                continue
+            peer_id = peer["peer_id"]
+            lease = peer.get("lease_expires_at")
+            if (peer_id in seen_peers
+                    or isinstance(lease, bool)
+                    or not isinstance(lease, (int, float))
+                    or lease <= time.time()):
+                continue
+            addrs = [
+                item for item in peer["multiaddrs"][:16]
+                if isinstance(item, str)
+                and is_public_dialable_multiaddr(
+                    item, expected_peer_id=peer_id,
+                )
+            ]
+            if not addrs:
+                continue
+            seen_peers.add(peer_id)
+            result.append({
+                "id": f"libp2p:{peer_id}:reasoning",
+                "peer_id": peer_id,
+                "multiaddrs": addrs[:8],
+                "model": "IAOGPT-native-reasoning",
+                "enabled": True,
+                "priority": 40,
+                "transport": "federation-libp2p",
+                "network_transport": "libp2p",
+                "discovery_status": "PROTOCOL_VERIFIED",
+                "negotiated_capabilities": [CAPABILITY],
+            })
+
+    from omega.libp2p_discovery import load_gpt_provider_candidates
+    candidate_path = state / "federation" / "libp2p" / "gpt-provider-candidates.json"
+    for peer in load_gpt_provider_candidates(candidate_path):
+        peer_id = peer["peer_id"]
+        if peer_id in seen_peers:
+            continue
+        seen_peers.add(peer_id)
+        # Bind every discovered dial address to the PeerID returned by the
+        # DHT. Bare IP/TCP addresses are incomplete libp2p dial targets, and
+        # a conflicting /p2p suffix must never be silently rewritten.
+        bound_addrs = []
+        for raw_addr in peer["multiaddrs"][:16]:
+            if not isinstance(raw_addr, str):
+                continue
+            if "/p2p/" in raw_addr:
+                if raw_addr.rsplit("/p2p/", 1)[-1] != peer_id:
+                    continue
+                bound_addrs.append(raw_addr)
+            else:
+                bound_addrs.append(raw_addr.rstrip("/") + "/p2p/" + peer_id)
+        if not bound_addrs:
             continue
         result.append({
-            "id": f"libp2p:{peer['peer_id']}:reasoning",
-            "peer_id": peer["peer_id"],
-            "multiaddrs": addrs[:8],
+            "id": f"libp2p:{peer_id}:discovered",
+            "peer_id": peer_id,
+            "multiaddrs": bound_addrs[:8],
             "model": "IAOGPT-native-reasoning",
             "enabled": True,
-            "priority": 40,
+            "priority": 50,
             "transport": "federation-libp2p",
             "network_transport": "libp2p",
+            "discovery_status": "DISCOVERED_UNVERIFIED",
+            "negotiated_capabilities": [],
         })
+        if len(result) >= MAX_PEERS:
+            break
     return result
 
 
 def request(provider: dict, messages: list[dict], timeout: float):
     """Send one bounded reasoning request over a mutually authenticated stream."""
-    if os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() not in {
-        "1", "true", "yes", "on",
-    }:
+    if os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() not in TRUTHY:
         raise RuntimeError("P2P_LOCAL_CONSENT_REQUIRED")
     import trio
     from multiaddr import Multiaddr
@@ -85,11 +139,16 @@ def request(provider: dict, messages: list[dict], timeout: float):
     from libp2p.tools.utils import info_from_p2p_addr
 
     from omega.federation_identity import load_or_create_key
-    from omega.libp2p_discovery import _load_or_create_identity, _state_dir
-    from omega.libp2p_federation import request_reasoning
+    from omega.libp2p_discovery import _load_or_create_identity
+    from omega.libp2p_gpt_client import request_admitted_reasoning
 
+    # Keep the outbound client identity in exactly the same durable state
+    # directory used by the persistent GPT daemon. Falling back to
+    # libp2p_discovery._state_dir() here split identities when IAO_STATE_DIR
+    # was unset (daemon: /var/lib/iao; client: repository/.state).
     state = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao")).expanduser()
-    p2p_state = _state_dir()
+    p2p_state = state / "federation" / "libp2p"
+    p2p_state.mkdir(parents=True, exist_ok=True)
     key_pair = _load_or_create_identity(
         p2p_state / "peer-identity.key",
         create_identity_from_seed, load_identity, save_identity,
@@ -114,12 +173,21 @@ def request(provider: dict, messages: list[dict], timeout: float):
     prompt = "\n\n".join(prompt_parts)[-15000:]
     if not prompt:
         raise ValueError("P2P_PROVIDER_PROMPT_EMPTY")
+    # Requesting remote reasoning does not authorize this node to donate
+    # CPU or memory. Provider-side compute consent is enforced by the peer.
+    local_capabilities = [CAPABILITY]
+
+    budget = min(max(float(timeout), 3.0), 60.0)
 
     async def exchange():
         host = new_host(key_pair=key_pair)
         async with host.run(listen_addrs=[]):
             last_error = None
+            deadline = trio.current_time() + budget
             for raw_addr in provider["multiaddrs"]:
+                remaining = deadline - trio.current_time()
+                if remaining <= 0:
+                    break
                 try:
                     address = raw_addr
                     if "/p2p/" in address:
@@ -131,17 +199,17 @@ def request(provider: dict, messages: list[dict], timeout: float):
                     info = info_from_p2p_addr(Multiaddr(address))
                     if str(info.peer_id) != peer_id:
                         continue
-                    with trio.fail_after(min(max(float(timeout), 3), 60)):
+                    with trio.fail_after(remaining):
                         host.get_peerstore().add_addrs(
                             info.peer_id, info.addrs, 300,
                         )
                         await host.connect(info)
-                        response = await request_reasoning(
-                            host, info.peer_id, app_key, [CAPABILITY],
+                        response = await request_admitted_reasoning(
+                            host, info.peer_id, app_key, local_capabilities,
                             prompt=prompt, model=provider["model"],
-                            capability=CAPABILITY, consent=True,
+                            consent=True,
                         )
-                    payload = response["response"]
+                    payload = response["reasoning"]["response"]
                     answer = payload.get("result")
                     if not isinstance(answer, str) or not answer.strip():
                         raise ValueError("P2P_REASONING_RESPONSE_EMPTY")

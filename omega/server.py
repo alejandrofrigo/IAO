@@ -60,10 +60,25 @@ def build_service(state_dir: Path, token_key: str, corpus_dir: Path, **kw: objec
     elif router_enabled or federated_router_enabled:
         from omega.llm_router import RouterModelAdapter
         kw["model_adapter"] = RouterModelAdapter(
-            fallback=adapter_from_env(dict(os.environ))
+            fallback=adapter_from_env(
+                dict(os.environ),
+                tool_registry=reg,
+                tool_audit=lambda event, fields: store.audit(
+                    "system", event, "knowledge.search", **fields,
+                ),
+            )
         )
     else:
-        kw.setdefault("model_adapter", adapter_from_env(dict(os.environ)))
+        kw.setdefault(
+            "model_adapter",
+            adapter_from_env(
+                dict(os.environ),
+                tool_registry=reg,
+                tool_audit=lambda event, fields: store.audit(
+                    "system", event, "knowledge.search", **fields,
+                ),
+            ),
+        )
     kw.setdefault(
         "device_authority",
         DeviceAuthority(
@@ -124,6 +139,30 @@ def build_service(state_dir: Path, token_key: str, corpus_dir: Path, **kw: objec
         kw["identity_rollback_anchor"] = anchor
         kw["identity_state_supplier"] = state_supplier
     return OmegaService(store, reg, token_key, **kw)  # type: ignore[arg-type]
+
+
+def start_persistent_gpt_node(state_dir: Path) -> threading.Thread:
+    """Start the opt-in inbound GPT peer using the API node's durable state."""
+    os.environ["IAO_STATE_DIR"] = str(state_dir.resolve())
+
+    def run_node() -> None:
+        try:
+            from omega.libp2p_gpt_node import main as run_gpt_node
+            run_gpt_node()
+        except Exception as exc:
+            # Keep the HTTP control plane alive; never log secrets or prompts.
+            sys.stderr.write(json.dumps({
+                "event": "libp2p_gpt_node_failed",
+                "error_type": type(exc).__name__,
+            }) + chr(10))
+
+    thread = threading.Thread(
+        target=run_node,
+        name="iaogpt-libp2p-gpt-node",
+        daemon=True,
+    )
+    thread.start()
+    return thread
 
 
 def make_handler(svc: OmegaService, fed_node: Node | None = None) -> type[BaseHTTPRequestHandler]:
@@ -402,6 +441,17 @@ def main() -> None:
         audit_fn=fed_ledger.append,
         served=served_caps,
     )
+    # The public GPT API and native libp2p GPT-serving daemon share one
+    # durable node state/identity. Start only with explicit operator consent.
+    # The daemon uses a direct local adapter, never the federated router.
+    if os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }:
+        start_persistent_gpt_node(state)
+        sys.stderr.write(json.dumps({
+            "event": "libp2p_gpt_node_starting",
+            "state_dir": str(state.resolve()),
+        }) + chr(10))
     fed_ledger.append(
         "system", "FEDERATION_NODE_READY", fed_node.node_id,
         capabilities=sorted(served_caps),

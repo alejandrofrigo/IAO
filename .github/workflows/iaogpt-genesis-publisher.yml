@@ -1,0 +1,35 @@
+name: IAOGPT external genesis publisher
+
+on:
+  pull_request:
+    paths:
+      - "tools/genesis/**"
+      - "tests/test_iaogpt_genesis_publisher.py"
+      - "pyproject.toml"
+      - ".github/workflows/iaogpt-genesis-publisher.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "tools/genesis/**"
+      - "tests/test_iaogpt_genesis_publisher.py"
+      - "pyproject.toml"
+
+permissions:
+  contents: read
+
+jobs:
+  genesis-publisher:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install project and genesis dependencies
+        run: python -m pip install -e ".[dev,genesis]"
+      - name: Compile publisher
+        run: python -m py_compile tools/genesis/iaogpt_genesis.py
+      - name: Run genesis contract tests
+        run: python -m pytest -q tests/test_iaogpt_genesis_publisher.py
