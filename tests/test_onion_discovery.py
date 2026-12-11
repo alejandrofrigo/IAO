@@ -98,7 +98,7 @@ def test_rejects_tampered_signature_and_expired_manifest():
     key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
     manifest = signed_manifest(key)
     manifest["protocols"] = ["/attacker/protocol"]
-    with pytest.raises(ValueError, match="ONION_KEY_MISMATCH"):
+    with pytest.raises(ValueError, match="SIGNATURE_INVALID"):
         verify_peer_manifest(manifest, expected_network_id="a" * 64)
     expired = signed_manifest(key, now=1)
     with pytest.raises(ValueError, match="LEASE"):
@@ -139,7 +139,7 @@ def test_manifest_signature_binds_the_announced_onion_endpoint():
         encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw
     )
     manifest["onion_url"] = f"https://{onion_address(other_public)}.onion/iaogpt/manifest"
-    with pytest.raises(ValueError, match="SIGNATURE"):
+    with pytest.raises(ValueError, match="ONION_KEY_MISMATCH"):
         verify_peer_manifest(manifest, expected_network_id="a" * 64)
 
 
