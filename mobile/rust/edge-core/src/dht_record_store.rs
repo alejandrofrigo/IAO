@@ -437,7 +437,7 @@ impl kad::store::RecordStore for DurableRecordStore {
             .filter(|(existing, _)| existing == &key)
             .count();
         if is_new && count >= MAX_PROVIDERS_PER_KEY {
-            return Ok(());
+            return Err(kad::store::Error::MaxProvidedKeys);
         }
         if is_new && self.providers.len() >= MAX_PROVIDER_ENTRIES {
             return Err(kad::store::Error::MaxProvidedKeys);
@@ -624,6 +624,44 @@ mod tests {
             )),
             Err(kad::store::Error::ValueTooLarge)
         ));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn provider_fanout_limit_reports_rejected_records() {
+        let path = path("provider-fanout-limit");
+        let local_peer = test_peer();
+        let mut store = DurableRecordStore::open(&path, local_peer).unwrap();
+        let key = b"bounded-provider-fanout".to_vec();
+
+        for seed_value in 1u8..=(MAX_PROVIDERS_PER_KEY as u8) {
+            let mut seed = [seed_value; 32];
+            let provider = libp2p::identity::Keypair::ed25519_from_bytes(&mut seed)
+                .unwrap()
+                .public()
+                .to_peer_id();
+            store
+                .add_provider(kad::ProviderRecord::new(key.clone(), provider, Vec::new()))
+                .unwrap();
+        }
+
+        let mut overflow_seed = [99u8; 32];
+        let overflow_provider = libp2p::identity::Keypair::ed25519_from_bytes(&mut overflow_seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        assert!(matches!(
+            store.add_provider(kad::ProviderRecord::new(
+                key.clone(),
+                overflow_provider,
+                Vec::new()
+            )),
+            Err(kad::store::Error::MaxProvidedKeys)
+        ));
+        assert_eq!(
+            store.providers(&kad::RecordKey::new(&key)).len(),
+            MAX_PROVIDERS_PER_KEY
+        );
         let _ = fs::remove_file(path);
     }
 
