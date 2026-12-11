@@ -58,12 +58,23 @@ class FederatedGptConversationTest {
             "IAOGPT Android UI did not appear; foreground package=" + device.currentPackageName,
             device.wait(Until.hasObject(By.textContains("nodo móvil descentralizado")), 30_000)
         )
-        val scroll = UiScrollable(UiSelector().scrollable(true)).setAsVerticalList()
-        assertTrue(
-            "EXPLICIT_NETWORK_CONSENT_BUTTON_MISSING",
-            scroll.scrollIntoView(UiSelector().text("Aceptar participación de solo red P2P"))
-        )
-        device.findObject(By.text("Aceptar participación de solo red P2P")).click()
+        val consentLabel = "Aceptar participación de solo red P2P"
+        var consentButton = device.findObject(By.text(consentLabel))
+        var consentScrollAttempts = 0
+        while (consentButton == null && consentScrollAttempts < 12) {
+            device.swipe(
+                device.displayWidth / 2,
+                device.displayHeight * 3 / 4,
+                device.displayWidth / 2,
+                device.displayHeight / 4,
+                30,
+            )
+            device.waitForIdle()
+            consentButton = device.findObject(By.text(consentLabel))
+            consentScrollAttempts += 1
+        }
+        assertTrue("EXPLICIT_NETWORK_CONSENT_BUTTON_MISSING", consentButton != null)
+        consentButton!!.click()
         assertTrue(
             "EXPLICIT_SIGNED_NETWORK_CONSENT_NOT_PERSISTED",
             device.wait(Until.hasObject(By.textContains("Consentimiento de red aceptado explícitamente")), 15_000)
