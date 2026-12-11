@@ -205,3 +205,15 @@ def test_candidate_inventory_preserves_active_admission_across_discovery_cycles(
     assert saved["admission_status"] == "ACTIVE_LIMITED"
     assert saved["federation_node_id"] == "f" * 64
     assert saved["admitted_at"] == 101
+
+
+
+def test_rejects_unsafe_registry_path_and_boolean_manifest_version():
+    host = onion_address(bytes(range(32))) + ".onion"
+    with pytest.raises(ValueError, match="V3"):
+        validate_onion_url(f"https://{host}/registry%0d%0aHost:evil")
+    key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    manifest = signed_manifest(key)
+    manifest["version"] = True
+    with pytest.raises(ValueError, match="POLICY"):
+        verify_peer_manifest(manifest, expected_network_id="a" * 64)
