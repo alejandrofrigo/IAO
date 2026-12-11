@@ -1,0 +1,47 @@
+name: IAO persistent worker contract
+
+on:
+  pull_request:
+    paths:
+      - "omega/**"
+      - "tests/**"
+      - "docs/operations/persistent-worker-deployment.md"
+      - ".github/workflows/persistent-worker-contract.yml"
+  push:
+    branches:
+      - "feat/**"
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Compile worker modules
+        run: python -m compileall -q omega
+      - name: Validate deployment contract
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("docs/operations/persistent-worker-deployment.md")
+          text = p.read_text(encoding="utf-8")
+          required = [
+              "BLOCKED_HOST_REQUIRED",
+              "GitHub Actions",
+              "primary-device authorization",
+              "idempotent",
+              "checkpoint",
+              "heartbeat",
+              "redacted",
+          ]
+          missing = [item for item in required if item not in text]
+          if missing:
+              raise SystemExit(f"missing contract markers: {missing}")
+          print("IAO_PERSISTENT_WORKER_CONTRACT_VERIFIED")
+          PY
