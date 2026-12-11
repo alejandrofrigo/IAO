@@ -444,6 +444,32 @@ impl EdgeNode {
     fn request_peer(&self, peer_id: String, request_json: String) -> Result<String, EdgeNodeError> {
         let request: serde_json::Value =
             serde_json::from_str(&request_json).map_err(|_| EdgeNodeError::DialFailed)?;
+
+        // A successful dial command or a non-zero connection counter does not
+        // prove that this particular peer has completed Noise authentication.
+        // Wait for the exact PeerID before opening the request-response stream;
+        // otherwise the first challenge can race connection establishment and
+        // fail even though the peer becomes reachable moments later.
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            let connected = self
+                .state
+                .lock()
+                .map_err(|_| EdgeNodeError::DialFailed)?
+                .connected_peer_ids
+                .lock()
+                .map_err(|_| EdgeNodeError::DialFailed)?
+                .iter()
+                .any(|connected_peer| connected_peer == &peer_id);
+            if connected {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(EdgeNodeError::DialFailed);
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
         let tx = {
             let state = self.state.lock().map_err(|_| EdgeNodeError::DialFailed)?;
             state.command_tx.clone().ok_or(EdgeNodeError::NotRunning)?
@@ -1317,7 +1343,12 @@ async fn run_swarm(
                     Some(HostCommand::Bootstrap(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) {
                             let canonical = address.to_string();
-                            if !bootstrap_addresses.contains(&canonical) && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS {
+                            // Keep private/loopback hints usable for this live
+                            // session, but never write them to the durable cache.
+                            if is_persistable_bootstrap_address(&canonical)
+                                && !bootstrap_addresses.contains(&canonical)
+                                && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS
+                            {
                                 bootstrap_addresses.push(canonical.clone());
                                 if let Some(path) = peer_cache_path.as_ref() {
                                     let _ = persist_bootstrap_address(path, &canonical);
