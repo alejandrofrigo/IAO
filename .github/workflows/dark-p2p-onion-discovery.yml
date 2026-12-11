@@ -1,0 +1,32 @@
+name: IAOGPT Dark-P2P onion discovery contracts
+
+on:
+  pull_request:
+    paths:
+      - "omega/onion_discovery.py"
+      - "tests/test_onion_discovery.py"
+      - ".github/workflows/dark-p2p-onion-discovery.yml"
+      - "pyproject.toml"
+  push:
+    branches: [main]
+    paths:
+      - "omega/onion_discovery.py"
+      - "tests/test_onion_discovery.py"
+      - ".github/workflows/dark-p2p-onion-discovery.yml"
+      - "pyproject.toml"
+
+permissions:
+  contents: read
+
+jobs:
+  onion-discovery-contracts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -e ".[dev,tor]"
+      - run: python -m py_compile omega/onion_discovery.py
+      - run: python -m pytest -q tests/test_onion_discovery.py
