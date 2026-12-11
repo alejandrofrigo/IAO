@@ -1068,6 +1068,23 @@ fn persist_bootstrap_address(path: &PathBuf, address: &str) -> bool {
     fs::rename(&temp_path, path).is_ok()
 }
 
+/// Register an explicitly dialed, PeerID-bound address with Kademlia.
+/// A Noise connection alone does not populate the DHT routing table;
+/// Kademlia needs the transport address to route provider announcements.
+fn add_explicit_dht_peer_address(swarm: &mut Swarm<EdgeBehaviour>, address: &Multiaddr) -> bool {
+    let canonical = address.to_string();
+    let Some((transport, peer_text)) = canonical.rsplit_once("/p2p/") else {
+        return false;
+    };
+    let (Ok(peer_id), Ok(transport_address)) =
+        (PeerId::from_str(peer_text), Multiaddr::from_str(transport))
+    else {
+        return false;
+    };
+    swarm.behaviour_mut().dht.add_address(&peer_id, transport_address);
+    let _ = swarm.behaviour_mut().dht.bootstrap();
+    true
+}
 fn shard_provider_key(manifest_id: &str, shard_index: u32) -> String {
     format!("/iao/shard/{manifest_id}/{shard_index}")
 }
@@ -1239,7 +1256,10 @@ async fn run_swarm(
                         }
                     }
                     Some(HostCommand::Dial(address)) => {
-                        if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
+                        if let Ok(address) = Multiaddr::from_str(&address) {
+                            let _ = add_explicit_dht_peer_address(&mut swarm, &address);
+                            let _ = swarm.dial(address);
+                        }
                     }
                     Some(HostCommand::Bootstrap(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) {
@@ -1361,7 +1381,10 @@ async fn run_swarm(
                 match command {
                     Some(HostCommand::Stop) | None => break,
                     Some(HostCommand::Dial(address)) => {
-                        if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
+                        if let Ok(address) = Multiaddr::from_str(&address) {
+                            let _ = add_explicit_dht_peer_address(&mut swarm, &address);
+                            let _ = swarm.dial(address);
+                        }
                     }
                     Some(HostCommand::Bootstrap(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) {
