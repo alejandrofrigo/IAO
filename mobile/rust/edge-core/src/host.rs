@@ -1631,6 +1631,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn external_offer_dial_policy_requires_public_ip_literals() {
+        let mut seed = [44u8; 32];
+        let peer = identity::Keypair::ed25519_from_bytes(&mut seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let public_ip = format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer}");
+        let private_ip = format!("/ip4/10.0.0.8/tcp/4001/p2p/{peer}");
+        let dns = format!("/dns4/peer.example/tcp/4001/p2p/{peer}");
+        assert!(is_direct_public_ip_bootstrap_address(&public_ip));
+        assert!(!is_direct_public_ip_bootstrap_address(&private_ip));
+        assert!(!is_direct_public_ip_bootstrap_address(&dns));
+    }
+
     #[cfg(feature = "server-node")]
     #[test]
     fn standalone_server_node_participates_as_a_kademlia_server() {
