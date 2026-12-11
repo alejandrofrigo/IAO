@@ -37,5 +37,5 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -r /etc/iaogpt-runner/runner.env
-          echo "PERSISTENT_RUNNER_CONFIGURATION=PASS"
+          test -x /opt/iaogpt-runner/run.sh
+          echo "PERSISTENT_RUNNER_INSTALLATION_PRESENT=PASS"
