@@ -1645,13 +1645,14 @@ mod tests {
         let address =
             Multiaddr::from_str(&format!("/ip4/127.0.0.1/tcp/41001/p2p/{remote_peer}")).unwrap();
         assert!(add_explicit_dht_peer_address(&mut swarm, &address));
+        let routing_key = kad::KBucketKey::from(remote_peer);
         let closest = swarm
             .behaviour_mut()
             .dht
-            .get_closest_local_peers(&kad::RecordKey::new(b"provider-routing-test"))
-            .map(|peer| peer.to_string())
+            .get_closest_local_peers(&routing_key)
+            .map(|key| *key.preimage())
             .collect::<Vec<_>>();
-        assert!(closest.contains(&remote_peer.to_string()));
+        assert!(closest.contains(&remote_peer));
     }
     #[test]
     fn configured_bootstrap_parser_rejects_invalid_and_deduplicates_hints() {
