@@ -37,6 +37,34 @@ def signed_manifest(key: Ed25519PrivateKey, *, now: int | None = None) -> dict:
     return {**body, "signature": key.sign(DOMAIN + canonical_json(body)).hex()}
 
 
+def test_peer_id_uses_canonical_libp2p_ed25519_inline_public_key():
+    public = bytes(range(32))
+    # Identity multihash: 0x00 + protobuf length 36 + Ed25519 PublicKey protobuf.
+    expected_payload = bytes([0x00, 0x24, 0x08, 0x01, 0x12, 0x20]) + public
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    number = int.from_bytes(expected_payload, "big")
+    encoded = ""
+    while number:
+        number, remainder = divmod(number, 58)
+        encoded = alphabet[remainder] + encoded
+    expected = encoded
+    assert libp2p_ed25519_peer_id(public) == expected
+
+
+def test_manifest_rejects_onion_host_not_derived_from_signing_key():
+    key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    other = Ed25519PrivateKey.from_private_bytes(bytes(range(1, 33)))
+    manifest = signed_manifest(key)
+    other_public = other.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw
+    )
+    manifest["onion_url"] = f"https://{onion_address(other_public)}.onion/iaogpt/manifest"
+    body = {name: value for name, value in manifest.items() if name != "signature"}
+    manifest["signature"] = key.sign(DOMAIN + canonical_json(body)).hex()
+    with pytest.raises(ValueError, match="ONION_KEY_MISMATCH"):
+        verify_peer_manifest(manifest, expected_network_id="a" * 64)
+
+
 def test_validates_onion_v3_checksum_and_version():
     address = onion_address(bytes(range(32)))
     assert valid_onion_v3(address)
