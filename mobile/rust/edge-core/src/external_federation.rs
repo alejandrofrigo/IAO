@@ -465,6 +465,32 @@ mod tests {
     }
 
     #[test]
+    fn tor_offer_address_is_bound_to_the_signing_peer_id() {
+        let mut seed = vec![23; 32];
+        let peer = identity::Keypair::ed25519_from_bytes(&mut seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let address = format!("tor://{}.onion/{peer}", "a".repeat(56));
+        let signed = create_external_peer_offer(
+            vec![23; 32],
+            "linux".into(),
+            "libp2p/0.56".into(),
+            vec![address],
+            vec!["knowledge.search".into()],
+            true,
+            0,
+            false,
+            false,
+            100,
+            200,
+            "ef".repeat(32),
+        )
+        .unwrap();
+        assert!(verify_external_peer_offer(signed, 150));
+    }
+
+    #[test]
     fn signed_offer_verifies_and_expires() {
         let signed = offer();
         assert!(verify_external_peer_offer(signed.clone(), 150));
