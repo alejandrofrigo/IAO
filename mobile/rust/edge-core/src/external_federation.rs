@@ -10,7 +10,7 @@ use std::{
     str::FromStr,
 };
 
-const DOMAIN: &[u8] = b"IAOGPT-EXTERNAL-PEER-OFFER-V1\\0";
+const DOMAIN: &[u8] = b"IAOGPT-EXTERNAL-PEER-OFFER-V1\0";
 const MAX_TTL: i64 = 7 * 24 * 60 * 60;
 const MAX_OFFERS: usize = 512;
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
