@@ -47,7 +47,7 @@ def test_peer_id_uses_canonical_libp2p_ed25519_inline_public_key():
     while number:
         number, remainder = divmod(number, 58)
         encoded = alphabet[remainder] + encoded
-    expected = encoded
+    expected = "1" + encoded
     assert libp2p_ed25519_peer_id(public) == expected
 
 
