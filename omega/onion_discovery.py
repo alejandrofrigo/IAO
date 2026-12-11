@@ -335,6 +335,24 @@ class OnionCandidateStore:
 
 
 
+def _build_http_request(method: str, hostname: str, path: str,
+                        payload: dict[str, Any] | None = None) -> bytes:
+    """Build a minimal HTTP/1.1 request with real CRLF delimiters."""
+    if method not in {"GET", "POST"} or not path.startswith("/") or "\\r" in path or "\\n" in path:
+        raise ValueError("ONION_HTTP_REQUEST_TARGET_INVALID")
+    body = canonical_json(payload) if payload is not None else b""
+    headers = [
+        f"{method} {path} HTTP/1.1",
+        f"Host: {hostname}",
+        "Accept: application/json",
+        "Connection: close",
+        "User-Agent: IAOGPT-Dark-P2P/1",
+    ]
+    if payload is not None:
+        headers.extend(["Content-Type: application/json", f"Content-Length: {len(body)}"])
+    return ("\\r\\n".join(headers) + "\\r\\n\\r\\n").encode("ascii") + body
+
+
 def _tor_json_request(url: str, *, method: str = "GET", payload: dict[str, Any] | None = None,
                       socks_host: str = "127.0.0.1", socks_port: int = 9050,
                       timeout: float = 15.0) -> dict[str, Any]:
@@ -349,16 +367,8 @@ def _tor_json_request(url: str, *, method: str = "GET", payload: dict[str, Any] 
     try:
         raw.connect((parsed.hostname, 443))
         secure = ssl.create_default_context().wrap_socket(raw, server_hostname=parsed.hostname)
-        body = canonical_json(payload) if payload is not None else b""
-        headers = (
-            f"{method} {parsed.path or '/'} HTTP/1.1\\r\\n"
-            f"Host: {parsed.hostname}\\r\\nAccept: application/json\\r\\n"
-            "Connection: close\\r\\nUser-Agent: IAOGPT-Dark-P2P/1\\r\\n"
-        )
-        if payload is not None:
-            headers += "Content-Type: application/json\\r\\n"
-            headers += f"Content-Length: {len(body)}\\r\\n"
-        secure.sendall(headers.encode("ascii") + b"\\r\\n" + body)
+        request = _build_http_request(method, parsed.hostname, parsed.path or "/", payload)
+        secure.sendall(request)
         response = http.client.HTTPResponse(secure)
         response.begin()
         if response.status != 200 or response.getheader("Location"):
