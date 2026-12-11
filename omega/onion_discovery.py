@@ -237,6 +237,8 @@ class OnionCandidateStore:
             **({"federation_node_id": previous["federation_node_id"], "admitted_at": previous["admitted_at"]}
                if same_identity and prior_status == "ACTIVE_LIMITED"
                and "federation_node_id" in previous and "admitted_at" in previous else {}),
+            **({"revoked_at": previous["revoked_at"]}
+               if same_identity and prior_status == "REVOKED" and "revoked_at" in previous else {}),
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd, temporary = tempfile.mkstemp(prefix=".onion-candidates-", dir=str(self.path.parent))
