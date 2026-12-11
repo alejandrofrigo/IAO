@@ -1,42 +1,22 @@
-name: Publish IAO Pages
+name: IAOGPT public web deployment disabled - Dark-P2P only
+
+# Public GitHub Pages is not an IAOGPT runtime or discovery transport.
+# This guard intentionally performs no build, upload, or deployment.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
-  pages: write
-  id-token: write
-concurrency:
-  group: pages
-  cancel-in-progress: true
+
 jobs:
-  build:
+  public-deployment-guard:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
-      - name: Prepare site
+      - name: Assert public web publishing is disabled
         run: |
-          test -f web/index.html
-          mkdir -p _site
-          cp -a web/. _site/
-      - name: Configure validated API origin
-        env:
-          IAO_API_BASE_URL: ${{ vars.IAO_API_BASE_URL }}
-        run: python tools/configure_pages_api.py --output _site/api-config.js
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-  deploy:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    needs: build
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          echo "PUBLIC_WEB_DEPLOYMENT=DISABLED"
+          echo "IAOGPT runtime transport is Tor v3 onion / authorized P2P only."
