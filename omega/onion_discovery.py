@@ -6,6 +6,7 @@ manifests with federation_open=true become handshake-eligible candidates only.
 """
 from __future__ import annotations
 
+import argparse
 import base64
 import hashlib
 import http.client
@@ -264,3 +265,64 @@ def discover_open_onion_peers(registries: list[str], store: OnionCandidateStore,
         "membership_granted": False,
         "scope": "VOLUNTARY_PUBLIC_ONION_REGISTRIES_ONLY",
     }
+
+
+
+def run_discovery_loop(*, registries: list[str], expected_network_id: str,
+                       state_path: str | Path, interval: int = 300,
+                       socks_host: str = "127.0.0.1", socks_port: int = 9050) -> None:
+    """Persistent discovery supervisor; admission remains a separate handshake."""
+    if not isinstance(interval, int) or isinstance(interval, bool) or not 60 <= interval <= 86400:
+        raise ValueError("ONION_DISCOVERY_INTERVAL_INVALID")
+    store = OnionCandidateStore(state_path)
+    while True:
+        try:
+            result = discover_open_onion_peers(
+                registries, store, expected_network_id=expected_network_id,
+                socks_host=socks_host, socks_port=socks_port,
+            )
+            print(json.dumps({
+                "component": "iaogpt-dark-p2p-onion-discovery",
+                "status": "CYCLE_COMPLETE",
+                "discovered_count": result["discovered_count"],
+                "admitted_count": result["admitted_count"],
+                "registry_count": result["registry_count"],
+                "errors": result["errors"],
+                "membership_granted": False,
+            }, sort_keys=True), flush=True)
+        except Exception as exc:
+            print(json.dumps({
+                "component": "iaogpt-dark-p2p-onion-discovery",
+                "status": "CYCLE_FAILED",
+                "error": type(exc).__name__,
+                "membership_granted": False,
+            }, sort_keys=True), flush=True)
+        time.sleep(interval)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--registry", action="append", default=[])
+    parser.add_argument("--interval", type=int, default=int(os.getenv("IAOGPT_ONION_DISCOVERY_INTERVAL", "300")))
+    parser.add_argument("--state-file", default=os.getenv(
+        "IAOGPT_ONION_DISCOVERY_STATE", "/var/lib/iaogpt/onion-candidates.json"
+    ))
+    parser.add_argument("--socks-host", default=os.getenv("IAOGPT_TOR_SOCKS_HOST", "127.0.0.1"))
+    parser.add_argument("--socks-port", type=int, default=int(os.getenv("IAOGPT_TOR_SOCKS_PORT", "9050")))
+    args = parser.parse_args()
+    registries = args.registry or [
+        item.strip() for item in os.getenv("IAOGPT_ONION_REGISTRIES", "").split(",") if item.strip()
+    ]
+    expected_network_id = os.getenv("IAOGPT_NETWORK_ID", "")
+    if not registries or not re.fullmatch(r"[a-f0-9]{64}", expected_network_id):
+        parser.error("configure --registry/IAOGPT_ONION_REGISTRIES and IAOGPT_NETWORK_ID")
+    run_discovery_loop(
+        registries=registries, expected_network_id=expected_network_id,
+        state_path=args.state_file, interval=args.interval,
+        socks_host=args.socks_host, socks_port=args.socks_port,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
