@@ -336,8 +336,11 @@ impl EdgeNode {
             .map_err(|_| EdgeNodeError::DialFailed)?
             .as_ref()
         {
-            if !persist_bootstrap_address(path, &canonical) {
-                return Err(EdgeNodeError::DialFailed);
+            // Loopback/private addresses may be used for an explicit one-shot
+            // dial (tests and local transports), but must never poison the
+            // durable public bootstrap cache.
+            if is_persistable_bootstrap_address(&canonical) {
+                let _ = persist_bootstrap_address(path, &canonical);
             }
         }
         command_tx
@@ -923,7 +926,9 @@ fn parse_bootstrap_addresses(raw: &str) -> Vec<String> {
         let Some(canonical) = canonical_bootstrap_address(candidate) else {
             continue;
         };
-        if !result.contains(&canonical) && result.len() < MAX_CACHED_BOOTSTRAP_PEERS {
+        if is_persistable_bootstrap_address(&canonical)
+            && !result.contains(&canonical)
+            && result.len() < MAX_CACHED_BOOTSTRAP_PEERS {
             result.push(canonical);
         }
     }
@@ -1511,10 +1516,19 @@ mod tests {
         ))
     }
 
+    fn build_test_swarm(seed: Vec<u8>, path: PathBuf) -> Result<Swarm<EdgeBehaviour>, ()> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| ())?;
+        let _guard = runtime.enter();
+        build_swarm(seed, path)
+    }
+
     #[test]
     fn swarm_uses_an_iaogpt_specific_kademlia_protocol() {
         let swarm =
-            build_swarm(vec![17u8; 32], test_dht_store_path()).expect("valid test identity");
+            build_test_swarm(vec![17u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(
             swarm.behaviour().dht.protocol_names(),
             &[StreamProtocol::new("/iaogpt/kad/1.0.0")]
@@ -1525,7 +1539,7 @@ mod tests {
     #[test]
     fn standalone_server_node_participates_as_a_kademlia_server() {
         let swarm =
-            build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
+            build_test_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Server);
     }
 
@@ -1954,8 +1968,8 @@ mod tests {
 
     #[test]
     fn libp2p_identity_is_stable_for_the_same_owner_seed() {
-        let first = build_swarm(vec![9; 32], test_dht_store_path()).expect("first Swarm");
-        let second = build_swarm(vec![9; 32], test_dht_store_path()).expect("second Swarm");
+        let first = build_test_swarm(vec![9; 32], test_dht_store_path()).expect("first Swarm");
+        let second = build_test_swarm(vec![9; 32], test_dht_store_path()).expect("second Swarm");
         assert_eq!(first.local_peer_id(), second.local_peer_id());
     }
 
