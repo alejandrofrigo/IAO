@@ -1345,8 +1345,17 @@ async fn run_swarm(
                     }
                     Some(HostCommand::Bootstrap(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) {
-                            let canonical = address.to_string();
-                            if !bootstrap_addresses.contains(&canonical) && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS {
+                            // Persistent bootstrap entries must pass the same
+                            // canonical PeerID and globally-routable-address checks
+                            // as environment and discovered-peer sources.
+                            let Some(canonical) = canonical_bootstrap_address(&address.to_string())
+                                .filter(|value| is_persistable_bootstrap_address(value))
+                            else {
+                                continue;
+                            };
+                            if !bootstrap_addresses.contains(&canonical)
+                                && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS
+                            {
                                 bootstrap_addresses.push(canonical.clone());
                                 if let Some(path) = peer_cache_path.as_ref() {
                                     let _ = persist_bootstrap_address(path, &canonical);
@@ -1362,7 +1371,9 @@ async fn run_swarm(
                                     }
                                 }
                             }
-                            let _ = swarm.dial(address);
+                            if let Ok(address) = Multiaddr::from_str(&canonical) {
+                                let _ = swarm.dial(address);
+                            }
                         }
                     }
                     Some(HostCommand::EnableRelay(address)) => {
