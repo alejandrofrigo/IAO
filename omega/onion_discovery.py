@@ -44,7 +44,7 @@ def valid_onion_v3(host: str) -> bool:
     if not isinstance(host, str) or not ONION_RE.fullmatch(host):
         return False
     try:
-        decoded = base64.b32decode(host.upper() + ".ONION".replace(".", ""), casefold=True)
+        decoded = base64.b32decode(host.upper(), casefold=True)
     except Exception:
         return False
     if len(decoded) != 35:
