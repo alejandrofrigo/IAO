@@ -138,6 +138,7 @@ class MainActivity : Activity() {
             isChecked = false
         }
         val peerAddress = EditText(this).apply {
+            contentDescription = "iaogpt-peer-address"
             hint = "Multiaddress P2P (/ip4/.../p2p/...) o Tor tor://<v3-onion>.onion/<PeerID> (Orbot SOCKS5 127.0.0.1:9050 activo)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine(true)
@@ -149,6 +150,7 @@ class MainActivity : Activity() {
             textSize = 19f
         }
         val gptPrompt = EditText(this).apply {
+            contentDescription = "iaogpt-gpt-prompt"
             hint = "Escribe un mensaje para el nodo GPT remoto"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 2
