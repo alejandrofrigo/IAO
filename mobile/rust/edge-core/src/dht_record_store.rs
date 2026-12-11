@@ -157,9 +157,6 @@ impl DurableRecordStore {
                 .get("addresses")
                 .and_then(Value::as_array)
                 .ok_or_else(|| invalid_data("DHT_STORE_PROVIDER_ADDRESSES_INVALID"))?;
-            if address_values.len() > 16 {
-                return Err(invalid_data("DHT_STORE_PROVIDER_ADDRESS_LIMIT"));
-            }
             let mut addresses = Vec::with_capacity(address_values.len());
             for value in address_values {
                 let text = value
@@ -170,6 +167,7 @@ impl DurableRecordStore {
                         .map_err(|_| invalid_data("DHT_STORE_PROVIDER_ADDRESS_INVALID"))?,
                 );
             }
+            validate_provider_addresses(&provider, &addresses)?;
             let record = kad::ProviderRecord {
                 key: kad::RecordKey::new(&key),
                 provider: provider.clone(),
@@ -292,6 +290,26 @@ fn validate_record(key: &[u8], value: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+fn validate_provider_addresses(
+    provider: &PeerId,
+    addresses: &[Multiaddr],
+) -> std::io::Result<()> {
+    if addresses.len() > 16 {
+        return Err(invalid_data("DHT_STORE_PROVIDER_ADDRESS_LIMIT"));
+    }
+    for address in addresses {
+        if address.to_vec().len() > 2_048 {
+            return Err(invalid_data("DHT_STORE_PROVIDER_ADDRESS_TOO_LARGE"));
+        }
+        if let Some(libp2p::multiaddr::Protocol::P2p(address_peer)) = address.iter().last() {
+            if address_peer != *provider {
+                return Err(invalid_data("DHT_STORE_PROVIDER_IDENTITY_MISMATCH"));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn record_size(record: &kad::Record) -> usize {
     record.key.to_vec().len().saturating_add(record.value.len())
 }
@@ -388,7 +406,10 @@ impl kad::store::RecordStore for DurableRecordStore {
 
     fn add_provider(&mut self, mut record: kad::ProviderRecord) -> Result<(), kad::store::Error> {
         let key = record.key.to_vec();
-        if key.is_empty() || key.len() > MAX_KEY_BYTES || record.addresses.len() > 16 {
+        if key.is_empty()
+            || key.len() > MAX_KEY_BYTES
+            || validate_provider_addresses(&record.provider, &record.addresses).is_err()
+        {
             return Err(kad::store::Error::ValueTooLarge);
         }
         self.prune_expired();
@@ -556,6 +577,42 @@ mod tests {
             )),
             Err(kad::store::Error::ValueTooLarge)
         ));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn provider_addresses_are_bounded_and_bound_to_the_provider_identity() {
+        let path = path("provider-address-validation");
+        let peer = test_peer();
+        let other = {
+            let mut seed = [74u8; 32];
+            libp2p::identity::Keypair::ed25519_from_bytes(&mut seed)
+                .unwrap()
+                .public()
+                .to_peer_id()
+        };
+        let mut store = DurableRecordStore::open(&path, peer).unwrap();
+        let mismatched = format!("/ip4/8.8.8.8/tcp/4001/p2p/{other}")
+            .parse::<Multiaddr>()
+            .unwrap();
+        let mut record = kad::ProviderRecord::new(b"provider-key".to_vec(), peer, vec![mismatched]);
+        assert!(matches!(
+            store.add_provider(record.clone()),
+            Err(kad::store::Error::ValueTooLarge)
+        ));
+
+        record.addresses = vec![
+            format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer}")
+                .parse::<Multiaddr>()
+                .unwrap()
+        ];
+        store.add_provider(record).unwrap();
+        drop(store);
+        let reopened = DurableRecordStore::open(&path, peer).unwrap();
+        assert_eq!(
+            reopened.providers(&kad::RecordKey::new(b"provider-key")).len(),
+            1
+        );
         let _ = fs::remove_file(path);
     }
 
