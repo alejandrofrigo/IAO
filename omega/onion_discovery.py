@@ -81,13 +81,21 @@ def validate_onion_url(value: str) -> urllib.parse.SplitResult:
         port = parsed.port or 443
     except ValueError as exc:
         raise ValueError("ONION_URL_PORT_INVALID") from exc
-    if (parsed.scheme != "https" or not parsed.hostname or not parsed.hostname.endswith(".onion")
-            or not valid_onion_v3(parsed.hostname[:-6]) or port != 443
-            or parsed.username or parsed.password or parsed.query or parsed.fragment
-            or not parsed.path.startswith("/") or parsed.path.startswith("//")
-            or not re.fullmatch(r"/[A-Za-z0-9._~!            or parsed.username or parsed.password or parsed.query or parsed.fragment
-            or not parsed.path.startswith("/") or parsed.path.startswith("//")):'()*+,;=:@%/-]*", parsed.path)
-            or re.search(r"%(?![0-9A-Fa-f]{2})", parsed.path)):
+    if ((
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or not parsed.hostname.endswith(".onion")
+        or not valid_onion_v3(parsed.hostname[:-6])
+        or port != 443
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+        or not parsed.path.startswith("/")
+        or parsed.path.startswith("//")
+        or not re.fullmatch(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*", parsed.path)
+        or re.search(r"%(?![0-9A-Fa-f]{2})", parsed.path)
+    )):
         raise ValueError("ONION_URL_MUST_BE_HTTPS_V3")
     return parsed
 
