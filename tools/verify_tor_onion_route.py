@@ -23,6 +23,16 @@ def _node_id(public_raw: bytes) -> str:
     return hashlib.sha256(public_raw).hexdigest()[:16]
 
 
+def _recv_exact(sock: socket.socket, size: int) -> bytes:
+    chunks = bytearray()
+    while len(chunks) < size:
+        part = sock.recv(size - len(chunks))
+        if not part:
+            raise ConnectionError("TOR_SOCKS_TRUNCATED_REPLY")
+        chunks.extend(part)
+    return bytes(chunks)
+
+
 def verify_onion_tcp_route(
     socks_host: str, socks_port: int, onion_hostname: str, onion_port: int = 4001,
     *, timeout: float = 20.0,
@@ -38,27 +48,27 @@ def verify_onion_tcp_route(
     with socket.create_connection((socks_host, socks_port), timeout=timeout) as sock:
         sock.settimeout(timeout)
         sock.sendall(b"\x05\x01\x00")
-        greeting = sock.recv(2)
+        greeting = _recv_exact(sock, 2)
         if greeting != b"\x05\x00":
             raise ConnectionError("TOR_SOCKS_NO_ANONYMOUS_AUTH")
         domain = onion_hostname.encode("ascii")
         request = b"\x05\x01\x00\x03" + bytes([len(domain)]) + domain + onion_port.to_bytes(2, "big")
         sock.sendall(request)
-        header = sock.recv(4)
+        header = _recv_exact(sock, 4)
         if len(header) != 4 or header[0] != 5:
             raise ConnectionError("TOR_SOCKS_INVALID_CONNECT_REPLY")
         if header[1] != 0:
             raise ConnectionError(f"TOR_ONION_ROUTE_FAILED_SOCKS_CODE_{header[1]}")
         atyp = header[3]
         if atyp == 1:
-            remainder = sock.recv(4 + 2)
+            remainder = _recv_exact(sock, 4 + 2)
         elif atyp == 4:
-            remainder = sock.recv(16 + 2)
+            remainder = _recv_exact(sock, 16 + 2)
         elif atyp == 3:
-            size = sock.recv(1)
+            size = _recv_exact(sock, 1)
             if len(size) != 1:
                 raise ConnectionError("TOR_SOCKS_TRUNCATED_DOMAIN_REPLY")
-            remainder = sock.recv(size[0] + 2)
+            remainder = _recv_exact(sock, size[0] + 2)
         else:
             raise ConnectionError("TOR_SOCKS_UNKNOWN_ADDRESS_TYPE")
         if not remainder:
