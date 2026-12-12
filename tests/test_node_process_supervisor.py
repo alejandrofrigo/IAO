@@ -10,7 +10,7 @@ from omega.node_process_supervisor import NodeProcessSupervisor
 
 
 class FakeActivation:
-    def __init__(self, state):
+    def __init__(self, state, *, timeout_seconds=45):
         self.releases = state / "releases"
         self.active = state / "federation" / "active-release"
         self.active.parent.mkdir(parents=True, exist_ok=True)
