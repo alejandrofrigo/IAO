@@ -78,9 +78,10 @@ def main() -> int:
         store.revoke(args.peer_node_id)
         print(json.dumps({"status": "REVOKED", "peer_node_id": args.peer_node_id}))
         return 0
-    grant_path = Path(args.grant_file).expanduser().resolve(strict=True)
-    if grant_path.is_symlink():
+    raw_grant_path = Path(args.grant_file).expanduser()
+    if raw_grant_path.is_symlink():
         raise SystemExit("GRANT_FILE_SYMLINK")
+    grant_path = raw_grant_path.resolve(strict=True)
     grant = json.loads(grant_path.read_text(encoding="utf-8"))
     trusted = _trusted(state)
     issuer_id = grant.get("issuer_node_id")
