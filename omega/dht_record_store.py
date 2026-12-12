@@ -58,7 +58,7 @@ def validate_iao_peer_record(key: str, value: bytes, *, now: float | None = None
             or not isinstance(peer_id, str) or not re.fullmatch(r"[0-9a-f]{16}", peer_id)
             or not isinstance(created, (int, float)) or isinstance(created, bool)
             or not isinstance(expires, (int, float)) or isinstance(expires, bool)
-            or not current - 300 <= float(created) <= current + 60
+            or not current - MAX_TTL_SECONDS <= float(created) <= current + 60
             or not current < float(expires) <= current + MAX_TTL_SECONDS + 60
             or not isinstance(signature, str)):
         raise DHTRecordRejected("DHT_RECORD_FIELDS_INVALID")
@@ -142,6 +142,8 @@ class DurableDHTRecordStore:
                 updated_at REAL NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_dht_records_expiry ON dht_records(expires_at)")
             db.commit()
+        import os
+        os.chmod(self.path, 0o600)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=30)
