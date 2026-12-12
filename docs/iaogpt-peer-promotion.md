@@ -1,0 +1,47 @@
+# IAOGPT peer release promotion and recovery
+
+## Local trust model
+
+Every peer keeps its own public-key trust pins at:
+
+`/var/lib/iao/federation/trusted-peer-keys.json`
+
+The document schema is `IAOGPT_TRUSTED_PEERS_V1` and contains a `peers` array. Each enabled entry has:
+- `node_id`: first 16 lowercase hex characters of SHA-256(public-key bytes)
+- `public_key`: 32-byte Ed25519 public key as 64 lowercase hex characters
+- `enabled`: `true`
+
+Trust pins are local to each peer. They must be enrolled through the existing authenticated device/peer enrollment process or another independently verified bootstrap. A DHT advertisement or self-signed discovery handshake alone is not sufficient to enter this trust set. No central server can add a key to every peer's trust store.
+
+`IAO_PROMOTION_QUORUM` defaults to 2 and cannot be configured below 2. A node excludes its own identity and requires distinct trusted peers to sign the exact same manifest digest.
+
+## Attestation and promotion
+
+A peer attestation binds:
+- the immutable candidate manifest digest;
+- an `ISOLATED_TESTS_PASSED` qualification;
+- the named test suite and its result digest;
+- a timestamp and unique nonce;
+- the signing peer's Ed25519 identity.
+
+Attestations are exchanged over the authenticated libp2p protocol capability `federation.release.attest`. Receivers bind the attestation to the authenticated transport/application identity, store it in a bounded local inbox, and independently re-check the trusted peer key, signature, timestamp, manifest and quorum before promotion.
+
+The continuous self-evolution loop checks pending repair candidates every cycle. Promotion writes an immutable, locally signed release and an outbox receipt. It does not execute model-generated code, replace the active source tree, or restart a production process. A separate activation/rollback supervisor remains a required gate.
+
+## Persistence and recovery
+
+Each libp2p node configures py-libp2p `KadDHT(persist_dir=...)` under its own persistent state volume. The DHT's value/provider stores are configured for persistence across process restarts. The node report deliberately keeps `restart_recovery_e2e_verified` false until a real stop/start test proves records survive.
+
+The autonomous engine independently verifies locally promoted release manifests and file digests after restart. The peer Tor sidecar has its own persistent state volume and onion service mapped to the local P2P listener. An onion hostname is reported when present; an end-to-end onion route is not claimed until tested from an independent network.
+
+## Current qualification boundary
+
+The code and CI can qualify the promotion protocol, signature validation, quorum enforcement, immutable release writing, and local recovery checks. Production accreditation still requires:
+1. a real trust set with at least two independent peer keys;
+2. independent peers to run the same candidate in an isolated qualification environment and sign real test receipts;
+3. attestation exchange over live libp2p connections;
+4. restart recovery and record republication tests on independent nodes;
+5. physical Android clients on separate networks;
+6. a separately verified activation supervisor with health checks and automatic rollback.
+
+No peer count, onion reachability, physical-device test, or production activation is inferred from CI.
