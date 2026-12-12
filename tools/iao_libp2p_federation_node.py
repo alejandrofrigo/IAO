@@ -174,7 +174,16 @@ async def _run():
             except Exception:
                 continue
 
-        dht = KadDHT(host, DHTMode.SERVER, enable_random_walk=True)
+        # py-libp2p 0.8.2 persistent value/provider stores survive process and
+        # host restarts; the state volume is owned by this independent peer.
+        dht_store_dir = p2p_state / "dht-record-store"
+        dht_store_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        dht = KadDHT(
+            host,
+            DHTMode.SERVER,
+            enable_random_walk=True,
+            persist_dir=str(dht_store_dir),
+        )
         async with background_trio_service(dht):
             while not STOP:
                 try:
@@ -277,6 +286,12 @@ async def _run():
                     "peer_id": str(host.get_id()),
                     "listen_addresses": [str(item) for item in host.get_addrs()],
                     "dht_mode": "SERVER",
+                    "dht_persistence": {
+                        "enabled": True,
+                        "backend": "py-libp2p-persist_dir",
+                        "directory": str(dht_store_dir),
+                        "restart_recovery_e2e_verified": False,
+                    },
                     "bootstrap_connected": bootstrap_connected,
                     "dht_peers_discovered": len(discovered),
                     "protocol_verified_peers": len(verified),
