@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Sequence
 
 from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import serialization
 
 from omega.federation_identity import load_or_create_key
 
@@ -59,8 +60,7 @@ class ReleaseActivationSupervisor:
             signature = base64.b64decode(envelope.pop("signature"), validate=True)
             local_key = load_or_create_key(self.state_dir / "federation-node-ed25519.key")
             local_public = local_key.public_key().public_bytes(
-                __import__("cryptography.hazmat.primitives.serialization", fromlist=["Encoding"]).Encoding.Raw,
-                __import__("cryptography.hazmat.primitives.serialization", fromlist=["PublicFormat"]).PublicFormat.Raw,
+                serialization.Encoding.Raw, serialization.PublicFormat.Raw,
             )
             trusted = {}
             trust_path = Path(os.environ.get(
