@@ -49,3 +49,14 @@ The code and CI can qualify the promotion protocol, signature validation, quorum
 6. a separately verified activation supervisor with health checks and automatic rollback.
 
 No peer count, onion reachability, physical-device test, or production activation is inferred from CI.
+
+## Automatic authorization policy
+
+The persistent runtime uses `omega.autonomous_authorization` as a deterministic, node-local policy. The GPT planner cannot grant itself privileges or override this policy.
+
+- Read-only diagnostics are automatically authorized.
+- Code repair staging, static validation, and rollback are automatically authorized only in a quarantine workspace outside the active source tree.
+- Promotion is automatically dispatched, but the promotion handler independently requires signatures from the configured quorum of distinct locally trusted peers over the exact manifest digest.
+- Live activation, switching the active release, and restarting production on generated code remain denied until an independently qualified activation supervisor, health gate, and rollback evidence exist.
+
+This removes repetitive human approval for bounded routine work without creating a central authority or allowing the model to approve its own production code. Every node evaluates its own local policy and trust set.
