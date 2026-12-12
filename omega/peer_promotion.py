@@ -36,6 +36,12 @@ MAX_FILES = 6
 MAX_FILE_BYTES = 16_000
 MAX_TOTAL_BYTES = 24_000
 ALLOWED_PREFIXES = ("omega/tools/", "omega/adapters/", "omega/p2p/")
+PROTECTED_PARTS = frozenset({
+    "operator_identity.py", "device_authority.py", "federation_identity.py",
+    "federation_ledger.py", "identity_rollback_anchor.py", "self_evolution.py",
+    "self_evolution_runtime.py", "task_worker.py", "server.py", "service.py",
+    "store.py", "config.py", "llm_router.py", "egress.py",
+})
 
 
 class PromotionRejected(ValueError):
@@ -63,6 +69,8 @@ def _safe_path(value: Any) -> str:
     normalized = path.as_posix()
     if not normalized.endswith(".py") or not normalized.startswith(ALLOWED_PREFIXES):
         raise PromotionRejected("RELEASE_PATH_OUTSIDE_ALLOWLIST")
+    if path.name in PROTECTED_PARTS:
+        raise PromotionRejected("PROTECTED_RELEASE_COMPONENT")
     if any(part.startswith(".") for part in path.parts):
         raise PromotionRejected("HIDDEN_RELEASE_PATH")
     return normalized
@@ -157,7 +165,7 @@ class PeerPromotionCoordinator:
                 current = current / part
                 if current.is_symlink():
                     raise PromotionRejected("REPAIR_SYMLINK_REFUSED")
-            if not target.is_file() or target.resolve().parent == target.parent and target.is_symlink():
+            if not target.is_file() or target.is_symlink():
                 raise PromotionRejected("STAGED_FILE_MISSING")
             if not target.resolve().is_relative_to(self.workspace):
                 raise PromotionRejected("REPAIR_PATH_ESCAPES_WORKSPACE")
