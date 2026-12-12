@@ -63,7 +63,8 @@ def _model_plan(model: Any, observation: dict[str,Any]) -> list[EvolutionAction]
       "dht_durability, tor_privacy, android_recovery, identity_security, resource_efficiency, "
       "distributed_storage, distributed_compute, peer_discovery, transport_failover, "
       "capability_federation, privacy_preserving, dht_republication, android_sync, "
-      "zero_central_dependency, repair_proposal y stage_code_repair. "
+      "zero_central_dependency, repair_proposal, stage_code_repair, "
+      "validate_code_repair y rollback_code_repair. "
       "Busca reducir dependencias centrales, mejorar "
       "descubrimiento y recuperación entre pares, DHT durable, transporte onion, privacidad, "
       "federación GPT y pruebas Android entre redes independientes. "
@@ -94,7 +95,7 @@ def _model_plan(model: Any, observation: dict[str,Any]) -> list[EvolutionAction]
             "android_recovery","identity_security","resource_efficiency","distributed_storage",
             "distributed_compute","peer_discovery","transport_failover","capability_federation",
             "privacy_preserving","dht_republication","android_sync","zero_central_dependency",
-            "repair_proposal","stage_code_repair"
+            "repair_proposal","stage_code_repair","validate_code_repair","rollback_code_repair"
         } and isinstance(payload,dict):
             actions.append(EvolutionAction(kind,payload))
     return actions
@@ -125,8 +126,13 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
         "IAO_REPAIR_WORKSPACE",str(state_dir/"repair-workspace")))
     def stage_code_repair(payload):
         result=repair_stager.stage(payload)
-        return {"repair":result,"execution":"STAGED_NOT_DEPLOYED",
-          "next_gate":"independent_ci_and_peer_attestation_required"}
+        validation=repair_stager.validate(result["repair_id"])
+        return {"repair":result,"validation":validation,"execution":"STAGED_NOT_DEPLOYED",
+          "next_gate":"isolated_ci_and_peer_attestation_required"}
+    def validate_code_repair(payload):
+        return repair_stager.validate(str(payload.get("repair_id","")))
+    def rollback_code_repair(payload):
+        return repair_stager.rollback(str(payload.get("repair_id","")))
     handlers={
       "self_check":self_check,"capability_scan":capability_scan,
       "improvement_plan":improvement_plan,"architecture_review":record_decentralization_action,
@@ -138,7 +144,9 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
       "peer_discovery":record_decentralization_action,"transport_failover":record_decentralization_action,
       "capability_federation":record_decentralization_action,"privacy_preserving":record_decentralization_action,
       "dht_republication":record_decentralization_action,"android_sync":record_decentralization_action,
-      "zero_central_dependency":record_decentralization_action,"repair_proposal":record_decentralization_action,"stage_code_repair":stage_code_repair,
+      "zero_central_dependency":record_decentralization_action,"repair_proposal":record_decentralization_action,
+      "stage_code_repair":stage_code_repair,"validate_code_repair":validate_code_repair,
+      "rollback_code_repair":rollback_code_repair,
     }
     return SelfEvolutionEngine(state_dir/"self-evolution",observer=observe,planner=plan,handlers=handlers)
 
