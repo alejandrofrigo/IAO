@@ -38,7 +38,8 @@ def collect_observation(state_dir: Path, *, authority: Any, tor_state_dir: Path,
     peers=report.get("peers",[])
     if not isinstance(peers,list): peers=[]
     verified=[p for p in peers if isinstance(p,dict) and p.get("status")=="PROTOCOL_VERIFIED" and p.get("consent") is True]
-    onion=tor_state_dir/"iao"/"hostname"
+    onion=Path(os.environ.get("IAO_TOR_ONION_HOSTNAME_FILE",str(tor_state_dir/"iao-p2p"/"hostname")))
+    if not onion.exists(): onion=tor_state_dir/"iao"/"hostname"
     try: onion_present=onion.is_file() and not onion.is_symlink() and 20<onion.stat().st_size<256
     except OSError: onion_present=False
     try: authority_ready=bool(authority.assert_production_identity_ready() is None)
@@ -54,7 +55,8 @@ def collect_observation(state_dir: Path, *, authority: Any, tor_state_dir: Path,
       "tor":{"socks5_handshake":_tor_socks_ready(tor_host,tor_port),
              "onion_hostname_present":onion_present,"end_to_end_onion_route_verified":False},
       "libp2p":{"report_fresh":fresh,"verified_consenting_peer_count":len(verified) if fresh else 0,
-                "local_node_id_present":isinstance(report.get("local_node_id"),str),
+                "local_node_id_present":isinstance(report.get("peer_id"),str),
+                "tor_onion_service":report.get("tor_onion_service",{"present":False,"end_to_end_route_verified":False}),
                 "dht_persistence":report.get("dht_persistence",{"enabled":False,"restart_recovery_e2e_verified":False})}
     }
 
