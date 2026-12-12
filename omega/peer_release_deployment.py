@@ -147,6 +147,8 @@ def receive_release_bundle(
         raise PeerReleaseRejected("RELEASE_BUNDLE_SIZE_OR_SHAPE_INVALID")
     grant = bundle.get("grant")
     authorization = grant_store.verify_for_remote(grant, remote, required_capability="release.install")
+    if len(_canonical(bundle)) > authorization["max_artifact_bytes"]:
+        raise PeerReleaseRejected("RELEASE_BUNDLE_EXCEEDS_GRANTED_SIZE")
     for capability in ("release.activate", "release.restart"):
         grant_store.verify_for_remote(grant, remote, required_capability=capability)
     promotion = bundle.get("promotion")
@@ -254,12 +256,21 @@ def build_release_bundle(release_path: str | Path, grant: dict[str, Any]) -> dic
     promotion = json.loads(promotion_path.read_text(encoding="utf-8"))
     manifest = promotion.get("manifest", {})
     files = []
-    for item in manifest.get("files", []):
-        relative = PurePosixPath(item["path"])
+    if (manifest.get("manifest_digest") != release.name
+            or not isinstance(manifest.get("files"), list)
+            or not 1 <= len(manifest["files"]) <= MAX_FILES):
+        raise PeerReleaseRejected("RELEASE_SOURCE_MANIFEST_INVALID")
+    from omega.peer_promotion import _safe_path
+    for item in manifest["files"]:
+        path_text = _safe_path(item.get("path"))
+        relative = PurePosixPath(path_text)
         target = release.joinpath(*relative.parts)
-        if target.is_symlink() or not target.is_file():
-            raise PeerReleaseRejected("RELEASE_SOURCE_FILE_MISSING")
+        if target.is_symlink() or not target.is_file() or not target.resolve().is_relative_to(release):
+            raise PeerReleaseRejected("RELEASE_SOURCE_FILE_MISSING_OR_ESCAPES")
         raw = target.read_bytes()
+        if (len(raw) > MAX_FILE_BYTES or len(raw) != item.get("bytes")
+                or _sha(raw) != item.get("sha256")):
+            raise PeerReleaseRejected("RELEASE_SOURCE_FILE_DIGEST_INVALID")
         files.append({"path": relative.as_posix(), "content_b64": base64.b64encode(raw).decode("ascii")})
     bundle = {"grant": grant, "promotion": promotion, "files": files}
     if len(_canonical(bundle)) > MAX_BUNDLE_BYTES:
