@@ -44,7 +44,10 @@ def _trusted_keys(state: Path) -> dict[str, bytes]:
     local_key = load_or_create_key(state / "federation-node-ed25519.key")
     local_raw = local_key.public_key().public_bytes_raw()
     trusted = {hashlib.sha256(local_raw).hexdigest()[:16]: local_raw}
-    path = state / "federation" / "trusted-peer-keys.json"
+    path = Path(os.environ.get(
+        "IAO_TRUSTED_PEERS_FILE",
+        str(state / "federation" / "trusted-peer-keys.json"),
+    )).expanduser()
     if path.is_symlink():
         raise PeerReleaseRejected("RELEASE_TRUST_STORE_SYMLINK")
     if path.is_file():
