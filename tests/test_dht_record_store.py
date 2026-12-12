@@ -62,5 +62,5 @@ def test_dht_record_signature_and_key_binding_are_verified():
     tampered = value.replace(b"federation.identity", b"federation.invalid")
     with pytest.raises(DHTRecordRejected, match="SIGNATURE_INVALID"):
         validate_iao_peer_record(record_key, tampered)
-    with pytest.raises(DHTRecordRejected, match="KEY_OR_SIZE_INVALID"):
+    with pytest.raises(DHTRecordRejected, match="KEY_BINDING_INVALID"):
         validate_iao_peer_record("/iao/peer/0000000000000000", value)
