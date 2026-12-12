@@ -223,7 +223,11 @@ def receive_release_bundle(
             raise PeerReleaseRejected("RELEASE_FILE_SYNTAX_INVALID") from exc
         contents[path_text] = raw
     releases = state / "releases"
+    if releases.is_symlink():
+        raise PeerReleaseRejected("RELEASE_STORE_SYMLINK")
     releases.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not releases.resolve(strict=True).is_relative_to(state):
+        raise PeerReleaseRejected("RELEASE_STORE_ESCAPES_STATE")
     destination = releases / digest
     if destination.is_symlink():
         raise PeerReleaseRejected("RELEASE_DESTINATION_SYMLINK")
