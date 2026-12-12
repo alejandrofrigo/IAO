@@ -179,7 +179,7 @@ def run_isolated_suite(
             body, sort_keys=True, separators=(",", ":")
         ).encode())
         receipt = {**body, "receipt_signature": __import__("base64").b64encode(signature).decode("ascii")}
-        outbox = state / "federation" / "attestation-outbox"
+        outbox = state / "federation" / "promotions" / "attestation-outbox"
         outbox.mkdir(parents=True, exist_ok=True, mode=0o700)
         destination = outbox / f"{manifest['manifest_digest']}-{attestation['node_id']}.json"
         temporary = destination.with_suffix(".tmp")
