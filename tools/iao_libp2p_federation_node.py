@@ -339,7 +339,6 @@ async def _run():
                     onion_hostname = ""
                 # Refresh the node's own signed application record before expiry,
                 # then republish locally persisted records on a bounded schedule.
-                record_key = "/iao/peer/" + app_key.public_key().public_bytes_raw().hex()[:0]
                 from omega.federation_identity import public_identity
                 record_key = "/iao/peer/" + public_identity(app_key)[0]
                 existing_record = record_store.get(record_key)
@@ -347,7 +346,12 @@ async def _run():
                 if existing_record is not None:
                     try:
                         existing_doc = validate_iao_peer_record(record_key, existing_record)
-                        refresh_record = float(existing_doc["expires_at"]) <= time.time() + 43_200
+                        refresh_record = (
+                            float(existing_doc["expires_at"]) <= time.time() + 43_200
+                            or existing_doc.get("onion_hostname") != (onion_hostname or None)
+                            or existing_doc.get("listen_addresses") != [str(a) for a in host.get_addrs()][:16]
+                            or existing_doc.get("capabilities") != sorted(set(capabilities))[:32]
+                        )
                     except Exception:
                         refresh_record = True
                 if refresh_record:
