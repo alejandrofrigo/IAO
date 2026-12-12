@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from omega.federation_identity import load_or_create_key  # noqa: E402
+from omega.federation_identity import load_or_create_key, public_identity  # noqa: E402
 from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
 from omega.libp2p_discovery import (  # noqa: E402
@@ -302,21 +302,19 @@ async def _run():
                         cycle_failed += 1
                 # Gossip locally qualified, locally signed attestations to
                 # independently verified peers that negotiated this capability.
-                for attestation_path in sorted(attestation_outbox.glob("*.json"))[:16]:
+                for attestation_path in sorted(attestation_outbox.glob("*.json"))[:4]:
                     if attestation_path.is_symlink() or not attestation_path.is_file():
                         continue
                     if attestation_path.stat().st_size > 16_384:
                         continue
                     try:
                         attestation = json.loads(attestation_path.read_text(encoding="utf-8"))
-                        local_node_id = __import__(
-                            "omega.federation_identity", fromlist=["public_identity"]
-                        ).public_identity(app_key)[0]
+                        local_node_id = public_identity(app_key)[0]
                         if attestation.get("node_id") != local_node_id:
                             continue
                     except Exception:
                         continue
-                    for peer_text, (peer_id, _record) in list(discovered.items()):
+                    for peer_text, (peer_id, _record) in list(discovered.items())[:8]:
                         peer_report = verified.get(peer_text, {})
                         if (PROMOTION_CAPABILITY not in peer_report.get("negotiated_capabilities", [])
                                 or peer_text == str(host.get_id())):
