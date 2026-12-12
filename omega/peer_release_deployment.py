@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from omega.federation_identity import load_or_create_key
 from omega.peer_install_authorization import PeerInstallGrantStore
 
-PROMOTION_DOMAIN = b"IAOGPT_PEER_RELEASE_ATTESTATION_V1\\x00"
+PROMOTION_DOMAIN = b"IAOGPT_PEER_RELEASE_ATTESTATION_V1\x00"
 RELEASE_SCHEMA = "IAOGPT_PEER_PROMOTED_RELEASE_V1"
 MANIFEST_SCHEMA = "IAOGPT_PEER_RELEASE_MANIFEST_V1"
 MAX_FILES = 6
@@ -119,7 +119,7 @@ def _verify_attestations(manifest_digest: str, attestations: Any, trusted: dict[
             receipt_signature = base64.b64decode(receipt["receipt_signature"], validate=True)
             Ed25519PublicKey.from_public_bytes(trusted[peer_id]).verify(
                 receipt_signature,
-                b"IAOGPT_ISOLATED_TEST_RECEIPT_V1\\x00" + _canonical(receipt_body),
+                b"IAOGPT_ISOLATED_TEST_RECEIPT_V1\x00" + _canonical(receipt_body),
             )
             signature = base64.b64decode(item["signature"], validate=True)
             Ed25519PublicKey.from_public_bytes(trusted[peer_id]).verify(
