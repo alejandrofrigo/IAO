@@ -37,6 +37,7 @@ from omega.libp2p_federation import (  # noqa: E402
     register_protocol,
     store_shard_on_peer,
     PROMOTION_CAPABILITY,
+    publish_promotion_attestation,
 )
 
 STOP = False
@@ -98,6 +99,10 @@ async def _run():
     p2p_state = state_root / "federation" / "libp2p"
     p2p_state.mkdir(parents=True, exist_ok=True, mode=0o700)
     record_store = DurableDHTRecordStore(p2p_state / "dht-app-records.sqlite3")
+    attestation_outbox = state_root / "federation" / "promotions" / "attestation-outbox"
+    attestation_outbox.mkdir(parents=True, exist_ok=True, mode=0o700)
+    sent_attestations = attestation_outbox / "sent"
+    sent_attestations.mkdir(parents=True, exist_ok=True, mode=0o700)
     identity_path = p2p_state / "peer-identity.key"
     key_pair = _load_or_create_identity(
         identity_path, create_identity_from_seed, load_identity, save_identity,
@@ -259,6 +264,7 @@ async def _run():
                 )
                 cycle_verified = 0
                 cycle_failed = 0
+                outbound_attestations_sent = 0
                 for peer_text, (peer_id, record) in list(discovered.items())[:MAX_HANDSHAKES_PER_CYCLE]:
                     if STOP:
                         break
@@ -294,6 +300,44 @@ async def _run():
                             "last_attempt": _now(),
                         }
                         cycle_failed += 1
+                # Gossip locally qualified, locally signed attestations to
+                # independently verified peers that negotiated this capability.
+                for attestation_path in sorted(attestation_outbox.glob("*.json"))[:16]:
+                    if attestation_path.is_symlink() or not attestation_path.is_file():
+                        continue
+                    if attestation_path.stat().st_size > 16_384:
+                        continue
+                    try:
+                        attestation = json.loads(attestation_path.read_text(encoding="utf-8"))
+                        local_node_id = __import__(
+                            "omega.federation_identity", fromlist=["public_identity"]
+                        ).public_identity(app_key)[0]
+                        if attestation.get("node_id") != local_node_id:
+                            continue
+                    except Exception:
+                        continue
+                    for peer_text, (peer_id, _record) in list(discovered.items()):
+                        peer_report = verified.get(peer_text, {})
+                        if (PROMOTION_CAPABILITY not in peer_report.get("negotiated_capabilities", [])
+                                or peer_text == str(host.get_id())):
+                            continue
+                        receipt_path = sent_attestations / (
+                            attestation_path.stem + "-" + peer_text + ".json"
+                        )
+                        if receipt_path.exists() or receipt_path.is_symlink():
+                            continue
+                        try:
+                            receipt = await publish_promotion_attestation(
+                                host, peer_id, app_key, capabilities, attestation,
+                                consent=CONSENT,
+                            )
+                            receipt_path.write_text(
+                                json.dumps(receipt["receipt"], sort_keys=True), encoding="utf-8"
+                            )
+                            os.chmod(receipt_path, 0o600)
+                            outbound_attestations_sent += 1
+                        except Exception:
+                            continue
                 replication_completed = 0
                 replication_degraded = 0
                 replication_pending = 0
@@ -400,6 +444,7 @@ async def _run():
                     "dht_peers_discovered": len(discovered),
                     "protocol_verified_peers": len(verified),
                     "failed_handshakes_this_cycle": cycle_failed,
+                    "outbound_attestations_sent_this_cycle": outbound_attestations_sent,
                     "verified_this_cycle": cycle_verified,
                     "peers": list(verified.values())[-MAX_PEERS:],
                     "unverified": failed,
