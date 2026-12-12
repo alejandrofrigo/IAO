@@ -825,7 +825,7 @@ async def request_release_status(
             raise ValueError("P2P_REMOTE_PROCESS_STATUS_BINDING_INVALID")
         Ed25519PublicKey.from_public_bytes(remote_public).verify(
             bytes.fromhex(status_signature),
-            b"IAOGPT_NODE_PROCESS_STATUS_V1\\x00" + _canonical(status_body),
+            b"IAOGPT_NODE_PROCESS_STATUS_V1\x00" + _canonical(status_body),
         )
         return {"attestation": attestation, "status": status_body}
     finally:
