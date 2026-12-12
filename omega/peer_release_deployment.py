@@ -217,8 +217,27 @@ def receive_release_bundle(
     releases = state / "releases"
     releases.mkdir(parents=True, exist_ok=True, mode=0o700)
     destination = releases / digest
-    if destination.exists() or destination.is_symlink():
-        raise PeerReleaseRejected("RELEASE_ALREADY_PRESENT")
+    if destination.is_symlink():
+        raise PeerReleaseRejected("RELEASE_DESTINATION_SYMLINK")
+    if destination.exists():
+        if not destination.is_dir():
+            raise PeerReleaseRejected("RELEASE_DESTINATION_NOT_DIRECTORY")
+        existing_metadata = destination / "promotion.json"
+        if existing_metadata.is_symlink() or not existing_metadata.is_file():
+            raise PeerReleaseRejected("RELEASE_EXISTING_METADATA_INVALID")
+        existing_promotion = json.loads(existing_metadata.read_text(encoding="utf-8"))
+        if existing_promotion != promotion:
+            raise PeerReleaseRejected("RELEASE_DIGEST_COLLISION")
+        from omega.release_activation import ReleaseActivationSupervisor
+        ReleaseActivationSupervisor(state)._release(destination)
+        return {
+            "status": "ALREADY_STAGED_FOR_LOCAL_SUPERVISOR",
+            "manifest_digest": digest,
+            "release_path": str(destination),
+            "authorization": authorization,
+            "activation": "PENDING_OR_ALREADY_HANDLED_BY_NODE_LOCAL_SUPERVISOR",
+            "attesting_peers": attesting,
+        }
     temporary = Path(tempfile.mkdtemp(prefix=".incoming-", dir=releases))
     try:
         for path_text, raw in contents.items():
