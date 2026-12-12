@@ -56,6 +56,8 @@ def collect_observation(state_dir: Path, *, authority: Any, tor_state_dir: Path,
              "onion_hostname_present":onion_present,"end_to_end_onion_route_verified":False},
       "libp2p":{"report_fresh":fresh,"verified_consenting_peer_count":len(verified) if fresh else 0,
                 "local_node_id_present":isinstance(report.get("peer_id"),str),
+                "persisted_peer_records":int(report.get("persisted_peer_records",0)),
+                "persisted_peer_connections":int(report.get("persisted_peer_connections",0)),
                 "tor_onion_service":report.get("tor_onion_service",{"present":False,"end_to_end_route_verified":False}),
                 "dht_persistence":report.get("dht_persistence",{"enabled":False,"restart_recovery_e2e_verified":False})}
     }
@@ -144,6 +146,26 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
         return {"dht_persistence":state["libp2p"]["dht_persistence"],
           "verified_peers":state["libp2p"]["verified_consenting_peer_count"],
           "execution":"PERSISTENT_STORE_CONFIGURED_E2E_RECOVERY_UNVERIFIED"}
+    def dht_republication(_payload):
+        state=observe()
+        return {"dht_persistence":state["libp2p"]["dht_persistence"],
+          "execution":"NODE_LOCAL_REPUBLICATION_SCHEDULED"}
+    def peer_discovery(_payload):
+        state=observe()
+        return {"verified_peers":state["libp2p"]["verified_consenting_peer_count"],
+          "persisted_peer_records":state["libp2p"]["persisted_peer_records"],
+          "persisted_peer_connections":state["libp2p"]["persisted_peer_connections"]}
+    def peer_resilience(_payload):
+        state=observe()
+        return {"worker_heartbeat":state["worker"],
+          "persisted_peer_records":state["libp2p"]["persisted_peer_records"],
+          "dht_persistence":state["libp2p"]["dht_persistence"],
+          "local_release_recovery":state["local_release_recovery"]}
+    def tor_privacy(_payload):
+        state=observe()
+        return {"socks5_handshake":state["tor"]["socks5_handshake"],
+          "onion_service":state["libp2p"]["tor_onion_service"],
+          "end_to_end_onion_route_verified":False}
     def record_decentralization_action(payload):
         return {"recorded":True,"category":str(payload.get("category","unspecified"))[:80],
           "recommendation":str(payload.get("recommendation",payload.get("target","unspecified")))[:1000],
@@ -168,13 +190,14 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
       "self_check":self_check,"capability_scan":capability_scan,
       "improvement_plan":improvement_plan,"architecture_review":record_decentralization_action,
       "decentralization_audit":record_decentralization_action,
-      "peer_resilience":record_decentralization_action,"dht_durability":dht_durability,
-      "tor_privacy":record_decentralization_action,"android_recovery":record_decentralization_action,
+      "peer_resilience":peer_resilience,"dht_durability":dht_durability,
+      "dht_republication":dht_republication,"peer_discovery":peer_discovery,
+      "tor_privacy":tor_privacy,"android_recovery":record_decentralization_action,
       "identity_security":record_decentralization_action,"resource_efficiency":record_decentralization_action,
       "distributed_storage":record_decentralization_action,"distributed_compute":record_decentralization_action,
-      "peer_discovery":record_decentralization_action,"transport_failover":record_decentralization_action,
+      "transport_failover":record_decentralization_action,
       "capability_federation":record_decentralization_action,"privacy_preserving":record_decentralization_action,
-      "dht_republication":record_decentralization_action,"android_sync":record_decentralization_action,
+      "android_sync":record_decentralization_action,
       "zero_central_dependency":record_decentralization_action,"repair_proposal":record_decentralization_action,
       "stage_code_repair":stage_code_repair,"validate_code_repair":validate_code_repair,
       "rollback_code_repair":rollback_code_repair,
