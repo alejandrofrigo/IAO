@@ -323,7 +323,7 @@ class PeerPromotionCoordinator:
         valid: dict[str, dict[str, Any]] = {}
         now = time.time()
         for path in sorted(self.inbox.glob(manifest_digest + "-*.json")):
-            if path.is_symlink() or not path.is_file() or path.stat().st_size > 16_384:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 96_000:
                 continue
             try:
                 item = json.loads(path.read_text(encoding="utf-8"))
@@ -405,6 +405,9 @@ class PeerPromotionCoordinator:
                 "schema": "IAOGPT_PEER_PROMOTED_RELEASE_V1",
                 "manifest": manifest,
                 "attesting_peers": peer_ids,
+                # Carry the original signed approvals and isolated-test receipts so
+                # every receiving peer can independently re-verify the quorum.
+                "attestations": attestations,
                 "promoted_by": self.local_node_id,
                 "promoted_at": time.time(),
             }

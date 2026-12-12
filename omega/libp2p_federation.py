@@ -302,7 +302,9 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         reasoning_handler: ReasoningHandler | None = None,
                         admission_registry: Any | None = None,
                         replication_registry: Any | None = None,
-                        promotion_inbox: str | Path | None = None):
+                        promotion_inbox: str | Path | None = None,
+                        install_grant_store: Any | None = None,
+                        install_state_dir: str | Path | None = None):
     """Build the inbound handler; callers register it with host.set_stream_handler."""
     local_capabilities = _validated_capabilities(capabilities)
 
@@ -332,6 +334,88 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 if str(exc) == "P2P_STREAM_EOF":
                     return
                 raise
+            if request.get("type") == "release.status":
+                request_id = request.get("request_id")
+                if not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f]{32}", request_id):
+                    await _write_frame(stream, {"type": "error", "code": "PEER_RELEASE_STATUS_REQUEST_ID_INVALID"})
+                    return
+                if ("release.receipt.read" not in negotiated
+                        or "release.receipt.read" not in local_capabilities
+                        or install_grant_store is None or install_state_dir is None):
+                    await _write_frame(stream, {"type": "error", "code": "PEER_RELEASE_STATUS_UNAVAILABLE"})
+                    return
+                install_grant_store.verify_for_remote(
+                    request.get("grant"), remote,
+                    required_capability="release.receipt.read",
+                )
+                status_path = Path(install_state_dir) / "federation" / "node-process.json"
+                if status_path.is_symlink() or not status_path.is_file():
+                    await _write_frame(stream, {"type": "error", "code": "PEER_PROCESS_STATUS_MISSING"})
+                    return
+                process_status = json.loads(status_path.read_text(encoding="utf-8"))
+                report_path = Path(install_state_dir) / "federation" / "libp2p" / "federation-report.json"
+                if report_path.is_symlink() or not report_path.is_file():
+                    await _write_frame(stream, {"type": "error", "code": "PEER_FEDERATION_REPORT_MISSING"})
+                    return
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+                report_mtime = report_path.stat().st_mtime
+                report_interval = max(60, min(int(os.environ.get("IAO_LIBP2P_INTERVAL_SECONDS", "300")), 3600))
+                if (report.get("schema") != "IAOGPT_LIBP2P_FEDERATION_V1"
+                        or report.get("peer_id") != _peer_text(host.get_id())
+                        or time.time() - report_mtime > report_interval * 2 + 60):
+                    await _write_frame(stream, {"type": "error", "code": "PEER_FEDERATION_REPORT_STALE_OR_MISMATCHED"})
+                    return
+                node_id, public_key = _node_identity(key)
+                if (process_status.get("node_id") != node_id
+                        or process_status.get("public_key") != public_key
+                        or process_status.get("schema") != "IAOGPT_NODE_PROCESS_SUPERVISOR_V1"
+                        or process_status.get("status") not in {"RUNNING", "RUNNING_BASELINE"}
+                        or not isinstance(process_status.get("updated_at"), (int, float))
+                        or abs(time.time() - float(process_status["updated_at"])) > 60):
+                    await _write_frame(stream, {"type": "error", "code": "PEER_PROCESS_STATUS_IDENTITY_OR_FRESHNESS_INVALID"})
+                    return
+                acknowledgement = _sign_document(key, {
+                    "type": "release.status.receipt",
+                    "request_id": request_id,
+                    "node_id": node_id,
+                    "public_key": public_key,
+                    "remote_node_id": remote["node_id"],
+                    "timestamp": time.time(),
+                    "nonce": secrets.token_hex(32),
+                    "process_status": process_status,
+                    "federation_report_mtime": report_mtime,
+                })
+                await _write_frame(stream, acknowledgement)
+                return
+            if request.get("type") == "release.install":
+                request_id = request.get("request_id")
+                if not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f]{32}", request_id):
+                    await _write_frame(stream, {"type": "error", "code": "PEER_RELEASE_INSTALL_REQUEST_ID_INVALID"})
+                    return
+                if ("release.install" not in negotiated
+                        or "release.install" not in local_capabilities
+                        or install_grant_store is None or install_state_dir is None):
+                    await _write_frame(stream, {"type": "error", "code": "PEER_RELEASE_INSTALL_UNAVAILABLE"})
+                    return
+                from omega.peer_release_deployment import receive_release_bundle
+                result = receive_release_bundle(
+                    install_state_dir, remote, request.get("bundle"), install_grant_store,
+                )
+                node_id, public_key = _node_identity(key)
+                acknowledgement = _sign_document(key, {
+                    "type": "release.install.receipt",
+                    "request_id": request_id,
+                    "status": result["status"],
+                    "manifest_digest": result["manifest_digest"],
+                    "node_id": node_id,
+                    "public_key": public_key,
+                    "remote_node_id": remote["node_id"],
+                    "timestamp": time.time(),
+                    "nonce": secrets.token_hex(32),
+                    "activation": result["activation"],
+                })
+                await _write_frame(stream, acknowledgement)
+                return
             if request.get("type") == "promotion.attestation.publish":
                 if (PROMOTION_CAPABILITY not in negotiated
                         or PROMOTION_CAPABILITY not in local_capabilities
@@ -517,7 +601,9 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
                       reasoning_handler: ReasoningHandler | None = None,
                       admission_registry: Any | None = None,
                       replication_registry: Any | None = None,
-                      promotion_inbox: str | Path | None = None) -> None:
+                      promotion_inbox: str | Path | None = None,
+                      install_grant_store: Any | None = None,
+                      install_state_dir: str | Path | None = None) -> None:
     """Register /iao/federation/1.0.0 on a running libp2p host."""
     host.set_stream_handler(
         PROTOCOL_ID,
@@ -527,6 +613,8 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
             admission_registry=admission_registry,
             replication_registry=replication_registry,
             promotion_inbox=promotion_inbox,
+            install_grant_store=install_grant_store,
+            install_state_dir=install_state_dir,
         ),
     )
 
@@ -656,6 +744,152 @@ async def publish_promotion_attestation(
                 or response.get("node_id") != local_id):
             raise ValueError(str(response.get("code", "P2P_PROMOTION_ATTESTATION_REJECTED")))
         return {"remote": remote, "receipt": response}
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
+
+
+
+async def publish_release_bundle(
+    host: Any,
+    peer_id: Any,
+    key: Ed25519PrivateKey,
+    capabilities: list[str],
+    release_path: str | Path,
+    grant: dict[str, Any],
+    *,
+    consent: bool = False,
+) -> dict[str, Any]:
+    """Send a signed release only when the receiving peer issued a matching grant."""
+    if not isinstance(grant, dict):
+        raise ValueError("P2P_RELEASE_INSTALL_GRANT_REQUIRED")
+    from omega.peer_install_authorization import node_id, verify_install_grant
+    from omega.peer_release_deployment import build_release_bundle
+    stream, attestation = await open_verified_stream(
+        host, peer_id, key, capabilities, consent=consent,
+    )
+    try:
+        local_public = key.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+        )
+        if (node_id(local_public) != grant.get("grantee_node_id")
+                or grant.get("issuer_node_id") != attestation["node_id"]
+                or "release.install" not in attestation["negotiated_capabilities"]):
+            raise ValueError("P2P_RELEASE_INSTALL_GRANT_PEER_OR_CAPABILITY_MISMATCH")
+        grant_issuer = bytes.fromhex(attestation["public_key"])
+        authorization = verify_install_grant(
+            grant, trusted_issuer_public_key=grant_issuer,
+            expected_grantee_public_key=local_public,
+            required_capability="release.install",
+        )
+        for capability in ("release.activate", "release.restart"):
+            verify_install_grant(
+                grant, trusted_issuer_public_key=grant_issuer,
+                expected_grantee_public_key=local_public,
+                required_capability=capability,
+            )
+        bundle = build_release_bundle(release_path, grant)
+        if len(_canonical(bundle)) > authorization["max_artifact_bytes"]:
+            raise ValueError("P2P_RELEASE_BUNDLE_EXCEEDS_GRANTED_SIZE")
+        request_id = secrets.token_hex(16)
+        await _write_frame(stream, {"type": "release.install", "request_id": request_id, "bundle": bundle})
+        response = await _read_frame(stream)
+        if response.get("type") != "release.install.receipt":
+            raise ValueError(str(response.get("code", "P2P_RELEASE_INSTALL_REJECTED")))
+        body = {k: v for k, v in response.items() if k != "signature"}
+        public_raw = bytes.fromhex(attestation["public_key"])
+        if (body.get("request_id") != request_id
+                or not isinstance(body.get("timestamp"), (int, float))
+                or abs(time.time() - float(body["timestamp"])) > 60
+                or not isinstance(body.get("nonce"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])
+                or body.get("node_id") != attestation["node_id"]
+                or body.get("public_key") != attestation["public_key"]
+                or body.get("remote_node_id") != node_id(local_public)
+                or body.get("manifest_digest") != Path(release_path).name
+                or not isinstance(response.get("signature"), str)):
+            raise ValueError("P2P_RELEASE_INSTALL_RECEIPT_BINDING_INVALID")
+        Ed25519PublicKey.from_public_bytes(public_raw).verify(
+            bytes.fromhex(response["signature"]), DOMAIN + _canonical(body),
+        )
+        return {"attestation": attestation, "receipt": body, "signed_receipt": response}
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
+
+
+
+async def request_release_status(
+    host: Any,
+    peer_id: Any,
+    key: Ed25519PrivateKey,
+    capabilities: list[str],
+    grant: dict[str, Any],
+    *,
+    consent: bool = False,
+) -> dict[str, Any]:
+    """Fetch and verify the remote node's signed supervisor/restart status."""
+    from omega.peer_install_authorization import node_id, verify_install_grant
+    stream, attestation = await open_verified_stream(
+        host, peer_id, key, capabilities, consent=consent,
+    )
+    try:
+        local_public = key.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+        )
+        if (node_id(local_public) != grant.get("grantee_node_id")
+                or grant.get("issuer_node_id") != attestation["node_id"]
+                or "release.receipt.read" not in attestation["negotiated_capabilities"]):
+            raise ValueError("P2P_RELEASE_STATUS_GRANT_OR_CAPABILITY_MISMATCH")
+        verify_install_grant(
+            grant, trusted_issuer_public_key=bytes.fromhex(attestation["public_key"]),
+            expected_grantee_public_key=local_public,
+            required_capability="release.receipt.read",
+        )
+        request_id = secrets.token_hex(16)
+        await _write_frame(stream, {"type": "release.status", "request_id": request_id, "grant": grant})
+        response = await _read_frame(stream)
+        if response.get("type") != "release.status.receipt":
+            raise ValueError(str(response.get("code", "P2P_RELEASE_STATUS_FAILED")))
+        body = {k: v for k, v in response.items() if k != "signature"}
+        remote_public = bytes.fromhex(attestation["public_key"])
+        if (body.get("request_id") != request_id
+                or not isinstance(body.get("timestamp"), (int, float))
+                or abs(time.time() - float(body["timestamp"])) > 60
+                or not isinstance(body.get("nonce"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])
+                or body.get("node_id") != attestation["node_id"]
+                or body.get("public_key") != attestation["public_key"]
+                or body.get("remote_node_id") != node_id(local_public)
+                or not isinstance(body.get("federation_report_mtime"), (int, float))
+                or time.time() - float(body["federation_report_mtime"]) > 7260
+                or not isinstance(response.get("signature"), str)):
+            raise ValueError("P2P_RELEASE_STATUS_RECEIPT_BINDING_INVALID")
+        Ed25519PublicKey.from_public_bytes(remote_public).verify(
+            bytes.fromhex(response["signature"]), DOMAIN + _canonical(body),
+        )
+        process_status = body.get("process_status")
+        if not isinstance(process_status, dict):
+            raise ValueError("P2P_REMOTE_PROCESS_STATUS_INVALID")
+        status_body = {k: v for k, v in process_status.items() if k != "signature"}
+        status_signature = process_status.get("signature")
+        if (status_body.get("node_id") != attestation["node_id"]
+                or status_body.get("public_key") != attestation["public_key"]
+                or status_body.get("schema") != "IAOGPT_NODE_PROCESS_SUPERVISOR_V1"
+                or status_body.get("status") not in {"RUNNING", "RUNNING_BASELINE"}
+                or not isinstance(status_body.get("updated_at"), (int, float))
+                or abs(time.time() - float(status_body["updated_at"])) > 60
+                or not isinstance(status_signature, str)):
+            raise ValueError("P2P_REMOTE_PROCESS_STATUS_BINDING_OR_FRESHNESS_INVALID")
+        Ed25519PublicKey.from_public_bytes(remote_public).verify(
+            bytes.fromhex(status_signature),
+            b"IAOGPT_NODE_PROCESS_STATUS_V1\x00" + _canonical(status_body),
+        )
+        return {"attestation": attestation, "status": status_body, "signed_status": process_status}
     finally:
         try:
             await stream.close()

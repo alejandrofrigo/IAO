@@ -97,9 +97,15 @@ class ReleaseActivationSupervisor:
                 relative = Path(item["path"])
                 if relative.is_absolute() or ".." in relative.parts:
                     raise ActivationRejected("RELEASE_FILE_PATH_INVALID")
+                current = path
+                for part in relative.parts:
+                    current = current / part
+                    if current.is_symlink():
+                        raise ActivationRejected("RELEASE_FILE_SYMLINK")
                 target = path / relative
-                if target.is_symlink() or not target.is_file():
-                    raise ActivationRejected("RELEASE_FILE_MISSING")
+                if (not target.is_file()
+                        or not target.resolve().is_relative_to(path)):
+                    raise ActivationRejected("RELEASE_FILE_MISSING_OR_ESCAPES")
                 if hashlib.sha256(target.read_bytes()).hexdigest() != item.get("sha256"):
                     raise ActivationRejected("RELEASE_FILE_DIGEST_MISMATCH")
         except (OSError, ValueError, KeyError, TypeError, InvalidSignature) as exc:

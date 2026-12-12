@@ -58,7 +58,7 @@ def test_supervisor_checkpoint_and_success(tmp_path) -> None:
     )
     assert supervisor.run_once() is True
     deadline = time.time() + 2
-    while time.time() < deadline and queue.status(task_id)["state"] == "RUNNING":
+    while time.time() < deadline and queue.status(task_id)["state"] not in {"SUCCEEDED", "FAILED", "CANCELLED"}:
         time.sleep(0.05)
     status = queue.status(task_id)
     assert status["state"] == "SUCCEEDED"

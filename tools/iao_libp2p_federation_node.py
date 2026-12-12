@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from omega.federation_identity import load_or_create_key, public_identity  # noqa: E402
+from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
 from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
 from omega.libp2p_discovery import (  # noqa: E402
@@ -38,6 +39,8 @@ from omega.libp2p_federation import (  # noqa: E402
     store_shard_on_peer,
     PROMOTION_CAPABILITY,
     publish_promotion_attestation,
+    publish_release_bundle,
+    request_release_status,
 )
 
 STOP = False
@@ -48,6 +51,7 @@ MAX_HANDSHAKES_PER_CYCLE = 12
 CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "true", "yes", "on"}
 EDGE_ADMISSION_OPT_IN = os.environ.get("IAO_EDGE_ADMISSION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 EDGE_REPLICATION_OPT_IN = os.environ.get("IAO_EDGE_REPLICATION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+PEER_INSTALL_OPT_IN = os.environ.get("IAO_PEER_INSTALL_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _now() -> str:
@@ -111,6 +115,12 @@ async def _run():
     # Advertise reasoning only when a local, configured model provider exists.
     # Federated peers are excluded here to prevent recursive relay loops.
     capabilities = ["federation.identity", "federation.capabilities", PROMOTION_CAPABILITY]
+    install_grant_store = None
+    if CONSENT and PEER_INSTALL_OPT_IN:
+        install_grant_store = PeerInstallGrantStore(
+            str(state_root / "federation" / "install-grants"), app_key,
+        )
+        capabilities.extend(["release.install", "release.receipt.read"])
     # Edge resource admission is a separate local opt-in. Discovery alone never exposes device resources.
     admission_registry = None
     if CONSENT and EDGE_ADMISSION_OPT_IN:
@@ -181,6 +191,8 @@ async def _run():
         admission_registry=admission_registry,
         replication_registry=replication_registry,
         promotion_inbox=state_root / "federation" / "promotions" / "inbox",
+        install_grant_store=install_grant_store,
+        install_state_dir=state_root,
     )
 
     bootstrap_connected = 0
@@ -336,6 +348,65 @@ async def _run():
                             outbound_attestations_sent += 1
                         except Exception:
                             continue
+                # Distribute promoted immutable releases only to peers whose
+                # locally issued, signed installation grant was imported here.
+                outbound_installations = 0
+                verified_activation_receipts = 0
+                remote_grants_dir = state_root / "federation" / "remote-install-grants"
+                sent_installations = state_root / "federation" / "promotions" / "install-sent"
+                verified_installations = state_root / "federation" / "promotions" / "install-verified"
+                for directory in (sent_installations, verified_installations):
+                    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+                if CONSENT and PEER_INSTALL_OPT_IN and remote_grants_dir.is_dir():
+                    for grant_path in sorted(remote_grants_dir.glob("*.json"))[:8]:
+                        if grant_path.is_symlink() or not grant_path.is_file():
+                            continue
+                        try:
+                            grant = json.loads(grant_path.read_text(encoding="utf-8"))
+                            remote_node = grant.get("issuer_node_id")
+                            target = next((
+                                (peer_text, pair[0]) for peer_text, pair in discovered.items()
+                                if verified.get(peer_text, {}).get("application_node_id") == remote_node
+                            ), None)
+                            if target is None:
+                                continue
+                            peer_text, peer_id = target
+                            for release_meta in sorted(attestation_outbox.parent.joinpath("outbox").glob("*.json"))[:8]:
+                                digest = release_meta.stem
+                                release_path = state_root / "releases" / digest
+                                if release_path.is_symlink() or not release_path.is_dir():
+                                    continue
+                                sent_path = sent_installations / (digest + "-" + remote_node + ".json")
+                                if not sent_path.exists():
+                                    with trio.fail_after(30):
+                                        sent = await publish_release_bundle(
+                                            host, peer_id, app_key, capabilities,
+                                            release_path, grant, consent=CONSENT,
+                                        )
+                                    sent_path.write_text(json.dumps(sent["signed_receipt"], sort_keys=True), encoding="utf-8")
+                                    os.chmod(sent_path, 0o600)
+                                    outbound_installations += 1
+                                verified_path = verified_installations / (digest + "-" + remote_node + ".json")
+                                if verified_path.exists():
+                                    continue
+                                try:
+                                    with trio.fail_after(20):
+                                        status_result = await request_release_status(
+                                            host, peer_id, app_key, capabilities,
+                                            grant, consent=CONSENT,
+                                        )
+                                    remote_status = status_result["status"]
+                                    if (remote_status.get("release_digest") == digest
+                                            and remote_status.get("status") == "RUNNING"):
+                                        verified_path.write_text(
+                                            json.dumps(status_result["signed_status"], sort_keys=True), encoding="utf-8",
+                                        )
+                                        os.chmod(verified_path, 0o600)
+                                        verified_activation_receipts += 1
+                                except Exception:
+                                    continue
+                        except Exception:
+                            continue
                 replication_completed = 0
                 replication_degraded = 0
                 replication_pending = 0
@@ -443,6 +514,9 @@ async def _run():
                     "protocol_verified_peers": len(verified),
                     "failed_handshakes_this_cycle": cycle_failed,
                     "outbound_attestations_sent_this_cycle": outbound_attestations_sent,
+                    "peer_install_opt_in": bool(install_grant_store is not None),
+                    "outbound_release_installations_this_cycle": outbound_installations,
+                    "verified_remote_activation_receipts_this_cycle": verified_activation_receipts,
                     "verified_this_cycle": cycle_verified,
                     "peers": list(verified.values())[-MAX_PEERS:],
                     "unverified": failed,
