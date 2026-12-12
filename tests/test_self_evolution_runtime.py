@@ -64,3 +64,29 @@ def test_model_plan_accepts_peer_promotion_and_recovery_actions():
     assert [action.kind for action in actions]==[
         "peer_promotion_check","peer_recovery_check"
     ]
+
+
+def test_runtime_automatically_retries_peer_promotion_for_pending_repairs(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from omega.repair_stager import CodeRepairStager
+    from omega.self_evolution_runtime import build_engine
+    workspace=tmp_path/"repair-workspace"
+    target=workspace/"omega/tools/fix.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("VALUE = 1\n")
+    import hashlib
+    before=hashlib.sha256(target.read_bytes()).hexdigest()
+    CodeRepairStager(workspace).stage({"files":{
+        "omega/tools/fix.py":{"expected_sha256":before,"content":"VALUE = 2\n"}
+    }})
+    class Authority:
+        def assert_production_identity_ready(self): return None
+    service=SimpleNamespace(model=Model('{"actions":[]}'),operator_identity_authority=Authority())
+    monkeypatch.setenv("IAO_REPAIR_WORKSPACE",str(workspace))
+    monkeypatch.setenv("IAO_TRUSTED_PEERS_FILE",str(tmp_path/"missing-trust.json"))
+    engine=build_engine(tmp_path/"state",service,tmp_path/"tor")
+    result=engine.run_cycle()
+    promotion=[item for item in result["results"] if item["kind"]=="peer_promotion_check"]
+    assert len(promotion)==1
+    assert promotion[0]["state"]=="FAILED"
+    assert promotion[0]["error_type"]=="PromotionRejected"
