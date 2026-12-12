@@ -739,7 +739,7 @@ async def publish_release_bundle(
     """Send a signed release only when the receiving peer issued a matching grant."""
     if not isinstance(grant, dict):
         raise ValueError("P2P_RELEASE_INSTALL_GRANT_REQUIRED")
-    from omega.peer_install_authorization import node_id
+    from omega.peer_install_authorization import node_id, verify_install_grant
     from omega.peer_release_deployment import build_release_bundle
     stream, attestation = await open_verified_stream(
         host, peer_id, key, capabilities, consent=consent,
@@ -752,7 +752,21 @@ async def publish_release_bundle(
                 or grant.get("issuer_node_id") != attestation["node_id"]
                 or "release.install" not in attestation["negotiated_capabilities"]):
             raise ValueError("P2P_RELEASE_INSTALL_GRANT_PEER_OR_CAPABILITY_MISMATCH")
+        grant_issuer = bytes.fromhex(attestation["public_key"])
+        authorization = verify_install_grant(
+            grant, trusted_issuer_public_key=grant_issuer,
+            expected_grantee_public_key=local_public,
+            required_capability="release.install",
+        )
+        for capability in ("release.activate", "release.restart"):
+            verify_install_grant(
+                grant, trusted_issuer_public_key=grant_issuer,
+                expected_grantee_public_key=local_public,
+                required_capability=capability,
+            )
         bundle = build_release_bundle(release_path, grant)
+        if len(_canonical(bundle)) > authorization["max_artifact_bytes"]:
+            raise ValueError("P2P_RELEASE_BUNDLE_EXCEEDS_GRANTED_SIZE")
         await _write_frame(stream, {"type": "release.install", "bundle": bundle})
         response = await _read_frame(stream)
         if response.get("type") != "release.install.receipt":
@@ -787,7 +801,7 @@ async def request_release_status(
     consent: bool = False,
 ) -> dict[str, Any]:
     """Fetch and verify the remote node's signed supervisor/restart status."""
-    from omega.peer_install_authorization import node_id
+    from omega.peer_install_authorization import node_id, verify_install_grant
     stream, attestation = await open_verified_stream(
         host, peer_id, key, capabilities, consent=consent,
     )
@@ -799,6 +813,11 @@ async def request_release_status(
                 or grant.get("issuer_node_id") != attestation["node_id"]
                 or "release.receipt.read" not in attestation["negotiated_capabilities"]):
             raise ValueError("P2P_RELEASE_STATUS_GRANT_OR_CAPABILITY_MISMATCH")
+        verify_install_grant(
+            grant, trusted_issuer_public_key=bytes.fromhex(attestation["public_key"]),
+            expected_grantee_public_key=local_public,
+            required_capability="release.receipt.read",
+        )
         await _write_frame(stream, {"type": "release.status", "grant": grant})
         response = await _read_frame(stream)
         if response.get("type") != "release.status.receipt":
