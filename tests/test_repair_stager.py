@@ -79,10 +79,10 @@ def test_validate_rejects_post_stage_tampering(tmp_path):
     root=tmp_path/"workspace"
     target=root/"omega/tools/example.py"
     target.parent.mkdir(parents=True)
-    target.write_text("VALUE = 1\\n")
+    target.write_text("VALUE = 1\n")
     before=hashlib.sha256(target.read_bytes()).hexdigest()
     result=CodeRepairStager(root).stage({"files":{
-        "omega/tools/example.py":{"expected_sha256":before,"content":"VALUE = 2\\n"}}})
-    target.write_text("VALUE = 9\\n")
+        "omega/tools/example.py":{"expected_sha256":before,"content":"VALUE = 2\n"}}})
+    target.write_text("VALUE = 9\n")
     with pytest.raises(RepairRejected,match="STAGED_FILE_DIGEST_MISMATCH"):
         CodeRepairStager(root).validate(result["repair_id"])
