@@ -331,14 +331,30 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 body = _validate_promotion_attestation(request.get("attestation"), remote)
                 inbox = Path(promotion_inbox)
                 inbox.mkdir(parents=True, exist_ok=True, mode=0o700)
+                if inbox.is_symlink() or sum(1 for _ in inbox.glob("*.json")) >= 4096:
+                    await _write_frame(stream, {"type": "error", "code": "PROMOTION_INBOX_CAPACITY"})
+                    return
                 destination = inbox / (body["manifest_digest"] + "-" + body["node_id"] + ".json")
-                temporary = destination.with_suffix(".tmp")
                 document = request["attestation"]
-                with temporary.open("w", encoding="utf-8") as handle:
-                    os.chmod(temporary, 0o600)
-                    json.dump(document, handle, sort_keys=True)
-                    handle.flush()
-                os.replace(temporary, destination)
+                encoded = json.dumps(document, sort_keys=True, separators=(",", ":"))
+                if len(encoded.encode("utf-8")) > 16_384:
+                    await _write_frame(stream, {"type": "error", "code": "PROMOTION_ATTESTATION_TOO_LARGE"})
+                    return
+                if destination.exists():
+                    if destination.read_text(encoding="utf-8") != encoded:
+                        await _write_frame(stream, {"type": "error", "code": "PROMOTION_ATTESTATION_CONFLICT"})
+                        return
+                else:
+                    temporary = inbox / (destination.name + ".tmp")
+                    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                    if hasattr(os, "O_NOFOLLOW"):
+                        flags |= os.O_NOFOLLOW
+                    fd = os.open(temporary, flags, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                        handle.write(encoded)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    os.replace(temporary, destination)
                 await _write_frame(stream, {
                     "type": "promotion.attestation.received",
                     "manifest_digest": body["manifest_digest"],
