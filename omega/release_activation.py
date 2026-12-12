@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json as json_module
 import json
 import os
 import re
@@ -56,10 +57,39 @@ class ReleaseActivationSupervisor:
         try:
             envelope = json.loads(metadata.read_text(encoding="utf-8"))
             signature = base64.b64decode(envelope.pop("signature"), validate=True)
-            key = load_or_create_key(self.state_dir / "federation-node-ed25519.key")
-            key.public_key().verify(signature, PROMOTION_DOMAIN + json.dumps(
-                envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-            ).encode())
+            local_key = load_or_create_key(self.state_dir / "federation-node-ed25519.key")
+            local_public = local_key.public_key().public_bytes(
+                __import__("cryptography.hazmat.primitives.serialization", fromlist=["Encoding"]).Encoding.Raw,
+                __import__("cryptography.hazmat.primitives.serialization", fromlist=["PublicFormat"]).PublicFormat.Raw,
+            )
+            trusted = {}
+            trust_path = Path(os.environ.get(
+                "IAO_TRUSTED_PEERS_FILE",
+                str(self.state_dir / "federation" / "trusted-peer-keys.json"),
+            ))
+            if trust_path.is_file() and not trust_path.is_symlink():
+                trust_doc = json_module.loads(trust_path.read_text(encoding="utf-8"))
+                if trust_doc.get("schema") == "IAOGPT_TRUSTED_PEERS_V1":
+                    for item in trust_doc.get("peers", []):
+                        if isinstance(item, dict) and item.get("enabled") is True:
+                            node_id, encoded = item.get("node_id"), item.get("public_key")
+                            if isinstance(node_id, str) and isinstance(encoded, str):
+                                try:
+                                    raw = bytes.fromhex(encoded)
+                                    if len(raw) == 32 and hashlib.sha256(raw).hexdigest()[:16] == node_id:
+                                        trusted[node_id] = raw
+                                except ValueError:
+                                    continue
+            signer_id = envelope.get("promoted_by")
+            signer_raw = local_public if signer_id == hashlib.sha256(local_public).hexdigest()[:16] else trusted.get(signer_id)
+            if signer_raw is None:
+                raise ActivationRejected("RELEASE_SIGNER_NOT_TRUSTED_BY_THIS_NODE")
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+            Ed25519PublicKey.from_public_bytes(signer_raw).verify(
+                signature, PROMOTION_DOMAIN + json.dumps(
+                    envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                ).encode()
+            )
             manifest = envelope["manifest"]
             if manifest.get("manifest_digest") != digest:
                 raise ActivationRejected("RELEASE_MANIFEST_DIGEST_MISMATCH")
