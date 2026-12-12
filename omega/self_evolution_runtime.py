@@ -9,6 +9,7 @@ from omega.config import load_settings
 from omega.server import build_service
 from omega.repair_stager import CodeRepairStager
 from omega.peer_promotion import PeerPromotionCoordinator
+from omega.autonomous_authorization import AutonomousAuthorizationPolicy
 
 def _read_json(path: Path) -> dict[str, Any]:
     try:
@@ -112,9 +113,12 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
     if authority is None: raise RuntimeError("SELF_EVOLUTION_OPERATOR_IDENTITY_UNAVAILABLE")
     repair_workspace=Path(os.environ.get("IAO_REPAIR_WORKSPACE",str(state_dir/"repair-workspace")))
     repair_stager=CodeRepairStager(repair_workspace)
+    quorum=max(2,min(int(os.environ.get("IAO_PROMOTION_QUORUM","2")),20))
+    autoauth=AutonomousAuthorizationPolicy(Path(__file__).resolve().parent.parent,state_dir,
+      repair_workspace=repair_workspace,quorum=quorum)
     promotion=PeerPromotionCoordinator(state_dir,repair_workspace,
       trust_file=os.environ.get("IAO_TRUSTED_PEERS_FILE"),
-      quorum=max(2,min(int(os.environ.get("IAO_PROMOTION_QUORUM","2")),20)))
+      quorum=quorum)
     def observe():
         result=collect_observation(state_dir,authority=authority,tor_state_dir=tor_state_dir,
           tor_host=os.environ.get("IAO_TOR_SOCKS_HOST","127.0.0.1"),
@@ -171,16 +175,31 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
           "recommendation":str(payload.get("recommendation",payload.get("target","unspecified")))[:1000],
           "execution":"PLAN_ONLY"}
     def stage_code_repair(payload):
+        decision=autoauth.authorize("stage_code_repair",payload)
+        if not decision.allowed: raise PermissionError(decision.reason)
         result=repair_stager.stage(payload)
-        validation=repair_stager.validate(result["repair_id"])
-        return {"repair":result,"validation":validation,"execution":"STAGED_NOT_DEPLOYED",
-          "next_gate":"isolated_ci_and_peer_attestation_required"}
+        try:
+            validation=repair_stager.validate(result["repair_id"])
+        except Exception:
+            repair_stager.rollback(result["repair_id"])
+            raise
+        return {"authorization":{"mode":decision.mode,"reason":decision.reason},
+          "repair":result,"validation":validation,"execution":"STAGED_NOT_DEPLOYED",
+          "next_gate":"independent_isolated_test_receipts_and_peer_quorum"}
     def validate_code_repair(payload):
+        decision=autoauth.authorize("validate_code_repair",payload)
+        if not decision.allowed: raise PermissionError(decision.reason)
         return repair_stager.validate(str(payload.get("repair_id","")))
     def rollback_code_repair(payload):
+        decision=autoauth.authorize("rollback_code_repair",payload)
+        if not decision.allowed: raise PermissionError(decision.reason)
         return repair_stager.rollback(str(payload.get("repair_id","")))
     def peer_promotion_check(payload):
-        return promotion.promote(str(payload.get("repair_id","")))
+        decision=autoauth.authorize("peer_promotion_check",payload)
+        if not decision.allowed: raise PermissionError(decision.reason)
+        result=promotion.promote(str(payload.get("repair_id","")))
+        return {**result,"authorization":{"mode":decision.mode,"reason":decision.reason},
+          "live_activation":"DENIED_UNTIL_ACTIVATION_SUPERVISOR_QUALIFIED"}
     def peer_recovery_check(_payload):
         state=observe()
         return {"local_release_recovery":promotion.recovery_status(),
