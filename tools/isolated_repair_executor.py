@@ -82,12 +82,13 @@ def run_isolated_suite(
         started = time.time()
         client = None
         container = None
+        exit_code = 125
         try:
             import docker
             client = docker.from_env(timeout=timeout + 30)
             container = client.containers.run(
                 _safe_image(image),
-                ["python", "-m", "pytest", "-q", suite],
+                ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", suite],
                 detach=True,
                 network_disabled=True,
                 read_only=True,
@@ -99,7 +100,7 @@ def run_isolated_suite(
                 tmpfs={"/tmp": "rw,noexec,nosuid,nodev,size=256m"},
                 volumes={str(candidate): {"bind": "/workspace", "mode": "ro"}},
                 working_dir="/workspace",
-                environment={"PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": "/workspace"},
+                environment={"PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": "/workspace", "HOME": "/tmp", "TMPDIR": "/tmp"},
                 user="65532:65532",
             )
             deadline = time.monotonic() + timeout
