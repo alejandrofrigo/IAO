@@ -17,7 +17,7 @@ from omega.peer_release_deployment import (
     receive_release_bundle,
 )
 
-PROMOTION_DOMAIN = b"IAOGPT_PEER_RELEASE_ATTESTATION_V1\\x00"
+PROMOTION_DOMAIN = b"IAOGPT_PEER_RELEASE_ATTESTATION_V1\x00"
 
 
 def _public(key):
