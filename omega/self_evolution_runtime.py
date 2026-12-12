@@ -88,8 +88,10 @@ def _model_plan(model: Any, observation: dict[str,Any]) -> list[EvolutionAction]
         if kind in {
             "self_check","capability_scan","improvement_plan","architecture_review",
             "decentralization_audit","peer_resilience","dht_durability","tor_privacy",
-            "android_recovery","identity_security","resource_efficiency","repair_proposal",
-            "stage_code_repair"
+            "android_recovery","identity_security","resource_efficiency","distributed_storage",
+            "distributed_compute","peer_discovery","transport_failover","capability_federation",
+            "privacy_preserving","dht_republication","android_sync","zero_central_dependency",
+            "repair_proposal","stage_code_repair"
         } and isinstance(payload,dict):
             actions.append(EvolutionAction(kind,payload))
     return actions
@@ -129,7 +131,11 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
       "peer_resilience":record_decentralization_action,"dht_durability":record_decentralization_action,
       "tor_privacy":record_decentralization_action,"android_recovery":record_decentralization_action,
       "identity_security":record_decentralization_action,"resource_efficiency":record_decentralization_action,
-      "repair_proposal":record_decentralization_action,"stage_code_repair":stage_code_repair,
+      "distributed_storage":record_decentralization_action,"distributed_compute":record_decentralization_action,
+      "peer_discovery":record_decentralization_action,"transport_failover":record_decentralization_action,
+      "capability_federation":record_decentralization_action,"privacy_preserving":record_decentralization_action,
+      "dht_republication":record_decentralization_action,"android_sync":record_decentralization_action,
+      "zero_central_dependency":record_decentralization_action,"repair_proposal":record_decentralization_action,"stage_code_repair":stage_code_repair,
     }
     return SelfEvolutionEngine(state_dir/"self-evolution",observer=observe,planner=plan,handlers=handlers)
 
