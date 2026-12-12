@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Sequence
 
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from omega.federation_identity import load_or_create_key
 
