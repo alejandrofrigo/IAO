@@ -6,13 +6,17 @@ services:
       context: .
       dockerfile: Dockerfile.worker
     image: iao-peer:production
-    command: ["python", "tools/iao_libp2p_federation_node.py"]
+    command: ["python", "-m", "omega.node_process_supervisor"]
     restart: unless-stopped
     env_file:
       - /etc/iao/worker.env
     environment:
       APP_ENV: production
       IAO_STATE_DIR: /var/lib/iao
+      IAO_APP_ROOT: /app
+      IAO_NODE_PROCESS_COMMAND: '["python","tools/iao_libp2p_federation_node.py"]'
+      IAO_NODE_HEALTH_TIMEOUT: "120"
+      IAO_NODE_SUPERVISOR_POLL: "15"
       IAO_LIBP2P_PORT: "4001"
       IAO_LIBP2P_CONSENT: "true"
       IAO_LIBP2P_INTERVAL_SECONDS: "300"
