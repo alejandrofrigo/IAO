@@ -96,7 +96,7 @@ def test_isolated_executor_builds_no_network_container_and_signs_receipt(tmp_pat
     Ed25519PublicKey.from_public_bytes(public).verify(
         signature, DOMAIN + json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()
     )
-    attestation = receipt["attestation"]
+    attestation = result["attestation"]
     peer_signature = base64.b64decode(attestation.pop("signature"))
     peer_public = bytes.fromhex(attestation["public_key"])
     Ed25519PublicKey.from_public_bytes(peer_public).verify(
@@ -104,7 +104,11 @@ def test_isolated_executor_builds_no_network_container_and_signs_receipt(tmp_pat
         PEER_DOMAIN + json.dumps(attestation, sort_keys=True, separators=(",", ":"),
                                  ensure_ascii=False).encode(),
     )
+    assert receipt["schema"] == "IAOGPT_ISOLATED_TEST_RESULT_V1"
+    assert receipt["container_network"] == "none"
+    assert receipt["exit_code"] == 0
     assert receipt["result_digest"] == result["result_digest"]
+    assert attestation["test_receipt"]["receipt_signature"] == json.loads(receipt_path.read_text())["receipt_signature"]
 
 
 def test_isolated_executor_rejects_unapproved_suite(tmp_path):
