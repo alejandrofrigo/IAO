@@ -247,7 +247,8 @@ impl EdgeNode {
                 let _ = thread_command_tx.send(HostCommand::Stop);
                 let _ = join.join();
                 return Err(EdgeNodeError::StartFailed);
-            }            Err(mpsc::RecvTimeoutError::Timeout) => {
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
                 let _ = thread_command_tx.send(HostCommand::Stop);
                 let _ = join.join();
                 return Err(EdgeNodeError::StartTimeout);
@@ -501,7 +502,8 @@ impl EdgeNode {
         {
             return Err(EdgeNodeError::DialFailed);
         }
-        let receipt = response.get("receipt").ok_or(EdgeNodeError::DialFailed)?;        let receipt_json = serde_json::to_string(receipt).map_err(|_| EdgeNodeError::DialFailed)?;
+        let receipt = response.get("receipt").ok_or(EdgeNodeError::DialFailed)?;
+        let receipt_json = serde_json::to_string(receipt).map_err(|_| EdgeNodeError::DialFailed)?;
         let public_key = receipt
             .get("public_key")
             .and_then(|v| v.as_str())
@@ -750,7 +752,8 @@ fn handle_edge_request(
             }
             let Some(shards) = manifest.get("shards").and_then(|v| v.as_array()) else {
                 return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
-            };            let Some(entry) = shards.get(index as usize) else {
+            };
+            let Some(entry) = shards.get(index as usize) else {
                 return serde_json::json!({"type":"error","code":"EDGE_SHARD_INDEX_INVALID"});
             };
             let (Some(hash), Some(size)) = (
@@ -1002,7 +1005,8 @@ fn persist_bootstrap_address(path: &PathBuf, address: &str) -> bool {
     if fs::write(&temp_path, contents).is_err() {
         return false;
     }
-    let Ok(file) = fs::OpenOptions::new()        .read(true)
+    let Ok(file) = fs::OpenOptions::new()
+        .read(true)
         .write(true)
         .open(&temp_path)
     else {
@@ -1251,7 +1255,8 @@ async fn run_swarm(
         }
     };
 
-    let local_peer_id = PeerId::from_str(&peer_id).expect("local swarm peer id must be valid");    let mut bootstrap_addresses = cached_bootstrap;
+    let local_peer_id = PeerId::from_str(&peer_id).expect("local swarm peer id must be valid");
+    let mut bootstrap_addresses = cached_bootstrap;
     // Optional, operator-independent rendezvous hints are supplied as a
     // comma-separated environment variable. Every entry is still an
     // untrusted transport hint: libp2p authenticates the PeerID and the
@@ -1770,7 +1775,8 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&descriptor).unwrap();
         assert_eq!(parsed["peer_id"].as_str(), Some(status_b.peer_id.as_str()));
 
-        node_a.stop_node().unwrap();        node_b.stop_node().unwrap();
+        node_a.stop_node().unwrap();
+        node_b.stop_node().unwrap();
         let _ = fs::remove_dir_all(root);
     }
 
@@ -2026,7 +2032,8 @@ mod tests {
             "iaogpt-three-swarm-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
                 .as_nanos()
         ));
         let backup_root = root.with_extension("backup");
@@ -2275,7 +2282,8 @@ mod tests {
         // Revocation disables only the revoked node; the second replica survives.
         receiver.disable_storage().unwrap();
         assert!(
-            sender                .fetch_shard_from_peer(
+            sender
+                .fetch_shard_from_peer(
                     restarted_status.peer_id,
                     manifest_id.clone(),
                     0,
