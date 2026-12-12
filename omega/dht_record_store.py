@@ -53,7 +53,9 @@ def validate_iao_peer_record(key: str, value: bytes, *, now: float | None = None
     current = time.time() if now is None else now
     created = body.get("created_at")
     expires = body.get("expires_at")
-    if (body.get("schema") != SCHEMA or body.get("key") != key
+    if body.get("key") != key:
+        raise DHTRecordRejected("DHT_RECORD_KEY_BINDING_INVALID")
+    if (body.get("schema") != SCHEMA
             or not isinstance(public_hex, str) or not re.fullmatch(r"[0-9a-f]{64}", public_hex)
             or not isinstance(peer_id, str) or not re.fullmatch(r"[0-9a-f]{16}", peer_id)
             or not isinstance(created, (int, float)) or isinstance(created, bool)
