@@ -323,7 +323,7 @@ class PeerPromotionCoordinator:
         valid: dict[str, dict[str, Any]] = {}
         now = time.time()
         for path in sorted(self.inbox.glob(manifest_digest + "-*.json")):
-            if path.is_symlink() or not path.is_file() or path.stat().st_size > 16_384:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 96_000:
                 continue
             try:
                 item = json.loads(path.read_text(encoding="utf-8"))
