@@ -96,7 +96,6 @@ services:
 
 volumes:
   peer-state:
-    external: true
     name: ${IAOGPT_PEER_STATE_VOLUME:-iaogpt-peer-state}
   peer-tor-state:
     name: ${IAOGPT_PEER_TOR_VOLUME:-iaogpt-peer-tor-state}
