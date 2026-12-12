@@ -136,7 +136,7 @@ class NodeProcessSupervisor:
         }
         canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
         payload = {**body, "signature": self.identity_key.sign(
-            b"IAOGPT_NODE_PROCESS_STATUS_V1\\x00" + canonical
+            b"IAOGPT_NODE_PROCESS_STATUS_V1\x00" + canonical
         ).hex()}
         temp = self.pid_file.with_suffix(".tmp")
         temp.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
