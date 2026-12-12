@@ -13,9 +13,9 @@ from omega.release_activation import ReleaseActivationSupervisor
 from omega.repair_stager import CodeRepairStager
 
 
-def _prepare_promoted_release(tmp_path: Path):
-    state = tmp_path / "state"
-    workspace = tmp_path / "repair-workspace"
+def _prepare_promoted_release(tmp_path: Path, *, state_dir: Path | None = None, value: int = 2):
+    state = state_dir or (tmp_path / "state")
+    workspace = tmp_path / f"repair-workspace-{value}"
     target = workspace / "omega/tools/fix.py"
     target.parent.mkdir(parents=True)
     target.write_text("VALUE = 1\n", encoding="utf-8")
@@ -62,9 +62,8 @@ def test_activation_switches_pointer_only_after_signed_release_verification(tmp_
 
 
 def test_failed_health_check_restores_previous_release(tmp_path):
-    state, release_a = _prepare_promoted_release(tmp_path / "a")
-    state_b, release_b = _prepare_promoted_release(tmp_path / "b")
-    assert state == state_b
+    state, release_a = _prepare_promoted_release(tmp_path, value=2)
+    _state_b, release_b = _prepare_promoted_release(tmp_path, state_dir=state, value=3)
     supervisor = ReleaseActivationSupervisor(state)
     first = supervisor.activate(release_a, health_command=["python", "-c", "raise SystemExit(0)"])
     assert first["status"] == "HEALTHY_POINTER_SWITCH"
