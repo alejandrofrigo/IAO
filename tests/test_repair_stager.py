@@ -19,9 +19,9 @@ def test_reject_base_digest_mismatch(tmp_path):
     stager=CodeRepairStager(tmp_path)
     target=tmp_path/"omega/tools/existing.py"
     target.parent.mkdir(parents=True)
-    target.write_text("x=1\\n")
+    target.write_text("x=1\n")
     with pytest.raises(RepairRejected,match="BASE_DIGEST_MISMATCH"):
-        stager.stage({"files":{"omega/tools/existing.py":{"expected_sha256":"0"*64,"content":"x=2\\n"}}})
+        stager.stage({"files":{"omega/tools/existing.py":{"expected_sha256":"0"*64,"content":"x=2\n"}}})
 
 def test_reject_paths_outside_scope_and_traversal(tmp_path):
     stager=CodeRepairStager(tmp_path)
