@@ -280,7 +280,7 @@ def test_authenticated_peer_release_install_requires_local_grant(tmp_path, monke
     remote_peer = "remote-release-peer"
     local_peer = "local-release-peer"
     hello = _hello(remote_key, remote_peer, ["release.install"], "a" * 64)
-    request = {"type": "release.install", "bundle": {"grant": grant}}
+    request = {"type": "release.install", "request_id": "b" * 32, "bundle": {"grant": grant}}
     incoming = b"".join(
         len(raw).to_bytes(4, "big") + raw
         for raw in (_canonical(hello), _canonical(request))
