@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from omega.federation_identity import load_or_create_key
 
-PROMOTION_DOMAIN = b"IAOGPT_PEER_RELEASE_ATTESTATION_V1\\x00"
+PROMOTION_DOMAIN = b"IAOGPT_PEER_RELEASE_ATTESTATION_V1\x00"
 
 
 class ActivationRejected(RuntimeError):
