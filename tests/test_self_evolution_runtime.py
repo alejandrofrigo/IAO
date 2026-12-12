@@ -52,3 +52,15 @@ def test_build_engine_stages_gpt_repair_without_human_roundtrip(tmp_path, monkey
     assert staged.read_text()=="VALUE = 7\n"
     assert result["results"][0]["result"]["execution"]=="STAGED_NOT_DEPLOYED"
     assert result["results"][0]["result"]["validation"]["status"]=="STATIC_VALIDATION_PASSED"
+
+
+def test_model_plan_accepts_peer_promotion_and_recovery_actions():
+    reply=json.dumps({"actions":[
+        {"kind":"peer_promotion_check","payload":{"repair_id":"a"*32}},
+        {"kind":"peer_recovery_check","payload":{}},
+        {"kind":"run_shell","payload":{"cmd":"unsafe"}},
+    ]})
+    actions=_model_plan(Model(reply),{})
+    assert [action.kind for action in actions]==[
+        "peer_promotion_check","peer_recovery_check"
+    ]
