@@ -105,3 +105,20 @@ def test_peer_quorum_rejects_tampered_signature(tmp_path):
     path.write_text(json.dumps(document))
     with pytest.raises(PromotionRejected, match="PEER_QUORUM_NOT_MET"):
         coordinator.promote(repair_id)
+
+
+def test_libp2p_attestation_binding_requires_authenticated_sender_identity():
+    from omega.libp2p_federation import _validate_promotion_attestation
+    key, public, peer_id = _peer_key_and_id()
+    attestation = PeerPromotionCoordinator.create_attestation(
+        "a" * 64,
+        key,
+        test_suite="independent-tests",
+        test_result_digest="b" * 64,
+    )
+    remote = {"node_id": peer_id, "public_key": public.hex()}
+    assert _validate_promotion_attestation(attestation, remote)["node_id"] == peer_id
+    with pytest.raises(ValueError, match="BINDING_INVALID"):
+        _validate_promotion_attestation(
+            attestation, {"node_id": "0" * 16, "public_key": public.hex()}
+        )
