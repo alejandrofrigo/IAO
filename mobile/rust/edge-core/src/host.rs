@@ -1189,7 +1189,7 @@ async fn run_swarm(
             mpsc::SyncSender<Result<(String, serde_json::Value), ()>>,
         ),
     > = HashMap::new();
-    let mut provider_queries: HashMap<kad::QueryId, mpsc::SyncSender<Result<Vec<String>, ()>>> =
+    let mut provider_queries: HashMap<kad::QueryId, (mpsc::SyncSender<Result<Vec<String>, ()>>, Vec<PeerId>)> =
         HashMap::new();
     let mut addresses = Vec::new();
     let listen_address = loop {
@@ -1248,7 +1248,7 @@ async fn run_swarm(
                     }
                     Some(HostCommand::FindProviders { key, reply }) => {
                         let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
-                        provider_queries.insert(query, reply);
+                        provider_queries.insert(query, (reply, Vec::new()));
                     }
                 }
             }
@@ -1433,23 +1433,28 @@ async fn run_swarm(
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
                         id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FoundProviders { providers, .. })), step, ..
                     })) => {
-                        if step.last {
-                            if let Some(reply) = provider_queries.remove(&id) {
-                                let mut peers = providers.into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
-                                peers.sort();
-                                let _ = reply.send(Ok(peers));
+                        if let Some((_, accumulated)) = provider_queries.get_mut(&id) {
+                            accumulated.extend(providers);
+                            accumulated.sort();
+                            accumulated.dedup();
+                            if step.last {
+                                if let Some((reply, peers)) = provider_queries.remove(&id) {
+                                    let _ = reply.send(Ok(peers.into_iter().map(|peer| peer.to_string()).collect()));
+                                }
                             }
                         }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
                         id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FinishedWithNoAdditionalRecord { .. })), ..
                     })) => {
-                        if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Ok(Vec::new())); }
+                        if let Some((reply, peers)) = provider_queries.remove(&id) {
+                            let _ = reply.send(Ok(peers.into_iter().map(|peer| peer.to_string()).collect()));
+                        }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
                         id, result: kad::QueryResult::GetProviders(Err(_)), ..
                     })) => {
-                        if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
+                        if let Some((reply, _)) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. })) => {
                         // Only addresses advertised on an authenticated Identify
