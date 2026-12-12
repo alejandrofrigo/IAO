@@ -242,7 +242,8 @@ class PeerInstallGrantStore:
         os.replace(temporary, self.revoked_path)
         path.unlink()
 
-    def verify_for_remote(self, grant: Any, remote: dict[str, Any]) -> dict[str, Any]:
+    def verify_for_remote(self, grant: Any, remote: dict[str, Any], *,
+                          required_capability: str = "release.install") -> dict[str, Any]:
         if not isinstance(remote, dict):
             raise InstallAuthorizationRejected("INSTALL_REMOTE_IDENTITY_INVALID")
         try:
@@ -262,6 +263,6 @@ class PeerInstallGrantStore:
             stored,
             trusted_issuer_public_key=_public_bytes(self.issuer_key),
             expected_grantee_public_key=remote_public,
-            required_capability="release.install",
+            required_capability=required_capability,
             revoked_nonces=self._revoked(),
         )
