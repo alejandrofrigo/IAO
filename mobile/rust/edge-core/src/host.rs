@@ -1499,7 +1499,11 @@ async fn run_swarm(
                             }
                         }
                     }
-                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::OutboundFailure { request_id, .. })) => {
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::OutboundFailure { peer, request_id, error })) => {
+                        // Preserve transport/protocol failure details in CI and field logs.
+                        // The public FFI keeps a stable error code; diagnostics distinguish
+                        // dial failures from codec or protocol rejection.
+                        eprintln!("IAOGPT_P2P_OUTBOUND_FAILURE peer={peer} request_id={request_id:?} error={error:?}");
                         if let Some((_peer, reply)) = pending.remove(&request_id) { let _ = reply.send(Err(())); }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
