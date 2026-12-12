@@ -23,9 +23,15 @@ MAX_PAYLOAD_BYTES = 32_768
 MAX_INTERVAL_SECONDS = 3_600
 MIN_INTERVAL_SECONDS = 1
 
-READ_ONLY_ACTIONS = frozenset({"self_check", "capability_scan", "improvement_plan"})
+READ_ONLY_ACTIONS = frozenset({
+    "self_check", "capability_scan", "improvement_plan", "architecture_review",
+    "decentralization_audit", "peer_resilience", "dht_durability", "tor_privacy",
+    "android_recovery", "identity_security", "resource_efficiency", "repair_proposal",
+})
+# These patches are written only to a quarantined workspace, never deployed.
+STAGING_ACTIONS = frozenset({"stage_code_repair"})
 MUTATING_ACTIONS = frozenset({"recover_component", "optimize_runtime"})
-ALLOWED_ACTIONS = READ_ONLY_ACTIONS | MUTATING_ACTIONS
+ALLOWED_ACTIONS = READ_ONLY_ACTIONS | STAGING_ACTIONS | MUTATING_ACTIONS
 
 Observer = Callable[[], Mapping[str, object]]
 Planner = Callable[[Mapping[str, object]], Sequence["EvolutionAction"]]
