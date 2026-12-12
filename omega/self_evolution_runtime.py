@@ -8,6 +8,7 @@ from omega.env_loader import load_env_files
 from omega.config import load_settings
 from omega.server import build_service
 from omega.repair_stager import CodeRepairStager
+from omega.peer_promotion import PeerPromotionCoordinator
 
 def _read_json(path: Path) -> dict[str, Any]:
     try:
@@ -64,7 +65,7 @@ def _model_plan(model: Any, observation: dict[str,Any]) -> list[EvolutionAction]
       "distributed_storage, distributed_compute, peer_discovery, transport_failover, "
       "capability_federation, privacy_preserving, dht_republication, android_sync, "
       "zero_central_dependency, repair_proposal, stage_code_repair, "
-      "validate_code_repair y rollback_code_repair. "
+      "validate_code_repair, rollback_code_repair, peer_promotion_check y peer_recovery_check. "
       "Busca reducir dependencias centrales, mejorar "
       "descubrimiento y recuperación entre pares, DHT durable, transporte onion, privacidad, "
       "federación GPT y pruebas Android entre redes independientes. "
@@ -95,7 +96,8 @@ def _model_plan(model: Any, observation: dict[str,Any]) -> list[EvolutionAction]
             "android_recovery","identity_security","resource_efficiency","distributed_storage",
             "distributed_compute","peer_discovery","transport_failover","capability_federation",
             "privacy_preserving","dht_republication","android_sync","zero_central_dependency",
-            "repair_proposal","stage_code_repair","validate_code_repair","rollback_code_repair"
+            "repair_proposal","stage_code_repair","validate_code_repair","rollback_code_repair",
+            "peer_promotion_check","peer_recovery_check"
         } and isinstance(payload,dict):
             actions.append(EvolutionAction(kind,payload))
     return actions
@@ -103,11 +105,27 @@ def _model_plan(model: Any, observation: dict[str,Any]) -> list[EvolutionAction]
 def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvolutionEngine:
     authority=service.operator_identity_authority
     if authority is None: raise RuntimeError("SELF_EVOLUTION_OPERATOR_IDENTITY_UNAVAILABLE")
+    repair_workspace=Path(os.environ.get("IAO_REPAIR_WORKSPACE",str(state_dir/"repair-workspace")))
+    repair_stager=CodeRepairStager(repair_workspace)
+    promotion=PeerPromotionCoordinator(state_dir,repair_workspace,
+      trust_file=os.environ.get("IAO_TRUSTED_PEERS_FILE"),
+      quorum=max(2,min(int(os.environ.get("IAO_PROMOTION_QUORUM","2")),20)))
     def observe():
-        return collect_observation(state_dir,authority=authority,tor_state_dir=tor_state_dir,
+        result=collect_observation(state_dir,authority=authority,tor_state_dir=tor_state_dir,
           tor_host=os.environ.get("IAO_TOR_SOCKS_HOST","127.0.0.1"),
           tor_port=int(os.environ.get("IAO_TOR_SOCKS_PORT","9050")))
-    def plan(state): return _model_plan(service.model,state)
+        result["pending_repair_ids"]=promotion.pending_repair_ids()
+        result["local_release_recovery"]=promotion.recovery_status()
+        return result
+    def plan(state):
+        actions=_model_plan(service.model,state)
+        already={a.payload.get("repair_id") for a in actions if a.kind=="peer_promotion_check"}
+        for repair_id in state.get("pending_repair_ids",[])[:4]:
+            if repair_id not in already:
+                actions.append(EvolutionAction("peer_promotion_check",{"repair_id":repair_id}))
+        if state.get("local_release_recovery",{}).get("status")=="RECOVERY_DEGRADED":
+            actions.append(EvolutionAction("peer_recovery_check",{}))
+        return actions[:16]
     def self_check(payload): return {"observed":observe(),"scope":str(payload.get("scope","full"))[:80]}
     def capability_scan(_payload):
         s=observe()
@@ -122,8 +140,6 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
         return {"recorded":True,"category":str(payload.get("category","unspecified"))[:80],
           "recommendation":str(payload.get("recommendation",payload.get("target","unspecified")))[:1000],
           "execution":"PLAN_ONLY"}
-    repair_stager=CodeRepairStager(os.environ.get(
-        "IAO_REPAIR_WORKSPACE",str(state_dir/"repair-workspace")))
     def stage_code_repair(payload):
         result=repair_stager.stage(payload)
         validation=repair_stager.validate(result["repair_id"])
@@ -133,6 +149,10 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
         return repair_stager.validate(str(payload.get("repair_id","")))
     def rollback_code_repair(payload):
         return repair_stager.rollback(str(payload.get("repair_id","")))
+    def peer_promotion_check(payload):
+        return promotion.promote(str(payload.get("repair_id","")))
+    def peer_recovery_check(_payload):
+        return promotion.recovery_status()
     handlers={
       "self_check":self_check,"capability_scan":capability_scan,
       "improvement_plan":improvement_plan,"architecture_review":record_decentralization_action,
@@ -147,6 +167,7 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
       "zero_central_dependency":record_decentralization_action,"repair_proposal":record_decentralization_action,
       "stage_code_repair":stage_code_repair,"validate_code_repair":validate_code_repair,
       "rollback_code_repair":rollback_code_repair,
+      "peer_promotion_check":peer_promotion_check,"peer_recovery_check":peer_recovery_check,
     }
     return SelfEvolutionEngine(state_dir/"self-evolution",observer=observe,planner=plan,handlers=handlers)
 
