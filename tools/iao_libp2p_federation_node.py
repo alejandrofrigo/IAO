@@ -284,6 +284,16 @@ async def _run():
                                 replication_degraded += 1
                         except Exception:
                             replication_degraded += 1
+                onion_file = Path(os.environ.get(
+                    "IAO_TOR_ONION_HOSTNAME_FILE",
+                    str(p2p_state / "tor-onion-hostname"),
+                ))
+                try:
+                    onion_hostname = onion_file.read_text(encoding="ascii").strip()
+                    if not onion_hostname.endswith(".onion") or len(onion_hostname) != 62:
+                        onion_hostname = ""
+                except OSError:
+                    onion_hostname = ""
                 report = {
                     "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
                     "updated_at": _now(),
@@ -291,6 +301,11 @@ async def _run():
                     "peer_id": str(host.get_id()),
                     "listen_addresses": [str(item) for item in host.get_addrs()],
                     "dht_mode": "SERVER",
+                    "tor_onion_service": {
+                        "hostname": onion_hostname or None,
+                        "present": bool(onion_hostname),
+                        "end_to_end_route_verified": False,
+                    },
                     "dht_persistence": {
                         "enabled": True,
                         "backend": "py-libp2p-persist_dir",
