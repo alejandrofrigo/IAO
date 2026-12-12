@@ -248,7 +248,9 @@ def receive_release_bundle(
 
 def build_release_bundle(release_path: str | Path, grant: dict[str, Any]) -> dict[str, Any]:
     release = Path(release_path).resolve(strict=True)
-    if release.is_symlink() or not release.is_dir():
+    if (release.is_symlink() or not release.is_dir()
+            or release.parent.name != "releases"
+            or not re.fullmatch(r"[0-9a-f]{64}", release.name)):
         raise PeerReleaseRejected("RELEASE_SOURCE_PATH_INVALID")
     promotion_path = release / "promotion.json"
     if promotion_path.is_symlink() or not promotion_path.is_file():
