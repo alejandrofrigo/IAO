@@ -335,6 +335,10 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                     return
                 raise
             if request.get("type") == "release.status":
+                request_id = request.get("request_id")
+                if not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f]{32}", request_id):
+                    await _write_frame(stream, {"type": "error", "code": "PEER_RELEASE_STATUS_REQUEST_ID_INVALID"})
+                    return
                 if ("release.receipt.read" not in negotiated
                         or "release.receipt.read" not in local_capabilities
                         or install_grant_store is None or install_state_dir is None):
@@ -355,11 +359,12 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         or process_status.get("schema") != "IAOGPT_NODE_PROCESS_SUPERVISOR_V1"
                         or process_status.get("status") not in {"RUNNING", "RUNNING_BASELINE"}
                         or not isinstance(process_status.get("updated_at"), (int, float))
-                        or time.time() - float(process_status["updated_at"]) > 60):
+                        or abs(time.time() - float(process_status["updated_at"])) > 60):
                     await _write_frame(stream, {"type": "error", "code": "PEER_PROCESS_STATUS_IDENTITY_OR_FRESHNESS_INVALID"})
                     return
                 acknowledgement = _sign_document(key, {
                     "type": "release.status.receipt",
+                    "request_id": request_id,
                     "node_id": node_id,
                     "public_key": public_key,
                     "remote_node_id": remote["node_id"],
@@ -370,6 +375,10 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 await _write_frame(stream, acknowledgement)
                 return
             if request.get("type") == "release.install":
+                request_id = request.get("request_id")
+                if not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f]{32}", request_id):
+                    await _write_frame(stream, {"type": "error", "code": "PEER_RELEASE_INSTALL_REQUEST_ID_INVALID"})
+                    return
                 if ("release.install" not in negotiated
                         or "release.install" not in local_capabilities
                         or install_grant_store is None or install_state_dir is None):
@@ -382,6 +391,7 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 node_id, public_key = _node_identity(key)
                 acknowledgement = _sign_document(key, {
                     "type": "release.install.receipt",
+                    "request_id": request_id,
                     "status": result["status"],
                     "manifest_digest": result["manifest_digest"],
                     "node_id": node_id,
@@ -770,13 +780,19 @@ async def publish_release_bundle(
         bundle = build_release_bundle(release_path, grant)
         if len(_canonical(bundle)) > authorization["max_artifact_bytes"]:
             raise ValueError("P2P_RELEASE_BUNDLE_EXCEEDS_GRANTED_SIZE")
-        await _write_frame(stream, {"type": "release.install", "bundle": bundle})
+        request_id = secrets.token_hex(16)
+        await _write_frame(stream, {"type": "release.install", "request_id": request_id, "bundle": bundle})
         response = await _read_frame(stream)
         if response.get("type") != "release.install.receipt":
             raise ValueError(str(response.get("code", "P2P_RELEASE_INSTALL_REJECTED")))
         body = {k: v for k, v in response.items() if k != "signature"}
         public_raw = bytes.fromhex(attestation["public_key"])
-        if (body.get("node_id") != attestation["node_id"]
+        if (body.get("request_id") != request_id
+                or not isinstance(body.get("timestamp"), (int, float))
+                or abs(time.time() - float(body["timestamp"])) > 60
+                or not isinstance(body.get("nonce"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])
+                or body.get("node_id") != attestation["node_id"]
                 or body.get("public_key") != attestation["public_key"]
                 or body.get("remote_node_id") != node_id(local_public)
                 or body.get("manifest_digest") != Path(release_path).name
@@ -821,13 +837,19 @@ async def request_release_status(
             expected_grantee_public_key=local_public,
             required_capability="release.receipt.read",
         )
-        await _write_frame(stream, {"type": "release.status", "grant": grant})
+        request_id = secrets.token_hex(16)
+        await _write_frame(stream, {"type": "release.status", "request_id": request_id, "grant": grant})
         response = await _read_frame(stream)
         if response.get("type") != "release.status.receipt":
             raise ValueError(str(response.get("code", "P2P_RELEASE_STATUS_FAILED")))
         body = {k: v for k, v in response.items() if k != "signature"}
         remote_public = bytes.fromhex(attestation["public_key"])
-        if (body.get("node_id") != attestation["node_id"]
+        if (body.get("request_id") != request_id
+                or not isinstance(body.get("timestamp"), (int, float))
+                or abs(time.time() - float(body["timestamp"])) > 60
+                or not isinstance(body.get("nonce"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])
+                or body.get("node_id") != attestation["node_id"]
                 or body.get("public_key") != attestation["public_key"]
                 or body.get("remote_node_id") != node_id(local_public)
                 or not isinstance(response.get("signature"), str)):
@@ -845,7 +867,7 @@ async def request_release_status(
                 or status_body.get("schema") != "IAOGPT_NODE_PROCESS_SUPERVISOR_V1"
                 or status_body.get("status") not in {"RUNNING", "RUNNING_BASELINE"}
                 or not isinstance(status_body.get("updated_at"), (int, float))
-                or time.time() - float(status_body["updated_at"]) > 60
+                or abs(time.time() - float(status_body["updated_at"])) > 60
                 or not isinstance(status_signature, str)):
             raise ValueError("P2P_REMOTE_PROCESS_STATUS_BINDING_OR_FRESHNESS_INVALID")
         Ed25519PublicKey.from_public_bytes(remote_public).verify(
