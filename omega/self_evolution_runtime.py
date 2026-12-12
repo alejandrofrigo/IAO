@@ -10,6 +10,7 @@ from omega.server import build_service
 from omega.repair_stager import CodeRepairStager
 from omega.peer_promotion import PeerPromotionCoordinator
 from omega.autonomous_authorization import AutonomousAuthorizationPolicy
+from tools.isolated_repair_executor import run_isolated_suite
 
 def _read_json(path: Path) -> dict[str, Any]:
     try:
@@ -71,7 +72,7 @@ def _model_plan(model: Any, observation: dict[str,Any]) -> list[EvolutionAction]
       "distributed_storage, distributed_compute, peer_discovery, transport_failover, "
       "capability_federation, privacy_preserving, dht_republication, android_sync, "
       "zero_central_dependency, repair_proposal, stage_code_repair, "
-      "validate_code_repair, rollback_code_repair, peer_promotion_check y peer_recovery_check. "
+      "validate_code_repair, rollback_code_repair, run_isolated_repair_tests, peer_promotion_check y peer_recovery_check. "
       "Busca reducir dependencias centrales, mejorar "
       "descubrimiento y recuperación entre pares, DHT durable, transporte onion, privacidad, "
       "federación GPT y pruebas Android entre redes independientes. "
@@ -102,7 +103,7 @@ def _model_plan(model: Any, observation: dict[str,Any]) -> list[EvolutionAction]
             "android_recovery","identity_security","resource_efficiency","distributed_storage",
             "distributed_compute","peer_discovery","transport_failover","capability_federation",
             "privacy_preserving","dht_republication","android_sync","zero_central_dependency",
-            "repair_proposal","stage_code_repair","validate_code_repair","rollback_code_repair",
+            "repair_proposal","stage_code_repair","validate_code_repair","rollback_code_repair","run_isolated_repair_tests",
             "peer_promotion_check","peer_recovery_check"
         } and isinstance(payload,dict):
             actions.append(EvolutionAction(kind,payload))
@@ -127,11 +128,18 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
         result["local_release_recovery"]=promotion.recovery_status()
         return result
     def plan(state):
-        actions=_model_plan(service.model,state)
-        already={a.payload.get("repair_id") for a in actions if a.kind=="peer_promotion_check"}
+        actions=[a for a in _model_plan(service.model,state) if a.kind!="peer_promotion_check"]
+        outbox=state_dir/"federation"/"attestation-outbox"
         for repair_id in state.get("pending_repair_ids",[])[:4]:
-            if repair_id not in already:
-                actions.append(EvolutionAction("peer_promotion_check",{"repair_id":repair_id}))
+            try:
+                manifest=promotion.build_manifest(repair_id)
+                receipt=outbox/(manifest["manifest_digest"]+"-"+promotion.local_node_id+".json")
+                if not receipt.is_file() or receipt.is_symlink():
+                    actions.append(EvolutionAction("run_isolated_repair_tests",{"repair_id":repair_id}))
+                else:
+                    actions.append(EvolutionAction("peer_promotion_check",{"repair_id":repair_id}))
+            except Exception:
+                continue
         if state.get("local_release_recovery",{}).get("status")=="RECOVERY_DEGRADED":
             actions.append(EvolutionAction("peer_recovery_check",{}))
         return actions[:16]
@@ -194,6 +202,18 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
         decision=autoauth.authorize("rollback_code_repair",payload)
         if not decision.allowed: raise PermissionError(decision.reason)
         return repair_stager.rollback(str(payload.get("repair_id","")))
+    def run_isolated_repair_tests(payload):
+        decision=autoauth.authorize("run_isolated_repair_tests",payload)
+        if not decision.allowed: raise PermissionError(decision.reason)
+        return run_isolated_suite(
+          source_root=Path(__file__).resolve().parent.parent,
+          repair_workspace=repair_workspace,
+          repair_id=str(payload.get("repair_id","")),
+          state_dir=state_dir,
+          image=os.environ.get("IAO_REPAIR_TEST_IMAGE","iao-repair-test:local"),
+          timeout=int(os.environ.get("IAO_REPAIR_TEST_TIMEOUT","900")),
+          suite=os.environ.get("IAO_REPAIR_TEST_SUITE","tests"),
+        )
     def peer_promotion_check(payload):
         decision=autoauth.authorize("peer_promotion_check",payload)
         if not decision.allowed: raise PermissionError(decision.reason)
@@ -219,7 +239,7 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
       "android_sync":record_decentralization_action,
       "zero_central_dependency":record_decentralization_action,"repair_proposal":record_decentralization_action,
       "stage_code_repair":stage_code_repair,"validate_code_repair":validate_code_repair,
-      "rollback_code_repair":rollback_code_repair,
+      "rollback_code_repair":rollback_code_repair,"run_isolated_repair_tests":run_isolated_repair_tests,
       "peer_promotion_check":peer_promotion_check,"peer_recovery_check":peer_recovery_check,
     }
     return SelfEvolutionEngine(state_dir/"self-evolution",observer=observe,planner=plan,handlers=handlers)
