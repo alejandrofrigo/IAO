@@ -1,33 +1,39 @@
 from __future__ import annotations
 
 import json
+import time
 
 from omega.worker_health import read_health
-from omega.persistent_build_supervisor import PersistentBuildQueue
+from omega.worker_heartbeat import heartbeat_path, write_worker_heartbeat
 
 
-def test_health_reports_queue_and_recent_event(tmp_path) -> None:
-    db = tmp_path / "build.sqlite3"
-    queue = PersistentBuildQueue(db)
-    queue.enqueue(kind="self_check", payload={"target": "repo"}, authorization_digest="auth")
-    payload = read_health(db)
+def test_health_reports_live_task_worker_without_leaking_identity(tmp_path) -> None:
+    write_worker_heartbeat(tmp_path, "worker-private-id")
+    payload = read_health(tmp_path)
     assert payload["ok"] is True
     assert payload["code"] == "HEALTHY"
-    assert payload["queue"]["queued"] == 1
-    queue.close()
+    assert "worker_id" not in payload
+    assert "pid" not in payload
 
 
-def test_health_fails_closed_for_missing_database(tmp_path) -> None:
-    payload = read_health(tmp_path / "missing.sqlite3")
-    assert payload == {"ok": False, "code": "QUEUE_DB_MISSING"}
+def test_health_fails_closed_when_heartbeat_is_missing(tmp_path) -> None:
+    assert read_health(tmp_path) == {
+        "ok": False, "code": "WORKER_HEARTBEAT_MISSING",
+    }
 
 
-def test_health_output_is_json_and_contains_no_secret_material(tmp_path, capsys) -> None:
-    db = tmp_path / "build.sqlite3"
-    queue = PersistentBuildQueue(db)
-    queue.enqueue(kind="self_check", payload={"target": "repo"}, authorization_digest="super-secret-digest")
-    queue.close()
-    payload = read_health(db)
-    print(json.dumps(payload, sort_keys=True))
-    rendered = capsys.readouterr().out
-    assert "super-secret-digest" not in rendered
+def test_health_fails_closed_for_stale_heartbeat(tmp_path) -> None:
+    write_worker_heartbeat(tmp_path, "worker-private-id")
+    path = heartbeat_path(tmp_path)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["heartbeat_at"] = time.time() - 120
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    result = read_health(tmp_path, stale_after_seconds=45)
+    assert result == {"ok": False, "code": "WORKER_HEARTBEAT_STALE"}
+
+
+def test_health_fails_closed_when_worker_is_stopped(tmp_path) -> None:
+    write_worker_heartbeat(tmp_path, "worker-private-id", status="STOPPED")
+    assert read_health(tmp_path) == {
+        "ok": False, "code": "WORKER_HEARTBEAT_STALE",
+    }
