@@ -22,6 +22,7 @@ from omega.libp2p_discovery import (  # noqa: E402
     _load_or_create_identity,
     _peer_record,
     persist_discovered_peers,
+    load_persisted_peers,
 )
 from omega.libp2p_federation import (  # noqa: E402
     PROTOCOL_ID,
@@ -171,10 +172,29 @@ async def _run():
     )
 
     bootstrap_connected = 0
+    persisted_peers = load_persisted_peers(state_dir=p2p_state)
+    persisted_peer_connected = 0
     verified = {}
     failed = {}
     listen = Multiaddr(f"/ip4/0.0.0.0/tcp/{PORT}")
     async with host.run(listen_addrs=[listen]):
+        # Reconnect to previously learned independent peers before trying
+        # public bootstrap nodes; the persisted peer set is local and bounded.
+        for record in persisted_peers:
+            for address in record["multiaddrs"]:
+                if not is_public_dialable_multiaddr(
+                    address, expected_peer_id=record["peer_id"],
+                ):
+                    continue
+                try:
+                    info = info_from_p2p_addr(Multiaddr(address))
+                    host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
+                    with trio.fail_after(8):
+                        await host.connect(info)
+                    persisted_peer_connected += 1
+                    break
+                except Exception:
+                    continue
         for address in DEFAULT_BOOTSTRAP:
             try:
                 info = info_from_p2p_addr(Multiaddr(address))
@@ -190,6 +210,12 @@ async def _run():
         dht_store_dir = p2p_state / "dht-record-store"
         dht = _build_persistent_dht(host, DHTMode.SERVER, dht_store_dir, KadDHT)
         async with background_trio_service(dht):
+            # Seed the routing table from every locally persisted live peer.
+            for peer_id in host.get_peerstore().peer_ids():
+                try:
+                    await dht.add_peer(peer_id)
+                except Exception:
+                    continue
             while not STOP:
                 try:
                     with trio.fail_after(30):
@@ -313,6 +339,8 @@ async def _run():
                         "restart_recovery_e2e_verified": False,
                     },
                     "bootstrap_connected": bootstrap_connected,
+                    "persisted_peer_records": len(persisted_peers),
+                    "persisted_peer_connections": persisted_peer_connected,
                     "dht_peers_discovered": len(discovered),
                     "protocol_verified_peers": len(verified),
                     "failed_handshakes_this_cycle": cycle_failed,
