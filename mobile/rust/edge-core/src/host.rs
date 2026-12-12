@@ -247,8 +247,7 @@ impl EdgeNode {
                 let _ = thread_command_tx.send(HostCommand::Stop);
                 let _ = join.join();
                 return Err(EdgeNodeError::StartFailed);
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
+            }            Err(mpsc::RecvTimeoutError::Timeout) => {
                 let _ = thread_command_tx.send(HostCommand::Stop);
                 let _ = join.join();
                 return Err(EdgeNodeError::StartTimeout);
@@ -336,7 +335,12 @@ impl EdgeNode {
             .map_err(|_| EdgeNodeError::DialFailed)?
             .as_ref()
         {
-            if !persist_bootstrap_address(path, &canonical) {
+            // Loopback/private hints are valid one-shot test or local transports,
+            // but must never be written to the restart cache. Public hints remain
+            // fail-closed if durable cache persistence fails.
+            if is_persistable_bootstrap_address(&canonical)
+                && !persist_bootstrap_address(path, &canonical)
+            {
                 return Err(EdgeNodeError::DialFailed);
             }
         }
@@ -497,8 +501,7 @@ impl EdgeNode {
         {
             return Err(EdgeNodeError::DialFailed);
         }
-        let receipt = response.get("receipt").ok_or(EdgeNodeError::DialFailed)?;
-        let receipt_json = serde_json::to_string(receipt).map_err(|_| EdgeNodeError::DialFailed)?;
+        let receipt = response.get("receipt").ok_or(EdgeNodeError::DialFailed)?;        let receipt_json = serde_json::to_string(receipt).map_err(|_| EdgeNodeError::DialFailed)?;
         let public_key = receipt
             .get("public_key")
             .and_then(|v| v.as_str())
@@ -747,8 +750,7 @@ fn handle_edge_request(
             }
             let Some(shards) = manifest.get("shards").and_then(|v| v.as_array()) else {
                 return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
-            };
-            let Some(entry) = shards.get(index as usize) else {
+            };            let Some(entry) = shards.get(index as usize) else {
                 return serde_json::json!({"type":"error","code":"EDGE_SHARD_INDEX_INVALID"});
             };
             let (Some(hash), Some(size)) = (
@@ -923,7 +925,10 @@ fn parse_bootstrap_addresses(raw: &str) -> Vec<String> {
         let Some(canonical) = canonical_bootstrap_address(candidate) else {
             continue;
         };
-        if !result.contains(&canonical) && result.len() < MAX_CACHED_BOOTSTRAP_PEERS {
+        if is_persistable_bootstrap_address(&canonical)
+            && !result.contains(&canonical)
+            && result.len() < MAX_CACHED_BOOTSTRAP_PEERS
+        {
             result.push(canonical);
         }
     }
@@ -997,8 +1002,7 @@ fn persist_bootstrap_address(path: &PathBuf, address: &str) -> bool {
     if fs::write(&temp_path, contents).is_err() {
         return false;
     }
-    let Ok(file) = fs::OpenOptions::new()
-        .read(true)
+    let Ok(file) = fs::OpenOptions::new()        .read(true)
         .write(true)
         .open(&temp_path)
     else {
@@ -1247,8 +1251,7 @@ async fn run_swarm(
         }
     };
 
-    let local_peer_id = PeerId::from_str(&peer_id).expect("local swarm peer id must be valid");
-    let mut bootstrap_addresses = cached_bootstrap;
+    let local_peer_id = PeerId::from_str(&peer_id).expect("local swarm peer id must be valid");    let mut bootstrap_addresses = cached_bootstrap;
     // Optional, operator-independent rendezvous hints are supplied as a
     // comma-separated environment variable. Every entry is still an
     // untrusted transport hint: libp2p authenticates the PeerID and the
@@ -1497,7 +1500,6 @@ async fn run_swarm(
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1515,6 +1517,13 @@ mod tests {
 
     #[test]
     fn swarm_uses_an_iaogpt_specific_kademlia_protocol() {
+        // SwarmBuilder::with_tokio requires an active Tokio reactor even
+        // when the test only inspects the constructed behaviour.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("Tokio test runtime");
+        let _runtime_guard = runtime.enter();
         let swarm =
             build_swarm(vec![17u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(
@@ -1526,6 +1535,13 @@ mod tests {
     #[cfg(feature = "server-node")]
     #[test]
     fn standalone_server_node_participates_as_a_kademlia_server() {
+        // SwarmBuilder::with_tokio requires an active Tokio reactor even
+        // when the test only inspects the constructed behaviour.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("Tokio test runtime");
+        let _runtime_guard = runtime.enter();
         let swarm =
             build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Server);
@@ -1534,6 +1550,13 @@ mod tests {
     #[cfg(not(feature = "server-node"))]
     #[test]
     fn mobile_build_does_not_force_kademlia_server_mode() {
+        // SwarmBuilder::with_tokio requires an active Tokio reactor even
+        // when the test only inspects the constructed behaviour.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("Tokio test runtime");
+        let _runtime_guard = runtime.enter();
         let swarm =
             build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Client);
@@ -1747,8 +1770,7 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&descriptor).unwrap();
         assert_eq!(parsed["peer_id"].as_str(), Some(status_b.peer_id.as_str()));
 
-        node_a.stop_node().unwrap();
-        node_b.stop_node().unwrap();
+        node_a.stop_node().unwrap();        node_b.stop_node().unwrap();
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1956,6 +1978,13 @@ mod tests {
 
     #[test]
     fn libp2p_identity_is_stable_for_the_same_owner_seed() {
+        // SwarmBuilder::with_tokio requires an active Tokio reactor even
+        // when the test only inspects the constructed behaviour.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("Tokio test runtime");
+        let _runtime_guard = runtime.enter();
         let first = build_swarm(vec![9; 32], test_dht_store_path()).expect("first Swarm");
         let second = build_swarm(vec![9; 32], test_dht_store_path()).expect("second Swarm");
         assert_eq!(first.local_peer_id(), second.local_peer_id());
@@ -1997,8 +2026,7 @@ mod tests {
             "iaogpt-three-swarm-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)                .unwrap()
                 .as_nanos()
         ));
         let backup_root = root.with_extension("backup");
@@ -2247,8 +2275,7 @@ mod tests {
         // Revocation disables only the revoked node; the second replica survives.
         receiver.disable_storage().unwrap();
         assert!(
-            sender
-                .fetch_shard_from_peer(
+            sender                .fetch_shard_from_peer(
                     restarted_status.peer_id,
                     manifest_id.clone(),
                     0,
