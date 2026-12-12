@@ -1499,7 +1499,7 @@ async fn run_swarm(
                             }
                         }
                     }
-                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::OutboundFailure { peer, request_id, error })) => {
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::OutboundFailure { peer, request_id, error, .. })) => {
                         // Preserve transport/protocol failure details in CI and field logs.
                         // The public FFI keeps a stable error code; diagnostics distinguish
                         // dial failures from codec or protocol rejection.
