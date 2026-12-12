@@ -1,0 +1,192 @@
+"""Run a staged IAOGPT repair in a disposable no-network container and sign its receipt.
+
+The candidate is copied over a clean source snapshot, mounted read-only, and
+executed only inside a container with no network, no capabilities, bounded
+resources, a read-only root filesystem, and a temporary writable /tmp.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+from cryptography.hazmat.primitives import serialization
+
+from omega.federation_identity import load_or_create_key
+from omega.peer_promotion import PeerPromotionCoordinator
+from omega.repair_stager import CodeRepairStager
+
+MAX_OUTPUT = 64_000
+DEFAULT_TIMEOUT = 900
+DOMAIN = b"IAOGPT_ISOLATED_TEST_RECEIPT_V1\x00"
+
+
+class IsolatedExecutionError(RuntimeError):
+    pass
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _safe_image(value: str) -> str:
+    if not value or len(value) > 255 or any(ch.isspace() for ch in value):
+        raise IsolatedExecutionError("INVALID_TEST_IMAGE")
+    if value.startswith("-") or "://" in value:
+        raise IsolatedExecutionError("INVALID_TEST_IMAGE")
+    return value
+
+
+def run_isolated_suite(
+    *, source_root: str | Path, repair_workspace: str | Path, repair_id: str,
+    state_dir: str | Path, image: str, timeout: int = DEFAULT_TIMEOUT,
+    suite: str = "tests",
+) -> dict[str, Any]:
+    source = Path(source_root).resolve(strict=True)
+    workspace = Path(repair_workspace).resolve(strict=True)
+    state = Path(state_dir).resolve()
+    if source == workspace or source in workspace.parents or workspace in source.parents:
+        raise IsolatedExecutionError("SOURCE_AND_REPAIR_WORKSPACE_MUST_BE_DISJOINT")
+    if not 1 <= timeout <= 1800:
+        raise IsolatedExecutionError("TEST_TIMEOUT_OUT_OF_RANGE")
+    if suite not in {"tests", "tests/test_peer_promotion.py", "tests/test_repair_stager.py"}:
+        raise IsolatedExecutionError("TEST_SUITE_NOT_ALLOWLISTED")
+    stager = CodeRepairStager(workspace)
+    validation = stager.validate(repair_id)
+    coordinator = PeerPromotionCoordinator(state, workspace)
+    manifest = coordinator.build_manifest(repair_id)
+    with tempfile.TemporaryDirectory(prefix="iao-isolated-tests-") as temp:
+        candidate = Path(temp) / "candidate"
+        shutil.copytree(
+            source, candidate,
+            ignore=shutil.ignore_patterns(".git", ".state", "__pycache__", ".pytest_cache",
+                                          ".venv", "venv", "node_modules"),
+            symlinks=False,
+        )
+        for item in manifest["files"]:
+            relative = Path(item["path"])
+            staged = workspace / relative
+            target = candidate / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data = staged.read_bytes()
+            if _sha(data) != item["sha256"]:
+                raise IsolatedExecutionError("CANDIDATE_CHANGED_AFTER_MANIFEST")
+            target.write_bytes(data)
+        result_path = Path(temp) / "result.json"
+        command = [
+            "docker", "run", "--rm",
+            "--network", "none",
+            "--read-only",
+            "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges:true",
+            "--pids-limit", "128",
+            "--memory", "1536m",
+            "--cpus", "2",
+            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=256m",
+            "--mount", f"type=bind,src={candidate},dst=/workspace,readonly",
+            "--workdir", "/workspace",
+            "--env", "PYTHONDONTWRITEBYTECODE=1",
+            "--env", "PYTHONPATH=/workspace",
+            _safe_image(image),
+            "python", "-m", "pytest", "-q", suite,
+        ]
+        started = time.time()
+        try:
+            completed = subprocess.run(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, timeout=timeout, check=False,
+                text=True, encoding="utf-8", errors="replace",
+                env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                     "DOCKER_HOST": os.environ.get("DOCKER_HOST", "")},
+            )
+            output = completed.stdout[-MAX_OUTPUT:]
+            exit_code = completed.returncode
+        except subprocess.TimeoutExpired as exc:
+            output = (exc.stdout or b"").decode("utf-8", "replace")[-MAX_OUTPUT:] if isinstance(exc.stdout, bytes) else str(exc.stdout or "")[-MAX_OUTPUT:]
+            exit_code = 124
+        duration = round(time.time() - started, 3)
+        evidence = {
+            "schema": "IAOGPT_ISOLATED_TEST_RESULT_V1",
+            "manifest_digest": manifest["manifest_digest"],
+            "suite": suite,
+            "image": image,
+            "container_network": "none",
+            "root_filesystem": "read_only",
+            "capabilities": "dropped_all",
+            "timeout_seconds": timeout,
+            "duration_seconds": duration,
+            "exit_code": exit_code,
+            "output": output,
+            "validation": validation["status"],
+            "completed_at": time.time(),
+        }
+        encoded = json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode()
+        result_digest = _sha(encoded)
+        if exit_code != 0:
+            raise IsolatedExecutionError(
+                f"ISOLATED_TESTS_FAILED:{exit_code}:result_digest={result_digest}"
+            )
+        key_path = state / "federation-node-ed25519.key"
+        key = load_or_create_key(key_path)
+        public = key.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw
+        )
+        attestation = PeerPromotionCoordinator.create_attestation(
+            manifest["manifest_digest"], key, test_suite=suite,
+            test_result_digest=result_digest,
+        )
+        body = {
+            **evidence,
+            "result_digest": result_digest,
+            "node_id": attestation["node_id"],
+            "public_key": public.hex(),
+            "attestation": attestation,
+        }
+        signature = key.sign(DOMAIN + json.dumps(
+            body, sort_keys=True, separators=(",", ":")
+        ).encode())
+        receipt = {**body, "receipt_signature": __import__("base64").b64encode(signature).decode("ascii")}
+        outbox = state / "federation" / "attestation-outbox"
+        outbox.mkdir(parents=True, exist_ok=True, mode=0o700)
+        destination = outbox / f"{manifest['manifest_digest']}-{attestation['node_id']}.json"
+        temporary = destination.with_suffix(".tmp")
+        temporary.write_text(json.dumps(receipt, sort_keys=True), encoding="utf-8")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, destination)
+        return {
+            "status": "ISOLATED_TESTS_PASSED",
+            "manifest_digest": manifest["manifest_digest"],
+            "result_digest": result_digest,
+            "signed_receipt": str(destination),
+            "attestation": attestation,
+        }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", default=os.environ.get("IAO_SOURCE_ROOT", "/app"))
+    parser.add_argument("--workspace", default=os.environ.get("IAO_REPAIR_WORKSPACE", "/var/lib/iao/repair-workspace"))
+    parser.add_argument("--state", default=os.environ.get("OMEGA_STATE_DIR", "/var/lib/iao"))
+    parser.add_argument("--repair-id", required=True)
+    parser.add_argument("--image", default=os.environ.get("IAO_REPAIR_TEST_IMAGE", "iao-repair-test:local"))
+    parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
+    parser.add_argument("--suite", default="tests")
+    args = parser.parse_args()
+    result = run_isolated_suite(
+        source_root=args.source, repair_workspace=args.workspace,
+        repair_id=args.repair_id, state_dir=args.state,
+        image=args.image, timeout=args.timeout, suite=args.suite,
+    )
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
