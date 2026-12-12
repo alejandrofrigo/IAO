@@ -203,3 +203,37 @@ class CodeRepairStager:
                 os.replace(temp, target)
             restored.append(str(target.relative_to(self.workspace)))
         return {"repair_id": repair_id, "status": "ROLLED_BACK", "restored": restored}
+
+
+    def validate(self, repair_id: str) -> dict[str, Any]:
+        """Verify staged file digests and syntax without importing or executing code."""
+        if not isinstance(repair_id, str) or not re.fullmatch(r"[0-9a-f]{32}", repair_id):
+            raise RepairRejected("INVALID_REPAIR_ID")
+        backup_dir = self.backups / repair_id
+        manifest_path = backup_dir / "manifest.json"
+        if manifest_path.is_symlink() or not manifest_path.is_file():
+            raise RepairRejected("REPAIR_MANIFEST_NOT_FOUND")
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RepairRejected("REPAIR_MANIFEST_INVALID") from exc
+        if manifest.get("repair_id") != repair_id or not isinstance(manifest.get("files"), list):
+            raise RepairRejected("REPAIR_MANIFEST_INVALID")
+        validated = []
+        for item in manifest["files"]:
+            if not isinstance(item, dict):
+                raise RepairRejected("REPAIR_MANIFEST_INVALID")
+            relative = _safe_relative_path(item.get("path"))
+            target = _target(self.workspace, relative)
+            if target.is_symlink() or not target.is_file():
+                raise RepairRejected("STAGED_FILE_MISSING")
+            content = target.read_bytes()
+            if _digest(content) != item.get("after_sha256"):
+                raise RepairRejected("STAGED_FILE_DIGEST_MISMATCH")
+            try:
+                ast.parse(content.decode("utf-8"), filename=relative)
+            except (UnicodeDecodeError, SyntaxError) as exc:
+                raise RepairRejected("STAGED_FILE_SYNTAX_INVALID") from exc
+            validated.append(relative)
+        return {"repair_id": repair_id, "status": "STATIC_VALIDATION_PASSED",
+                "validated_files": validated}
