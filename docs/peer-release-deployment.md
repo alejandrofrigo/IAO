@@ -7,8 +7,8 @@ receipts.
 ## Local node enrollment
 
 1. The receiving node operator enables both `IAO_LIBP2P_CONSENT=true` and
-   `IAO_PEER_INSTALL_ENABLED=true` for that node. The latter is deliberately
-   disabled by default.
+   `IAO_PEER_INSTALL_ENABLED=true` in that node's `/etc/iao/worker.env`.
+   The latter is deliberately disabled by default.
 2. The receiving operator obtains the sending peer's Ed25519 application public
    key from its authenticated peer identity and issues a local grant:
 
