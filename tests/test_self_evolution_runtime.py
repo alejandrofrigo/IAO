@@ -51,3 +51,4 @@ def test_build_engine_stages_gpt_repair_without_human_roundtrip(tmp_path, monkey
     staged=tmp_path/"repair-workspace/omega/tools/automatic_fix.py"
     assert staged.read_text()=="VALUE = 7\n"
     assert result["results"][0]["result"]["execution"]=="STAGED_NOT_DEPLOYED"
+    assert result["results"][0]["result"]["validation"]["status"]=="STATIC_VALIDATION_PASSED"
