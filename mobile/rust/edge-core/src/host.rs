@@ -1189,8 +1189,10 @@ async fn run_swarm(
             mpsc::SyncSender<Result<(String, serde_json::Value), ()>>,
         ),
     > = HashMap::new();
-    let mut provider_queries: HashMap<kad::QueryId, (mpsc::SyncSender<Result<Vec<String>, ()>>, Vec<PeerId>)> =
-        HashMap::new();
+    let mut provider_queries: HashMap<
+        kad::QueryId,
+        (mpsc::SyncSender<Result<Vec<String>, ()>>, Vec<PeerId>),
+    > = HashMap::new();
     let mut addresses = Vec::new();
     let listen_address = loop {
         tokio::select! {
