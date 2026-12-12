@@ -149,9 +149,8 @@ services:
     security_opt:
       - no-new-privileges:true
   self-evolution:
-    # Independent autonomous peer: no API container, shared API network namespace,
-    # or central HTTP service is required for its observe/plan/recovery loop.
-    # Promotion remains local and quorum-gated; generated code is never executed here.
+    # Autonomous peer with its own network namespace and Tor route.
+    # It does not require the API service or a central coordinator to run.
     build:
       context: .
       dockerfile: Dockerfile.worker
@@ -163,27 +162,23 @@ services:
     environment:
       APP_ENV: production
       OMEGA_STATE_DIR: /var/lib/iao
-      OMEGA_STATE_DIR: /var/lib/iao
       OMEGA_CORPUS_DIR: /app/knowledge
       IAO_IDENTITY_ROLLBACK_DIR: /var/lib/iao/identity-trust
       IAO_TOR_SOCKS_HOST: peer-tor
       IAO_TOR_SOCKS_PORT: "9050"
       IAO_TOR_STATE_DIR: /var/lib/tor
-      IAO_LIBP2P_CONSENT: "true"
       IAO_SELF_EVOLUTION_INTERVAL: "60"
+      IAO_PROMOTION_QUORUM: "2"
+      IAO_TRUSTED_PEERS_FILE: /var/lib/iao/federation/trusted-peer-keys.json
       IAO_LLM_PROVIDERS_CONFIG: /home/iao/.config/iao/llm-providers.json
     volumes:
       - iao-state:/var/lib/iao
-      - iao-tor-state:/var/lib/tor:ro
+      - iao-peer-tor-state:/var/lib/tor:ro
       - /etc/iao/llm-providers.json:/home/iao/.config/iao/llm-providers.json:ro
     depends_on:
-      api:
-        condition: service_healthy
-      tor:
+      peer-tor:
         condition: service_healthy
       p2p-node:
-        condition: service_started
-      worker:
         condition: service_started
     healthcheck:
       test: ["CMD", "python", "-c", "import pathlib,sys,time; p=pathlib.Path('/var/lib/iao/self-evolution/self-evolution.sqlite3'); sys.exit(0 if p.is_file() and time.time()-p.stat().st_mtime<180 else 1)"]
