@@ -122,3 +122,15 @@ def test_libp2p_attestation_binding_requires_authenticated_sender_identity():
         _validate_promotion_attestation(
             attestation, {"node_id": "0" * 16, "public_key": public.hex()}
         )
+
+
+def test_libp2p_node_constructs_dht_with_persistent_store(tmp_path):
+    from tools.iao_libp2p_federation_node import _build_persistent_dht
+    calls = {}
+    def factory(host, mode, **kwargs):
+        calls.update(kwargs)
+        return object()
+    _build_persistent_dht("host", "server-mode", tmp_path / "dht-store", factory)
+    assert calls["enable_random_walk"] is True
+    assert calls["persist_dir"] == str(tmp_path / "dht-store")
+    assert (tmp_path / "dht-store").is_dir()
