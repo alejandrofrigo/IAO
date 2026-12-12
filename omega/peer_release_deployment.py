@@ -186,18 +186,14 @@ def receive_release_bundle(
     expected = {item.get("path"): item for item in manifest.get("files", []) if isinstance(item, dict)}
     if len(expected) != len(manifest.get("files", [])) or len(expected) != len(files):
         raise PeerReleaseRejected("RELEASE_FILE_SET_MISMATCH")
+    from omega.peer_promotion import _safe_path
     contents: dict[str, bytes] = {}
     total = 0
     for item in files:
         if not isinstance(item, dict) or not isinstance(item.get("path"), str):
             raise PeerReleaseRejected("RELEASE_FILE_ENTRY_INVALID")
-        path_text = item["path"]
+        path_text = _safe_path(item["path"])
         relative = PurePosixPath(path_text)
-        if (relative.is_absolute() or any(p in {"", ".", ".."} for p in relative.parts)
-                or not path_text.endswith(".py")
-                or not path_text.startswith(("omega/tools/", "omega/adapters/", "omega/p2p/"))
-                or any(p.startswith(".") for p in relative.parts)):
-            raise PeerReleaseRejected("RELEASE_FILE_PATH_REJECTED")
         if path_text in contents or path_text not in expected:
             raise PeerReleaseRejected("RELEASE_FILE_DUPLICATE_OR_UNEXPECTED")
         try:
