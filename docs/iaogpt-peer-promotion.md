@@ -60,3 +60,16 @@ The persistent runtime uses `omega.autonomous_authorization` as a deterministic,
 - Live activation, switching the active release, and restarting production on generated code remain denied until an independently qualified activation supervisor, health gate, and rollback evidence exist.
 
 This removes repetitive human approval for bounded routine work without creating a central authority or allowing the model to approve its own production code. Every node evaluates its own local policy and trust set.
+
+
+## Independent qualification executor and reversible release pointer
+
+`tools/isolated_repair_executor.py` is invoked by the persistent self-evolution runtime for each pending staged repair that has no local receipt. It builds the node-local `Dockerfile.repair-test` image when absent and runs the full allowlisted test suite in a disposable container with network disabled, read-only root and candidate mounts, all Linux capabilities dropped, no-new-privileges, PID/memory/CPU bounds, and a bounded timeout. A successful run writes a node-signed receipt and a peer promotion attestation to `federation/promotions/attestation-outbox`; the libp2p peer gossips that attestation to independently verified peers. The rootless local Docker socket is configured as `DOCKER_HOST` in the peer Compose stack; if the node's rootless daemon is unavailable, qualification fails closed and no receipt is issued.
+
+The receipt is signed by the node's federation Ed25519 identity. Remote peers still trust the signer and the signed qualification claim; the current P2P attestation schema does not yet transport and independently verify the full receipt payload. Do not treat the receipt as a remote reproducible proof until that protocol binding is completed.
+
+`omega.release_activation.ReleaseActivationSupervisor` verifies the locally promoted release signature and every file digest, switches an atomic node-local `active-release` symlink, runs a trusted node-configured health command, and restores the previous pointer on failure. It does not restart or hot-reload the already-running Compose process. A service must be launched through the active pointer and be managed by a qualified process supervisor before live activation can be accredited.
+
+## Physical network and Android evidence boundary
+
+The Tor probe unit tests exercise SOCKS5 protocol handling, but do not prove an independent public Tor route. The P2P/DHT unit tests and container builds do not prove two physical nodes on independent networks. The Android app currently contains a storage-only vault and a transport interface; it has no embedded libp2p transport and its worker deliberately does not join the network. Android CI assembles the APK only. Two-device accreditation requires a concrete Android libp2p transport and real devices on separate networks with signed session receipts.
