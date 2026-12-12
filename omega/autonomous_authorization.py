@@ -33,9 +33,13 @@ class AuthorizationDecision:
 class AutonomousAuthorizationPolicy:
     """Local policy; no coordinator, remote API or model-generated override."""
 
-    def __init__(self, source_root: str | Path, state_root: str | Path, *, quorum: int = 2):
+    def __init__(self, source_root: str | Path, state_root: str | Path, *, repair_workspace: str | Path | None = None, quorum: int = 2):
         self.source_root = Path(source_root).expanduser().resolve()
         self.state_root = Path(state_root).expanduser().resolve()
+        self.repair_workspace = Path(repair_workspace).expanduser() if repair_workspace else self.state_root / "repair-workspace"
+        if self.repair_workspace.is_symlink():
+            raise ValueError("AUTOAUTH_WORKSPACE_SYMLINK")
+        self.repair_workspace = self.repair_workspace.resolve()
         if isinstance(quorum, bool) or not isinstance(quorum, int) or not 2 <= quorum <= 20:
             raise ValueError("AUTOAUTH_QUORUM_INVALID")
         if self.source_root == self.state_root or self.source_root in self.state_root.parents:
@@ -46,7 +50,7 @@ class AutonomousAuthorizationPolicy:
         if action in READ_ONLY:
             return AuthorizationDecision(True, "AUTOMATIC_LOCAL", "READ_ONLY_ACTION")
         if action in QUARANTINE:
-            workspace = self.state_root / "repair-workspace"
+            workspace = self.repair_workspace
             if workspace.is_symlink():
                 return AuthorizationDecision(False, "DENY", "QUARANTINE_WORKSPACE_SYMLINK")
             resolved = workspace.resolve()
