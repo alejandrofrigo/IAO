@@ -32,7 +32,7 @@ READ_ONLY_ACTIONS = frozenset({
     "zero_central_dependency",
 })
 # These patches are written only to a quarantined workspace, never deployed.
-STAGING_ACTIONS = frozenset({"stage_code_repair"})
+STAGING_ACTIONS = frozenset({"stage_code_repair", "validate_code_repair", "rollback_code_repair"})
 MUTATING_ACTIONS = frozenset({"recover_component", "optimize_runtime"})
 ALLOWED_ACTIONS = READ_ONLY_ACTIONS | STAGING_ACTIONS | MUTATING_ACTIONS
 
