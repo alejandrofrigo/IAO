@@ -186,10 +186,11 @@ class PeerInstallGrantStore:
 
     def __init__(self, directory: str, issuer_key: Ed25519PrivateKey):
         from pathlib import Path
-        self.directory = Path(directory).expanduser().resolve()
-        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if self.directory.is_symlink():
+        raw_directory = Path(directory).expanduser()
+        if raw_directory.is_symlink():
             raise InstallAuthorizationRejected("INSTALL_GRANT_STORE_SYMLINK")
+        raw_directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.directory = raw_directory.resolve(strict=True)
         self.issuer_key = issuer_key
         self.revoked_path = self.directory / "revoked-nonces.json"
 
