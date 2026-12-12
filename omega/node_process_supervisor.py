@@ -272,6 +272,11 @@ class NodeProcessSupervisor:
                 candidates = self._candidate_releases()
                 if candidates and candidates[-1].name != self.active_digest and not self.stop_requested:
                     self.activate(candidates[-1])
+                if self.child is not None and self.child.poll() is None:
+                    self._write_status(
+                        "RUNNING" if self.active_digest else "RUNNING_BASELINE",
+                        self.active_digest,
+                    )
                 time.sleep(self.poll_seconds)
             self._stop_child(self.child)
             self.child = None
