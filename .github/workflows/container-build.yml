@@ -66,7 +66,7 @@ jobs:
           sudo sh -c 'printf "{}\\n" > /etc/iao/llm-providers.json'
           docker compose -f compose.production.yaml config --quiet
           docker compose -f compose.peer.yaml config --quiet
-          python -c "import yaml,pathlib; d=yaml.safe_load(pathlib.Path('compose.peer.yaml').read_text()); s=d['services']; assert {'p2p-node','peer-tor','self-evolution'} <= set(s); assert 'api' not in s; assert 'api' not in s['self-evolution'].get('depends_on',{}); assert s['self-evolution']['restart']=='unless-stopped'; print('standalone_peer_topology=PASS')"
+          python -c "import json,subprocess; d=json.loads(subprocess.check_output(['docker','compose','-f','compose.peer.yaml','config','--format','json'],text=True)); s=d['services']; assert {'p2p-node','peer-tor','self-evolution'} <= set(s); assert 'api' not in s; assert 'api' not in s['self-evolution'].get('depends_on',{}); assert s['self-evolution']['restart']=='unless-stopped'; print('standalone_peer_topology=PASS')"
 
       - name: Verify worker production startup fails closed without enrolled identity
         run: |
