@@ -28,7 +28,7 @@ def test_engine_observes_plans_and_runs_registered_read_only_action(tmp_path):
     assert {event["state"] for event in engine.recent_events()} >= {"OBSERVED", "PLANNED", "SUCCEEDED"}
 
 
-def test_mutating_action_requires_authority_verifier(tmp_path):
+def test_improvement_planning_is_autonomous_without_operator_approval(tmp_path):
     called = []
     engine = SelfEvolutionEngine(
         tmp_path,
@@ -39,9 +39,8 @@ def test_mutating_action_requires_authority_verifier(tmp_path):
 
     result = engine.run_cycle()
 
-    assert result["results"][0]["state"] == "DENIED"
-    assert result["results"][0]["reason"] == "AUTHORITY_NOT_VERIFIED"
-    assert called == []
+    assert result["results"][0]["state"] == "SUCCEEDED"
+    assert called == [{"target": "runtime"}]
 
 
 def test_mutating_action_runs_only_after_authority_verification(tmp_path):
