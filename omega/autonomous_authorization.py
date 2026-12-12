@@ -18,7 +18,7 @@ READ_ONLY = frozenset({
     "capability_federation", "privacy_preserving", "dht_republication", "android_sync",
     "zero_central_dependency", "peer_recovery_check",
 })
-QUARANTINE = frozenset({"stage_code_repair", "validate_code_repair", "rollback_code_repair"})
+QUARANTINE = frozenset({"stage_code_repair", "validate_code_repair", "rollback_code_repair", "run_isolated_repair_tests"})
 PROMOTION = "peer_promotion_check"
 LIVE_ACTIVATION = frozenset({"activate_release", "switch_active_release", "restart_with_release"})
 
