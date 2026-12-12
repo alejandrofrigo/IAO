@@ -14,6 +14,7 @@ import json
 import re
 import secrets
 import time
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from cryptography.hazmat.primitives import serialization
@@ -26,6 +27,9 @@ PROTOCOL_ID = "/iao/federation/1.0.0"
 DOMAIN = b"IAOGPT_LIBP2P_FEDERATION_V1\x00"
 MAX_FRAME = 1024 * 1024
 MAX_CLOCK_SKEW = 180
+PROMOTION_DOMAIN = b"IAOGPT_PEER_RELEASE_ATTESTATION_V1\\x00"
+PROMOTION_ATTESTATION_SCHEMA = "IAOGPT_PEER_RELEASE_ATTESTATION_V1"
+PROMOTION_CAPABILITY = "federation.release.attest"
 MAX_CAPABILITIES = 32
 CAPABILITY_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,95}$")
 REASONING_CAPABILITIES = frozenset({
@@ -237,11 +241,57 @@ async def open_verified_stream(host: Any, peer_id: Any, key: Ed25519PrivateKey,
         raise
 
 
+
+
+def _validate_promotion_attestation(attestation: Any, remote: dict[str, Any]) -> dict[str, Any]:
+    """Bind a signed release attestation to the authenticated remote IAO identity."""
+    import base64
+    import hashlib
+    import math
+    if not isinstance(attestation, dict) or len(_canonical(attestation)) > 16_384:
+        raise ValueError("P2P_PROMOTION_ATTESTATION_INVALID")
+    body = {key: value for key, value in attestation.items() if key != "signature"}
+    public_hex = body.get("public_key")
+    signature = attestation.get("signature")
+    peer_id = body.get("node_id")
+    if (body.get("schema") != PROMOTION_ATTESTATION_SCHEMA
+            or peer_id != remote.get("node_id")
+            or public_hex != remote.get("public_key")
+            or body.get("decision") != "APPROVE"
+            or body.get("qualification") != "ISOLATED_TESTS_PASSED"
+            or not isinstance(body.get("manifest_digest"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", body["manifest_digest"])
+            or not isinstance(body.get("test_result_digest"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", body["test_result_digest"])
+            or not isinstance(body.get("test_suite"), str)
+            or not body["test_suite"] or len(body["test_suite"]) > 160
+            or not isinstance(body.get("issued_at"), (int, float))
+            or isinstance(body.get("issued_at"), bool)
+            or not math.isfinite(float(body["issued_at"]))
+            or abs(time.time() - float(body["issued_at"])) > 900
+            or not isinstance(body.get("nonce"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])
+            or not isinstance(signature, str)):
+        raise ValueError("P2P_PROMOTION_ATTESTATION_BINDING_INVALID")
+    try:
+        public_raw = bytes.fromhex(public_hex)
+        if hashlib.sha256(public_raw).hexdigest()[:16] != peer_id:
+            raise ValueError("P2P_PROMOTION_IDENTITY_MISMATCH")
+        Ed25519PublicKey.from_public_bytes(public_raw).verify(
+            base64.b64decode(signature, validate=True),
+            PROMOTION_DOMAIN + _canonical(body),
+        )
+    except Exception as exc:
+        raise ValueError("P2P_PROMOTION_SIGNATURE_INVALID") from exc
+    return body
+
+
 def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         capabilities: list[str], *, consent: bool = False,
                         reasoning_handler: ReasoningHandler | None = None,
                         admission_registry: Any | None = None,
-                        replication_registry: Any | None = None):
+                        replication_registry: Any | None = None,
+                        promotion_inbox: str | Path | None = None):
     """Build the inbound handler; callers register it with host.set_stream_handler."""
     local_capabilities = _validated_capabilities(capabilities)
 
@@ -271,6 +321,30 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 if str(exc) == "P2P_STREAM_EOF":
                     return
                 raise
+            if request.get("type") == "promotion.attestation.publish":
+                if (PROMOTION_CAPABILITY not in negotiated
+                        or PROMOTION_CAPABILITY not in local_capabilities
+                        or promotion_inbox is None):
+                    await _write_frame(stream, {"type": "error", "code": "PROMOTION_ATTESTATION_UNAVAILABLE"})
+                    return
+                body = _validate_promotion_attestation(request.get("attestation"), remote)
+                inbox = Path(promotion_inbox)
+                inbox.mkdir(parents=True, exist_ok=True, mode=0o700)
+                destination = inbox / (body["manifest_digest"] + "-" + body["node_id"] + ".json")
+                temporary = destination.with_suffix(".tmp")
+                document = request["attestation"]
+                with temporary.open("w", encoding="utf-8") as handle:
+                    os.chmod(temporary, 0o600)
+                    json.dump(document, handle, sort_keys=True)
+                    handle.flush()
+                os.replace(temporary, destination)
+                await _write_frame(stream, {
+                    "type": "promotion.attestation.received",
+                    "manifest_digest": body["manifest_digest"],
+                    "node_id": body["node_id"],
+                    "status": "STORED",
+                })
+                return
             if request.get("type") in {"edge.shard.store", "edge.shard.fetch"}:
                 operation = request.get("type")
                 required_capability = "edge.shard.store" if operation.endswith("store") else "edge.shard.fetch"
@@ -424,6 +498,7 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
             reasoning_handler=reasoning_handler,
             admission_registry=admission_registry,
             replication_registry=replication_registry,
+            promotion_inbox=promotion_inbox,
         ),
     )
 
@@ -513,6 +588,46 @@ async def fetch_shard_from_peer(
             raise ValueError(str(response.get("code", "P2P_EDGE_SHARD_FETCH_FAILED")))
         ciphertext = base64.b64decode(response["ciphertext"], validate=True)
         return {"attestation": attestation, "ciphertext": ciphertext}
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
+
+
+async def publish_promotion_attestation(
+    host: Any,
+    peer_id: Any,
+    key: Ed25519PrivateKey,
+    capabilities: list[str],
+    attestation: dict[str, Any],
+    *,
+    consent: bool = False,
+) -> dict[str, Any]:
+    """Gossip a peer-signed release qualification over authenticated libp2p."""
+    stream, remote = await open_verified_stream(
+        host, peer_id, key, capabilities, consent=consent,
+    )
+    try:
+        if PROMOTION_CAPABILITY not in remote["negotiated_capabilities"]:
+            raise ValueError("P2P_PROMOTION_CAPABILITY_NOT_NEGOTIATED")
+        local_id, local_public = _node_identity(key)
+        if attestation.get("node_id") != local_id or attestation.get("public_key") != local_public:
+            raise ValueError("P2P_PROMOTION_ATTESTATION_NOT_LOCAL_IDENTITY")
+        _validate_promotion_attestation(
+            attestation,
+            {"node_id": local_id, "public_key": local_public},
+        )
+        await _write_frame(stream, {
+            "type": "promotion.attestation.publish",
+            "attestation": attestation,
+        })
+        response = await _read_frame(stream)
+        if (response.get("type") != "promotion.attestation.received"
+                or response.get("status") != "STORED"
+                or response.get("node_id") != local_id):
+            raise ValueError(str(response.get("code", "P2P_PROMOTION_ATTESTATION_REJECTED")))
+        return {"remote": remote, "receipt": response}
     finally:
         try:
             await stream.close()
