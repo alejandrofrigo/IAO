@@ -429,13 +429,22 @@ impl EdgeNode {
         // Bind the descriptor's self-certified key to the *same* authenticated
         // libp2p peer that delivered this response. A valid descriptor for a
         // different PeerID must never be accepted as the connected peer.
+        // Validate freshness at receipt time, not with the caller's timestamp
+        // captured before a network round-trip. A one-second boundary crossing
+        // must not make a freshly issued remote descriptor appear to be from
+        // the future. The caller-supplied timestamp is intentionally not trusted.
+        let verification_time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let _ = now;
         if value.get("type").and_then(|v| v.as_str()) != Some("edge.peer.identity")
             || !descriptor_matches_authenticated_peer(descriptor, &peer_id)
             || !crate::self_certifying::verify_self_signed_peer_descriptor(
                 descriptor.to_owned(),
                 network_id,
                 nonce,
-                now,
+                verification_time,
             )
         {
             return Err(EdgeNodeError::DialFailed);
@@ -938,7 +947,10 @@ fn parse_bootstrap_addresses(raw: &str) -> Vec<String> {
     result
 }
 
-fn discovered_peer_address(address: &Multiaddr, peer_id: &PeerId) -> Option<String> {
+// Bind every discovered transport address to the PeerID authenticated by
+// Identify. Private/loopback addresses are valid for the live routing table
+// (tests, LAN and local relays), but are never written to the durable cache.
+fn authenticated_peer_address(address: &Multiaddr, peer_id: &PeerId) -> Option<String> {
     let mut address = address.clone();
     if let Some(libp2p::multiaddr::Protocol::P2p(existing)) = address.iter().last() {
         if existing != *peer_id {
@@ -947,7 +959,11 @@ fn discovered_peer_address(address: &Multiaddr, peer_id: &PeerId) -> Option<Stri
     } else {
         address.push(libp2p::multiaddr::Protocol::P2p(peer_id.clone()));
     }
-    let canonical = canonical_bootstrap_address(&address.to_string())?;
+    canonical_bootstrap_address(&address.to_string())
+}
+
+fn discovered_peer_address(address: &Multiaddr, peer_id: &PeerId) -> Option<String> {
+    let canonical = authenticated_peer_address(address, peer_id)?;
     is_persistable_bootstrap_address(&canonical).then_some(canonical)
 }
 
@@ -1440,20 +1456,29 @@ async fn run_swarm(
                         // Only addresses advertised on an authenticated Identify
                         // stream are eligible for durable discovery persistence.
                         for advertised in info.listen_addrs {
-                            let Some(canonical) = discovered_peer_address(&advertised, &peer_id) else {
+                            let Some(authenticated) =
+                                authenticated_peer_address(&advertised, &peer_id)
+                            else {
                                 continue;
                             };
-                            if !bootstrap_addresses.contains(&canonical)
-                                && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS
-                            {
-                                bootstrap_addresses.push(canonical.clone());
-                                if let Some(path) = peer_cache_path.as_ref() {
-                                    let _ = persist_bootstrap_address(path, &canonical);
-                                }
-                            }
-                            if let Some((transport, _)) = canonical.rsplit_once("/p2p/") {
+                            // Kademlia must know the authenticated address even
+                            // when it is loopback/private. Filtering those hints
+                            // before add_address left isolated test/LAN meshes
+                            // connected at transport level but absent from DHT.
+                            if let Some((transport, _)) = authenticated.rsplit_once("/p2p/") {
                                 if let Ok(transport_address) = Multiaddr::from_str(transport) {
                                     swarm.behaviour_mut().dht.add_address(&peer_id, transport_address);
+                                }
+                            }
+                            // Only publicly routable addresses are restart seeds.
+                            if let Some(canonical) = discovered_peer_address(&advertised, &peer_id) {
+                                if !bootstrap_addresses.contains(&canonical)
+                                    && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS
+                                {
+                                    bootstrap_addresses.push(canonical.clone());
+                                    if let Some(path) = peer_cache_path.as_ref() {
+                                        let _ = persist_bootstrap_address(path, &canonical);
+                                    }
                                 }
                             }
                         }
