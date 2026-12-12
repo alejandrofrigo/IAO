@@ -31,3 +31,23 @@ def test_model_plan_proposes_decentralized_repair_domains_and_code_staging():
     actions=_model_plan(Model(reply),{"libp2p":{"verified_consenting_peer_count":0}})
     assert [a.kind for a in actions]==["dht_durability","peer_discovery","stage_code_repair"]
     assert actions[2].payload["files"]["omega/tools/new_probe.py"]["content"]=="VALUE = 1\n"
+
+
+def test_build_engine_stages_gpt_repair_without_human_roundtrip(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from omega.self_evolution_runtime import build_engine
+    repair_reply=json.dumps({"actions":[{
+        "kind":"stage_code_repair","payload":{"files":{"omega/tools/automatic_fix.py":{
+            "expected_sha256":"","content":"VALUE = 7\\n"}}}
+    }]})
+    class Authority:
+        def assert_production_identity_ready(self): return None
+    model=Model(repair_reply)
+    service=SimpleNamespace(model=model,operator_identity_authority=Authority())
+    monkeypatch.setenv("IAO_REPAIR_WORKSPACE",str(tmp_path/"repair-workspace"))
+    engine=build_engine(tmp_path/"state",service,tmp_path/"tor")
+    result=engine.run_cycle()
+    assert result["results"][0]["state"]=="SUCCEEDED"
+    staged=tmp_path/"repair-workspace/omega/tools/automatic_fix.py"
+    assert staged.read_text()=="VALUE = 7\\n"
+    assert result["results"][0]["result"]["execution"]=="STAGED_NOT_DEPLOYED"
