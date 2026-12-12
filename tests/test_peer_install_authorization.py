@@ -93,3 +93,42 @@ def test_install_grant_fails_closed_on_unknown_or_ungranted_capability():
             expected_grantee_public_key=_public(grantee),
             required_capability="release.install", now=1_000_001,
         )
+
+
+def test_local_grant_store_issues_persists_and_revokes(tmp_path):
+    from omega.peer_install_authorization import PeerInstallGrantStore
+
+    issuer = Ed25519PrivateKey.generate()
+    grantee = Ed25519PrivateKey.generate()
+    store = PeerInstallGrantStore(str(tmp_path / "grants"), issuer)
+    grant = store.issue(
+        _public(grantee),
+        capabilities=["release.install", "release.activate", "release.restart"],
+    )
+    remote = {
+        "node_id": __import__("omega.peer_install_authorization", fromlist=["node_id"]).node_id(_public(grantee)),
+        "public_key": _public(grantee).hex(),
+    }
+    assert store.verify_for_remote(grant, remote)["status"] == "AUTHORIZED"
+    store.revoke(remote["node_id"])
+    with pytest.raises(InstallAuthorizationRejected):
+        store.verify_for_remote(grant, remote)
+
+
+def test_local_grant_store_rejects_grant_not_issued_by_this_node(tmp_path):
+    from omega.peer_install_authorization import PeerInstallGrantStore
+
+    issuer = Ed25519PrivateKey.generate()
+    other_issuer = Ed25519PrivateKey.generate()
+    grantee = Ed25519PrivateKey.generate()
+    store = PeerInstallGrantStore(str(tmp_path / "grants"), issuer)
+    foreign = issue_install_grant(
+        other_issuer, _public(grantee),
+        capabilities=["release.install", "release.activate", "release.restart"],
+    )
+    remote = {
+        "node_id": __import__("omega.peer_install_authorization", fromlist=["node_id"]).node_id(_public(grantee)),
+        "public_key": _public(grantee).hex(),
+    }
+    with pytest.raises(InstallAuthorizationRejected):
+        store.verify_for_remote(foreign, remote)
