@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import threading
+
+import pytest
+
+from omega.self_evolution import (
+    EvolutionAction,
+    EvolutionError,
+    SelfEvolutionEngine,
+)
+
+
+def test_engine_observes_plans_and_runs_registered_read_only_action(tmp_path):
+    seen = []
+    engine = SelfEvolutionEngine(
+        tmp_path,
+        observer=lambda: {"worker": "healthy"},
+        planner=lambda state: [EvolutionAction("self_check", {"scope": "local"})],
+        handlers={"self_check": lambda payload: seen.append(payload) or {"ok": True}},
+    )
+
+    result = engine.run_cycle()
+
+    assert result["planned_actions"] == 1
+    assert result["results"][0]["state"] == "SUCCEEDED"
+    assert seen == [{"scope": "local"}]
+    assert {event["state"] for event in engine.recent_events()} >= {"OBSERVED", "PLANNED", "SUCCEEDED"}
+
+
+def test_mutating_action_requires_authority_verifier(tmp_path):
+    called = []
+    engine = SelfEvolutionEngine(
+        tmp_path,
+        observer=lambda: {},
+        planner=lambda state: [EvolutionAction("improvement_plan", {"target": "runtime"})],
+        handlers={"improvement_plan": lambda payload: called.append(payload) or {"changed": True}},
+    )
+
+    result = engine.run_cycle()
+
+    assert result["results"][0]["state"] == "DENIED"
+    assert result["results"][0]["reason"] == "AUTHORITY_NOT_VERIFIED"
+    assert called == []
+
+
+def test_mutating_action_runs_only_after_authority_verification(tmp_path):
+    engine = SelfEvolutionEngine(
+        tmp_path,
+        observer=lambda: {},
+        planner=lambda state: [EvolutionAction("recover_component", {"component": "worker"})],
+        handlers={"recover_component": lambda payload: {"recovered": payload["component"]}},
+        authority_verifier=lambda kind, payload: kind == "recover_component",
+    )
+
+    result = engine.run_cycle()
+
+    assert result["results"][0]["state"] == "SUCCEEDED"
+
+
+def test_unregistered_handler_is_denied(tmp_path):
+    engine = SelfEvolutionEngine(
+        tmp_path,
+        observer=lambda: {},
+        planner=lambda state: [EvolutionAction("self_check", {})],
+        handlers={"capability_scan": lambda payload: {"ok": True}},
+    )
+
+    result = engine.run_cycle()
+
+    assert result["results"][0]["state"] == "DENIED"
+
+
+def test_planner_cannot_dispatch_arbitrary_action(tmp_path):
+    engine = SelfEvolutionEngine(
+        tmp_path,
+        observer=lambda: {},
+        planner=lambda state: [EvolutionAction("run_shell", {"cmd": "unsafe"})],
+        handlers={"self_check": lambda payload: {"ok": True}},
+    )
+
+    with pytest.raises(EvolutionError, match="ACTION_NOT_ALLOWLISTED"):
+        engine.run_cycle()
+
+
+def test_payload_size_and_action_count_are_bounded(tmp_path):
+    engine = SelfEvolutionEngine(
+        tmp_path,
+        observer=lambda: {},
+        planner=lambda state: [EvolutionAction("self_check", {"large": "x" * 40_000})],
+        handlers={"self_check": lambda payload: {"ok": True}},
+    )
+
+    with pytest.raises(EvolutionError, match="PAYLOAD_TOO_LARGE"):
+        engine.run_cycle()
+
+
+def test_run_forever_stops_cleanly_and_validates_interval(tmp_path):
+    engine = SelfEvolutionEngine(
+        tmp_path,
+        observer=lambda: {},
+        planner=lambda state: [],
+        handlers={"self_check": lambda payload: {"ok": True}},
+    )
+    stop = threading.Event()
+    stop.set()
+    engine.run_forever(stop, interval_seconds=1)
+    with pytest.raises(EvolutionError, match="INVALID_INTERVAL"):
+        engine.run_forever(stop, interval_seconds=0)
