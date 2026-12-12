@@ -801,7 +801,7 @@ async def publish_release_bundle(
         Ed25519PublicKey.from_public_bytes(public_raw).verify(
             bytes.fromhex(response["signature"]), DOMAIN + _canonical(body),
         )
-        return {"attestation": attestation, "receipt": body}
+        return {"attestation": attestation, "receipt": body, "signed_receipt": response}
     finally:
         try:
             await stream.close()
@@ -874,7 +874,7 @@ async def request_release_status(
             bytes.fromhex(status_signature),
             b"IAOGPT_NODE_PROCESS_STATUS_V1\x00" + _canonical(status_body),
         )
-        return {"attestation": attestation, "status": status_body}
+        return {"attestation": attestation, "status": status_body, "signed_status": process_status}
     finally:
         try:
             await stream.close()
