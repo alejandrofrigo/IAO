@@ -222,7 +222,25 @@ class NodeProcessSupervisor:
                                 ignore=shutil.ignore_patterns(".git", ".venv",
                                                               "__pycache__", ".pytest_cache", ".state"))
             candidates = self._candidate_releases()
-            if candidates:
+            # Recover the exact active release after supervisor restart before
+            # considering a newer candidate. Never silently fall back to baseline
+            # while the active pointer names a promoted release.
+            if self.activation.active.is_symlink():
+                active_release = self.activation._release(
+                    self.activation.active.resolve(strict=True)
+                )
+                self.active_digest = active_release.name
+                active_runtime = self._prepare_runtime(active_release)
+                self.child = self._launch(active_runtime)
+                if not self._health(time.time()):
+                    self._stop_child(self.child)
+                    self.child = None
+                    self._write_status("ACTIVE_RELEASE_UNHEALTHY", self.active_digest)
+                    raise RuntimeError("ACTIVE_RELEASE_RECOVERY_HEALTH_FAILED")
+                self._write_status("RUNNING", self.active_digest)
+            elif self.activation.active.exists():
+                raise RuntimeError("ACTIVE_RELEASE_POINTER_NOT_SYMLINK")
+            elif candidates:
                 self.activate(candidates[-1])
             else:
                 self.child = subprocess.Popen(
