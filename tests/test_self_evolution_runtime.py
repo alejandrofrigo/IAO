@@ -66,7 +66,7 @@ def test_model_plan_accepts_peer_promotion_and_recovery_actions():
     ]
 
 
-def test_runtime_automatically_retries_peer_promotion_for_pending_repairs(tmp_path, monkeypatch):
+def test_runtime_automatically_qualifies_pending_repairs_before_peer_promotion(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from omega.repair_stager import CodeRepairStager
     from omega.self_evolution_runtime import build_engine
@@ -86,7 +86,7 @@ def test_runtime_automatically_retries_peer_promotion_for_pending_repairs(tmp_pa
     monkeypatch.setenv("IAO_TRUSTED_PEERS_FILE",str(tmp_path/"missing-trust.json"))
     engine=build_engine(tmp_path/"state",service,tmp_path/"tor")
     result=engine.run_cycle()
-    promotion=[item for item in result["results"] if item["kind"]=="peer_promotion_check"]
-    assert len(promotion)==1
-    assert promotion[0]["state"]=="FAILED"
-    assert promotion[0]["error_type"]=="PromotionRejected"
+    qualification=[item for item in result["results"] if item["kind"]=="run_isolated_repair_tests"]
+    assert len(qualification)==1
+    assert qualification[0]["state"]=="FAILED"
+    assert qualification[0]["error_type"]=="IsolatedExecutionError"
