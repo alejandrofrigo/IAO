@@ -73,11 +73,16 @@ services:
       IAO_TOR_STATE_DIR: /var/lib/tor
       IAO_SELF_EVOLUTION_INTERVAL: "60"
       IAO_PROMOTION_QUORUM: "2"
+      IAO_REPAIR_TEST_IMAGE: iao-repair-test:local
+      IAO_REPAIR_TEST_SUITE: tests
+      IAO_REPAIR_TEST_TIMEOUT: "900"
+      DOCKER_HOST: unix:///run/iao/docker.sock
       IAO_TRUSTED_PEERS_FILE: /var/lib/iao/federation/trusted-peer-keys.json
       IAO_LLM_PROVIDERS_CONFIG: /home/iao/.config/iao/llm-providers.json
     volumes:
       - peer-state:/var/lib/iao
       - peer-tor-state:/var/lib/tor:ro
+      - ${IAOGPT_ROOTLESS_DOCKER_SOCKET:-/run/user/1000/docker.sock}:/run/iao/docker.sock:ro
       - /etc/iao/llm-providers.json:/home/iao/.config/iao/llm-providers.json:ro
     depends_on:
       peer-tor:
