@@ -11,7 +11,6 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -80,37 +79,56 @@ def run_isolated_suite(
                 raise IsolatedExecutionError("CANDIDATE_CHANGED_AFTER_MANIFEST")
             target.write_bytes(data)
         result_path = Path(temp) / "result.json"
-        command = [
-            "docker", "run", "--rm",
-            "--network", "none",
-            "--read-only",
-            "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges:true",
-            "--pids-limit", "128",
-            "--memory", "1536m",
-            "--cpus", "2",
-            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=256m",
-            "--mount", f"type=bind,src={candidate},dst=/workspace,readonly",
-            "--workdir", "/workspace",
-            "--env", "PYTHONDONTWRITEBYTECODE=1",
-            "--env", "PYTHONPATH=/workspace",
-            _safe_image(image),
-            "python", "-m", "pytest", "-q", suite,
-        ]
         started = time.time()
+        client = None
+        container = None
         try:
-            completed = subprocess.run(
-                command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, timeout=timeout, check=False,
-                text=True, encoding="utf-8", errors="replace",
-                env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                     "DOCKER_HOST": os.environ.get("DOCKER_HOST", "")},
+            import docker
+            client = docker.from_env(timeout=timeout + 30)
+            container = client.containers.run(
+                _safe_image(image),
+                ["python", "-m", "pytest", "-q", suite],
+                detach=True,
+                network_disabled=True,
+                read_only=True,
+                cap_drop=["ALL"],
+                security_opt=["no-new-privileges:true"],
+                pids_limit=128,
+                mem_limit="1536m",
+                nano_cpus=2_000_000_000,
+                tmpfs={"/tmp": "rw,noexec,nosuid,nodev,size=256m"},
+                volumes={str(candidate): {"bind": "/workspace", "mode": "ro"}},
+                working_dir="/workspace",
+                environment={"PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": "/workspace"},
+                user="65532:65532",
             )
-            output = completed.stdout[-MAX_OUTPUT:]
-            exit_code = completed.returncode
-        except subprocess.TimeoutExpired as exc:
-            output = (exc.stdout or b"").decode("utf-8", "replace")[-MAX_OUTPUT:] if isinstance(exc.stdout, bytes) else str(exc.stdout or "")[-MAX_OUTPUT:]
-            exit_code = 124
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                container.reload()
+                if container.status in {"exited", "dead"}:
+                    break
+                time.sleep(0.25)
+            else:
+                container.kill()
+                exit_code = 124
+            if exit_code != 124:
+                exit_code = int(container.wait(timeout=10).get("StatusCode", 125))
+            output = container.logs(stdout=True, stderr=True, tail=2000).decode("utf-8", "replace")[-MAX_OUTPUT:]
+        except Exception as exc:
+            if container is not None:
+                try:
+                    container.kill()
+                except Exception:
+                    pass
+            raise IsolatedExecutionError(f"CONTAINER_EXECUTION_UNAVAILABLE:{type(exc).__name__}") from exc
+        finally:
+            if container is not None:
+                try:
+                    container.remove(force=True)
+                except Exception:
+                    pass
+            if client is not None:
+                client.close()
         duration = round(time.time() - started, 3)
         evidence = {
             "schema": "IAOGPT_ISOLATED_TEST_RESULT_V1",
