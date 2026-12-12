@@ -146,7 +146,9 @@ def receive_release_bundle(
     if not isinstance(bundle, dict) or len(_canonical(bundle)) > MAX_BUNDLE_BYTES:
         raise PeerReleaseRejected("RELEASE_BUNDLE_SIZE_OR_SHAPE_INVALID")
     grant = bundle.get("grant")
-    authorization = grant_store.verify_for_remote(grant, remote)
+    authorization = grant_store.verify_for_remote(grant, remote, required_capability="release.install")
+    for capability in ("release.activate", "release.restart"):
+        grant_store.verify_for_remote(grant, remote, required_capability=capability)
     promotion = bundle.get("promotion")
     files = bundle.get("files")
     if not isinstance(promotion, dict) or not isinstance(files, list):
