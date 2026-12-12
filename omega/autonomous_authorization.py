@@ -40,9 +40,14 @@ class AutonomousAuthorizationPolicy:
         if self.repair_workspace.is_symlink():
             raise ValueError("AUTOAUTH_WORKSPACE_SYMLINK")
         self.repair_workspace = self.repair_workspace.resolve()
+        if (self.repair_workspace == self.source_root
+                or self.source_root in self.repair_workspace.parents
+                or self.repair_workspace in self.source_root.parents):
+            raise ValueError("AUTOAUTH_WORKSPACE_MUST_BE_OUTSIDE_SOURCE_TREE")
         if isinstance(quorum, bool) or not isinstance(quorum, int) or not 2 <= quorum <= 20:
             raise ValueError("AUTOAUTH_QUORUM_INVALID")
-        if self.source_root == self.state_root or self.source_root in self.state_root.parents:
+        if (self.source_root == self.state_root or self.source_root in self.state_root.parents
+                or self.state_root in self.source_root.parents):
             raise ValueError("AUTOAUTH_STATE_MUST_BE_OUTSIDE_SOURCE_TREE")
         self.quorum = quorum
 
