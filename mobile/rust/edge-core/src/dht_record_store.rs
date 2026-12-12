@@ -132,7 +132,9 @@ impl DurableRecordStore {
                 expires: Some(Instant::now() + remaining.min(RECORD_TTL)),
             };
             self.used_bytes = self.used_bytes.saturating_add(record_size(&record));
-            self.records.insert(key, record);
+            if self.records.insert(key, record).is_some() {
+                return Err(invalid_data("DHT_STORE_DUPLICATE_RECORD_KEY"));
+            }
         }
 
         for item in providers {
@@ -157,9 +159,6 @@ impl DurableRecordStore {
                 .get("addresses")
                 .and_then(Value::as_array)
                 .ok_or_else(|| invalid_data("DHT_STORE_PROVIDER_ADDRESSES_INVALID"))?;
-            if address_values.len() > 16 {
-                return Err(invalid_data("DHT_STORE_PROVIDER_ADDRESS_LIMIT"));
-            }
             let mut addresses = Vec::with_capacity(address_values.len());
             for value in address_values {
                 let text = value
@@ -170,13 +169,16 @@ impl DurableRecordStore {
                         .map_err(|_| invalid_data("DHT_STORE_PROVIDER_ADDRESS_INVALID"))?,
                 );
             }
+            validate_provider_addresses(&provider, &addresses)?;
             let record = kad::ProviderRecord {
                 key: kad::RecordKey::new(&key),
                 provider: provider.clone(),
                 expires: Some(Instant::now() + remaining.min(RECORD_TTL)),
                 addresses,
             };
-            self.providers.insert((key, provider), record);
+            if self.providers.insert((key, provider), record).is_some() {
+                return Err(invalid_data("DHT_STORE_DUPLICATE_PROVIDER_ENTRY"));
+            }
         }
         self.recount_and_validate()
     }
@@ -248,11 +250,16 @@ impl DurableRecordStore {
                 "DHT_STORE_SNAPSHOT_LIMIT",
             ));
         }
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
         let temp = self
             .path
-            .with_extension(format!("tmp-{}", std::process::id()));
+            .with_extension(format!("tmp-{}-{nonce}", std::process::id()));
         let mut options = OpenOptions::new();
-        options.create(true).truncate(true).write(true);
+        // create_new prevents following a pre-created symlink at the temp path.
+        options.create_new(true).write(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -285,9 +292,26 @@ fn decode_field(item: &Value, field: &str) -> std::io::Result<Vec<u8>> {
         .map_err(|_| invalid_data("DHT_STORE_BASE64_INVALID"))
 }
 
-fn validate_record(key: &[u8], value: &[u8]) -> Result<(), kad::store::Error> {
+fn validate_record(key: &[u8], value: &[u8]) -> std::io::Result<()> {
     if key.is_empty() || key.len() > MAX_KEY_BYTES || value.len() > MAX_VALUE_BYTES {
-        return Err(kad::store::Error::ValueTooLarge);
+        return Err(invalid_data("DHT_STORE_RECORD_INVALID"));
+    }
+    Ok(())
+}
+
+fn validate_provider_addresses(provider: &PeerId, addresses: &[Multiaddr]) -> std::io::Result<()> {
+    if addresses.len() > 16 {
+        return Err(invalid_data("DHT_STORE_PROVIDER_ADDRESS_LIMIT"));
+    }
+    for address in addresses {
+        if address.to_vec().len() > 2_048 {
+            return Err(invalid_data("DHT_STORE_PROVIDER_ADDRESS_TOO_LARGE"));
+        }
+        if let Some(libp2p::multiaddr::Protocol::P2p(address_peer)) = address.iter().last() {
+            if address_peer != *provider {
+                return Err(invalid_data("DHT_STORE_PROVIDER_IDENTITY_MISMATCH"));
+            }
+        }
     }
     Ok(())
 }
@@ -332,7 +356,7 @@ impl kad::store::RecordStore for DurableRecordStore {
 
     fn put(&mut self, mut record: kad::Record) -> Result<(), kad::store::Error> {
         let key = record.key.to_vec();
-        validate_record(&key, &record.value)?;
+        validate_record(&key, &record.value).map_err(|_| kad::store::Error::ValueTooLarge)?;
         self.prune_expired();
         let old_size = self.records.get(&key).map(record_size).unwrap_or(0);
         let new_size = record_size(&record);
@@ -347,9 +371,12 @@ impl kad::store::RecordStore for DurableRecordStore {
         {
             return Err(kad::store::Error::MaxRecords);
         }
-        if record.expires.is_none() {
-            record.expires = Some(Instant::now() + RECORD_TTL);
-        }
+        let expiry_limit = Instant::now() + RECORD_TTL;
+        record.expires = Some(
+            record
+                .expires
+                .map_or(expiry_limit, |expiry| expiry.min(expiry_limit)),
+        );
         let previous = self.records.insert(key.clone(), record);
         self.used_bytes = self.records.values().map(record_size).sum();
         if self.persist().is_err() {
@@ -388,7 +415,10 @@ impl kad::store::RecordStore for DurableRecordStore {
 
     fn add_provider(&mut self, mut record: kad::ProviderRecord) -> Result<(), kad::store::Error> {
         let key = record.key.to_vec();
-        if key.is_empty() || key.len() > MAX_KEY_BYTES || record.addresses.len() > 16 {
+        if key.is_empty()
+            || key.len() > MAX_KEY_BYTES
+            || validate_provider_addresses(&record.provider, &record.addresses).is_err()
+        {
             return Err(kad::store::Error::ValueTooLarge);
         }
         self.prune_expired();
@@ -413,14 +443,17 @@ impl kad::store::RecordStore for DurableRecordStore {
             .filter(|(existing, _)| existing == &key)
             .count();
         if is_new && count >= MAX_PROVIDERS_PER_KEY {
-            return Ok(());
+            return Err(kad::store::Error::MaxProvidedKeys);
         }
         if is_new && self.providers.len() >= MAX_PROVIDER_ENTRIES {
             return Err(kad::store::Error::MaxProvidedKeys);
         }
-        if record.expires.is_none() {
-            record.expires = Some(Instant::now() + RECORD_TTL);
-        }
+        let expiry_limit = Instant::now() + RECORD_TTL;
+        record.expires = Some(
+            record
+                .expires
+                .map_or(expiry_limit, |expiry| expiry.min(expiry_limit)),
+        );
         let previous = self.providers.insert(id.clone(), record);
         if self.persist().is_err() {
             if let Some(previous) = previous {
@@ -516,6 +549,56 @@ mod tests {
     }
 
     #[test]
+    fn record_and_provider_expiries_are_clamped_to_the_store_ttl() {
+        let path = path("ttl-clamp");
+        let peer = test_peer();
+        let far_future = Instant::now() + RECORD_TTL * 10;
+        let mut store = DurableRecordStore::open(&path, peer).unwrap();
+
+        let mut record = kad::Record::new(b"long-lived-record".to_vec(), b"value".to_vec());
+        record.expires = Some(far_future);
+        store.put(record).unwrap();
+
+        let mut provider =
+            kad::ProviderRecord::new(b"long-lived-provider".to_vec(), peer, Vec::new());
+        provider.expires = Some(far_future);
+        store.add_provider(provider).unwrap();
+
+        assert!(
+            store
+                .get(&kad::RecordKey::new(b"long-lived-record"))
+                .unwrap()
+                .expires
+                .unwrap()
+                <= Instant::now() + RECORD_TTL
+        );
+        assert!(
+            store.providers(&kad::RecordKey::new(b"long-lived-provider"))[0]
+                .expires
+                .unwrap()
+                <= Instant::now() + RECORD_TTL
+        );
+
+        drop(store);
+        let reopened = DurableRecordStore::open(&path, peer).unwrap();
+        assert!(
+            reopened
+                .get(&kad::RecordKey::new(b"long-lived-record"))
+                .unwrap()
+                .expires
+                .unwrap()
+                <= Instant::now() + RECORD_TTL
+        );
+        assert!(
+            reopened.providers(&kad::RecordKey::new(b"long-lived-provider"))[0]
+                .expires
+                .unwrap()
+                <= Instant::now() + RECORD_TTL
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn expired_entries_are_removed_during_recovery() {
         let path = path("expiry");
         let peer = test_peer();
@@ -557,6 +640,132 @@ mod tests {
             Err(kad::store::Error::ValueTooLarge)
         ));
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn provider_fanout_limit_reports_rejected_records() {
+        let path = path("provider-fanout-limit");
+        let local_peer = test_peer();
+        let mut store = DurableRecordStore::open(&path, local_peer).unwrap();
+        let key = b"bounded-provider-fanout".to_vec();
+
+        for seed_value in 1u8..=(MAX_PROVIDERS_PER_KEY as u8) {
+            let mut seed = [seed_value; 32];
+            let provider = libp2p::identity::Keypair::ed25519_from_bytes(&mut seed)
+                .unwrap()
+                .public()
+                .to_peer_id();
+            store
+                .add_provider(kad::ProviderRecord::new(key.clone(), provider, Vec::new()))
+                .unwrap();
+        }
+
+        let mut overflow_seed = [99u8; 32];
+        let overflow_provider = libp2p::identity::Keypair::ed25519_from_bytes(&mut overflow_seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        assert!(matches!(
+            store.add_provider(kad::ProviderRecord::new(
+                key.clone(),
+                overflow_provider,
+                Vec::new()
+            )),
+            Err(kad::store::Error::MaxProvidedKeys)
+        ));
+        assert_eq!(
+            store.providers(&kad::RecordKey::new(&key)).len(),
+            MAX_PROVIDERS_PER_KEY
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn provider_addresses_are_bounded_and_bound_to_the_provider_identity() {
+        let path = path("provider-address-validation");
+        let peer = test_peer();
+        let other = {
+            let mut seed = [74u8; 32];
+            libp2p::identity::Keypair::ed25519_from_bytes(&mut seed)
+                .unwrap()
+                .public()
+                .to_peer_id()
+        };
+        let mut store = DurableRecordStore::open(&path, peer).unwrap();
+        let mismatched = format!("/ip4/8.8.8.8/tcp/4001/p2p/{other}")
+            .parse::<Multiaddr>()
+            .unwrap();
+        let mut record = kad::ProviderRecord::new(b"provider-key".to_vec(), peer, vec![mismatched]);
+        assert!(matches!(
+            store.add_provider(record.clone()),
+            Err(kad::store::Error::ValueTooLarge)
+        ));
+
+        record.addresses = vec![format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer}")
+            .parse::<Multiaddr>()
+            .unwrap()];
+        store.add_provider(record).unwrap();
+        drop(store);
+        let reopened = DurableRecordStore::open(&path, peer).unwrap();
+        assert_eq!(
+            reopened
+                .providers(&kad::RecordKey::new(b"provider-key"))
+                .len(),
+            1
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn duplicate_snapshot_entries_are_rejected_without_silent_overwrite() {
+        let peer = test_peer();
+        let record_path = path("duplicate-record");
+        let encoded_key = STANDARD.encode(b"same-record-key");
+        let encoded_value = STANDARD.encode(b"value");
+        let record = json!({
+            "key": encoded_key,
+            "value": encoded_value,
+            "publisher": peer.to_string(),
+            "expires_unix_ms": SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64 + 60_000,
+        });
+        fs::write(
+            &record_path,
+            serde_json::to_vec(&json!({
+                "version": FORMAT_VERSION,
+                "records": [record.clone(), record],
+                "providers": [],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(DurableRecordStore::open(&record_path, peer).is_err());
+        let _ = fs::remove_file(record_path);
+
+        let provider_path = path("duplicate-provider");
+        let provider = json!({
+            "key": STANDARD.encode(b"same-provider-key"),
+            "provider": peer.to_string(),
+            "addresses": [],
+            "expires_unix_ms": SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64 + 60_000,
+        });
+        fs::write(
+            &provider_path,
+            serde_json::to_vec(&json!({
+                "version": FORMAT_VERSION,
+                "records": [],
+                "providers": [provider.clone(), provider],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(DurableRecordStore::open(&provider_path, peer).is_err());
+        let _ = fs::remove_file(provider_path);
     }
 
     #[test]

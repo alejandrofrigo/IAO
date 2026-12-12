@@ -1,11 +1,16 @@
 uniffi::setup_scaffolding!();
 
 mod dht_record_store;
+mod external_federation;
 mod host;
 mod protocol;
 mod self_certifying;
 mod shard_store;
 
+pub use external_federation::{
+    cache_external_peer_offer, create_external_peer_offer, list_external_peer_offers,
+    verify_external_peer_offer, ExternalFederationError,
+};
 pub use host::{EdgeNode, EdgeNodeError, EdgeNodeStatus};
 pub use self_certifying::{
     create_self_signed_peer_descriptor, derive_mesh_network_id, verify_self_signed_peer_descriptor,
