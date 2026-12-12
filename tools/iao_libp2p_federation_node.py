@@ -383,7 +383,7 @@ async def _run():
                                             host, peer_id, app_key, capabilities,
                                             release_path, grant, consent=CONSENT,
                                         )
-                                    sent_path.write_text(json.dumps(sent["receipt"], sort_keys=True), encoding="utf-8")
+                                    sent_path.write_text(json.dumps(sent["signed_receipt"], sort_keys=True), encoding="utf-8")
                                     os.chmod(sent_path, 0o600)
                                     outbound_installations += 1
                                 verified_path = verified_installations / (digest + "-" + remote_node + ".json")
@@ -399,7 +399,7 @@ async def _run():
                                     if (remote_status.get("release_digest") == digest
                                             and remote_status.get("status") == "RUNNING"):
                                         verified_path.write_text(
-                                            json.dumps(remote_status, sort_keys=True), encoding="utf-8",
+                                            json.dumps(status_result["signed_status"], sort_keys=True), encoding="utf-8",
                                         )
                                         os.chmod(verified_path, 0o600)
                                         verified_activation_receipts += 1
