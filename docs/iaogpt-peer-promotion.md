@@ -1,5 +1,9 @@
 # IAOGPT peer release promotion and recovery
 
+## Standalone peer deployment
+
+`compose.peer.yaml` defines a peer-only stack with its own libp2p node, persistent DHT store, Tor SOCKS/onion sidecar, and continuous self-evolution runtime. It does not start or depend on the API service, central web coordinator, Render, Cloudflare, or a central database. Each independent machine uses its own persistent peer-state volume and trust pins.
+
 ## Local trust model
 
 Every peer keeps its own public-key trust pins at:
