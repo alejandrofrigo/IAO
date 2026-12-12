@@ -54,7 +54,8 @@ def collect_observation(state_dir: Path, *, authority: Any, tor_state_dir: Path,
       "tor":{"socks5_handshake":_tor_socks_ready(tor_host,tor_port),
              "onion_hostname_present":onion_present,"end_to_end_onion_route_verified":False},
       "libp2p":{"report_fresh":fresh,"verified_consenting_peer_count":len(verified) if fresh else 0,
-                "local_node_id_present":isinstance(report.get("local_node_id"),str)}
+                "local_node_id_present":isinstance(report.get("local_node_id"),str),
+                "dht_persistence":report.get("dht_persistence",{"enabled":False,"restart_recovery_e2e_verified":False})}
     }
 
 def _model_plan(model: Any, observation: dict[str,Any]) -> list[EvolutionAction]:
@@ -136,6 +137,11 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
     def improvement_plan(payload):
         return {"recommendation":str(payload.get("recommendation",payload.get("target","unspecified")))[:1000],
           "execution":"PLAN_ONLY"}
+    def dht_durability(payload):
+        state=observe()
+        return {"dht_persistence":state["libp2p"]["dht_persistence"],
+          "verified_peers":state["libp2p"]["verified_consenting_peer_count"],
+          "execution":"PERSISTENT_STORE_CONFIGURED_E2E_RECOVERY_UNVERIFIED"}
     def record_decentralization_action(payload):
         return {"recorded":True,"category":str(payload.get("category","unspecified"))[:80],
           "recommendation":str(payload.get("recommendation",payload.get("target","unspecified")))[:1000],
@@ -152,12 +158,15 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
     def peer_promotion_check(payload):
         return promotion.promote(str(payload.get("repair_id","")))
     def peer_recovery_check(_payload):
-        return promotion.recovery_status()
+        state=observe()
+        return {"local_release_recovery":promotion.recovery_status(),
+          "dht_persistence":state["libp2p"]["dht_persistence"],
+          "independent_peers":state["libp2p"]["verified_consenting_peer_count"]}
     handlers={
       "self_check":self_check,"capability_scan":capability_scan,
       "improvement_plan":improvement_plan,"architecture_review":record_decentralization_action,
       "decentralization_audit":record_decentralization_action,
-      "peer_resilience":record_decentralization_action,"dht_durability":record_decentralization_action,
+      "peer_resilience":record_decentralization_action,"dht_durability":dht_durability,
       "tor_privacy":record_decentralization_action,"android_recovery":record_decentralization_action,
       "identity_security":record_decentralization_action,"resource_efficiency":record_decentralization_action,
       "distributed_storage":record_decentralization_action,"distributed_compute":record_decentralization_action,
