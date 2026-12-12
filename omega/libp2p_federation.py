@@ -10,6 +10,7 @@ from __future__ import annotations
 import inspect
 import base64
 import ipaddress
+import os
 import json
 import re
 import secrets
@@ -489,7 +490,8 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
                       capabilities: list[str], *, consent: bool = False,
                       reasoning_handler: ReasoningHandler | None = None,
                       admission_registry: Any | None = None,
-                      replication_registry: Any | None = None) -> None:
+                      replication_registry: Any | None = None,
+                      promotion_inbox: str | Path | None = None) -> None:
     """Register /iao/federation/1.0.0 on a running libp2p host."""
     host.set_stream_handler(
         PROTOCOL_ID,
