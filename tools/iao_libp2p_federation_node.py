@@ -65,6 +65,17 @@ def _write_report(state: Path, report: dict) -> None:
     os.chmod(path, 0o600)
 
 
+def _build_persistent_dht(host, mode, store_dir: Path, dht_factory):
+    """Construct the node-local DHT with durable value/provider stores."""
+    store_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return dht_factory(
+        host,
+        mode,
+        enable_random_walk=True,
+        persist_dir=str(store_dir),
+    )
+
+
 async def _run():
     import trio
     from multiaddr import Multiaddr
@@ -177,13 +188,7 @@ async def _run():
         # py-libp2p 0.8.2 persistent value/provider stores survive process and
         # host restarts; the state volume is owned by this independent peer.
         dht_store_dir = p2p_state / "dht-record-store"
-        dht_store_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        dht = KadDHT(
-            host,
-            DHTMode.SERVER,
-            enable_random_walk=True,
-            persist_dir=str(dht_store_dir),
-        )
+        dht = _build_persistent_dht(host, DHTMode.SERVER, dht_store_dir, KadDHT)
         async with background_trio_service(dht):
             while not STOP:
                 try:
