@@ -142,3 +142,23 @@ def test_code_repair_staging_is_automatic_but_not_a_production_mutation(tmp_path
     result = engine.run_cycle()
     assert result["results"][0]["state"] == "SUCCEEDED"
     assert called == [{"files": {}}]
+
+
+def test_staged_repair_validation_and_rollback_are_registered_non_deploy_actions(tmp_path):
+    called = []
+    actions = [
+        EvolutionAction("validate_code_repair", {"repair_id": "a" * 32}),
+        EvolutionAction("rollback_code_repair", {"repair_id": "a" * 32}),
+    ]
+    engine = SelfEvolutionEngine(
+        tmp_path,
+        observer=lambda: {},
+        planner=lambda state: actions,
+        handlers={
+            "validate_code_repair": lambda payload: called.append("validate") or {"ok": True},
+            "rollback_code_repair": lambda payload: called.append("rollback") or {"ok": True},
+        },
+    )
+    result = engine.run_cycle()
+    assert all(item["state"] == "SUCCEEDED" for item in result["results"])
+    assert called == ["validate", "rollback"]
