@@ -405,7 +405,7 @@ impl EdgeNode {
         peer_id: String,
         network_id: String,
         nonce: String,
-        now: i64,
+        _now: i64,
     ) -> Result<String, EdgeNodeError> {
         if !is_lower_hex_string(&network_id, 64) || !is_lower_hex_string(&nonce, 64) {
             return Err(EdgeNodeError::DialFailed);
@@ -437,7 +437,6 @@ impl EdgeNode {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
-        let _ = now;
         if value.get("type").and_then(|v| v.as_str()) != Some("edge.peer.identity")
             || !descriptor_matches_authenticated_peer(descriptor, &peer_id)
             || !crate::self_certifying::verify_self_signed_peer_descriptor(
@@ -1650,8 +1649,12 @@ mod tests {
             "/ip4/172.16.0.1/tcp/4001",
             "/ip4/192.168.1.10/tcp/4001",
             "/ip6/fd00::1/tcp/4001",
+            "/ip4/127.0.0.1/tcp/4001",
         ] {
             let private = Multiaddr::from_str(private_address).unwrap();
+            let authenticated = authenticated_peer_address(&private, &peer_id)
+                .expect("private transport remains usable for live DHT routing");
+            assert!(authenticated.ends_with(&format!("/p2p/{peer_id}")));
             assert!(discovered_peer_address(&private, &peer_id).is_none());
         }
         let mut other_seed = [90u8; 32];
