@@ -249,9 +249,17 @@ def receive_release_bundle(
                 os.fsync(handle.fileno())
             os.chmod(target, 0o500)
         metadata = temporary / "promotion.json"
-        metadata.write_text(json.dumps(promotion, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+        with metadata.open("x", encoding="utf-8") as handle:
+            handle.write(json.dumps(promotion, sort_keys=True, separators=(",", ":")))
+            handle.flush()
+            os.fsync(handle.fileno())
         os.chmod(metadata, 0o400)
         os.replace(temporary, destination)
+        directory_fd = os.open(releases, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
     except Exception:
         shutil.rmtree(temporary, ignore_errors=True)
         raise
