@@ -1,6 +1,6 @@
 # Disposable test image, built from the exact worker dependency set.
 # The candidate source is mounted read-only by tools/isolated_repair_executor.py.
-FROM iao-worker:qualification
+FROM iao-peer:production
 USER root
 RUN python -m pip install --no-cache-dir "pytest==8.3.4" "httpx==0.28.1"
 USER iao
