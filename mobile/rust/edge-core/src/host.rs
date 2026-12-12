@@ -1891,6 +1891,10 @@ mod tests {
             node_a.status().active_connections > 0,
             "libp2p connection must be established"
         );
+        // ConnectionEstablished confirms the transport, not completion of the
+        // request-response multistream negotiation. Allow the negotiated
+        // protocol to become ready before exercising authenticated admission.
+        thread::sleep(Duration::from_millis(250));
 
         let network_id =
             crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned())
