@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
+import secrets
 import time
 from typing import Any
 
@@ -19,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 SCHEMA = "IAOGPT_PEER_INSTALL_GRANT_V1"
-DOMAIN = b"IAOGPT_PEER_INSTALL_GRANT_V1\\x00"
+DOMAIN = b"IAOGPT_PEER_INSTALL_GRANT_V1\x00"
 MAX_GRANT_BYTES = 16_384
 MIN_LEASE_SECONDS = 300
 MAX_LEASE_SECONDS = 30 * 24 * 60 * 60
@@ -75,7 +77,7 @@ def issue_install_grant(
     grantee_id = node_id(grantee_public_key)
     if (not isinstance(capabilities, list) or not capabilities
             or len(capabilities) > len(ALLOWED_CAPABILITIES)
-            or any(item not in ALLOWED_CAPABILITIES for item in capabilities)
+            or any(not isinstance(item, str) or item not in ALLOWED_CAPABILITIES for item in capabilities)
             or len(set(capabilities)) != len(capabilities)):
         raise InstallAuthorizationRejected("INSTALL_CAPABILITIES_INVALID")
     if (isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int)
@@ -96,7 +98,7 @@ def issue_install_grant(
         "issued_at": issued,
         "expires_at": issued + lease_seconds,
         "max_artifact_bytes": max_artifact_bytes,
-        "nonce": __import__("secrets").token_hex(32),
+        "nonce": secrets.token_hex(32),
     }
     signature = issuer_key.sign(DOMAIN + _canonical(body)).hex()
     grant = {**body, "signature": signature}
@@ -140,6 +142,9 @@ def verify_install_grant(
             or not re.fullmatch(r"[0-9a-f]{128}", signature)
             or isinstance(issued, bool) or not isinstance(issued, (int, float))
             or isinstance(expires, bool) or not isinstance(expires, (int, float))
+            or not math.isfinite(float(issued))
+            or not math.isfinite(float(expires))
+            or not math.isfinite(current)
             or not issued <= current <= expires
             or expires - issued < MIN_LEASE_SECONDS
             or expires - issued > MAX_LEASE_SECONDS
@@ -150,6 +155,7 @@ def verify_install_grant(
             or not isinstance(capabilities, list)
             or not capabilities
             or len(capabilities) > len(ALLOWED_CAPABILITIES)
+            or any(not isinstance(item, str) for item in capabilities)
             or capabilities != sorted(set(capabilities))
             or any(item not in ALLOWED_CAPABILITIES for item in capabilities)
             or required_capability not in capabilities
