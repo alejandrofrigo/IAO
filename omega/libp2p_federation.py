@@ -249,7 +249,7 @@ def _validate_promotion_attestation(attestation: Any, remote: dict[str, Any]) ->
     import base64
     import hashlib
     import math
-    if not isinstance(attestation, dict) or len(_canonical(attestation)) > 16_384:
+    if not isinstance(attestation, dict) or len(_canonical(attestation)) > 96_000:
         raise ValueError("P2P_PROMOTION_ATTESTATION_INVALID")
     body = {key: value for key, value in attestation.items() if key != "signature"}
     public_hex = body.get("public_key")
@@ -278,6 +278,16 @@ def _validate_promotion_attestation(attestation: Any, remote: dict[str, Any]) ->
         public_raw = bytes.fromhex(public_hex)
         if hashlib.sha256(public_raw).hexdigest()[:16] != peer_id:
             raise ValueError("P2P_PROMOTION_IDENTITY_MISMATCH")
+        from omega.peer_promotion import PeerPromotionCoordinator
+        receipt = PeerPromotionCoordinator.verify_test_receipt(
+            body.get("test_receipt"),
+            expected_manifest_digest=body["manifest_digest"],
+            trusted_public_key=public_raw,
+            expected_node_id=peer_id,
+        )
+        if (receipt["result_digest"] != body["test_result_digest"]
+                or receipt["suite"] != body["test_suite"]):
+            raise ValueError("P2P_PROMOTION_RECEIPT_ATTESTATION_MISMATCH")
         Ed25519PublicKey.from_public_bytes(public_raw).verify(
             base64.b64decode(signature, validate=True),
             PROMOTION_DOMAIN + _canonical(body),
@@ -337,7 +347,7 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 destination = inbox / (body["manifest_digest"] + "-" + body["node_id"] + ".json")
                 document = request["attestation"]
                 encoded = json.dumps(document, sort_keys=True, separators=(",", ":"))
-                if len(encoded.encode("utf-8")) > 16_384:
+                if len(encoded.encode("utf-8")) > 96_000:
                     await _write_frame(stream, {"type": "error", "code": "PROMOTION_ATTESTATION_TOO_LARGE"})
                     return
                 if destination.exists():
