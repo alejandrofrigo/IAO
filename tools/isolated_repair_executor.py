@@ -86,6 +86,13 @@ def run_isolated_suite(
         try:
             import docker
             client = docker.from_env(timeout=timeout + 30)
+            try:
+                client.images.get(_safe_image(image))
+            except docker.errors.ImageNotFound:
+                client.images.build(
+                    path=str(source), dockerfile="Dockerfile.repair-test",
+                    tag=_safe_image(image), rm=True, pull=True,
+                )
             container = client.containers.run(
                 _safe_image(image),
                 ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", suite],
