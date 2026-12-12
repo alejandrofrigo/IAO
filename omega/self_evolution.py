@@ -23,8 +23,8 @@ MAX_PAYLOAD_BYTES = 32_768
 MAX_INTERVAL_SECONDS = 3_600
 MIN_INTERVAL_SECONDS = 1
 
-READ_ONLY_ACTIONS = frozenset({"self_check", "capability_scan"})
-MUTATING_ACTIONS = frozenset({"improvement_plan", "recover_component", "optimize_runtime"})
+READ_ONLY_ACTIONS = frozenset({"self_check", "capability_scan", "improvement_plan"})
+MUTATING_ACTIONS = frozenset({"recover_component", "optimize_runtime"})
 ALLOWED_ACTIONS = READ_ONLY_ACTIONS | MUTATING_ACTIONS
 
 Observer = Callable[[], Mapping[str, object]]
