@@ -114,9 +114,18 @@ def _verify_attestations(manifest_digest: str, attestations: Any, trusted: dict[
         result_digest = receipt_body.get("result_digest")
         evidence = {k: v for k, v in receipt_body.items()
                     if k not in {"result_digest", "node_id", "public_key"}}
+        completed_at = receipt_body.get("completed_at")
+        timeout_seconds = receipt_body.get("timeout_seconds")
+        output = receipt_body.get("output")
         if (not isinstance(result_digest, str) or _sha(_canonical(evidence)) != result_digest
                 or result_digest != body["test_result_digest"]
-                or receipt_body.get("suite") != body["test_suite"]):
+                or receipt_body.get("suite") != body["test_suite"]
+                or isinstance(completed_at, bool) or not isinstance(completed_at, (int, float))
+                or not math.isfinite(float(completed_at))
+                or float(completed_at) > time.time() + 180
+                or isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int)
+                or not 1 <= timeout_seconds <= 1800
+                or not isinstance(output, str) or len(output.encode("utf-8")) > 64_000):
             raise PeerReleaseRejected("RELEASE_TEST_RESULT_DIGEST_INVALID")
         try:
             receipt_signature = base64.b64decode(receipt["receipt_signature"], validate=True)
