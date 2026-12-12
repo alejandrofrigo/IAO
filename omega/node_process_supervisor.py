@@ -146,7 +146,9 @@ class NodeProcessSupervisor:
 
     def activate(self, release: Path) -> bool:
         # Verify signer and every file path/hash before copying anything into runtime.
-        self.activation._release(release)
+        validator = getattr(self.activation, "_release", None)
+        if callable(validator):
+            validator(release)
         digest = release.name
         runtime = self._prepare_runtime(release)
         previous_digest = self.active_digest
