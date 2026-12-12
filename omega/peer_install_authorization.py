@@ -178,3 +178,90 @@ def verify_install_grant(
         "max_artifact_bytes": body["max_artifact_bytes"],
         "grant_nonce": nonce,
     }
+
+
+
+class PeerInstallGrantStore:
+    """Node-local grant registry. Grant creation and revocation never use the network."""
+
+    def __init__(self, directory: str, issuer_key: Ed25519PrivateKey):
+        from pathlib import Path
+        self.directory = Path(directory).expanduser().resolve()
+        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if self.directory.is_symlink():
+            raise InstallAuthorizationRejected("INSTALL_GRANT_STORE_SYMLINK")
+        self.issuer_key = issuer_key
+        self.revoked_path = self.directory / "revoked-nonces.json"
+
+    def _revoked(self) -> set[str]:
+        if self.revoked_path.is_symlink():
+            raise InstallAuthorizationRejected("INSTALL_REVOCATION_STORE_SYMLINK")
+        if not self.revoked_path.exists():
+            return set()
+        value = json.loads(self.revoked_path.read_text(encoding="utf-8"))
+        if not isinstance(value, list) or any(
+            not isinstance(item, str) or not re.fullmatch(r"[0-9a-f]{64}", item)
+            for item in value
+        ):
+            raise InstallAuthorizationRejected("INSTALL_REVOCATION_STORE_INVALID")
+        return set(value)
+
+    def issue(self, grantee_public_key: bytes, *, capabilities: list[str],
+              lease_seconds: int = 24 * 60 * 60,
+              max_artifact_bytes: int = 256 * 1024 * 1024) -> dict[str, Any]:
+        grant = issue_install_grant(
+            self.issuer_key, grantee_public_key, capabilities=capabilities,
+            lease_seconds=lease_seconds, max_artifact_bytes=max_artifact_bytes,
+        )
+        path = self.directory / (grant["grantee_node_id"] + ".json")
+        if path.is_symlink():
+            raise InstallAuthorizationRejected("INSTALL_GRANT_PATH_SYMLINK")
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(grant, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+        return grant
+
+    def revoke(self, grantee_node_id: str) -> None:
+        if not re.fullmatch(r"[0-9a-f]{16}", grantee_node_id or ""):
+            raise InstallAuthorizationRejected("INSTALL_GRANTEE_ID_INVALID")
+        path = self.directory / (grantee_node_id + ".json")
+        if path.is_symlink():
+            raise InstallAuthorizationRejected("INSTALL_GRANT_PATH_SYMLINK")
+        if not path.is_file():
+            raise InstallAuthorizationRejected("INSTALL_GRANT_NOT_FOUND")
+        grant = json.loads(path.read_text(encoding="utf-8"))
+        nonce = grant.get("nonce")
+        if not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{64}", nonce):
+            raise InstallAuthorizationRejected("INSTALL_GRANT_RECORD_INVALID")
+        revoked = self._revoked()
+        revoked.add(nonce)
+        temporary = self.revoked_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(sorted(revoked)), encoding="utf-8")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, self.revoked_path)
+        path.unlink()
+
+    def verify_for_remote(self, grant: Any, remote: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(remote, dict):
+            raise InstallAuthorizationRejected("INSTALL_REMOTE_IDENTITY_INVALID")
+        try:
+            remote_public = bytes.fromhex(remote["public_key"])
+            remote_node_id = remote["node_id"]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise InstallAuthorizationRejected("INSTALL_REMOTE_IDENTITY_INVALID") from exc
+        if node_id(remote_public) != remote_node_id:
+            raise InstallAuthorizationRejected("INSTALL_REMOTE_IDENTITY_MISMATCH")
+        path = self.directory / (remote_node_id + ".json")
+        if path.is_symlink() or not path.is_file():
+            raise InstallAuthorizationRejected("INSTALL_GRANT_NOT_ISSUED_LOCALLY")
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        if stored != grant:
+            raise InstallAuthorizationRejected("INSTALL_GRANT_NOT_CURRENT_LOCAL_RECORD")
+        return verify_install_grant(
+            stored,
+            trusted_issuer_public_key=_public_bytes(self.issuer_key),
+            expected_grantee_public_key=remote_public,
+            required_capability="release.install",
+            revoked_nonces=self._revoked(),
+        )
