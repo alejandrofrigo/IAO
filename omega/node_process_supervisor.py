@@ -216,7 +216,12 @@ class NodeProcessSupervisor:
                          "IAO_STATE_DIR": str(self.state)},
                     stdin=subprocess.DEVNULL, start_new_session=True,
                 )
-                self._write_status("RUNNING_BASELINE", None)
+                if not self._health(time.time()):
+                    self._stop_child(self.child)
+                    self.child = None
+                    self._write_status("BASELINE_NODE_UNHEALTHY", None)
+                else:
+                    self._write_status("RUNNING_BASELINE", None)
             while not self.stop_requested:
                 if self.child is None or self.child.poll() is not None:
                     self._write_status("PROCESS_EXITED", self.active_digest)
