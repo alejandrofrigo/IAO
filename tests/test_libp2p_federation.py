@@ -250,3 +250,67 @@ def test_authenticated_libp2p_stream_stores_and_fetches_opaque_shard(tmp_path, m
     fetched = json.loads(fetch_stream.writes[-1][4:])
     assert fetched["type"] == "edge.shard.data"
     assert base64.b64decode(fetched["ciphertext"]) == shards[0]
+
+
+def test_authenticated_peer_release_install_requires_local_grant(tmp_path, monkeypatch):
+    import json
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from omega.peer_install_authorization import PeerInstallGrantStore
+    from omega.libp2p_federation import _canonical, _hello, make_stream_handler
+    import omega.peer_release_deployment as deployment
+
+    remote_key = Ed25519PrivateKey.generate()
+    local_key = Ed25519PrivateKey.generate()
+    remote_public = remote_key.public_key().public_bytes_raw()
+    local_public = local_key.public_key().public_bytes_raw()
+    store = PeerInstallGrantStore(str(tmp_path / "grants"), local_key)
+    grant = store.issue(
+        remote_public,
+        capabilities=["release.install", "release.activate", "release.restart", "release.receipt.read"],
+    )
+    monkeypatch.setattr(deployment, "receive_release_bundle", lambda *_args: {
+        "status": "STAGED_FOR_LOCAL_SUPERVISOR",
+        "manifest_digest": "a" * 64,
+        "activation": "PENDING_NODE_LOCAL_SUPERVISOR",
+    })
+    monkeypatch.setitem(sys.modules, "trio", SimpleNamespace(fail_after=lambda _seconds: nullcontext()))
+
+    remote_peer = "remote-release-peer"
+    local_peer = "local-release-peer"
+    hello = _hello(remote_key, remote_peer, ["release.install"], "a" * 64)
+    request = {"type": "release.install", "bundle": {"grant": grant}}
+    incoming = b"".join(
+        len(raw).to_bytes(4, "big") + raw
+        for raw in (_canonical(hello), _canonical(request))
+    )
+
+    class Stream:
+        def __init__(self):
+            self.buffer = incoming
+            self.writes = []
+            self.muxed_conn = SimpleNamespace(peer_id=remote_peer)
+        async def read(self, count):
+            chunk, self.buffer = self.buffer[:count], self.buffer[count:]
+            return chunk
+        async def write(self, data):
+            self.writes.append(data)
+        async def close(self):
+            return None
+
+    class Host:
+        def get_id(self):
+            return local_peer
+
+    handler = make_stream_handler(
+        Host(), local_key, ["release.install"], consent=True,
+        install_grant_store=store, install_state_dir=tmp_path,
+    )
+    stream = Stream()
+    asyncio.run(handler(stream))
+    response = json.loads(stream.writes[-1][4:])
+    assert response["type"] == "release.install.receipt"
+    assert response["status"] == "STAGED_FOR_LOCAL_SUPERVISOR"
+    assert response["remote_node_id"] == _node_identity(remote_key)[0]
+    assert response["public_key"] == local_public.hex()
