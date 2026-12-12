@@ -38,6 +38,7 @@ class NodeProcessSupervisor:
         self.stop_requested = False
         self.child: subprocess.Popen | None = None
         self.active_digest: str | None = None
+        self.baseline_runtime = self.runtime / "baseline"
 
     def _candidate_releases(self) -> list[Path]:
         values = []
@@ -95,10 +96,10 @@ class NodeProcessSupervisor:
         return False
 
     def _launch(self, runtime: Path) -> subprocess.Popen:
-        active = self.activation.active.resolve(strict=True)
+        active = self.activation.active.resolve(strict=True) if self.activation.active.is_symlink() else None
         env = dict(os.environ)
         env["PYTHONPATH"] = os.pathsep.join(
-            [str(active), str(runtime), env.get("PYTHONPATH", "")]
+            ([str(active)] if active else []) + [str(runtime), env.get("PYTHONPATH", "")]
         ).rstrip(os.pathsep)
         env["IAO_STATE_DIR"] = str(self.state)
         env["IAO_ACTIVE_RELEASE"] = str(active)
@@ -137,7 +138,7 @@ class NodeProcessSupervisor:
         runtime = self._prepare_runtime(release)
         previous_digest = self.active_digest
         previous_child = self.child
-        previous_runtime = (self.runtime / previous_digest) if previous_digest else None
+        previous_runtime = (self.runtime / previous_digest) if previous_digest else self.baseline_runtime
         previous_pointer = os.readlink(self.activation.active) if self.activation.active.is_symlink() else None
 
         # Stop old process before binding the same P2P ports. If candidate fails,
@@ -149,7 +150,7 @@ class NodeProcessSupervisor:
         )
         if result.get("status") != "HEALTHY_POINTER_SWITCH":
             if previous_runtime and previous_pointer:
-                self.child = subprocess.Popen(
+                self.child = self._launch(previous_runtime) if previous_digest else subprocess.Popen(
                     self.command, cwd=previous_runtime,
                     env={**os.environ, "PYTHONPATH": str(previous_runtime),
                          "IAO_STATE_DIR": str(self.state)},
@@ -174,8 +175,8 @@ class NodeProcessSupervisor:
                 os.replace(rollback, self.activation.active)
             else:
                 self.activation.active.unlink(missing_ok=True)
-            if previous_runtime:
-                self.child = subprocess.Popen(
+            if previous_runtime and previous_runtime.is_dir():
+                self.child = self._launch(previous_runtime) if previous_digest else subprocess.Popen(
                     self.command, cwd=previous_runtime,
                     env={**os.environ, "PYTHONPATH": str(previous_runtime),
                          "IAO_STATE_DIR": str(self.state)},
@@ -199,24 +200,40 @@ class NodeProcessSupervisor:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise RuntimeError("NODE_PROCESS_SUPERVISOR_ALREADY_RUNNING")
-            for release in self._candidate_releases():
-                if self.stop_requested:
-                    break
-                if self.active_digest != release.name:
-                    self.activate(release)
+            if not self.baseline_runtime.exists():
+                import shutil
+                shutil.copytree(self.app_root, self.baseline_runtime,
+                                symlinks=False,
+                                ignore=shutil.ignore_patterns(".git", ".venv",
+                                                              "__pycache__", ".pytest_cache", ".state"))
+            candidates = self._candidate_releases()
+            if candidates:
+                self.activate(candidates[-1])
+            else:
+                self.child = subprocess.Popen(
+                    self.command, cwd=self.baseline_runtime,
+                    env={**os.environ, "PYTHONPATH": str(self.baseline_runtime),
+                         "IAO_STATE_DIR": str(self.state)},
+                    stdin=subprocess.DEVNULL, start_new_session=True,
+                )
+                self._write_status("RUNNING_BASELINE", None)
             while not self.stop_requested:
                 if self.child is None or self.child.poll() is not None:
                     self._write_status("PROCESS_EXITED", self.active_digest)
-                    if self.active_digest:
-                        current = self.runtime / self.active_digest
-                        if current.is_dir():
-                            self.child = self._launch(current)
-                            if not self._health(time.time()):
-                                self._stop_child(self.child)
-                                self.child = None
-                for release in self._candidate_releases():
-                    if release.name != self.active_digest and not self.stop_requested:
-                        self.activate(release)
+                    current = (self.runtime / self.active_digest) if self.active_digest else self.baseline_runtime
+                    if current.is_dir():
+                        self.child = self._launch(current) if self.active_digest else subprocess.Popen(
+                            self.command, cwd=current,
+                            env={**os.environ, "PYTHONPATH": str(current),
+                                 "IAO_STATE_DIR": str(self.state)},
+                            stdin=subprocess.DEVNULL, start_new_session=True,
+                        )
+                        if not self._health(time.time()):
+                            self._stop_child(self.child)
+                            self.child = None
+                candidates = self._candidate_releases()
+                if candidates and candidates[-1].name != self.active_digest and not self.stop_requested:
+                    self.activate(candidates[-1])
                 time.sleep(self.poll_seconds)
             self._stop_child(self.child)
             self.child = None
