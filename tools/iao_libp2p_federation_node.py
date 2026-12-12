@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from omega.federation_identity import load_or_create_key  # noqa: E402
+from omega.federation_identity import load_or_create_key, public_identity  # noqa: E402
+from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
 from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
 from omega.libp2p_discovery import (  # noqa: E402
@@ -22,6 +23,13 @@ from omega.libp2p_discovery import (  # noqa: E402
     _load_or_create_identity,
     _peer_record,
     persist_discovered_peers,
+    load_persisted_peers,
+)
+from omega.dht_record_store import (  # noqa: E402
+    DurableDHTRecordStore,
+    IAORecordValidator,
+    create_signed_peer_record,
+    validate_iao_peer_record,
 )
 from omega.libp2p_federation import (  # noqa: E402
     PROTOCOL_ID,
@@ -29,6 +37,10 @@ from omega.libp2p_federation import (  # noqa: E402
     open_verified_stream,
     register_protocol,
     store_shard_on_peer,
+    PROMOTION_CAPABILITY,
+    publish_promotion_attestation,
+    publish_release_bundle,
+    request_release_status,
 )
 
 STOP = False
@@ -39,6 +51,7 @@ MAX_HANDSHAKES_PER_CYCLE = 12
 CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "true", "yes", "on"}
 EDGE_ADMISSION_OPT_IN = os.environ.get("IAO_EDGE_ADMISSION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 EDGE_REPLICATION_OPT_IN = os.environ.get("IAO_EDGE_REPLICATION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+PEER_INSTALL_OPT_IN = os.environ.get("IAO_PEER_INSTALL_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _now() -> str:
@@ -64,6 +77,17 @@ def _write_report(state: Path, report: dict) -> None:
     os.chmod(path, 0o600)
 
 
+def _build_persistent_dht(host, mode, store_dir: Path, dht_factory):
+    """Construct the node-local DHT with durable value/provider stores."""
+    store_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return dht_factory(
+        host,
+        mode,
+        enable_random_walk=True,
+        persist_dir=str(store_dir),
+    )
+
+
 async def _run():
     import trio
     from multiaddr import Multiaddr
@@ -78,6 +102,11 @@ async def _run():
     state_root = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao")).expanduser()
     p2p_state = state_root / "federation" / "libp2p"
     p2p_state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    record_store = DurableDHTRecordStore(p2p_state / "dht-app-records.sqlite3")
+    attestation_outbox = state_root / "federation" / "promotions" / "attestation-outbox"
+    attestation_outbox.mkdir(parents=True, exist_ok=True, mode=0o700)
+    sent_attestations = attestation_outbox / "sent"
+    sent_attestations.mkdir(parents=True, exist_ok=True, mode=0o700)
     identity_path = p2p_state / "peer-identity.key"
     key_pair = _load_or_create_identity(
         identity_path, create_identity_from_seed, load_identity, save_identity,
@@ -85,7 +114,13 @@ async def _run():
     app_key = load_or_create_key(state_root / "federation-node-ed25519.key")
     # Advertise reasoning only when a local, configured model provider exists.
     # Federated peers are excluded here to prevent recursive relay loops.
-    capabilities = ["federation.identity", "federation.capabilities"]
+    capabilities = ["federation.identity", "federation.capabilities", PROMOTION_CAPABILITY]
+    install_grant_store = None
+    if CONSENT and PEER_INSTALL_OPT_IN:
+        install_grant_store = PeerInstallGrantStore(
+            str(state_root / "federation" / "install-grants"), app_key,
+        )
+        capabilities.extend(["release.install", "release.receipt.read"])
     # Edge resource admission is a separate local opt-in. Discovery alone never exposes device resources.
     admission_registry = None
     if CONSENT and EDGE_ADMISSION_OPT_IN:
@@ -155,13 +190,35 @@ async def _run():
         reasoning_handler=reasoning_handler,
         admission_registry=admission_registry,
         replication_registry=replication_registry,
+        promotion_inbox=state_root / "federation" / "promotions" / "inbox",
+        install_grant_store=install_grant_store,
+        install_state_dir=state_root,
     )
 
     bootstrap_connected = 0
+    persisted_peers = load_persisted_peers(state_dir=p2p_state)
+    persisted_peer_connected = 0
     verified = {}
     failed = {}
     listen = Multiaddr(f"/ip4/0.0.0.0/tcp/{PORT}")
     async with host.run(listen_addrs=[listen]):
+        # Reconnect to previously learned independent peers before trying
+        # public bootstrap nodes; the persisted peer set is local and bounded.
+        for record in persisted_peers:
+            for address in record["multiaddrs"]:
+                if not is_public_dialable_multiaddr(
+                    address, expected_peer_id=record["peer_id"],
+                ):
+                    continue
+                try:
+                    info = info_from_p2p_addr(Multiaddr(address))
+                    host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
+                    with trio.fail_after(8):
+                        await host.connect(info)
+                    persisted_peer_connected += 1
+                    break
+                except Exception:
+                    continue
         for address in DEFAULT_BOOTSTRAP:
             try:
                 info = info_from_p2p_addr(Multiaddr(address))
@@ -172,8 +229,27 @@ async def _run():
             except Exception:
                 continue
 
-        dht = KadDHT(host, DHTMode.SERVER, enable_random_walk=True)
+        # py-libp2p 0.8.2 persistent value/provider stores survive process and
+        # host restarts; the state volume is owned by this independent peer.
+        dht_store_dir = p2p_state / "dht-record-store"
+        dht = _build_persistent_dht(host, DHTMode.SERVER, dht_store_dir, KadDHT)
+        dht.register_validator("iao", IAORecordValidator())
         async with background_trio_service(dht):
+            # Seed the routing table from every locally persisted live peer.
+            for peer_id in host.get_peerstore().peer_ids():
+                try:
+                    await dht.add_peer(peer_id)
+                except Exception:
+                    continue
+            startup_republished = 0
+            for stored in record_store.pending_republication(force=True, limit=64):
+                try:
+                    validate_iao_peer_record(stored["key"], stored["value"])
+                    await dht.put_value(stored["key"], stored["value"])
+                    record_store.mark_published(stored["key"])
+                    startup_republished += 1
+                except Exception:
+                    continue
             while not STOP:
                 try:
                     with trio.fail_after(30):
@@ -200,6 +276,7 @@ async def _run():
                 )
                 cycle_verified = 0
                 cycle_failed = 0
+                outbound_attestations_sent = 0
                 for peer_text, (peer_id, record) in list(discovered.items())[:MAX_HANDSHAKES_PER_CYCLE]:
                     if STOP:
                         break
@@ -235,6 +312,101 @@ async def _run():
                             "last_attempt": _now(),
                         }
                         cycle_failed += 1
+                # Gossip locally qualified, locally signed attestations to
+                # independently verified peers that negotiated this capability.
+                for attestation_path in sorted(attestation_outbox.glob("*.json"))[:4]:
+                    if attestation_path.is_symlink() or not attestation_path.is_file():
+                        continue
+                    if attestation_path.stat().st_size > 96_000:
+                        continue
+                    try:
+                        attestation = json.loads(attestation_path.read_text(encoding="utf-8"))
+                        local_node_id = public_identity(app_key)[0]
+                        if attestation.get("node_id") != local_node_id:
+                            continue
+                    except Exception:
+                        continue
+                    for peer_text, (peer_id, _record) in list(discovered.items())[:8]:
+                        peer_report = verified.get(peer_text, {})
+                        if (PROMOTION_CAPABILITY not in peer_report.get("negotiated_capabilities", [])
+                                or peer_text == str(host.get_id())):
+                            continue
+                        receipt_path = sent_attestations / (
+                            attestation_path.stem + "-" + peer_text + ".json"
+                        )
+                        if receipt_path.exists() or receipt_path.is_symlink():
+                            continue
+                        try:
+                            receipt = await publish_promotion_attestation(
+                                host, peer_id, app_key, capabilities, attestation,
+                                consent=CONSENT,
+                            )
+                            receipt_path.write_text(
+                                json.dumps(receipt["receipt"], sort_keys=True), encoding="utf-8"
+                            )
+                            os.chmod(receipt_path, 0o600)
+                            outbound_attestations_sent += 1
+                        except Exception:
+                            continue
+                # Distribute promoted immutable releases only to peers whose
+                # locally issued, signed installation grant was imported here.
+                outbound_installations = 0
+                verified_activation_receipts = 0
+                remote_grants_dir = state_root / "federation" / "remote-install-grants"
+                sent_installations = state_root / "federation" / "promotions" / "install-sent"
+                verified_installations = state_root / "federation" / "promotions" / "install-verified"
+                for directory in (sent_installations, verified_installations):
+                    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+                if CONSENT and PEER_INSTALL_OPT_IN and remote_grants_dir.is_dir():
+                    for grant_path in sorted(remote_grants_dir.glob("*.json"))[:8]:
+                        if grant_path.is_symlink() or not grant_path.is_file():
+                            continue
+                        try:
+                            grant = json.loads(grant_path.read_text(encoding="utf-8"))
+                            remote_node = grant.get("issuer_node_id")
+                            target = next((
+                                (peer_text, pair[0]) for peer_text, pair in discovered.items()
+                                if verified.get(peer_text, {}).get("application_node_id") == remote_node
+                            ), None)
+                            if target is None:
+                                continue
+                            peer_text, peer_id = target
+                            for release_meta in sorted(attestation_outbox.parent.joinpath("outbox").glob("*.json"))[:8]:
+                                digest = release_meta.stem
+                                release_path = state_root / "releases" / digest
+                                if release_path.is_symlink() or not release_path.is_dir():
+                                    continue
+                                sent_path = sent_installations / (digest + "-" + remote_node + ".json")
+                                if not sent_path.exists():
+                                    with trio.fail_after(30):
+                                        sent = await publish_release_bundle(
+                                            host, peer_id, app_key, capabilities,
+                                            release_path, grant, consent=CONSENT,
+                                        )
+                                    sent_path.write_text(json.dumps(sent["signed_receipt"], sort_keys=True), encoding="utf-8")
+                                    os.chmod(sent_path, 0o600)
+                                    outbound_installations += 1
+                                verified_path = verified_installations / (digest + "-" + remote_node + ".json")
+                                if verified_path.exists():
+                                    continue
+                                try:
+                                    with trio.fail_after(20):
+                                        status_result = await request_release_status(
+                                            host, peer_id, app_key, capabilities,
+                                            grant, consent=CONSENT,
+                                        )
+                                    remote_status = status_result["status"]
+                                    if (remote_status.get("release_digest") == digest
+                                            and remote_status.get("status") == "RUNNING"):
+                                        verified_path.write_text(
+                                            json.dumps(status_result["signed_status"], sort_keys=True), encoding="utf-8",
+                                        )
+                                        os.chmod(verified_path, 0o600)
+                                        verified_activation_receipts += 1
+                                except Exception:
+                                    continue
+                        except Exception:
+                            continue
                 replication_completed = 0
                 replication_degraded = 0
                 replication_pending = 0
@@ -268,6 +440,52 @@ async def _run():
                                 replication_degraded += 1
                         except Exception:
                             replication_degraded += 1
+                onion_file = Path(os.environ.get(
+                    "IAO_TOR_ONION_HOSTNAME_FILE",
+                    str(p2p_state / "tor-onion-hostname"),
+                ))
+                try:
+                    onion_hostname = onion_file.read_text(encoding="ascii").strip()
+                    if not onion_hostname.endswith(".onion") or len(onion_hostname) != 62:
+                        onion_hostname = ""
+                except OSError:
+                    onion_hostname = ""
+                # Refresh the node's own signed application record before expiry,
+                # then republish locally persisted records on a bounded schedule.
+                from omega.federation_identity import public_identity
+                record_key = "/iao/peer/" + public_identity(app_key)[0]
+                existing_record = record_store.get(record_key)
+                refresh_record = True
+                if existing_record is not None:
+                    try:
+                        existing_doc = validate_iao_peer_record(record_key, existing_record)
+                        refresh_record = (
+                            float(existing_doc["expires_at"]) <= time.time() + 43_200
+                            or existing_doc.get("onion_hostname") != (onion_hostname or None)
+                            or existing_doc.get("listen_addresses") != [str(a) for a in host.get_addrs()][:16]
+                            or existing_doc.get("capabilities") != sorted(set(capabilities))[:32]
+                        )
+                    except Exception:
+                        refresh_record = True
+                if refresh_record:
+                    new_key, new_value = create_signed_peer_record(
+                        app_key,
+                        libp2p_peer_id=str(host.get_id()),
+                        listen_addresses=[str(address) for address in host.get_addrs()][:16],
+                        onion_hostname=onion_hostname or None,
+                        capabilities=capabilities,
+                        ttl_seconds=86_400,
+                    )
+                    record_store.put(new_key, new_value)
+                republished_this_cycle = 0
+                for stored in record_store.pending_republication(limit=32):
+                    try:
+                        validate_iao_peer_record(stored["key"], stored["value"])
+                        await dht.put_value(stored["key"], stored["value"])
+                        record_store.mark_published(stored["key"])
+                        republished_this_cycle += 1
+                    except Exception:
+                        continue
                 report = {
                     "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
                     "updated_at": _now(),
@@ -275,10 +493,30 @@ async def _run():
                     "peer_id": str(host.get_id()),
                     "listen_addresses": [str(item) for item in host.get_addrs()],
                     "dht_mode": "SERVER",
+                    "tor_onion_service": {
+                        "hostname": onion_hostname or None,
+                        "present": bool(onion_hostname),
+                        "end_to_end_route_verified": False,
+                    },
+                    "dht_persistence": {
+                        "enabled": True,
+                        "backend": "py-libp2p-persist_dir",
+                        "directory": str(dht_store_dir),
+                        "restart_recovery_e2e_verified": False,
+                        "app_record_store": record_store.status(),
+                        "records_republished_on_start": startup_republished,
+                        "records_republished_this_cycle": republished_this_cycle,
+                    },
                     "bootstrap_connected": bootstrap_connected,
+                    "persisted_peer_records": len(persisted_peers),
+                    "persisted_peer_connections": persisted_peer_connected,
                     "dht_peers_discovered": len(discovered),
                     "protocol_verified_peers": len(verified),
                     "failed_handshakes_this_cycle": cycle_failed,
+                    "outbound_attestations_sent_this_cycle": outbound_attestations_sent,
+                    "peer_install_opt_in": bool(install_grant_store is not None),
+                    "outbound_release_installations_this_cycle": outbound_installations,
+                    "verified_remote_activation_receipts_this_cycle": verified_activation_receipts,
                     "verified_this_cycle": cycle_verified,
                     "peers": list(verified.values())[-MAX_PEERS:],
                     "unverified": failed,

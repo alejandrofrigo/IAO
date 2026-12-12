@@ -1,0 +1,18 @@
+# Independent, disposable qualification image. It contains test dependencies only.
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /workspace
+COPY pyproject.toml README.md ./
+COPY apps ./apps
+COPY omega ./omega
+COPY tools ./tools
+COPY docs/corpus ./knowledge
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential libgmp-dev libgmp10 \
+    && python -m pip install --no-cache-dir '.[dev,p2p,tor]' \
+    && apt-get purge -y --auto-remove build-essential libgmp-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system iao-test \
+    && useradd --system --gid iao-test --home-dir /home/iao-test --create-home iao-test \
+    && chown -R iao-test:iao-test /workspace /home/iao-test
+USER iao-test

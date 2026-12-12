@@ -295,3 +295,37 @@ def discover_sync(bootstrap_addrs: Any = None, *, timeout: float = DISCOVERY_TIM
     """Synchronous entry point for the autonomous coordinator."""
     import trio
     return trio.run(discover_peers, bootstrap_addrs, timeout=timeout)
+
+
+def load_persisted_peers(*, state_dir: str | Path | None = None) -> list[dict[str, Any]]:
+    """Load bounded, previously discovered peer addresses for bootstrap-free recovery."""
+    state = Path(state_dir) if state_dir is not None else _state_dir()
+    path = state / "peers.json"
+    if path.is_symlink() or not path.is_file():
+        return []
+    try:
+        if path.stat().st_size > 1_000_000:
+            return []
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if (not isinstance(document, dict) or document.get("schema") != 1
+            or not isinstance(document.get("peers"), dict)):
+        return []
+    result = []
+    for peer_id, item in list(document["peers"].items())[:MAX_PEERS]:
+        if (not isinstance(peer_id, str) or not 20 <= len(peer_id) <= 120
+                or not isinstance(item, dict) or item.get("peer_id") != peer_id):
+            continue
+        addresses = item.get("multiaddrs")
+        if not isinstance(addresses, list):
+            continue
+        clean = [
+            address for address in addresses[:16]
+            if isinstance(address, str) and address.startswith("/")
+            and len(address) <= 512 and all(32 < ord(char) < 127 for char in address)
+            and "/p2p/" in address
+        ]
+        if clean:
+            result.append({"peer_id": peer_id, "multiaddrs": sorted(set(clean))})
+    return result

@@ -1,0 +1,92 @@
+from __future__ import annotations
+import json
+from omega.self_evolution_runtime import _model_plan, _tor_socks_ready, collect_observation
+class Model:
+    def __init__(self,reply): self.reply=reply
+    def chat_with_metadata(self,messages): return {"reply":self.reply,"model_identity":{"identity_status":"test"}}
+def test_model_plan_filters_non_allowlisted_actions():
+    model=Model(json.dumps({"actions":[{"kind":"self_check","payload":{}},{"kind":"run_shell","payload":{"cmd":"unsafe"}},{"kind":"improvement_plan","payload":{"target":"mesh"}}]}))
+    assert [a.kind for a in _model_plan(model,{"worker":{"healthy":True}})]==["self_check","improvement_plan"]
+def test_model_plan_rejects_invalid_json():
+    assert _model_plan(Model("not json"),{})==[]
+def test_tor_probe_does_not_claim_onion_route():
+    assert _tor_socks_ready("127.0.0.1",1,timeout=0.01) is False
+def test_observation_does_not_fabricate_missing_services(tmp_path):
+    class Authority:
+        def assert_production_identity_ready(self): raise RuntimeError("not enrolled")
+    state=collect_observation(tmp_path,authority=Authority(),tor_state_dir=tmp_path/"tor",tor_host="127.0.0.1",tor_port=1)
+    assert state["worker"]["healthy"] is False
+    assert state["cryptographic_authority"]["root_and_primary_device_ready"] is False
+    assert state["tor"]["end_to_end_onion_route_verified"] is False
+    assert state["libp2p"]["verified_consenting_peer_count"]==0
+
+def test_model_plan_proposes_decentralized_repair_domains_and_code_staging():
+    reply=json.dumps({"actions":[
+        {"kind":"dht_durability","payload":{"target":"persistent-record-store"}},
+        {"kind":"peer_discovery","payload":{"target":"independent-peers"}},
+        {"kind":"stage_code_repair","payload":{"files":{"omega/tools/new_probe.py":{
+            "expected_sha256":"","content":"VALUE = 1\n"}}}},
+        {"kind":"execute_arbitrary_shell","payload":{"cmd":"unsafe"}},
+    ]})
+    actions=_model_plan(Model(reply),{"libp2p":{"verified_consenting_peer_count":0}})
+    assert [a.kind for a in actions]==["dht_durability","peer_discovery","stage_code_repair"]
+    assert actions[2].payload["files"]["omega/tools/new_probe.py"]["content"]=="VALUE = 1\n"
+
+
+def test_build_engine_stages_gpt_repair_without_human_roundtrip(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from omega.self_evolution_runtime import build_engine
+    repair_reply=json.dumps({"actions":[{
+        "kind":"stage_code_repair","payload":{"files":{"omega/tools/automatic_fix.py":{
+            "expected_sha256":"","content":"VALUE = 7\n"}}}
+    }]})
+    class Authority:
+        def assert_production_identity_ready(self): return None
+    model=Model(repair_reply)
+    service=SimpleNamespace(model=model,operator_identity_authority=Authority())
+    monkeypatch.setenv("IAO_REPAIR_WORKSPACE",str(tmp_path/"repair-workspace"))
+    engine=build_engine(tmp_path/"state",service,tmp_path/"tor")
+    result=engine.run_cycle()
+    assert result["results"][0]["state"]=="SUCCEEDED"
+    staged=tmp_path/"repair-workspace/omega/tools/automatic_fix.py"
+    assert staged.read_text()=="VALUE = 7\n"
+    assert result["results"][0]["result"]["execution"]=="STAGED_NOT_DEPLOYED"
+    assert result["results"][0]["result"]["validation"]["status"]=="STATIC_VALIDATION_PASSED"
+
+
+def test_model_plan_accepts_peer_promotion_and_recovery_actions():
+    reply=json.dumps({"actions":[
+        {"kind":"peer_promotion_check","payload":{"repair_id":"a"*32}},
+        {"kind":"peer_recovery_check","payload":{}},
+        {"kind":"run_shell","payload":{"cmd":"unsafe"}},
+    ]})
+    actions=_model_plan(Model(reply),{})
+    assert [action.kind for action in actions]==[
+        "peer_promotion_check","peer_recovery_check"
+    ]
+
+
+def test_runtime_automatically_qualifies_pending_repairs_before_peer_promotion(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from omega.repair_stager import CodeRepairStager
+    from omega.self_evolution_runtime import build_engine
+    workspace=tmp_path/"repair-workspace"
+    target=workspace/"omega/tools/fix.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("VALUE = 1\n")
+    import hashlib
+    before=hashlib.sha256(target.read_bytes()).hexdigest()
+    CodeRepairStager(workspace).stage({"files":{
+        "omega/tools/fix.py":{"expected_sha256":before,"content":"VALUE = 2\n"}
+    }})
+    class Authority:
+        def assert_production_identity_ready(self): return None
+    service=SimpleNamespace(model=Model('{"actions":[]}'),operator_identity_authority=Authority())
+    monkeypatch.setenv("IAO_REPAIR_WORKSPACE",str(workspace))
+    monkeypatch.setenv("IAO_TRUSTED_PEERS_FILE",str(tmp_path/"missing-trust.json"))
+    engine=build_engine(tmp_path/"state",service,tmp_path/"tor")
+    result=engine.run_cycle()
+    qualification=[item for item in result["results"] if item["kind"]=="run_isolated_repair_tests"]
+    assert len(qualification)==1
+    assert qualification[0]["state"]=="FAILED"
+    assert qualification[0]["error_type"]=="IsolatedExecutionError"

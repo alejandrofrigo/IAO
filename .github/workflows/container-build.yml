@@ -54,15 +54,21 @@ jobs:
         run: docker build --pull --tag iao-api:qualification .
 
       - name: Build dedicated worker container (no publication)
-        run: docker build --pull --file Dockerfile.worker --tag iao-worker:qualification .
+        run: docker build --pull --file Dockerfile.worker --tag iao-worker:qualification --tag iao-peer:production .
+      - name: Build isolated repair qualification image (no publication)
+        run: docker build --pull --file Dockerfile.repair-test --tag iao-repair-test:qualification .
       - name: Build Tor hidden-service container (no publication)
         run: docker build --pull --file Dockerfile.tor --tag iao-tor:qualification .
+      - name: Build independent P2P Tor peer container (no publication)
+        run: docker build --pull --file Dockerfile.peer-tor --tag iao-peer-tor:qualification .
       - name: Validate production Compose topology
         run: |
           sudo mkdir -p /etc/iao
           sudo touch /etc/iao/api.env /etc/iao/worker.env
           sudo sh -c 'printf "{}\\n" > /etc/iao/llm-providers.json'
           docker compose -f compose.production.yaml config --quiet
+          docker compose -f compose.peer.yaml config --quiet
+          python -c "import json,subprocess; d=json.loads(subprocess.check_output(['docker','compose','-f','compose.peer.yaml','config','--format','json'],text=True)); s=d['services']; assert {'p2p-node','peer-tor','self-evolution'} <= set(s); assert 'api' not in s; assert 'api' not in s['self-evolution'].get('depends_on',{}); assert s['self-evolution']['restart']=='unless-stopped'; print('standalone_peer_topology=PASS')"
 
       - name: Verify worker production startup fails closed without enrolled identity
         run: |

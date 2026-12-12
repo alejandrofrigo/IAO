@@ -28,4 +28,6 @@ RUN apt-get update \
 VOLUME ["/var/lib/iao"]
 USER iao
 STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["python", "-m", "omega.worker_health"]
 CMD ["python", "-m", "omega.task_worker"]
