@@ -106,3 +106,39 @@ def test_run_forever_stops_cleanly_and_validates_interval(tmp_path):
     engine.run_forever(stop, interval_seconds=1)
     with pytest.raises(EvolutionError, match="INVALID_INTERVAL"):
         engine.run_forever(stop, interval_seconds=0)
+
+
+def test_decentralized_actions_are_dispatchable_without_operator_approval(tmp_path):
+    categories = [
+        "distributed_storage", "distributed_compute", "peer_discovery",
+        "transport_failover", "capability_federation", "privacy_preserving",
+        "dht_republication", "android_sync", "zero_central_dependency",
+        "dht_durability", "tor_privacy", "peer_resilience",
+    ]
+    seen = []
+    engine = SelfEvolutionEngine(
+        tmp_path,
+        observer=lambda: {"peer_count": 2},
+        planner=lambda state: [EvolutionAction(kind, {"target": kind}) for kind in categories],
+        handlers={kind: lambda payload: seen.append(payload["target"]) or {"planned": True}
+                  for kind in categories},
+    )
+    result = engine.run_cycle()
+    assert result["planned_actions"] == len(categories)
+    assert all(item["state"] == "SUCCEEDED" for item in result["results"])
+    assert seen == categories
+
+
+def test_code_repair_staging_is_automatic_but_not_a_production_mutation(tmp_path):
+    called = []
+    engine = SelfEvolutionEngine(
+        tmp_path,
+        observer=lambda: {},
+        planner=lambda state: [EvolutionAction("stage_code_repair", {"files": {}})],
+        handlers={"stage_code_repair": lambda payload: called.append(payload) or {
+            "status": "STAGED_NOT_DEPLOYED"
+        }},
+    )
+    result = engine.run_cycle()
+    assert result["results"][0]["state"] == "SUCCEEDED"
+    assert called == [{"files": {}}]
