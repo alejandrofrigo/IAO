@@ -273,7 +273,7 @@ class PeerPromotionCoordinator:
                         or public_hex != trusted[peer_id].hex()
                         or peer_id == self.local_node_id):
                     continue
-                signature = base64.b64decode(item["signature"], validate=True)
+                receipt = self.verify_test_receipt(\n                    item.get("test_receipt"), expected_manifest_digest=manifest_digest,\n                    trusted_public_key=trusted[peer_id], expected_node_id=peer_id,\n                )\n                if (receipt["result_digest"] != item["test_result_digest"]\n                        or receipt["suite"] != item["test_suite"]):\n                    continue\n                signature = base64.b64decode(item["signature"], validate=True)
                 body = {k: v for k, v in item.items() if k != "signature"}
                 Ed25519PublicKey.from_public_bytes(trusted[peer_id]).verify(
                     signature, DOMAIN + _canonical(body)
