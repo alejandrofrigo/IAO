@@ -29,7 +29,7 @@ READ_ONLY_ACTIONS = frozenset({
     "android_recovery", "identity_security", "resource_efficiency", "repair_proposal",
     "distributed_storage", "distributed_compute", "peer_discovery", "transport_failover",
     "capability_federation", "privacy_preserving", "dht_republication", "android_sync",
-    "zero_central_dependency",
+    "zero_central_dependency", "peer_recovery_check",
 })
 # These patches are written only to a quarantined workspace, never deployed.
 STAGING_ACTIONS = frozenset({"stage_code_repair", "validate_code_repair", "rollback_code_repair", "peer_promotion_check"})
