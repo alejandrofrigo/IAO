@@ -43,3 +43,32 @@ def test_reject_symlink_escape(tmp_path):
     (root/"omega").symlink_to(outside,target_is_directory=True)
     with pytest.raises(RepairRejected):
         CodeRepairStager(root).stage({"files":{"omega/tools/evil.py":{"expected_sha256":"","content":"x=1\n"}}})
+
+
+def test_rollback_restores_previous_source_and_removes_new_files(tmp_path):
+    root=tmp_path/"workspace"
+    existing=root/"omega/tools/existing.py"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("VALUE = 1\\n")
+    before=hashlib.sha256(existing.read_bytes()).hexdigest()
+    result=CodeRepairStager(root).stage({"files":{
+        "omega/tools/existing.py":{"expected_sha256":before,"content":"VALUE = 2\\n"},
+        "omega/tools/new.py":{"expected_sha256":"","content":"VALUE = 3\\n"},
+    }})
+    rollback=CodeRepairStager(root).rollback(result["repair_id"])
+    assert rollback["status"]=="ROLLED_BACK"
+    assert existing.read_text()=="VALUE = 1\\n"
+    assert not (root/"omega/tools/new.py").exists()
+
+
+def test_rollback_refuses_to_overwrite_changes_made_after_staging(tmp_path):
+    root=tmp_path/"workspace"
+    target=root/"omega/tools/example.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("VALUE = 1\\n")
+    before=hashlib.sha256(target.read_bytes()).hexdigest()
+    result=CodeRepairStager(root).stage({"files":{
+        "omega/tools/example.py":{"expected_sha256":before,"content":"VALUE = 2\\n"}}})
+    target.write_text("VALUE = 99\\n")
+    with pytest.raises(RepairRejected,match="ROLLBACK_TARGET_CHANGED"):
+        CodeRepairStager(root).rollback(result["repair_id"])
