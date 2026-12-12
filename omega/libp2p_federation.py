@@ -352,8 +352,11 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 node_id, public_key = _node_identity(key)
                 if (process_status.get("node_id") != node_id
                         or process_status.get("public_key") != public_key
-                        or process_status.get("schema") != "IAOGPT_NODE_PROCESS_SUPERVISOR_V1"):
-                    await _write_frame(stream, {"type": "error", "code": "PEER_PROCESS_STATUS_IDENTITY_INVALID"})
+                        or process_status.get("schema") != "IAOGPT_NODE_PROCESS_SUPERVISOR_V1"
+                        or process_status.get("status") not in {"RUNNING", "RUNNING_BASELINE"}
+                        or not isinstance(process_status.get("updated_at"), (int, float))
+                        or time.time() - float(process_status["updated_at"]) > 60):
+                    await _write_frame(stream, {"type": "error", "code": "PEER_PROCESS_STATUS_IDENTITY_OR_FRESHNESS_INVALID"})
                     return
                 acknowledgement = _sign_document(key, {
                     "type": "release.status.receipt",
@@ -840,8 +843,11 @@ async def request_release_status(
         if (status_body.get("node_id") != attestation["node_id"]
                 or status_body.get("public_key") != attestation["public_key"]
                 or status_body.get("schema") != "IAOGPT_NODE_PROCESS_SUPERVISOR_V1"
+                or status_body.get("status") not in {"RUNNING", "RUNNING_BASELINE"}
+                or not isinstance(status_body.get("updated_at"), (int, float))
+                or time.time() - float(status_body["updated_at"]) > 60
                 or not isinstance(status_signature, str)):
-            raise ValueError("P2P_REMOTE_PROCESS_STATUS_BINDING_INVALID")
+            raise ValueError("P2P_REMOTE_PROCESS_STATUS_BINDING_OR_FRESHNESS_INVALID")
         Ed25519PublicKey.from_public_bytes(remote_public).verify(
             bytes.fromhex(status_signature),
             b"IAOGPT_NODE_PROCESS_STATUS_V1\x00" + _canonical(status_body),
