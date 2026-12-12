@@ -8,7 +8,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 
 from omega.federation_identity import load_or_create_key
-from omega.peer_promotion import DOMAIN, PeerPromotionCoordinator, TRUST_SCHEMA
+from omega.peer_promotion import PeerPromotionCoordinator, TRUST_SCHEMA
 from omega.release_activation import ReleaseActivationSupervisor
 from omega.repair_stager import CodeRepairStager
 
@@ -21,7 +21,7 @@ def _prepare_promoted_release(tmp_path: Path, *, state_dir: Path | None = None, 
     target.write_text("VALUE = 1\n", encoding="utf-8")
     before = hashlib.sha256(target.read_bytes()).hexdigest()
     staged = CodeRepairStager(workspace).stage({"files": {
-        "omega/tools/fix.py": {"expected_sha256": before, "content": "VALUE = 2\n"}
+        "omega/tools/fix.py": {"expected_sha256": before, "content": f"VALUE = {value}\n"}
     }})
     coordinator = PeerPromotionCoordinator(state, workspace, quorum=2)
     peers = []
