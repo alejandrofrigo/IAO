@@ -55,7 +55,7 @@ def _bundle(state, remote_key):
             "release.receipt.read",
         ],
     )
-    content = b"VALUE = 2\\n"
+    content = b"VALUE = 2\n"
     path = "omega/tools/fix.py"
     manifest_body = {
         "schema": "IAOGPT_PEER_RELEASE_MANIFEST_V1",
@@ -136,6 +136,6 @@ def test_release_bundle_rejects_untrusted_attestation_or_tampered_source(tmp_pat
     remote_key = Ed25519PrivateKey.generate()
     store, bundle, remote, _ = _bundle(tmp_path, remote_key)
     broken = json.loads(json.dumps(bundle))
-    broken["files"][0]["content_b64"] = base64.b64encode(b"VALUE = 3\\n").decode()
+    broken["files"][0]["content_b64"] = base64.b64encode(b"VALUE = 3\n").decode()
     with pytest.raises(PeerReleaseRejected):
         receive_release_bundle(tmp_path, remote, broken, store)
