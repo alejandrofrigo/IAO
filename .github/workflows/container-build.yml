@@ -54,7 +54,9 @@ jobs:
         run: docker build --pull --tag iao-api:qualification .
 
       - name: Build dedicated worker container (no publication)
-        run: docker build --pull --file Dockerfile.worker --tag iao-worker:qualification .
+        run: docker build --pull --file Dockerfile.worker --tag iao-worker:qualification --tag iao-peer:production .
+      - name: Build isolated repair qualification image (no publication)
+        run: docker build --pull --file Dockerfile.repair-test --tag iao-repair-test:qualification .
       - name: Build Tor hidden-service container (no publication)
         run: docker build --pull --file Dockerfile.tor --tag iao-tor:qualification .
       - name: Build independent P2P Tor peer container (no publication)
