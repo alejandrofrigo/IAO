@@ -129,7 +129,7 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
         return result
     def plan(state):
         actions=[a for a in _model_plan(service.model,state) if a.kind!="peer_promotion_check"]
-        outbox=state_dir/"federation"/"attestation-outbox"
+        outbox=state_dir/"federation"/"promotions"/"attestation-outbox"
         for repair_id in state.get("pending_repair_ids",[])[:4]:
             try:
                 manifest=promotion.build_manifest(repair_id)
