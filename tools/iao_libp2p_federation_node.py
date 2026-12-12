@@ -24,6 +24,12 @@ from omega.libp2p_discovery import (  # noqa: E402
     persist_discovered_peers,
     load_persisted_peers,
 )
+from omega.dht_record_store import (  # noqa: E402
+    DurableDHTRecordStore,
+    IAORecordValidator,
+    create_signed_peer_record,
+    validate_iao_peer_record,
+)
 from omega.libp2p_federation import (  # noqa: E402
     PROTOCOL_ID,
     is_public_dialable_multiaddr,
@@ -91,6 +97,7 @@ async def _run():
     state_root = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao")).expanduser()
     p2p_state = state_root / "federation" / "libp2p"
     p2p_state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    record_store = DurableDHTRecordStore(p2p_state / "dht-app-records.sqlite3")
     identity_path = p2p_state / "peer-identity.key"
     key_pair = _load_or_create_identity(
         identity_path, create_identity_from_seed, load_identity, save_identity,
@@ -209,11 +216,21 @@ async def _run():
         # host restarts; the state volume is owned by this independent peer.
         dht_store_dir = p2p_state / "dht-record-store"
         dht = _build_persistent_dht(host, DHTMode.SERVER, dht_store_dir, KadDHT)
+        dht.register_validator("iao", IAORecordValidator())
         async with background_trio_service(dht):
             # Seed the routing table from every locally persisted live peer.
             for peer_id in host.get_peerstore().peer_ids():
                 try:
                     await dht.add_peer(peer_id)
+                except Exception:
+                    continue
+            startup_republished = 0
+            for stored in record_store.pending_republication(force=True, limit=64):
+                try:
+                    validate_iao_peer_record(stored["key"], stored["value"])
+                    await dht.put_value(stored["key"], stored["value"])
+                    record_store.mark_published(stored["key"])
+                    startup_republished += 1
                 except Exception:
                     continue
             while not STOP:
@@ -320,6 +337,38 @@ async def _run():
                         onion_hostname = ""
                 except OSError:
                     onion_hostname = ""
+                # Refresh the node's own signed application record before expiry,
+                # then republish locally persisted records on a bounded schedule.
+                record_key = "/iao/peer/" + app_key.public_key().public_bytes_raw().hex()[:0]
+                from omega.federation_identity import public_identity
+                record_key = "/iao/peer/" + public_identity(app_key)[0]
+                existing_record = record_store.get(record_key)
+                refresh_record = True
+                if existing_record is not None:
+                    try:
+                        existing_doc = validate_iao_peer_record(record_key, existing_record)
+                        refresh_record = float(existing_doc["expires_at"]) <= time.time() + 43_200
+                    except Exception:
+                        refresh_record = True
+                if refresh_record:
+                    new_key, new_value = create_signed_peer_record(
+                        app_key,
+                        libp2p_peer_id=str(host.get_id()),
+                        listen_addresses=[str(address) for address in host.get_addrs()][:16],
+                        onion_hostname=onion_hostname or None,
+                        capabilities=capabilities,
+                        ttl_seconds=86_400,
+                    )
+                    record_store.put(new_key, new_value)
+                republished_this_cycle = 0
+                for stored in record_store.pending_republication(limit=32):
+                    try:
+                        validate_iao_peer_record(stored["key"], stored["value"])
+                        await dht.put_value(stored["key"], stored["value"])
+                        record_store.mark_published(stored["key"])
+                        republished_this_cycle += 1
+                    except Exception:
+                        continue
                 report = {
                     "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
                     "updated_at": _now(),
@@ -337,6 +386,9 @@ async def _run():
                         "backend": "py-libp2p-persist_dir",
                         "directory": str(dht_store_dir),
                         "restart_recovery_e2e_verified": False,
+                        "app_record_store": record_store.status(),
+                        "records_republished_on_start": startup_republished,
+                        "records_republished_this_cycle": republished_this_cycle,
                     },
                     "bootstrap_connected": bootstrap_connected,
                     "persisted_peer_records": len(persisted_peers),
