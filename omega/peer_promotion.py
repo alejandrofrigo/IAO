@@ -152,13 +152,15 @@ class PeerPromotionCoordinator:
                 raise PromotionRejected("REPAIR_MANIFEST_INVALID")
             relative = _safe_path(item.get("path"))
             target = self.workspace / relative
-            current = target
+            current = self.workspace
             for part in PurePosixPath(relative).parts:
-                current = current / part if current == target else current / part
+                current = current / part
                 if current.is_symlink():
                     raise PromotionRejected("REPAIR_SYMLINK_REFUSED")
-            if not target.is_file() or target.is_symlink():
+            if not target.is_file() or target.resolve().parent == target.parent and target.is_symlink():
                 raise PromotionRejected("STAGED_FILE_MISSING")
+            if not target.resolve().is_relative_to(self.workspace):
+                raise PromotionRejected("REPAIR_PATH_ESCAPES_WORKSPACE")
             content = target.read_bytes()
             total += len(content)
             if len(content) > MAX_FILE_BYTES or total > MAX_TOTAL_BYTES:
