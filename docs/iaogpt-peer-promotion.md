@@ -24,7 +24,7 @@ A peer attestation binds:
 - a timestamp and unique nonce;
 - the signing peer's Ed25519 identity.
 
-Attestations are exchanged over the authenticated libp2p protocol capability `federation.release.attest`. Receivers bind the attestation to the authenticated transport/application identity, store it in a bounded local inbox, and independently re-check the trusted peer key, signature, timestamp, manifest and quorum before promotion.
+Attestations can be exchanged over the authenticated libp2p protocol capability `federation.release.attest`; the receiver path is integrated, while automatic outbound attestation scheduling and independent test-receipt production remain pending. Receivers bind the attestation to the authenticated transport/application identity, store it in a bounded local inbox, and independently re-check the trusted peer key, signature, timestamp, manifest and quorum before promotion.
 
 The continuous self-evolution loop checks pending repair candidates every cycle. Promotion writes an immutable, locally signed release and an outbox receipt. It does not execute model-generated code, replace the active source tree, or restart a production process. A separate activation/rollback supervisor remains a required gate.
 
