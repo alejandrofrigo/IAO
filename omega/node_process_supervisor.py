@@ -48,7 +48,8 @@ class NodeProcessSupervisor:
         for path in self.activation.releases.iterdir():
             if path.is_symlink() or not path.is_dir() or len(path.name) != 64:
                 continue
-            if not (path / "promotion.json").is_file():
+            metadata = path / "promotion.json"
+            if metadata.is_symlink() or not metadata.is_file():
                 continue
             values.append(path)
         return sorted(values, key=lambda p: p.stat().st_mtime)
@@ -144,6 +145,8 @@ class NodeProcessSupervisor:
         os.replace(temp, self.pid_file)
 
     def activate(self, release: Path) -> bool:
+        # Verify signer and every file path/hash before copying anything into runtime.
+        self.activation._release(release)
         digest = release.name
         runtime = self._prepare_runtime(release)
         previous_digest = self.active_digest
