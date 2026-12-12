@@ -196,7 +196,8 @@ class PeerPromotionCoordinator:
             document = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise PromotionRejected("LOCAL_PEER_TRUST_STORE_INVALID") from exc
-        if document.get("schema") != TRUST_SCHEMA or not isinstance(document.get("peers"), list):
+        if (not isinstance(document, dict) or document.get("schema") != TRUST_SCHEMA
+                or not isinstance(document.get("peers"), list)):
             raise PromotionRejected("LOCAL_PEER_TRUST_STORE_INVALID")
         trusted: dict[str, bytes] = {}
         for item in document["peers"]:
