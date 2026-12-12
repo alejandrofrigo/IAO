@@ -139,3 +139,13 @@ def test_release_bundle_rejects_untrusted_attestation_or_tampered_source(tmp_pat
     broken["files"][0]["content_b64"] = base64.b64encode(b"VALUE = 3\n").decode()
     with pytest.raises(PeerReleaseRejected):
         receive_release_bundle(tmp_path, remote, broken, store)
+
+
+def test_release_bundle_delivery_is_idempotent_after_ack_loss(tmp_path):
+    remote_key = Ed25519PrivateKey.generate()
+    store, bundle, remote, digest = _bundle(tmp_path, remote_key)
+    first = receive_release_bundle(tmp_path, remote, bundle, store)
+    second = receive_release_bundle(tmp_path, remote, bundle, store)
+    assert first["status"] == "STAGED_FOR_LOCAL_SUPERVISOR"
+    assert second["status"] == "ALREADY_STAGED_FOR_LOCAL_SUPERVISOR"
+    assert second["manifest_digest"] == digest
