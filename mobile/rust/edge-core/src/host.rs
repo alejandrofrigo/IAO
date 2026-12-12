@@ -2292,9 +2292,24 @@ mod tests {
         );
         #[cfg(feature = "server-node")]
         {
-            let providers = sender
-                .find_shard_providers(manifest_id.clone(), 0)
-                .expect("DHT provider lookup succeeds after independent peers reconnect");
+            // Provider announcements are asynchronous: wait for Kademlia's
+            // provider records to propagate after both peers reconnect instead
+            // of asserting against the first possibly-empty lookup result.
+            let provider_deadline = std::time::Instant::now() + Duration::from_secs(15);
+            let providers = loop {
+                let providers = sender
+                    .find_shard_providers(manifest_id.clone(), 0)
+                    .expect("DHT provider lookup succeeds after independent peers reconnect");
+                if providers.contains(&restarted_status.peer_id)
+                    && providers.contains(&backup_status.peer_id)
+                {
+                    break providers;
+                }
+                if std::time::Instant::now() >= provider_deadline {
+                    break providers;
+                }
+                thread::sleep(Duration::from_millis(100));
+            };
             assert!(
                 providers.contains(&restarted_status.peer_id)
                     && providers.contains(&backup_status.peer_id),
