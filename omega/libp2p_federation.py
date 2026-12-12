@@ -302,7 +302,9 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         reasoning_handler: ReasoningHandler | None = None,
                         admission_registry: Any | None = None,
                         replication_registry: Any | None = None,
-                        promotion_inbox: str | Path | None = None):
+                        promotion_inbox: str | Path | None = None,
+                        install_grant_store: Any | None = None,
+                        install_state_dir: str | Path | None = None):
     """Build the inbound handler; callers register it with host.set_stream_handler."""
     local_capabilities = _validated_capabilities(capabilities)
 
@@ -332,6 +334,30 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 if str(exc) == "P2P_STREAM_EOF":
                     return
                 raise
+            if request.get("type") == "release.install":
+                if ("release.install" not in negotiated
+                        or "release.install" not in local_capabilities
+                        or install_grant_store is None or install_state_dir is None):
+                    await _write_frame(stream, {"type": "error", "code": "PEER_RELEASE_INSTALL_UNAVAILABLE"})
+                    return
+                from omega.peer_release_deployment import receive_release_bundle
+                result = receive_release_bundle(
+                    install_state_dir, remote, request.get("bundle"), install_grant_store,
+                )
+                node_id, public_key = _node_identity(key)
+                acknowledgement = _sign_document(key, {
+                    "type": "release.install.receipt",
+                    "status": result["status"],
+                    "manifest_digest": result["manifest_digest"],
+                    "node_id": node_id,
+                    "public_key": public_key,
+                    "remote_node_id": remote["node_id"],
+                    "timestamp": time.time(),
+                    "nonce": secrets.token_hex(32),
+                    "activation": result["activation"],
+                })
+                await _write_frame(stream, acknowledgement)
+                return
             if request.get("type") == "promotion.attestation.publish":
                 if (PROMOTION_CAPABILITY not in negotiated
                         or PROMOTION_CAPABILITY not in local_capabilities
@@ -517,7 +543,9 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
                       reasoning_handler: ReasoningHandler | None = None,
                       admission_registry: Any | None = None,
                       replication_registry: Any | None = None,
-                      promotion_inbox: str | Path | None = None) -> None:
+                      promotion_inbox: str | Path | None = None,
+                      install_grant_store: Any | None = None,
+                      install_state_dir: str | Path | None = None) -> None:
     """Register /iao/federation/1.0.0 on a running libp2p host."""
     host.set_stream_handler(
         PROTOCOL_ID,
@@ -527,6 +555,8 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
             admission_registry=admission_registry,
             replication_registry=replication_registry,
             promotion_inbox=promotion_inbox,
+            install_grant_store=install_grant_store,
+            install_state_dir=install_state_dir,
         ),
     )
 
@@ -656,6 +686,57 @@ async def publish_promotion_attestation(
                 or response.get("node_id") != local_id):
             raise ValueError(str(response.get("code", "P2P_PROMOTION_ATTESTATION_REJECTED")))
         return {"remote": remote, "receipt": response}
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
+
+
+
+async def publish_release_bundle(
+    host: Any,
+    peer_id: Any,
+    key: Ed25519PrivateKey,
+    capabilities: list[str],
+    release_path: str | Path,
+    grant: dict[str, Any],
+    *,
+    consent: bool = False,
+) -> dict[str, Any]:
+    """Send a signed release only when the receiving peer issued a matching grant."""
+    if not isinstance(grant, dict):
+        raise ValueError("P2P_RELEASE_INSTALL_GRANT_REQUIRED")
+    from omega.peer_install_authorization import node_id
+    from omega.peer_release_deployment import build_release_bundle
+    stream, attestation = await open_verified_stream(
+        host, peer_id, key, capabilities, consent=consent,
+    )
+    try:
+        local_public = key.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+        )
+        if (node_id(local_public) != grant.get("grantee_node_id")
+                or grant.get("issuer_node_id") != attestation["node_id"]
+                or "release.install" not in attestation["negotiated_capabilities"]):
+            raise ValueError("P2P_RELEASE_INSTALL_GRANT_PEER_OR_CAPABILITY_MISMATCH")
+        bundle = build_release_bundle(release_path, grant)
+        await _write_frame(stream, {"type": "release.install", "bundle": bundle})
+        response = await _read_frame(stream)
+        if response.get("type") != "release.install.receipt":
+            raise ValueError(str(response.get("code", "P2P_RELEASE_INSTALL_REJECTED")))
+        body = {k: v for k, v in response.items() if k != "signature"}
+        public_raw = bytes.fromhex(attestation["public_key"])
+        if (body.get("node_id") != attestation["node_id"]
+                or body.get("public_key") != attestation["public_key"]
+                or body.get("remote_node_id") != node_id(local_public)
+                or body.get("manifest_digest") != Path(release_path).name
+                or not isinstance(response.get("signature"), str)):
+            raise ValueError("P2P_RELEASE_INSTALL_RECEIPT_BINDING_INVALID")
+        Ed25519PublicKey.from_public_bytes(public_raw).verify(
+            bytes.fromhex(response["signature"]), DOMAIN + _canonical(body),
+        )
+        return {"attestation": attestation, "receipt": body}
     finally:
         try:
             await stream.close()
