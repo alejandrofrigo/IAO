@@ -150,3 +150,56 @@ class CodeRepairStager:
                     os.replace(rollback, target)
             raise
         return manifest_data
+
+
+    def rollback(self, repair_id: str) -> dict[str, Any]:
+        """Restore the exact pre-repair bytes if no later writer changed the patch."""
+        if not isinstance(repair_id, str) or not re.fullmatch(r"[0-9a-f]{32}", repair_id):
+            raise RepairRejected("INVALID_REPAIR_ID")
+        backup_dir = self.backups / repair_id
+        manifest_path = backup_dir / "manifest.json"
+        if manifest_path.is_symlink() or not manifest_path.is_file():
+            raise RepairRejected("REPAIR_MANIFEST_NOT_FOUND")
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RepairRejected("REPAIR_MANIFEST_INVALID") from exc
+        if manifest.get("repair_id") != repair_id or not isinstance(manifest.get("files"), list):
+            raise RepairRejected("REPAIR_MANIFEST_INVALID")
+
+        prepared = []
+        for item in manifest["files"]:
+            if not isinstance(item, dict):
+                raise RepairRejected("REPAIR_MANIFEST_INVALID")
+            relative = _safe_relative_path(item.get("path"))
+            target = _target(self.workspace, relative)
+            if not target.is_file() or target.is_symlink():
+                raise RepairRejected("ROLLBACK_TARGET_MISSING")
+            current = target.read_bytes()
+            if _digest(current) != item.get("after_sha256"):
+                raise RepairRejected("ROLLBACK_TARGET_CHANGED")
+            before_digest = item.get("before_sha256")
+            if before_digest is None:
+                previous = None
+            else:
+                backup = backup_dir / relative
+                if backup.is_symlink() or not backup.is_file():
+                    raise RepairRejected("ROLLBACK_BACKUP_MISSING")
+                previous = backup.read_bytes()
+                if _digest(previous) != before_digest:
+                    raise RepairRejected("ROLLBACK_BACKUP_DIGEST_MISMATCH")
+            prepared.append((target, previous))
+
+        restored = []
+        for target, previous in reversed(prepared):
+            if previous is None:
+                target.unlink()
+            else:
+                temp = target.with_name(target.name + "." + repair_id + ".rollback")
+                if temp.exists() or temp.is_symlink():
+                    raise RepairRejected("ROLLBACK_TEMP_COLLISION")
+                temp.write_bytes(previous)
+                os.chmod(temp, 0o600)
+                os.replace(temp, target)
+            restored.append(str(target.relative_to(self.workspace)))
+        return {"repair_id": repair_id, "status": "ROLLED_BACK", "restored": restored}
