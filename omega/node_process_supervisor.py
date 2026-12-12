@@ -149,7 +149,7 @@ class NodeProcessSupervisor:
             release, health_command=[sys.executable, "-c", "import os,pathlib; p=pathlib.Path(os.environ['IAO_ACTIVE_RELEASE']); assert p.is_dir()"],
         )
         if result.get("status") != "HEALTHY_POINTER_SWITCH":
-            if previous_runtime and previous_pointer:
+            if previous_runtime and previous_runtime.is_dir():
                 self.child = self._launch(previous_runtime) if previous_digest else subprocess.Popen(
                     self.command, cwd=previous_runtime,
                     env={**os.environ, "PYTHONPATH": str(previous_runtime),
