@@ -217,12 +217,79 @@ class PeerPromotionCoordinator:
         return trusted
 
     @staticmethod
+    def create_test_receipt(evidence: dict[str, Any], key: Ed25519PrivateKey) -> dict[str, Any]:
+        required = {
+            "schema": "IAOGPT_ISOLATED_TEST_RESULT_V1",
+            "container_network": "none",
+            "root_filesystem": "read_only",
+            "capabilities": "dropped_all",
+            "exit_code": 0,
+        }
+        if not isinstance(evidence, dict) or any(evidence.get(k) != v for k, v in required.items()):
+            raise PromotionRejected("ISOLATED_TEST_RECEIPT_SANDBOX_INVALID")
+        if (not re.fullmatch(r"[0-9a-f]{64}", str(evidence.get("manifest_digest", "")))
+                or not isinstance(evidence.get("suite"), str) or not evidence["suite"]
+                or not isinstance(evidence.get("image"), str) or not evidence["image"]
+                or not isinstance(evidence.get("completed_at"), (int, float))
+                or not isinstance(evidence.get("timeout_seconds"), int)
+                or not 1 <= evidence["timeout_seconds"] <= 1800
+                or not isinstance(evidence.get("output"), str)
+                or len(evidence["output"].encode("utf-8")) > 64_000):
+            raise PromotionRejected("ISOLATED_TEST_RECEIPT_EVIDENCE_INVALID")
+        public_raw = key.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw
+        )
+        body = {
+            **evidence,
+            "result_digest": _sha(_canonical(evidence)),
+            "node_id": _node_id(public_raw),
+            "public_key": public_raw.hex(),
+        }
+        signature = key.sign(b"IAOGPT_ISOLATED_TEST_RECEIPT_V1\x00" + _canonical(body))
+        return {**body, "receipt_signature": base64.b64encode(signature).decode("ascii")}
+
+    @staticmethod
+    def verify_test_receipt(
+        receipt: Any, *, expected_manifest_digest: str,
+        trusted_public_key: bytes, expected_node_id: str,
+    ) -> dict[str, Any]:
+        if not isinstance(receipt, dict) or len(_canonical(receipt)) > 96_000:
+            raise PromotionRejected("ISOLATED_TEST_RECEIPT_INVALID")
+        body = {k: v for k, v in receipt.items() if k != "receipt_signature"}
+        if (body.get("schema") != "IAOGPT_ISOLATED_TEST_RESULT_V1"
+                or body.get("manifest_digest") != expected_manifest_digest
+                or body.get("node_id") != expected_node_id
+                or body.get("public_key") != trusted_public_key.hex()
+                or body.get("container_network") != "none"
+                or body.get("root_filesystem") != "read_only"
+                or body.get("capabilities") != "dropped_all"
+                or body.get("exit_code") != 0
+                or not isinstance(body.get("suite"), str) or not body["suite"]
+                or not isinstance(body.get("completed_at"), (int, float))
+                or abs(time.time() - float(body["completed_at"])) > MAX_ATTESTATION_AGE
+                or not re.fullmatch(r"[0-9a-f]{64}", str(body.get("result_digest", "")))):
+            raise PromotionRejected("ISOLATED_TEST_RECEIPT_BINDING_INVALID")
+        evidence = {k: v for k, v in body.items()
+                    if k not in {"result_digest", "node_id", "public_key"}}
+        if _sha(_canonical(evidence)) != body["result_digest"]:
+            raise PromotionRejected("ISOLATED_TEST_RESULT_DIGEST_MISMATCH")
+        try:
+            signature = base64.b64decode(receipt["receipt_signature"], validate=True)
+            Ed25519PublicKey.from_public_bytes(trusted_public_key).verify(
+                signature, b"IAOGPT_ISOLATED_TEST_RECEIPT_V1\x00" + _canonical(body)
+            )
+        except Exception as exc:
+            raise PromotionRejected("ISOLATED_TEST_RECEIPT_SIGNATURE_INVALID") from exc
+        return body
+
+    @staticmethod
     def create_attestation(
         manifest_digest: str,
         key: Ed25519PrivateKey,
         *,
         test_suite: str,
         test_result_digest: str,
+        test_receipt: dict[str, Any],
         now: float | None = None,
     ) -> dict[str, Any]:
         """Create a peer approval only after that peer's isolated suite has passed."""
@@ -244,6 +311,7 @@ class PeerPromotionCoordinator:
             "qualification": "ISOLATED_TESTS_PASSED",
             "test_suite": test_suite,
             "test_result_digest": test_result_digest,
+            "test_receipt": test_receipt,
             "issued_at": float(time.time() if now is None else now),
             "nonce": os.urandom(32).hex(),
         }
@@ -272,6 +340,13 @@ class PeerPromotionCoordinator:
                         or not isinstance(peer_id, str) or peer_id not in trusted
                         or public_hex != trusted[peer_id].hex()
                         or peer_id == self.local_node_id):
+                    continue
+                receipt = self.verify_test_receipt(
+                    item.get("test_receipt"), expected_manifest_digest=manifest_digest,
+                    trusted_public_key=trusted[peer_id], expected_node_id=peer_id,
+                )
+                if (receipt["result_digest"] != item["test_result_digest"]
+                        or receipt["suite"] != item["test_suite"]):
                     continue
                 signature = base64.b64decode(item["signature"], validate=True)
                 body = {k: v for k, v in item.items() if k != "signature"}

@@ -25,6 +25,25 @@ def _peer_key_and_id():
     return key, public, _node_id(public)
 
 
+def _signed_test_receipt(key, manifest_digest: str, suite: str, marker: str):
+    evidence = {
+        "schema": "IAOGPT_ISOLATED_TEST_RESULT_V1",
+        "manifest_digest": manifest_digest,
+        "suite": suite,
+        "image": "iao-repair-test:test",
+        "container_network": "none",
+        "root_filesystem": "read_only",
+        "capabilities": "dropped_all",
+        "timeout_seconds": 60,
+        "duration_seconds": 1.0,
+        "exit_code": 0,
+        "output": marker,
+        "validation": "VALID",
+        "completed_at": __import__("time").time(),
+    }
+    return PeerPromotionCoordinator.create_test_receipt(evidence, key)
+
+
 def _prepare(tmp_path: Path, quorum: int = 2):
     state = tmp_path / "state"
     workspace = tmp_path / "repair-workspace"
@@ -51,11 +70,14 @@ def _prepare(tmp_path: Path, quorum: int = 2):
     coordinator.trust_file.write_text(json.dumps(trust), encoding="utf-8")
     manifest = coordinator.build_manifest(repair["repair_id"])
     for key, _public, peer_id in peers:
+        receipt = _signed_test_receipt(key, manifest["manifest_digest"],
+                                       "isolated-peer-qualification-v1", peer_id)
         attestation = coordinator.create_attestation(
             manifest["manifest_digest"],
             key,
             test_suite="isolated-peer-qualification-v1",
-            test_result_digest=hashlib.sha256(("tests:" + peer_id).encode()).hexdigest(),
+            test_result_digest=receipt["result_digest"],
+            test_receipt=receipt,
         )
         path = coordinator.inbox / f"{manifest['manifest_digest']}-{peer_id}.json"
         path.write_text(json.dumps(attestation), encoding="utf-8")
@@ -110,11 +132,13 @@ def test_peer_quorum_rejects_tampered_signature(tmp_path):
 def test_libp2p_attestation_binding_requires_authenticated_sender_identity():
     from omega.libp2p_federation import _validate_promotion_attestation
     key, public, peer_id = _peer_key_and_id()
+    receipt = _signed_test_receipt(key, "a" * 64, "independent-tests", "verified")
     attestation = PeerPromotionCoordinator.create_attestation(
         "a" * 64,
         key,
         test_suite="independent-tests",
-        test_result_digest="b" * 64,
+        test_result_digest=receipt["result_digest"],
+        test_receipt=receipt,
     )
     remote = {"node_id": peer_id, "public_key": public.hex()}
     assert _validate_promotion_attestation(attestation, remote)["node_id"] == peer_id

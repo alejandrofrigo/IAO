@@ -164,33 +164,30 @@ def run_isolated_suite(
         public = key.public_key().public_bytes(
             serialization.Encoding.Raw, serialization.PublicFormat.Raw
         )
+        receipt = PeerPromotionCoordinator.create_test_receipt(evidence, key)
         attestation = PeerPromotionCoordinator.create_attestation(
             manifest["manifest_digest"], key, test_suite=suite,
-            test_result_digest=result_digest,
+            test_result_digest=receipt["result_digest"],
+            test_receipt=receipt,
         )
-        body = {
-            **evidence,
-            "result_digest": result_digest,
-            "node_id": attestation["node_id"],
-            "public_key": public.hex(),
-            "attestation": attestation,
-        }
-        signature = key.sign(DOMAIN + json.dumps(
-            body, sort_keys=True, separators=(",", ":")
-        ).encode())
-        receipt = {**body, "receipt_signature": __import__("base64").b64encode(signature).decode("ascii")}
         outbox = state / "federation" / "promotions" / "attestation-outbox"
         outbox.mkdir(parents=True, exist_ok=True, mode=0o700)
-        destination = outbox / f"{manifest['manifest_digest']}-{attestation['node_id']}.json"
-        temporary = destination.with_suffix(".tmp")
-        temporary.write_text(json.dumps(receipt, sort_keys=True), encoding="utf-8")
-        os.chmod(temporary, 0o600)
-        os.replace(temporary, destination)
+        stem = f"{manifest['manifest_digest']}-{attestation['node_id']}"
+        receipt_destination = outbox / f"{stem}.receipt.json"
+        receipt_temporary = receipt_destination.with_suffix(".tmp")
+        receipt_temporary.write_text(json.dumps(receipt, sort_keys=True), encoding="utf-8")
+        os.chmod(receipt_temporary, 0o600)
+        os.replace(receipt_temporary, receipt_destination)
+        attestation_destination = outbox / f"{stem}.json"
+        attestation_temporary = attestation_destination.with_suffix(".tmp")
+        attestation_temporary.write_text(json.dumps(attestation, sort_keys=True), encoding="utf-8")
+        os.chmod(attestation_temporary, 0o600)
+        os.replace(attestation_temporary, attestation_destination)
         return {
             "status": "ISOLATED_TESTS_PASSED",
             "manifest_digest": manifest["manifest_digest"],
-            "result_digest": result_digest,
-            "signed_receipt": str(destination),
+            "result_digest": receipt["result_digest"],
+            "signed_receipt": str(receipt_destination),
             "attestation": attestation,
         }
 

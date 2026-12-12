@@ -305,7 +305,7 @@ async def _run():
                 for attestation_path in sorted(attestation_outbox.glob("*.json"))[:4]:
                     if attestation_path.is_symlink() or not attestation_path.is_file():
                         continue
-                    if attestation_path.stat().st_size > 16_384:
+                    if attestation_path.stat().st_size > 96_000:
                         continue
                     try:
                         attestation = json.loads(attestation_path.read_text(encoding="utf-8"))
