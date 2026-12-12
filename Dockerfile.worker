@@ -3,8 +3,8 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    OMEGA_STATE_DIR=/var/lib/iao \
-    OMEGA_CORPUS_DIR=/app/knowledge
+    IAO_STATE_DIR=/var/lib/iao \
+    IAO_BUILD_DB=/var/lib/iao/build-supervisor.sqlite3
 
 WORKDIR /app
 COPY pyproject.toml README.md ./
@@ -28,4 +28,6 @@ RUN apt-get update \
 VOLUME ["/var/lib/iao"]
 USER iao
 STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["python", "-m", "omega.worker_health"]
 CMD ["python", "-m", "omega.task_worker"]
