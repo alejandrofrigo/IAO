@@ -127,8 +127,9 @@ services:
       - no-new-privileges:true
     cap_drop: [ALL]
   self-evolution:
-    # GPT-guided continuous diagnostics on the same persistent peer state.
-    # Model output is limited to registered read-only diagnostic/planning handlers.
+    # GPT-guided continuous diagnostics and bounded self-repair on persistent peer state.
+    # Generated patches are staged, digest/syntax-validated and reversible; they are
+    # never activated in the running production source tree by this service.
     profiles: [worker]
     build:
       context: .
