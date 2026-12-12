@@ -13,6 +13,7 @@ def test_stage_valid_patch_with_base_digest_and_manifest(tmp_path):
         "expected_sha256":before,"content":"VALUE = 2\n"}}})
     assert target.read_text()=="VALUE = 2\n"
     assert result["status"]=="STAGED_NOT_DEPLOYED"
+    assert CodeRepairStager(root).validate(result["repair_id"])["status"]=="STATIC_VALIDATION_PASSED"
     assert (root/".repair-backups"/result["repair_id"]/"omega/tools/example.py").read_text()=="VALUE = 1\n"
 
 def test_reject_base_digest_mismatch(tmp_path):
@@ -72,3 +73,16 @@ def test_rollback_refuses_to_overwrite_changes_made_after_staging(tmp_path):
     target.write_text("VALUE = 99\n")
     with pytest.raises(RepairRejected,match="ROLLBACK_TARGET_CHANGED"):
         CodeRepairStager(root).rollback(result["repair_id"])
+
+
+def test_validate_rejects_post_stage_tampering(tmp_path):
+    root=tmp_path/"workspace"
+    target=root/"omega/tools/example.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("VALUE = 1\\n")
+    before=hashlib.sha256(target.read_bytes()).hexdigest()
+    result=CodeRepairStager(root).stage({"files":{
+        "omega/tools/example.py":{"expected_sha256":before,"content":"VALUE = 2\\n"}}})
+    target.write_text("VALUE = 9\\n")
+    with pytest.raises(RepairRejected,match="STAGED_FILE_DIGEST_MISMATCH"):
+        CodeRepairStager(root).validate(result["repair_id"])
