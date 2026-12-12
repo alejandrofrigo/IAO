@@ -38,7 +38,7 @@ def test_build_engine_stages_gpt_repair_without_human_roundtrip(tmp_path, monkey
     from omega.self_evolution_runtime import build_engine
     repair_reply=json.dumps({"actions":[{
         "kind":"stage_code_repair","payload":{"files":{"omega/tools/automatic_fix.py":{
-            "expected_sha256":"","content":"VALUE = 7\\n"}}}
+            "expected_sha256":"","content":"VALUE = 7\n"}}}
     }]})
     class Authority:
         def assert_production_identity_ready(self): return None
@@ -49,5 +49,5 @@ def test_build_engine_stages_gpt_repair_without_human_roundtrip(tmp_path, monkey
     result=engine.run_cycle()
     assert result["results"][0]["state"]=="SUCCEEDED"
     staged=tmp_path/"repair-workspace/omega/tools/automatic_fix.py"
-    assert staged.read_text()=="VALUE = 7\\n"
+    assert staged.read_text()=="VALUE = 7\n"
     assert result["results"][0]["result"]["execution"]=="STAGED_NOT_DEPLOYED"
