@@ -19,8 +19,7 @@ services:
       IAO_NODE_SUPERVISOR_POLL: "15"
       IAO_LIBP2P_PORT: "4001"
       IAO_LIBP2P_CONSENT: "true"
-      # Explicit per-node opt-in; leave false until grants are issued/imported.
-      IAO_PEER_INSTALL_ENABLED: ${IAO_PEER_INSTALL_ENABLED:-false}
+      # IAO_PEER_INSTALL_ENABLED is read from /etc/iao/worker.env; absent means disabled.
       IAO_LIBP2P_INTERVAL_SECONDS: "300"
       IAO_TOR_ONION_HOSTNAME_FILE: /var/lib/tor/iao-p2p/hostname
       IAO_LLM_PROVIDERS_CONFIG: /home/iao/.config/iao/llm-providers.json
