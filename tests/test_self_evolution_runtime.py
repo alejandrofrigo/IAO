@@ -1,0 +1,21 @@
+from __future__ import annotations
+import json
+from omega.self_evolution_runtime import _model_plan, _tor_socks_ready, collect_observation
+class Model:
+    def __init__(self,reply): self.reply=reply
+    def chat_with_metadata(self,messages): return {"reply":self.reply,"model_identity":{"identity_status":"test"}}
+def test_model_plan_filters_non_allowlisted_actions():
+    model=Model(json.dumps({"actions":[{"kind":"self_check","payload":{}},{"kind":"run_shell","payload":{"cmd":"unsafe"}},{"kind":"improvement_plan","payload":{"target":"mesh"}}]}))
+    assert [a.kind for a in _model_plan(model,{"worker":{"healthy":True}})]==["self_check","improvement_plan"]
+def test_model_plan_rejects_invalid_json():
+    assert _model_plan(Model("not json"),{})==[]
+def test_tor_probe_does_not_claim_onion_route():
+    assert _tor_socks_ready("127.0.0.1",1,timeout=0.01) is False
+def test_observation_does_not_fabricate_missing_services(tmp_path):
+    class Authority:
+        def assert_production_identity_ready(self): raise RuntimeError("not enrolled")
+    state=collect_observation(tmp_path,authority=Authority(),tor_state_dir=tmp_path/"tor",tor_host="127.0.0.1",tor_port=1)
+    assert state["worker"]["healthy"] is False
+    assert state["cryptographic_authority"]["root_and_primary_device_ready"] is False
+    assert state["tor"]["end_to_end_onion_route_verified"] is False
+    assert state["libp2p"]["verified_consenting_peer_count"]==0
