@@ -29,6 +29,7 @@ from omega.libp2p_federation import (  # noqa: E402
     open_verified_stream,
     register_protocol,
     store_shard_on_peer,
+    PROMOTION_CAPABILITY,
 )
 
 STOP = False
@@ -85,7 +86,7 @@ async def _run():
     app_key = load_or_create_key(state_root / "federation-node-ed25519.key")
     # Advertise reasoning only when a local, configured model provider exists.
     # Federated peers are excluded here to prevent recursive relay loops.
-    capabilities = ["federation.identity", "federation.capabilities"]
+    capabilities = ["federation.identity", "federation.capabilities", PROMOTION_CAPABILITY]
     # Edge resource admission is a separate local opt-in. Discovery alone never exposes device resources.
     admission_registry = None
     if CONSENT and EDGE_ADMISSION_OPT_IN:
@@ -155,6 +156,7 @@ async def _run():
         reasoning_handler=reasoning_handler,
         admission_registry=admission_registry,
         replication_registry=replication_registry,
+        promotion_inbox=state_root / "federation" / "promotions" / "inbox",
     )
 
     bootstrap_connected = 0
