@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-import threading
+from contextlib import closing
 import time
 import uuid
 from dataclasses import dataclass
@@ -73,7 +73,6 @@ class SelfEvolutionEngine:
         self.planner = planner
         self.handlers = dict(handlers)
         self.authority_verifier = authority_verifier
-        self._lock = threading.RLock()
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
@@ -83,7 +82,7 @@ class SelfEvolutionEngine:
         return connection
 
     def _initialize(self) -> None:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute(
                 """CREATE TABLE IF NOT EXISTS evolution_events (
                     event_id TEXT PRIMARY KEY,
@@ -100,6 +99,7 @@ class SelfEvolutionEngine:
                 "CREATE INDEX IF NOT EXISTS idx_evolution_cycle "
                 "ON evolution_events(cycle_id, created_at)"
             )
+            db.commit()
 
     @staticmethod
     def _json_object(value: Mapping[str, object], *, limit: int = MAX_PAYLOAD_BYTES) -> str:
@@ -121,7 +121,7 @@ class SelfEvolutionEngine:
         state: str,
         detail: Mapping[str, object],
     ) -> None:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute(
                 """INSERT INTO evolution_events
                    (event_id,cycle_id,action_kind,payload_digest,state,detail_json,created_at)
@@ -136,6 +136,7 @@ class SelfEvolutionEngine:
                     time.time(),
                 ),
             )
+            db.commit()
 
     def run_cycle(self) -> dict[str, object]:
         """Run one fully audited cycle; individual action failures do not hide others."""
@@ -223,7 +224,7 @@ class SelfEvolutionEngine:
     def recent_events(self, limit: int = 100) -> list[dict[str, object]]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1_000:
             raise EvolutionError("INVALID_EVENT_LIMIT")
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
                 """SELECT cycle_id,action_kind,payload_digest,state,detail_json,created_at
                    FROM evolution_events ORDER BY created_at DESC LIMIT ?""",
