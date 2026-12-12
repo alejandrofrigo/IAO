@@ -32,7 +32,7 @@ class ActivationRejected(RuntimeError):
 class ReleaseActivationSupervisor:
     def __init__(self, state_dir: str | Path, *, timeout_seconds: int = 45):
         self.state_dir = Path(state_dir).expanduser().resolve()
-        self.releases = (self.state_dir / "federation" / "releases").resolve()
+        self.releases = (self.state_dir / "releases").resolve()
         self.releases.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.active = self.state_dir / "federation" / "active-release"
         self.history = self.state_dir / "federation" / "activation-history"
