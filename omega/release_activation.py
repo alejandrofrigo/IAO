@@ -7,12 +7,22 @@ affect it; this module does not claim to restart an external service by itself.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 import os
 import re
 import subprocess
 import time
 from pathlib import Path
 from typing import Sequence
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from omega.federation_identity import load_or_create_key
+
+PROMOTION_DOMAIN = b"IAOGPT_PEER_RELEASE_ATTESTATION_V1\\x00"
 
 
 class ActivationRejected(RuntimeError):
@@ -32,15 +42,41 @@ class ReleaseActivationSupervisor:
         self.timeout_seconds = timeout_seconds
 
     def _release(self, value: str | Path) -> Path:
-        path = Path(value).expanduser().resolve(strict=True)
-        if not path.is_dir() or path.is_symlink() or not path.is_relative_to(self.releases):
+        raw_path = Path(value).expanduser()
+        if raw_path.is_symlink():
+            raise ActivationRejected("RELEASE_PATH_SYMLINK")
+        path = raw_path.resolve(strict=True)
+        if not path.is_dir() or not path.is_relative_to(self.releases):
             raise ActivationRejected("RELEASE_OUTSIDE_LOCAL_PROMOTED_STORE")
         digest = path.name
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ActivationRejected("RELEASE_DIGEST_DIRECTORY_INVALID")
-        metadata = path / "release.json"
+        metadata = path / "promotion.json"
         if metadata.is_symlink() or not metadata.is_file():
             raise ActivationRejected("SIGNED_RELEASE_METADATA_MISSING")
+        try:
+            envelope = json.loads(metadata.read_text(encoding="utf-8"))
+            signature = base64.b64decode(envelope.pop("signature"), validate=True)
+            key = load_or_create_key(self.state_dir / "federation-node-ed25519.key")
+            key.public_key().verify(signature, PROMOTION_DOMAIN + json.dumps(
+                envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ).encode())
+            manifest = envelope["manifest"]
+            if manifest.get("manifest_digest") != digest:
+                raise ActivationRejected("RELEASE_MANIFEST_DIGEST_MISMATCH")
+            for item in manifest["files"]:
+                relative = Path(item["path"])
+                if relative.is_absolute() or ".." in relative.parts:
+                    raise ActivationRejected("RELEASE_FILE_PATH_INVALID")
+                target = path / relative
+                if target.is_symlink() or not target.is_file():
+                    raise ActivationRejected("RELEASE_FILE_MISSING")
+                if hashlib.sha256(target.read_bytes()).hexdigest() != item.get("sha256"):
+                    raise ActivationRejected("RELEASE_FILE_DIGEST_MISMATCH")
+        except (OSError, ValueError, KeyError, TypeError, InvalidSignature) as exc:
+            if isinstance(exc, ActivationRejected):
+                raise
+            raise ActivationRejected("SIGNED_RELEASE_VERIFICATION_FAILED") from exc
         return path
 
     def activate(
