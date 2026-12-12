@@ -405,6 +405,9 @@ class PeerPromotionCoordinator:
                 "schema": "IAOGPT_PEER_PROMOTED_RELEASE_V1",
                 "manifest": manifest,
                 "attesting_peers": peer_ids,
+                # Carry the original signed approvals and isolated-test receipts so
+                # every receiving peer can independently re-verify the quorum.
+                "attestations": attestations,
                 "promoted_by": self.local_node_id,
                 "promoted_at": time.time(),
             }
