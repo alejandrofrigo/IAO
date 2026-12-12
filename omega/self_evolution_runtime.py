@@ -26,7 +26,7 @@ def _tor_socks_ready(host: str, port: int, timeout: float=2.0) -> bool:
 def collect_observation(state_dir: Path, *, authority: Any, tor_state_dir: Path,
                         tor_host: str, tor_port: int) -> dict[str,Any]:
     heartbeat=_read_json(state_dir/"task-worker-heartbeat.json")
-    try: age=max(0.0,time.time()-float(heartbeat["updated_at_epoch"]))
+    try: age=max(0.0,time.time()-float(heartbeat["heartbeat_at"]))
     except (KeyError,TypeError,ValueError): age=None
     worker_ok=heartbeat.get("status")=="RUNNING" and age is not None and age<=45
     report_path=state_dir/"federation"/"libp2p"/"federation-report.json"
