@@ -40,9 +40,25 @@ def _prepare_promoted_release(tmp_path: Path, *, state_dir: Path | None = None, 
     }), encoding="utf-8")
     manifest = coordinator.build_manifest(staged["repair_id"])
     for key, _public, peer_id in peers:
+        evidence = {
+            "schema": "IAOGPT_ISOLATED_TEST_RESULT_V1",
+            "manifest_digest": manifest["manifest_digest"],
+            "suite": "isolated-test",
+            "image": "iao-repair-test:test",
+            "container_network": "none",
+            "root_filesystem": "read_only",
+            "capabilities": "dropped_all",
+            "timeout_seconds": 60,
+            "duration_seconds": 1.0,
+            "exit_code": 0,
+            "output": "tests passed",
+            "validation": "VALID",
+            "completed_at": __import__("time").time(),
+        }
+        receipt = PeerPromotionCoordinator.create_test_receipt(evidence, key)
         attestation = coordinator.create_attestation(
             manifest["manifest_digest"], key, test_suite="isolated-test",
-            test_result_digest=hashlib.sha256(peer_id.encode()).hexdigest(),
+            test_result_digest=receipt["result_digest"], test_receipt=receipt,
         )
         (coordinator.inbox / f"{manifest['manifest_digest']}-{peer_id}.json").write_text(
             json.dumps(attestation), encoding="utf-8"
