@@ -25,9 +25,9 @@ def test_model_plan_proposes_decentralized_repair_domains_and_code_staging():
         {"kind":"dht_durability","payload":{"target":"persistent-record-store"}},
         {"kind":"peer_discovery","payload":{"target":"independent-peers"}},
         {"kind":"stage_code_repair","payload":{"files":{"omega/tools/new_probe.py":{
-            "expected_sha256":"","content":"VALUE = 1\\n"}}}},
+            "expected_sha256":"","content":"VALUE = 1\n"}}}},
         {"kind":"execute_arbitrary_shell","payload":{"cmd":"unsafe"}},
     ]})
     actions=_model_plan(Model(reply),{"libp2p":{"verified_consenting_peer_count":0}})
     assert [a.kind for a in actions]==["dht_durability","peer_discovery","stage_code_repair"]
-    assert actions[2].payload["files"]["omega/tools/new_probe.py"]["content"]=="VALUE = 1\\n"
+    assert actions[2].payload["files"]["omega/tools/new_probe.py"]["content"]=="VALUE = 1\n"
