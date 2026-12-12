@@ -353,6 +353,18 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                     await _write_frame(stream, {"type": "error", "code": "PEER_PROCESS_STATUS_MISSING"})
                     return
                 process_status = json.loads(status_path.read_text(encoding="utf-8"))
+                report_path = Path(install_state_dir) / "federation" / "libp2p" / "federation-report.json"
+                if report_path.is_symlink() or not report_path.is_file():
+                    await _write_frame(stream, {"type": "error", "code": "PEER_FEDERATION_REPORT_MISSING"})
+                    return
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+                report_mtime = report_path.stat().st_mtime
+                report_interval = max(60, min(int(os.environ.get("IAO_LIBP2P_INTERVAL_SECONDS", "300")), 3600))
+                if (report.get("schema") != "IAOGPT_LIBP2P_FEDERATION_V1"
+                        or report.get("peer_id") != _peer_text(host.get_id())
+                        or time.time() - report_mtime > report_interval * 2 + 60):
+                    await _write_frame(stream, {"type": "error", "code": "PEER_FEDERATION_REPORT_STALE_OR_MISMATCHED"})
+                    return
                 node_id, public_key = _node_identity(key)
                 if (process_status.get("node_id") != node_id
                         or process_status.get("public_key") != public_key
@@ -371,6 +383,7 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                     "timestamp": time.time(),
                     "nonce": secrets.token_hex(32),
                     "process_status": process_status,
+                    "federation_report_mtime": report_mtime,
                 })
                 await _write_frame(stream, acknowledgement)
                 return
@@ -852,6 +865,8 @@ async def request_release_status(
                 or body.get("node_id") != attestation["node_id"]
                 or body.get("public_key") != attestation["public_key"]
                 or body.get("remote_node_id") != node_id(local_public)
+                or not isinstance(body.get("federation_report_mtime"), (int, float))
+                or time.time() - float(body["federation_report_mtime"]) > 7260
                 or not isinstance(response.get("signature"), str)):
             raise ValueError("P2P_RELEASE_STATUS_RECEIPT_BINDING_INVALID")
         Ed25519PublicKey.from_public_bytes(remote_public).verify(
