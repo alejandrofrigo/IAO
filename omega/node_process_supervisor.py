@@ -6,6 +6,7 @@ Each participating peer runs its own supervisor and owns its own process lifecyc
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import signal
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from omega.release_activation import ActivationRejected, ReleaseActivationSupervisor
+from omega.federation_identity import load_or_create_key
 
 
 class NodeProcessSupervisor:
@@ -31,6 +33,7 @@ class NodeProcessSupervisor:
         self.command = command
         self.health_timeout = max(15, min(int(health_timeout), 600))
         self.poll_seconds = max(5, min(int(poll_seconds), 120))
+        self.identity_key = load_or_create_key(self.state / "federation-node-ed25519.key")
         self.activation = ReleaseActivationSupervisor(self.state, timeout_seconds=45)
         self.runtime = self.state / "federation" / "runtime"
         self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -122,12 +125,19 @@ class NodeProcessSupervisor:
             pass
 
     def _write_status(self, status: str, digest: str | None, detail: str = "") -> None:
-        payload = {
+        public_raw = self.identity_key.public_key().public_bytes_raw()
+        body = {
             "schema": "IAOGPT_NODE_PROCESS_SUPERVISOR_V1",
+            "node_id": hashlib.sha256(public_raw).hexdigest()[:16],
+            "public_key": public_raw.hex(),
             "status": status, "release_digest": digest,
             "pid": self.child.pid if self.child and self.child.poll() is None else None,
             "updated_at": time.time(), "detail": detail[:500],
         }
+        canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        payload = {**body, "signature": self.identity_key.sign(
+            b"IAOGPT_NODE_PROCESS_STATUS_V1\\x00" + canonical
+        ).hex()}
         temp = self.pid_file.with_suffix(".tmp")
         temp.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
         os.chmod(temp, 0o600)
