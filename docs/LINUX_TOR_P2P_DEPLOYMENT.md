@@ -1,0 +1,54 @@
+# IAOGPT Linux + Tor v3 deployment
+
+This deployment installs the existing libp2p federation node as a persistent
+systemd service and provisions a Tor v3 onion service that forwards TCP/4001
+to the local libp2p listener.
+
+## Host requirements
+
+- An independently operated Debian or Ubuntu Linux host with a persistent disk.
+- Python 3.12, Tor, systemd, and outbound Internet connectivity.
+- The operator must control the host and explicitly authorize the node.
+- This deployment does not use Render, Cloudflare, a hosted coordinator, or a
+  mandatory central directory.
+
+## Install
+
+From a checkout of this repository, run the installer as root:
+
+    python3 scripts/install_linux_p2p_node.py
+
+The installer copies the source to /opt/iao, creates the unprivileged
+`iaogpt` service account, installs the pinned Python P2P dependency, creates
+a Tor v3 HiddenService, and enables `iaogpt-p2p-node.service`.
+
+Persistent application identity, DHT state, and federation reports live under
+`/var/lib/iao`. The Tor private key remains owned by the Tor daemon and is
+never copied into the IAOGPT state directory; only the public onion hostname
+is copied for inclusion in the signed peer record.
+
+## Consent and capabilities
+
+The default deployment does not opt the host into resource sharing, remote
+installation, or edge replication. Those capabilities require separate local
+operator consent and explicit configuration. Peer discovery never grants
+membership or executes remote code.
+
+## Evidence and acceptance
+
+A successful installer run proves only that the local service and onion
+hostname were provisioned. It does NOT prove that an independent Tor client
+can reach the onion endpoint, that a second IAOGPT node completed the signed
+handshake, or that state survived a power-loss/restart test.
+
+Production accreditation requires an external verifier on a different
+network to record all of the following:
+
+1. A successful Tor v3 TCP connection to the published onion address.
+2. A successful signed IAOGPT protocol handshake and a fresh trust lease.
+3. The same persistent peer identity after a controlled service restart.
+4. DHT record lookup and republication from an independent peer.
+5. Signed, timestamped evidence with verifier identity and tested network path.
+
+Do not count public bootstrap nodes or DHT discovery candidates as IAOGPT
+members. Do not publish private keys, grants, or operator credentials.
