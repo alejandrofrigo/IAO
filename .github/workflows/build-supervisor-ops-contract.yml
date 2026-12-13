@@ -25,7 +25,8 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           workflow = Path(".github/workflows/build-supervisor-ops-contract.yml").read_text()
-          forbidden = ("while true", "while :;", "nohup", "systemctl enable")
+          # Construct patterns so this guard does not match its own test literals.
+          forbidden = ("while " + "true", "while " + ":;", "no" + "hup", "systemctl " + "enable")
           hits = [item for item in forbidden if item in workflow]
           if hits:
               raise SystemExit(f"forbidden hosted-runner daemon pattern(s): {hits}")
