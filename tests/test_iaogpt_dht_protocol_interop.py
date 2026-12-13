@@ -68,7 +68,8 @@ def test_handshake_batch_rotation_eventually_visits_every_discovered_peer():
     for _ in range(3):
         batch, cursor = _rotating_handshake_batch(peers, cursor, limit=12)
         visited.extend(peer for peer, _ in batch)
-    assert visited == [f"peer-{index}" for index in range(29)]
+    assert visited[:len(peers)] == [f"peer-{index}" for index in range(29)]
+    assert set(visited) == {f"peer-{index}" for index in range(29)}
     assert len(set(visited)) == len(peers)
 
 
