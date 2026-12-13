@@ -145,7 +145,7 @@ def _valid_peer_report():
     }
 
 
-def test_peer_runtime_report_requires_durable_restart_recovery_and_remote_peer():
+def test_peer_runtime_report_accepts_durable_store_without_claiming_restart_recovery():
     validated = deploy_persistent_onion.validate_peer_runtime_report(_valid_peer_report())
     assert validated["restart_recovery_e2e_verified"] is False
     assert validated["verified_peer_count"] == 1
@@ -175,15 +175,14 @@ def test_peer_runtime_report_rejects_invalid_peer_count():
         raise AssertionError("deployment must reject invalid peer counts")
 
 
-def test_peer_runtime_report_rejects_missing_independent_peer():
+def test_first_persistent_node_can_deploy_before_remote_peer_exists():
     report = _valid_peer_report()
     report["protocol_verified_peers"] = 0
-    try:
-        deploy_persistent_onion.validate_peer_runtime_report(report)
-    except RuntimeError as exc:
-        assert str(exc) == "P2P_INDEPENDENT_PROTOCOL_VERIFIED_PEER_REQUIRED"
-    else:
-        raise AssertionError("deployment must reject a node with no verified remote peer")
+
+    validated = deploy_persistent_onion.validate_peer_runtime_report(report)
+
+    assert validated["verified_peer_count"] == 0
+    assert validated["external_peer_accreditation"] == "PENDING"
 
 
 def test_peer_runtime_report_rejects_invalid_peer_identity():
