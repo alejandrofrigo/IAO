@@ -47,11 +47,18 @@ def ensure_user() -> None:
             "--no-create-home", "--shell", "/usr/sbin/nologin", "iaogpt")
 
 def install_source() -> None:
-    if INSTALL_ROOT.exists():
-        shutil.rmtree(INSTALL_ROOT)
-    shutil.copytree(ROOT, INSTALL_ROOT, ignore=shutil.ignore_patterns(
-        ".git", ".venv", "__pycache__", ".pytest_cache", ".mypy_cache"
-    ))
+    source = ROOT.resolve()
+    destination = INSTALL_ROOT.resolve()
+    if destination in source.parents:
+        raise SystemExit("SOURCE_MUST_NOT_BE_NESTED_INSIDE_INSTALL_ROOT")
+    if source != destination:
+        if INSTALL_ROOT.is_symlink():
+            raise SystemExit("INSTALL_ROOT_MUST_NOT_BE_SYMLINK")
+        if INSTALL_ROOT.exists():
+            shutil.rmtree(INSTALL_ROOT)
+        shutil.copytree(source, INSTALL_ROOT, ignore=shutil.ignore_patterns(
+            ".git", ".venv", "__pycache__", ".pytest_cache", ".mypy_cache"
+        ))
     venv_python = INSTALL_ROOT / ".venv/bin/python"
     run(sys.executable, "-m", "venv", str(INSTALL_ROOT / ".venv"))
     run(str(venv_python), "-m", "pip", "install", "--no-cache-dir", "-e",
