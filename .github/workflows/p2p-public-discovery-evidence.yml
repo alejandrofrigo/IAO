@@ -1,0 +1,31 @@
+name: IAOGPT public P2P discovery evidence
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 * * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  public-dht-discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the pinned P2P runtime
+        run: python -m pip install -e ".[dev,p2p]"
+      - name: Contact public libp2p DHT and record evidence
+        run: python scripts/p2p_public_discovery_smoke.py --timeout 90 --output artifacts/p2p-public-discovery.json
+      - name: Upload public-network observation
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-public-p2p-discovery
+          path: artifacts/p2p-public-discovery.json
+          if-no-files-found: warn
+          retention-days: 14
