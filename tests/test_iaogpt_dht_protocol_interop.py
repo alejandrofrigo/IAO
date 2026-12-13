@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 from tools.iao_libp2p_federation_node import (
     IAOGPT_DHT_PROTOCOL_PREFIX,
     PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX,
