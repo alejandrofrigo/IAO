@@ -117,11 +117,63 @@ def wait_health(service: str, timeout: int = 900) -> None:
     raise RuntimeError(f"SERVICE_HEALTH_TIMEOUT:{service}:{logs[-5000:]}")
 
 
-def start_worker_and_motors() -> None:
+def verify_peer_runtime() -> dict:
+    """Require the independent libp2p peer and its persistent onion identity."""
+    probe = r'''
+import json, pathlib, re, sys
+state = pathlib.Path("/var/lib/iao/federation/libp2p/federation-report.json")
+if state.is_symlink() or not state.is_file():
+    raise SystemExit("P2P_FEDERATION_REPORT_MISSING")
+report = json.loads(state.read_text(encoding="utf-8"))
+if report.get("schema") != "IAOGPT_LIBP2P_FEDERATION_V1":
+    raise SystemExit("P2P_FEDERATION_REPORT_SCHEMA_INVALID")
+dht = report.get("dht_persistence", {})
+if dht.get("enabled") is not True:
+    raise SystemExit("P2P_DHT_DURABLE_STORE_NOT_ENABLED")
+onion = report.get("tor_onion_service", {})
+hostname = onion.get("hostname")
+if onion.get("present") is not True or not isinstance(hostname, str) or not re.fullmatch(r"[a-z2-7]{56}\\.onion", hostname):
+    raise SystemExit("P2P_ONION_SERVICE_IDENTITY_MISSING")
+print(json.dumps({
+  "peer_id": report.get("peer_id"),
+  "onion_hostname": hostname,
+  "dht_backend": dht.get("backend"),
+  "dht_persistence_enabled": dht.get("enabled"),
+  "restart_recovery_e2e_verified": dht.get("restart_recovery_e2e_verified"),
+  "verified_peer_count": report.get("protocol_verified_peers", 0)
+}))
+'''
+    raw = compose("exec", "-T", "p2p-node", "python", "-c", probe, timeout=60)
+    return json.loads(raw.splitlines()[-1])
+
+
+def start_worker_and_motors() -> dict:
+    # Start the local worker first so the autonomous supervisor can observe its
+    # heartbeat. Then start the production motors under their bounded restart policy.
     compose("--profile", "worker", "up", "-d", "worker", timeout=600)
     wait_health("worker")
     compose("up", "-d", "motors", timeout=600)
     wait_health("motors")
+
+    # The peer is an independent libp2p participant, not the API coordinator.
+    # peer-tor depends on p2p-node being started and shares only its own
+    # persistent Tor state volume with the node.
+    compose("up", "-d", "p2p-node", "peer-tor", timeout=600)
+    wait_health("peer-tor")
+    wait_health("p2p-node")
+    peer = verify_peer_runtime()
+
+    # Autonomous evolution observes the worker, Tor and federation reports.
+    compose("up", "-d", "self-evolution", timeout=600)
+    wait_health("self-evolution")
+    return {
+        "worker": "running",
+        "motors": "healthy",
+        "p2p_node": "healthy",
+        "peer_tor": "healthy",
+        "self_evolution": "healthy",
+        "peer": peer,
+    }
 
 
 def verify_existing_state(volume_name: str) -> dict:
