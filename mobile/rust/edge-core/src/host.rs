@@ -833,7 +833,6 @@ fn handle_edge_request(
     }
 }
 
-
 /// Build a fresh challenge-bound IAOGPT hello for every newly connected peer.
 /// The nonce comes from the operating system CSPRNG; failure is fail-closed.
 fn automatic_peer_hello() -> Option<(String, String, serde_json::Value)> {
@@ -1248,7 +1247,10 @@ async fn run_swarm(
     > = HashMap::new();
     // Peers are authenticated automatically after Noise establishes a connection.
     // Successful self-certification is provisional identity only; it grants no capabilities.
-    let mut pending_auto_auth: HashMap<request_response::OutboundRequestId, (PeerId, String, String)> = HashMap::new();
+    let mut pending_auto_auth: HashMap<
+        request_response::OutboundRequestId,
+        (PeerId, String, String),
+    > = HashMap::new();
     let mut auto_authenticated: HashSet<PeerId> = HashSet::new();
     let mut provider_queries: HashMap<
         kad::QueryId,
