@@ -146,7 +146,10 @@ def _valid_peer_report():
 
 
 def test_peer_runtime_report_accepts_durable_store_without_claiming_restart_recovery():
-    validated = deploy_persistent_onion.validate_peer_runtime_report(_valid_peer_report())
+    report = _valid_peer_report()
+    report["dht_persistence"]["restart_recovery_e2e_verified"] = False
+
+    validated = deploy_persistent_onion.validate_peer_runtime_report(report)
     assert validated["restart_recovery_e2e_verified"] is False
     assert validated["verified_peer_count"] == 1
     assert validated["external_peer_accreditation"] == "PEER_HANDSHAKE_OBSERVED"
