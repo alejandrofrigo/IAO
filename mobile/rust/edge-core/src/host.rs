@@ -2562,7 +2562,12 @@ mod peer_admission_tests {
             .public()
             .to_peer_id();
         let response = handle_edge_request(request, &peer, &seed, &Arc::new(Mutex::new(None)));
-        assert!(verify_auto_peer_identity(&response, &peer, &network_id, &nonce));
+        assert!(verify_auto_peer_identity(
+            &response,
+            &peer,
+            &network_id,
+            &nonce
+        ));
         assert!(!verify_auto_peer_identity(
             &response,
             &peer,
@@ -2580,6 +2585,11 @@ mod peer_admission_tests {
             .unwrap()
             .public()
             .to_peer_id();
-        assert!(!verify_auto_peer_identity(&response, &other_peer, &network_id, &nonce));
+        assert!(!verify_auto_peer_identity(
+            &response,
+            &other_peer,
+            &network_id,
+            &nonce
+        ));
     }
 }
