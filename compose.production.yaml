@@ -229,6 +229,10 @@ services:
       IAO_STATE_DIR: /var/lib/iao
       IAO_LIBP2P_PORT: "4001"
       IAO_LIBP2P_CONSENT: "true"
+      # Accept remote resource offers only after each peer signs its own
+      # bounded, expiring consent document and completes the nonce-bound
+      # libp2p identity handshake. Discovery alone never admits a peer.
+      IAO_EDGE_ADMISSION_ENABLED: "true"
       IAO_LIBP2P_INTERVAL_SECONDS: "300"
       IAO_TOR_ONION_HOSTNAME_FILE: /var/lib/tor/iao-p2p/hostname
       IAO_LLM_PROVIDERS_CONFIG: /home/iao/.config/iao/llm-providers.json

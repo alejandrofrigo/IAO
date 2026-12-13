@@ -48,6 +48,10 @@ INTERVAL = max(60, min(int(os.environ.get("IAO_LIBP2P_INTERVAL_SECONDS", "300"))
 PORT = max(1024, min(int(os.environ.get("IAO_LIBP2P_PORT", "4001")), 65535))
 MAX_PEERS = 100
 MAX_HANDSHAKES_PER_CYCLE = 12
+# Rust/mobile and Python nodes share this application DHT namespace. The
+# separate /ipfs DHT is discovery-only and never stores IAOGPT application data.
+IAOGPT_DHT_PROTOCOL_PREFIX = "/iaogpt"
+PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX = "/ipfs"
 CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "true", "yes", "on"}
 EDGE_ADMISSION_OPT_IN = os.environ.get("IAO_EDGE_ADMISSION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 EDGE_REPLICATION_OPT_IN = os.environ.get("IAO_EDGE_REPLICATION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
@@ -77,14 +81,27 @@ def _write_report(state: Path, report: dict) -> None:
     os.chmod(path, 0o600)
 
 
-def _build_persistent_dht(host, mode, store_dir: Path, dht_factory):
-    """Construct the node-local DHT with durable value/provider stores."""
+def _build_persistent_dht(
+    host, mode, store_dir: Path, dht_factory, *,
+    protocol_prefix: str = IAOGPT_DHT_PROTOCOL_PREFIX,
+):
+    """Construct the durable DHT on the shared IAOGPT protocol namespace."""
     store_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     return dht_factory(
         host,
         mode,
         enable_random_walk=True,
         persist_dir=str(store_dir),
+        protocol_prefix=protocol_prefix,
+    )
+
+def _build_public_discovery_dht(host, client_mode, dht_factory):
+    """Build the public discovery-only DHT; never use it for IAOGPT records."""
+    return dht_factory(
+        host,
+        client_mode,
+        enable_random_walk=True,
+        protocol_prefix=PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX,
     )
 
 
@@ -232,15 +249,25 @@ async def _run():
         # py-libp2p 0.8.2 persistent value/provider stores survive process and
         # host restarts; the state volume is owned by this independent peer.
         dht_store_dir = p2p_state / "dht-record-store"
-        dht = _build_persistent_dht(host, DHTMode.SERVER, dht_store_dir, KadDHT)
+        dht = _build_persistent_dht(
+            host, DHTMode.SERVER, dht_store_dir, KadDHT,
+            protocol_prefix=IAOGPT_DHT_PROTOCOL_PREFIX,
+        )
         dht.register_validator("iao", IAORecordValidator())
-        async with background_trio_service(dht):
-            # Seed the routing table from every locally persisted live peer.
+        # Public libp2p bootstrap nodes speak /ipfs/kad/1.0.0. Keep that
+        # discovery overlay separate from IAOGPT's durable application DHT.
+        # Candidate peers are only dialled for the signed IAOGPT protocol; only
+        # peers that also speak /iaogpt/kad/1.0.0 enter the application routing
+        # table. This avoids mixing arbitrary IPFS values with IAOGPT records.
+        discovery_dht = _build_public_discovery_dht(host, DHTMode.CLIENT, KadDHT)
+        async with background_trio_service(discovery_dht), background_trio_service(dht):
+            # Seed each overlay only with peers that actually speak its protocol.
             for peer_id in host.get_peerstore().peer_ids():
-                try:
-                    await dht.add_peer(peer_id)
-                except Exception:
-                    continue
+                for network_dht in (discovery_dht, dht):
+                    try:
+                        await network_dht.add_peer(peer_id)
+                    except Exception:
+                        continue
             startup_republished = 0
             for stored in record_store.pending_republication(force=True, limit=64):
                 try:
@@ -253,11 +280,14 @@ async def _run():
             while not STOP:
                 try:
                     with trio.fail_after(30):
-                        await dht.refresh_routing_table()
+                        await discovery_dht.refresh_routing_table()
                 except Exception:
                     pass
+                # The /ipfs overlay is used only as an open discovery substrate.
+                # All application trust and capability exchange still happens
+                # over the signed IAOGPT protocol below.
                 discovered = {}
-                for bucket in dht.routing_table.buckets:
+                for bucket in discovery_dht.routing_table.buckets:
                     for peer_id in bucket.peer_ids():
                         if len(discovered) >= MAX_PEERS:
                             break
@@ -288,9 +318,19 @@ async def _run():
                                 host, peer_id, app_key, capabilities, consent=CONSENT,
                             )
                             await stream.close()
+                        # Promote only peers that additionally advertise and
+                        # answer the shared IAOGPT DHT protocol. Android clients
+                        # may remain DHT clients while still using this peer's
+                        # DHT service for lookup; they are never forced into
+                        # server mode or made publicly routable.
+                        try:
+                            iaogpt_dht_member = bool(await dht.add_peer(peer_id))
+                        except Exception:
+                            iaogpt_dht_member = False
                         verified[peer_text] = {
                             **record,
                             "status": "PROTOCOL_VERIFIED",
+                            "iaogpt_dht_member": iaogpt_dht_member,
                             "application_node_id": attestation["node_id"],
                             "application_public_key": attestation["public_key"],
                             "capabilities": attestation["capabilities"],
@@ -510,8 +550,13 @@ async def _run():
                     "bootstrap_connected": bootstrap_connected,
                     "persisted_peer_records": len(persisted_peers),
                     "persisted_peer_connections": persisted_peer_connected,
+                    "dht_protocol": IAOGPT_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
+                    "discovery_dht_protocol": PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "dht_peers_discovered": len(discovered),
                     "protocol_verified_peers": len(verified),
+                    "iaogpt_dht_members": sum(
+                        1 for peer in verified.values() if peer.get("iaogpt_dht_member")
+                    ),
                     "failed_handshakes_this_cycle": cycle_failed,
                     "outbound_attestations_sent_this_cycle": outbound_attestations_sent,
                     "peer_install_opt_in": bool(install_grant_store is not None),
