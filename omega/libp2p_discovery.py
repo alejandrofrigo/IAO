@@ -294,7 +294,11 @@ def persist_discovered_peers(peers: Any, *, state_dir: str | Path | None = None)
 def discover_sync(bootstrap_addrs: Any = None, *, timeout: float = DISCOVERY_TIMEOUT) -> dict[str, Any]:
     """Synchronous entry point for the autonomous coordinator."""
     import trio
-    return trio.run(discover_peers, bootstrap_addrs, timeout=timeout)
+
+    async def _run_discovery() -> dict[str, Any]:
+        return await discover_peers(bootstrap_addrs, timeout=timeout)
+
+    return trio.run(_run_discovery)
 
 
 def load_persisted_peers(*, state_dir: str | Path | None = None) -> list[dict[str, Any]]:
