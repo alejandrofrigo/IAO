@@ -837,10 +837,17 @@ fn handle_edge_request(
 /// Build a fresh challenge-bound IAOGPT hello for every newly connected peer.
 /// The nonce comes from the operating system CSPRNG; failure is fail-closed.
 fn automatic_peer_hello() -> Option<(String, String, serde_json::Value)> {
-    let network_id = crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned()).ok()?;
+    let network_id =
+        crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned()).ok()?;
     let mut nonce_bytes = [0u8; 32];
-    std::fs::File::open("/dev/urandom").ok()?.read_exact(&mut nonce_bytes).ok()?;
-    let nonce = nonce_bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    std::fs::File::open("/dev/urandom")
+        .ok()?
+        .read_exact(&mut nonce_bytes)
+        .ok()?;
+    let nonce = nonce_bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
     let request = serde_json::json!({
         "type":"edge.peer.hello",
         "network_id":network_id,
@@ -855,6 +862,7 @@ fn automatic_peer_hello() -> Option<(String, String, serde_json::Value)> {
 fn verify_auto_peer_identity(
     response: &serde_json::Value,
     authenticated_peer: &PeerId,
+    expected_network_id: &str,
     nonce: &str,
 ) -> bool {
     let Some(descriptor) = response.get("descriptor").and_then(|value| value.as_str()) else {
@@ -864,6 +872,7 @@ fn verify_auto_peer_identity(
         return false;
     };
     if response.get("type").and_then(|value| value.as_str()) != Some("edge.peer.identity")
+        || network_id != expected_network_id
         || !is_supported_mesh_network(network_id)
         || !descriptor_matches_authenticated_peer(descriptor, &authenticated_peer.to_string())
     {
@@ -874,7 +883,10 @@ fn verify_auto_peer_identity(
         .unwrap_or_default()
         .as_secs() as i64;
     crate::self_certifying::verify_self_signed_peer_descriptor(
-        descriptor.to_owned(), network_id.to_owned(), nonce.to_owned(), now,
+        descriptor.to_owned(),
+        network_id.to_owned(),
+        nonce.to_owned(),
+        now,
     )
 }
 
@@ -1236,7 +1248,7 @@ async fn run_swarm(
     > = HashMap::new();
     // Peers are authenticated automatically after Noise establishes a connection.
     // Successful self-certification is provisional identity only; it grants no capabilities.
-    let mut pending_auto_auth: HashMap<request_response::OutboundRequestId, (PeerId, String)> = HashMap::new();
+    let mut pending_auto_auth: HashMap<request_response::OutboundRequestId, (PeerId, String, String)> = HashMap::new();
     let mut auto_authenticated: HashSet<PeerId> = HashSet::new();
     let mut provider_queries: HashMap<
         kad::QueryId,
@@ -1478,7 +1490,7 @@ async fn run_swarm(
                             }
                         }
                         if let Some((expected_peer, nonce)) = pending_auto_auth.remove(&request_id) {
-                            if peer == expected_peer && verify_auto_peer_identity(&response, &peer, &nonce) {
+                            if peer == expected_peer && verify_auto_peer_identity(&response, &peer, &network_id, &nonce) {
                                 auto_authenticated.insert(peer);
                             }
                         }
@@ -1549,12 +1561,11 @@ async fn run_swarm(
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, .. } => {
                         if !auto_authenticated.contains(&peer_id)
-                            && !pending_auto_auth.values().any(|(peer, _)| peer == &peer_id)
+                            && !pending_auto_auth.values().any(|(peer, _, _)| peer == &peer_id)
                         {
                             if let Some((network_id, nonce, request)) = automatic_peer_hello() {
                                 let request_id = swarm.behaviour_mut().edge.send_request(&peer_id, request);
-                                pending_auto_auth.insert(request_id, (peer_id, nonce));
-                                let _ = network_id;
+                                pending_auto_auth.insert(request_id, (peer_id, network_id, nonce));
                             }
                         }
                         if let Ok(mut peers) = connected_peer_ids.lock() {
@@ -2519,19 +2530,39 @@ mod peer_admission_tests {
     #[test]
     fn automatic_handshake_uses_os_nonce_and_verifies_only_matching_peer() {
         let (network_id, nonce, request) = automatic_peer_hello().expect("OS CSPRNG available");
-        assert_eq!(request.get("type").and_then(|v| v.as_str()), Some("edge.peer.hello"));
-        assert_eq!(request.get("network_id").and_then(|v| v.as_str()), Some(network_id.as_str()));
-        assert_eq!(request.get("nonce").and_then(|v| v.as_str()), Some(nonce.as_str()));
+        assert_eq!(
+            request.get("type").and_then(|v| v.as_str()),
+            Some("edge.peer.hello")
+        );
+        assert_eq!(
+            request.get("network_id").and_then(|v| v.as_str()),
+            Some(network_id.as_str())
+        );
+        assert_eq!(
+            request.get("nonce").and_then(|v| v.as_str()),
+            Some(nonce.as_str())
+        );
         assert!(is_lower_hex_string(&nonce, 64));
 
         let seed = [29u8; 32];
         let mut peer_seed = seed;
-        let peer = identity::Keypair::ed25519_from_bytes(&mut peer_seed).unwrap().public().to_peer_id();
+        let peer = identity::Keypair::ed25519_from_bytes(&mut peer_seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
         let response = handle_edge_request(request, &peer, &seed, &Arc::new(Mutex::new(None)));
-        assert!(verify_auto_peer_identity(&response, &peer, &nonce));
-        assert!(!verify_auto_peer_identity(&response, &peer, &"0".repeat(64)));
+        assert!(verify_auto_peer_identity(&response, &peer, &network_id, &nonce));
+        assert!(!verify_auto_peer_identity(
+            &response,
+            &peer,
+            &network_id,
+            &"0".repeat(64)
+        ));
 
-        let other_peer = identity::Keypair::ed25519_from_bytes(&mut [31u8; 32]).unwrap().public().to_peer_id();
-        assert!(!verify_auto_peer_identity(&response, &other_peer, &nonce));
+        let other_peer = identity::Keypair::ed25519_from_bytes(&mut [31u8; 32])
+            .unwrap()
+            .public()
+            .to_peer_id();
+        assert!(!verify_auto_peer_identity(&response, &other_peer, &network_id, &nonce));
     }
 }
