@@ -126,14 +126,15 @@ def validate_peer_runtime_report(report: dict) -> dict:
         raise RuntimeError("P2P_DHT_DURABLE_STORE_NOT_ENABLED")
     if dht.get("backend") != "py-libp2p-persist_dir":
         raise RuntimeError("P2P_DHT_DURABLE_BACKEND_NOT_QUALIFIED")
-    if dht.get("restart_recovery_e2e_verified") is not True:
-        raise RuntimeError("P2P_DHT_RESTART_RECOVERY_NOT_E2E_VERIFIED")
+    # First-node deployment must not depend on an already-running remote peer.
+    # Restart recovery is an external accreditation gate, not a bootstrap gate.
+    restart_recovery_verified = dht.get("restart_recovery_e2e_verified") is True
     peer_id = report.get("peer_id")
     if not isinstance(peer_id, str) or not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,128}", peer_id):
         raise RuntimeError("P2P_LIBP2P_PEER_ID_INVALID")
     verified = report.get("protocol_verified_peers")
-    if isinstance(verified, bool) or not isinstance(verified, int) or verified < 1:
-        raise RuntimeError("P2P_INDEPENDENT_PROTOCOL_VERIFIED_PEER_REQUIRED")
+    if isinstance(verified, bool) or not isinstance(verified, int) or verified < 0:
+        raise RuntimeError("P2P_PROTOCOL_VERIFIED_PEER_COUNT_INVALID")
     onion = report.get("tor_onion_service")
     hostname = onion.get("hostname") if isinstance(onion, dict) else None
     if (not isinstance(onion, dict) or onion.get("present") is not True
@@ -145,8 +146,9 @@ def validate_peer_runtime_report(report: dict) -> dict:
         "onion_hostname": hostname,
         "dht_backend": dht["backend"],
         "dht_persistence_enabled": True,
-        "restart_recovery_e2e_verified": True,
+        "restart_recovery_e2e_verified": restart_recovery_verified,
         "verified_peer_count": verified,
+        "external_peer_accreditation": "PENDING" if verified < 1 else "PEER_HANDSHAKE_OBSERVED",
     }
 
 
@@ -428,7 +430,8 @@ def main() -> int:
     readiness = wait_production_readiness()
 
     report = {
-        "deployment": "PERSISTENT_PRODUCTION_READY",
+        "deployment": "PERSISTENT_NODE_RUNNING",
+        "external_accreditation": "PENDING_EXTERNAL_VERIFICATION",
         "compose_project": PROJECT,
         "onion_origin": f"http://{hostname}",
         "public_chat": f"http://{hostname}/",
