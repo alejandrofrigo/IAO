@@ -79,7 +79,7 @@ jobs:
           mkdir -p /tmp/iaogpt-tor-data /tmp/iaogpt-tor-hidden-service
           chmod 700 /tmp/iaogpt-tor-data /tmp/iaogpt-tor-hidden-service
           {
-            printf 'DataDirectory /tmp/iaogpt-tor-data\nSocksPort 9050\n'
+            printf 'DataDirectory /tmp/iaogpt-tor-data\\nSocksPort 9050\\n'
             sed 's#/var/lib/tor/iaogpt#/tmp/iaogpt-tor-hidden-service#' deploy/tor/torrc.d/iaogpt.conf
           } > /tmp/iaogpt-torrc
           tor --verify-config -f /tmp/iaogpt-torrc
@@ -97,4 +97,21 @@ jobs:
       - name: Verify committed Rust formatting
         run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
       - run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets --features server-node
-      - run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node
+      - name: Build standalone Linux P2P server node
+        run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node
+      - name: Package Linux server node with checksum
+        run: |
+          mkdir -p dist/iaogpt-node-linux-x86_64
+          install -m 0755 mobile/rust/edge-core/target/release/iaogpt-edge-node dist/iaogpt-node-linux-x86_64/iaogpt-edge-node
+          sha256sum dist/iaogpt-node-linux-x86_64/iaogpt-edge-node > dist/iaogpt-node-linux-x86_64/SHA256SUMS
+          tar -C dist -czf dist/iaogpt-node-linux-x86_64.tar.gz iaogpt-node-linux-x86_64
+          sha256sum dist/iaogpt-node-linux-x86_64.tar.gz > dist/iaogpt-node-linux-x86_64.tar.gz.sha256
+      - name: Publish Linux server-node build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-node-linux-x86_64
+          path: |
+            dist/iaogpt-node-linux-x86_64.tar.gz
+            dist/iaogpt-node-linux-x86_64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
