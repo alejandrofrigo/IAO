@@ -52,3 +52,16 @@ network to record all of the following:
 
 Do not count public bootstrap nodes or DHT discovery candidates as IAOGPT
 members. Do not publish private keys, grants, or operator credentials.
+
+## Independent onion route verification
+
+From a separate machine/network with Tor running locally, verify the exact
+operator-published v3 onion endpoint (default SOCKS5 listener: 127.0.0.1:9050):
+
+    python3 scripts/verify_tor_onion_route.py --onion <published-v3-hostname>.onion --port 4001 --output onion-route-evidence.json
+
+The verifier performs a single SOCKS5 CONNECT to the supplied hostname and
+port. A successful result proves a Tor-routed TCP connection only; it does not
+prove the IAOGPT signed application handshake, peer membership, or restart
+recovery. Those remain separate accreditation gates. The verifier does not
+scan or enumerate onion services and does not execute remote code.
