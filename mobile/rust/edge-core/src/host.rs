@@ -1606,6 +1606,12 @@ async fn run_swarm(
                     }
                     SwarmEvent::ConnectionClosed { peer_id, num_established, .. } => {
                         if num_established == 0 {
+                            // Provisional authentication is scoped to a live
+                            // transport session. A reconnect must perform a
+                            // fresh nonce-bound handshake before being counted
+                            // as an authenticated IAOGPT peer again.
+                            auto_authenticated.remove(&peer_id);
+                            pending_auto_auth.retain(|_, (pending_peer, _, _)| pending_peer != &peer_id);
                             if let Ok(mut peers) = connected_peer_ids.lock() {
                                 peers.retain(|peer| peer != &peer_id.to_string());
                             }
