@@ -1489,8 +1489,17 @@ async fn run_swarm(
                                 let _ = reply.send(Err(()));
                             }
                         }
-                        if let Some((expected_peer, nonce)) = pending_auto_auth.remove(&request_id) {
-                            if peer == expected_peer && verify_auto_peer_identity(&response, &peer, &network_id, &nonce) {
+                        if let Some((expected_peer, expected_network_id, nonce)) =
+                            pending_auto_auth.remove(&request_id)
+                        {
+                            if peer == expected_peer
+                                && verify_auto_peer_identity(
+                                    &response,
+                                    &peer,
+                                    &expected_network_id,
+                                    &nonce,
+                                )
+                            {
                                 auto_authenticated.insert(peer);
                             }
                         }
@@ -2557,6 +2566,12 @@ mod peer_admission_tests {
             &peer,
             &network_id,
             &"0".repeat(64)
+        ));
+        assert!(!verify_auto_peer_identity(
+            &response,
+            &peer,
+            "different-network",
+            &nonce
         ));
 
         let other_peer = identity::Keypair::ed25519_from_bytes(&mut [31u8; 32])
