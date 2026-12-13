@@ -118,7 +118,7 @@ def install_service() -> None:
         "Environment=PYTHONUNBUFFERED=1\n"
         "Environment=IAO_STATE_DIR=/var/lib/iao\n"
         "Environment=IAO_LIBP2P_PORT=4001\n"
-        "ExecStartPre=/usr/local/libexec/iaogpt-copy-onion-hostname\n"
+        # The onion hostname is copied by the root installer before the unit starts.
         f"ExecStart={INSTALL_ROOT}/.venv/bin/python {INSTALL_ROOT}/tools/iao_libp2p_federation_node.py\n"
         "Restart=always\n"
         "RestartSec=10\n"
