@@ -50,6 +50,11 @@ jobs:
         run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
       - name: Install and launch APK in Android 15 emulator
         uses: ReactiveCircus/android-emulator-runner@v2
+        env:
+          # GitHub-hosted runners may not expose KVM. The action disables
+          # hardware acceleration in that case; Android Emulator requires
+          # this explicit opt-in to boot with its TCG software CPU backend.
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           target: google_apis
