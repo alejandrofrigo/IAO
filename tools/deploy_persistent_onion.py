@@ -132,7 +132,7 @@ if dht.get("enabled") is not True:
     raise SystemExit("P2P_DHT_DURABLE_STORE_NOT_ENABLED")
 onion = report.get("tor_onion_service", {})
 hostname = onion.get("hostname")
-if onion.get("present") is not True or not isinstance(hostname, str) or not re.fullmatch(r"[a-z2-7]{56}\\.onion", hostname):
+if onion.get("present") is not True or not isinstance(hostname, str) or not re.fullmatch(r"[a-z2-7]{56}\.onion", hostname):
     raise SystemExit("P2P_ONION_SERVICE_IDENTITY_MISSING")
 print(json.dumps({
   "peer_id": report.get("peer_id"),
@@ -403,7 +403,7 @@ def main() -> int:
     compose("up", "-d", "--force-recreate", "api", "tor", timeout=600)
     wait_health("api")
     wait_health("tor")
-    start_worker_and_motors()
+    runtime_services = start_worker_and_motors()
     onion_health_check(hostname)
     readiness = wait_production_readiness()
 
@@ -414,7 +414,8 @@ def main() -> int:
         "public_chat": f"http://{hostname}/",
         "public_chat_transport": "tor_v3_onion_same_origin",
         "identity": identity,
-        "services": {"api": "healthy", "tor": "healthy", "worker": "running", "motors": "healthy"},
+        "services": {"api": "healthy", "tor": "healthy", **{key: value for key, value in runtime_services.items() if key != "peer"}},
+        "peer_runtime": runtime_services["peer"],
         "federation_publication": "enabled_after_identity_verification",
         "readiness": readiness,
     }
