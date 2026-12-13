@@ -21,3 +21,9 @@ def test_deployment_docs_do_not_equate_onion_creation_with_reachability() -> Non
     assert "does NOT prove" in docs
     assert "independent Tor client" in docs
     assert "signed IAOGPT protocol handshake" in docs
+
+
+def test_installer_refuses_to_delete_a_nested_source_checkout() -> None:
+    source = (ROOT / "scripts/install_linux_p2p_node.py").read_text(encoding="utf-8")
+    assert 'SOURCE_MUST_NOT_BE_NESTED_INSIDE_INSTALL_ROOT' in source
+    assert 'INSTALL_ROOT.is_symlink()' in source
