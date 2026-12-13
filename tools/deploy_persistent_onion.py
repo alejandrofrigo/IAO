@@ -128,19 +128,29 @@ report = json.loads(state.read_text(encoding="utf-8"))
 if report.get("schema") != "IAOGPT_LIBP2P_FEDERATION_V1":
     raise SystemExit("P2P_FEDERATION_REPORT_SCHEMA_INVALID")
 dht = report.get("dht_persistence", {})
-if dht.get("enabled") is not True:
+if not isinstance(dht, dict) or dht.get("enabled") is not True:
     raise SystemExit("P2P_DHT_DURABLE_STORE_NOT_ENABLED")
+if dht.get("backend") != "py-libp2p-persist_dir":
+    raise SystemExit("P2P_DHT_DURABLE_BACKEND_NOT_QUALIFIED")
+if dht.get("restart_recovery_e2e_verified") is not True:
+    raise SystemExit("P2P_DHT_RESTART_RECOVERY_NOT_E2E_VERIFIED")
+peer_id = report.get("peer_id")
+if not isinstance(peer_id, str) or not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,128}", peer_id):
+    raise SystemExit("P2P_LIBP2P_PEER_ID_INVALID")
+verified = report.get("protocol_verified_peers")
+if isinstance(verified, bool) or not isinstance(verified, int) or verified < 1:
+    raise SystemExit("P2P_INDEPENDENT_PROTOCOL_VERIFIED_PEER_REQUIRED")
 onion = report.get("tor_onion_service", {})
 hostname = onion.get("hostname")
-if onion.get("present") is not True or not isinstance(hostname, str) or not re.fullmatch(r"[a-z2-7]{56}\.onion", hostname):
+if onion.get("present") is not True or not isinstance(hostname, str) or not re.fullmatch(r"[a-z2-7]{56}\\.onion", hostname):
     raise SystemExit("P2P_ONION_SERVICE_IDENTITY_MISSING")
 print(json.dumps({
-  "peer_id": report.get("peer_id"),
+  "peer_id": peer_id,
   "onion_hostname": hostname,
   "dht_backend": dht.get("backend"),
   "dht_persistence_enabled": dht.get("enabled"),
   "restart_recovery_e2e_verified": dht.get("restart_recovery_e2e_verified"),
-  "verified_peer_count": report.get("protocol_verified_peers", 0)
+  "verified_peer_count": verified
 }))
 '''
     raw = compose("exec", "-T", "p2p-node", "python", "-c", probe, timeout=60)
