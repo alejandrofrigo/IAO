@@ -3,6 +3,14 @@ name: IAOGPT persistent onion deployment
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/iaogpt-persistent-onion-deploy.yml"
+      - "tools/deploy_persistent_onion.py"
+      - "compose.production.yaml"
+      - "scripts/install_linux_p2p_node.py"
+      - "tools/iao_libp2p_federation_node.py"
   workflow_dispatch:
     inputs:
       authorize_production_deploy:
@@ -44,7 +52,7 @@ jobs:
         run: docker compose -p iaogpt-ci -f compose.production.yaml config --no-env-resolution --quiet
 
   deploy:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.authorize_production_deploy == true
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.authorize_production_deploy == true) || github.event_name == 'push')
     needs: validate-deployment
     name: Deploy through GitHub-hosted runner and pinned SSH host
     runs-on: ubuntu-latest
