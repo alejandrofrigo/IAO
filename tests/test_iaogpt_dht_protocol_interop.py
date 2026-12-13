@@ -9,6 +9,8 @@ from tools.iao_libp2p_federation_node import (
     PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX,
     _build_persistent_dht,
     _build_public_discovery_dht,
+    _rotating_handshake_batch,
+    _prune_expired_verifications,
 )
 
 
@@ -57,3 +59,32 @@ def test_production_p2p_node_enables_only_consent_verified_admission():
 
     assert environment["IAO_LIBP2P_CONSENT"] == "true"
     assert environment["IAO_EDGE_ADMISSION_ENABLED"] == "true"
+
+
+def test_handshake_batch_rotation_eventually_visits_every_discovered_peer():
+    peers = [(f"peer-{index}", index) for index in range(29)]
+    cursor = 0
+    visited = []
+    for _ in range(3):
+        batch, cursor = _rotating_handshake_batch(peers, cursor, limit=12)
+        visited.extend(peer for peer, _ in batch)
+    assert visited == [f"peer-{index}" for index in range(29)]
+    assert len(set(visited)) == len(peers)
+
+
+def test_handshake_batch_is_bounded_and_handles_empty_input():
+    batch, cursor = _rotating_handshake_batch([(str(i), i) for i in range(5)], 4, limit=2)
+    assert [peer for peer, _ in batch] == ["4", "0"]
+    assert cursor == 1
+    assert _rotating_handshake_batch([], 99, limit=12) == ([], 0)
+
+
+def test_expired_or_malformed_verification_leases_are_removed():
+    verified = {
+        "live": {"lease_expires_at": 101.0},
+        "expired": {"lease_expires_at": 99.0},
+        "malformed": {"lease_expires_at": "later"},
+    }
+    removed = _prune_expired_verifications(verified, now=100.0)
+    assert removed == 2
+    assert list(verified) == ["live"]
