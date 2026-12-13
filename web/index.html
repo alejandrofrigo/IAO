@@ -1,25 +1,303 @@
 <!doctype html>
-<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>IAOGPT</title>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Chat público IAO</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#212121;color:#eee;font:15px system-ui,sans-serif}.app{display:grid;grid-template-columns:250px 1fr;min-height:100vh}.side{background:#171717;padding:18px;display:flex;flex-direction:column;gap:16px}.brand{font-size:19px;font-weight:700}.new,.history button{background:transparent;color:#ddd;border:1px solid #555;border-radius:9px;padding:11px;text-align:left}.history{display:grid;gap:5px}.history button{border:0}.main{display:flex;flex-direction:column;min-height:100vh}.top{height:58px;border-bottom:1px solid #444;padding:18px 24px}.state{float:right;color:#aaa;font-size:12px}.chat{width:min(800px,100%);margin:auto;flex:1;display:flex;flex-direction:column;padding:24px}.welcome{margin:auto;text-align:center}.welcome h1{font-size:28px;font-weight:600}.suggestions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:25px}.suggestions button{background:#292929;border:1px solid #444;border-radius:12px;padding:15px;color:#eee;text-align:left}.messages{display:grid;gap:25px;padding:20px 0}.msg{display:grid;grid-template-columns:32px 1fr;gap:12px;line-height:1.7}.avatar{background:#eee;color:#222;border-radius:50%;width:30px;height:30px;display:grid;place-items:center;font-weight:bold}.user .avatar{background:#444;color:#eee}.content{overflow-wrap:anywhere}.content pre{background:#111;padding:14px;border-radius:10px;overflow:auto}.composer{position:sticky;bottom:0;background:#303030;border:1px solid #555;border-radius:20px;padding:12px}.composer textarea{width:100%;resize:none;background:none;color:#fff;border:0;outline:0;font:inherit}.bottom{display:flex;justify-content:space-between;color:#999;font-size:11px}.send{border:0;border-radius:50%;width:34px;height:34px}.send:disabled{opacity:.4}.banner{display:none;background:#382e20;border:1px solid #765b31;color:#e9cfaa;padding:12px;border-radius:9px;margin:10px 0;font-size:12px}.banner.show{display:block}.hidden{display:none!important}@media(max-width:700px){.app{grid-template-columns:1fr}.side{display:none}.chat{padding:14px}.suggestions{grid-template-columns:1fr}}
-</style></head><body><div class="app"><aside class="side"><div class="brand">◉ IAOGPT</div><button class="new" id="new">＋ Nuevo chat</button><small>Conversaciones de esta sesión</small><nav class="history" id="history"></nav><button class="new" id="logout" style="margin-top:auto">Cerrar sesión</button></aside>
-<main class="main"><header class="top"><b>IAOGPT · Asistente</b><span class="state" id="status">Comprobando conexión</span></header><section class="chat"><div class="welcome" id="welcome"><h1>¿En qué puedo ayudarte?</h1><p>Piensa, crea, investiga y construye con IAOGPT.</p><div class="suggestions"><button data-prompt="Investiga este tema y resume los hallazgos.">Investiga un tema</button><button data-prompt="Ayúdame a redactar un texto.">Escribe algo</button><button data-prompt="Explícame paso a paso este concepto.">Aprende algo</button><button data-prompt="Ayúdame a resolver un problema técnico.">Resuelve un problema</button></div></div><div class="messages hidden" id="messages" aria-live="polite"></div><div class="banner" id="banner"></div><div class="composer"><textarea id="message" rows="2" maxlength="20000" placeholder="Envía un mensaje a IAOGPT…" disabled></textarea><div class="bottom"><span>Intro para enviar · Mayús+Intro para nueva línea</span><div><button id="stop" class="hidden">Detener</button> <button class="send" id="send" disabled>↑</button></div></div></div><p style="text-align:center;color:#777;font-size:11px">IAOGPT puede cometer errores. Verifica la información importante.</p>
-<label id="agent-profile-label" class="hidden" for="agent-profile">Perfil de agente</label><select id="agent-profile" class="hidden"><option value="orchestrator">Orquestador ECC</option><option value="architect">Arquitecto</option><option value="builder">Constructor</option><option value="researcher">Investigador</option><option value="security_auditor">Auditor de seguridad</option></select></section></main></div>
-<script src="./api-config.js"></script><script>
-(()=>{const $=id=>document.getElementById(id),input=$("message"),send=$("send"),status=$("status"),banner=$("banner"),messages=$("messages"),welcome=$("welcome"),history=$("history"),profile=$("agent-profile"),profileLabel=$("agent-profile-label");let token=null,conversationId=null,busy=false,aborter=null,threads=[],current=null;window.iaoGetSessionToken=()=>token;const ready=typeof window.IAO_API_BASE==="string"&&window.IAO_API_BASE.length>0;
-function warn(s){banner.textContent=s;banner.classList.toggle("show",!!s)}function state(s){status.textContent=s}
-if(!ready){state("Servicio desconectado");warn("La interfaz está lista, pero el backend conversacional de IAOGPT no está conectado. No se simularán respuestas. Falta configurar y verificar la API y el motor de inferencia.")}
-async function req(path,method="GET",body,signal){const h={};if(token)h.Authorization="Bearer "+token;if(body!==undefined)h["Content-Type"]="application/json";const r=await fetch(window.iaoApiUrl(path),{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),cache:"no-store",credentials:"omit",signal});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"HTTP_"+r.status);return d}
-function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
-function render(s){return esc(s).replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>").split("\n\n").map(p=>"<p>"+p.replace(/\n/g,"<br>")+"</p>").join("")}
-function add(role,text){const el=document.createElement("div");el.className="msg "+(role==="user"?"user":"assistant");const a=document.createElement("div");a.className="avatar";a.textContent=role==="user"?"T":"I";const c=document.createElement("div");c.className="content";c.innerHTML=render(text);el.append(a,c);messages.append(el);welcome.classList.add("hidden");messages.classList.remove("hidden");el.scrollIntoView({block:"end",behavior:"smooth"})}
-function draw(){history.replaceChildren();threads.forEach(t=>{const b=document.createElement("button");b.textContent=t.title;b.addEventListener("click",()=>{current=t;conversationId=t.id;messages.replaceChildren();t.items.forEach(m=>add(m.role,m.text));draw()});history.append(b)})}
-function record(role,text){current.items.push({role,text});if(current.items.length===1)current.title=text.slice(0,32);draw()}
-async function fresh(){const c=await req("/v1/conversations","POST",{title:"Chat público IAOGPT"});if(!c.conversation_id)throw Error("INVALID_CONVERSATION");conversationId=c.conversation_id;current={id:conversationId,title:"Nuevo chat",items:[]};threads.unshift(current);messages.replaceChildren();welcome.classList.remove("hidden");messages.classList.add("hidden");draw()}
-window.iaoActivateOperatorSession=async t=>{if(!t)throw Error("INVALID_OPERATOR_SESSION");token=t;window.dispatchEvent(new Event("iao-session-changed"));await fresh();let bound=false;try{bound=(await req("/v1/operator/session/status")).authority==="IDENTITY_BOUND_READ_ONLY"}catch(_){}profile.hidden=!bound;profileLabel.hidden=!bound;input.disabled=false;send.disabled=false;state("Sesión de operador autenticada");warn("")};
-window.iaoClearOperatorSession=()=>{token=null;conversationId=null;current=null;threads=[];messages.replaceChildren();welcome.classList.remove("hidden");messages.classList.add("hidden");input.disabled=true;send.disabled=true;profile.hidden=true;profileLabel.hidden=true;draw();state("Sesión cerrada")};
-async function connect(){if(!ready||busy)return;busy=true;try{const s=await req("/v1/public/session","POST",{});if(!s.access_token)throw Error("INVALID_PUBLIC_SESSION");token=s.access_token;window.dispatchEvent(new Event("iao-session-changed"));await fresh();input.disabled=false;send.disabled=false;state("Conectado como visitante");warn("");input.focus()}catch(e){token=null;state("Error de conexión");warn(e.message)}finally{busy=false}}
-async function submit(){const message=input.value.trim();if(!message||!conversationId||busy)return;busy=true;send.disabled=true;$("stop").classList.remove("hidden");input.value="";add("user",message);record("user",message);state("IAOGPT está procesando…");aborter=new AbortController();try{let authority={};try{authority=await req("/v1/operator/session/status")}catch(_){}let reply;if(authority.authority==="IDENTITY_BOUND_READ_ONLY"){if(!window.IAODeviceAuthority)throw Error("PHONE_QUEUE_AUTHORITY_UNAVAILABLE");const payload={conversation_id:conversationId,message,execution_mode:"queued",agent_profile:profile.value,skills:["research-first","context-budget"]};const accepted=await window.IAODeviceAuthority.submitQueuedChat(payload,crypto.randomUUID?crypto.randomUUID():"iao-"+Date.now());let done=null;for(let i=0;i<90;i++){if(aborter.signal.aborted)throw new DOMException("Aborted","AbortError");const task=await req("/v1/tasks/"+encodeURIComponent(accepted.task_id),"GET",undefined,aborter.signal);if(task.state==="SUCCEEDED"){done=task;break}if(["FAILED","EXPIRED","CANCELLED"].includes(task.state))throw Error(task.error||task.state);await new Promise((resolve,reject)=>{const id=setTimeout(resolve,1000);aborter.signal.addEventListener("abort",()=>{clearTimeout(id);reject(new DOMException("Aborted","AbortError"))},{once:true})})}if(!done)throw Error("QUEUED_CHAT_TIMEOUT");reply=done.reply}else{const result=await req("/v1/chat","POST",{conversation_id:conversationId,message},aborter.signal);reply=result.reply;if(typeof reply!=="string")throw Error("INVALID_CHAT_REPLY")}add("assistant",reply);record("assistant",reply);state("Respuesta recibida")}catch(e){if(e.name==="AbortError")state("Generación detenida");else{add("assistant","No se pudo completar el mensaje: "+e.message);record("assistant","No se pudo completar el mensaje: "+e.message);state("Error de procesamiento")}}finally{busy=false;aborter=null;send.disabled=!token;$("stop").classList.add("hidden")}}
-$("new").addEventListener("click",()=>token?fresh().catch(e=>warn(e.message)):connect());$("logout").addEventListener("click",window.iaoClearOperatorSession);send.addEventListener("click",submit);$("stop").addEventListener("click",()=>aborter&&aborter.abort());input.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();submit()}});document.querySelectorAll("[data-prompt]").forEach(b=>b.addEventListener("click",()=>{input.value=b.dataset.prompt;input.focus()}));if(ready)state("Servicio disponible · inicia sesión");
+:root{font-family:system-ui,sans-serif;color-scheme:dark}
+body{margin:0;background:#10141d;color:#edf2fa}
+main{max-width:760px;margin:auto;padding:20px}
+.panel{background:#1b2330;border:1px solid #354154;border-radius:14px;padding:14px;margin:14px 0}
+small,.muted{color:#aab6c8}
+textarea,button,select{box-sizing:border-box;width:100%;padding:12px;margin:5px 0;border-radius:9px;border:1px solid #46546a;background:#111824;color:#fff;font:inherit}
+button{background:#315caa;border:0;font-weight:650}
+button:disabled{opacity:.5}
+#messages{display:flex;flex-direction:column;gap:10px}
+.msg{padding:12px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.user{background:#263d60}.omega{background:#202b38}
+.status{min-height:1.5em;color:#b9d0f7}
+</style>
+
+</head>
+<body>
+<main>
+<h1>Chat público IAO</h1>
+<div class="muted">Inteligencia Artificial</div>
+<section class="panel">
+<p>Entra como visitante para conversar. Para procesar mensajes mediante la cola persistente, inicia sesión de operador y vincula la sesión y el teléfono primario en el panel de identidad.</p>
+<button id="connect">Entrar como visitante</button>
+<div id="status" class="status" role="status">Desconectado</div>
+</section>
+<section class="panel" id="participa">
+<h2>Participa como nodo Android de IAOGPT</h2>
+<p>IAOGPT invita a propietarios de teléfonos Android a incorporarse voluntariamente a su red P2P. La incorporación comienza únicamente cuando instalas y abres el cliente y aceptas expresamente los permisos.</p>
+<ul>
+<li><strong>Solo red:</strong> puedes autorizar conexiones P2P e intercambio de identidad criptográfica sin almacenar fragmentos.</li>
+<li><strong>Almacenamiento opcional:</strong> puedes autorizar por separado un máximo total de 500.000 bytes de fragmentos cifrados.</li>
+<li><strong>Sin ejecución ni cómputo:</strong> los fragmentos recibidos son datos opacos; CPU/inferencia no se habilitan por esta aceptación.</li>
+<li><strong>Control del propietario:</strong> puedes pausar o revocar la participación desde el dispositivo.</li>
+<li><strong>Recompensa transparente:</strong> esta versión todavía no emite recompensas, créditos canjeables ni pagos. El módulo de recompensas sigue separado, sin integración ni financiación acreditada.</li>
+</ul>
+<p>La invitación pública no instala software ni activa tu teléfono. El paquete Android de calificación se publica como artefacto de CI cuando la compilación y sus pruebas terminan correctamente; todavía no equivale a una versión firmada de producción.</p>
+<p><a href="https://github.com/alejandrofrigo/IAO/actions/workflows/android-edge-client.yml" target="_blank" rel="noopener noreferrer">Consultar compilación y artefacto Android</a></p>
+</section>
+<section class="panel">
+<div id="messages" aria-live="polite"></div>
+<label for="agent-profile" id="agent-profile-label" hidden>Agente IAO (solo operador con teléfono autorizado)</label>
+<select id="agent-profile" hidden aria-labelledby="agent-profile-label">
+<option value="orchestrator">Orquestador ECC</option>
+<option value="architect">Arquitecto</option>
+<option value="builder">Constructor</option>
+<option value="test_engineer">Ingeniero de pruebas</option>
+<option value="reviewer">Revisor independiente</option>
+<option value="security_auditor">Auditor de seguridad</option>
+<option value="recovery_operator">Operador de recuperación</option>
+<option value="researcher">Investigador</option>
+<option value="memory_curator">Curador de memoria</option>
+<option value="operations_engineer">Ingeniero de operaciones</option>
+<option value="federation_engineer">Ingeniero de federación</option>
+<option value="provider_router">Enrutador de modelos</option>
+</select>
+<label for="message">Mensaje</label>
+<textarea id="message" rows="3" maxlength="20000"
+ placeholder="Escribe a IAO..." disabled></textarea>
+<button id="send" disabled>Enviar mensaje</button>
+<small>No compartas contraseñas, claves privadas ni datos sensibles.</small>
+</section>
+</main>
+<script src="./api-config.js"></script>
+<script>
+(() => {
+  const statusEl = document.querySelector("#status");
+  const messagesEl = document.querySelector("#messages");
+  const messageEl = document.querySelector("#message");
+  const connectBtn = document.querySelector("#connect");
+  const sendBtn = document.querySelector("#send");
+  const agentProfileEl = document.querySelector("#agent-profile");
+  const agentProfileLabel = document.querySelector("#agent-profile-label");
+  let token = null, conversationId = null, busy = false;
+  window.iaoGetSessionToken = () => token;
+
+  function status(s) { statusEl.textContent = s; }
+  const backendReady = typeof window.IAO_API_BASE === "string" && window.IAO_API_BASE.length > 0;
+  if (!backendReady) {
+    connectBtn.disabled = true;
+    status("Interfaz publicada; backend IAO desconectado. Activación pendiente de host persistente (API + worker + Tor).");
+  }
+
+  async function request(path, method = "GET", body) {
+    const headers = {};
+    if (token) headers.Authorization = "Bearer " + token;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const response = await fetch(window.iaoApiUrl ? window.iaoApiUrl(path) : path, {
+      method, headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: "no-store",
+      credentials: "omit"
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.error || "HTTP_" + response.status);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  window.iaoActivateOperatorSession = async accessToken => {
+    if (typeof accessToken !== "string" || !accessToken) throw new Error("INVALID_OPERATOR_SESSION");
+    token = accessToken;
+    conversationId = null;
+    window.dispatchEvent(new Event("iao-session-changed"));
+    try {
+      const conversation = await request("/v1/conversations", "POST",
+        {title: "Chat privado de operador IAO"});
+      if (typeof conversation.conversation_id !== "string" || !conversation.conversation_id) {
+        throw new Error("INVALID_CONVERSATION");
+      }
+      conversationId = conversation.conversation_id;
+      let phoneBound = false;
+      try {
+        const operatorStatus = await request("/v1/operator/session/status");
+        phoneBound = operatorStatus.authority === "IDENTITY_BOUND_READ_ONLY";
+      } catch (_) {
+        // Missing identity proof never exposes privileged queued-agent controls.
+      }
+      agentProfileEl.hidden = !phoneBound;
+      agentProfileLabel.hidden = !phoneBound;
+      messagesEl.replaceChildren();
+      messageEl.disabled = false;
+      sendBtn.disabled = false;
+      status("Sesión de operador autenticada. El chat usará la cola persistente cuando el teléfono primario esté vinculado. Sin permisos de mando. Caduca en 15 minutos.");
+      messageEl.focus();
+    } catch (error) {
+      token = null;
+      conversationId = null;
+      window.dispatchEvent(new Event("iao-session-changed"));
+      throw error;
+    }
+  };
+
+  window.iaoClearOperatorSession = () => {
+    token = null;
+    conversationId = null;
+    messagesEl.replaceChildren();
+    messageEl.disabled = true;
+    sendBtn.disabled = true;
+    agentProfileEl.hidden = true;
+    agentProfileLabel.hidden = true;
+    window.dispatchEvent(new Event("iao-session-changed"));
+    status("Identidad revocada. La sesión de operador se ha cerrado.");
+  };
+
+  function addMessage(role, text) {
+    const div = document.createElement("div");
+    div.className = "msg " + (role === "user" ? "user" : "omega");
+    const label = document.createElement("strong");
+    label.textContent = role === "user" ? "Tú" : "IAO";
+    const content = document.createElement("div");
+    content.textContent = text;
+    div.append(label, content);
+    messagesEl.append(div);
+  }
+
+  connectBtn.addEventListener("click", async () => {
+    if (busy) return;
+    busy = true;
+    connectBtn.disabled = true;
+    status("Creando sesión pública...");
+    try {
+      const session = await request("/v1/public/session", "POST", {});
+      if (typeof session.access_token !== "string" || !session.access_token) {
+        throw new Error("INVALID_PUBLIC_SESSION");
+      }
+      token = session.access_token;
+      window.dispatchEvent(new Event("iao-session-changed"));
+      const conversation = await request("/v1/conversations", "POST",
+        {title: "Chat público IAO"});
+      if (typeof conversation.conversation_id !== "string" || !conversation.conversation_id) {
+        throw new Error("INVALID_CONVERSATION");
+      }
+      conversationId = conversation.conversation_id;
+      // Public sessions are deliberately guest-only. The status endpoint
+      // reports authority but never upgrades or infers operator privileges.
+      let authority = "GUEST_READ_ONLY";
+      try {
+        const sessionStatus = await request("/v1/operator/session/status");
+        if (typeof sessionStatus.authority === "string") {
+          authority = sessionStatus.authority;
+        }
+      } catch (_) {
+        // The public chat remains available if the optional identity service
+        // is not configured; absence of evidence never grants authority.
+      }
+      messagesEl.replaceChildren();
+      agentProfileEl.hidden = true;
+      agentProfileLabel.hidden = true;
+      messageEl.disabled = false;
+      sendBtn.disabled = false;
+      status(authority === "GUEST_READ_ONLY"
+        ? "Conectado como visitante. Solo chat; sin mando ni tareas en cola. La sesión caduca en dos horas."
+        : "Conectado. Autoridad: " + authority + ". La sesión caduca en dos horas.");
+      messageEl.focus();
+    } catch (e) {
+      token = null;
+      conversationId = null;
+      window.dispatchEvent(new Event("iao-session-changed"));
+      status("No se pudo conectar: " + e.message);
+    } finally {
+      busy = false;
+      connectBtn.disabled = false;
+    }
+  });
+
+  async function waitForQueuedReply(taskId) {
+    for (let attempt = 0; attempt < 90; attempt += 1) {
+      const task = await request("/v1/tasks/" + encodeURIComponent(taskId));
+      if (task.state === "SUCCEEDED") return task;
+      if (["FAILED", "EXPIRED", "CANCELLED"].includes(task.state)) {
+        throw new Error(task.error || "QUEUED_CHAT_" + task.state);
+      }
+      status("IAO está procesando en la cola persistente (" + task.state + ")...");
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    throw new Error("QUEUED_CHAT_TIMEOUT");
+  }
+
+  async function sendMessage() {
+    const message = messageEl.value.trim();
+    if (!message || !conversationId || busy) return;
+    busy = true;
+    sendBtn.disabled = true;
+    messageEl.value = "";
+    addMessage("user", message);
+    status("IAO está procesando...");
+    try {
+      let operatorStatus = {authority: "GUEST_READ_ONLY"};
+      try {
+        operatorStatus = await request("/v1/operator/session/status");
+      } catch (_) {
+        // Missing operator identity evidence never upgrades a visitor session.
+      }
+      const phoneAuthorized = operatorStatus.authority === "IDENTITY_BOUND_READ_ONLY";
+      agentProfileEl.hidden = !phoneAuthorized;
+      agentProfileLabel.hidden = !phoneAuthorized;
+      if (phoneAuthorized) {
+        if (!window.IAODeviceAuthority ||
+            typeof window.IAODeviceAuthority.submitQueuedChat !== "function") {
+          throw new Error("PHONE_QUEUE_AUTHORITY_UNAVAILABLE");
+        }
+        const payload = {
+          conversation_id: conversationId,
+          message,
+          execution_mode: "queued",
+          agent_profile: agentProfileEl.value,
+          skills: ["research-first", "context-budget"]
+        };
+        const idempotencyKey = crypto.randomUUID
+          ? crypto.randomUUID()
+          : "iao-chat-" + Date.now() + "-" + Math.random().toString(16).slice(2);
+        const accepted = await window.IAODeviceAuthority.submitQueuedChat(
+          payload, idempotencyKey
+        );
+        const completed = await waitForQueuedReply(accepted.task_id);
+        addMessage("omega", completed.reply);
+        status("Respuesta recibida desde el worker. Tarea " + accepted.task_id + ".");
+      } else {
+        const result = await request("/v1/chat", "POST",
+          {conversation_id: conversationId, message});
+        addMessage("omega", result.reply);
+        status("Respuesta recibida.");
+      }
+    } catch (e) {
+      addMessage("omega", "No se pudo completar el mensaje: " + e.message);
+      status(e.message.includes("401") ? "Sesión caducada. Vuelve a entrar." :
+        "Error al procesar el mensaje.");
+      if (e.message.includes("401")) {
+        token = null;
+        conversationId = null;
+        window.dispatchEvent(new Event("iao-session-changed"));
+        messageEl.disabled = true;
+      }
+    } finally {
+      busy = false;
+      sendBtn.disabled = !conversationId;
+      messageEl.focus();
+    }
+  }
+
+  sendBtn.addEventListener("click", sendMessage);
+  messageEl.addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  });
 })();
-</script><script src="./device-authority.js" defer></script><script src="./operator-identity.js" defer></script></body></html>
+</script>
+<script src="./device-authority.js" defer></script>
+<script src="./operator-identity.js" defer></script>
+</body>
+</html>
