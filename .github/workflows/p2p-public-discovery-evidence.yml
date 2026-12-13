@@ -1,6 +1,13 @@
 name: IAOGPT public P2P discovery evidence
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/p2p-public-discovery-evidence.yml"
+      - "scripts/p2p_public_discovery_smoke.py"
+      - "omega/libp2p_discovery.py"
   workflow_dispatch:
   schedule:
     - cron: "17 * * * *"
