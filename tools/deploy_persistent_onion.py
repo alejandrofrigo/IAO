@@ -138,7 +138,7 @@ def validate_peer_runtime_report(report: dict) -> dict:
     hostname = onion.get("hostname") if isinstance(onion, dict) else None
     if (not isinstance(onion, dict) or onion.get("present") is not True
             or not isinstance(hostname, str)
-            or not re.fullmatch(r"[a-z2-7]{56}\\.onion", hostname)):
+            or not re.fullmatch(r"[a-z2-7]{56}\.onion", hostname)):
         raise RuntimeError("P2P_ONION_SERVICE_IDENTITY_MISSING")
     return {
         "peer_id": peer_id,
