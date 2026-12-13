@@ -1638,7 +1638,9 @@ mod tests {
         unique.sort();
         unique.dedup();
         assert_eq!(unique.len(), peers.len());
-        assert!(peers.iter().all(|peer| canonical_bootstrap_address(peer).is_some()));
+        assert!(peers
+            .iter()
+            .all(|peer| canonical_bootstrap_address(peer).is_some()));
     }
 
     #[test]

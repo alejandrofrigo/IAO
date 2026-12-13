@@ -81,6 +81,30 @@ def _write_report(state: Path, report: dict) -> None:
     os.chmod(path, 0o600)
 
 
+def _rotating_handshake_batch(items, cursor: int, limit: int = MAX_HANDSHAKES_PER_CYCLE):
+    """Select a bounded cyclic batch so later peers cannot starve."""
+    if not items or limit <= 0:
+        return [], 0
+    start = cursor % len(items)
+    count = min(limit, len(items))
+    ordered = items[start:] + items[:start]
+    return ordered[:count], (start + count) % len(items)
+
+
+def _prune_expired_verifications(verified: dict, *, now: float | None = None) -> int:
+    """Drop expired trust leases; discovery alone never extends membership."""
+    current = time.time() if now is None else now
+    expired = [
+        peer for peer, record in verified.items()
+        if not isinstance(record, dict)
+        or not isinstance(record.get("lease_expires_at"), (int, float))
+        or record["lease_expires_at"] <= current
+    ]
+    for peer in expired:
+        verified.pop(peer, None)
+    return len(expired)
+
+
 def _build_persistent_dht(
     host, mode, store_dir: Path, dht_factory, *,
     protocol_prefix: str = IAOGPT_DHT_PROTOCOL_PREFIX,
@@ -217,6 +241,7 @@ async def _run():
     persisted_peer_connected = 0
     verified = {}
     failed = {}
+    handshake_cursor = 0
     listen = Multiaddr(f"/ip4/0.0.0.0/tcp/{PORT}")
     async with host.run(listen_addrs=[listen]):
         # Reconnect to previously learned independent peers before trying
@@ -304,10 +329,14 @@ async def _run():
                 persist_discovered_peers(
                     [item[1] for item in discovered.values()], state_dir=p2p_state,
                 )
+                _prune_expired_verifications(verified)
                 cycle_verified = 0
                 cycle_failed = 0
                 outbound_attestations_sent = 0
-                for peer_text, (peer_id, record) in list(discovered.items())[:MAX_HANDSHAKES_PER_CYCLE]:
+                handshake_batch, handshake_cursor = _rotating_handshake_batch(
+                    list(discovered.items()), handshake_cursor,
+                )
+                for peer_text, (peer_id, record) in handshake_batch:
                     if STOP:
                         break
                     if peer_text == str(host.get_id()):
@@ -341,6 +370,7 @@ async def _run():
                             "enrollment_performed": False,
                             "reasoning_verified": False,
                         }
+                        failed.pop(peer_text, None)
                         cycle_verified += 1
                     except Exception as exc:
                         # A failed refresh immediately withdraws the old route;
