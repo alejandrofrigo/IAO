@@ -65,3 +65,26 @@ port. A successful result proves a Tor-routed TCP connection only; it does not
 prove the IAOGPT signed application handshake, peer membership, or restart
 recovery. Those remain separate accreditation gates. The verifier does not
 scan or enumerate onion services and does not execute remote code.
+
+
+## First-node deployment versus external accreditation
+
+The first persistent node must be deployable before a second IAOGPT peer exists.
+The deployment controller therefore validates the local onion identity and
+durable DHT backend without requiring a remote peer or claiming restart
+recovery. Its result is **PERSISTENT_NODE_RUNNING** with
+**PENDING_EXTERNAL_VERIFICATION** until independent evidence is supplied.
+
+External P2P accreditation remains a separate, mandatory acceptance gate. It
+requires at least one independently operated peer completing a fresh signed
+IAOGPT handshake, a Tor route check from another network, the same peer
+identity after a controlled restart, and independent DHT lookup plus
+republication. A discovered libp2p candidate, a bootstrap connection, or a
+healthy local container is not an accredited peer.
+
+The runtime report currently sets
+`restart_recovery_e2e_verified=false` and
+`tor_onion_service.end_to_end_route_verified=false` until those external
+experiments have actually been performed. Deployment must preserve these
+false values rather than promoting them from configuration or local health
+checks.
