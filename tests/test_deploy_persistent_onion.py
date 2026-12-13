@@ -38,17 +38,29 @@ def test_deployment_starts_worker_then_five_motor_service(monkeypatch):
         "wait_health",
         lambda service: calls.append(("health", service)),
     )
+    monkeypatch.setattr(
+        deploy_persistent_onion,
+        "verify_peer_runtime",
+        lambda: {"peer_id": "12D3KooWTest", "onion_hostname": "a" * 56 + ".onion"},
+    )
 
-    deploy_persistent_onion.start_worker_and_motors()
+    runtime = deploy_persistent_onion.start_worker_and_motors()
 
     assert calls == [
         ("compose", ("--profile", "worker", "up", "-d", "worker")),
         ("health", "worker"),
         ("compose", ("up", "-d", "motors")),
         ("health", "motors"),
+        ("compose", ("up", "-d", "p2p-node", "peer-tor")),
+        ("health", "peer-tor"),
+        ("health", "p2p-node"),
+        ("compose", ("up", "-d", "self-evolution")),
+        ("health", "self-evolution"),
     ]
-
-
+    assert runtime["peer"]["peer_id"] == "12D3KooWTest"
+    assert runtime["p2p_node"] == "healthy"
+    assert runtime["peer_tor"] == "healthy"
+    assert runtime["self_evolution"] == "healthy"
 def test_deploy_preflight_requires_tor_bootstrap_directory_config(tmp_path, monkeypatch):
     config = tmp_path / "network-discovery.json"
     monkeypatch.setattr(deploy_persistent_onion, "NETWORK_DISCOVERY_CONFIG", config)
