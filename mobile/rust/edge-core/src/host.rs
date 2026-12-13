@@ -2515,4 +2515,23 @@ mod peer_admission_tests {
                 .as_secs() as i64
         ));
     }
+
+    #[test]
+    fn automatic_handshake_uses_os_nonce_and_verifies_only_matching_peer() {
+        let (network_id, nonce, request) = automatic_peer_hello().expect("OS CSPRNG available");
+        assert_eq!(request.get("type").and_then(|v| v.as_str()), Some("edge.peer.hello"));
+        assert_eq!(request.get("network_id").and_then(|v| v.as_str()), Some(network_id.as_str()));
+        assert_eq!(request.get("nonce").and_then(|v| v.as_str()), Some(nonce.as_str()));
+        assert!(is_lower_hex_string(&nonce, 64));
+
+        let seed = [29u8; 32];
+        let mut peer_seed = seed;
+        let peer = identity::Keypair::ed25519_from_bytes(&mut peer_seed).unwrap().public().to_peer_id();
+        let response = handle_edge_request(request, &peer, &seed, &Arc::new(Mutex::new(None)));
+        assert!(verify_auto_peer_identity(&response, &peer, &nonce));
+        assert!(!verify_auto_peer_identity(&response, &peer, &"0".repeat(64)));
+
+        let other_peer = identity::Keypair::ed25519_from_bytes(&mut [31u8; 32]).unwrap().public().to_peer_id();
+        assert!(!verify_auto_peer_identity(&response, &other_peer, &nonce));
+    }
 }
