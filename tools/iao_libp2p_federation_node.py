@@ -95,6 +95,15 @@ def _build_persistent_dht(
         protocol_prefix=protocol_prefix,
     )
 
+def _build_public_discovery_dht(host, client_mode, dht_factory):
+    """Build the public discovery-only DHT; never use it for IAOGPT records."""
+    return dht_factory(
+        host,
+        client_mode,
+        enable_random_walk=True,
+        protocol_prefix=PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX,
+    )
+
 
 async def _run():
     import trio
@@ -250,10 +259,7 @@ async def _run():
         # Candidate peers are only dialled for the signed IAOGPT protocol; only
         # peers that also speak /iaogpt/kad/1.0.0 enter the application routing
         # table. This avoids mixing arbitrary IPFS values with IAOGPT records.
-        discovery_dht = KadDHT(
-            host, DHTMode.CLIENT, enable_random_walk=True,
-            protocol_prefix=PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX,
-        )
+        discovery_dht = _build_public_discovery_dht(host, DHTMode.CLIENT, KadDHT)
         async with background_trio_service(discovery_dht), background_trio_service(dht):
             # Seed each overlay only with peers that actually speak its protocol.
             for peer_id in host.get_peerstore().peer_ids():
