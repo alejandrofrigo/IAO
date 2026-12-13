@@ -117,11 +117,83 @@ def wait_health(service: str, timeout: int = 900) -> None:
     raise RuntimeError(f"SERVICE_HEALTH_TIMEOUT:{service}:{logs[-5000:]}")
 
 
-def start_worker_and_motors() -> None:
+def validate_peer_runtime_report(report: dict) -> dict:
+    """Reject deployment evidence that does not prove a live independent peer."""
+    if not isinstance(report, dict) or report.get("schema") != "IAOGPT_LIBP2P_FEDERATION_V1":
+        raise RuntimeError("P2P_FEDERATION_REPORT_SCHEMA_INVALID")
+    dht = report.get("dht_persistence")
+    if not isinstance(dht, dict) or dht.get("enabled") is not True:
+        raise RuntimeError("P2P_DHT_DURABLE_STORE_NOT_ENABLED")
+    if dht.get("backend") != "py-libp2p-persist_dir":
+        raise RuntimeError("P2P_DHT_DURABLE_BACKEND_NOT_QUALIFIED")
+    if dht.get("restart_recovery_e2e_verified") is not True:
+        raise RuntimeError("P2P_DHT_RESTART_RECOVERY_NOT_E2E_VERIFIED")
+    peer_id = report.get("peer_id")
+    if not isinstance(peer_id, str) or not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,128}", peer_id):
+        raise RuntimeError("P2P_LIBP2P_PEER_ID_INVALID")
+    verified = report.get("protocol_verified_peers")
+    if isinstance(verified, bool) or not isinstance(verified, int) or verified < 1:
+        raise RuntimeError("P2P_INDEPENDENT_PROTOCOL_VERIFIED_PEER_REQUIRED")
+    onion = report.get("tor_onion_service")
+    hostname = onion.get("hostname") if isinstance(onion, dict) else None
+    if (not isinstance(onion, dict) or onion.get("present") is not True
+            or not isinstance(hostname, str)
+            or not re.fullmatch(r"[a-z2-7]{56}\.onion", hostname)):
+        raise RuntimeError("P2P_ONION_SERVICE_IDENTITY_MISSING")
+    return {
+        "peer_id": peer_id,
+        "onion_hostname": hostname,
+        "dht_backend": dht["backend"],
+        "dht_persistence_enabled": True,
+        "restart_recovery_e2e_verified": True,
+        "verified_peer_count": verified,
+    }
+
+
+def verify_peer_runtime() -> dict:
+    """Read and validate signed-runtime status emitted by the independent peer."""
+    probe = r'''
+import json, pathlib, sys
+state = pathlib.Path("/var/lib/iao/federation/libp2p/federation-report.json")
+if state.is_symlink() or not state.is_file():
+    raise SystemExit("P2P_FEDERATION_REPORT_MISSING")
+report = json.loads(state.read_text(encoding="utf-8"))
+print(json.dumps(report))
+'''
+    raw = compose("exec", "-T", "p2p-node", "python", "-c", probe, timeout=60)
+    try:
+        report = json.loads(raw.splitlines()[-1])
+    except (ValueError, IndexError):
+        raise RuntimeError("P2P_FEDERATION_REPORT_INVALID_JSON") from None
+    return validate_peer_runtime_report(report)
+
+def start_worker_and_motors() -> dict:
+    # Start the local worker first so the autonomous supervisor can observe its
+    # heartbeat. Then start the production motors under their bounded restart policy.
     compose("--profile", "worker", "up", "-d", "worker", timeout=600)
     wait_health("worker")
     compose("up", "-d", "motors", timeout=600)
     wait_health("motors")
+
+    # The peer is an independent libp2p participant, not the API coordinator.
+    # peer-tor depends on p2p-node being started and shares only its own
+    # persistent Tor state volume with the node.
+    compose("up", "-d", "p2p-node", "peer-tor", timeout=600)
+    wait_health("peer-tor")
+    wait_health("p2p-node")
+    peer = verify_peer_runtime()
+
+    # Autonomous evolution observes the worker, Tor and federation reports.
+    compose("up", "-d", "self-evolution", timeout=600)
+    wait_health("self-evolution")
+    return {
+        "worker": "running",
+        "motors": "healthy",
+        "p2p_node": "healthy",
+        "peer_tor": "healthy",
+        "self_evolution": "healthy",
+        "peer": peer,
+    }
 
 
 def verify_existing_state(volume_name: str) -> dict:
@@ -351,7 +423,7 @@ def main() -> int:
     compose("up", "-d", "--force-recreate", "api", "tor", timeout=600)
     wait_health("api")
     wait_health("tor")
-    start_worker_and_motors()
+    runtime_services = start_worker_and_motors()
     onion_health_check(hostname)
     readiness = wait_production_readiness()
 
@@ -362,7 +434,8 @@ def main() -> int:
         "public_chat": f"http://{hostname}/",
         "public_chat_transport": "tor_v3_onion_same_origin",
         "identity": identity,
-        "services": {"api": "healthy", "tor": "healthy", "worker": "running", "motors": "healthy"},
+        "services": {"api": "healthy", "tor": "healthy", **{key: value for key, value in runtime_services.items() if key != "peer"}},
+        "peer_runtime": runtime_services["peer"],
         "federation_publication": "enabled_after_identity_verification",
         "readiness": readiness,
     }
