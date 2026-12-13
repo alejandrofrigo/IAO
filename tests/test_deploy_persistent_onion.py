@@ -41,7 +41,7 @@ def test_deployment_starts_worker_then_five_motor_service(monkeypatch):
     monkeypatch.setattr(
         deploy_persistent_onion,
         "verify_peer_runtime",
-        lambda: {"peer_id": "12D3KooWTest", "onion_hostname": "a" * 56 + ".onion"},
+        lambda: {"peer_id": "1" * 40, "onion_hostname": "a" * 56 + ".onion", "verified_peer_count": 1, "restart_recovery_e2e_verified": True, "dht_backend": "py-libp2p-persist_dir", "dht_persistence_enabled": True},
     )
 
     runtime = deploy_persistent_onion.start_worker_and_motors()
@@ -57,7 +57,7 @@ def test_deployment_starts_worker_then_five_motor_service(monkeypatch):
         ("compose", ("up", "-d", "self-evolution")),
         ("health", "self-evolution"),
     ]
-    assert runtime["peer"]["peer_id"] == "12D3KooWTest"
+    assert runtime["peer"]["peer_id"] == "1" * 40
     assert runtime["p2p_node"] == "healthy"
     assert runtime["peer_tor"] == "healthy"
     assert runtime["self_evolution"] == "healthy"
@@ -125,3 +125,60 @@ def test_deployment_report_exposes_tor_browser_chat_url():
     ).read_text(encoding="utf-8")
     assert '"public_chat": f"http://{hostname}/"' in source
     assert '"public_chat_transport": "tor_v3_onion_same_origin"' in source
+
+
+
+def _valid_peer_report():
+    return {
+        "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
+        "peer_id": "1" * 40,
+        "protocol_verified_peers": 1,
+        "tor_onion_service": {
+            "present": True,
+            "hostname": "a" * 56 + ".onion",
+        },
+        "dht_persistence": {
+            "enabled": True,
+            "backend": "py-libp2p-persist_dir",
+            "restart_recovery_e2e_verified": True,
+        },
+    }
+
+
+def test_peer_runtime_report_requires_durable_restart_recovery_and_remote_peer():
+    validated = deploy_persistent_onion.validate_peer_runtime_report(_valid_peer_report())
+    assert validated["restart_recovery_e2e_verified"] is True
+    assert validated["verified_peer_count"] == 1
+
+
+def test_peer_runtime_report_rejects_unverified_restart_recovery():
+    report = _valid_peer_report()
+    report["dht_persistence"]["restart_recovery_e2e_verified"] = False
+    try:
+        deploy_persistent_onion.validate_peer_runtime_report(report)
+    except RuntimeError as exc:
+        assert str(exc) == "P2P_DHT_RESTART_RECOVERY_NOT_E2E_VERIFIED"
+    else:
+        raise AssertionError("deployment must reject unverified DHT restart recovery")
+
+
+def test_peer_runtime_report_rejects_missing_independent_peer():
+    report = _valid_peer_report()
+    report["protocol_verified_peers"] = 0
+    try:
+        deploy_persistent_onion.validate_peer_runtime_report(report)
+    except RuntimeError as exc:
+        assert str(exc) == "P2P_INDEPENDENT_PROTOCOL_VERIFIED_PEER_REQUIRED"
+    else:
+        raise AssertionError("deployment must reject a node with no verified remote peer")
+
+
+def test_peer_runtime_report_rejects_invalid_peer_identity():
+    report = _valid_peer_report()
+    report["peer_id"] = "not-a-libp2p-peer-id"
+    try:
+        deploy_persistent_onion.validate_peer_runtime_report(report)
+    except RuntimeError as exc:
+        assert str(exc) == "P2P_LIBP2P_PEER_ID_INVALID"
+    else:
+        raise AssertionError("deployment must reject malformed libp2p peer identities")
