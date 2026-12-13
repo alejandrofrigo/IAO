@@ -336,7 +336,12 @@ impl EdgeNode {
             .map_err(|_| EdgeNodeError::DialFailed)?
             .as_ref()
         {
-            if !persist_bootstrap_address(path, &canonical) {
+            // Loopback/private hints are valid one-shot test or local transports,
+            // but must never be written to the restart cache. Public hints remain
+            // fail-closed if durable cache persistence fails.
+            if is_persistable_bootstrap_address(&canonical)
+                && !persist_bootstrap_address(path, &canonical)
+            {
                 return Err(EdgeNodeError::DialFailed);
             }
         }
@@ -400,7 +405,7 @@ impl EdgeNode {
         peer_id: String,
         network_id: String,
         nonce: String,
-        now: i64,
+        _now: i64,
     ) -> Result<String, EdgeNodeError> {
         if !is_lower_hex_string(&network_id, 64) || !is_lower_hex_string(&nonce, 64) {
             return Err(EdgeNodeError::DialFailed);
@@ -424,13 +429,21 @@ impl EdgeNode {
         // Bind the descriptor's self-certified key to the *same* authenticated
         // libp2p peer that delivered this response. A valid descriptor for a
         // different PeerID must never be accepted as the connected peer.
+        // Validate freshness at receipt time, not with the caller's timestamp
+        // captured before a network round-trip. A one-second boundary crossing
+        // must not make a freshly issued remote descriptor appear to be from
+        // the future. The caller-supplied timestamp is intentionally not trusted.
+        let verification_time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
         if value.get("type").and_then(|v| v.as_str()) != Some("edge.peer.identity")
             || !descriptor_matches_authenticated_peer(descriptor, &peer_id)
             || !crate::self_certifying::verify_self_signed_peer_descriptor(
                 descriptor.to_owned(),
                 network_id,
                 nonce,
-                now,
+                verification_time,
             )
         {
             return Err(EdgeNodeError::DialFailed);
@@ -923,14 +936,20 @@ fn parse_bootstrap_addresses(raw: &str) -> Vec<String> {
         let Some(canonical) = canonical_bootstrap_address(candidate) else {
             continue;
         };
-        if !result.contains(&canonical) && result.len() < MAX_CACHED_BOOTSTRAP_PEERS {
+        if is_persistable_bootstrap_address(&canonical)
+            && !result.contains(&canonical)
+            && result.len() < MAX_CACHED_BOOTSTRAP_PEERS
+        {
             result.push(canonical);
         }
     }
     result
 }
 
-fn discovered_peer_address(address: &Multiaddr, peer_id: &PeerId) -> Option<String> {
+// Bind every discovered transport address to the PeerID authenticated by
+// Identify. Private/loopback addresses are valid for the live routing table
+// (tests, LAN and local relays), but are never written to the durable cache.
+fn authenticated_peer_address(address: &Multiaddr, peer_id: &PeerId) -> Option<String> {
     let mut address = address.clone();
     if let Some(libp2p::multiaddr::Protocol::P2p(existing)) = address.iter().last() {
         if existing != *peer_id {
@@ -939,7 +958,11 @@ fn discovered_peer_address(address: &Multiaddr, peer_id: &PeerId) -> Option<Stri
     } else {
         address.push(libp2p::multiaddr::Protocol::P2p(peer_id.clone()));
     }
-    let canonical = canonical_bootstrap_address(&address.to_string())?;
+    canonical_bootstrap_address(&address.to_string())
+}
+
+fn discovered_peer_address(address: &Multiaddr, peer_id: &PeerId) -> Option<String> {
+    let canonical = authenticated_peer_address(address, peer_id)?;
     is_persistable_bootstrap_address(&canonical).then_some(canonical)
 }
 
@@ -1033,6 +1056,10 @@ fn build_swarm(
     let mut seed = Zeroizing::new(identity_seed);
     let keypair = identity::Keypair::ed25519_from_bytes(&mut seed).map_err(|_| ())?;
     seed.zeroize();
+    let local_peer_id = keypair.public().to_peer_id();
+    // Open durable storage before entering the infallible behaviour factory.
+    // Startup fails closed if the local DHT snapshot cannot be loaded.
+    let record_store = DurableRecordStore::open(&dht_store_path, local_peer_id).map_err(|_| ())?;
     let swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_tcp(
@@ -1044,7 +1071,7 @@ fn build_swarm(
         .with_quic()
         .with_relay_client(noise::Config::new, yamux::Config::default)
         .map_err(|_| ())?
-        .with_behaviour(|key, relay_client| {
+        .with_behaviour(move |key, relay_client| {
             let local_peer_id = key.public().to_peer_id();
             // Use an IAOGPT-specific Kademlia protocol. The libp2p default
             // is the public IPFS DHT protocol; joining it would mix unrelated
@@ -1067,8 +1094,6 @@ fn build_swarm(
                 .set_publication_interval(Some(DHT_PUBLICATION_INTERVAL))
                 .set_provider_record_ttl(Some(DHT_RECORD_TTL))
                 .set_provider_publication_interval(Some(DHT_PROVIDER_PUBLICATION_INTERVAL));
-            let record_store =
-                DurableRecordStore::open(&dht_store_path, local_peer_id).map_err(|_| ())?;
             let mut dht = kad::Behaviour::with_config(local_peer_id, record_store, dht_config);
 
             // Only the separately operated server-node binary participates as
@@ -1164,8 +1189,10 @@ async fn run_swarm(
             mpsc::SyncSender<Result<(String, serde_json::Value), ()>>,
         ),
     > = HashMap::new();
-    let mut provider_queries: HashMap<kad::QueryId, mpsc::SyncSender<Result<Vec<String>, ()>>> =
-        HashMap::new();
+    let mut provider_queries: HashMap<
+        kad::QueryId,
+        (mpsc::SyncSender<Result<Vec<String>, ()>>, Vec<PeerId>),
+    > = HashMap::new();
     let mut addresses = Vec::new();
     let listen_address = loop {
         tokio::select! {
@@ -1223,7 +1250,7 @@ async fn run_swarm(
                     }
                     Some(HostCommand::FindProviders { key, reply }) => {
                         let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
-                        provider_queries.insert(query, reply);
+                        provider_queries.insert(query, (reply, Vec::new()));
                     }
                 }
             }
@@ -1360,7 +1387,7 @@ async fn run_swarm(
                     }
                     Some(HostCommand::FindProviders { key, reply }) => {
                         let query = swarm.behaviour_mut().dht.get_providers(kad::RecordKey::new(&key));
-                        provider_queries.insert(query, reply);
+                        provider_queries.insert(query, (reply, Vec::new()));
                     }
                 }
             }
@@ -1408,42 +1435,56 @@ async fn run_swarm(
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
                         id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FoundProviders { providers, .. })), step, ..
                     })) => {
-                        if step.last {
-                            if let Some(reply) = provider_queries.remove(&id) {
-                                let mut peers = providers.into_iter().map(|peer| peer.to_string()).collect::<Vec<_>>();
-                                peers.sort();
-                                let _ = reply.send(Ok(peers));
+                        if let Some((_, accumulated)) = provider_queries.get_mut(&id) {
+                            accumulated.extend(providers);
+                            accumulated.sort();
+                            accumulated.dedup();
+                            if step.last {
+                                if let Some((reply, peers)) = provider_queries.remove(&id) {
+                                    let _ = reply.send(Ok(peers.into_iter().map(|peer| peer.to_string()).collect()));
+                                }
                             }
                         }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
                         id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FinishedWithNoAdditionalRecord { .. })), ..
                     })) => {
-                        if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Ok(Vec::new())); }
+                        if let Some((reply, peers)) = provider_queries.remove(&id) {
+                            let _ = reply.send(Ok(peers.into_iter().map(|peer| peer.to_string()).collect()));
+                        }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
                         id, result: kad::QueryResult::GetProviders(Err(_)), ..
                     })) => {
-                        if let Some(reply) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
+                        if let Some((reply, _)) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. })) => {
                         // Only addresses advertised on an authenticated Identify
                         // stream are eligible for durable discovery persistence.
                         for advertised in info.listen_addrs {
-                            let Some(canonical) = discovered_peer_address(&advertised, &peer_id) else {
+                            let Some(authenticated) =
+                                authenticated_peer_address(&advertised, &peer_id)
+                            else {
                                 continue;
                             };
-                            if !bootstrap_addresses.contains(&canonical)
-                                && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS
-                            {
-                                bootstrap_addresses.push(canonical.clone());
-                                if let Some(path) = peer_cache_path.as_ref() {
-                                    let _ = persist_bootstrap_address(path, &canonical);
-                                }
-                            }
-                            if let Some((transport, _)) = canonical.rsplit_once("/p2p/") {
+                            // Kademlia must know the authenticated address even
+                            // when it is loopback/private. Filtering those hints
+                            // before add_address left isolated test/LAN meshes
+                            // connected at transport level but absent from DHT.
+                            if let Some((transport, _)) = authenticated.rsplit_once("/p2p/") {
                                 if let Ok(transport_address) = Multiaddr::from_str(transport) {
                                     swarm.behaviour_mut().dht.add_address(&peer_id, transport_address);
+                                }
+                            }
+                            // Only publicly routable addresses are restart seeds.
+                            if let Some(canonical) = discovered_peer_address(&advertised, &peer_id) {
+                                if !bootstrap_addresses.contains(&canonical)
+                                    && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS
+                                {
+                                    bootstrap_addresses.push(canonical.clone());
+                                    if let Some(path) = peer_cache_path.as_ref() {
+                                        let _ = persist_bootstrap_address(path, &canonical);
+                                    }
                                 }
                             }
                         }
@@ -1495,7 +1536,6 @@ async fn run_swarm(
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1513,6 +1553,13 @@ mod tests {
 
     #[test]
     fn swarm_uses_an_iaogpt_specific_kademlia_protocol() {
+        // SwarmBuilder::with_tokio requires an active Tokio reactor even
+        // when the test only inspects the constructed behaviour.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("Tokio test runtime");
+        let _runtime_guard = runtime.enter();
         let swarm =
             build_swarm(vec![17u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(
@@ -1524,6 +1571,13 @@ mod tests {
     #[cfg(feature = "server-node")]
     #[test]
     fn standalone_server_node_participates_as_a_kademlia_server() {
+        // SwarmBuilder::with_tokio requires an active Tokio reactor even
+        // when the test only inspects the constructed behaviour.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("Tokio test runtime");
+        let _runtime_guard = runtime.enter();
         let swarm =
             build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Server);
@@ -1532,6 +1586,13 @@ mod tests {
     #[cfg(not(feature = "server-node"))]
     #[test]
     fn mobile_build_does_not_force_kademlia_server_mode() {
+        // SwarmBuilder::with_tokio requires an active Tokio reactor even
+        // when the test only inspects the constructed behaviour.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("Tokio test runtime");
+        let _runtime_guard = runtime.enter();
         let swarm =
             build_swarm(vec![18u8; 32], test_dht_store_path()).expect("valid test identity");
         assert_eq!(swarm.behaviour().dht.mode(), kad::Mode::Client);
@@ -1595,8 +1656,12 @@ mod tests {
             "/ip4/172.16.0.1/tcp/4001",
             "/ip4/192.168.1.10/tcp/4001",
             "/ip6/fd00::1/tcp/4001",
+            "/ip4/127.0.0.1/tcp/4001",
         ] {
             let private = Multiaddr::from_str(private_address).unwrap();
+            let authenticated = authenticated_peer_address(&private, &peer_id)
+                .expect("private transport remains usable for live DHT routing");
+            assert!(authenticated.ends_with(&format!("/p2p/{peer_id}")));
             assert!(discovered_peer_address(&private, &peer_id).is_none());
         }
         let mut other_seed = [90u8; 32];
@@ -1954,6 +2019,13 @@ mod tests {
 
     #[test]
     fn libp2p_identity_is_stable_for_the_same_owner_seed() {
+        // SwarmBuilder::with_tokio requires an active Tokio reactor even
+        // when the test only inspects the constructed behaviour.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("Tokio test runtime");
+        let _runtime_guard = runtime.enter();
         let first = build_swarm(vec![9; 32], test_dht_store_path()).expect("first Swarm");
         let second = build_swarm(vec![9; 32], test_dht_store_path()).expect("second Swarm");
         assert_eq!(first.local_peer_id(), second.local_peer_id());
@@ -2070,14 +2142,22 @@ mod tests {
             .dial(backup_address)
             .expect("sender dials independent backup peer");
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while sender.status().active_connections < 2 && std::time::Instant::now() < deadline {
+        // Wait for both authenticated peer identities, not merely the connection
+        // counter: the counter can advance before the status snapshot is observed.
+        while {
+            let connected = sender.status().connected_peer_ids;
+            !(connected.contains(&receiver_status.peer_id)
+                && connected.contains(&backup_status.peer_id))
+                && std::time::Instant::now() < deadline
+        } {
             thread::sleep(Duration::from_millis(25));
         }
+        let sender_status = sender.status();
         assert!(
-            sender.status().active_connections >= 2,
+            sender_status.active_connections >= 2,
             "three Swarms establish two authenticated peer connections"
         );
-        let connected = sender.status().connected_peer_ids;
+        let connected = sender_status.connected_peer_ids;
         assert!(
             connected.contains(&receiver_status.peer_id),
             "status exposes authenticated receiver PeerID"
@@ -2219,9 +2299,24 @@ mod tests {
         );
         #[cfg(feature = "server-node")]
         {
-            let providers = sender
-                .find_shard_providers(manifest_id.clone(), 0)
-                .expect("DHT provider lookup succeeds after independent peers reconnect");
+            // Provider announcements are asynchronous: wait for Kademlia's
+            // provider records to propagate after both peers reconnect instead
+            // of asserting against the first possibly-empty lookup result.
+            let provider_deadline = std::time::Instant::now() + Duration::from_secs(15);
+            let providers = loop {
+                let providers = sender
+                    .find_shard_providers(manifest_id.clone(), 0)
+                    .expect("DHT provider lookup succeeds after independent peers reconnect");
+                if providers.contains(&restarted_status.peer_id)
+                    && providers.contains(&backup_status.peer_id)
+                {
+                    break providers;
+                }
+                if std::time::Instant::now() >= provider_deadline {
+                    break providers;
+                }
+                thread::sleep(Duration::from_millis(100));
+            };
             assert!(
                 providers.contains(&restarted_status.peer_id)
                     && providers.contains(&backup_status.peer_id),
