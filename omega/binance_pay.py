@@ -249,6 +249,8 @@ def _public_key_for_serial(cache_kind: str, serial: str) -> str:
 
 def verify_notification(raw_body: bytes, headers: dict[str, str]) -> dict[str, Any]:
     """Verify Binance's RSA webhook signature with a dynamically fetched certificate."""
+    # Fail closed on missing merchant configuration before parsing callback headers.
+    _config()
     normalized = {key.lower(): value for key, value in headers.items()}
     timestamp = normalized.get("binancepay-timestamp", "")
     nonce = normalized.get("binancepay-nonce", "")
