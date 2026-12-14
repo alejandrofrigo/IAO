@@ -20,6 +20,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up supported Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
       - name: Reject hosted-runner daemon claims
         run: |
           python - <<'PY'
