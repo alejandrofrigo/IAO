@@ -792,3 +792,58 @@ def test_public_chat_is_served_from_same_origin_root(monkeypatch, tmp_path):
 
     assert response.status_code == 200
     assert "Chat público IAO" in response.text
+
+def test_api_startup_indexes_configured_knowledge_corpus(monkeypatch, tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "service-guide.md").write_text(
+        "IAOGPT durable knowledge retrieval and task evidence.",
+        encoding="utf-8",
+    )
+    client = configured_client(monkeypatch, tmp_path)
+    response = client.post("/v1/public/session", json={})
+    assert response.status_code == 201
+
+    from omega.knowledge_store import search, status
+
+    assert status()["sources"] == 1
+    hits = search("durable knowledge retrieval")
+    assert hits
+    assert hits[0]["source"] == "service-guide.md"
+
+
+def test_public_session_can_search_local_knowledge_with_provenance(monkeypatch, tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "getting-started.md").write_text(
+        "# IAOGPT services\\nThe knowledge service indexes documents and returns source hashes.",
+        encoding="utf-8",
+    )
+    client = configured_client(monkeypatch, tmp_path)
+    session = client.post("/v1/public/session", json={})
+    headers = {"Authorization": "Bearer " + session.json()["access_token"]}
+
+    response = client.get(
+        "/v1/knowledge/search",
+        headers=headers,
+        params={"q": "knowledge service source hashes"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["engine"] == "IAOGPT_LOCAL_KNOWLEDGE_FTS5"
+    assert payload["result_count"] >= 1
+    assert payload["results"][0]["source"] == "getting-started.md"
+    assert len(payload["results"][0]["sha256"]) == 64
+    assert "Does not claim live Internet coverage." in payload["limitations"]
+
+
+def test_knowledge_search_rejects_empty_query(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+    session = client.post("/v1/public/session", json={})
+    headers = {"Authorization": "Bearer " + session.json()["access_token"]}
+
+    response = client.get("/v1/knowledge/search", headers=headers)
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "INVALID_QUERY"
