@@ -171,3 +171,42 @@ def test_invalid_amount_is_rejected_before_network(monkeypatch, tmp_path):
         binance_pay.create_order("-1", "IAOGPT task")
     with pytest.raises(binance_pay.BinancePayError, match="INVALID_PAYMENT_AMOUNT"):
         binance_pay.create_order("0.000000001", "IAOGPT task")
+
+
+def test_pending_order_reconciles_against_binance_query(monkeypatch, tmp_path):
+    configure(monkeypatch, tmp_path)
+    trade_no = "c" * 32
+    with binance_pay._connect() as db:
+        db.execute(
+            """INSERT INTO payments
+               (merchant_trade_no, amount, currency, product_name, state, created_at)
+               VALUES (?, ?, ?, ?, 'PENDING', ?)""",
+            (trade_no, "7.00", "USDT", "IAOGPT task", int(time.time())),
+        )
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _limit):
+            return json.dumps({
+                "status": "SUCCESS", "code": "000000",
+                "data": {
+                    "status": "PAID", "orderAmount": "7.00", "currency": "USDT",
+                    "transactionId": "tx-reconciled",
+                },
+            }).encode()
+
+    def fake_urlopen(request, timeout):
+        assert request.full_url.endswith("/binancepay/openapi/v2/order/query")
+        assert json.loads(request.data.decode()) == {"merchantTradeNo": trade_no}
+        return Response()
+
+    monkeypatch.setattr(binance_pay.urllib.request, "urlopen", fake_urlopen)
+    result = binance_pay.reconcile_payment(trade_no)
+    assert result is not None
+    assert result["state"] == "PAID"
+    assert result["transaction_id"] == "tx-reconciled"
