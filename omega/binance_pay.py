@@ -334,7 +334,14 @@ def accept_notification(payload: dict[str, Any]) -> dict[str, Any]:
                    WHERE merchant_trade_no=? AND state='PENDING'""",
                 (int(time.time()), str(transaction_id or "")[:64], trade_no),
             )
-    return {"accepted": True, "state": "PAID", "merchant_trade_no": trade_no}
+    transfer = None
+    if os.environ.get("BINANCE_PAY_AUTO_TRANSFER_TO_SPOT", "").strip().lower() in {"1", "true", "yes", "on"}:
+        from omega.binance_transfer import transfer_paid_payment_to_spot
+        transfer = transfer_paid_payment_to_spot(trade_no)
+    result = {"accepted": True, "state": "PAID", "merchant_trade_no": trade_no}
+    if transfer is not None:
+        result["transfer"] = transfer
+    return result
 
 
 def reconcile_payment(trade_no: str) -> dict[str, Any] | None:
