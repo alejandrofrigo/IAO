@@ -1076,6 +1076,82 @@ def gpt_node_revoke(node_id: str, request: Request):
         return _federation_json(503, {"error": "GPT_NODE_REVOCATION_UNAVAILABLE"})
 
 
+@app.post("/v1/public/orders")
+async def create_public_service_request(request: Request):
+    """Create an unpaid customer request from the public service catalogue."""
+    try:
+        data = await _device_json(request)
+        if not isinstance(data, dict):
+            return _federation_json(400, {"error": "INVALID_ORDER_REQUEST"})
+        from omega.customer_orders import create_request
+        record, created = create_request(
+            data.get("service_id"), data.get("email"), data.get("description"),
+            request.headers.get("Idempotency-Key", ""),
+        )
+        if created:
+            service = _get_service()
+            service.store.audit(
+                "public_customer", "CUSTOMER_SERVICE_REQUEST_CREATED",
+                record["request_id"], service_id=record["service_id"],
+                quoted_price=record["quoted_price"], currency=record["currency"],
+            )
+        return _federation_json(201 if created else 200, {
+            "request_id": record["request_id"], "state": record["state"],
+            "service_id": record["service_id"], "quoted_price": record["quoted_price"],
+            "currency": record["currency"], "created": created,
+            "notice": "REQUEST_ONLY_NOT_PAID_NOT_QUEUED",
+        })
+    except ValueError as exc:
+        return _federation_json(400, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(503, {"error": "CUSTOMER_ORDER_INTAKE_UNAVAILABLE"})
+
+
+@app.get("/v1/operator/orders")
+def list_customer_service_requests(request: Request, limit: int = 100):
+    """Operator-only view of customer requests; never exposes payment credentials."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        from omega.customer_orders import list_requests
+        return _federation_json(200, {"orders": list_requests(limit)})
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except ValueError as exc:
+        return _federation_json(400, {"error": str(exc)[:96]})
+    except Exception:
+        return _federation_json(503, {"error": "CUSTOMER_ORDER_LIST_UNAVAILABLE"})
+
+
+@app.post("/v1/operator/orders/{request_id}/review")
+async def review_customer_service_request(request_id: str, request: Request):
+    """Operator may review or decline a request; review does not authorize execution."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        data = await _device_json(request)
+        if not isinstance(data, dict) or data.get("state") not in {"REVIEWED", "DECLINED"}:
+            return _federation_json(400, {"error": "INVALID_ORDER_REVIEW"})
+        from omega.customer_orders import set_request_state
+        result = set_request_state(request_id, data["state"])
+        if result is None:
+            return _federation_json(404, {"error": "CUSTOMER_ORDER_NOT_FOUND"})
+        if result["changed"]:
+            service.store.audit(
+                principal.subject, "CUSTOMER_SERVICE_REQUEST_REVIEWED",
+                request_id, state=data["state"],
+            )
+        return _federation_json(200, result)
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except Exception:
+        return _federation_json(503, {"error": "CUSTOMER_ORDER_REVIEW_UNAVAILABLE"})
+
+
 @app.post("/v1/payments/binance/order")
 async def create_binance_payment_order(request: Request):
     """Operator-authorized customer checkout creation; no trading or withdrawal scope."""
