@@ -231,7 +231,7 @@ class OmegaService:
                 decision="ALLOW", state=accepted.get("state"),
                 transfer_state=(accepted.get("transfer") or {}).get("state"),
             )
-            return 200, {"returnCode": "SUCCESS", "returnMessage": "SUCCESS"}
+            return 200, {"returnCode": "SUCCESS", "returnMessage": None}
 
         if method == "POST" and p == "/v1/operator/bootstrap/status":
             if self.operator_identity_authority is None or self.device_authority is None:
