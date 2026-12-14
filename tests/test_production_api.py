@@ -792,3 +792,28 @@ def test_public_chat_is_served_from_same_origin_root(monkeypatch, tmp_path):
 
     assert response.status_code == 200
     assert "Chat público IAO" in response.text
+
+
+def test_binance_payment_creation_requires_operator_identity(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+    session = client.post("/v1/public/session", json={})
+    headers = {"Authorization": "Bearer " + session.json()["access_token"]}
+    response = client.post(
+        "/v1/payments/binance/order",
+        headers=headers,
+        json={"amount": "10.00", "product_name": "IAOGPT digital service"},
+    )
+    assert response.status_code == 403
+    assert response.json()["error"] == "OPERATOR_SESSION_REQUIRED"
+
+
+def test_binance_webhook_fails_closed_without_merchant_credentials(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+    for name in (
+        "BINANCE_PAY_SECRET_KEY", "BINANCE_PAY_CERT_SN", "BINANCE_PAY_WEBHOOK_URL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    response = client.post("/v1/payments/binance/webhook", content=b"{}")
+    assert response.status_code == 400
+    assert response.json()["returnCode"] == "FAIL"
+    assert response.json()["returnMessage"] == "BINANCE_PAY_NOT_CONFIGURED"
