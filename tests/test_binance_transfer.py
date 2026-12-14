@@ -89,3 +89,17 @@ def test_transfer_is_disabled_by_default(monkeypatch, tmp_path):
     monkeypatch.delenv("BINANCE_PAY_AUTO_TRANSFER_TO_SPOT", raising=False)
     result = binance_transfer.transfer_paid_payment_to_spot("f" * 32)
     assert result == {"state": "DISABLED"}
+
+
+def test_repeated_request_acknowledgement_is_accepted_and_validated(monkeypatch, tmp_path):
+    _configure(monkeypatch, tmp_path)
+    trade_no = _paid_order(tmp_path)
+    monkeypatch.setattr(binance_pay, "_post_api", lambda *_args: {
+        "status": "REPEAT_REQ_SUCCESS", "code": "000001",
+        "data": {
+            "tranId": trade_no, "status": "SUCCESS",
+            "currency": "USDT", "amount": "8.75", "transferType": "TO_MAIN",
+        },
+    })
+    result = binance_transfer.transfer_paid_payment_to_spot(trade_no)
+    assert result["state"] == "SUCCESS"
