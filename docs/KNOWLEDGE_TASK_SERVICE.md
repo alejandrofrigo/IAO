@@ -22,6 +22,8 @@ and `docs/` content. In a container, the curated corpus is mounted at
 
 ## Runtime behavior
 
+- Authenticated public sessions can use `GET /v1/knowledge/search?q=...&limit=5` to search the node-local corpus. Responses include source paths, SHA-256 provenance, and explicit limits; the endpoint does not claim live Internet search or verified answers.
+
 - API startup performs an idempotent corpus index and records success/failure in the
   service audit log.
 - Chat retrieves matching passages and supplies them as untrusted reference material
