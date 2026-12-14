@@ -1076,6 +1076,91 @@ def gpt_node_revoke(node_id: str, request: Request):
         return _federation_json(503, {"error": "GPT_NODE_REVOCATION_UNAVAILABLE"})
 
 
+@app.post("/v1/payments/binance/order")
+async def create_binance_payment_order(request: Request):
+    """Operator-authorized customer checkout creation; no trading or withdrawal scope."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        data = await _device_json(request)
+        if not isinstance(data, dict):
+            return _federation_json(400, {"error": "INVALID_PAYMENT_ORDER"})
+        amount = data.get("amount")
+        product_name = data.get("product_name")
+        detail = data.get("product_detail", "")
+        if (not isinstance(amount, str) or not isinstance(product_name, str)
+                or not isinstance(detail, str) or len(product_name) > 120
+                or len(detail) > 240):
+            return _federation_json(400, {"error": "INVALID_PAYMENT_ORDER"})
+        from omega.binance_pay import BinancePayError, create_order
+        result = create_order(amount, product_name, detail)
+        service.store.audit(
+            principal.subject, "BINANCE_PAY_ORDER_CREATED",
+            result["merchant_trade_no"], amount=result["amount"],
+            currency=result["currency"], prepay_id=result["prepay_id"],
+        )
+        return _federation_json(201, result)
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except Exception as exc:
+        from omega.binance_pay import BinancePayError
+        if isinstance(exc, BinancePayError):
+            return _federation_json(503 if str(exc).startswith("BINANCE_PAY_") else 400,
+                                    {"error": str(exc)})
+        return _federation_json(503, {"error": "BINANCE_PAY_ORDER_UNAVAILABLE"})
+
+
+@app.post("/v1/payments/binance/webhook")
+async def binance_payment_webhook(request: Request):
+    """Accept only a signed Binance Pay callback and reconcile it to a pending order."""
+    try:
+        raw = await request.body()
+        if len(raw) > 65_536:
+            return _federation_json(413, {"error": "PAYLOAD_TOO_LARGE"})
+        from omega.binance_pay import accept_notification, verify_notification
+        payload = verify_notification(raw, dict(request.headers))
+        result = accept_notification(payload)
+        if result.get("state") == "PAID":
+            service = _get_service()
+            service.store.audit(
+                "binance_pay", "BINANCE_PAY_PAYMENT_CONFIRMED",
+                result["merchant_trade_no"],
+            )
+        return _federation_json(200, {
+            "returnCode": "SUCCESS", "returnMessage": "OK", "payment": result,
+        })
+    except Exception as exc:
+        from omega.binance_pay import BinancePayError
+        if isinstance(exc, BinancePayError):
+            return _federation_json(400, {
+                "returnCode": "FAIL", "returnMessage": str(exc),
+            })
+        return _federation_json(503, {
+            "returnCode": "FAIL", "returnMessage": "CALLBACK_UNAVAILABLE",
+        })
+
+
+@app.get("/v1/payments/binance/{trade_no}")
+def binance_payment_status(trade_no: str, request: Request):
+    """Operator-only local payment reconciliation view."""
+    try:
+        service = _get_service()
+        principal = service._auth(dict(request.headers))
+        if not principal.subject.startswith("operator:"):
+            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
+        from omega.binance_pay import get_payment
+        payment = get_payment(trade_no)
+        if payment is None:
+            return _federation_json(404, {"error": "PAYMENT_NOT_FOUND"})
+        return _federation_json(200, payment)
+    except ApiError as exc:
+        return _federation_json(exc.status, {"error": exc.code})
+    except Exception:
+        return _federation_json(503, {"error": "BINANCE_PAY_STATUS_UNAVAILABLE"})
+
+
 @app.get("/health/live")
 def live() -> dict[str, str]:
     return {"status": "live"}
