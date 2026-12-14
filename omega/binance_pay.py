@@ -27,16 +27,15 @@ class BinancePayError(RuntimeError):
     """Safe integration error without credentials or upstream payloads."""
 
 
-def _config() -> tuple[str, str, str, str]:
-    api_key = os.environ.get("BINANCE_PAY_API_KEY", "").strip()
+def _config() -> tuple[str, str, str]:
     secret = os.environ.get("BINANCE_PAY_SECRET_KEY", "").strip()
     cert_sn = os.environ.get("BINANCE_PAY_CERT_SN", "").strip()
     webhook = os.environ.get("BINANCE_PAY_WEBHOOK_URL", "").strip()
-    if not all((api_key, secret, cert_sn, webhook)):
+    if not all((secret, cert_sn, webhook)):
         raise BinancePayError("BINANCE_PAY_NOT_CONFIGURED")
     if not webhook.startswith("https://") or len(webhook) > 256:
         raise BinancePayError("BINANCE_PAY_WEBHOOK_URL_INVALID")
-    return api_key, secret, cert_sn, webhook
+    return secret, cert_sn, webhook
 
 
 def _connect() -> sqlite3.Connection:
@@ -67,7 +66,7 @@ def _signature(timestamp: str, nonce: str, body: str, secret: str) -> str:
     return hmac.new(secret.encode("utf-8"), payload, hashlib.sha512).hexdigest().upper()
 
 
-def _signed_headers(body: str, api_key: str, secret: str, cert_sn: str) -> dict[str, str]:
+def _signed_headers(body: str, secret: str, cert_sn: str) -> dict[str, str]:
     timestamp = str(int(time.time() * 1000))
     nonce = secrets.token_hex(16)
     return {
@@ -81,7 +80,7 @@ def _signed_headers(body: str, api_key: str, secret: str, cert_sn: str) -> dict[
 
 def create_order(amount: str, product_name: str, product_detail: str = "") -> dict[str, Any]:
     """Create one Binance Pay v2 hosted checkout."""
-    api_key, secret, cert_sn, webhook = _config()
+    secret, cert_sn, webhook = _config()
     try:
         value = Decimal(amount)
     except (InvalidOperation, TypeError):
@@ -120,7 +119,7 @@ def create_order(amount: str, product_name: str, product_detail: str = "") -> di
             raise BinancePayError("BINANCE_PAY_RETURN_URL_INVALID")
         payload["returnUrl"] = return_url
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    headers = _signed_headers(body, api_key, secret, cert_sn)
+    headers = _signed_headers(body, secret, cert_sn)
     request = urllib.request.Request(
         API_HOST + ORDER_PATH, data=body.encode("utf-8"), headers=headers, method="POST",
     )
@@ -157,7 +156,7 @@ def create_order(amount: str, product_name: str, product_detail: str = "") -> di
 
 def verify_notification(raw_body: bytes, headers: dict[str, str]) -> dict[str, Any]:
     """Verify signed Binance callback using the configured merchant secret."""
-    _, secret, cert_sn, _ = _config()
+    secret, cert_sn, _ = _config()
     normalized = {key.lower(): value for key, value in headers.items()}
     timestamp = normalized.get("binancepay-timestamp", "")
     nonce = normalized.get("binancepay-nonce", "")
