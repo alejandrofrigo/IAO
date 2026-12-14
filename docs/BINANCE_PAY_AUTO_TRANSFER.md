@@ -32,3 +32,20 @@ The code rejects any different payout email. Never put API keys or secrets in Gi
 Each paid order uses its merchant trade number as the deterministic payout request ID and detail ID. Payout state is stored in the same durable `IAO_STATE_DIR` SQLite database. Repeated calls query Binance's payout status before considering any action; uncertain outcomes are never blindly submitted a second time. An API acceptance is recorded as `ACCEPTED`, not as completed payment. Only a Binance query response with matching recipient, amount, currency, receive type, transfer method, and final status can establish the final result.
 
 This integration does not create revenue. It transfers only real customer payments that Binance confirms as paid. Production requires approved Merchant access, Payout enabled for the key, secure credentials, a live HTTPS webhook, durable storage, green CI, and a controlled low-value end-to-end payout verified in Binance.
+
+
+## Public checkout endpoint
+
+The API exposes `POST /v1/payments/binance/order`. The caller supplies only one allowlisted `product_id`:
+- `repo_audit`
+- `api_testing`
+- `csv_cleaning`
+
+The amount is never accepted from the browser. Configure the merchant's agreed USDT prices privately on the API runtime:
+- `IAO_BINANCE_PRICE_REPO_AUDIT_USDT`
+- `IAO_BINANCE_PRICE_API_TESTING_USDT`
+- `IAO_BINANCE_PRICE_CSV_CLEANING_USDT`
+
+The endpoint is limited to three order attempts per minute per socket peer and returns a Binance-hosted `checkout_url`. It returns `503 PAYMENT_PRODUCT_NOT_PRICED` until the corresponding server-side price is configured. The HTTP server must overwrite `x-omega-client-ip` from the actual socket peer; never trust a client-supplied forwarding header. This endpoint creates a checkout only: the customer must voluntarily confirm payment in Binance.
+
+The static services page is not yet wired to this API, and Merchant credentials, configured prices, webhook reachability, and an end-to-end live payment/payout remain deployment prerequisites.
