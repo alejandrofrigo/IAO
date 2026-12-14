@@ -52,3 +52,17 @@ def test_search_handles_empty_and_limits_results(monkeypatch, tmp_path):
     assert knowledge_store.search("") == []
     assert knowledge_store.search("   ") == []
     assert knowledge_store.search("valid query", limit=100) == []
+
+def test_database_defaults_to_persistent_state_directory(monkeypatch, tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "guide.md").write_text("Persistent node-local knowledge index.", encoding="utf-8")
+    state = tmp_path / "persistent-state"
+    monkeypatch.setenv("IAO_CORPUS_DIR", str(corpus))
+    monkeypatch.setenv("IAO_STATE_DIR", str(state))
+    monkeypatch.delenv("IAO_KNOWLEDGE_DB_PATH", raising=False)
+
+    report = knowledge_store.ingest()
+
+    assert report["database"] == str(state / "iao-knowledge.db")
+    assert (state / "iao-knowledge.db").is_file()
