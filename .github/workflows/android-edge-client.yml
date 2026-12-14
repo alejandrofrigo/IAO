@@ -61,7 +61,13 @@ jobs:
             adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -n org.iaogpt.edge/.MainActivity
             sleep 5
-            adb shell pidof org.iaogpt.edge
+            APP_PID="$(adb shell pidof org.iaogpt.edge | tr -d '\\r')"
+            if [ -z "$APP_PID" ]; then
+              echo "Android app process is not alive after launch; collecting device diagnostics"
+              adb logcat -d -t 2000
+              adb shell dumpsys activity activities
+              false
+            fi
             if adb shell dumpsys activity services org.iaogpt.edge | grep -Fq "org.iaogpt.edge.EdgeNodeService"; then
               echo "P2P foreground service must remain stopped without prior owner consent"
               false
