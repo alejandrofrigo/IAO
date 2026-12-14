@@ -376,6 +376,14 @@ class Store:
             ).rowcount
         return changed == 1
 
+    def queued_task_count(self) -> int:
+        """Return the current durable queue depth for bounded worker scaling."""
+        with self.lock:
+            row = self.db.execute(
+                "SELECT COUNT(*) FROM task WHERE state='QUEUED'"
+            ).fetchone()
+        return int(row[0])
+
     def claim_next_task(
         self, worker_id: str, lease_seconds: int = 30, *, now: str | None = None
     ) -> dict[str, Any] | None:
