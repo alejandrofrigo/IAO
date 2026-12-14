@@ -50,6 +50,11 @@ jobs:
         run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
       - name: Install and launch APK in Android 15 emulator
         uses: ReactiveCircus/android-emulator-runner@v2
+        env:
+          # GitHub-hosted runners may not expose KVM. The action disables
+          # hardware acceleration in that case; Android Emulator requires
+          # this explicit opt-in to boot with its TCG software CPU backend.
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           target: google_apis
@@ -61,7 +66,11 @@ jobs:
             adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -n org.iaogpt.edge/.MainActivity
             sleep 5
-            adb shell pidof org.iaogpt.edge
+            if ! adb shell pidof org.iaogpt.edge; then
+              echo "Android app process is not alive after launch; recent device logs follow"
+              adb logcat -d -t 500
+              false
+            fi
             if adb shell dumpsys activity services org.iaogpt.edge | grep -Fq "org.iaogpt.edge.EdgeNodeService"; then
               echo "P2P foreground service must remain stopped without prior owner consent"
               false
