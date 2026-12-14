@@ -856,6 +856,18 @@ fn automatic_peer_hello() -> Option<(String, String, serde_json::Value)> {
     Some((network_id, nonce, request))
 }
 
+
+/// Application messages are accepted only after the peer proves its identity.
+/// The hello itself is the sole unauthenticated message and carries no authority.
+fn may_process_peer_request(
+    peer: &PeerId,
+    request: &serde_json::Value,
+    authenticated: &HashSet<PeerId>,
+) -> bool {
+    request.get("type").and_then(|value| value.as_str()) == Some("edge.peer.hello")
+        || authenticated.contains(peer)
+}
+
 /// A successful handshake establishes only a provisional peer identity.
 /// Capability exchange and task permissions remain separate consent-gated steps.
 fn verify_auto_peer_identity(
@@ -1308,8 +1320,17 @@ async fn run_swarm(
                     }
                     Some(HostCommand::Request { peer_id, request, reply }) => {
                         if let Ok(peer) = PeerId::from_str(&peer_id) {
-                            pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
-                        } else { let _ = reply.send(Err(())); }
+                            if auto_authenticated.contains(&peer) {
+                                pending.insert(
+                                    swarm.behaviour_mut().edge.send_request(&peer, request),
+                                    (peer, reply),
+                                );
+                            } else {
+                                let _ = reply.send(Err(()));
+                            }
+                        } else {
+                            let _ = reply.send(Err(()));
+                        }
                     }
                     Some(HostCommand::Reannounce) => {
                         // Storage may be enabled after peers are already connected.
@@ -1463,8 +1484,17 @@ async fn run_swarm(
                     }
                     Some(HostCommand::Request { peer_id, request, reply }) => {
                         if let Ok(peer) = PeerId::from_str(&peer_id) {
-                            pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
-                        } else { let _ = reply.send(Err(())); }
+                            if auto_authenticated.contains(&peer) {
+                                pending.insert(
+                                    swarm.behaviour_mut().edge.send_request(&peer, request),
+                                    (peer, reply),
+                                );
+                            } else {
+                                let _ = reply.send(Err(()));
+                            }
+                        } else {
+                            let _ = reply.send(Err(()));
+                        }
                     }
                     Some(HostCommand::Reannounce) => {
                         let config = storage.lock().ok().and_then(|guard| guard.clone());
@@ -1498,9 +1528,13 @@ async fn run_swarm(
                         }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
-                        peer: _, message: request_response::Message::Request { request, channel, .. }, ..
+                        peer, message: request_response::Message::Request { request, channel, .. }, ..
                     })) => {
-                        let response = handle_edge_request(request, &local_peer_id, &identity_seed, &storage);
+                        let response = if may_process_peer_request(&peer, &request, &auto_authenticated) {
+                            handle_edge_request(request, &local_peer_id, &identity_seed, &storage)
+                        } else {
+                            serde_json::json!({"type":"error","code":"PEER_IDENTITY_REQUIRED"})
+                        };
                         if response.get("type").and_then(|v| v.as_str()) == Some("edge.shard.receipt") {
                             if let (Some(manifest_id), Some(index)) = (
                                 response.get("receipt").and_then(|v| v.get("manifest_id")).and_then(|v| v.as_str()),
@@ -1533,7 +1567,13 @@ async fn run_swarm(
                                     &nonce,
                                 )
                             {
-                                auto_authenticated.insert(peer);
+                                auto_authenticated.insert(peer.clone());
+                                if let Ok(mut peers) = connected_peer_ids.lock() {
+                                    let authenticated_id = peer.to_string();
+                                    if !peers.contains(&authenticated_id) {
+                                        peers.push(authenticated_id);
+                                    }
+                                }
                             }
                         }
                     }
@@ -1610,10 +1650,7 @@ async fn run_swarm(
                                 pending_auto_auth.insert(request_id, (peer_id, network_id, nonce));
                             }
                         }
-                        if let Ok(mut peers) = connected_peer_ids.lock() {
-                            let peer = peer_id.to_string();
-                            if !peers.contains(&peer) { peers.push(peer); }
-                        }
+                        // Transport connections are counted separately from authenticated peers.
                         active_connections.fetch_add(1, Ordering::SeqCst);
                         // A newly authenticated peer may be the first reachable
                         // DHT seed. Bootstrap opportunistically; no fixed server
@@ -2583,6 +2620,23 @@ mod peer_admission_tests {
                 .unwrap()
                 .as_secs() as i64
         ));
+    }
+
+    #[test]
+    fn application_requests_require_a_proven_peer_identity() {
+        let mut seed = [41u8; 32];
+        let peer = identity::Keypair::ed25519_from_bytes(&mut seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let hello = serde_json::json!({"type":"edge.peer.hello"});
+        let data = serde_json::json!({"type":"edge.shard.fetch"});
+        let mut authenticated = HashSet::new();
+
+        assert!(may_process_peer_request(&peer, &hello, &authenticated));
+        assert!(!may_process_peer_request(&peer, &data, &authenticated));
+        authenticated.insert(peer.clone());
+        assert!(may_process_peer_request(&peer, &data, &authenticated));
     }
 
     #[test]
