@@ -10,7 +10,6 @@ from omega import binance_pay
 
 def configure(monkeypatch, tmp_path):
     monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path / "state"))
-    monkeypatch.setenv("BINANCE_PAY_API_KEY", "test-api-key")
     monkeypatch.setenv("BINANCE_PAY_SECRET_KEY", "test-secret")
     monkeypatch.setenv("BINANCE_PAY_CERT_SN", "test-cert")
     monkeypatch.setenv(
@@ -136,7 +135,7 @@ def test_amount_mismatch_never_marks_payment_paid(monkeypatch, tmp_path):
 def test_missing_credentials_fail_closed(monkeypatch, tmp_path):
     monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path / "state"))
     for name in (
-        "BINANCE_PAY_API_KEY", "BINANCE_PAY_SECRET_KEY",
+        "BINANCE_PAY_SECRET_KEY",
         "BINANCE_PAY_CERT_SN", "BINANCE_PAY_WEBHOOK_URL",
     ):
         monkeypatch.delenv(name, raising=False)
