@@ -1094,7 +1094,7 @@ async def create_binance_payment_order(request: Request):
                 or not isinstance(detail, str) or len(product_name) > 120
                 or len(detail) > 240):
             return _federation_json(400, {"error": "INVALID_PAYMENT_ORDER"})
-        from omega.binance_pay import BinancePayError, create_order
+        from omega.binance_pay import create_order
         result = create_order(amount, product_name, detail)
         service.store.audit(
             principal.subject, "BINANCE_PAY_ORDER_CREATED",
