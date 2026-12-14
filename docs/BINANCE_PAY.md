@@ -9,7 +9,6 @@ funds out, or expose withdrawal permissions.
 Supply these values through the deployment's secret manager/environment, never
 through source files or chat:
 
-- `BINANCE_PAY_API_KEY`: Binance Pay API identity key.
 - `BINANCE_PAY_SECRET_KEY`: Binance Pay API secret.
 - `BINANCE_PAY_CERT_SN`: Binance-issued certificate serial number.
 - `BINANCE_PAY_WEBHOOK_URL`: public HTTPS URL ending in
@@ -19,8 +18,8 @@ through source files or chat:
   MBOX), `BINANCE_PAY_TERMINAL_TYPE` (default WEB), and
   `BINANCE_PAY_RETURN_URL` (HTTPS only).
 
-The Binance Pay Merchant account must be approved and the API key must be
-provisioned in Binance Merchant Dashboard. A normal Binance user ID is not a
+The Binance Pay Merchant account must be approved and its certificate serial
+number and secret must be provisioned in Binance Merchant Dashboard. A normal Binance user ID is not a
 Binance Pay merchant credential and cannot be substituted for these values.
 
 ## API
