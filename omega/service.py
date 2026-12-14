@@ -214,6 +214,25 @@ class OmegaService:
                     "tools": sorted(self.registry.names()),
                 },
             }
+        if method == "POST" and p == "/v1/payments/binance/webhook":
+            from omega import binance_pay
+            try:
+                notification = binance_pay.verify_notification(body, headers)
+                accepted = binance_pay.accept_notification(notification)
+            except binance_pay.BinancePayError as exc:
+                self.store.audit(
+                    "binance_pay", "BINANCE_PAY_WEBHOOK_REJECTED", "payment_webhook",
+                    decision="DENY", reason=str(exc)[:96],
+                )
+                raise ApiError(400, str(exc)) from None
+            self.store.audit(
+                "binance_pay", "BINANCE_PAY_WEBHOOK_ACCEPTED",
+                str(accepted.get("merchant_trade_no", "notification")),
+                decision="ALLOW", state=accepted.get("state"),
+                transfer_state=(accepted.get("transfer") or {}).get("state"),
+            )
+            return 200, {"returnCode": "SUCCESS", "returnMessage": "SUCCESS"}
+
         if method == "POST" and p == "/v1/operator/bootstrap/status":
             if self.operator_identity_authority is None or self.device_authority is None:
                 raise ApiError(503, "OPERATOR_BOOTSTRAP_UNAVAILABLE")
