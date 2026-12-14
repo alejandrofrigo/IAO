@@ -5,7 +5,6 @@ operator may review or decline them; payment and task authorization remain separ
 """
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import secrets
