@@ -1150,8 +1150,8 @@ def binance_payment_status(trade_no: str, request: Request):
         principal = service._auth(dict(request.headers))
         if not principal.subject.startswith("operator:"):
             return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
-        from omega.binance_pay import get_payment
-        payment = get_payment(trade_no)
+        from omega.binance_pay import reconcile_payment
+        payment = reconcile_payment(trade_no)
         if payment is None:
             return _federation_json(404, {"error": "PAYMENT_NOT_FOUND"})
         return _federation_json(200, payment)
