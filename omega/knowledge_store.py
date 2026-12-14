@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 ROOT = Path(__file__).resolve().parents[1]
 DB_PATH = ROOT / ".state" / "iao-knowledge.db"
@@ -14,14 +15,33 @@ EXCLUDED_DIRS = {
     ".git", ".venv", "venv", "__pycache__", ".state",
     "node_modules", "dist", "build", "site-packages",
 }
+EXCLUDED_FILES = {
+    "injection-sample.txt", "license", "license.txt", "changelog.txt",
+}
 
 CHUNK_SIZE = 1800
 OVERLAP = 250
 
 
+def _database_path() -> Path:
+    configured = os.environ.get("IAO_KNOWLEDGE_DB_PATH", "").strip()
+    if configured:
+        return Path(configured)
+    state_dir = os.environ.get("IAO_STATE_DIR", "").strip()
+    if state_dir:
+        return Path(state_dir) / "iao-knowledge.db"
+    return DB_PATH
+
+
+def _corpus_root() -> Path:
+    configured = os.environ.get("IAO_CORPUS_DIR", "").strip()
+    return Path(configured) if configured else ROOT
+
+
 def connect() -> sqlite3.Connection:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(DB_PATH)
+    database = _database_path()
+    database.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(database)
     db.execute("""
         CREATE TABLE IF NOT EXISTS knowledge (
             id INTEGER PRIMARY KEY,
@@ -65,29 +85,28 @@ def split_text(text: str) -> list[str]:
     return chunks
 
 
-def document_paths():
-    """Solo documentación del proyecto; excluye diagnósticos y muestras."""
-    for current, dirs, files in os.walk(ROOT):
+def document_paths() -> Iterator[Path]:
+    """Yield only supported text documents from the configured knowledge corpus."""
+    root = _corpus_root()
+    if not root.is_dir():
+        return
+    external_corpus = bool(os.environ.get("IAO_CORPUS_DIR", "").strip())
+    for current, dirs, files in os.walk(root):
         dirs[:] = sorted(
-            d for d in dirs
-            if d not in EXCLUDED_DIRS
-            and not d.startswith(".")
-            and not d.endswith(".egg-info")
+            directory for directory in dirs
+            if directory not in EXCLUDED_DIRS
+            and not directory.startswith(".")
+            and not directory.endswith(".egg-info")
         )
         for filename in sorted(files):
             path = Path(current) / filename
-            relative = path.relative_to(ROOT).as_posix()
-            if path.suffix.lower() not in ALLOWED:
-                continue
-            if relative != "README.md" and not relative.startswith("docs/"):
-                continue
+            relative = path.relative_to(root).as_posix()
             lowered = filename.lower()
-            if lowered in {
-                "injection-sample.txt",
-                "license", "license.txt", "changelog.txt",
-            }:
+            if path.suffix.lower() not in ALLOWED or lowered in EXCLUDED_FILES:
                 continue
             if ".backup-" in lowered or ".bak" in lowered:
+                continue
+            if not external_corpus and relative != "README.md" and not relative.startswith("docs/"):
                 continue
             yield path
 
@@ -97,12 +116,11 @@ def ingest() -> dict[str, Any]:
     files_seen = 0
     files_indexed = 0
     chunks_added = 0
+    root = _corpus_root()
 
     try:
         paths = list(document_paths())
-        allowed_sources = {
-            path.relative_to(ROOT).as_posix() for path in paths
-        }
+        allowed_sources = {path.relative_to(root).as_posix() for path in paths}
         for path in paths:
             files_seen += 1
             try:
@@ -112,20 +130,16 @@ def ingest() -> dict[str, Any]:
                 continue
 
             digest = hashlib.sha256(raw).hexdigest()
-            source = path.relative_to(ROOT).as_posix()
+            source = path.relative_to(root).as_posix()
             chunks = split_text(content)
-
             previous = db.execute(
-                "SELECT source_hash FROM ingestion WHERE source=?",
-                (source,),
+                "SELECT source_hash FROM ingestion WHERE source=?", (source,),
             ).fetchone()
-
             if previous and previous[0] == digest:
                 continue
 
             db.execute("DELETE FROM knowledge WHERE source=?", (source,))
             db.execute("DELETE FROM knowledge_fts WHERE source=?", (source,))
-
             for index, chunk in enumerate(chunks):
                 db.execute(
                     """INSERT INTO knowledge
@@ -135,8 +149,7 @@ def ingest() -> dict[str, Any]:
                 )
                 db.execute(
                     """INSERT INTO knowledge_fts
-                       (content, source, source_hash)
-                       VALUES (?, ?, ?)""",
+                       (content, source, source_hash) VALUES (?, ?, ?)""",
                     (chunk, source, digest),
                 )
                 chunks_added += 1
@@ -152,10 +165,7 @@ def ingest() -> dict[str, Any]:
             )
             files_indexed += 1
 
-        # Retirar del índice fuentes que ya no pertenecen al corpus permitido.
-        existing_sources = db.execute(
-            "SELECT source FROM ingestion"
-        ).fetchall()
+        existing_sources = db.execute("SELECT source FROM ingestion").fetchall()
         for (source,) in existing_sources:
             if source not in allowed_sources:
                 db.execute("DELETE FROM knowledge WHERE source=?", (source,))
@@ -171,17 +181,17 @@ def ingest() -> dict[str, Any]:
             "new_chunks": chunks_added,
             "indexed_sources": sources,
             "total_knowledge_chunks": total,
-            "database": str(DB_PATH),
+            "database": str(_database_path()),
         }
     finally:
         db.close()
 
 
 def search(query: str, limit: int = 8) -> list[dict[str, Any]]:
-    """Busca fragmentos documentales y devuelve su procedencia verificable."""
-    import re
-
-    terms = list(dict.fromkeys(re.findall(r"[\\w-]{2,}", query.casefold())))
+    """Search indexed documents and return their verifiable provenance."""
+    if not isinstance(query, str) or not query.strip():
+        return []
+    terms = list(dict.fromkeys(re.findall(r"[\w-]{2,}", query.casefold())))
     if not terms:
         return []
 
@@ -196,9 +206,8 @@ def search(query: str, limit: int = 8) -> list[dict[str, Any]]:
                WHERE knowledge_fts MATCH ?
                ORDER BY bm25(knowledge_fts)
                LIMIT ?""",
-            (expression, max(1, min(limit, 8))),
+            (expression, max(1, min(int(limit), 8))),
         ).fetchall()
-
         return [
             {"source": source, "sha256": digest, "content": content}
             for source, digest, content in rows
@@ -211,13 +220,10 @@ def status() -> dict[str, Any]:
     db = connect()
     try:
         return {
-            "database_exists": DB_PATH.is_file(),
-            "sources": db.execute(
-                "SELECT COUNT(*) FROM ingestion"
-            ).fetchone()[0],
-            "chunks": db.execute(
-                "SELECT COUNT(*) FROM knowledge"
-            ).fetchone()[0],
+            "database_exists": _database_path().is_file(),
+            "database": str(_database_path()),
+            "sources": db.execute("SELECT COUNT(*) FROM ingestion").fetchone()[0],
+            "chunks": db.execute("SELECT COUNT(*) FROM knowledge").fetchone()[0],
         }
     finally:
         db.close()
