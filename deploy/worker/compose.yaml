@@ -1,0 +1,37 @@
+services:
+  iao-worker:
+    build:
+      context: ../..
+      dockerfile: Dockerfile.worker
+    image: iao-worker:local
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      - .env.runtime
+    environment:
+      APP_ENV: production
+      OMEGA_STATE_DIR: /var/lib/iao
+      IAO_STATE_DIR: /var/lib/iao
+    volumes:
+      - iao_state:/var/lib/iao
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "python", "-m", "omega.worker_health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+volumes:
+  iao_state:
+    name: iao_state
