@@ -247,6 +247,22 @@ def _get_service():
                 # bootstrap routes must remain reachable while readiness is 503.
                 # The dedicated worker still requires an enrolled root/device.
                 _service = service
+                # Build the local, read-only knowledge index on first boot.
+                # Retrieval remains node-local and never grants tool authority.
+                try:
+                    from omega.knowledge_store import ingest as ingest_knowledge
+
+                    index_report = ingest_knowledge()
+                    service.store.audit(
+                        "system", "KNOWLEDGE_CORPUS_INDEXED", "local",
+                        indexed_sources=index_report["indexed_sources"],
+                        indexed_chunks=index_report["total_knowledge_chunks"],
+                    )
+                except Exception as exc:
+                    service.store.audit(
+                        "system", "KNOWLEDGE_CORPUS_INDEX_FAILED", "local",
+                        error_type=type(exc).__name__,
+                    )
     service = _service
     try:
         _ensure_federation(service)
