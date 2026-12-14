@@ -335,6 +335,42 @@ def accept_notification(payload: dict[str, Any]) -> dict[str, Any]:
     return {"accepted": True, "state": "PAID", "merchant_trade_no": trade_no}
 
 
+def reconcile_payment(trade_no: str) -> dict[str, Any] | None:
+    """Query Binance directly and reconcile a locally pending order."""
+    if not TRADE_NO_RE.fullmatch(trade_no):
+        return None
+    local = get_payment(trade_no)
+    if local is None or local["state"] == "PAID":
+        return local
+    secret, cert_sn, _ = _config()
+    result = _post_api(
+        "/binancepay/openapi/v2/order/query",
+        {"merchantTradeNo": trade_no},
+        secret,
+        cert_sn,
+    )
+    remote = result.get("data")
+    if not isinstance(remote, dict):
+        raise BinancePayError("BINANCE_PAY_QUERY_INVALID_RESPONSE")
+    status = remote.get("status")
+    if status == "PAID":
+        try:
+            remote_amount = Decimal(str(remote.get("orderAmount")))
+        except InvalidOperation:
+            raise BinancePayError("BINANCE_PAY_QUERY_AMOUNT_INVALID") from None
+        if (remote_amount != Decimal(local["amount"])
+                or str(remote.get("currency", "")).upper() != local["currency"]):
+            raise BinancePayError("BINANCE_PAY_QUERY_PAYMENT_MISMATCH")
+        with _connect() as db:
+            db.execute(
+                """UPDATE payments SET state='PAID', paid_at=?, transaction_id=?
+                   WHERE merchant_trade_no=? AND state='PENDING'""",
+                (int(time.time()), str(remote.get("transactionId") or "")[:64], trade_no),
+            )
+        return get_payment(trade_no)
+    return local
+
+
 def get_payment(trade_no: str) -> dict[str, Any] | None:
     if not TRADE_NO_RE.fullmatch(trade_no):
         return None
