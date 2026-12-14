@@ -376,7 +376,11 @@ def reconcile_payment(trade_no: str) -> dict[str, Any] | None:
                    WHERE merchant_trade_no=? AND state='PENDING'""",
                 (int(time.time()), str(remote.get("transactionId") or "")[:64], trade_no),
             )
-        return get_payment(trade_no)
+        refreshed = get_payment(trade_no)
+        if os.environ.get("BINANCE_PAY_AUTO_TRANSFER_TO_SPOT", "").strip().lower() in {"1", "true", "yes", "on"}:
+            from omega.binance_transfer import transfer_paid_payment_to_spot
+            transfer_paid_payment_to_spot(trade_no)
+        return refreshed
     return local
 
 
