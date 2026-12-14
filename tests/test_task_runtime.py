@@ -27,7 +27,7 @@ def test_lease_expiry_recovers_running_task(tmp_path):
     queue = DurableTaskQueue(tmp_path / "tasks.sqlite3", lease_seconds=15)
     task_id, _ = queue.enqueue("noop", {}, "lease-key")
     assert queue.claim("worker-a") is not None
-    with queue._connect() as db:
+    with queue._connection() as db:
         db.execute("UPDATE tasks SET lease_until=? WHERE task_id=?",
                    (time.time() - 1, task_id))
     recovered = queue.claim("worker-b")
