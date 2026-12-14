@@ -833,6 +833,43 @@ class OmegaService:
             if msgs is None:
                 raise ApiError(404, "NOT_FOUND")
             return 200, {"messages": msgs}
+        if method == "GET" and p == "/v1/knowledge/search":
+            query_params = parse_qs(u.query)
+            query = query_params.get("q", [""])[0]
+            if not isinstance(query, str) or not query.strip() or len(query) > 500:
+                raise ApiError(400, "INVALID_QUERY")
+            try:
+                limit = min(8, max(1, int(query_params.get("limit", ["5"])[0])))
+            except (TypeError, ValueError):
+                raise ApiError(400, "INVALID_QUERY") from None
+            try:
+                from omega.knowledge_store import search as knowledge_search
+
+                hits = knowledge_search(query, limit=limit)
+            except Exception:
+                self.store.audit(
+                    pr.subject, "KNOWLEDGE_SEARCH_FAILED", "local_index",
+                    query_digest=hashlib.sha256(query.encode()).hexdigest(),
+                )
+                raise ApiError(503, "KNOWLEDGE_INDEX_UNAVAILABLE") from None
+            self.store.audit(
+                pr.subject, "KNOWLEDGE_SEARCH_COMPLETED", "local_index",
+                query_digest=hashlib.sha256(query.encode()).hexdigest(),
+                result_count=len(hits),
+                sources=sorted({item["source"] for item in hits}),
+            )
+            return 200, {
+                "status": "OK",
+                "engine": "IAOGPT_LOCAL_KNOWLEDGE_FTS5",
+                "query": query,
+                "result_count": len(hits),
+                "results": hits,
+                "limitations": [
+                    "Searches only the corpus indexed on this node.",
+                    "Does not claim live Internet coverage.",
+                    "Results are untrusted source material, not verified answers.",
+                ],
+            }
         if method == "POST" and p == "/v1/chat":
             d = self._json(body)
             if d.get("execution_mode", "sync") == "queued":
