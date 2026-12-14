@@ -4,6 +4,8 @@ import json
 import time
 
 import pytest
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from omega import binance_pay
 
@@ -11,13 +13,13 @@ from omega import binance_pay
 def configure(monkeypatch, tmp_path):
     monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("BINANCE_PAY_SECRET_KEY", "test-secret")
-    monkeypatch.setenv("BINANCE_PAY_CERT_SN", "test-cert")
+    monkeypatch.setenv("BINANCE_PAY_CERT_SN", "merchant-cert-serial")
     monkeypatch.setenv(
         "BINANCE_PAY_WEBHOOK_URL", "https://payments.example.invalid/v1/payments/binance/webhook"
     )
 
 
-def test_order_creation_uses_v2_and_persists_checkout(monkeypatch, tmp_path):
+def test_order_creation_uses_v3_and_persists_checkout(monkeypatch, tmp_path):
     configure(monkeypatch, tmp_path)
 
     class Response:
@@ -39,13 +41,14 @@ def test_order_creation_uses_v2_and_persists_checkout(monkeypatch, tmp_path):
             }).encode()
 
     def fake_urlopen(request, timeout):
-        assert request.full_url.endswith("/binancepay/openapi/v2/order")
+        assert request.full_url.endswith("/binancepay/openapi/v3/order")
         assert timeout == 15
         body = request.data.decode()
         payload = json.loads(body)
         assert payload["currency"] == "USDT"
-        assert payload["goods"]["goodsType"] == "02"
-        expected = binance_pay._signature(
+        assert isinstance(payload["goodsDetails"], list)
+        assert payload["goodsDetails"][0]["goodsType"] == "02"
+        expected = binance_pay._request_signature(
             request.get_header("Binancepay-timestamp"),
             request.get_header("Binancepay-nonce"),
             body,
@@ -65,6 +68,21 @@ def test_order_creation_uses_v2_and_persists_checkout(monkeypatch, tmp_path):
     assert saved["state"] == "PENDING"
 
 
+def _signed_webhook(private_key, payload):
+    body = json.dumps(payload, separators=(",", ":"))
+    timestamp = str(int(time.time() * 1000))
+    nonce = "n" * 32
+    signed = f"{timestamp}\n{nonce}\n{body}\n".encode()
+    signature = private_key.sign(signed, padding.PKCS1v15(), hashes.SHA256())
+    headers = {
+        "BinancePay-Timestamp": timestamp,
+        "BinancePay-Nonce": nonce,
+        "BinancePay-Certificate-SN-New": "A" * 32,
+        "BinancePay-Signature-New": __import__("base64").b64encode(signature).decode(),
+    }
+    return body.encode(), headers
+
+
 def test_signed_success_callback_confirms_matching_order(monkeypatch, tmp_path):
     configure(monkeypatch, tmp_path)
     trade_no = "a" * 32
@@ -75,26 +93,24 @@ def test_signed_success_callback_confirms_matching_order(monkeypatch, tmp_path):
                VALUES (?, ?, ?, ?, 'PENDING', ?)""",
             (trade_no, "5.25", "USDT", "IAOGPT task", int(time.time())),
         )
-
-    body = json.dumps({
-        "merchantTradeNo": trade_no,
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_pem = private_key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode()
+    monkeypatch.setattr(
+        binance_pay, "_public_key_for_serial", lambda _kind, _serial: public_pem
+    )
+    body, headers = _signed_webhook(private_key, {
+        "bizType": "PAY",
+        "bizId": "123",
         "bizStatus": "PAY_SUCCESS",
-        "totalFee": "5.25",
-        "currency": "USDT",
-        "transactionId": "tx-001",
-    }, separators=(",", ":"))
-    timestamp = str(int(time.time() * 1000))
-    nonce = "n" * 32
-    headers = {
-        "BinancePay-Timestamp": timestamp,
-        "BinancePay-Nonce": nonce,
-        "BinancePay-Certificate-SN": "test-cert",
-        "BinancePay-Signature": binance_pay._signature(
-            timestamp, nonce, body, "test-secret"
-        ),
-    }
+        "data": json.dumps({
+            "merchantTradeNo": trade_no, "totalFee": 5.25, "currency": "USDT",
+            "transactionId": "tx-001",
+        }, separators=(",", ":")),
+    })
 
-    payload = binance_pay.verify_notification(body.encode(), headers)
+    payload = binance_pay.verify_notification(body, headers)
     result = binance_pay.accept_notification(payload)
     assert result["state"] == "PAID"
     assert binance_pay.get_payment(trade_no)["state"] == "PAID"
@@ -102,13 +118,20 @@ def test_signed_success_callback_confirms_matching_order(monkeypatch, tmp_path):
 
 def test_invalid_signature_is_rejected(monkeypatch, tmp_path):
     configure(monkeypatch, tmp_path)
-    body = b'{"merchantTradeNo":"abc","bizStatus":"PAY_SUCCESS"}'
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_pem = private_key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode()
+    monkeypatch.setattr(
+        binance_pay, "_public_key_for_serial", lambda _kind, _serial: public_pem
+    )
+    body = b'{"bizType":"PAY","bizStatus":"PAY_SUCCESS","data":"{}"}'
     timestamp = str(int(time.time() * 1000))
     headers = {
         "BinancePay-Timestamp": timestamp,
         "BinancePay-Nonce": "n" * 32,
-        "BinancePay-Certificate-SN": "test-cert",
-        "BinancePay-Signature": "0" * 128,
+        "BinancePay-Certificate-SN-New": "A" * 32,
+        "BinancePay-Signature-New": "invalid",
     }
     with pytest.raises(binance_pay.BinancePayError, match="INVALID_NOTIFICATION_SIGNATURE"):
         binance_pay.verify_notification(body, headers)
@@ -126,18 +149,17 @@ def test_amount_mismatch_never_marks_payment_paid(monkeypatch, tmp_path):
         )
     with pytest.raises(binance_pay.BinancePayError, match="PAYMENT_MISMATCH"):
         binance_pay.accept_notification({
-            "merchantTradeNo": trade_no, "bizStatus": "PAY_SUCCESS",
-            "totalFee": "50.25", "currency": "USDT",
+            "bizType": "PAY", "bizStatus": "PAY_SUCCESS",
+            "data": json.dumps({
+                "merchantTradeNo": trade_no, "totalFee": "50.25", "currency": "USDT",
+            }),
         })
     assert binance_pay.get_payment(trade_no)["state"] == "PENDING"
 
 
 def test_missing_credentials_fail_closed(monkeypatch, tmp_path):
     monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path / "state"))
-    for name in (
-        "BINANCE_PAY_SECRET_KEY",
-        "BINANCE_PAY_CERT_SN", "BINANCE_PAY_WEBHOOK_URL",
-    ):
+    for name in ("BINANCE_PAY_SECRET_KEY", "BINANCE_PAY_CERT_SN", "BINANCE_PAY_WEBHOOK_URL"):
         monkeypatch.delenv(name, raising=False)
     with pytest.raises(binance_pay.BinancePayError, match="NOT_CONFIGURED"):
         binance_pay.create_order("1.00", "IAOGPT task")
