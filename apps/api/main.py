@@ -232,6 +232,10 @@ def _get_service():
 
                 state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
                 corpus_dir = Path(os.environ.get("IAO_CORPUS_DIR", "/app/knowledge"))
+                # Share the exact runtime state/corpus locations with the indexer.
+                os.environ.setdefault("IAO_STATE_DIR", str(state_dir))
+                if corpus_dir.is_dir():
+                    os.environ.setdefault("IAO_CORPUS_DIR", str(corpus_dir))
                 if production:
                     os.environ.setdefault(
                         "IAO_IDENTITY_ROLLBACK_DIR",
