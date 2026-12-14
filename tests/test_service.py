@@ -1588,3 +1588,61 @@ class LimitsAndIntegrityTests(Base):
         self.mk()
         self.assertEqual(self.call("GET", f"/v1/tasks/{tid}", self.tok("alice"))[1]["state"], "SUCCEEDED")
         self.assertTrue(self.svc.store.verify_audit()[0])
+
+
+class BinanceCheckoutTests(Base):
+    def test_public_checkout_uses_server_configured_price_and_allowlisted_product(self) -> None:
+        with patch.dict(os.environ, {"IAO_BINANCE_PRICE_REPO_AUDIT_USDT": "55.00"}):
+            with patch("omega.binance_pay.create_order", return_value={
+                "merchant_trade_no": "a" * 32,
+                "amount": "55.00",
+                "currency": "USDT",
+                "checkout_url": "https://pay.binance.com/checkout/test",
+                "expires_at_ms": 1_800_000_000_000,
+                "state": "PENDING",
+            }) as create_order:
+                status, result = self.call(
+                    "POST", "/v1/payments/binance/order",
+                    {"x-omega-client-ip": "198.51.100.10"},
+                    {"product_id": "repo_audit"},
+                )
+        self.assertEqual(status, 201)
+        self.assertEqual(result["checkout_url"], "https://pay.binance.com/checkout/test")
+        create_order.assert_called_once_with(
+            "55.00", "IAOGPT repository audit",
+            "Technical repository audit and evidence report",
+        )
+
+    def test_public_checkout_rejects_client_supplied_price(self) -> None:
+        status, result = self.call(
+            "POST", "/v1/payments/binance/order",
+            {"x-omega-client-ip": "198.51.100.11"},
+            {"product_id": "repo_audit", "amount": "0.01"},
+        )
+        self.assertEqual((status, result["error"]), (400, "INVALID_PAYMENT_PRODUCT"))
+
+    def test_public_checkout_requires_server_price_configuration(self) -> None:
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("IAO_BINANCE_PRICE_API_TESTING_USDT", None)
+            status, result = self.call(
+                "POST", "/v1/payments/binance/order",
+                {"x-omega-client-ip": "198.51.100.12"},
+                {"product_id": "api_testing"},
+            )
+        self.assertEqual((status, result["error"]), (503, "PAYMENT_PRODUCT_NOT_PRICED"))
+
+    def test_public_checkout_is_rate_limited_per_peer(self) -> None:
+        with patch.dict(os.environ, {"IAO_BINANCE_PRICE_CSV_CLEANING_USDT": "33"}):
+            with patch("omega.binance_pay.create_order", return_value={
+                "merchant_trade_no": "b" * 32, "amount": "33", "currency": "USDT",
+                "checkout_url": "https://pay.binance.com/checkout/test",
+                "expires_at_ms": None, "state": "PENDING",
+            }):
+                responses = [
+                    self.call("POST", "/v1/payments/binance/order",
+                              {"x-omega-client-ip": "198.51.100.13"},
+                              {"product_id": "csv_cleaning"})
+                    for _ in range(4)
+                ]
+        self.assertEqual([item[0] for item in responses], [201, 201, 201, 429])
+        self.assertEqual(responses[-1][1]["error"], "RATE_LIMITED")
