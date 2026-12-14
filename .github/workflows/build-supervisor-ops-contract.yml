@@ -52,6 +52,9 @@ jobs:
           grep -q "primary-device" docs/operations/build-supervisor-ops-contract.md
           grep -q "idempot" docs/operations/build-supervisor-ops-contract.md
 
+      - name: Install project test dependencies
+        run: python -m pip install -e ".[dev]"
+
       - name: Run focused worker tests when available
         run: |
           if [ -d tests ]; then
