@@ -792,3 +792,21 @@ def test_public_chat_is_served_from_same_origin_root(monkeypatch, tmp_path):
 
     assert response.status_code == 200
     assert "Chat público IAO" in response.text
+
+def test_api_startup_indexes_configured_knowledge_corpus(monkeypatch, tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "service-guide.md").write_text(
+        "IAOGPT durable knowledge retrieval and task evidence.",
+        encoding="utf-8",
+    )
+    client = configured_client(monkeypatch, tmp_path)
+    response = client.post("/v1/public/session", json={})
+    assert response.status_code == 201
+
+    from omega.knowledge_store import search, status
+
+    assert status()["sources"] == 1
+    hits = search("durable knowledge retrieval")
+    assert hits
+    assert hits[0]["source"] == "service-guide.md"
