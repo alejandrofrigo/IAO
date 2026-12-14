@@ -12,6 +12,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -35,7 +36,9 @@ class DurableTaskQueue:
         self.database = str(database)
         self.lease_seconds = lease_seconds
         Path(self.database).parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        with self._connection() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS tasks (
                     task_id TEXT PRIMARY KEY,
@@ -62,9 +65,15 @@ class DurableTaskQueue:
         db = sqlite3.connect(self.database, timeout=10, isolation_level=None, check_same_thread=False)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=10000")
-        db.execute("PRAGMA journal_mode=WAL")
-        db.execute("PRAGMA synchronous=FULL")
         return db
+
+    @contextmanager
+    def _connection(self):
+        db = self._connect()
+        try:
+            yield db
+        finally:
+            db.close()
 
     def enqueue(self, task_type: str, payload: dict[str, Any], idempotency_key: str,
                 *, priority: int = 0, max_attempts: int = 3) -> tuple[str, bool]:
@@ -78,7 +87,7 @@ class DurableTaskQueue:
             raise ValueError("max_attempts must be between 1 and 20")
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         now, task_id = time.time(), str(uuid.uuid4())
-        with self._connect() as db:
+        with self._connection() as db:
             try:
                 db.execute(
                     """INSERT INTO tasks
@@ -110,7 +119,7 @@ class DurableTaskQueue:
         if not worker_id:
             raise ValueError("worker_id is required")
         now = time.time()
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             self._requeue_expired(db, now)
             row = db.execute(
@@ -135,7 +144,7 @@ class DurableTaskQueue:
 
     def heartbeat(self, task_id: str, worker_id: str) -> bool:
         now = time.time()
-        with self._connect() as db:
+        with self._connection() as db:
             changed = db.execute(
                 """UPDATE tasks SET lease_until=?,updated_at=?
                    WHERE task_id=? AND state='running' AND lease_owner=?""",
@@ -144,7 +153,7 @@ class DurableTaskQueue:
             return changed == 1
 
     def complete(self, task_id: str, worker_id: str) -> bool:
-        with self._connect() as db:
+        with self._connection() as db:
             changed = db.execute(
                 """UPDATE tasks SET state='succeeded',lease_owner=NULL,
                      lease_until=NULL,updated_at=?
@@ -155,7 +164,7 @@ class DurableTaskQueue:
 
     def fail(self, task_id: str, worker_id: str, error: str) -> bool:
         now, safe_error = time.time(), str(error).replace("\n", " ")[:500]
-        with self._connect() as db:
+        with self._connection() as db:
             row = db.execute(
                 """SELECT attempts,max_attempts FROM tasks
                    WHERE task_id=? AND state='running' AND lease_owner=?""",
@@ -175,7 +184,7 @@ class DurableTaskQueue:
             return changed == 1
 
     def counts(self) -> dict[str, int]:
-        with self._connect() as db:
+        with self._connection() as db:
             rows = db.execute("SELECT state,COUNT(*) AS n FROM tasks GROUP BY state").fetchall()
         result = {"queued": 0, "running": 0, "succeeded": 0, "failed": 0}
         result.update({str(row["state"]): int(row["n"]) for row in rows})
@@ -210,12 +219,25 @@ class AdaptiveWorkerPool:
         if handler is None:
             self.queue.fail(task.task_id, self.worker_id, "no handler registered")
             return
+        stop_heartbeat = threading.Event()
+
+        def keep_lease_alive() -> None:
+            interval = max(5.0, self.queue.lease_seconds / 3)
+            while not stop_heartbeat.wait(interval):
+                if not self.queue.heartbeat(task.task_id, self.worker_id):
+                    return
+
+        heartbeat = threading.Thread(target=keep_lease_alive, daemon=True)
+        heartbeat.start()
         try:
             handler(task.payload)
         except Exception as exc:
             self.queue.fail(task.task_id, self.worker_id, type(exc).__name__)
         else:
             self.queue.complete(task.task_id, self.worker_id)
+        finally:
+            stop_heartbeat.set()
+            heartbeat.join(timeout=2)
 
     def run_once(self) -> dict[str, int]:
         with self._lock:
