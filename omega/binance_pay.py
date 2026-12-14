@@ -1,9 +1,11 @@
-"""Binance Pay v2 checkout integration.
+"""Binance Pay v3 checkout and signed webhook reconciliation.
 
-Runtime-only credentials; no trading, withdrawals, or secret persistence.
+Merchant credentials are runtime-only. This integration collects payments only:
+it does not trade, transfer, or withdraw funds.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -18,9 +20,13 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding
+
 API_HOST = "https://bpay.binanceapi.com"
-ORDER_PATH = "/binancepay/openapi/v2/order"
+ORDER_PATH = "/binancepay/openapi/v3/order"
 TRADE_NO_RE = re.compile(r"^[A-Za-z0-9]{1,32}$")
+CERT_SERIAL_RE = re.compile(r"^[A-F0-9]{32}$")
 
 
 class BinancePayError(RuntimeError):
@@ -57,11 +63,20 @@ def _connect() -> sqlite3.Connection:
             transaction_id TEXT
         )
     """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS certificate_cache (
+            cache_kind TEXT NOT NULL,
+            cert_serial TEXT NOT NULL,
+            cert_public TEXT NOT NULL,
+            refreshed_at INTEGER NOT NULL,
+            PRIMARY KEY (cache_kind, cert_serial)
+        )
+    """)
     db.commit()
     return db
 
 
-def _signature(timestamp: str, nonce: str, body: str, secret: str) -> str:
+def _request_signature(timestamp: str, nonce: str, body: str, secret: str) -> str:
     payload = f"{timestamp}\n{nonce}\n{body}\n".encode("utf-8")
     return hmac.new(secret.encode("utf-8"), payload, hashlib.sha512).hexdigest().upper()
 
@@ -74,12 +89,32 @@ def _signed_headers(body: str, secret: str, cert_sn: str) -> dict[str, str]:
         "BinancePay-Timestamp": timestamp,
         "BinancePay-Nonce": nonce,
         "BinancePay-Certificate-SN": cert_sn,
-        "BinancePay-Signature": _signature(timestamp, nonce, body, secret),
+        "BinancePay-Signature": _request_signature(timestamp, nonce, body, secret),
     }
 
 
+def _post_api(path: str, payload: dict[str, Any], secret: str, cert_sn: str) -> dict[str, Any]:
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    request = urllib.request.Request(
+        API_HOST + path,
+        data=body.encode("utf-8"),
+        headers=_signed_headers(body, secret, cert_sn),
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            result = json.loads(response.read(256_000).decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        raise BinancePayError("BINANCE_PAY_UPSTREAM_UNAVAILABLE") from None
+    if not isinstance(result, dict):
+        raise BinancePayError("BINANCE_PAY_INVALID_RESPONSE")
+    if result.get("status") != "SUCCESS" or result.get("code") != "000000":
+        raise BinancePayError("BINANCE_PAY_UPSTREAM_REJECTED")
+    return result
+
+
 def create_order(amount: str, product_name: str, product_detail: str = "") -> dict[str, Any]:
-    """Create one Binance Pay v2 hosted checkout."""
+    """Create one Binance Pay v3 hosted checkout."""
     secret, cert_sn, webhook = _config()
     try:
         value = Decimal(amount)
@@ -87,30 +122,32 @@ def create_order(amount: str, product_name: str, product_detail: str = "") -> di
         raise BinancePayError("INVALID_PAYMENT_AMOUNT") from None
     if not value.is_finite() or value <= 0 or value.as_tuple().exponent < -8:
         raise BinancePayError("INVALID_PAYMENT_AMOUNT")
-    name = " ".join(str(product_name).split())[:120]
+    name = re.sub(r"[^A-Za-z0-9 -]", "", " ".join(str(product_name).split()))[:120].strip()
     detail = " ".join(str(product_detail).split())[:240]
     if not name or any(ord(char) < 32 for char in name):
         raise BinancePayError("INVALID_PRODUCT_NAME")
 
     trade_no = secrets.token_hex(16)
     currency = os.environ.get("BINANCE_PAY_CURRENCY", "USDT").strip().upper()
-    if currency not in {"USDT", "BUSD", "MBOX"}:
-        raise BinancePayError("UNSUPPORTED_BINANCE_PAY_CURRENCY")
+    if not re.fullmatch(r"[A-Z0-9]{2,12}", currency):
+        raise BinancePayError("INVALID_BINANCE_PAY_CURRENCY")
     terminal = os.environ.get("BINANCE_PAY_TERMINAL_TYPE", "WEB").strip().upper()
-    if terminal not in {"WEB", "APP", "WAP", "OTHERS"}:
+    if terminal not in {"WEB", "APP", "WAP", "MINI_PROGRAM", "OTHERS"}:
         raise BinancePayError("INVALID_BINANCE_PAY_TERMINAL_TYPE")
+    description = detail or name
     payload: dict[str, Any] = {
         "env": {"terminalType": terminal},
         "merchantTradeNo": trade_no,
         "orderAmount": format(value, "f"),
         "currency": currency,
-        "goods": {
+        "description": description,
+        "goodsDetails": [{
             "goodsType": "02",
             "goodsCategory": "Z000",
             "referenceGoodsId": trade_no,
             "goodsName": name,
             "goodsDetail": detail or name,
-        },
+        }],
         "webhookUrl": webhook,
     }
     return_url = os.environ.get("BINANCE_PAY_RETURN_URL", "").strip()
@@ -118,18 +155,7 @@ def create_order(amount: str, product_name: str, product_detail: str = "") -> di
         if not return_url.startswith("https://") or len(return_url) > 256:
             raise BinancePayError("BINANCE_PAY_RETURN_URL_INVALID")
         payload["returnUrl"] = return_url
-    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    headers = _signed_headers(body, secret, cert_sn)
-    request = urllib.request.Request(
-        API_HOST + ORDER_PATH, data=body.encode("utf-8"), headers=headers, method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=15) as response:
-            result = json.loads(response.read(256_000).decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, ValueError):
-        raise BinancePayError("BINANCE_PAY_UPSTREAM_UNAVAILABLE") from None
-    if not isinstance(result, dict) or result.get("status") != "SUCCESS" or result.get("code") != "000000":
-        raise BinancePayError("BINANCE_PAY_ORDER_REJECTED")
+    result = _post_api(ORDER_PATH, payload, secret, cert_sn)
     data = result.get("data")
     if not isinstance(data, dict):
         raise BinancePayError("BINANCE_PAY_INVALID_RESPONSE")
@@ -154,42 +180,137 @@ def create_order(amount: str, product_name: str, product_detail: str = "") -> di
     }
 
 
-def verify_notification(raw_body: bytes, headers: dict[str, str]) -> dict[str, Any]:
-    """Verify signed Binance callback using the configured merchant secret."""
+def _refresh_certificates(cache_kind: str) -> None:
     secret, cert_sn, _ = _config()
+    path = (
+        "/binancepay/openapi/certificates-new"
+        if cache_kind == "new" else "/binancepay/openapi/certificates"
+    )
+    result = _post_api(path, {}, secret, cert_sn)
+    certificates = result.get("data")
+    if not isinstance(certificates, list):
+        raise BinancePayError("BINANCE_PAY_CERTIFICATE_LIST_INVALID")
+    refreshed_at = int(time.time())
+    validated: list[tuple[str, str]] = []
+    for item in certificates:
+        if not isinstance(item, dict):
+            continue
+        serial, public_key = item.get("certSerial"), item.get("certPublic")
+        if (isinstance(serial, str) and isinstance(public_key, str)
+                and (cache_kind == "legacy" or CERT_SERIAL_RE.fullmatch(serial))):
+            validated.append((serial, public_key))
+    with _connect() as db:
+        db.execute("DELETE FROM certificate_cache WHERE cache_kind=?", (cache_kind,))
+        db.executemany(
+            """INSERT INTO certificate_cache
+               (cache_kind, cert_serial, cert_public, refreshed_at)
+               VALUES (?, ?, ?, ?)""",
+            [(cache_kind, serial, public_key, refreshed_at)
+             for serial, public_key in validated],
+        )
+        # Store refresh time even when Binance has not enabled the new certificate.
+        db.execute(
+            """INSERT OR REPLACE INTO certificate_cache
+               (cache_kind, cert_serial, cert_public, refreshed_at)
+               VALUES (?, '__REFRESHED__', '', ?)""",
+            (cache_kind, refreshed_at),
+        )
+
+
+def _public_key_for_serial(cache_kind: str, serial: str) -> str:
+    now = int(time.time())
+    with _connect() as db:
+        row = db.execute(
+            """SELECT cert_public, refreshed_at FROM certificate_cache
+               WHERE cache_kind=? AND cert_serial=?""",
+            (cache_kind, serial),
+        ).fetchone()
+        refresh = db.execute(
+            """SELECT refreshed_at FROM certificate_cache
+               WHERE cache_kind=? AND cert_serial='__REFRESHED__'""",
+            (cache_kind,),
+        ).fetchone()
+    refreshed_at = int(refresh["refreshed_at"]) if refresh else 0
+    if row is not None and now - refreshed_at < 86_400:
+        return str(row["cert_public"])
+    if row is None and refreshed_at and now - refreshed_at < 60:
+        raise BinancePayError("BINANCE_PAY_UNKNOWN_CERTIFICATE")
+    _refresh_certificates(cache_kind)
+    with _connect() as db:
+        row = db.execute(
+            """SELECT cert_public FROM certificate_cache
+               WHERE cache_kind=? AND cert_serial=?""",
+            (cache_kind, serial),
+        ).fetchone()
+    if row is None:
+        raise BinancePayError("BINANCE_PAY_UNKNOWN_CERTIFICATE")
+    return str(row["cert_public"])
+
+
+def verify_notification(raw_body: bytes, headers: dict[str, str]) -> dict[str, Any]:
+    """Verify Binance's RSA webhook signature with a dynamically fetched certificate."""
     normalized = {key.lower(): value for key, value in headers.items()}
     timestamp = normalized.get("binancepay-timestamp", "")
     nonce = normalized.get("binancepay-nonce", "")
-    signature = normalized.get("binancepay-signature", "")
-    callback_cert = normalized.get("binancepay-certificate-sn", "")
-    if not timestamp.isdigit() or len(nonce) != 32 or callback_cert != cert_sn:
+    new_serial = normalized.get("binancepay-certificate-sn-new", "")
+    new_signature = normalized.get("binancepay-signature-new", "")
+    legacy_serial = normalized.get("binancepay-certificate-sn", "")
+    legacy_signature = normalized.get("binancepay-signature", "")
+    if not timestamp.isdigit() or len(nonce) != 32:
         raise BinancePayError("BINANCE_PAY_INVALID_NOTIFICATION_HEADERS")
-    if abs(int(time.time() * 1000) - int(timestamp)) > 5 * 60 * 1000:
+    if abs(int(time.time() * 1000) - int(timestamp)) > 86_400_000:
         raise BinancePayError("BINANCE_PAY_STALE_NOTIFICATION")
+    if new_serial or new_signature:
+        if not new_serial or not new_signature or not CERT_SERIAL_RE.fullmatch(new_serial):
+            raise BinancePayError("BINANCE_PAY_INVALID_NEW_SIGNATURE_HEADERS")
+        serial, signature, cache_kind = new_serial, new_signature, "new"
+    else:
+        if not legacy_serial or not legacy_signature:
+            raise BinancePayError("BINANCE_PAY_INVALID_NOTIFICATION_HEADERS")
+        serial, signature, cache_kind = legacy_serial, legacy_signature, "legacy"
     try:
         body = raw_body.decode("utf-8")
         payload = json.loads(body)
-    except (UnicodeDecodeError, ValueError):
-        raise BinancePayError("BINANCE_PAY_INVALID_NOTIFICATION_BODY") from None
-    expected = _signature(timestamp, nonce, body, secret)
-    if not hmac.compare_digest(expected, signature.upper()):
-        raise BinancePayError("BINANCE_PAY_INVALID_NOTIFICATION_SIGNATURE")
+        public_key_pem = _public_key_for_serial(cache_kind, serial)
+        public_key = serialization.load_pem_public_key(public_key_pem.encode("ascii"))
+        signed = f"{timestamp}\n{nonce}\n{body}\n".encode("utf-8")
+        public_key.verify(
+            base64.b64decode(signature, validate=True),
+            signed,
+            padding.PKCS1v15(),
+            hashes.SHA256(),
+        )
+    except BinancePayError:
+        raise
+    except Exception:
+        raise BinancePayError("BINANCE_PAY_INVALID_NOTIFICATION_SIGNATURE") from None
     if not isinstance(payload, dict):
         raise BinancePayError("BINANCE_PAY_INVALID_NOTIFICATION_BODY")
     return payload
 
 
 def accept_notification(payload: dict[str, Any]) -> dict[str, Any]:
-    """Record only a signed success matching the exact stored order amount/currency."""
-    trade_no = payload.get("merchantTradeNo")
-    status = payload.get("bizStatus", payload.get("status"))
+    """Record a signed successful payment matching the stored order amount/currency."""
+    if payload.get("bizType") != "PAY":
+        return {"accepted": True, "state": "IGNORED_NON_PAYMENT"}
+    status = payload.get("bizStatus")
+    raw_data = payload.get("data")
+    if isinstance(raw_data, str):
+        try:
+            data = json.loads(raw_data)
+        except ValueError:
+            raise BinancePayError("BINANCE_PAY_NOTIFICATION_DATA_INVALID") from None
+    else:
+        data = raw_data
+    if not isinstance(data, dict):
+        raise BinancePayError("BINANCE_PAY_NOTIFICATION_DATA_INVALID")
+    trade_no = data.get("merchantTradeNo")
     if not isinstance(trade_no, str) or not TRADE_NO_RE.fullmatch(trade_no):
         raise BinancePayError("BINANCE_PAY_NOTIFICATION_ORDER_INVALID")
-    if status not in {"PAY_SUCCESS", "PAID"}:
+    if status != "PAY_SUCCESS":
         return {"accepted": True, "state": "IGNORED_NON_SUCCESS"}
-    amount = payload.get("totalFee", payload.get("orderAmount"))
-    currency = payload.get("currency")
-    transaction_id = payload.get("transactionId")
+    amount, currency = data.get("totalFee"), data.get("currency")
+    transaction_id = data.get("transactionId")
     if not isinstance(amount, (str, int, float)) or not isinstance(currency, str):
         raise BinancePayError("BINANCE_PAY_NOTIFICATION_FIELDS_INVALID")
     try:
