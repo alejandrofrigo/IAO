@@ -108,7 +108,17 @@ def _post_api(path: str, payload: dict[str, Any], secret: str, cert_sn: str) -> 
         raise BinancePayError("BINANCE_PAY_UPSTREAM_UNAVAILABLE") from None
     if not isinstance(result, dict):
         raise BinancePayError("BINANCE_PAY_INVALID_RESPONSE")
-    if result.get("status") != "SUCCESS" or result.get("code") != "000000":
+    status = result.get("status")
+    code = result.get("code")
+    # Binance may acknowledge a repeated idempotent wallet transfer with
+    # REPEAT_REQ_SUCCESS / 000001 and return the original transfer result.
+    # Preserve the response so the caller can validate the original tranId,
+    # amount, currency and transferType before recording success.
+    if not (
+        (status == "SUCCESS" and code == "000000")
+        or (status == "REPEAT_REQ_SUCCESS" and code == "000001"
+            and isinstance(result.get("data"), dict))
+    ):
         raise BinancePayError("BINANCE_PAY_UPSTREAM_REJECTED")
     return result
 
