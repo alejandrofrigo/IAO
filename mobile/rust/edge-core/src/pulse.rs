@@ -37,9 +37,7 @@ pub fn next_sequence(path: &Path) -> io::Result<u64> {
     file.sync_all()?;
     fs::rename(&temp, path)?;
     if let Some(parent) = path.parent() {
-        if let Ok(directory) = fs::File::open(parent) {
-            let _ = directory.sync_all();
-        }
+        fs::File::open(parent)?.sync_all()?;
     }
     Ok(next)
 }
