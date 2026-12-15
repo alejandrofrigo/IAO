@@ -9,6 +9,7 @@ use std::{
 pub const PULSE_TOPIC: &str = "iaogpt/network-pulse/1";
 pub const PULSE_TTL_SECONDS: u64 = 90;
 pub const PULSE_MAX_CLOCK_SKEW_SECONDS: u64 = 30;
+pub const PULSE_MAX_TRACKED_PEERS: usize = 4096;
 
 /// Persist and advance a per-node sequence before each transmission attempt.
 /// A failed/no-peer publish still consumes the sequence, preventing reuse.
@@ -105,6 +106,9 @@ pub fn accept_payload_durable(
         Err(error) if error.kind() == ErrorKind::NotFound => HashMap::new(),
         Err(error) => return Err(error),
     };
+    if !latest.contains_key(authenticated_source) && latest.len() >= PULSE_MAX_TRACKED_PEERS {
+        return Ok(false);
+    }
     if !accept_payload(data, authenticated_source, now, &mut latest) {
         return Ok(false);
     }
@@ -166,6 +170,33 @@ mod tests {
         assert!(!accept_payload_durable(&first, "peer-a", 111, &path).unwrap());
         let next = encode_payload("peer-a", 8, 112);
         assert!(accept_payload_durable(&next, "peer-a", 113, &path).unwrap());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+
+    #[test]
+    fn durable_receive_state_has_a_hard_peer_bound() {
+        let dir = std::env::temp_dir().join(format!(
+            "iaogpt-pulse-bound-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = dir.join("received.json");
+        let mut seeded = HashMap::new();
+        for index in 0..PULSE_MAX_TRACKED_PEERS {
+            seeded.insert(format!("peer-{index}"), 1_u64);
+        }
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&path, serde_json::to_vec(&seeded).unwrap()).unwrap();
+        let pulse = encode_payload("new-peer", 1, 100);
+        assert!(!accept_payload_durable(&pulse, "new-peer", 101, &path).unwrap());
+        let stored: HashMap<String, u64> =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(stored.len(), PULSE_MAX_TRACKED_PEERS);
+        assert!(!stored.contains_key("new-peer"));
         let _ = fs::remove_dir_all(dir);
     }
 
