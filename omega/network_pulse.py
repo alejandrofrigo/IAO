@@ -19,8 +19,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
-MIN_TTL_SECONDS = 15
-MAX_TTL_SECONDS = 180
+PULSE_TTL_SECONDS = 90
 MAX_CLOCK_SKEW_SECONDS = 30
 
 
@@ -29,7 +28,19 @@ def _canonical(value: dict[str, Any]) -> bytes:
 
 
 def _peer_id(public_key: bytes) -> str:
-    return "iao-" + hashlib.sha256(public_key).hexdigest()
+    """Return the canonical base58btc libp2p PeerId for an Ed25519 key."""
+    if len(public_key) != 32:
+        raise ValueError("INVALID_ED25519_PUBLIC_KEY")
+    protobuf_key = bytes((0x08, 0x01, 0x12, 0x20)) + public_key
+    multihash = bytes((0x00, len(protobuf_key))) + protobuf_key
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    value = int.from_bytes(multihash, "big")
+    encoded = ""
+    while value:
+        value, remainder = divmod(value, 58)
+        encoded = alphabet[remainder] + encoded
+    leading_zeroes = len(multihash) - len(multihash.lstrip(bytes([0])))
+    return "1" * leading_zeroes + encoded
 
 
 def create_pulse(
@@ -42,23 +53,24 @@ def create_pulse(
     """Create a signed peer liveness pulse; sequence must increase per identity."""
     if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
         raise ValueError("INVALID_PULSE_SEQUENCE")
-    if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int):
-        raise ValueError("INVALID_PULSE_TTL")
-    if not MIN_TTL_SECONDS <= ttl_seconds <= MAX_TTL_SECONDS:
+    if isinstance(ttl_seconds, bool) or ttl_seconds != PULSE_TTL_SECONDS:
         raise ValueError("INVALID_PULSE_TTL")
     stamp = time.time() if timestamp is None else timestamp
-    if isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or not math.isfinite(stamp):
+    if isinstance(stamp, bool) or not isinstance(stamp, int) or stamp < 0:
         raise ValueError("INVALID_PULSE_TIMESTAMP")
     public_key = private_key.public_key().public_bytes(
         serialization.Encoding.Raw, serialization.PublicFormat.Raw
     )
+    if not float(stamp).is_integer() or stamp < 0:
+        raise ValueError("INVALID_PULSE_TIMESTAMP")
     body = {
-        "schema": 1,
+        "schema": "iaogpt-network-pulse",
+        "version": 1,
         "peer_id": _peer_id(public_key),
         "public_key": base64.b64encode(public_key).decode("ascii"),
         "sequence": sequence,
-        "timestamp": float(stamp),
-        "ttl_seconds": ttl_seconds,
+        "timestamp": int(stamp),
+        "ttl_seconds": PULSE_TTL_SECONDS,
     }
     signature = private_key.sign(_canonical(body))
     return {**body, "signature": base64.b64encode(signature).decode("ascii")}
@@ -72,20 +84,20 @@ def verify_pulse(
 ) -> dict[str, Any]:
     """Verify identity binding, signature, timestamp and bounded liveness TTL."""
     if not isinstance(envelope, dict) or set(envelope) != {
-        "schema", "peer_id", "public_key", "sequence", "timestamp", "ttl_seconds", "signature"
+        "schema", "version", "peer_id", "public_key", "sequence", "timestamp", "ttl_seconds", "signature"
     }:
         raise ValueError("INVALID_PULSE_ENVELOPE")
     body = {key: envelope[key] for key in (
-        "schema", "peer_id", "public_key", "sequence", "timestamp", "ttl_seconds"
+        "schema", "version", "peer_id", "public_key", "sequence", "timestamp", "ttl_seconds"
     )}
-    if body["schema"] != 1:
+    if body["schema"] != "iaogpt-network-pulse" or body["version"] != 1:
         raise ValueError("UNSUPPORTED_PULSE_SCHEMA")
     sequence, stamp, ttl = body["sequence"], body["timestamp"], body["ttl_seconds"]
     if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
         raise ValueError("INVALID_PULSE_SEQUENCE")
     if isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or not math.isfinite(stamp):
         raise ValueError("INVALID_PULSE_TIMESTAMP")
-    if isinstance(ttl, bool) or not isinstance(ttl, int) or not MIN_TTL_SECONDS <= ttl <= MAX_TTL_SECONDS:
+    if isinstance(ttl, bool) or ttl != PULSE_TTL_SECONDS:
         raise ValueError("INVALID_PULSE_TTL")
     try:
         public_key = base64.b64decode(body["public_key"], validate=True)
