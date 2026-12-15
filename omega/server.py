@@ -277,6 +277,46 @@ def make_handler(svc: OmegaService, fed_node: Node | None = None) -> type[BaseHT
                 self._send_fed_json(status, payload)
                 return
 
+            # OpenAI-compatible federation inference endpoint. It is opt-in,
+            # serves only the local model adapter, and never recursively fans out.
+            if route == "/fed/v1/llm/chat/completions":
+                if self.command != "POST":
+                    self._send_fed_json(405, {"error": {"message": "METHOD_NOT_ALLOWED", "type": "invalid_request_error"}})
+                    return
+                if self.headers.get("Transfer-Encoding"):
+                    self.close_connection = True
+                    self._send_fed_json(400, {"error": {"message": "INVALID_TRANSFER_ENCODING", "type": "invalid_request_error"}})
+                    return
+                raw_length = self.headers.get("Content-Length")
+                try:
+                    length = int(raw_length) if raw_length is not None else -1
+                except ValueError:
+                    length = -1
+                if length < 0:
+                    self.close_connection = True
+                    self._send_fed_json(411, {"error": {"message": "CONTENT_LENGTH_REQUIRED", "type": "invalid_request_error"}})
+                    return
+                if length > MAX_BODY:
+                    self.close_connection = True
+                    self._send_fed_json(413, {"error": {"message": "PAYLOAD_TOO_LARGE", "type": "invalid_request_error"}})
+                    return
+                raw = self.rfile.read(length)
+                if len(raw) != length:
+                    self.close_connection = True
+                    self._send_fed_json(400, {"error": {"message": "INCOMPLETE_BODY", "type": "invalid_request_error"}})
+                    return
+                try:
+                    request_payload = json.loads(raw)
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._send_fed_json(400, {"error": {"message": "INVALID_JSON", "type": "invalid_request_error"}})
+                    return
+                from omega.federation_gpt_endpoint import handle_chat_completion
+                status, response = handle_chat_completion(
+                    svc, request_payload, client_ip=self.client_address[0]
+                )
+                self._send_fed_json(status, response)
+                return
+
             if self.command == "OPTIONS":
                 origin = self.headers.get("Origin", "")
                 requested_method = self.headers.get(
