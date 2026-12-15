@@ -94,7 +94,7 @@ def test_unknown_previous_result_is_queried_not_resent(monkeypatch, tmp_path):
             "transferDetailList": [{
                 "merchantSendId": trade_no, "receiver": "alejandrofrigo@gmail.com",
                 "receiveType": "EMAIL", "transferMethod": "SPOT_WALLET",
-                "amount": "12.50", "status": "SUCCESS",
+                "currency": "USDT", "amount": "12.50", "status": "SUCCESS",
             }],
         }}
 
