@@ -19,8 +19,27 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from omega.service import ApiError
 
+_internet_pulse = None
+
+
 @asynccontextmanager
 async def _runtime_lifespan(_app):
+    # The Internet pulse is process-scoped and independent of peer/service state.
+    # It starts even in liveness-only mode, but never changes readiness gates.
+    global _internet_pulse
+    from omega.internet_pulse import InternetPulse
+
+    try:
+        interval = float(os.environ.get("IAO_INTERNET_PULSE_INTERVAL_SECONDS", "20"))
+        timeout = float(os.environ.get("IAO_INTERNET_PULSE_TIMEOUT_SECONDS", "2"))
+        _internet_pulse = InternetPulse(
+            interval_seconds=interval,
+            timeout_seconds=timeout,
+        )
+        _internet_pulse.start()
+    except Exception:
+        _internet_pulse = None
+
     # Start persistent service and network workers during configured production boot.
     # Liveness-only qualification may omit secrets; in that case the API remains
     # live but readiness and service routes stay fail-closed.
@@ -29,14 +48,20 @@ async def _runtime_lifespan(_app):
         os.environ.get("OMEGA_TOKEN_KEY", "")
         if production else os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
     )
-    if len(token_key) >= (32 if production else 16) and len(
-        os.environ.get("AUDIT_HMAC_KEY", "")
-    ) >= 32:
-        try:
-            _get_service()
-        except Exception:
-            pass
-    yield
+    try:
+        if len(token_key) >= (32 if production else 16) and len(
+            os.environ.get("AUDIT_HMAC_KEY", "")
+        ) >= 32:
+            try:
+                _get_service()
+            except Exception:
+                pass
+        yield
+    finally:
+        pulse = _internet_pulse
+        _internet_pulse = None
+        if pulse is not None:
+            pulse.stop()
 
 
 app = FastAPI(title="IAO API", version="11.2.0", lifespan=_runtime_lifespan)
@@ -1273,6 +1298,23 @@ def binance_payment_status(trade_no: str, request: Request):
 @app.get("/health/live")
 def live() -> dict[str, str]:
     return {"status": "live"}
+
+
+@app.get("/health/internet-pulse")
+def internet_pulse_status():
+    """Expose outbound connectivity telemetry without making it a readiness gate."""
+    pulse = _internet_pulse
+    if pulse is None:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "unavailable", "reason": "INTERNET_PULSE_NOT_STARTED"},
+        )
+    snapshot = pulse.snapshot()
+    return JSONResponse(
+        status_code=200,
+        content={"monitor": "running", **snapshot},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/health/ready")
