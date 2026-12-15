@@ -91,7 +91,6 @@ pub fn accept_payload(
     true
 }
 
-
 /// Validate and durably record a received peer sequence before reporting it accepted.
 /// A corrupt state file or persistence failure fails closed; restart cannot reset replay protection.
 pub fn accept_payload_durable(
@@ -103,7 +102,10 @@ pub fn accept_payload_durable(
     let mut received: HashMap<String, ReceivedSequence> = match fs::metadata(path) {
         Ok(metadata) => {
             if metadata.len() > PULSE_RECEIVED_STATE_MAX_BYTES {
-                return Err(io::Error::new(ErrorKind::InvalidData, "PULSE_RECEIVE_STATE_TOO_LARGE"));
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "PULSE_RECEIVE_STATE_TOO_LARGE",
+                ));
             }
             let bytes = fs::read(path)?;
             serde_json::from_slice(&bytes).map_err(|_| {
@@ -124,7 +126,9 @@ pub fn accept_payload_durable(
     if !accept_payload(data, authenticated_source, now, &mut latest) {
         return Ok(false);
     }
-    let sequence = *latest.get(authenticated_source).expect("accepted source has sequence");
+    let sequence = *latest
+        .get(authenticated_source)
+        .expect("accepted source has sequence");
     received.insert(authenticated_source.to_owned(), (sequence, now));
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -132,7 +136,10 @@ pub fn accept_payload_durable(
     let bytes = serde_json::to_vec(&received)
         .map_err(|_| io::Error::new(ErrorKind::InvalidData, "PULSE_RECEIVE_STATE_ENCODE_FAILED"))?;
     if bytes.len() as u64 > PULSE_RECEIVED_STATE_MAX_BYTES {
-        return Err(io::Error::new(ErrorKind::InvalidData, "PULSE_RECEIVE_STATE_TOO_LARGE"));
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "PULSE_RECEIVE_STATE_TOO_LARGE",
+        ));
     }
     let temp = path.with_extension(format!("receive-tmp-{}", std::process::id()));
     let mut file = fs::File::create(&temp)?;
@@ -167,7 +174,6 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
-
     #[test]
     fn received_sequence_survives_restart_and_rejects_replay() {
         let dir = std::env::temp_dir().join(format!(
@@ -187,7 +193,6 @@ mod tests {
         assert!(accept_payload_durable(&next, "peer-a", 113, &path).unwrap());
         let _ = fs::remove_dir_all(dir);
     }
-
 
     #[test]
     fn durable_receive_state_has_a_hard_peer_bound() {
