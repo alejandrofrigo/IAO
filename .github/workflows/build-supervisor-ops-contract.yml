@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "Dockerfile.worker"
+      - "deploy/worker/**"
       - "docs/operations/build-supervisor-ops-contract.md"
       - ".github/workflows/build-supervisor-ops-contract.yml"
       - "omega/**"
@@ -30,7 +31,6 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           workflow = Path(".github/workflows/build-supervisor-ops-contract.yml").read_text()
-          # Construct patterns so this guard does not match its own test literals.
           forbidden = ("while " + "true", "while " + ":;", "no" + "hup", "systemctl " + "enable")
           hits = [item for item in forbidden if item in workflow]
           if hits:
@@ -49,6 +49,9 @@ jobs:
               raise SystemExit(f"missing worker hardening contract: {missing}")
           print("Dockerfile.worker contains non-root and healthcheck directives")
           PY
+
+      - name: Verify authorized-host runtime contract
+        run: python deploy/worker/validate_runtime_contract.py
 
       - name: Verify operations contract is present
         run: |
