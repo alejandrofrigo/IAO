@@ -14,15 +14,16 @@ pub const PULSE_MAX_CLOCK_SKEW_SECONDS: u64 = 30;
 /// A failed/no-peer publish still consumes the sequence, preventing reuse.
 pub fn next_sequence(path: &Path) -> io::Result<u64> {
     let previous = match fs::read_to_string(path) {
-        Ok(value) => value.trim().parse::<u64>().map_err(|_| {
-            io::Error::new(ErrorKind::InvalidData, "PULSE_SEQUENCE_STATE_CORRUPT")
-        })?,
+        Ok(value) => value
+            .trim()
+            .parse::<u64>()
+            .map_err(|_| io::Error::new(ErrorKind::InvalidData, "PULSE_SEQUENCE_STATE_CORRUPT"))?,
         Err(error) if error.kind() == ErrorKind::NotFound => 0,
         Err(error) => return Err(error),
     };
-    let next = previous.checked_add(1).ok_or_else(|| {
-        io::Error::new(ErrorKind::InvalidData, "PULSE_SEQUENCE_EXHAUSTED")
-    })?;
+    let next = previous
+        .checked_add(1)
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "PULSE_SEQUENCE_EXHAUSTED"))?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -78,7 +79,9 @@ pub fn accept_payload(
     if sequence == 0
         || timestamp > now.saturating_add(PULSE_MAX_CLOCK_SKEW_SECONDS)
         || now > timestamp.saturating_add(PULSE_TTL_SECONDS)
-        || latest.get(authenticated_source).is_some_and(|seen| sequence <= *seen)
+        || latest
+            .get(authenticated_source)
+            .is_some_and(|seen| sequence <= *seen)
     {
         return false;
     }
