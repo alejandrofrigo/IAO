@@ -873,3 +873,72 @@ def test_knowledge_search_rejects_empty_query(monkeypatch, tmp_path):
 
     assert response.status_code == 400
     assert response.json()["error"] == "INVALID_QUERY"
+
+
+def test_public_catalog_checkout_uses_server_price_without_operator_session(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_create_catalog_order(product_id):
+        calls.append(product_id)
+        return {
+            "merchant_trade_no": "a" * 32,
+            "prepay_id": "test-prepay",
+            "amount": "12.50",
+            "currency": "USDT",
+            "checkout_url": "https://pay.binance.com/checkout/test",
+            "state": "PENDING",
+        }
+
+    monkeypatch.setattr("omega.binance_pay.create_catalog_order", fake_create_catalog_order)
+    response = client.post(
+        "/v1/payments/binance/order",
+        json={"product_id": "repo_audit"},
+    )
+    assert response.status_code == 201
+    assert response.json()["checkout_url"] == "https://pay.binance.com/checkout/test"
+    assert calls == ["repo_audit"]
+
+
+def test_public_catalog_checkout_rejects_client_supplied_amount(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+    response = client.post(
+        "/v1/payments/binance/order",
+        json={"product_id": "repo_audit", "amount": "0.01"},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"] == "INVALID_PAYMENT_ORDER"
+
+
+def test_public_catalog_checkout_rejects_unknown_product(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+    from omega.binance_pay import BinancePayError
+
+    def reject(product_id):
+        raise BinancePayError("PAYMENT_PRODUCT_NOT_ALLOWED")
+
+    monkeypatch.setattr("omega.binance_pay.create_catalog_order", reject)
+    response = client.post(
+        "/v1/payments/binance/order",
+        json={"product_id": "arbitrary_amount"},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"] == "PAYMENT_PRODUCT_NOT_ALLOWED"
+
+
+def test_public_checkout_rate_limit_is_three_per_minute(monkeypatch, tmp_path):
+    client = configured_client(monkeypatch, tmp_path)
+    main._payment_attempts.clear()
+    for _ in range(3):
+        response = client.post(
+            "/v1/payments/binance/order",
+            json={"product_id": "repo_audit"},
+        )
+        assert response.status_code == 503
+    limited = client.post(
+        "/v1/payments/binance/order",
+        json={"product_id": "repo_audit"},
+    )
+    assert limited.status_code == 429
+    assert limited.json()["error"] == "RATE_LIMITED"
+    main._payment_attempts.clear()
