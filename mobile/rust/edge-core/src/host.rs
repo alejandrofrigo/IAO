@@ -1114,7 +1114,7 @@ fn build_swarm(
                 .set_publication_interval(Some(DHT_PUBLICATION_INTERVAL))
                 .set_provider_record_ttl(Some(DHT_RECORD_TTL))
                 .set_provider_publication_interval(Some(DHT_PROVIDER_PUBLICATION_INTERVAL));
-            let mut dht = kad::Behaviour::with_config(local_peer_id, record_store, dht_config);
+            let dht = kad::Behaviour::with_config(local_peer_id, record_store, dht_config);
             let pulse_topic = gossipsub::IdentTopic::new(crate::pulse::PULSE_TOPIC);
             let pulse_config = gossipsub::ConfigBuilder::default()
                 .heartbeat_interval(Duration::from_secs(10))
@@ -1349,7 +1349,7 @@ async fn run_swarm(
             let _ = swarm.dial(address);
         }
     }
-    let _ = ready_tx.send(Ok((peer_id, listen_address)));
+    let _ = ready_tx.send(Ok((peer_id.clone(), listen_address)));
     let mut bootstrap_retry_tick = tokio::time::interval(Duration::from_secs(5 * 60));
     let mut reannounce_tick = tokio::time::interval(Duration::from_secs(12 * 60 * 60));
     let mut pulse_tick = tokio::time::interval(Duration::from_secs(20));
