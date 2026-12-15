@@ -123,6 +123,34 @@ def _post_api(path: str, payload: dict[str, Any], secret: str, cert_sn: str) -> 
     return result
 
 
+def create_catalog_order(product_id: str) -> dict[str, Any]:
+    """Create checkout for an allowlisted catalog item using server-only pricing."""
+    catalog = {
+        "repo_audit": (
+            "IAO_BINANCE_PRICE_REPO_AUDIT_USDT",
+            "Repository technical audit",
+            "Review of one public repository or supplied ZIP up to 20 MB.",
+        ),
+        "api_testing": (
+            "IAO_BINANCE_PRICE_API_TESTING_USDT",
+            "API testing",
+            "Basic test pass for up to five documented API endpoints.",
+        ),
+        "csv_cleaning": (
+            "IAO_BINANCE_PRICE_CSV_CLEANING_USDT",
+            "CSV cleaning",
+            "Cleaning of one CSV file up to ten thousand rows.",
+        ),
+    }
+    if not isinstance(product_id, str) or product_id not in catalog:
+        raise BinancePayError("PAYMENT_PRODUCT_NOT_ALLOWED")
+    price_key, product_name, detail = catalog[product_id]
+    amount = os.environ.get(price_key, "").strip()
+    if not amount:
+        raise BinancePayError("PAYMENT_PRODUCT_NOT_PRICED")
+    return create_order(amount, product_name, detail)
+
+
 def create_order(amount: str, product_name: str, product_detail: str = "") -> dict[str, Any]:
     """Create one Binance Pay v3 hosted checkout."""
     secret, cert_sn, webhook = _config()
