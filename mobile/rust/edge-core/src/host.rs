@@ -1898,12 +1898,17 @@ mod tests {
             .expect("first node dials second PeerID");
 
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while node_a.status().active_connections == 0 && std::time::Instant::now() < deadline {
+        while !node_a
+            .status()
+            .connected_peer_ids
+            .contains(&status_b.peer_id)
+            && std::time::Instant::now() < deadline
+        {
             thread::sleep(Duration::from_millis(50));
         }
         assert!(
-            node_a.status().active_connections > 0,
-            "libp2p connection must be established"
+            node_a.status().connected_peer_ids.contains(&status_b.peer_id),
+            "libp2p connection to the intended authenticated peer must be established"
         );
 
         let network_id =
@@ -1992,14 +1997,17 @@ mod tests {
             .bootstrap_peer(format!("{restarted_tcp}/p2p/{}", restarted_b.peer_id))
             .expect("node A reconnects to restarted node B");
         let recovery_deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while node_a.status().active_connections == 0
+        while !node_a
+            .status()
+            .connected_peer_ids
+            .contains(&status_b.peer_id)
             && std::time::Instant::now() < recovery_deadline
         {
             thread::sleep(Duration::from_millis(25));
         }
         assert!(
-            node_a.status().active_connections > 0,
-            "node A must reconnect to B after B restarts"
+            node_a.status().connected_peer_ids.contains(&status_b.peer_id),
+            "node A must reconnect to the same authenticated B PeerID after B restarts"
         );
 
         // B's transmitter sequence and A's replay state both survive restart.
