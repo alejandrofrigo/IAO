@@ -697,8 +697,7 @@ fn handle_edge_request(
     let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) else {
         return serde_json::json!({"type":"error","code":"EDGE_STORAGE_UNAVAILABLE"});
     };
-    match request.get("type").and_then(|v| v.as_str()) {
-        Some("edge.shard.store") => {
+    match request.get("type").and_then(|v| v.as_str()) {        Some("edge.shard.store") => {
             let Some(manifest) = request.get("manifest").cloned() else {
                 return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
             };
@@ -1397,8 +1396,7 @@ async fn run_swarm(
             }
             command = command_rx.recv() => {
                 match command {
-                    Some(HostCommand::Stop) | None => break,
-                    Some(HostCommand::Dial(address)) => {
+                    Some(HostCommand::Stop) | None => break,                    Some(HostCommand::Dial(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
                     }
                     Some(HostCommand::Bootstrap(address)) => {
@@ -1585,6 +1583,11 @@ async fn run_swarm(
                         let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+                        // Treat authenticated direct connections as explicit Gossipsub
+                        // peers. After a remote node restarts its mesh subscription may
+                        // take multiple heartbeats to reform; explicit peers receive
+                        // signed pulses immediately without requiring a topic mesh/ACK.
+                        swarm.behaviour_mut().gossipsub.add_explicit_peer(&peer_id);
                         if let Ok(mut peers) = connected_peer_ids.lock() {
                             let peer = peer_id.to_string();
                             if !peers.contains(&peer) { peers.push(peer); }
@@ -1612,6 +1615,7 @@ async fn run_swarm(
                     }
                     SwarmEvent::ConnectionClosed { peer_id, num_established, .. } => {
                         if num_established == 0 {
+                            swarm.behaviour_mut().gossipsub.remove_explicit_peer(&peer_id);
                             if let Ok(mut peers) = connected_peer_ids.lock() {
                                 peers.retain(|peer| peer != &peer_id.to_string());
                             }
@@ -2097,8 +2101,7 @@ mod tests {
             format!("/iao/shard/{manifest}/0")
         );
         assert_ne!(
-            shard_provider_key(&manifest, 0),
-            shard_provider_key(&manifest, 1)
+            shard_provider_key(&manifest, 0),            shard_provider_key(&manifest, 1)
         );
     }
 
