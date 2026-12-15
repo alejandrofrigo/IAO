@@ -1932,6 +1932,25 @@ mod tests {
             Some(node_a.status().peer_id.as_str())
         );
 
+        // Verify a real signed Gossipsub pulse crosses the live two-node Swarm.
+        let received_path_a = root
+            .join("a-peer-cache.kad-record-store.pulse-received");
+        let pulse_deadline = std::time::Instant::now() + Duration::from_secs(45);
+        let first_received_sequence = loop {
+            let received = fs::read(&received_path_a)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<HashMap<String, (u64, u64)>>(&bytes).ok())
+                .unwrap_or_default();
+            if let Some((sequence, _)) = received.get(&status_b.peer_id) {
+                break *sequence;
+            }
+            assert!(
+                std::time::Instant::now() < pulse_deadline,
+                "node A must durably receive node B's signed Gossipsub pulse"
+            );
+            thread::sleep(Duration::from_millis(100));
+        };
+
         assert_ne!(
             status_b.peer_id, node_a.status().peer_id,
             "independent Ed25519 seeds must produce distinct libp2p identities"
@@ -1973,6 +1992,26 @@ mod tests {
             node_a.status().active_connections > 0,
             "node A must reconnect to B after B restarts"
         );
+
+        // B's transmitter sequence and A's replay state both survive restart.
+        let pulse_recovery_deadline = std::time::Instant::now() + Duration::from_secs(45);
+        loop {
+            let received = fs::read(&received_path_a)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<HashMap<String, (u64, u64)>>(&bytes).ok())
+                .unwrap_or_default();
+            if received
+                .get(&status_b.peer_id)
+                .is_some_and(|(sequence, _)| *sequence > first_received_sequence)
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < pulse_recovery_deadline,
+                "node A must receive a newer B pulse after B restarts; replay state must persist"
+            );
+            thread::sleep(Duration::from_millis(100));
+        }
 
         node_a.stop_node().unwrap();
         node_b.stop_node().unwrap();
