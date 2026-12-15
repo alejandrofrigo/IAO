@@ -52,3 +52,13 @@ def test_pulse_uses_libp2p_peer_id_and_versioned_fixed_ttl():
     assert pulse["ttl_seconds"] == 90
     assert pulse["peer_id"].startswith("12D3Koo")
     assert verify_pulse(pulse, now=1010)["peer_id"] == pulse["peer_id"]
+
+
+def test_pulse_must_match_authenticated_transport_peer():
+    key = Ed25519PrivateKey.generate()
+    pulse = create_pulse(key, 1, timestamp=1000)
+    with pytest.raises(ValueError, match="PULSE_TRANSPORT_IDENTITY_MISMATCH"):
+        verify_pulse(pulse, now=1001, authenticated_source="12D3KooWwrong")
+    assert verify_pulse(
+        pulse, now=1001, authenticated_source=pulse["peer_id"]
+    )["peer_id"] == pulse["peer_id"]
