@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -45,12 +46,35 @@ _federation_node = None
 _federation_lock = threading.Lock()
 _federation_worker_status = {"autojoin": False, "discovery": False, "external_network": False}
 _service_lock = threading.Lock()
+_payment_attempts: dict[str, list[float]] = {}
+_payment_attempts_lock = threading.Lock()
+
+
+def _allow_public_payment_attempt(peer: str) -> bool:
+    """Allow at most three checkout creations per socket peer in a rolling minute."""
+    now = time.monotonic()
+    with _payment_attempts_lock:
+        attempts = [stamp for stamp in _payment_attempts.get(peer, []) if now - stamp < 60]
+        if len(attempts) >= 3:
+            _payment_attempts[peer] = attempts
+            return False
+        attempts.append(now)
+        _payment_attempts[peer] = attempts
+        if len(_payment_attempts) > 2048:
+            for key in list(_payment_attempts):
+                fresh = [stamp for stamp in _payment_attempts[key] if now - stamp < 60]
+                if fresh:
+                    _payment_attempts[key] = fresh
+                else:
+                    _payment_attempts.pop(key, None)
+        return True
+
 
 _allowed_origins = [
     item.strip().rstrip("/")
     for item in os.environ.get(
         "IAO_CORS_ORIGINS",
-        "",
+        "https://alejandrofrigo.github.io",
     ).split(",")
     if item.strip()
 ]
@@ -1174,37 +1198,26 @@ async def review_customer_service_request(request_id: str, request: Request):
 
 @app.post("/v1/payments/binance/order")
 async def create_binance_payment_order(request: Request):
-    """Operator-authorized customer checkout creation; no trading or withdrawal scope."""
+    """Public catalog checkout; price and product details are server-controlled."""
+    data = await _device_json(request)
+    if not isinstance(data, dict) or set(data) != {"product_id"}:
+        return _federation_json(400, {"error": "INVALID_PAYMENT_ORDER"})
+    product_id = data.get("product_id")
+    if not isinstance(product_id, str):
+        return _federation_json(400, {"error": "INVALID_PAYMENT_ORDER"})
+    peer = request.client.host if request.client and request.client.host else "unknown"
+    if not _allow_public_payment_attempt(peer):
+        return _federation_json(429, {"error": "RATE_LIMITED"})
     try:
-        service = _get_service()
-        principal = service._auth(dict(request.headers))
-        if not principal.subject.startswith("operator:"):
-            return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
-        data = await _device_json(request)
-        if not isinstance(data, dict):
-            return _federation_json(400, {"error": "INVALID_PAYMENT_ORDER"})
-        amount = data.get("amount")
-        product_name = data.get("product_name")
-        detail = data.get("product_detail", "")
-        if (not isinstance(amount, str) or not isinstance(product_name, str)
-                or not isinstance(detail, str) or len(product_name) > 120
-                or len(detail) > 240):
-            return _federation_json(400, {"error": "INVALID_PAYMENT_ORDER"})
-        from omega.binance_pay import create_order
-        result = create_order(amount, product_name, detail)
-        service.store.audit(
-            principal.subject, "BINANCE_PAY_ORDER_CREATED",
-            result["merchant_trade_no"], amount=result["amount"],
-            currency=result["currency"], prepay_id=result["prepay_id"],
-        )
+        from omega.binance_pay import create_catalog_order
+        result = create_catalog_order(product_id)
         return _federation_json(201, result)
-    except ApiError as exc:
-        return _federation_json(exc.status, {"error": exc.code})
     except Exception as exc:
         from omega.binance_pay import BinancePayError
         if isinstance(exc, BinancePayError):
-            return _federation_json(503 if str(exc).startswith("BINANCE_PAY_") else 400,
-                                    {"error": str(exc)})
+            code = str(exc)
+            status = 503 if code.startswith("BINANCE_PAY_") or code == "PAYMENT_PRODUCT_NOT_PRICED" else 400
+            return _federation_json(status, {"error": code})
         return _federation_json(503, {"error": "BINANCE_PAY_ORDER_UNAVAILABLE"})
 
 
