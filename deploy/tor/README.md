@@ -99,12 +99,20 @@ have a reachable address and advertise it through libp2p before reservations
 can be used. The Tor-only loopback profile does not by itself prove a public
 relay endpoint or relay reservation.
 
-Kademlia provider/routing state currently uses an in-memory store. A node
-revalidates its own local signed shard inventory and republishes provider hints
-after restart, but this is not a durable global DHT. The encrypted shard bytes
-remain in the node's persistent local store; the DHT carries discovery hints,
-not shard payloads. Do not treat a provider hint as proof that a replica still
-exists: fetch the shard and verify its signed receipt and ciphertext digest.
+Each node uses its own crash-safe, bounded Kademlia RecordStore
+(`DurableRecordStore`) persisted below its configured state directory. The
+store persists regular records and provider leases, validates recovered keys,
+values, publisher PeerIDs and provider addresses, expires stale records, and
+enforces per-record, entry-count, fan-out and total-snapshot limits. Writes use
+a temporary file, fsync and atomic rename. The DHT is still federated rather
+than global-centralized: every peer owns its local durable store and Kademlia
+replicates records between connected peers. After restart, the local records
+survive, while routing state must be rebuilt from authenticated bootstrap hints
+and peer discovery. This is not evidence that public peers are currently
+connected or that a worldwide mesh exists. The encrypted shard bytes remain in
+the node's persistent local store; provider records are discovery hints, not
+proof that a replica is still available. Fetch the shard and verify its signed
+receipt and ciphertext digest before treating it as a confirmed replica.
 
 ## Qualification boundaries
 
