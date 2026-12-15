@@ -1915,6 +1915,48 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&descriptor).unwrap();
         assert_eq!(parsed["peer_id"].as_str(), Some(status_b.peer_id.as_str()));
 
+        assert_ne!(
+            status_b.peer_id, node_a.status().peer_id,
+            "independent Ed25519 seeds must produce distinct libp2p identities"
+        );
+        let reverse_deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while node_b.status().active_connections == 0
+            && std::time::Instant::now() < reverse_deadline
+        {
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            node_b.status().active_connections > 0,
+            "the established libp2p session must be visible from both nodes"
+        );
+
+        // Restart B with the same persisted identity and DHT/peer-cache paths.
+        node_b.stop_node().unwrap();
+        let restarted_b = node_b.start_node().expect("node B restarts from durable state");
+        assert_eq!(
+            restarted_b.peer_id, status_b.peer_id,
+            "restart must preserve the Ed25519-derived libp2p PeerId"
+        );
+        let restarted_tcp = restarted_b
+            .listen_address
+            .split(" ; ")
+            .find(|address| address.contains("/tcp/"))
+            .expect("restarted node publishes TCP listener")
+            .replace("/ip4/0.0.0.0/", "/ip4/127.0.0.1/");
+        node_a
+            .bootstrap_peer(format!("{restarted_tcp}/p2p/{}", restarted_b.peer_id))
+            .expect("node A reconnects to restarted node B");
+        let recovery_deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while node_a.status().active_connections == 0
+            && std::time::Instant::now() < recovery_deadline
+        {
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            node_a.status().active_connections > 0,
+            "node A must reconnect to B after B restarts"
+        );
+
         node_a.stop_node().unwrap();
         node_b.stop_node().unwrap();
         let _ = fs::remove_dir_all(root);
