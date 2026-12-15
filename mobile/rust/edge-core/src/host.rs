@@ -1907,7 +1907,10 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         }
         assert!(
-            node_a.status().connected_peer_ids.contains(&status_b.peer_id),
+            node_a
+                .status()
+                .connected_peer_ids
+                .contains(&status_b.peer_id),
             "libp2p connection to the intended authenticated peer must be established"
         );
 
@@ -2006,7 +2009,10 @@ mod tests {
             thread::sleep(Duration::from_millis(25));
         }
         assert!(
-            node_a.status().connected_peer_ids.contains(&status_b.peer_id),
+            node_a
+                .status()
+                .connected_peer_ids
+                .contains(&status_b.peer_id),
             "node A must reconnect to the same authenticated B PeerID after B restarts"
         );
 
