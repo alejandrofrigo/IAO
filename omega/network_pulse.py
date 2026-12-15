@@ -80,6 +80,7 @@ def verify_pulse(
     *,
     now: float | None = None,
     max_clock_skew_seconds: int = MAX_CLOCK_SKEW_SECONDS,
+    authenticated_source: str | None = None,
 ) -> dict[str, Any]:
     """Verify identity binding, signature, timestamp and bounded liveness TTL."""
     if not isinstance(envelope, dict) or set(envelope) != {
@@ -91,6 +92,8 @@ def verify_pulse(
     )}
     if body["schema"] != "iaogpt-network-pulse" or body["version"] != 1:
         raise ValueError("UNSUPPORTED_PULSE_SCHEMA")
+    if authenticated_source is not None and body["peer_id"] != authenticated_source:
+        raise ValueError("PULSE_TRANSPORT_IDENTITY_MISMATCH")
     sequence, stamp, ttl = body["sequence"], body["timestamp"], body["ttl_seconds"]
     if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
         raise ValueError("INVALID_PULSE_SEQUENCE")
@@ -143,8 +146,14 @@ class PulseStore:
         db.execute("PRAGMA journal_mode=WAL")
         return db
 
-    def accept(self, envelope: dict[str, Any], *, now: float | None = None) -> dict[str, Any]:
-        verified = verify_pulse(envelope, now=now)
+    def accept(
+        self,
+        envelope: dict[str, Any],
+        *,
+        now: float | None = None,
+        authenticated_source: str | None = None,
+    ) -> dict[str, Any]:
+        verified = verify_pulse(envelope, now=now, authenticated_source=authenticated_source)
         current = time.time() if now is None else now
         with self._connect() as db:
             row = db.execute(
