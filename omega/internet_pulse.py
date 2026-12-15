@@ -121,7 +121,7 @@ class InternetPulse:
                     )
             self._stop.wait(self._interval)
 
-    def stop(self, timeout: float = 5.0) -> None:
+    def stop(self, timeout: float = 10.0) -> None:
         self._stop.set()
         thread = self._thread
         if thread is not None:
