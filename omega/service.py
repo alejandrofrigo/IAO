@@ -58,6 +58,7 @@ class OmegaService:
 
         self._hits: dict[str, deque[float]] = defaultdict(deque)
         self._public_hits: dict[str, deque[float]] = defaultdict(deque)
+        self._payment_order_hits: dict[str, deque[float]] = defaultdict(deque)
         self._operator_bootstrap_hits: deque[float] = deque()
         self._operator_bootstrap_status_hits: deque[float] = deque()
         self._operator_login_hits: deque[float] = deque()
@@ -214,6 +215,84 @@ class OmegaService:
                     "tools": sorted(self.registry.names()),
                 },
             }
+        if method == "POST" and p == "/v1/payments/binance/order":
+            # Public checkout is limited per socket peer; the HTTP server owns this header.
+            client = headers.get("x-omega-client-ip", "unknown")[:64]
+            now = self.clock()
+            with self._rl:
+                q = self._payment_order_hits[client]
+                while q and q[0] < now - 60:
+                    q.popleft()
+                limited = len(q) >= 3
+                if not limited:
+                    q.append(now)
+            if limited:
+                self.store.audit("anonymous", "BINANCE_CHECKOUT_DENIED", "payment_order",
+                                 decision="DENY", reason="RATE_LIMITED")
+                raise ApiError(429, "RATE_LIMITED")
+            data = self._json(body)
+            if set(data) != {"product_id"} or not isinstance(data.get("product_id"), str):
+                raise ApiError(400, "INVALID_PAYMENT_PRODUCT")
+            products = {
+                "repo_audit": ("IAOGPT repository audit", "Technical repository audit and evidence report",
+                               "IAO_BINANCE_PRICE_REPO_AUDIT_USDT"),
+                "api_testing": ("IAOGPT API testing", "Authorized API test suite and reproducible report",
+                                "IAO_BINANCE_PRICE_API_TESTING_USDT"),
+                "csv_cleaning": ("IAOGPT CSV cleaning", "CSV cleanup and transformation summary",
+                                 "IAO_BINANCE_PRICE_CSV_CLEANING_USDT"),
+            }
+            product = products.get(data["product_id"])
+            if product is None:
+                raise ApiError(404, "PAYMENT_PRODUCT_NOT_FOUND")
+            amount = os.environ.get(product[2], "").strip()
+            if not amount:
+                raise ApiError(503, "PAYMENT_PRODUCT_NOT_PRICED")
+            try:
+                from decimal import Decimal, InvalidOperation
+                price = Decimal(amount)
+            except (InvalidOperation, ValueError):
+                raise ApiError(503, "PAYMENT_PRODUCT_PRICE_INVALID") from None
+            if not price.is_finite() or price <= 0 or price.as_tuple().exponent < -8:
+                raise ApiError(503, "PAYMENT_PRODUCT_PRICE_INVALID")
+            from omega import binance_pay
+            try:
+                order = binance_pay.create_order(format(price, "f"), product[0], product[1])
+            except binance_pay.BinancePayError as exc:
+                self.store.audit("anonymous", "BINANCE_CHECKOUT_FAILED", data["product_id"],
+                                 decision="DENY", reason=str(exc)[:96])
+                raise ApiError(503, str(exc)) from None
+            self.store.audit("anonymous", "BINANCE_CHECKOUT_CREATED",
+                             str(order.get("merchant_trade_no", "unknown")),
+                             decision="ALLOW", product_id=data["product_id"],
+                             amount=order.get("amount"), currency=order.get("currency"))
+            return 201, {
+                "state": order.get("state", "PENDING"),
+                "merchant_trade_no": order.get("merchant_trade_no"),
+                "amount": order.get("amount"),
+                "currency": order.get("currency"),
+                "checkout_url": order.get("checkout_url"),
+                "expires_at_ms": order.get("expires_at_ms"),
+            }
+
+        if method == "POST" and p == "/v1/payments/binance/webhook":
+            from omega import binance_pay
+            try:
+                notification = binance_pay.verify_notification(body, headers)
+                accepted = binance_pay.accept_notification(notification)
+            except binance_pay.BinancePayError as exc:
+                self.store.audit(
+                    "binance_pay", "BINANCE_PAY_WEBHOOK_REJECTED", "payment_webhook",
+                    decision="DENY", reason=str(exc)[:96],
+                )
+                raise ApiError(400, str(exc)) from None
+            self.store.audit(
+                "binance_pay", "BINANCE_PAY_WEBHOOK_ACCEPTED",
+                str(accepted.get("merchant_trade_no", "notification")),
+                decision="ALLOW", state=accepted.get("state"),
+                transfer_state=(accepted.get("transfer") or {}).get("state"),
+            )
+            return 200, {"returnCode": "SUCCESS", "returnMessage": None}
+
         if method == "POST" and p == "/v1/operator/bootstrap/status":
             if self.operator_identity_authority is None or self.device_authority is None:
                 raise ApiError(503, "OPERATOR_BOOTSTRAP_UNAVAILABLE")

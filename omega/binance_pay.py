@@ -108,7 +108,17 @@ def _post_api(path: str, payload: dict[str, Any], secret: str, cert_sn: str) -> 
         raise BinancePayError("BINANCE_PAY_UPSTREAM_UNAVAILABLE") from None
     if not isinstance(result, dict):
         raise BinancePayError("BINANCE_PAY_INVALID_RESPONSE")
-    if result.get("status") != "SUCCESS" or result.get("code") != "000000":
+    status = result.get("status")
+    code = result.get("code")
+    # Binance may acknowledge a repeated idempotent wallet transfer with
+    # REPEAT_REQ_SUCCESS / 000001 and return the original transfer result.
+    # Preserve the response so the caller can validate the original tranId,
+    # amount, currency and transferType before recording success.
+    if not (
+        (status == "SUCCESS" and code == "000000")
+        or (status == "REPEAT_REQ_SUCCESS" and code == "000001"
+            and isinstance(result.get("data"), dict))
+    ):
         raise BinancePayError("BINANCE_PAY_UPSTREAM_REJECTED")
     return result
 
@@ -334,7 +344,14 @@ def accept_notification(payload: dict[str, Any]) -> dict[str, Any]:
                    WHERE merchant_trade_no=? AND state='PENDING'""",
                 (int(time.time()), str(transaction_id or "")[:64], trade_no),
             )
-    return {"accepted": True, "state": "PAID", "merchant_trade_no": trade_no}
+    payout = None
+    if os.environ.get("BINANCE_PAY_AUTO_PAYOUT_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}:
+        from omega.binance_payout import payout_paid_payment_to_owner
+        payout = payout_paid_payment_to_owner(trade_no)
+    result = {"accepted": True, "state": "PAID", "merchant_trade_no": trade_no}
+    if payout is not None:
+        result["payout"] = payout
+    return result
 
 
 def reconcile_payment(trade_no: str) -> dict[str, Any] | None:
@@ -369,7 +386,11 @@ def reconcile_payment(trade_no: str) -> dict[str, Any] | None:
                    WHERE merchant_trade_no=? AND state='PENDING'""",
                 (int(time.time()), str(remote.get("transactionId") or "")[:64], trade_no),
             )
-        return get_payment(trade_no)
+        refreshed = get_payment(trade_no)
+        if os.environ.get("BINANCE_PAY_AUTO_PAYOUT_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}:
+            from omega.binance_payout import payout_paid_payment_to_owner
+            payout_paid_payment_to_owner(trade_no)
+        return refreshed
     return local
 
 
