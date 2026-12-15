@@ -2000,7 +2000,9 @@ mod tests {
         loop {
             let received = fs::read(&received_path_a)
                 .ok()
-                .and_then(|bytes| serde_json::from_slice::<HashMap<String, (u64, u64)>>(&bytes).ok())
+                .and_then(|bytes| {
+                    serde_json::from_slice::<HashMap<String, (u64, u64)>>(&bytes).ok()
+                })
                 .unwrap_or_default();
             if received
                 .get(&status_b.peer_id)
