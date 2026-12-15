@@ -17,7 +17,7 @@ use crate::{
 };
 use futures::StreamExt;
 use libp2p::{
-    autonat, dcutr, identify, identity, kad, mdns, noise, ping, relay, request_response,
+    autonat, dcutr, gossipsub, identify, identity, kad, mdns, noise, ping, relay, request_response,
     swarm::{NetworkBehaviour, SwarmEvent},
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
@@ -30,6 +30,7 @@ struct EdgeBehaviour {
     identify: identify::Behaviour,
     mdns: mdns::tokio::Behaviour,
     ping: ping::Behaviour,
+    gossipsub: gossipsub::Behaviour,
     edge: request_response::Behaviour<EdgeCodec>,
     dht: kad::Behaviour<DurableRecordStore>,
     relay_client: relay::client::Behaviour,
@@ -1114,6 +1115,17 @@ fn build_swarm(
                 .set_provider_record_ttl(Some(DHT_RECORD_TTL))
                 .set_provider_publication_interval(Some(DHT_PROVIDER_PUBLICATION_INTERVAL));
             let mut dht = kad::Behaviour::with_config(local_peer_id, record_store, dht_config);
+            let pulse_topic = gossipsub::IdentTopic::new(crate::pulse::PULSE_TOPIC);
+            let pulse_config = gossipsub::ConfigBuilder::default()
+                .heartbeat_interval(Duration::from_secs(10))
+                .build()
+                .expect("valid gossipsub pulse configuration");
+            let mut pulse = gossipsub::Behaviour::new(
+                gossipsub::MessageAuthenticity::Signed(key.clone()),
+                pulse_config,
+            )
+            .expect("local libp2p identity must sign gossipsub messages");
+            let _ = pulse.subscribe(&pulse_topic);
 
             // Only the separately operated server-node binary participates as
             // a DHT server. Mobile devices remain in libp2p's automatic/client
@@ -1130,6 +1142,7 @@ fn build_swarm(
                 )),
                 mdns,
                 ping: ping::Behaviour::default(),
+                gossipsub: pulse,
                 dht,
                 relay_client,
                 #[cfg(feature = "server-node")]
@@ -1162,6 +1175,7 @@ async fn run_swarm(
     peer_cache_path: Option<PathBuf>,
     dht_store_path: PathBuf,
 ) {
+    let pulse_sequence_path = dht_store_path.with_extension("pulse-sequence");
     let mut swarm = match build_swarm(identity_seed.to_vec(), dht_store_path) {
         Ok(swarm) => swarm,
         Err(_) => {
@@ -1338,6 +1352,9 @@ async fn run_swarm(
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
     let mut bootstrap_retry_tick = tokio::time::interval(Duration::from_secs(5 * 60));
     let mut reannounce_tick = tokio::time::interval(Duration::from_secs(12 * 60 * 60));
+    let mut pulse_tick = tokio::time::interval(Duration::from_secs(20));
+    let mut received_pulses: HashMap<String, u64> = HashMap::new();
+    let pulse_topic = gossipsub::IdentTopic::new(crate::pulse::PULSE_TOPIC);
 
     loop {
         tokio::select! {
@@ -1346,6 +1363,24 @@ async fn run_swarm(
                     if let Ok(address) = Multiaddr::from_str(cached) { let _ = swarm.dial(address); }
                 }
                 let _ = swarm.behaviour_mut().dht.bootstrap();
+            }
+            _ = pulse_tick.tick() => {
+                // Fire-and-forget: sequence persistence and publish are local,
+                // non-blocking operations. No peer response/ACK is awaited.
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                match crate::pulse::next_sequence(&pulse_sequence_path) {
+                    Ok(sequence) => {
+                        let payload = crate::pulse::encode_payload(&peer_id, sequence, now);
+                        match swarm.behaviour_mut().gossipsub.publish(pulse_topic.clone(), payload) {
+                            Ok(message_id) => eprintln!("IAOGPT_PULSE_QUEUED sequence={sequence} message_id={message_id}"),
+                            Err(error) => eprintln!("IAOGPT_PULSE_NOT_QUEUED sequence={sequence} reason={error}"),
+                        }
+                    }
+                    Err(error) => eprintln!("IAOGPT_PULSE_SEQUENCE_ERROR reason={}", error.kind()),
+                }
             }
             _ = reannounce_tick.tick() => {
                 let config = storage.lock().ok().and_then(|guard| guard.clone());
@@ -1425,6 +1460,26 @@ async fn run_swarm(
             }
             event = swarm.select_next_some() => {
                 match event {
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Gossipsub(gossipsub::Event::Message { message, .. })) => {
+                        // Gossipsub's Signed authenticity verifies the libp2p
+                        // Ed25519 source. Validate payload identity, TTL and replay
+                        // sequence locally; this receive path sends no ACK.
+                        if let Some(source) = message.source {
+                            let source_id = source.to_string();
+                            let now = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_secs();
+                            if crate::pulse::accept_payload(
+                                &message.data,
+                                &source_id,
+                                now,
+                                &mut received_pulses,
+                            ) {
+                                eprintln!("IAOGPT_PULSE_RECEIVED peer_id={source_id}");
+                            }
+                        }
+                    }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Mdns(mdns::Event::Discovered(peers))) => {
                         // LAN discovery is active only while the owner has explicitly started
                         // the network-only node. mDNS hints are never persisted or trusted:
