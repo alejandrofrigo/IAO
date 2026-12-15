@@ -89,19 +89,43 @@ def _query(request_id: str, expected: dict[str, Any]) -> dict[str, Any] | None:
     if len(matched) != 1:
         raise binance_pay.BinancePayError("BINANCE_PAYOUT_QUERY_ID_MISMATCH")
     item = matched[0]
-    if (str(item.get("receiver", "")).lower() != expected["recipient"]
-            or str(item.get("receiveType", "")).upper() != "EMAIL"
-            or str(item.get("transferMethod", "")).upper() != "SPOT_WALLET"
-            or str(item.get("currency", expected["currency"])).upper() != expected["currency"]
-            or Decimal(str(item.get("amount", item.get("transferAmount", "0")))) != Decimal(expected["amount"])):
+    raw_amount = item.get("amount")
+    if raw_amount is None:
+        raw_amount = item.get("transferAmount")
+    raw_currency = item.get("currency")
+    raw_status = item.get("status")
+    if (not isinstance(item.get("receiver"), str)
+            or not isinstance(item.get("receiveType"), str)
+            or not isinstance(item.get("transferMethod"), str)
+            or not isinstance(raw_currency, str)
+            or raw_amount is None
+            or not isinstance(raw_status, str)):
+        raise binance_pay.BinancePayError("BINANCE_PAYOUT_QUERY_FIELDS_MISSING")
+    try:
+        queried_amount = Decimal(str(raw_amount))
+        expected_amount = Decimal(expected["amount"])
+    except Exception:
+        raise binance_pay.BinancePayError("BINANCE_PAYOUT_QUERY_AMOUNT_INVALID") from None
+    if (item["receiver"].lower() != expected["recipient"]
+            or item["receiveType"].upper() != "EMAIL"
+            or item["transferMethod"].upper() != "SPOT_WALLET"
+            or raw_currency.upper() != expected["currency"]
+            or queried_amount != expected_amount):
         raise binance_pay.BinancePayError("BINANCE_PAYOUT_QUERY_MISMATCH")
-    item_status = str(item.get("status", batch_status)).upper()
-    if item_status in {"SUCCESS", "PROCESSING", "ACCEPTED", "FAILED", "CANCELED"}:
-        state = item_status
-    elif batch_status in {"SUCCESS", "PROCESSING", "ACCEPTED", "FAILED", "CANCELED", "PART_SUCCESS"}:
-        state = batch_status
-    else:
+    item_status = raw_status.upper()
+    allowed = {"SUCCESS", "PROCESSING", "ACCEPTED", "FAILED", "CANCELED"}
+    if item_status not in allowed:
         raise binance_pay.BinancePayError("BINANCE_PAYOUT_QUERY_STATE_INVALID")
+    if batch_status not in allowed | {"PART_SUCCESS"}:
+        raise binance_pay.BinancePayError("BINANCE_PAYOUT_QUERY_BATCH_STATE_INVALID")
+    # For a single-recipient batch, completion requires BOTH levels to agree.
+    # PART_SUCCESS is never treated as a completed payout.
+    if item_status == "SUCCESS" and batch_status != "SUCCESS":
+        state = "PART_SUCCESS" if batch_status == "PART_SUCCESS" else "PROCESSING"
+    elif batch_status == "SUCCESS" and item_status != "SUCCESS":
+        state = item_status
+    else:
+        state = item_status
     return _save(request_id, expected["merchant_trade_no"], expected["recipient"],
                  expected["amount"], expected["currency"], state, data)
 
@@ -128,7 +152,7 @@ def payout_paid_payment_to_owner(merchant_trade_no: str) -> dict[str, Any]:
     if existing:
         if any(existing[key] != expected[key] for key in ("merchant_trade_no", "recipient", "amount", "currency")):
             raise binance_pay.BinancePayError("BINANCE_PAYOUT_IDEMPOTENCY_CONFLICT")
-        if existing["state"] in {"SUCCESS", "FAILED", "CANCELED", "PART_SUCCESS"}:
+        if existing["state"] in {"SUCCESS", "FAILED", "CANCELED"}:
             return existing
         try:
             return _query(request_id, expected) or existing
