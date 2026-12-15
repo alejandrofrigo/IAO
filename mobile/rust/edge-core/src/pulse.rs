@@ -10,6 +10,13 @@ pub const PULSE_TOPIC: &str = "iaogpt/network-pulse/1";
 pub const PULSE_TTL_SECONDS: u64 = 90;
 pub const PULSE_MAX_CLOCK_SKEW_SECONDS: u64 = 30;
 pub const PULSE_MAX_TRACKED_PEERS: usize = 4096;
+pub const PULSE_RECEIVED_STATE_MAX_BYTES: u64 = 1_048_576;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ReceivedSequence {
+    sequence: u64,
+    last_seen: u64,
+}
 
 /// Persist and advance a per-node sequence before each transmission attempt.
 /// A failed/no-peer publish still consumes the sequence, preventing reuse.
@@ -99,33 +106,47 @@ pub fn accept_payload_durable(
     now: u64,
     path: &Path,
 ) -> io::Result<bool> {
-    let mut latest: HashMap<String, u64> = match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
-            io::Error::new(ErrorKind::InvalidData, "PULSE_RECEIVE_STATE_CORRUPT")
-        })?,
+    let mut received: HashMap<String, ReceivedSequence> = match fs::metadata(path) {
+        Ok(metadata) => {
+            if metadata.len() > PULSE_RECEIVED_STATE_MAX_BYTES {
+                return Err(io::Error::new(ErrorKind::InvalidData, "PULSE_RECEIVE_STATE_TOO_LARGE"));
+            }
+            let bytes = fs::read(path)?;
+            serde_json::from_slice(&bytes).map_err(|_| {
+                io::Error::new(ErrorKind::InvalidData, "PULSE_RECEIVE_STATE_CORRUPT")
+            })?
+        }
         Err(error) if error.kind() == ErrorKind::NotFound => HashMap::new(),
         Err(error) => return Err(error),
     };
-    if !latest.contains_key(authenticated_source) && latest.len() >= PULSE_MAX_TRACKED_PEERS {
+    received.retain(|_, state| now.saturating_sub(state.last_seen) <= PULSE_TTL_SECONDS);
+    if !received.contains_key(authenticated_source) && received.len() >= PULSE_MAX_TRACKED_PEERS {
         return Ok(false);
     }
+    let mut latest: HashMap<String, u64> = received
+        .iter()
+        .map(|(peer, state)| (peer.clone(), state.sequence))
+        .collect();
     if !accept_payload(data, authenticated_source, now, &mut latest) {
         return Ok(false);
     }
+    let sequence = *latest.get(authenticated_source).expect("accepted source has sequence");
+    received.insert(authenticated_source.to_owned(), ReceivedSequence { sequence, last_seen: now });
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let bytes = serde_json::to_vec(&latest)
+    let bytes = serde_json::to_vec(&received)
         .map_err(|_| io::Error::new(ErrorKind::InvalidData, "PULSE_RECEIVE_STATE_ENCODE_FAILED"))?;
+    if bytes.len() as u64 > PULSE_RECEIVED_STATE_MAX_BYTES {
+        return Err(io::Error::new(ErrorKind::InvalidData, "PULSE_RECEIVE_STATE_TOO_LARGE"));
+    }
     let temp = path.with_extension(format!("receive-tmp-{}", std::process::id()));
     let mut file = fs::File::create(&temp)?;
     file.write_all(&bytes)?;
     file.sync_all()?;
     fs::rename(&temp, path)?;
     if let Some(parent) = path.parent() {
-        if let Ok(directory) = fs::File::open(parent) {
-            directory.sync_all()?;
-        }
+        fs::File::open(parent)?.sync_all()?;
     }
     Ok(true)
 }
@@ -187,7 +208,7 @@ mod tests {
         let path = dir.join("received.json");
         let mut seeded = HashMap::new();
         for index in 0..PULSE_MAX_TRACKED_PEERS {
-            seeded.insert(format!("peer-{index}"), 1_u64);
+            seeded.insert(format!("peer-{index}"), ReceivedSequence { sequence: 1, last_seen: 100 });
         }
         fs::create_dir_all(&dir).unwrap();
         fs::write(&path, serde_json::to_vec(&seeded).unwrap()).unwrap();
