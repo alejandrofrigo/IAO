@@ -1920,21 +1920,20 @@ mod tests {
         let reverse_descriptor = node_b
             .authenticate_peer_identity(
                 node_a.status().peer_id.clone(),
-                crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned()).unwrap(),
+                crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned())
+                    .unwrap(),
                 reverse_nonce,
                 now,
             )
             .expect("node B authenticates node A over the same live transport");
-        let reverse_parsed: serde_json::Value =
-            serde_json::from_str(&reverse_descriptor).unwrap();
+        let reverse_parsed: serde_json::Value = serde_json::from_str(&reverse_descriptor).unwrap();
         assert_eq!(
             reverse_parsed["peer_id"].as_str(),
             Some(node_a.status().peer_id.as_str())
         );
 
         // Verify a real signed Gossipsub pulse crosses the live two-node Swarm.
-        let received_path_a = root
-            .join("a-peer-cache.kad-record-store.pulse-received");
+        let received_path_a = root.join("a-peer-cache.kad-record-store.pulse-received");
         let pulse_deadline = std::time::Instant::now() + Duration::from_secs(45);
         let first_received_sequence = loop {
             let received = fs::read(&received_path_a)
@@ -1954,7 +1953,8 @@ mod tests {
         };
 
         assert_ne!(
-            status_b.peer_id, node_a.status().peer_id,
+            status_b.peer_id,
+            node_a.status().peer_id,
             "independent Ed25519 seeds must produce distinct libp2p identities"
         );
         let reverse_deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -1970,7 +1970,9 @@ mod tests {
 
         // Restart B with the same persisted identity and DHT/peer-cache paths.
         node_b.stop_node().unwrap();
-        let restarted_b = node_b.start_node().expect("node B restarts from durable state");
+        let restarted_b = node_b
+            .start_node()
+            .expect("node B restarts from durable state");
         assert_eq!(
             restarted_b.peer_id, status_b.peer_id,
             "restart must preserve the Ed25519-derived libp2p PeerId"
