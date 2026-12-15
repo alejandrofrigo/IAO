@@ -121,3 +121,46 @@ def test_payout_disabled_by_default(monkeypatch, tmp_path):
     _configure(monkeypatch, tmp_path)
     monkeypatch.delenv("BINANCE_PAY_AUTO_PAYOUT_ENABLED", raising=False)
     assert binance_payout.payout_paid_payment_to_owner("z" * 32) == {"state": "DISABLED"}
+
+
+def test_partial_batch_success_is_not_reported_as_completed(monkeypatch, tmp_path):
+    _configure(monkeypatch, tmp_path)
+    trade_no = _paid_order()
+    binance_payout._save(trade_no, trade_no, "alejandrofrigo@gmail.com",
+                         "12.50", "USDT", "SUBMITTING")
+
+    def fake_post(path, payload, *_):
+        assert path == binance_payout.QUERY_PATH
+        return {"status": "SUCCESS", "code": "000000", "data": {
+            "requestId": trade_no, "batchStatus": "PART_SUCCESS",
+            "transferDetailList": [{
+                "merchantSendId": trade_no, "receiver": "alejandrofrigo@gmail.com",
+                "receiveType": "EMAIL", "transferMethod": "SPOT_WALLET",
+                "currency": "USDT", "amount": "12.50", "status": "SUCCESS",
+            }],
+        }}
+
+    monkeypatch.setattr(binance_pay, "_post_api", fake_post)
+    result = binance_payout.payout_paid_payment_to_owner(trade_no)
+    assert result["state"] == "PART_SUCCESS"
+
+
+def test_missing_currency_in_payout_query_fails_closed(monkeypatch, tmp_path):
+    _configure(monkeypatch, tmp_path)
+    trade_no = _paid_order()
+    binance_payout._save(trade_no, trade_no, "alejandrofrigo@gmail.com",
+                         "12.50", "USDT", "SUBMITTING")
+
+    def fake_post(path, payload, *_):
+        return {"status": "SUCCESS", "code": "000000", "data": {
+            "requestId": trade_no, "batchStatus": "SUCCESS",
+            "transferDetailList": [{
+                "merchantSendId": trade_no, "receiver": "alejandrofrigo@gmail.com",
+                "receiveType": "EMAIL", "transferMethod": "SPOT_WALLET",
+                "amount": "12.50", "status": "SUCCESS",
+            }],
+        }}
+
+    monkeypatch.setattr(binance_pay, "_post_api", fake_post)
+    result = binance_payout.payout_paid_payment_to_owner(trade_no)
+    assert result["state"] == "QUERY_REQUIRED"
