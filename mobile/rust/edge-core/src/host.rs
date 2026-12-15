@@ -856,7 +856,6 @@ fn automatic_peer_hello() -> Option<(String, String, serde_json::Value)> {
     Some((network_id, nonce, request))
 }
 
-
 /// Application messages are accepted only after the peer proves its identity.
 /// The hello itself is the sole unauthenticated message and carries no authority.
 fn may_process_peer_request(
