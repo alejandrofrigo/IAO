@@ -1176,6 +1176,7 @@ async fn run_swarm(
     dht_store_path: PathBuf,
 ) {
     let pulse_sequence_path = dht_store_path.with_extension("pulse-sequence");
+    let pulse_received_path = dht_store_path.with_extension("pulse-received");
     let mut swarm = match build_swarm(identity_seed.to_vec(), dht_store_path) {
         Ok(swarm) => swarm,
         Err(_) => {
@@ -1353,7 +1354,6 @@ async fn run_swarm(
     let mut bootstrap_retry_tick = tokio::time::interval(Duration::from_secs(5 * 60));
     let mut reannounce_tick = tokio::time::interval(Duration::from_secs(12 * 60 * 60));
     let mut pulse_tick = tokio::time::interval(Duration::from_secs(20));
-    let mut received_pulses: HashMap<String, u64> = HashMap::new();
     let pulse_topic = gossipsub::IdentTopic::new(crate::pulse::PULSE_TOPIC);
 
     loop {
@@ -1470,13 +1470,18 @@ async fn run_swarm(
                                 .duration_since(std::time::UNIX_EPOCH)
                                 .unwrap_or_default()
                                 .as_secs();
-                            if crate::pulse::accept_payload(
+                            match crate::pulse::accept_payload_durable(
                                 &message.data,
                                 &source_id,
                                 now,
-                                &mut received_pulses,
+                                &pulse_received_path,
                             ) {
-                                eprintln!("IAOGPT_PULSE_RECEIVED peer_id={source_id}");
+                                Ok(true) => eprintln!("IAOGPT_PULSE_RECEIVED peer_id={source_id}"),
+                                Ok(false) => {}
+                                Err(error) => eprintln!(
+                                    "IAOGPT_PULSE_RECEIVE_STATE_ERROR peer_id={source_id} reason={}",
+                                    error.kind()
+                                ),
                             }
                         }
                     }
