@@ -697,7 +697,8 @@ fn handle_edge_request(
     let Ok(store) = ShardStore::open(&config.root, config.offered_bytes) else {
         return serde_json::json!({"type":"error","code":"EDGE_STORAGE_UNAVAILABLE"});
     };
-    match request.get("type").and_then(|v| v.as_str()) {        Some("edge.shard.store") => {
+    match request.get("type").and_then(|v| v.as_str()) {
+        Some("edge.shard.store") => {
             let Some(manifest) = request.get("manifest").cloned() else {
                 return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"});
             };
@@ -2101,7 +2102,8 @@ mod tests {
             format!("/iao/shard/{manifest}/0")
         );
         assert_ne!(
-            shard_provider_key(&manifest, 0),            shard_provider_key(&manifest, 1)
+            shard_provider_key(&manifest, 0),
+            shard_provider_key(&manifest, 1)
         );
     }
 
