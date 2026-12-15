@@ -1114,7 +1114,7 @@ fn build_swarm(
                 .set_publication_interval(Some(DHT_PUBLICATION_INTERVAL))
                 .set_provider_record_ttl(Some(DHT_RECORD_TTL))
                 .set_provider_publication_interval(Some(DHT_PROVIDER_PUBLICATION_INTERVAL));
-            let dht = kad::Behaviour::with_config(local_peer_id, record_store, dht_config);
+            let mut dht = kad::Behaviour::with_config(local_peer_id, record_store, dht_config);
             let pulse_topic = gossipsub::IdentTopic::new(crate::pulse::PULSE_TOPIC);
             let pulse_config = gossipsub::ConfigBuilder::default()
                 .heartbeat_interval(Duration::from_secs(10))
