@@ -16,11 +16,20 @@ Alcance inicial propuesto (hito fijo de USD 50, sujeto a aceptación del cliente
 
 La cifra de USD 50 corresponde al presupuesto anunciado por el cliente, no a un precio acordado ni a dinero recibido.
 
-## Oportunidad identificada
+## Oportunidades identificadas (consulta: 14-12-2026)
 
-- Upwork — “Looking for a QA Engineer for Manual, API, and Automation Testing”:
-  https://www.upwork.com/freelance-jobs/apply/Looking-for-Engineer-for-Manual-API-and-Automation-Testing_~022130292500300453522/
-- Publicación consultada el 14-12-2026; presupuesto fijo anunciado: USD 50. La ficha mostraba más de 50 propuestas y 2 entrevistas al consultarla. Competencia alta; no se garantiza respuesta.
+**Prioridad A — QA manual de buscador de vehículos, USD 200**
+- Publicación: https://www.upwork.com/freelance-jobs/apply/Manual-tester-break-used-car-search-web-app-and-report-every-bug_~022131811694092154513/
+- El cliente solicita una prueba de 2–4 días sobre búsqueda, filtros, fichas, enlaces, login, alertas y asistente; pide una hoja de cálculo de bugs con pasos, esperado/real, severidad y evidencia.
+- La ficha mostraba 50+ propuestas y 1 entrevista. El cliente indicaba 36 contrataciones previas y USD 16K gastados.
+- Condición decisiva: el cliente pide comenzar la propuesta con el peor bug hallado tras dedicar 15 minutos al sitio. No se afirma haber completado esa prueba manual ni se inventa un bug. La extracción pública de la página no sustituye pruebas reales en navegadores/dispositivos.
+
+**Prioridad B — QA manual/API, USD 50**
+- Publicación: https://www.upwork.com/freelance-jobs/apply/Looking-for-Engineer-for-Manual-API-and-Automation-Testing_~022130292500300453522/
+- La ficha mostraba 50+ propuestas y 2 entrevistas. Menor probabilidad aparente de destacar.
+
+**Señal de mercado:** un agregador reportó 188 trabajos QA en Upwork durante los 7 días hasta el 14-12-2026, con 86 contratos fijos en su muestra; es una señal de volumen, no una predicción de adjudicación.
+
 
 ## Propuesta lista para adaptar y enviar
 
