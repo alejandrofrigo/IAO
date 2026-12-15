@@ -1915,6 +1915,23 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&descriptor).unwrap();
         assert_eq!(parsed["peer_id"].as_str(), Some(status_b.peer_id.as_str()));
 
+        // Exercise the reverse application-level request/response direction too.
+        let reverse_nonce = "d".repeat(64);
+        let reverse_descriptor = node_b
+            .authenticate_peer_identity(
+                node_a.status().peer_id.clone(),
+                crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned()).unwrap(),
+                reverse_nonce,
+                now,
+            )
+            .expect("node B authenticates node A over the same live transport");
+        let reverse_parsed: serde_json::Value =
+            serde_json::from_str(&reverse_descriptor).unwrap();
+        assert_eq!(
+            reverse_parsed["peer_id"].as_str(),
+            Some(node_a.status().peer_id.as_str())
+        );
+
         assert_ne!(
             status_b.peer_id, node_a.status().peer_id,
             "independent Ed25519 seeds must produce distinct libp2p identities"
