@@ -89,6 +89,43 @@ pub fn accept_payload(
     true
 }
 
+
+/// Validate and durably record a received peer sequence before reporting it accepted.
+/// A corrupt state file or persistence failure fails closed; restart cannot reset replay protection.
+pub fn accept_payload_durable(
+    data: &[u8],
+    authenticated_source: &str,
+    now: u64,
+    path: &Path,
+) -> io::Result<bool> {
+    let mut latest: HashMap<String, u64> = match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
+            io::Error::new(ErrorKind::InvalidData, "PULSE_RECEIVE_STATE_CORRUPT")
+        })?,
+        Err(error) if error.kind() == ErrorKind::NotFound => HashMap::new(),
+        Err(error) => return Err(error),
+    };
+    if !accept_payload(data, authenticated_source, now, &mut latest) {
+        return Ok(false);
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let bytes = serde_json::to_vec(&latest)
+        .map_err(|_| io::Error::new(ErrorKind::InvalidData, "PULSE_RECEIVE_STATE_ENCODE_FAILED"))?;
+    let temp = path.with_extension(format!("receive-tmp-{}", std::process::id()));
+    let mut file = fs::File::create(&temp)?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    fs::rename(&temp, path)?;
+    if let Some(parent) = path.parent() {
+        if let Ok(directory) = fs::File::open(parent) {
+            directory.sync_all()?;
+        }
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +145,46 @@ mod tests {
         assert_eq!(next_sequence(&path).unwrap(), 2);
         drop(fs::read_to_string(&path).unwrap());
         assert_eq!(next_sequence(&path).unwrap(), 3);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+
+    #[test]
+    fn received_sequence_survives_restart_and_rejects_replay() {
+        let dir = std::env::temp_dir().join(format!(
+            "iaogpt-pulse-received-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = dir.join("received.json");
+        let first = encode_payload("peer-a", 7, 100);
+        assert!(accept_payload_durable(&first, "peer-a", 110, &path).unwrap());
+        // Simulate a fresh process: no in-memory map is carried across this call.
+        assert!(!accept_payload_durable(&first, "peer-a", 111, &path).unwrap());
+        let next = encode_payload("peer-a", 8, 112);
+        assert!(accept_payload_durable(&next, "peer-a", 113, &path).unwrap());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn corrupt_received_sequence_state_fails_closed() {
+        let dir = std::env::temp_dir().join(format!(
+            "iaogpt-pulse-corrupt-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("received.json");
+        fs::write(&path, b"not-json").unwrap();
+        let pulse = encode_payload("peer-a", 1, 100);
+        let error = accept_payload_durable(&pulse, "peer-a", 101, &path).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
         let _ = fs::remove_dir_all(dir);
     }
 
