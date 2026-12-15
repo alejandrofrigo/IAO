@@ -193,7 +193,7 @@ mod tests {
         fs::write(&path, serde_json::to_vec(&seeded).unwrap()).unwrap();
         let pulse = encode_payload("new-peer", 1, 100);
         assert!(!accept_payload_durable(&pulse, "new-peer", 101, &path).unwrap());
-        let stored: HashMap<String, u64> =
+        let stored: HashMap<String, ReceivedSequence> =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(stored.len(), PULSE_MAX_TRACKED_PEERS);
         assert!(!stored.contains_key("new-peer"));
