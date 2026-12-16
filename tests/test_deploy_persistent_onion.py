@@ -36,7 +36,7 @@ def test_deployment_starts_worker_then_five_motor_service(monkeypatch):
     monkeypatch.setattr(
         deploy_persistent_onion,
         "wait_health",
-        lambda service: calls.append(("health", service)),
+        lambda service, timeout=900: calls.append(("health", service)),
     )
     monkeypatch.setattr(
         deploy_persistent_onion,
@@ -51,8 +51,9 @@ def test_deployment_starts_worker_then_five_motor_service(monkeypatch):
         ("health", "worker"),
         ("compose", ("up", "-d", "motors")),
         ("health", "motors"),
-        ("compose", ("up", "-d", "p2p-node", "peer-tor")),
+        ("compose", ("up", "-d", "peer-tor")),
         ("health", "peer-tor"),
+        ("compose", ("up", "-d", "p2p-node")),
         ("health", "p2p-node"),
         ("compose", ("up", "-d", "self-evolution")),
         ("health", "self-evolution"),
@@ -61,6 +62,8 @@ def test_deployment_starts_worker_then_five_motor_service(monkeypatch):
     assert runtime["p2p_node"] == "healthy"
     assert runtime["peer_tor"] == "healthy"
     assert runtime["self_evolution"] == "healthy"
+
+
 def test_deploy_preflight_requires_tor_bootstrap_directory_config(tmp_path, monkeypatch):
     config = tmp_path / "network-discovery.json"
     monkeypatch.setattr(deploy_persistent_onion, "NETWORK_DISCOVERY_CONFIG", config)
@@ -125,7 +128,6 @@ def test_deployment_report_exposes_tor_browser_chat_url():
     ).read_text(encoding="utf-8")
     assert '"public_chat": f"http://{hostname}/"' in source
     assert '"public_chat_transport": "tor_v3_onion_same_origin"' in source
-
 
 
 def _valid_peer_report():

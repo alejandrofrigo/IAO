@@ -40,22 +40,22 @@ async def _runtime_lifespan(_app):
     except Exception:
         _internet_pulse = None
 
-    # Start persistent service and network workers during configured production boot.
-    # Liveness-only qualification may omit secrets; in that case the API remains
-    # live but readiness and service routes stay fail-closed.
+    # First production boot provisions stable local keys in persistent state.
+    # Operator identity and external model credentials remain separate gates.
     production = os.environ.get("APP_ENV", "development") == "production"
-    token_key = (
-        os.environ.get("OMEGA_TOKEN_KEY", "")
-        if production else os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
-    )
     try:
-        if len(token_key) >= (32 if production else 16) and len(
-            os.environ.get("AUDIT_HMAC_KEY", "")
-        ) >= 32:
+        if production:
             try:
                 _get_service()
             except Exception:
                 pass
+        else:
+            token_key = os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
+            if len(token_key) >= 16 and len(os.environ.get("AUDIT_HMAC_KEY", "")) >= 32:
+                try:
+                    _get_service()
+                except Exception:
+                    pass
         yield
     finally:
         pulse = _internet_pulse
@@ -269,6 +269,9 @@ def _get_service():
         with _service_lock:
             if _service is None:
                 production = os.environ.get("APP_ENV", "development") == "production"
+                state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+                from omega.runtime_secrets import ensure_runtime_secrets
+                ensure_runtime_secrets(state_dir)
                 token_key = (
                     os.environ.get("OMEGA_TOKEN_KEY", "")
                     if production else os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
@@ -278,8 +281,6 @@ def _get_service():
                 if len(token_key) < minimum_key_length or len(audit_key) < 32:
                     raise RuntimeError("PERSISTENT_AUTH_AND_AUDIT_KEYS_REQUIRED")
                 from omega.server import build_service
-
-                state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
                 corpus_dir = Path(os.environ.get("IAO_CORPUS_DIR", "/app/knowledge"))
                 # Share the exact runtime state/corpus locations with the indexer.
                 os.environ.setdefault("IAO_STATE_DIR", str(state_dir))
@@ -1479,7 +1480,7 @@ async def api_v1(path: str, request: Request):
     except Exception:
         return JSONResponse(
             status_code=503,
-            content={"error": "IAO_SERVICE_UNAVAILABLE"},
+            content={"error": "PERSISTENT_RUNTIME_UNAVAILABLE"},
         )
 
 

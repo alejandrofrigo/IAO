@@ -8,9 +8,18 @@ on:
     paths:
       - ".github/workflows/iaogpt-persistent-onion-deploy.yml"
       - "tools/deploy_persistent_onion.py"
+      - "tools/iao_worker_entrypoint.py"
       - "compose.production.yaml"
+      - "Dockerfile"
+      - "Dockerfile.peer-tor"
+      - "Dockerfile.tor"
+      - "Dockerfile.worker"
+      - "config/network-discovery.json"
       - "scripts/install_linux_p2p_node.py"
       - "tools/iao_libp2p_federation_node.py"
+      - "apps/api/main.py"
+      - "omega/runtime_secrets.py"
+      - "tests/test_runtime_secrets.py"
   workflow_dispatch:
     inputs:
       authorize_production_deploy:
@@ -21,6 +30,7 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 concurrency:
   group: iaogpt-persistent-onion-production
@@ -50,10 +60,83 @@ jobs:
         env:
           IAOGPT_STATE_VOLUME: iaogpt-ci-placeholder
         run: docker compose -p iaogpt-ci -f compose.production.yaml config --no-env-resolution --quiet
+      - name: Assert P2P Tor bootstrap and health dependency graph
+        env:
+          IAOGPT_STATE_VOLUME: iaogpt-ci-placeholder
+        run: |
+          docker compose -p iaogpt-ci --profile "*" -f compose.production.yaml config --no-env-resolution --format json > /tmp/iaogpt-compose.json
+          python - <<'PY'
+          import json
+          with open("/tmp/iaogpt-compose.json", encoding="utf-8") as stream:
+              services = json.load(stream)["services"]
+          def dependency(service, target, condition):
+              value = services[service].get("depends_on", {}).get(target)
+              assert isinstance(value, dict) and value.get("condition") == condition, (
+                  f"{service} must wait for {target} with condition={condition}; got {value!r}"
+              )
+          assert "p2p-node" not in services["peer-tor"].get("depends_on", {}), (
+              "peer-tor must bootstrap independently before p2p-node"
+          )
+          dependency("p2p-node", "peer-tor", "service_healthy")
+          dependency("self-evolution", "peer-tor", "service_healthy")
+          dependency("self-evolution", "p2p-node", "service_healthy")
+          dependency("edge-publisher", "p2p-node", "service_healthy")
+          print("P2P_TOR_BOOTSTRAP_GRAPH_VALID")
+          PY
+
+
+  publish-images:
+    name: Build and publish production OCI images
+    needs: validate-deployment
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.authorize_production_deploy == true))
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Authenticate to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          tags: ghcr.io/alejandrofrigo/iao-api:${{ github.sha }}
+      - name: Publish worker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.worker
+          push: true
+          tags: ghcr.io/alejandrofrigo/iao-worker:${{ github.sha }}
+      - name: Publish Tor image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.tor
+          push: true
+          tags: ghcr.io/alejandrofrigo/iao-tor:${{ github.sha }}
+      - name: Publish peer Tor image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.peer-tor
+          push: true
+          tags: ghcr.io/alejandrofrigo/iao-peer-tor:${{ github.sha }}
 
   deploy:
+    needs: [validate-deployment, publish-images]
     if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.authorize_production_deploy == true) || github.event_name == 'push')
-    needs: validate-deployment
     name: Deploy through GitHub-hosted runner and pinned SSH host
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -66,6 +149,8 @@ jobs:
       DEPLOY_PATH: ${{ vars.IAOGPT_DEPLOY_PATH || '/opt/iaogpt' }}
       STATE_VOLUME: ${{ vars.IAOGPT_STATE_VOLUME }}
       DEPLOY_COMMIT: ${{ github.sha }}
+      GHCR_USERNAME: ${{ github.actor }}
+      GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Validate remote deployment configuration
         env:
@@ -74,10 +159,11 @@ jobs:
           DEPLOY_KEY: ${{ secrets.IAOGPT_DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.IAOGPT_DEPLOY_KNOWN_HOSTS }}
           STATE_VOLUME: ${{ vars.IAOGPT_STATE_VOLUME }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python - <<'PY'
           import os, re, sys
-          required = ("DEPLOY_HOST", "DEPLOY_USER", "DEPLOY_KEY", "DEPLOY_KNOWN_HOSTS", "STATE_VOLUME")
+          required = ("DEPLOY_HOST", "DEPLOY_USER", "DEPLOY_KEY", "DEPLOY_KNOWN_HOSTS", "STATE_VOLUME", "GHCR_TOKEN")
           missing = [name for name in required if not os.environ.get(name, "").strip()]
           if missing:
               print("DEPLOY_CONFIGURATION_MISSING:" + ",".join(missing), file=sys.stderr)
@@ -100,6 +186,11 @@ jobs:
           chmod 0600 ~/.ssh/known_hosts
           if [ "$DEPLOY_PORT" = "22" ]; then host_key="$DEPLOY_HOST"; else host_key="[$DEPLOY_HOST]:$DEPLOY_PORT"; fi
           ssh-keygen -F "$host_key" -f ~/.ssh/known_hosts >/dev/null
+
+      - name: Authenticate persistent host to GHCR
+        shell: bash
+        run: |
+          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/iaogpt_deploy -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "docker login ghcr.io -u '$GHCR_USERNAME' --password-stdin"
 
       - name: Deploy exact validated commit on persistent host
         shell: bash
@@ -136,6 +227,7 @@ jobs:
           git -C "$checkout" checkout --detach "$commit"
           [ "$(git -C "$checkout" rev-parse HEAD)" = "$commit" ] || { echo DEPLOY_COMMIT_CHECKOUT_MISMATCH >&2; exit 2; }
           export IAOGPT_STATE_VOLUME="$state_volume"
+          export IAOGPT_IMAGE_TAG="$commit"
           cd "$checkout"
           python3 tools/deploy_persistent_onion.py
           """

@@ -24,7 +24,7 @@ WORKER_ENV = Path("/etc/iao/worker.env")
 LLM_CONFIG = Path("/etc/iao/llm-providers.json")
 NETWORK_DISCOVERY_CONFIG = ROOT / "config" / "network-discovery.json"
 PROJECT = os.environ.get("IAOGPT_COMPOSE_PROJECT", "iaogpt")
-API_IMAGE = "iao-api:production"
+API_IMAGE = f"ghcr.io/alejandrofrigo/iao-api:{os.environ.get('IAOGPT_IMAGE_TAG', 'latest')}"
 
 
 def run(args: list[str], *, capture: bool = True, timeout: int = 900) -> str:
@@ -177,12 +177,17 @@ def start_worker_and_motors() -> dict:
     compose("up", "-d", "motors", timeout=600)
     wait_health("motors")
 
-    # The peer is an independent libp2p participant, not the API coordinator.
-    # peer-tor depends on p2p-node being started and shares only its own
-    # persistent Tor state volume with the node.
-    compose("up", "-d", "p2p-node", "peer-tor", timeout=600)
-    wait_health("peer-tor")
-    wait_health("p2p-node")
+    # Bootstrap the independent Tor daemon first. It creates the v3 onion
+    # hostname before libp2p starts; the hidden-service target may be unavailable
+    # briefly and Tor will retry forwarding once p2p-node begins listening.
+    compose("up", "-d", "peer-tor", timeout=600)
+    wait_health("peer-tor", timeout=900)
+
+    # Start the peer only after Tor SOCKS and its onion identity are healthy.
+    # p2p-node health additionally requires a fresh federation report whose
+    # onion hostname exactly matches the persistent Tor hostname file.
+    compose("up", "-d", "p2p-node", timeout=600)
+    wait_health("p2p-node", timeout=1200)
     peer = verify_peer_runtime()
 
     # Autonomous evolution observes the worker, Tor and federation reports.
@@ -320,6 +325,61 @@ print("ONION_SAME_ORIGIN_API_CONFIG_PASS")
 
 
 
+def runtime_key_fingerprints() -> dict:
+    """Hash the effective API and worker secrets without exposing key material."""
+    probe = (
+        "import hashlib,json,os,sys; "
+        "names=('OMEGA_TOKEN_KEY','AUDIT_HMAC_KEY'); "
+        "values={name:os.environ.get(name,'') for name in names}; "
+        "missing=[name for name,value in values.items() if len(value)<32]; "
+        "sys.exit('RUNTIME_KEY_MISSING_OR_TOO_SHORT:'+','.join(missing)) if missing else None; "
+        "print(json.dumps({name:hashlib.sha256(value.encode('utf-8')).hexdigest() "
+        "for name,value in values.items()},sort_keys=True))"
+    )
+    fingerprints: dict[str, dict[str, str]] = {}
+    for service in ('api', 'worker'):
+        raw = compose('exec', '-T', service, 'python', '-c', probe, timeout=60)
+        try:
+            value = json.loads(raw.splitlines()[-1])
+        except (ValueError, IndexError):
+            raise RuntimeError(f'RUNTIME_KEY_FINGERPRINT_INVALID:{service}') from None
+        if set(value) != {'OMEGA_TOKEN_KEY', 'AUDIT_HMAC_KEY'}:
+            raise RuntimeError(f'RUNTIME_KEY_FINGERPRINT_INCOMPLETE:{service}')
+        fingerprints[service] = value
+    if fingerprints['api'] != fingerprints['worker']:
+        raise RuntimeError('API_WORKER_RUNTIME_KEY_FINGERPRINT_MISMATCH')
+    return fingerprints
+
+
+def verify_full_restart_persistence(state_volume: str, identity: dict, hostname: str) -> dict:
+    """Restart every persistent production service and verify keys and identity."""
+    # Restart in dependency order instead of issuing one parallel Compose
+    # restart: Tor must be healthy before libp2p, and libp2p before evolution.
+    services = ('api', 'tor', 'worker', 'motors', 'peer-tor', 'p2p-node', 'self-evolution')
+    keys_before = runtime_key_fingerprints()
+    for service in services:
+        compose('restart', service, timeout=600)
+        wait_health(service, timeout=1200 if service == 'p2p-node' else 900)
+    keys_after = runtime_key_fingerprints()
+    if keys_before != keys_after:
+        raise RuntimeError('PERSISTENT_RUNTIME_KEYS_CHANGED_AFTER_FULL_RESTART')
+    identity_after = verify_existing_state(state_volume)
+    if identity_after != identity:
+        raise RuntimeError('PERSISTENT_IDENTITY_CHANGED_AFTER_FULL_RESTART')
+    peer_after = verify_peer_runtime()
+    onion_health_check(hostname)
+    readiness_after = wait_production_readiness(timeout=900)
+    return {
+        'services': {service: 'healthy_after_restart' for service in services},
+        'runtime_keys': 'UNCHANGED_AFTER_RESTART',
+        'runtime_key_sha256': keys_after,
+        'api_worker_key_consistency': 'VERIFIED',
+        'identity_volume': 'UNCHANGED_AFTER_RESTART',
+        'peer_id': peer_after['peer_id'],
+        'onion_health': 'PASS_AFTER_RESTART',
+        'production_readiness': readiness_after,
+    }
+
 def wait_production_readiness(timeout: int = 900) -> dict:
     """Require every API production gate, not merely healthy containers."""
     probe = r'''
@@ -388,11 +448,7 @@ def main() -> int:
     worker_env = read_env(WORKER_ENV)
     if api_env.get("APP_ENV") != "production":
         raise RuntimeError("APP_ENV_PRODUCTION_REQUIRED")
-    for name, values in (("api", api_env), ("worker", worker_env)):
-        if len(values.get("OMEGA_TOKEN_KEY", "")) < 32 or len(values.get("AUDIT_HMAC_KEY", "")) < 32:
-            raise RuntimeError(f"PRODUCTION_KEYS_INVALID:{name}")
-    if api_env["OMEGA_TOKEN_KEY"] != worker_env["OMEGA_TOKEN_KEY"] or api_env["AUDIT_HMAC_KEY"] != worker_env["AUDIT_HMAC_KEY"]:
-        raise RuntimeError("API_WORKER_KEY_MISMATCH")
+    # API and worker bootstrap the same keys from the shared persistent state volume.
     if LLM_CONFIG.is_symlink() or not LLM_CONFIG.is_file():
         raise RuntimeError("LLM_PROVIDER_CONFIG_MISSING")
     json.loads(LLM_CONFIG.read_text(encoding="utf-8"))
@@ -408,7 +464,12 @@ def main() -> int:
     if configured_state_volume != state_volume:
         raise RuntimeError("COMPOSE_STATE_VOLUME_DOES_NOT_MATCH_EXPLICIT_IDENTITY_VOLUME")
     run(["docker", "volume", "inspect", state_volume], timeout=30)
-    compose("build", "api", "worker", "tor", timeout=1800)
+    # CI publishes immutable SHA-tagged images before this deploy job starts.
+    # Pulling avoids rebuilding different bytes on the destination host.
+    image_tag = os.environ.get("IAOGPT_IMAGE_TAG", "").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", image_tag):
+        raise RuntimeError("IMMUTABLE_IAOGPT_IMAGE_TAG_REQUIRED")
+    compose("pull", "api", "worker", "motors", "tor", "peer-tor", "self-evolution", "p2p-node", timeout=1800)
 
     identity = verify_existing_state(state_volume)
     # Existing IAOGPT identity is now verified. Only now may services start.
@@ -429,6 +490,8 @@ def main() -> int:
     onion_health_check(hostname)
     readiness = wait_production_readiness()
 
+    restart_verification = verify_full_restart_persistence(state_volume, identity, hostname)
+
     report = {
         "deployment": "PERSISTENT_NODE_RUNNING",
         "external_accreditation": "PENDING_EXTERNAL_VERIFICATION",
@@ -437,6 +500,7 @@ def main() -> int:
         "public_chat": f"http://{hostname}/",
         "public_chat_transport": "tor_v3_onion_same_origin",
         "identity": identity,
+        "restart_verification": restart_verification,
         "services": {"api": "healthy", "tor": "healthy", **{key: value for key, value in runtime_services.items() if key != "peer"}},
         "peer_runtime": runtime_services["peer"],
         "federation_publication": "enabled_after_identity_verification",
