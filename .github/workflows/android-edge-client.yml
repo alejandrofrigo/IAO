@@ -62,9 +62,27 @@ jobs:
           script: |
             adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -n org.iaogpt.edge/.MainActivity
-            sleep 5
-            APP_PID="$(adb shell pidof org.iaogpt.edge | tr -d '\r')"
-            test -n "$APP_PID" || { echo "Android app process is not alive after launch"; adb logcat -d -t 2000; adb shell dumpsys activity activities; false; }
+            # Android 15 emulators can take >5s to complete first Activity startup
+            # after install. Poll for the app process and resumed Activity instead of
+            # treating a slow emulator scheduler as an application crash.
+            APP_PID=""
+            RESUMED=""
+            for attempt in $(seq 1 30); do
+              APP_PID="$(adb shell pidof org.iaogpt.edge | tr -d '\r')"
+              if [ -n "$APP_PID" ]; then
+                RESUMED="$(adb shell dumpsys activity activities | grep -F 'ResumedActivity:' | grep -F 'org.iaogpt.edge/.MainActivity' || true)"
+                if [ -n "$RESUMED" ]; then
+                  break
+                fi
+              fi
+              sleep 1
+            done
+            if [ -z "$APP_PID" ] || [ -z "$RESUMED" ]; then
+              echo "Android app Activity did not become alive and resumed within 30s; collecting diagnostics"
+              adb logcat -d -t 3000
+              adb shell dumpsys activity activities
+              false
+            fi
             ! adb shell dumpsys activity services org.iaogpt.edge | grep -Fq "org.iaogpt.edge.EdgeNodeService" || { echo "P2P foreground service must remain stopped without prior owner consent"; false; }
             ! adb logcat -d | grep -A 12 "FATAL EXCEPTION" | grep -Fq "Process: org.iaogpt.edge" || { echo "Android client crashed during launch"; false; }
             ! adb logcat -d | grep -Fq "UnsatisfiedLinkError" || { echo "Android client failed to load a Rust native library"; false; }
