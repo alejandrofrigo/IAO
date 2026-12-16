@@ -241,6 +241,11 @@ def test_standalone_mode_pulls_four_sha_images_before_runtime_config_gate(
         return ""
 
     monkeypatch.setattr(deploy_persistent_onion, "run", fake_run)
+    from types import SimpleNamespace
+    monkeypatch.setattr(
+        deploy_persistent_onion.subprocess, "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout="", stderr=""),
+    )
 
     status = deploy_persistent_onion.standalone_or_local_main()
     report = json.loads(capsys.readouterr().out)
@@ -252,4 +257,5 @@ def test_standalone_mode_pulls_four_sha_images_before_runtime_config_gate(
     assert all(args[-1].endswith(":" + "b" * 40) for args in pulls)
     assert report["execution"] == "FOUR_SHA_IMAGES_PULLED"
     assert report["blockers"][0]["code"] == "LOCAL_RUNTIME_CONFIGURATION_MISSING"
-    assert report["storage"] == {}
+    assert report["storage"]["classification"] == "persistent_local_volume"
+    assert report["storage"]["provenance"] == "created_this_run"
