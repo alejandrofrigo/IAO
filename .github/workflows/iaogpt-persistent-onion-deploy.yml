@@ -139,7 +139,7 @@ jobs:
   deploy:
     needs: [validate-deployment, publish-images]
     if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.authorize_production_deploy == true) || github.event_name == 'push')
-    name: Deploy through GitHub-hosted runner and pinned SSH host
+    name: Resilient deployment with SSH or standalone/local fallback
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
