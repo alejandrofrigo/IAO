@@ -106,7 +106,7 @@ a{color:inherit}
 <script>
 (() => {
   const statusEl=document.querySelector("#status"),messagesEl=document.querySelector("#messages"),messageEl=document.querySelector("#message"),connectBtn=document.querySelector("#connect"),sendBtn=document.querySelector("#send"),welcome=document.querySelector("#welcome"),historyEl=document.querySelector("#history"),chatScroll=document.querySelector("#chat-scroll");
-  let token=null,conversationId=null,busy=false,chatCount=0;
+  let token=null,conversationId=null,busy=false,chats=[],activeChat=null;
   window.iaoGetSessionToken=()=>token;
   const backendReady=typeof window.IAO_API_BASE==="string"&&window.IAO_API_BASE.length>0;
   const status=s=>{statusEl.textContent=s};
@@ -117,17 +117,31 @@ a{color:inherit}
     const data=await response.json().catch(()=>({}));if(!response.ok){const error=new Error(data.error||"HTTP_"+response.status);error.status=response.status;throw error;}return data;
   }
   function showChat(){welcome.hidden=true;messagesEl.hidden=false}
-  function addHistory(title){
-    chatCount+=1;const item=document.createElement("button");item.className="history-item";item.textContent=title.slice(0,44);item.title=title;historyEl.prepend(item);
+  function renderHistory(){
+    historyEl.replaceChildren();
+    for(const chat of chats){
+      const item=document.createElement("button");item.className="history-item";item.textContent=chat.title.slice(0,44);item.title=chat.title;
+      item.addEventListener("click",()=>{
+        activeChat=chat;conversationId=chat.id;messagesEl.replaceChildren();
+        for(const entry of chat.messages)renderMessage(entry.role,entry.text);
+        welcome.hidden=chat.messages.length>0;messagesEl.hidden=chat.messages.length===0;
+      });
+      historyEl.append(item);
+    }
   }
-  function addMessage(role,text){
+  function renderMessage(role,text){
     showChat();const div=document.createElement("div");div.className="msg "+(role==="user"?"user":"omega");
     const label=document.createElement("strong");label.textContent=role==="user"?"Tú":"IAOGPT";const content=document.createElement("div");content.textContent=text;div.append(label,content);messagesEl.append(div);chatScroll.scrollTop=chatScroll.scrollHeight;
+  }
+  function addMessage(role,text){
+    if(activeChat)activeChat.messages.push({role,text});
+    renderMessage(role,text);
+    if(activeChat&&activeChat.title==="Nuevo chat IAOGPT"&&role==="user"){activeChat.title=text.slice(0,60);renderHistory();}
   }
   async function createConversation(title){
     const conversation=await request("/v1/conversations","POST",{title});
     if(typeof conversation.conversation_id!=="string"||!conversation.conversation_id)throw new Error("INVALID_CONVERSATION");
-    conversationId=conversation.conversation_id;messagesEl.replaceChildren();welcome.hidden=false;messagesEl.hidden=true;messageEl.disabled=false;sendBtn.disabled=false;messageEl.focus();
+    conversationId=conversation.conversation_id;activeChat={id:conversationId,title, messages:[]};chats.unshift(activeChat);renderHistory();messagesEl.replaceChildren();welcome.hidden=false;messagesEl.hidden=true;messageEl.disabled=false;sendBtn.disabled=false;messageEl.focus();
   }
   window.iaoActivateOperatorSession=async accessToken=>{
     if(typeof accessToken!=="string"||!accessToken)throw new Error("INVALID_OPERATOR_SESSION");token=accessToken;conversationId=null;window.dispatchEvent(new Event("iao-session-changed"));
@@ -147,7 +161,6 @@ a{color:inherit}
   }
   async function sendMessage(){
     const message=messageEl.value.trim();if(!message||!conversationId||busy)return;busy=true;sendBtn.disabled=true;messageEl.value="";addMessage("user",message);status("IAOGPT está pensando…");
-    if(chatCount===0)addHistory(message);
     try{
       let operatorStatus={authority:"GUEST_READ_ONLY"};try{operatorStatus=await request("/v1/operator/session/status");}catch(_){}
       if(operatorStatus.authority==="IDENTITY_BOUND_READ_ONLY"){
@@ -164,7 +177,7 @@ a{color:inherit}
   sendBtn.addEventListener("click",sendMessage);
   messageEl.addEventListener("keydown",event=>{if(event.key==="Enter"&&!event.shiftKey){event.preventDefault();sendMessage();}});
   document.querySelectorAll("[data-prompt]").forEach(button=>button.addEventListener("click",()=>{messageEl.value=button.dataset.prompt;messageEl.focus();}));
-  document.querySelector("#new-chat").addEventListener("click",async()=>{if(!token){status("Inicia sesión para comenzar un chat.");return;}try{await createConversation("Nuevo chat IAOGPT");chatCount=0;status("Nuevo chat listo.");}catch(error){status("No se pudo crear el chat: "+error.message);}});
+  document.querySelector("#new-chat").addEventListener("click",async()=>{if(!token){status("Inicia sesión para comenzar un chat.");return;}try{await createConversation("Nuevo chat IAOGPT");status("Nuevo chat listo.");}catch(error){status("No se pudo crear el chat: "+error.message);}});
   document.querySelector("#collapse").addEventListener("click",()=>document.querySelector(".sidebar").hidden=true);
   document.querySelector("#mobile-menu").addEventListener("click",()=>{const side=document.querySelector(".sidebar");side.style.display=side.style.display==="flex"?"none":"flex";side.style.position="absolute";side.style.zIndex="5";side.style.height="100vh";});
 })();
