@@ -270,19 +270,13 @@ def _get_service():
             if _service is None:
                 production = os.environ.get("APP_ENV", "development") == "production"
                 state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
-                if production:
-                    from omega.runtime_secrets import load_or_create_secret
-                    token_key = os.environ.get("OMEGA_TOKEN_KEY", "")
-                    audit_key = os.environ.get("AUDIT_HMAC_KEY", "")
-                    if not token_key:
-                        token_key = load_or_create_secret(state_dir / "runtime-auth.key")
-                        os.environ["OMEGA_TOKEN_KEY"] = token_key
-                    if not audit_key:
-                        audit_key = load_or_create_secret(state_dir / "runtime-audit.key")
-                        os.environ["AUDIT_HMAC_KEY"] = audit_key
-                else:
-                    token_key = os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
-                    audit_key = os.environ.get("AUDIT_HMAC_KEY", "")
+                from omega.runtime_secrets import ensure_runtime_secrets
+                ensure_runtime_secrets(state_dir)
+                token_key = (
+                    os.environ.get("OMEGA_TOKEN_KEY", "")
+                    if production else os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
+                )
+                audit_key = os.environ.get("AUDIT_HMAC_KEY", "")
                 minimum_key_length = 32 if production else 16
                 if len(token_key) < minimum_key_length or len(audit_key) < 32:
                     raise RuntimeError("PERSISTENT_AUTH_AND_AUDIT_KEYS_REQUIRED")
