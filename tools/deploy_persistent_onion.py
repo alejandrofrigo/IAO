@@ -353,11 +353,13 @@ def runtime_key_fingerprints() -> dict:
 
 def verify_full_restart_persistence(state_volume: str, identity: dict, hostname: str) -> dict:
     """Restart every persistent production service and verify keys and identity."""
-    services = ('api', 'tor', 'worker', 'motors', 'p2p-node', 'peer-tor', 'self-evolution')
+    # Restart in dependency order instead of issuing one parallel Compose
+    # restart: Tor must be healthy before libp2p, and libp2p before evolution.
+    services = ('api', 'tor', 'worker', 'motors', 'peer-tor', 'p2p-node', 'self-evolution')
     keys_before = runtime_key_fingerprints()
-    compose('restart', *services, timeout=600)
     for service in services:
-        wait_health(service, timeout=900)
+        compose('restart', service, timeout=600)
+        wait_health(service, timeout=1200 if service == 'p2p-node' else 900)
     keys_after = runtime_key_fingerprints()
     if keys_before != keys_after:
         raise RuntimeError('PERSISTENT_RUNTIME_KEYS_CHANGED_AFTER_FULL_RESTART')
