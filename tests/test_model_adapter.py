@@ -195,7 +195,7 @@ class AdapterTests(unittest.TestCase):
 
     def test_ollama_rejects_unbounded_prompt_and_redirect_endpoint(self) -> None:
         adapter = OllamaModelAdapter(
-            "local-model", AdapterLimits(max_prompt_chars=2),
+            "local-model", AdapterLimits(max_prompt_chars=1),
             transport=lambda *args: (200, b'{"message":{"content":"ok"}}'),
         )
         with self.assertRaises(ModelError):
