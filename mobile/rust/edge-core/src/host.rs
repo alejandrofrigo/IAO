@@ -2017,7 +2017,9 @@ mod tests {
         );
 
         // B's transmitter sequence and A's replay state both survive restart.
-        let pulse_recovery_deadline = std::time::Instant::now() + Duration::from_secs(45);
+        // A restarted Gossipsub peer must re-form topic mesh after transport reconnection.
+        // Allow several 20s transmit and 10s heartbeat cycles under loaded CI runners.
+        let pulse_recovery_deadline = std::time::Instant::now() + Duration::from_secs(90);
         loop {
             let received = fs::read(&received_path_a)
                 .ok()
