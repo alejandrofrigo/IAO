@@ -60,6 +60,29 @@ jobs:
         env:
           IAOGPT_STATE_VOLUME: iaogpt-ci-placeholder
         run: docker compose -p iaogpt-ci -f compose.production.yaml config --no-env-resolution --quiet
+      - name: Assert P2P Tor bootstrap and health dependency graph
+        env:
+          IAOGPT_STATE_VOLUME: iaogpt-ci-placeholder
+        run: |
+          docker compose -p iaogpt-ci -f compose.production.yaml config --format json > /tmp/iaogpt-compose.json
+          python - <<'PY'
+          import json
+          with open("/tmp/iaogpt-compose.json", encoding="utf-8") as stream:
+              services = json.load(stream)["services"]
+          def dependency(service, target, condition):
+              value = services[service].get("depends_on", {}).get(target)
+              assert isinstance(value, dict) and value.get("condition") == condition, (
+                  f"{service} must wait for {target} with condition={condition}; got {value!r}"
+              )
+          assert "p2p-node" not in services["peer-tor"].get("depends_on", {}), (
+              "peer-tor must bootstrap independently before p2p-node"
+          )
+          dependency("p2p-node", "peer-tor", "service_healthy")
+          dependency("self-evolution", "peer-tor", "service_healthy")
+          dependency("self-evolution", "p2p-node", "service_healthy")
+          dependency("edge-publisher", "p2p-node", "service_healthy")
+          print("P2P_TOR_BOOTSTRAP_GRAPH_VALID")
+          PY
 
 
   publish-images:
