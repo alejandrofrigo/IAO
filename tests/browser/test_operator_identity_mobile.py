@@ -206,6 +206,15 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                     "Sesión de operador autenticada. El chat usará la cola persistente",
                     exact=False,
                 ).wait_for(timeout=15000)
+
+                # Login creates an authenticated but unbound read-only session.
+                # The root signature must explicitly associate that session before
+                # primary-device binding is enabled.
+                associate.wait_for(state="visible")
+                assert not associate.is_disabled()
+                associate.click()
+                page.get_by_text("ASOCIACIÓN VERIFICADA", exact=False).wait_for(timeout=15000)
+
                 bind.wait_for(state="visible")
                 assert not bind.is_disabled()
                 bind.click()
