@@ -1459,6 +1459,35 @@ async fn run_swarm(
             }
             event = swarm.select_next_some() => {
                 match event {
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Gossipsub(gossipsub::Event::Subscribed { peer_id: remote_peer, topic }))
+                        if topic == pulse_topic.hash() =>
+                    {
+                        // A transport connection is not proof that the remote has
+                        // subscribed to this topic. Publish immediately on the
+                        // authenticated subscription event instead of relying only
+                        // on the periodic timer after a peer restart.
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs();
+                        match crate::pulse::next_sequence(&pulse_sequence_path) {
+                            Ok(sequence) => {
+                                let payload = crate::pulse::encode_payload(&peer_id, sequence, now);
+                                match swarm.behaviour_mut().gossipsub.publish(pulse_topic.clone(), payload) {
+                                    Ok(message_id) => eprintln!(
+                                        "IAOGPT_PULSE_SUBSCRIPTION_PUBLISHED peer_id={remote_peer} sequence={sequence} message_id={message_id}"
+                                    ),
+                                    Err(error) => eprintln!(
+                                        "IAOGPT_PULSE_SUBSCRIPTION_NOT_PUBLISHED peer_id={remote_peer} sequence={sequence} reason={error}"
+                                    ),
+                                }
+                            }
+                            Err(error) => eprintln!(
+                                "IAOGPT_PULSE_SEQUENCE_ERROR peer_id={remote_peer} reason={}",
+                                error.kind()
+                            ),
+                        }
+                    }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Gossipsub(gossipsub::Event::Message { message, .. })) => {
                         // Gossipsub's Signed authenticity verifies the libp2p
                         // Ed25519 source. Validate payload identity, TTL and replay
