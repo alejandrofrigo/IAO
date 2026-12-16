@@ -564,6 +564,43 @@ def standalone_or_local_main() -> int:
             for image in report["images"].values()
         }
         report["execution"] = "FOUR_SHA_IMAGES_PULLED"
+        state_volume = (
+            os.environ.get("STATE_VOLUME", "").strip()
+            or os.environ.get("IAOGPT_STATE_VOLUME", "").strip()
+            or f"{PROJECT}-local-state"
+        )
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", state_volume):
+            report["blockers"].append("STATE_VOLUME_NAME_INVALID")
+            return emit()
+        inspected = subprocess.run(
+            ["docker", "volume", "inspect", state_volume],
+            cwd=ROOT, text=True, capture_output=True, timeout=30, check=False,
+        )
+        existed_before = inspected.returncode == 0
+        is_github_runner = os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
+        if not existed_before and not is_github_runner:
+            run(["docker", "volume", "create", "--label",
+                 "iao.storage.scope=local-host-only", state_volume], timeout=60)
+        os.environ["IAOGPT_STATE_VOLUME"] = state_volume
+        report["storage"] = {
+            "volume": state_volume,
+            "volume_exists": existed_before or not is_github_runner,
+            "existed_before_run": existed_before,
+            "classification": (
+                "ephemeral_ci_runner_no_persistent_volume"
+                if is_github_runner and not existed_before
+                else "ephemeral_ci_host_volume"
+                if is_github_runner
+                else "persistent_local_volume"
+            ),
+            "provenance": "preexisting" if existed_before else (
+                "not_created_on_ephemeral_runner" if is_github_runner else "created_this_run"
+            ),
+            "survives_container_restart": existed_before or not is_github_runner,
+            "survives_docker_host_loss": False,
+            "replicated": False,
+            "identity_preexisting_verified": False,
+        }
         missing_files = [str(path) for path in (API_ENV, WORKER_ENV, LLM_CONFIG)
                          if path.is_symlink() or not path.is_file()]
         if missing_files:
@@ -583,33 +620,6 @@ def standalone_or_local_main() -> int:
         if api_env.get("APP_ENV") != "production":
             report["blockers"].append("APP_ENV_PRODUCTION_REQUIRED")
             return emit()
-        state_volume = (
-            os.environ.get("STATE_VOLUME", "").strip()
-            or os.environ.get("IAOGPT_STATE_VOLUME", "").strip()
-            or f"{PROJECT}-local-state"
-        )
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", state_volume):
-            report["blockers"].append("STATE_VOLUME_NAME_INVALID")
-            return emit()
-        inspected = subprocess.run(
-            ["docker", "volume", "inspect", state_volume],
-            cwd=ROOT, text=True, capture_output=True, timeout=30, check=False,
-        )
-        existed_before = inspected.returncode == 0
-        if not existed_before:
-            run(["docker", "volume", "create", "--label",
-                 "iao.storage.scope=local-host-only", state_volume], timeout=60)
-        os.environ["IAOGPT_STATE_VOLUME"] = state_volume
-        report["storage"] = {
-            "volume": state_volume,
-            "existed_before_run": existed_before,
-            "classification": "ephemeral_ci_host_volume" if os.environ.get("GITHUB_ACTIONS", "").lower() == "true" else "persistent_local_volume",
-            "provenance": "preexisting" if existed_before else "created_this_run",
-            "survives_container_restart": True,
-            "survives_docker_host_loss": False,
-            "replicated": False,
-            "identity_preexisting_verified": False,
-        }
         cfg = json.loads(compose("config", "--format", "json"))
         configured = cfg["volumes"]["iao-state"].get("name")
         if configured != state_volume:
