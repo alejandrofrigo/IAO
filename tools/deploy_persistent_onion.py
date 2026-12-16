@@ -455,7 +455,7 @@ def persistent_main() -> int:
     json.loads(LLM_CONFIG.read_text(encoding="utf-8"))
     run(["docker", "info"], timeout=60)
 
-    state_volume = os.environ.get("IAOGPT_STATE_VOLUME", "").strip()
+    state_volume = (os.environ.get("STATE_VOLUME", "").strip() or os.environ.get("IAOGPT_STATE_VOLUME", "").strip())
     if not state_volume:
         raise RuntimeError("IAOGPT_STATE_VOLUME_MUST_NAME_THE_EXISTING_IDENTITY_VOLUME")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", state_volume):
@@ -464,7 +464,9 @@ def persistent_main() -> int:
     configured_state_volume = config["volumes"]["iao-state"].get("name")
     if configured_state_volume != state_volume:
         raise RuntimeError("COMPOSE_STATE_VOLUME_DOES_NOT_MATCH_EXPLICIT_IDENTITY_VOLUME")
-    run(["docker", "volume", "inspect", state_volume], timeout=30)
+    volume_details = json.loads(run(["docker", "volume", "inspect", state_volume], timeout=30))[0]
+    if not volume_details.get("Name") == state_volume:
+        raise RuntimeError("PERSISTENT_STATE_VOLUME_INSPECTION_MISMATCH")
     # CI publishes immutable SHA-tagged images before this deploy job starts.
     # Pulling avoids rebuilding different bytes on the destination host.
     image_tag = os.environ.get("IAOGPT_IMAGE_TAG", "").strip()
@@ -500,6 +502,7 @@ def persistent_main() -> int:
         "onion_origin": f"http://{hostname}",
         "public_chat": f"http://{hostname}/",
         "public_chat_transport": "tor_v3_onion_same_origin",
+        "storage": {"volume": state_volume, "classification": "persistent_existing_docker_volume", "driver": volume_details.get("Driver"), "mountpoint": volume_details.get("Mountpoint"), "verified": True},
         "identity": identity,
         "restart_verification": restart_verification,
         "services": {"api": "healthy", "tor": "healthy", **{key: value for key, value in runtime_services.items() if key != "peer"}},
