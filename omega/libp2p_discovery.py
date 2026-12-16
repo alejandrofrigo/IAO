@@ -123,7 +123,14 @@ def _peer_record(peer_id: Any, addrs: Any) -> dict[str, Any] | None:
     multiaddrs = []
     if isinstance(addrs, (list, tuple)):
         for addr in addrs[:16]:
-            value = str(addr)
+            # Some libp2p transports expose wildcard SNI addresses such as
+            # /tls/sni/*.libp2p.direct. multiaddr's string codec rejects
+            # these values; they are discovery hints, not dialable addresses.
+            # Skip malformed entries without aborting the entire DHT scan.
+            try:
+                value = str(addr)
+            except (TypeError, ValueError, UnicodeError):
+                continue
             if value.startswith("/") and len(value) <= 512 and all(
                 32 < ord(char) < 127 for char in value
             ):
