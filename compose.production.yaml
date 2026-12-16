@@ -4,7 +4,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: iao-api:production
+    image: ghcr.io/alejandrofrigo/iao-api:${IAOGPT_IMAGE_TAG:-latest}
     restart: unless-stopped
     env_file:
       - /etc/iao/api.env
@@ -36,7 +36,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.tor
-    image: iao-tor:production
+    image: ghcr.io/alejandrofrigo/iao-tor:${IAOGPT_IMAGE_TAG:-latest}
     restart: unless-stopped
     network_mode: "service:api"
     depends_on:
@@ -59,7 +59,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.worker
-    image: iao-worker:production
+    image: ghcr.io/alejandrofrigo/iao-worker:${IAOGPT_IMAGE_TAG:-latest}
     entrypoint: ["python", "tools/iao_worker_entrypoint.py"]
     command: ["python", "tools/iao_five_motor_supervisor.py", "start"]
     network_mode: "service:api"
@@ -104,7 +104,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.worker
-    image: iao-worker:production
+    image: ghcr.io/alejandrofrigo/iao-worker:${IAOGPT_IMAGE_TAG:-latest}
     restart: unless-stopped
     env_file:
       - /etc/iao/worker.env
@@ -135,7 +135,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.peer-tor
-    image: iao-peer-tor:production
+    image: ghcr.io/alejandrofrigo/iao-peer-tor:${IAOGPT_IMAGE_TAG:-latest}
     restart: unless-stopped
     volumes:
       - iao-peer-tor-state:/var/lib/tor
@@ -156,7 +156,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.worker
-    image: iao-worker:production
+    image: ghcr.io/alejandrofrigo/iao-worker:${IAOGPT_IMAGE_TAG:-latest}
     command: ["python", "-m", "omega.self_evolution_runtime"]
     restart: unless-stopped
     env_file:
@@ -198,7 +198,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.worker
-    image: iao-worker:production
+    image: ghcr.io/alejandrofrigo/iao-worker:${IAOGPT_IMAGE_TAG:-latest}
     command: ["python", "tools/iao_edge_spool_publisher.py"]
     restart: unless-stopped
     env_file:
@@ -221,7 +221,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.worker
-    image: iao-worker:production
+    image: ghcr.io/alejandrofrigo/iao-worker:${IAOGPT_IMAGE_TAG:-latest}
     command: ["python", "tools/iao_libp2p_federation_node.py"]
     restart: unless-stopped
     env_file:

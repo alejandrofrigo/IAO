@@ -24,7 +24,7 @@ WORKER_ENV = Path("/etc/iao/worker.env")
 LLM_CONFIG = Path("/etc/iao/llm-providers.json")
 NETWORK_DISCOVERY_CONFIG = ROOT / "config" / "network-discovery.json"
 PROJECT = os.environ.get("IAOGPT_COMPOSE_PROJECT", "iaogpt")
-API_IMAGE = "iao-api:production"
+API_IMAGE = f"ghcr.io/alejandrofrigo/iao-api:{os.environ.get('IAOGPT_IMAGE_TAG', 'latest')}"
 
 
 def run(args: list[str], *, capture: bool = True, timeout: int = 900) -> str:
@@ -457,7 +457,12 @@ def main() -> int:
     if configured_state_volume != state_volume:
         raise RuntimeError("COMPOSE_STATE_VOLUME_DOES_NOT_MATCH_EXPLICIT_IDENTITY_VOLUME")
     run(["docker", "volume", "inspect", state_volume], timeout=30)
-    compose("build", "api", "worker", "tor", "peer-tor", timeout=1800)
+    # CI publishes immutable SHA-tagged images before this deploy job starts.
+    # Pulling avoids rebuilding different bytes on the destination host.
+    image_tag = os.environ.get("IAOGPT_IMAGE_TAG", "").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", image_tag):
+        raise RuntimeError("IMMUTABLE_IAOGPT_IMAGE_TAG_REQUIRED")
+    compose("pull", "api", "worker", "motors", "tor", "peer-tor", "self-evolution", "p2p-node", timeout=1800)
 
     identity = verify_existing_state(state_volume)
     # Existing IAOGPT identity is now verified. Only now may services start.
