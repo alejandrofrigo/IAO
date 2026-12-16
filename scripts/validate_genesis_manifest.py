@@ -6,11 +6,11 @@ network reachability. Those are runtime gates and must be proved separately.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
 
 
 HEX_32 = re.compile(r"^[0-9a-f]{64}$")
@@ -61,9 +61,18 @@ def validate_manifest(data: dict) -> list[str]:
             errors.append(f"{prefix}.multiaddr must be a public DNS/IP/onion multiaddress ending in /p2p/")
         else:
             parts = address.split("/")
-            host = parts[2] if len(parts) > 2 else ""
-            if host in {"localhost", "127.0.0.1", "::1"} or host.startswith(("10.", "192.168.", "172.16.")):
-                errors.append(f"{prefix}.multiaddr must not point to loopback or private LAN")
+            host = parts[2].split(":")[0] if len(parts) > 2 else ""
+            if not host or host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
+                errors.append(f"{prefix}.multiaddr must use a public routable host")
+            else:
+                try:
+                    parsed_ip = ipaddress.ip_address(host)
+                    if not parsed_ip.is_global:
+                        errors.append(f"{prefix}.multiaddr must not point to loopback, private, reserved, or non-global IP space")
+                except ValueError:
+                    labels = host.rstrip(".").lower().split(".")
+                    if len(labels) < 2 or any(not label or len(label) > 63 for label in labels):
+                        errors.append(f"{prefix}.multiaddr DNS host is malformed")
             if host in hosts:
                 errors.append(f"{prefix}.multiaddr host is duplicated")
             hosts.add(host)
