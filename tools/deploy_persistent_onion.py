@@ -593,7 +593,8 @@ def standalone_or_local_main() -> int:
         report["storage"] = {
             "volume": state_volume,
             "existed_before_run": existed_before,
-            "classification": "persistent_local_volume" if existed_before else "new_local_volume",
+            "classification": "ephemeral_ci_host_volume" if os.environ.get("GITHUB_ACTIONS", "").lower() == "true" else "persistent_local_volume",
+            "provenance": "preexisting" if existed_before else "created_this_run",
             "survives_container_restart": True,
             "survives_docker_host_loss": False,
             "replicated": False,
