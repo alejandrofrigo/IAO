@@ -10,6 +10,7 @@ on:
       - "tools/deploy_persistent_onion.py"
       - "tools/iao_worker_entrypoint.py"
       - "compose.production.yaml"
+      - "Dockerfile"
       - "Dockerfile.peer-tor"
       - "Dockerfile.tor"
       - "Dockerfile.worker"
