@@ -3,7 +3,7 @@ contract and safety properties; they do NOT prove that any real provider accepts
 import json
 import unittest
 
-from omega.adapters.model import AdapterLimits, HttpsModelAdapter, ModelError, adapter_from_env, https_transport
+from omega.adapters.model import AdapterLimits, HttpsModelAdapter, ModelError, OllamaModelAdapter, adapter_from_env, https_transport
 from tests.test_service import Base
 
 SECRET = "TESTKEY-not-a-real-credential-123"
@@ -159,6 +159,52 @@ class AdapterTests(unittest.TestCase):
         a = adapter_from_env({"MODEL_PROVIDER": "gemini", "MODEL_ID": "m", "MODEL_API_KEY": SECRET})
         self.assertIsNotNone(a)
         self.assertNotIn(SECRET, repr(a))
+
+
+    def test_ollama_uses_only_fixed_loopback_and_needs_no_api_key(self) -> None:
+        seen: list = []
+        def local(url: str, headers: dict, body: bytes, timeout: float):
+            seen.append((url, headers, json.loads(body), timeout))
+            return 200, json.dumps({"message": {"content": "respuesta local"}}).encode()
+        adapter = adapter_from_env({
+            "MODEL_ADAPTER": "ollama",
+            "MODEL_ID": "qwen2.5:7b",
+        })
+        self.assertIsInstance(adapter, OllamaModelAdapter)
+        self.assertEqual(adapter.model_id, "qwen2.5:7b")
+        local_adapter = OllamaModelAdapter("qwen2.5:7b", transport=local)
+        self.assertEqual(local_adapter.chat(MSG), "respuesta local")
+        url, headers, payload, _timeout = seen[0]
+        self.assertEqual(url, "http://127.0.0.1:11434/api/chat")
+        self.assertEqual(payload["model"], "qwen2.5:7b")
+        self.assertEqual(payload["messages"][-1], MSG[-1])
+        self.assertFalse(payload["stream"])
+        self.assertNotIn("Authorization", headers)
+
+    def test_ollama_fails_closed_for_missing_model_and_bad_output(self) -> None:
+        for status, body, code in (
+            (404, b"{}", "LOCAL_MODEL_NOT_FOUND"),
+            (200, b"not-json", "PROVIDER_INVALID_OUTPUT"),
+        ):
+            with self.assertRaises(ModelError) as caught:
+                OllamaModelAdapter(
+                    "local-model",
+                    transport=lambda *args: (status, body),
+                ).chat(MSG)
+            self.assertEqual(caught.exception.code, code)
+
+    def test_ollama_rejects_unbounded_prompt_and_redirect_endpoint(self) -> None:
+        adapter = OllamaModelAdapter(
+            "local-model", AdapterLimits(max_prompt_chars=2),
+            transport=lambda *args: (200, b'{"message":{"content":"ok"}}'),
+        )
+        with self.assertRaises(ModelError):
+            adapter.chat(MSG)
+        with self.assertRaises(ModelError) as caught:
+            OllamaModelAdapter._local_transport(
+                "http://example.com/api/chat", {}, b"{}", 1,
+            )
+        self.assertEqual(caught.exception.code, "LOCAL_MODEL_ENDPOINT_REFUSED")
 
 
 class ChatEndpointTests(Base):
