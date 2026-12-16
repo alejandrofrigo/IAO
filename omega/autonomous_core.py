@@ -485,6 +485,10 @@ class AutonomousCore:
 
     def serve(self, interval=30):
         self._event("FOREGROUND_WORKER_STARTED", {"interval": interval})
+        recovered = self.recover_interrupted_tasks()
+        self._event("WORKER_STARTUP_RECOVERY_COMPLETED", {
+            "recovered_task_count": len(recovered),
+        })
         while not self.stop_event.is_set():
             self.cycle()
             self.stop_event.wait(interval)
