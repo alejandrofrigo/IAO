@@ -36,7 +36,7 @@ def test_deployment_starts_worker_then_five_motor_service(monkeypatch):
     monkeypatch.setattr(
         deploy_persistent_onion,
         "wait_health",
-        lambda service: calls.append(("health", service)),
+        lambda service, timeout=900: calls.append(("health", service)),
     )
     monkeypatch.setattr(
         deploy_persistent_onion,
