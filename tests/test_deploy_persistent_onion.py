@@ -260,3 +260,38 @@ def test_standalone_mode_pulls_four_sha_images_before_runtime_config_gate(
     assert report["blockers"][0]["code"] == "LOCAL_RUNTIME_CONFIGURATION_MISSING"
     assert report["storage"]["classification"] == "persistent_local_volume"
     assert report["storage"]["provenance"] == "created_this_run"
+
+
+
+def test_standalone_mode_does_not_claim_ephemeral_runner_volume_is_persistent(
+    tmp_path, monkeypatch, capsys
+):
+    import json
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("IAOGPT_IMAGE_TAG", "d" * 40)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("IAOGPT_STATE_VOLUME", "ci-state")
+    monkeypatch.setattr(deploy_persistent_onion.shutil, "which", lambda name: "/usr/bin/docker")
+    monkeypatch.setattr(deploy_persistent_onion, "COMPOSE_FILE", tmp_path / "compose.production.yaml")
+    monkeypatch.setattr(deploy_persistent_onion, "API_ENV", tmp_path / "missing-api.env")
+    monkeypatch.setattr(deploy_persistent_onion, "WORKER_ENV", tmp_path / "missing-worker.env")
+    monkeypatch.setattr(deploy_persistent_onion, "LLM_CONFIG", tmp_path / "missing-llm.json")
+    deploy_persistent_onion.COMPOSE_FILE.write_text("services: {}\n", encoding="utf-8")
+    monkeypatch.setattr(deploy_persistent_onion, "run", lambda args, **kwargs: (
+        json.dumps(["ghcr.io/alejandrofrigo/image@sha256:" + "e" * 64])
+        if args[:3] == ["docker", "image", "inspect"] else ""
+    ))
+    monkeypatch.setattr(
+        deploy_persistent_onion.subprocess, "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout="", stderr=""),
+    )
+
+    status = deploy_persistent_onion.standalone_or_local_main()
+    report = json.loads(capsys.readouterr().out)
+
+    assert status == 1
+    assert report["storage"]["classification"] == "ephemeral_ci_runner_no_persistent_volume"
+    assert report["storage"]["volume_exists"] is False
+    assert report["storage"]["survives_container_restart"] is False
+    assert report["blockers"][0]["code"] == "LOCAL_RUNTIME_CONFIGURATION_MISSING"
