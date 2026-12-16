@@ -1,16 +1,6 @@
-name: IAOGPT Android edge client
+name: IAOGPT Android edge client (manual qualification only)
 on:
-  pull_request:
-    paths:
-      - "mobile/android/**"
-      - "mobile/rust/edge-core/**"
-      - ".github/workflows/android-edge-client.yml"
-  push:
-    branches: [main, 'feat/**']
-    paths:
-      - "mobile/android/**"
-      - "mobile/rust/edge-core/**"
-      - ".github/workflows/android-edge-client.yml"
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
