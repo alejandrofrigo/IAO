@@ -1,6 +1,13 @@
 name: IAOGPT sovereign genesis launch contract
 
 on:
+  push:
+    branches:
+      - "feat/phone-genesis-launch-contract-20261216"
+    paths:
+      - "scripts/validate_genesis_manifest.py"
+      - "tests/test_genesis_manifest_contract.py"
+      - ".github/workflows/genesis-launch-contract.yml"
   pull_request:
     paths:
       - "scripts/validate_genesis_manifest.py"
