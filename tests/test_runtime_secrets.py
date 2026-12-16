@@ -1,63 +1,34 @@
-from __future__ import annotations
-
-import os
-
+import stat
 import pytest
-
-from omega.runtime_secrets import RuntimeSecretError, ensure_runtime_secrets
-
-
-def test_runtime_secrets_are_generated_once_and_survive_restart(tmp_path):
-    env = {"APP_ENV": "production"}
-    first = ensure_runtime_secrets(tmp_path / "state", env)
-    token = env["OMEGA_TOKEN_KEY"]
-    audit = env["AUDIT_HMAC_KEY"]
-
-    assert first["state"] == "READY"
-    assert len(token) >= 32
-    assert len(audit) >= 32
-    assert token != audit
-
-    restarted_env = {"APP_ENV": "production"}
-    second = ensure_runtime_secrets(tmp_path / "state", restarted_env)
-    assert second["state"] == "READY"
-    assert restarted_env["OMEGA_TOKEN_KEY"] == token
-    assert restarted_env["AUDIT_HMAC_KEY"] == audit
+from omega.runtime_secrets import load_or_create_secret
 
 
-def test_runtime_secrets_use_owner_only_permissions(tmp_path):
-    env = {"APP_ENV": "production"}
-    ensure_runtime_secrets(tmp_path / "state", env)
-    secret_dir = tmp_path / "state" / "secrets"
-    assert os.stat(secret_dir).st_mode & 0o777 == 0o700
-    for name in ("omega-token.key", "audit-hmac.key"):
-        assert os.stat(secret_dir / name).st_mode & 0o777 == 0o600
+def test_runtime_secret_is_persistent_and_private(tmp_path):
+    path = tmp_path / "state" / "runtime-auth.key"
+    first = load_or_create_secret(path)
+    assert len(first) == 64
+    assert load_or_create_secret(path) == first
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
 
 
-def test_configured_environment_secrets_are_not_written_to_disk(tmp_path):
-    env = {
-        "APP_ENV": "production",
-        "OMEGA_TOKEN_KEY": "t" * 48,
-        "AUDIT_HMAC_KEY": "a" * 48,
-    }
-    ensure_runtime_secrets(tmp_path / "state", env)
-    assert not (tmp_path / "state" / "secrets" / "omega-token.key").exists()
-    assert not (tmp_path / "state" / "secrets" / "audit-hmac.key").exists()
+def test_runtime_secret_refuses_symlink(tmp_path):
+    target = tmp_path / "outside"
+    target.write_bytes(b"x" * 32)
+    path = tmp_path / "state" / "secret"
+    path.parent.mkdir()
+    path.symlink_to(target)
+    with pytest.raises(RuntimeError, match="RUNTIME_SECRET_SYMLINK_REFUSED"):
+        load_or_create_secret(path)
 
 
-def test_short_configured_secret_fails_closed(tmp_path):
-    env = {"APP_ENV": "production", "OMEGA_TOKEN_KEY": "short"}
-    with pytest.raises(RuntimeSecretError, match="OMEGA_TOKEN_KEY_MISSING_OR_TOO_SHORT"):
-        ensure_runtime_secrets(tmp_path / "state", env)
+def test_runtime_secret_refuses_corrupt_existing_file(tmp_path):
+    path = tmp_path / "secret"
+    path.write_bytes(b"short")
+    with pytest.raises(RuntimeError, match="RUNTIME_SECRET_INVALID_LENGTH"):
+        load_or_create_secret(path)
 
 
-def test_symlinked_secret_is_rejected(tmp_path):
-    state = tmp_path / "state"
-    secret_dir = state / "secrets"
-    secret_dir.mkdir(parents=True)
-    target = tmp_path / "attacker-controlled.key"
-    target.write_text("x" * 48)
-    (secret_dir / "omega-token.key").symlink_to(target)
-    env = {"APP_ENV": "production"}
-    with pytest.raises(RuntimeSecretError, match="RUNTIME_SECRET_SYMLINK_REFUSED"):
-        ensure_runtime_secrets(state, env)
+def test_runtime_secret_rejects_weak_length(tmp_path):
+    with pytest.raises(ValueError, match="RUNTIME_SECRET_LENGTH_TOO_SHORT"):
+        load_or_create_secret(tmp_path / "secret", length=16)

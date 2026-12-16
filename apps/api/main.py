@@ -40,22 +40,22 @@ async def _runtime_lifespan(_app):
     except Exception:
         _internet_pulse = None
 
-    # Start persistent service and network workers during configured production boot.
-    # Liveness-only qualification may omit secrets; in that case the API remains
-    # live but readiness and service routes stay fail-closed.
+    # First production boot provisions stable local keys in persistent state.
+    # Operator identity and external model credentials remain separate gates.
     production = os.environ.get("APP_ENV", "development") == "production"
-    token_key = (
-        os.environ.get("OMEGA_TOKEN_KEY", "")
-        if production else os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
-    )
     try:
-        if len(token_key) >= (32 if production else 16) and len(
-            os.environ.get("AUDIT_HMAC_KEY", "")
-        ) >= 32:
+        if production:
             try:
                 _get_service()
             except Exception:
                 pass
+        else:
+            token_key = os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
+            if len(token_key) >= 16 and len(os.environ.get("AUDIT_HMAC_KEY", "")) >= 32:
+                try:
+                    _get_service()
+                except Exception:
+                    pass
         yield
     finally:
         pulse = _internet_pulse
@@ -269,17 +269,24 @@ def _get_service():
         with _service_lock:
             if _service is None:
                 production = os.environ.get("APP_ENV", "development") == "production"
-                token_key = (
-                    os.environ.get("OMEGA_TOKEN_KEY", "")
-                    if production else os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
-                )
-                audit_key = os.environ.get("AUDIT_HMAC_KEY", "")
+                state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+                if production:
+                    from omega.runtime_secrets import load_or_create_secret
+                    token_key = os.environ.get("OMEGA_TOKEN_KEY", "")
+                    audit_key = os.environ.get("AUDIT_HMAC_KEY", "")
+                    if not token_key:
+                        token_key = load_or_create_secret(state_dir / "runtime-auth.key")
+                        os.environ["OMEGA_TOKEN_KEY"] = token_key
+                    if not audit_key:
+                        audit_key = load_or_create_secret(state_dir / "runtime-audit.key")
+                        os.environ["AUDIT_HMAC_KEY"] = audit_key
+                else:
+                    token_key = os.environ.get("OMEGA_DEV_TOKEN_KEY", "")
+                    audit_key = os.environ.get("AUDIT_HMAC_KEY", "")
                 minimum_key_length = 32 if production else 16
                 if len(token_key) < minimum_key_length or len(audit_key) < 32:
                     raise RuntimeError("PERSISTENT_AUTH_AND_AUDIT_KEYS_REQUIRED")
                 from omega.server import build_service
-
-                state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
                 corpus_dir = Path(os.environ.get("IAO_CORPUS_DIR", "/app/knowledge"))
                 # Share the exact runtime state/corpus locations with the indexer.
                 os.environ.setdefault("IAO_STATE_DIR", str(state_dir))
