@@ -61,7 +61,10 @@ def validate_manifest(data: dict) -> list[str]:
             errors.append(f"{prefix}.multiaddr must be a public DNS/IP/onion multiaddress ending in /p2p/")
         else:
             parts = address.split("/")
-            host = parts[2].split(":")[0] if len(parts) > 2 else ""
+            protocol = parts[1] if len(parts) > 2 else ""
+            raw_host = parts[2] if len(parts) > 2 else ""
+            # IPv6 literals contain colons; never split them as host:port.
+            host = raw_host if protocol == "ip6" else raw_host.split(":", 1)[0]
             if not host or host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
                 errors.append(f"{prefix}.multiaddr must use a public routable host")
             else:
