@@ -34,7 +34,7 @@ jobs:
           python -m pip install -e ".[dev,browser]"
 
       - name: Install Chromium
-        run: python -m playwright install --with-deps chromium
+        run: python -m playwright install chromium
 
       - name: Run mobile browser integration
         run: python -m pytest -q tests/browser/test_operator_identity_mobile.py
