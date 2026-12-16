@@ -64,7 +64,7 @@ jobs:
         env:
           IAOGPT_STATE_VOLUME: iaogpt-ci-placeholder
         run: |
-          docker compose -p iaogpt-ci -f compose.production.yaml config --no-env-resolution --format json > /tmp/iaogpt-compose.json
+          docker compose -p iaogpt-ci --profile "*" -f compose.production.yaml config --no-env-resolution --format json > /tmp/iaogpt-compose.json
           python - <<'PY'
           import json
           with open("/tmp/iaogpt-compose.json", encoding="utf-8") as stream:
