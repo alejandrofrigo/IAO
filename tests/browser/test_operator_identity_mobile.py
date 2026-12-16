@@ -210,13 +210,27 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                 # Login creates an authenticated but unbound read-only session.
                 # The root signature must explicitly associate that session before
                 # primary-device binding is enabled.
-                associate.wait_for(state="visible")
-                assert not associate.is_disabled()
+                page.wait_for_function(
+                    """() => {
+                      const associate = Array.from(
+                        document.querySelectorAll('#iao-operator-identity-panel button')
+                      ).find(item => item.textContent.trim() === 'Asociar sesión autenticada');
+                      return Boolean(associate && !associate.disabled);
+                    }""",
+                    timeout=15000,
+                )
                 associate.click()
                 page.get_by_text("ASOCIACIÓN VERIFICADA", exact=False).wait_for(timeout=15000)
 
-                bind.wait_for(state="visible")
-                assert not bind.is_disabled()
+                page.wait_for_function(
+                    """() => {
+                      const bind = Array.from(
+                        document.querySelectorAll('#iao-operator-identity-panel button')
+                      ).find(item => item.textContent.trim() === 'Vincular dispositivo primario');
+                      return Boolean(bind && !bind.disabled);
+                    }""",
+                    timeout=15000,
+                )
                 bind.click()
                 page.get_by_text("DISPOSITIVO VINCULADO", exact=False).wait_for(timeout=15000)
 
