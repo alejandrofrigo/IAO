@@ -441,11 +441,7 @@ def main() -> int:
     worker_env = read_env(WORKER_ENV)
     if api_env.get("APP_ENV") != "production":
         raise RuntimeError("APP_ENV_PRODUCTION_REQUIRED")
-    for name, values in (("api", api_env), ("worker", worker_env)):
-        if len(values.get("OMEGA_TOKEN_KEY", "")) < 32 or len(values.get("AUDIT_HMAC_KEY", "")) < 32:
-            raise RuntimeError(f"PRODUCTION_KEYS_INVALID:{name}")
-    if api_env["OMEGA_TOKEN_KEY"] != worker_env["OMEGA_TOKEN_KEY"] or api_env["AUDIT_HMAC_KEY"] != worker_env["AUDIT_HMAC_KEY"]:
-        raise RuntimeError("API_WORKER_KEY_MISMATCH")
+    # API and worker bootstrap the same keys from the shared persistent state volume.
     if LLM_CONFIG.is_symlink() or not LLM_CONFIG.is_file():
         raise RuntimeError("LLM_PROVIDER_CONFIG_MISSING")
     json.loads(LLM_CONFIG.read_text(encoding="utf-8"))

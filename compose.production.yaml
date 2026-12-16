@@ -60,7 +60,8 @@ services:
       context: .
       dockerfile: Dockerfile.worker
     image: iao-worker:production
-    command: ["python", "tools/iao_five_motor_supervisor.py", "start"]
+    entrypoint: ["python", "tools/iao_worker_entrypoint.py"]
+    command: ["tools/iao_five_motor_supervisor.py", "start"]
     network_mode: "service:api"
     env_file:
       - /etc/iao/worker.env
@@ -98,6 +99,7 @@ services:
     cap_drop: [ALL]
   worker:
     profiles: [worker]
+    entrypoint: ["python", "tools/iao_worker_entrypoint.py"]
     network_mode: "service:api"
     build:
       context: .
