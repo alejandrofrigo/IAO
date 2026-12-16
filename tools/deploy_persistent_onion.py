@@ -6,6 +6,7 @@ and authenticated identity rollback anchor can be verified.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -438,7 +439,7 @@ def validate_network_discovery_config() -> None:
             raise RuntimeError("TOR_HTTPS_BOOTSTRAP_DIRECTORY_INVALID")
 
 
-def main() -> int:
+def persistent_main() -> int:
     if os.name != "posix" or not shutil.which("docker"):
         raise RuntimeError("PERSISTENT_LINUX_DOCKER_HOST_REQUIRED")
     if not COMPOSE_FILE.is_file():
@@ -454,7 +455,7 @@ def main() -> int:
     json.loads(LLM_CONFIG.read_text(encoding="utf-8"))
     run(["docker", "info"], timeout=60)
 
-    state_volume = os.environ.get("IAOGPT_STATE_VOLUME", "").strip()
+    state_volume = (os.environ.get("STATE_VOLUME", "").strip() or os.environ.get("IAOGPT_STATE_VOLUME", "").strip())
     if not state_volume:
         raise RuntimeError("IAOGPT_STATE_VOLUME_MUST_NAME_THE_EXISTING_IDENTITY_VOLUME")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", state_volume):
@@ -463,7 +464,9 @@ def main() -> int:
     configured_state_volume = config["volumes"]["iao-state"].get("name")
     if configured_state_volume != state_volume:
         raise RuntimeError("COMPOSE_STATE_VOLUME_DOES_NOT_MATCH_EXPLICIT_IDENTITY_VOLUME")
-    run(["docker", "volume", "inspect", state_volume], timeout=30)
+    volume_details = json.loads(run(["docker", "volume", "inspect", state_volume], timeout=30))[0]
+    if not volume_details.get("Name") == state_volume:
+        raise RuntimeError("PERSISTENT_STATE_VOLUME_INSPECTION_MISMATCH")
     # CI publishes immutable SHA-tagged images before this deploy job starts.
     # Pulling avoids rebuilding different bytes on the destination host.
     image_tag = os.environ.get("IAOGPT_IMAGE_TAG", "").strip()
@@ -499,6 +502,7 @@ def main() -> int:
         "onion_origin": f"http://{hostname}",
         "public_chat": f"http://{hostname}/",
         "public_chat_transport": "tor_v3_onion_same_origin",
+        "storage": {"volume": state_volume, "classification": "persistent_existing_docker_volume", "driver": volume_details.get("Driver"), "mountpoint": volume_details.get("Mountpoint"), "verified": True},
         "identity": identity,
         "restart_verification": restart_verification,
         "services": {"api": "healthy", "tor": "healthy", **{key: value for key, value in runtime_services.items() if key != "peer"}},
@@ -508,6 +512,168 @@ def main() -> int:
     }
     print(json.dumps(report, indent=2))
     return 0
+
+
+def standalone_or_local_main() -> int:
+    """Run immutable production Compose images on this Docker host.
+
+    A newly-created local named volume survives container restarts but is not
+    replicated and is not protected against loss of the Docker host.
+    """
+    report: dict = {
+        "schema": "IAOGPT_DEPLOYMENT_REPORT_V1",
+        "mode": "standalone-or-local",
+        "status": "BLOCKED",
+        "execution": "NOT_STARTED",
+        "storage": {},
+        "images": {},
+        "services": {},
+        "restart_verification": {},
+        "blockers": [],
+    }
+
+    def emit() -> int:
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0 if report["status"] == "COMPLETED" else 1
+
+    if os.name != "posix" or not shutil.which("docker"):
+        report["blockers"].append("DOCKER_ENGINE_UNAVAILABLE_ON_THIS_HOST")
+        return emit()
+    if not COMPOSE_FILE.is_file():
+        report["blockers"].append("PRODUCTION_COMPOSE_FILE_MISSING")
+        return emit()
+
+    image_tag = os.environ.get("IAOGPT_IMAGE_TAG", "").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", image_tag):
+        report["blockers"].append("IMMUTABLE_40_CHAR_IAOGPT_IMAGE_TAG_REQUIRED")
+        return emit()
+    report["images"] = {
+        name: f"ghcr.io/alejandrofrigo/{name}:{image_tag}"
+        for name in ("iao-api", "iao-worker", "iao-tor", "iao-peer-tor")
+    }
+    try:
+        run(["docker", "info"], timeout=60)
+        # Pull the exact four immutable images before checking host-only runtime
+        # configuration. This proves image availability even on an ephemeral CI
+        # runner, without pretending that runner is a persistent production host.
+        for image in report["images"].values():
+            run(["docker", "pull", image], timeout=1800)
+        report["image_pull"] = {
+            image: json.loads(run(["docker", "image", "inspect", image,
+                                   "--format", "{{json .RepoDigests}}"]))
+            for image in report["images"].values()
+        }
+        report["execution"] = "FOUR_SHA_IMAGES_PULLED"
+        state_volume = (
+            os.environ.get("STATE_VOLUME", "").strip()
+            or os.environ.get("IAOGPT_STATE_VOLUME", "").strip()
+            or f"{PROJECT}-local-state"
+        )
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", state_volume):
+            report["blockers"].append("STATE_VOLUME_NAME_INVALID")
+            return emit()
+        inspected = subprocess.run(
+            ["docker", "volume", "inspect", state_volume],
+            cwd=ROOT, text=True, capture_output=True, timeout=30, check=False,
+        )
+        existed_before = inspected.returncode == 0
+        is_github_runner = os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
+        if not existed_before and not is_github_runner:
+            run(["docker", "volume", "create", "--label",
+                 "iao.storage.scope=local-host-only", state_volume], timeout=60)
+        os.environ["IAOGPT_STATE_VOLUME"] = state_volume
+        report["storage"] = {
+            "volume": state_volume,
+            "volume_exists": existed_before or not is_github_runner,
+            "existed_before_run": existed_before,
+            "classification": (
+                "ephemeral_ci_runner_no_persistent_volume"
+                if is_github_runner and not existed_before
+                else "ephemeral_ci_host_volume"
+                if is_github_runner
+                else "persistent_local_volume"
+            ),
+            "provenance": "preexisting" if existed_before else (
+                "not_created_on_ephemeral_runner" if is_github_runner else "created_this_run"
+            ),
+            "survives_container_restart": existed_before or not is_github_runner,
+            "survives_docker_host_loss": False,
+            "replicated": False,
+            "identity_preexisting_verified": False,
+        }
+        missing_files = [str(path) for path in (API_ENV, WORKER_ENV, LLM_CONFIG)
+                         if path.is_symlink() or not path.is_file()]
+        if missing_files:
+            report["blockers"].append({
+                "code": "LOCAL_RUNTIME_CONFIGURATION_MISSING",
+                "paths": missing_files,
+                "note": "Images are available, but this host lacks the production runtime configuration required to start services.",
+            })
+            return emit()
+        try:
+            api_env = read_env(API_ENV)
+            read_env(WORKER_ENV)
+            json.loads(LLM_CONFIG.read_text(encoding="utf-8"))
+        except Exception as exc:
+            report["blockers"].append({"code": "LOCAL_RUNTIME_CONFIGURATION_INVALID", "detail": str(exc)})
+            return emit()
+        if api_env.get("APP_ENV") != "production":
+            report["blockers"].append("APP_ENV_PRODUCTION_REQUIRED")
+            return emit()
+        cfg = json.loads(compose("config", "--format", "json"))
+        configured = cfg["volumes"]["iao-state"].get("name")
+        if configured != state_volume:
+            raise RuntimeError("COMPOSE_STATE_VOLUME_DOES_NOT_MATCH_SELECTED_VOLUME")
+
+        services = ("api", "worker", "tor", "peer-tor", "motors", "p2p-node", "self-evolution")
+        compose("up", "-d", "--no-build", "api", "tor", timeout=900)
+        wait_health("api")
+        wait_health("tor")
+        compose("--profile", "worker", "up", "-d", "--no-build", "worker", timeout=900)
+        wait_health("worker")
+        compose("up", "-d", "--no-build", "peer-tor", timeout=900)
+        wait_health("peer-tor", timeout=1200)
+        compose("up", "-d", "--no-build", "p2p-node", timeout=900)
+        wait_health("p2p-node", timeout=1500)
+        compose("up", "-d", "--no-build", "motors", "self-evolution", timeout=900)
+        wait_health("motors")
+        wait_health("self-evolution")
+        report["services"] = {name: "healthy" for name in services}
+        report["execution"] = "SERVICES_STARTED"
+
+        keys_before = runtime_key_fingerprints()
+        for name in ("api", "tor", "worker", "peer-tor", "p2p-node", "motors", "self-evolution"):
+            compose("restart", name, timeout=600)
+            wait_health(name, timeout=1500 if name == "p2p-node" else 1200)
+        keys_after = runtime_key_fingerprints()
+        unchanged = keys_before == keys_after
+        report["restart_verification"] = {
+            "services_restarted": True,
+            "runtime_key_sha256_before": keys_before,
+            "runtime_key_sha256_after": keys_after,
+            "runtime_keys_unchanged": unchanged,
+            "identity_database_verified": False,
+            "note": "This local mode compares runtime API/worker secrets; it does not accredit an existing operator identity or an independent remote peer.",
+        }
+        if not unchanged:
+            raise RuntimeError("RUNTIME_KEYS_CHANGED_AFTER_RESTART")
+        report["status"] = "COMPLETED"
+        report["execution"] = "LOCAL_STACK_RUNNING_RESTART_VERIFIED"
+    except Exception as exc:
+        report["blockers"].append({"code": "LOCAL_DEPLOYMENT_FAILED", "detail": str(exc)})
+        report["execution"] = "FAILED"
+    return emit()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="IAOGPT production deployment controller")
+    parser.add_argument("--mode", choices=("persistent", "standalone-or-local"),
+                        default="persistent")
+    args = parser.parse_args()
+    if args.mode == "standalone-or-local":
+        return standalone_or_local_main()
+    return persistent_main()
+
 
 
 if __name__ == "__main__":
