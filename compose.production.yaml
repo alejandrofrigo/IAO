@@ -18,6 +18,10 @@ services:
       IAO_FEDERATION_TOR_ONLY: "true"
       IAO_LIBP2P_CONSENT: "true"
       IAO_NETWORK_DISCOVERY_CONFIG: /app/config/network-discovery.json
+      # Local inference is opt-in. Set IAOGPT_MODEL_ADAPTER=ollama and
+      # enable the local-model Compose profile on a node with adequate RAM.
+      MODEL_ADAPTER: ${IAOGPT_MODEL_ADAPTER:-disabled}
+      MODEL_ID: ${IAOGPT_MODEL_ID:-qwen2.5:3b}
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
@@ -189,6 +193,43 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+  ollama:
+    # Optional on-node inference. Shares only the API network namespace so
+    # the model adapter can use its fixed loopback-only endpoint.
+    profiles: [local-model]
+    image: ollama/ollama:0.6.8
+    restart: unless-stopped
+    network_mode: "service:api"
+    environment:
+      OLLAMA_HOST: 127.0.0.1:11434
+    volumes:
+      - iao-ollama-models:/root/.ollama
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+  ollama-model-init:
+    # Pull once into the persistent volume; subsequent starts reuse the model.
+    profiles: [local-model]
+    image: ollama/ollama:0.6.8
+    network_mode: "service:api"
+    entrypoint: ["ollama", "pull"]
+    command: ["${IAOGPT_MODEL_ID:-qwen2.5:3b}"]
+    restart: "no"
+    depends_on:
+      ollama:
+        condition: service_healthy
+    volumes:
+      - iao-ollama-models:/root/.ollama
+    security_opt:
+      - no-new-privileges:true
   edge-publisher:
     # Optional continuous inbox publisher. Enable only after the operator has
     # staged approved IAOGPT payloads and configured the encryption key.
@@ -264,3 +305,5 @@ volumes:
     name: ${IAOGPT_TOR_VOLUME:-iaogpt-tor-state}
   iao-peer-tor-state:
     name: ${IAOGPT_PEER_TOR_VOLUME:-iaogpt-peer-tor-state}
+  iao-ollama-models:
+    name: ${IAOGPT_OLLAMA_VOLUME:-iaogpt-ollama-models}
