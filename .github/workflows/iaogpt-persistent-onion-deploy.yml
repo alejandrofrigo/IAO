@@ -155,6 +155,7 @@ jobs:
       GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Validate remote deployment configuration
+        if: ${{ env.DEPLOY_HOST != '' && env.DEPLOY_USER != '' && env.DEPLOY_KEY != '' && env.DEPLOY_KNOWN_HOSTS != '' }}
         env:
           DEPLOY_HOST: ${{ secrets.IAOGPT_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.IAOGPT_DEPLOY_USER }}
@@ -178,7 +179,20 @@ jobs:
               raise SystemExit(1)
           PY
 
+      - name: Execute standalone/local mode when SSH is not configured
+        if: ${{ env.DEPLOY_HOST == '' || env.DEPLOY_USER == '' || env.DEPLOY_KEY == '' || env.DEPLOY_KNOWN_HOSTS == '' }}
+        env:
+          IAOGPT_IMAGE_TAG: ${{ github.sha }}
+          IAOGPT_STATE_VOLUME: ${{ vars.IAOGPT_STATE_VOLUME }}
+        shell: bash
+        run: |
+          docker login ghcr.io -u "${GITHUB_ACTOR}" --password "${GHCR_TOKEN}"
+          python tools/deploy_persistent_onion.py --mode standalone-or-local 2>&1 | tee iaogpt-standalone-deploy-report.json
+          echo "### IAOGPT standalone/local deployment report" >> "$GITHUB_STEP_SUMMARY"
+          cat iaogpt-standalone-deploy-report.json >> "$GITHUB_STEP_SUMMARY"
+
       - name: Install pinned SSH identity
+        if: ${{ env.DEPLOY_HOST != '' && env.DEPLOY_USER != '' && env.DEPLOY_KEY != '' && env.DEPLOY_KNOWN_HOSTS != '' }}
         shell: bash
         run: |
           install -d -m 0700 ~/.ssh
@@ -190,11 +204,13 @@ jobs:
           ssh-keygen -F "$host_key" -f ~/.ssh/known_hosts >/dev/null
 
       - name: Authenticate persistent host to GHCR
+        if: ${{ env.DEPLOY_HOST != '' && env.DEPLOY_USER != '' && env.DEPLOY_KEY != '' && env.DEPLOY_KNOWN_HOSTS != '' }}
         shell: bash
         run: |
           printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/iaogpt_deploy -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "docker login ghcr.io -u '$GHCR_USERNAME' --password-stdin"
 
       - name: Deploy exact validated commit on persistent host
+        if: ${{ env.DEPLOY_HOST != '' && env.DEPLOY_USER != '' && env.DEPLOY_KEY != '' && env.DEPLOY_KNOWN_HOSTS != '' }}
         shell: bash
         run: |
           python - <<'PY'
