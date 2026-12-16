@@ -199,3 +199,57 @@ def test_peer_runtime_report_rejects_invalid_peer_identity():
         assert str(exc) == "P2P_LIBP2P_PEER_ID_INVALID"
     else:
         raise AssertionError("deployment must reject malformed libp2p peer identities")
+
+
+
+def test_standalone_mode_reports_missing_docker_as_structured_blocker(monkeypatch, capsys):
+    monkeypatch.setenv("IAOGPT_IMAGE_TAG", "a" * 40)
+    monkeypatch.setattr(deploy_persistent_onion.shutil, "which", lambda name: None)
+
+    status = deploy_persistent_onion.standalone_or_local_main()
+    import json
+    report = json.loads(capsys.readouterr().out)
+
+    assert status == 1
+    assert report["schema"] == "IAOGPT_DEPLOYMENT_REPORT_V1"
+    assert report["mode"] == "standalone-or-local"
+    assert report["execution"] == "NOT_STARTED"
+    assert "DOCKER_ENGINE_UNAVAILABLE_ON_THIS_HOST" in report["blockers"]
+
+
+def test_standalone_mode_pulls_four_sha_images_before_runtime_config_gate(
+    tmp_path, monkeypatch, capsys
+):
+    import json
+
+    monkeypatch.setenv("IAOGPT_IMAGE_TAG", "b" * 40)
+    monkeypatch.delenv("STATE_VOLUME", raising=False)
+    monkeypatch.delenv("IAOGPT_STATE_VOLUME", raising=False)
+    monkeypatch.setattr(deploy_persistent_onion.shutil, "which", lambda name: "/usr/bin/docker")
+    monkeypatch.setattr(deploy_persistent_onion, "COMPOSE_FILE", tmp_path / "compose.production.yaml")
+    monkeypatch.setattr(deploy_persistent_onion, "API_ENV", tmp_path / "missing-api.env")
+    monkeypatch.setattr(deploy_persistent_onion, "WORKER_ENV", tmp_path / "missing-worker.env")
+    monkeypatch.setattr(deploy_persistent_onion, "LLM_CONFIG", tmp_path / "missing-llm.json")
+    deploy_persistent_onion.COMPOSE_FILE.write_text("services: {}\n", encoding="utf-8")
+
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append(args)
+        if args[:3] == ["docker", "image", "inspect"]:
+            return json.dumps(["ghcr.io/alejandrofrigo/image@sha256:" + "c" * 64])
+        return ""
+
+    monkeypatch.setattr(deploy_persistent_onion, "run", fake_run)
+
+    status = deploy_persistent_onion.standalone_or_local_main()
+    report = json.loads(capsys.readouterr().out)
+
+    pulls = [args for args in calls if args[:2] == ["docker", "pull"]]
+    assert status == 1
+    assert len(report["images"]) == 4
+    assert len(pulls) == 4
+    assert all(args[-1].endswith(":" + "b" * 40) for args in pulls)
+    assert report["execution"] == "FOUR_SHA_IMAGES_PULLED"
+    assert report["blockers"][0]["code"] == "LOCAL_RUNTIME_CONFIGURATION_MISSING"
+    assert report["storage"] == {}
