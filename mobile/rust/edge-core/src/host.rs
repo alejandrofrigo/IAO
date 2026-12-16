@@ -1498,16 +1498,26 @@ async fn run_swarm(
                                 .duration_since(std::time::UNIX_EPOCH)
                                 .unwrap_or_default()
                                 .as_secs();
+                            let pulse_sequence = serde_json::from_slice::<serde_json::Value>(&message.data)
+                                .ok()
+                                .and_then(|value| value.get("sequence").and_then(|sequence| sequence.as_u64()));
                             match crate::pulse::accept_payload_durable(
                                 &message.data,
                                 &source_id,
                                 now,
                                 &pulse_received_path,
                             ) {
-                                Ok(true) => eprintln!("IAOGPT_PULSE_RECEIVED peer_id={source_id}"),
-                                Ok(false) => {}
+                                Ok(true) => eprintln!(
+                                    "IAOGPT_PULSE_RECEIVED peer_id={source_id} sequence={}",
+                                    pulse_sequence.unwrap_or_default()
+                                ),
+                                Ok(false) => eprintln!(
+                                    "IAOGPT_PULSE_IGNORED peer_id={source_id} sequence={} reason=invalid_stale_or_expired",
+                                    pulse_sequence.unwrap_or_default()
+                                ),
                                 Err(error) => eprintln!(
-                                    "IAOGPT_PULSE_RECEIVE_STATE_ERROR peer_id={source_id} reason={}",
+                                    "IAOGPT_PULSE_RECEIVE_STATE_ERROR peer_id={source_id} sequence={} reason={}",
+                                    pulse_sequence.unwrap_or_default(),
                                     error.kind()
                                 ),
                             }
