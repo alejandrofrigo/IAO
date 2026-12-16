@@ -551,28 +551,38 @@ def standalone_or_local_main() -> int:
         name: f"ghcr.io/alejandrofrigo/{name}:{image_tag}"
         for name in ("iao-api", "iao-worker", "iao-tor", "iao-peer-tor")
     }
-    missing_files = [str(path) for path in (API_ENV, WORKER_ENV, LLM_CONFIG)
-                     if path.is_symlink() or not path.is_file()]
-    if missing_files:
-        report["blockers"].append({
-            "code": "LOCAL_RUNTIME_CONFIGURATION_MISSING",
-            "paths": missing_files,
-            "note": "The workflow runner does not inherit production host configuration.",
-        })
-        return emit()
-    try:
-        api_env = read_env(API_ENV)
-        read_env(WORKER_ENV)
-        json.loads(LLM_CONFIG.read_text(encoding="utf-8"))
-    except Exception as exc:
-        report["blockers"].append({"code": "LOCAL_RUNTIME_CONFIGURATION_INVALID", "detail": str(exc)})
-        return emit()
-    if api_env.get("APP_ENV") != "production":
-        report["blockers"].append("APP_ENV_PRODUCTION_REQUIRED")
-        return emit()
-
     try:
         run(["docker", "info"], timeout=60)
+        # Pull the exact four immutable images before checking host-only runtime
+        # configuration. This proves image availability even on an ephemeral CI
+        # runner, without pretending that runner is a persistent production host.
+        for image in report["images"].values():
+            run(["docker", "pull", image], timeout=1800)
+        report["image_pull"] = {
+            image: json.loads(run(["docker", "image", "inspect", image,
+                                   "--format", "{{json .RepoDigests}}"]))
+            for image in report["images"].values()
+        }
+        report["execution"] = "FOUR_SHA_IMAGES_PULLED"
+        missing_files = [str(path) for path in (API_ENV, WORKER_ENV, LLM_CONFIG)
+                         if path.is_symlink() or not path.is_file()]
+        if missing_files:
+            report["blockers"].append({
+                "code": "LOCAL_RUNTIME_CONFIGURATION_MISSING",
+                "paths": missing_files,
+                "note": "Images are available, but this host lacks the production runtime configuration required to start services.",
+            })
+            return emit()
+        try:
+            api_env = read_env(API_ENV)
+            read_env(WORKER_ENV)
+            json.loads(LLM_CONFIG.read_text(encoding="utf-8"))
+        except Exception as exc:
+            report["blockers"].append({"code": "LOCAL_RUNTIME_CONFIGURATION_INVALID", "detail": str(exc)})
+            return emit()
+        if api_env.get("APP_ENV") != "production":
+            report["blockers"].append("APP_ENV_PRODUCTION_REQUIRED")
+            return emit()
         state_volume = (
             os.environ.get("STATE_VOLUME", "").strip()
             or os.environ.get("IAOGPT_STATE_VOLUME", "").strip()
@@ -606,8 +616,6 @@ def standalone_or_local_main() -> int:
             raise RuntimeError("COMPOSE_STATE_VOLUME_DOES_NOT_MATCH_SELECTED_VOLUME")
 
         services = ("api", "worker", "tor", "peer-tor", "motors", "p2p-node", "self-evolution")
-        compose("pull", "api", "worker", "tor", "peer-tor", timeout=1800)
-        report["execution"] = "IMAGES_PULLED"
         compose("up", "-d", "--no-build", "api", "tor", timeout=900)
         wait_health("api")
         wait_health("tor")
