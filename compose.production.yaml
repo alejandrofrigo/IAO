@@ -243,6 +243,9 @@ services:
       - iao-state:/var/lib/iao
       - iao-peer-tor-state:/var/lib/tor:ro
       - /etc/iao/llm-providers.json:/home/iao/.config/iao/llm-providers.json:ro
+    depends_on:
+      peer-tor:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import json,pathlib,sys,time; r=pathlib.Path('/var/lib/iao/federation/libp2p/federation-report.json'); h=pathlib.Path('/var/lib/tor/iao-p2p/hostname'); d=json.loads(r.read_text()) if r.is_file() else {}; o=d.get('tor_onion_service') or {}; n=h.read_text().strip() if h.is_file() else ''; ok=d.get('schema')=='IAOGPT_LIBP2P_FEDERATION_V1' and time.time()-r.stat().st_mtime<900 and o.get('present') is True and o.get('hostname')==n and len(n)==62 and n.endswith('.onion'); sys.exit(0 if ok else 1)"]
       interval: 60s
