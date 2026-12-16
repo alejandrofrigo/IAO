@@ -11,6 +11,9 @@ on:
       - "compose.production.yaml"
       - "scripts/install_linux_p2p_node.py"
       - "tools/iao_libp2p_federation_node.py"
+      - "apps/api/main.py"
+      - "omega/runtime_secrets.py"
+      - "tests/test_runtime_secrets.py"
   workflow_dispatch:
     inputs:
       authorize_production_deploy:
