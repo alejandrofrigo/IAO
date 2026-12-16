@@ -225,6 +225,7 @@ def test_standalone_mode_pulls_four_sha_images_before_runtime_config_gate(
     monkeypatch.setenv("IAOGPT_IMAGE_TAG", "b" * 40)
     monkeypatch.delenv("STATE_VOLUME", raising=False)
     monkeypatch.delenv("IAOGPT_STATE_VOLUME", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setattr(deploy_persistent_onion.shutil, "which", lambda name: "/usr/bin/docker")
     monkeypatch.setattr(deploy_persistent_onion, "COMPOSE_FILE", tmp_path / "compose.production.yaml")
     monkeypatch.setattr(deploy_persistent_onion, "API_ENV", tmp_path / "missing-api.env")
