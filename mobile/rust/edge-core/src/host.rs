@@ -1984,7 +1984,11 @@ mod tests {
             Some(node_a.status().peer_id.as_str())
         );
 
-        eprintln!("IAOGPT_PULSE_TEST_IDENTITIES node_a={} node_b={}", node_a.status().peer_id, status_b.peer_id);
+        eprintln!(
+            "IAOGPT_PULSE_TEST_IDENTITIES node_a={} node_b={}",
+            node_a.status().peer_id,
+            status_b.peer_id
+        );
         // Verify a real signed Gossipsub pulse crosses the live two-node Swarm.
         let received_path_a = root.join("a-peer-cache.kad-record-store.pulse-received");
         let pulse_deadline = std::time::Instant::now() + Duration::from_secs(45);
