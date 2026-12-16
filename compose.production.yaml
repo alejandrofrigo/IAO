@@ -61,7 +61,7 @@ services:
       dockerfile: Dockerfile.worker
     image: iao-worker:production
     entrypoint: ["python", "tools/iao_worker_entrypoint.py"]
-    command: ["tools/iao_five_motor_supervisor.py", "start"]
+    command: ["python", "tools/iao_five_motor_supervisor.py", "start"]
     network_mode: "service:api"
     env_file:
       - /etc/iao/worker.env

@@ -8,6 +8,7 @@ on:
     paths:
       - ".github/workflows/iaogpt-persistent-onion-deploy.yml"
       - "tools/deploy_persistent_onion.py"
+      - "tools/iao_worker_entrypoint.py"
       - "compose.production.yaml"
       - "Dockerfile.peer-tor"
       - "Dockerfile.tor"
