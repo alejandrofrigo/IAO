@@ -39,7 +39,7 @@ def test_peer_record_skips_unprintable_wildcard_multiaddr_without_losing_valid_p
 
     class InvalidWildcardAddress:
         def __str__(self):
-            raise ValueError("invalid wildcard SNI multiaddr")
+            raise RuntimeError("invalid wildcard SNI multiaddr")
 
     class ValidAddress:
         def __str__(self):
