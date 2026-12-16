@@ -1,6 +1,6 @@
 # Reproducible, non-root container for external deployment qualification.
 # A persistent volume and secret environment variables are mandatory at runtime.
-FROM python:3.12-slim
+FROM mirror.gcr.io/library/python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
