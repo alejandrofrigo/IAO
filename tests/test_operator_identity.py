@@ -753,6 +753,22 @@ def test_dual_signature_operator_login_is_one_time_and_read_only(tmp_path):
     assert principal is not None
     assert principal.subject == "operator:" + identity["identity_id"]
     assert principal.scopes == frozenset()
+    # Login proves possession of the root and enrolled device, but explicit
+    # session association remains a distinct, root-signed operation.
+    assert not authority.verify_authenticated_session(
+        principal.subject, result["access_token"]
+    )
+    session_challenge = authority.create_session_challenge(
+        principal.subject, result["access_token"]
+    )
+    session_payload = base64.urlsafe_b64decode(
+        session_challenge["signing_payload"]
+        + "=" * (-len(session_challenge["signing_payload"]) % 4)
+    )
+    authority.bind_authenticated_session(
+        session_challenge["challenge"], principal.subject,
+        result["access_token"], sign(root_private, session_payload),
+    )
     assert authority.verify_authenticated_session(
         principal.subject, result["access_token"]
     )
