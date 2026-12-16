@@ -1508,15 +1508,15 @@ async fn run_swarm(
                                 &pulse_received_path,
                             ) {
                                 Ok(true) => eprintln!(
-                                    "IAOGPT_PULSE_RECEIVED peer_id={source_id} sequence={}",
+                                    "IAOGPT_PULSE_RECEIVED local_peer_id={peer_id} peer_id={source_id} sequence={}",
                                     pulse_sequence.unwrap_or_default()
                                 ),
                                 Ok(false) => eprintln!(
-                                    "IAOGPT_PULSE_IGNORED peer_id={source_id} sequence={} reason=invalid_stale_or_expired",
+                                    "IAOGPT_PULSE_IGNORED local_peer_id={peer_id} peer_id={source_id} sequence={} reason=invalid_stale_or_expired",
                                     pulse_sequence.unwrap_or_default()
                                 ),
                                 Err(error) => eprintln!(
-                                    "IAOGPT_PULSE_RECEIVE_STATE_ERROR peer_id={source_id} sequence={} reason={}",
+                                    "IAOGPT_PULSE_RECEIVE_STATE_ERROR local_peer_id={peer_id} peer_id={source_id} sequence={} reason={}",
                                     pulse_sequence.unwrap_or_default(),
                                     error.kind()
                                 ),
@@ -1984,6 +1984,7 @@ mod tests {
             Some(node_a.status().peer_id.as_str())
         );
 
+        eprintln!("IAOGPT_PULSE_TEST_IDENTITIES node_a={} node_b={}", node_a.status().peer_id, status_b.peer_id);
         // Verify a real signed Gossipsub pulse crosses the live two-node Swarm.
         let received_path_a = root.join("a-peer-cache.kad-record-store.pulse-received");
         let pulse_deadline = std::time::Instant::now() + Duration::from_secs(45);
@@ -2082,7 +2083,7 @@ mod tests {
             }
             assert!(
                 std::time::Instant::now() < pulse_recovery_deadline,
-                "node A must receive a newer B pulse after B restarts; replay state must persist"
+                "node A must receive a newer B pulse after B restarts; expected_peer_id={} first_sequence={} observed={:?}", status_b.peer_id, first_received_sequence, received
             );
             thread::sleep(Duration::from_millis(100));
         }
