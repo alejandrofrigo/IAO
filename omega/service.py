@@ -785,6 +785,7 @@ class OmegaService:
             return 200, challenge
 
         if method == "POST" and p == "/v1/operator/device/bind":
+            pr = self._auth(headers)
             if self.operator_identity_authority is None or self.device_authority is None:
                 raise ApiError(503, "OPERATOR_DEVICE_BINDING_UNAVAILABLE")
             if pr.subject.startswith("guest:"):
@@ -827,6 +828,7 @@ class OmegaService:
             }
 
         if method == "POST" and p == "/v1/operator/session/challenge":
+            pr = self._auth(headers)
             if self.operator_identity_authority is None:
                 raise ApiError(503, "OPERATOR_IDENTITY_UNAVAILABLE")
             if pr.subject.startswith("guest:"):
@@ -845,6 +847,7 @@ class OmegaService:
             return 200, challenge
 
         if method == "POST" and p == "/v1/operator/session/bind":
+            pr = self._auth(headers)
             if self.operator_identity_authority is None:
                 raise ApiError(503, "OPERATOR_IDENTITY_UNAVAILABLE")
             if pr.subject.startswith("guest:"):
@@ -882,6 +885,7 @@ class OmegaService:
             }
 
         if method == "GET" and p == "/v1/operator/session/status":
+            pr = self._auth(headers)
             if self.operator_identity_authority is None:
                 raise ApiError(503, "OPERATOR_IDENTITY_UNAVAILABLE")
             if pr.subject.startswith("guest:"):
