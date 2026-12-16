@@ -186,11 +186,13 @@ jobs:
           IAOGPT_STATE_VOLUME: ${{ vars.IAOGPT_STATE_VOLUME }}
         shell: bash
         run: |
-          set -o pipefail
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+          set -uo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null || exit $?
           python tools/deploy_persistent_onion.py --mode standalone-or-local 2>&1 | tee iaogpt-standalone-deploy-report.json
+          deploy_status=${PIPESTATUS[0]}
           echo "### IAOGPT standalone/local deployment report" >> "$GITHUB_STEP_SUMMARY"
           cat iaogpt-standalone-deploy-report.json >> "$GITHUB_STEP_SUMMARY"
+          exit "$deploy_status"
 
       - name: Install pinned SSH identity
         if: ${{ env.DEPLOY_HOST != '' && env.DEPLOY_USER != '' && env.DEPLOY_KEY != '' && env.DEPLOY_KNOWN_HOSTS != '' }}
