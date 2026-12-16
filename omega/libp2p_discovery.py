@@ -129,7 +129,7 @@ def _peer_record(peer_id: Any, addrs: Any) -> dict[str, Any] | None:
             # Skip malformed entries without aborting the entire DHT scan.
             try:
                 value = str(addr)
-            except (TypeError, ValueError, UnicodeError):
+            except Exception:
                 continue
             if value.startswith("/") and len(value) <= 512 and all(
                 32 < ord(char) < 127 for char in value
