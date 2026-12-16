@@ -177,12 +177,17 @@ def start_worker_and_motors() -> dict:
     compose("up", "-d", "motors", timeout=600)
     wait_health("motors")
 
-    # The peer is an independent libp2p participant, not the API coordinator.
-    # peer-tor depends on p2p-node being started and shares only its own
-    # persistent Tor state volume with the node.
-    compose("up", "-d", "p2p-node", "peer-tor", timeout=600)
-    wait_health("peer-tor")
-    wait_health("p2p-node")
+    # Bootstrap the independent Tor daemon first. It creates the v3 onion
+    # hostname before libp2p starts; the hidden-service target may be unavailable
+    # briefly and Tor will retry forwarding once p2p-node begins listening.
+    compose("up", "-d", "peer-tor", timeout=600)
+    wait_health("peer-tor", timeout=900)
+
+    # Start the peer only after Tor SOCKS and its onion identity are healthy.
+    # p2p-node health additionally requires a fresh federation report whose
+    # onion hostname exactly matches the persistent Tor hostname file.
+    compose("up", "-d", "p2p-node", timeout=600)
+    wait_health("p2p-node", timeout=1200)
     peer = verify_peer_runtime()
 
     # Autonomous evolution observes the worker, Tor and federation reports.
