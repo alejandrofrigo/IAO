@@ -1008,11 +1008,24 @@ class OperatorIdentityAuthority:
                     token = __import__("omega.auth", fromlist=["issue_token"]).issue_token(
                         token_key, subject, [], ttl=ttl_seconds, now=now
                     )
-                    # Dual-signed login authenticates the operator and enrolled
-                    # device, but does not silently perform the separate root
-                    # association ceremony. Only bind_authenticated_session may
-                    # create the durable session binding after its fresh
-                    # root-signed, single-use challenge is completed.
+                    subject_digest = hmac.new(
+                        self.subject_digest_key,
+                        subject.encode("utf-8"), hashlib.sha256
+                    ).hexdigest() if isinstance(self.subject_digest_key, bytes) and len(self.subject_digest_key) >= 32 else None
+                    session_digest = self._session_credential_digest(token)
+                    if subject_digest is None:
+                        raise OperatorIdentityError("OPERATOR_SESSION_BINDING_UNAVAILABLE", 503)
+                    db.execute(
+                        """INSERT INTO operator_session_bindings
+                        (identity_id,subject_digest,session_digest,key_version,bound_at)
+                        VALUES(?,?,?,?,?)
+                        ON CONFLICT(identity_id) DO UPDATE SET
+                        subject_digest=excluded.subject_digest,
+                        session_digest=excluded.session_digest,
+                        key_version=excluded.key_version,bound_at=excluded.bound_at""",
+                        (row["identity_id"], subject_digest, session_digest,
+                         row["key_version"], now),
+                    )
                     db.execute("COMMIT")
 
             except Exception:
