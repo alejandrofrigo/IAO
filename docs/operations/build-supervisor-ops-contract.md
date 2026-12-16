@@ -5,6 +5,12 @@ Production runtime status: `BLOCKED_HOST_REQUIRED`
 
 This document distinguishes code that exists from host-level behavior that has not yet been proven. GitHub Actions runners are finite CI jobs, not a persistent supervisor or a 24/7 worker host.
 
+## Scope reduction decision
+
+Android is not a Phase 1 production dependency. Its emulator qualification workflow is now manual-only and cannot block the core backend/worker CI path. The Android source and Rust edge-core are retained, not deleted: the available evidence does not prove that the shared Rust transport is unusable, and deleting it would risk removing useful P2P functionality. Android returns to the release path only after its manual workflow passes and an owner-consented device test demonstrates the required authority/consent behavior.
+
+No feature is considered production merely because its source compiles. Unverified adapters, transports, and engines must remain disabled or explicitly unavailable; they must not be represented as active capacity.
+
 ## What the repository currently implements
 
 The worker entry point is `python -m omega.task_worker` (also the command in `Dockerfile.worker`). It is a separate process; starting the HTTP API does not start it.
