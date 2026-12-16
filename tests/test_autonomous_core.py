@@ -27,3 +27,24 @@ def test_audit_created():
         core.submit("capability_scan")
         core.cycle()
         assert Path(tmp, "events.jsonl").exists()
+
+def test_worker_startup_recovers_interrupted_tasks():
+    import json
+
+    with tempfile.TemporaryDirectory() as tmp:
+        core = AutonomousCore(tmp)
+        task = core.submit("self_check")
+        data = json.loads(Path(tmp, "tasks.json").read_text("utf-8"))
+        data["tasks"][0]["status"] = "RUNNING"
+        Path(tmp, "tasks.json").write_text(json.dumps(data), encoding="utf-8")
+
+        # A stopped worker still performs startup reconciliation before polling.
+        core.stop_event.set()
+        core.serve(interval=1)
+
+        recovered = json.loads(Path(tmp, "tasks.json").read_text("utf-8"))
+        assert recovered["tasks"][0]["id"] == task["id"]
+        assert recovered["tasks"][0]["status"] == "QUEUED"
+        events = Path(tmp, "events.jsonl").read_text("utf-8")
+        assert "TASK_RECOVERED" in events
+        assert "WORKER_STARTUP_RECOVERY_COMPLETED" in events
