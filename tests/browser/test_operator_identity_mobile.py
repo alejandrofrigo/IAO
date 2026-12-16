@@ -207,21 +207,11 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                     exact=False,
                 ).wait_for(timeout=15000)
 
-                # Login creates an authenticated but unbound read-only session.
-                # The root signature must explicitly associate that session before
-                # primary-device binding is enabled.
-                page.wait_for_function(
-                    """() => {
-                      const associate = Array.from(
-                        document.querySelectorAll('#iao-operator-identity-panel button')
-                      ).find(item => item.textContent.trim() === 'Asociar sesión autenticada');
-                      return Boolean(associate && !associate.disabled);
-                    }""",
-                    timeout=15000,
-                )
-                associate.click()
-                page.get_by_text("ASOCIACIÓN VERIFICADA", exact=False).wait_for(timeout=15000)
-
+                # Dual-signed login binds this exact read-only session to the
+                # active root and enrolled device before the API accepts its token.
+                # A second association is not required; primary-device binding
+                # remains gated on the authenticated root-bound session.
+                assert associate.is_disabled()
                 page.wait_for_function(
                     """() => {
                       const bind = Array.from(
