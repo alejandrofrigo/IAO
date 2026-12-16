@@ -429,6 +429,17 @@ def main() -> int:
     onion_health_check(hostname)
     readiness = wait_production_readiness()
 
+    # Exercise an actual process restart against the same persistent state volume.
+    # A successful initial boot alone is not sufficient deployment evidence.
+    compose("restart", "api", "worker", timeout=300)
+    wait_health("api")
+    wait_health("worker")
+    identity_after_restart = verify_existing_state(state_volume)
+    if identity_after_restart != identity:
+        raise RuntimeError("PERSISTENT_IDENTITY_CHANGED_AFTER_RESTART")
+    onion_health_check(hostname)
+    readiness_after_restart = wait_production_readiness()
+
     report = {
         "deployment": "PERSISTENT_NODE_RUNNING",
         "external_accreditation": "PENDING_EXTERNAL_VERIFICATION",
@@ -437,6 +448,12 @@ def main() -> int:
         "public_chat": f"http://{hostname}/",
         "public_chat_transport": "tor_v3_onion_same_origin",
         "identity": identity,
+        "restart_verification": {
+            "api": "healthy_after_restart",
+            "worker": "healthy_after_restart",
+            "identity_volume": "unchanged",
+            "production_readiness": readiness_after_restart,
+        },
         "services": {"api": "healthy", "tor": "healthy", **{key: value for key, value in runtime_services.items() if key != "peer"}},
         "peer_runtime": runtime_services["peer"],
         "federation_publication": "enabled_after_identity_verification",
