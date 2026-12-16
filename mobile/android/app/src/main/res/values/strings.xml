@@ -1,3 +1,0 @@
-<resources>
-    <string name="iaogpt_edge_service_description">Owner-consented encrypted-fragment storage and libp2p peer connectivity. No background compute or personal-data access.</string>
-</resources>
