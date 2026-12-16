@@ -23,6 +23,7 @@ def read_health(state_dir: str | Path, *, stale_after_seconds: float = 45.0) -> 
         code = {
             "HEARTBEAT_MISSING": "WORKER_HEARTBEAT_MISSING",
             "HEARTBEAT_STALE_OR_INVALID": "WORKER_HEARTBEAT_STALE",
+            "HEARTBEAT_PROCESS_NOT_ALIVE": "WORKER_HEARTBEAT_PROCESS_EXITED",
             "HEARTBEAT_INVALID": "WORKER_HEARTBEAT_INVALID",
         }.get(reason, "WORKER_HEARTBEAT_INVALID")
         return {"ok": False, "code": code}
