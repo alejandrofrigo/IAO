@@ -1480,7 +1480,7 @@ async def api_v1(path: str, request: Request):
     except Exception:
         return JSONResponse(
             status_code=503,
-            content={"error": "IAO_SERVICE_UNAVAILABLE"},
+            content={"error": "PERSISTENT_RUNTIME_UNAVAILABLE"},
         )
 
 
