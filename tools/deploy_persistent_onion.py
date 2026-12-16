@@ -320,6 +320,59 @@ print("ONION_SAME_ORIGIN_API_CONFIG_PASS")
 
 
 
+def runtime_key_fingerprints() -> dict:
+    """Hash the effective API and worker secrets without exposing key material."""
+    probe = (
+        "import hashlib,json,os,sys; "
+        "names=('OMEGA_TOKEN_KEY','AUDIT_HMAC_KEY'); "
+        "values={name:os.environ.get(name,'') for name in names}; "
+        "missing=[name for name,value in values.items() if len(value)<32]; "
+        "sys.exit('RUNTIME_KEY_MISSING_OR_TOO_SHORT:'+','.join(missing)) if missing else None; "
+        "print(json.dumps({name:hashlib.sha256(value.encode('utf-8')).hexdigest() "
+        "for name,value in values.items()},sort_keys=True))"
+    )
+    fingerprints: dict[str, dict[str, str]] = {}
+    for service in ('api', 'worker'):
+        raw = compose('exec', '-T', service, 'python', '-c', probe, timeout=60)
+        try:
+            value = json.loads(raw.splitlines()[-1])
+        except (ValueError, IndexError):
+            raise RuntimeError(f'RUNTIME_KEY_FINGERPRINT_INVALID:{service}') from None
+        if set(value) != {'OMEGA_TOKEN_KEY', 'AUDIT_HMAC_KEY'}:
+            raise RuntimeError(f'RUNTIME_KEY_FINGERPRINT_INCOMPLETE:{service}')
+        fingerprints[service] = value
+    if fingerprints['api'] != fingerprints['worker']:
+        raise RuntimeError('API_WORKER_RUNTIME_KEY_FINGERPRINT_MISMATCH')
+    return fingerprints
+
+
+def verify_full_restart_persistence(state_volume: str, identity: dict, hostname: str) -> dict:
+    """Restart every persistent production service and verify keys and identity."""
+    services = ('api', 'tor', 'worker', 'motors', 'p2p-node', 'peer-tor', 'self-evolution')
+    keys_before = runtime_key_fingerprints()
+    compose('restart', *services, timeout=600)
+    for service in services:
+        wait_health(service, timeout=900)
+    keys_after = runtime_key_fingerprints()
+    if keys_before != keys_after:
+        raise RuntimeError('PERSISTENT_RUNTIME_KEYS_CHANGED_AFTER_FULL_RESTART')
+    identity_after = verify_existing_state(state_volume)
+    if identity_after != identity:
+        raise RuntimeError('PERSISTENT_IDENTITY_CHANGED_AFTER_FULL_RESTART')
+    peer_after = verify_peer_runtime()
+    onion_health_check(hostname)
+    readiness_after = wait_production_readiness(timeout=900)
+    return {
+        'services': {service: 'healthy_after_restart' for service in services},
+        'runtime_keys': 'UNCHANGED_AFTER_RESTART',
+        'runtime_key_sha256': keys_after,
+        'api_worker_key_consistency': 'VERIFIED',
+        'identity_volume': 'UNCHANGED_AFTER_RESTART',
+        'peer_id': peer_after['peer_id'],
+        'onion_health': 'PASS_AFTER_RESTART',
+        'production_readiness': readiness_after,
+    }
+
 def wait_production_readiness(timeout: int = 900) -> dict:
     """Require every API production gate, not merely healthy containers."""
     probe = r'''
@@ -429,16 +482,7 @@ def main() -> int:
     onion_health_check(hostname)
     readiness = wait_production_readiness()
 
-    # Exercise an actual process restart against the same persistent state volume.
-    # A successful initial boot alone is not sufficient deployment evidence.
-    compose("restart", "api", "worker", timeout=300)
-    wait_health("api")
-    wait_health("worker")
-    identity_after_restart = verify_existing_state(state_volume)
-    if identity_after_restart != identity:
-        raise RuntimeError("PERSISTENT_IDENTITY_CHANGED_AFTER_RESTART")
-    onion_health_check(hostname)
-    readiness_after_restart = wait_production_readiness()
+    restart_verification = verify_full_restart_persistence(state_volume, identity, hostname)
 
     report = {
         "deployment": "PERSISTENT_NODE_RUNNING",
@@ -448,12 +492,7 @@ def main() -> int:
         "public_chat": f"http://{hostname}/",
         "public_chat_transport": "tor_v3_onion_same_origin",
         "identity": identity,
-        "restart_verification": {
-            "api": "healthy_after_restart",
-            "worker": "healthy_after_restart",
-            "identity_volume": "unchanged",
-            "production_readiness": readiness_after_restart,
-        },
+        "restart_verification": restart_verification,
         "services": {"api": "healthy", "tor": "healthy", **{key: value for key, value in runtime_services.items() if key != "peer"}},
         "peer_runtime": runtime_services["peer"],
         "federation_publication": "enabled_after_identity_verification",
