@@ -47,12 +47,22 @@ class GenesisManifestContractTests(unittest.TestCase):
     def test_rejects_private_address(self):
         data = self.manifest()
         data["bootstrap_peers"][0]["multiaddr"] = "/ip4/192.168.1.10/tcp/4001/p2p/12D3KooWPeerIdentity000000000001"
-        self.assertTrue(any("private LAN" in item for item in validate_manifest(data)))
+        self.assertTrue(any("non-global IP space" in item for item in validate_manifest(data)))
 
     def test_rejects_missing_signature_material(self):
         data = self.manifest()
         data["bootstrap_peers"][0]["descriptor_signature"] = ""
         self.assertTrue(any("descriptor_signature" in item for item in validate_manifest(data)))
+
+    def test_rejects_all_private_ipv4_ranges(self):
+        data = self.manifest()
+        data["bootstrap_peers"][0]["multiaddr"] = "/ip4/172.31.9.4/tcp/4001/p2p/12D3KooWPeerIdentity000000000001"
+        self.assertTrue(any("non-global IP space" in item for item in validate_manifest(data)))
+
+    def test_rejects_ipv6_loopback(self):
+        data = self.manifest()
+        data["bootstrap_peers"][0]["multiaddr"] = "/ip6/::1/tcp/4001/p2p/12D3KooWPeerIdentity000000000001"
+        self.assertTrue(any("non-global IP space" in item for item in validate_manifest(data)))
 
 
 if __name__ == "__main__":
