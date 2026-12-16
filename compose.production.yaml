@@ -21,6 +21,8 @@ services:
       # Local inference is opt-in. Set IAOGPT_MODEL_ADAPTER=ollama and
       # enable the local-model Compose profile on a node with adequate RAM.
       MODEL_ADAPTER: ${IAOGPT_MODEL_ADAPTER:-disabled}
+      # Keep the legacy selector aligned even if api.env contains an old provider.
+      MODEL_PROVIDER: ${IAOGPT_MODEL_ADAPTER:-disabled}
       MODEL_ID: ${IAOGPT_MODEL_ID:-qwen2.5:3b}
     ports:
       - "127.0.0.1:8080:8080"
