@@ -13,14 +13,14 @@ def test_consent_is_scoped_and_revocable():
 
 def test_quorum_certificate_rejects_stale_fencing_token():
     keys={f"peer-{i}":Ed25519PrivateKey.generate() for i in range(3)}
-    authority=QuorumFencingAuthority(members_by_epoch={7:set(keys)},fault_tolerance=1)
+    authority=QuorumFencingAuthority(members_by_epoch={7:{peer:public_key_b64(key) for peer,key in keys.items()}},fault_tolerance=1)
     def cert(token):
-        body={"kind":"fencing-certificate","epoch":7,"taskId":"t-1","holderPeerId":"holder","fencingToken":token}; votes=[]
+        body={"kind":"fencing-certificate","epoch":7,"taskId":"t-1","holderPeerId":"holder","fencingToken":token,"revocationEpoch":4}; votes=[]
         for peer,key in keys.items():
             vb={"kind":"fencing-vote","epoch":7,"taskId":"t-1","holderPeerId":"holder","fencingToken":token,"membershipPeerId":peer}
             votes.append({"peerId":peer,"publicKey":public_key_b64(key),"signedVote":{"body":vb,"publicKey":public_key_b64(key),"signature":base64.b64encode(key.sign(canonical_json(vb))).decode()}})
         return {"body":body,"votes":votes}
-    authority.verify_and_accept(cert(12),task_id="t-1",expected_holder="holder")
+    authority.verify_and_accept(cert(12),task_id="t-1",expected_holder="holder",expected_revocation_epoch=4)
     with pytest.raises(ContractError,match="STALE_FENCING_TOKEN"): authority.verify_and_accept(cert(11),task_id="t-1",expected_holder="holder")
 
 def test_retention_receipts_require_distinct_trusted_replicas():
