@@ -61,7 +61,7 @@ def test_lease_rejects_tampering_expiry_and_untrusted_issuer():
     tampered = {**envelope, "body": {**envelope["body"], "fencingToken": 99}}
     with pytest.raises(ContractError, match="INVALID_ED25519_SIGNATURE"):
         verify_lease(tampered, trusted_issuer_public_key=public_key_b64(issuer))
-    with pytest.raises(ContractError, match="INVALID_ED25519_SIGNATURE"):
+    with pytest.raises(ContractError, match="SIGNER_IDENTITY_MISMATCH"):
         verify_lease(
             envelope,
             trusted_issuer_public_key=public_key_b64(Ed25519PrivateKey.generate()),
