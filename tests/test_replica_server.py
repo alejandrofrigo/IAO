@@ -41,7 +41,7 @@ def _author_block() -> dict:
 
 def _client(path: Path) -> TestClient:
     app = FastAPI()
-    app.include_router(create_replica_router(path))
+    app.include_router(create_replica_router(path, enabled=True))
     return TestClient(app)
 
 
