@@ -47,7 +47,7 @@ const browser = await chromium.launch({ headless: true, args: ["--ignore-certifi
 const contexts = [await browser.newContext(), await browser.newContext()];
 const peers = [];
 const logs = [[], []];
-const received = [[], []];
+const evidenceDir = "artifacts/browser-ab";
 const room = "e2e-" + crypto.randomUUID();
 try {
   for (let i = 0; i < 2; i++) {
@@ -112,17 +112,17 @@ try {
   const countSecond = finalEvents[1].filter(e => e.type === "message" && e.message.id === second.id).length;
   if (countFirst !== 1 || countSecond !== 1) throw new Error("DUPLICATE_DELIVERY:" + countFirst + ":" + countSecond);
   for (let i = 0; i < 2; i++) logs[i].push({ kind: "events", events: await peers[i].page.evaluate(() => window.__events) });
-  fs.mkdirSync("artifacts", { recursive: true });
-  for (let i = 0; i < 2; i++) fs.writeFileSync(`artifacts/peer-${i === 0 ? "A" : "B"}.json`, JSON.stringify(logs[i], null, 2));
-  fs.writeFileSync("artifacts/summary.json", JSON.stringify({ result: "PASS", peerA: peers[0].peerId, peerB: peers[1].peerId, handshake: "mutual", reconnect: true, deliveries: { first: countFirst, second: countSecond } }, null, 2));
+  fs.mkdirSync(evidenceDir, { recursive: true });
+  for (let i = 0; i < 2; i++) fs.writeFileSync(`${evidenceDir}/peer-${i === 0 ? "A" : "B"}.json`, JSON.stringify(logs[i], null, 2));
+  fs.writeFileSync(`${evidenceDir}/summary.json`, JSON.stringify({ result: "PASS", peerA: peers[0].peerId, peerB: peers[1].peerId, handshake: "mutual", reconnect: true, duplicateReplayCount: 2, duplicateCallbackCount: duplicateCount, deliveries: { first: countFirst, second: countSecond } }, null, 2));
   console.log("IAOGPT_BROWSER_AB_E2E_PASS");
 } catch (error) {
-  fs.mkdirSync("artifacts", { recursive: true });
+  fs.mkdirSync(evidenceDir, { recursive: true });
   for (let i = 0; i < logs.length; i++) {
     if (peers[i]?.page) logs[i].push({ kind: "events", events: await peers[i].page.evaluate(() => window.__events).catch(() => []) });
-    fs.writeFileSync(`artifacts/peer-${i === 0 ? "A" : "B"}.json`, JSON.stringify(logs[i], null, 2));
+    fs.writeFileSync(`${evidenceDir}/peer-${i === 0 ? "A" : "B"}.json`, JSON.stringify(logs[i], null, 2));
   }
-  fs.writeFileSync("artifacts/failure.txt", String(error?.stack || error));
+  fs.writeFileSync(`${evidenceDir}/failure.txt`, String(error?.stack || error));
   throw error;
 } finally {
   await Promise.all(contexts.map(context => context.close()));
