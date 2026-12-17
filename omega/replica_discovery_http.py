@@ -22,8 +22,8 @@ def _resolve_public_addresses(url: str) -> tuple[urllib.parse.SplitResult, list[
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
         raise ValueError("HTTPS_URL_REQUIRED")
-    if parsed.query or parsed.fragment:
-        raise ValueError("QUERY_AND_FRAGMENT_NOT_ALLOWED")
+    if parsed.fragment:
+        raise ValueError("URL_FRAGMENT_NOT_ALLOWED")
     try:
         answers = socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)
     except OSError as exc:
