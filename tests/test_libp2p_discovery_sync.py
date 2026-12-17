@@ -32,10 +32,11 @@ def test_discover_sync_forwards_timeout_inside_coroutine(monkeypatch):
 
 
 def test_peer_record_skips_unserializable_multiaddr_and_keeps_valid_alternative():
+    class BinaryParseError(Exception):
+        pass
+
     class BrokenMultiaddr:
         def __str__(self):
-            from multiaddr.exceptions import BinaryParseError
-
             raise BinaryParseError("wildcard SNI cannot be encoded")
 
     class ValidMultiaddr:
