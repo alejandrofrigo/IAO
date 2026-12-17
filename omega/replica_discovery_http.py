@@ -218,3 +218,51 @@ def recurring_audit(source_urls: dict[str, str], cid: str, *, minimum_sources: i
         "result": result,
         "evidenceBoundary": "Each verified result is a nonce-bound readback and unexpired lease at audit time only; scheduled CI is not a continuous availability guarantee."
     }
+
+
+def post_json_https(
+    url: str, payload: dict[str, Any], *, timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    max_bytes: int = MAX_RESPONSE_BYTES,
+) -> Any:
+    """POST JSON through a validated public IP while preserving TLS SNI/certificate checks."""
+    parsed, addresses = _resolve_public_addresses(url)
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    last_error: Exception | None = None
+    for address in addresses:
+        raw = None
+        try:
+            raw = socket.create_connection((address, parsed.port or 443), timeout=timeout)
+            context = ssl.create_default_context()
+            with context.wrap_socket(raw, server_hostname=parsed.hostname) as conn:
+                path = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+                host = parsed.hostname if (parsed.port or 443) == 443 else f"{parsed.hostname}:{parsed.port}"
+                headers = (
+                    f"POST {path} HTTP/1.1\\r\\nHost: {host}\\r\\n"
+                    "Content-Type: application/json\\r\\nAccept: application/json\\r\\n"
+                    f"Content-Length: {len(body)}\\r\\nConnection: close\\r\\n"
+                    "User-Agent: IAOGPT-Replica-Gossip/1\\r\\n\\r\\n"
+                ).encode("ascii")
+                conn.sendall(headers + body)
+                response = http.client.HTTPResponse(conn)
+                response.begin()
+                if 300 <= response.status < 400:
+                    raise ValueError("HTTPS_REDIRECT_REJECTED")
+                if response.status < 200 or response.status >= 300:
+                    raise ValueError(f"HTTPS_STATUS_{response.status}")
+                if response.headers.get_content_type() != "application/json":
+                    raise ValueError("JSON_CONTENT_TYPE_REQUIRED")
+                result = response.read(max_bytes + 1)
+                if len(result) > max_bytes:
+                    raise ValueError("DISCOVERY_RESPONSE_TOO_LARGE")
+                return json.loads(result.decode("utf-8"))
+        except (OSError, ssl.SSLError) as exc:
+            last_error = exc
+        finally:
+            if raw is not None:
+                try:
+                    raw.close()
+                except OSError:
+                    pass
+    if last_error is not None:
+        raise ValueError("PINNED_HTTPS_CONNECTION_FAILED") from last_error
+    raise ValueError("PINNED_HTTPS_CONNECTION_FAILED")
