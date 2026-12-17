@@ -11,6 +11,7 @@ const servers = [];
 const relays = [];
 function attachRelay() {
   const server = https.createServer({ cert, key });
+  server.on("request", (_request, response) => { response.writeHead(200, { "content-type": "text/plain" }); response.end("IAOGPT browser federation E2E relay"); });
   const wss = new WebSocketServer({ server });
   wss.on("connection", socket => {
   let room = null;
