@@ -229,12 +229,6 @@ def test_worker_lease_heartbeat_interval_scales_for_short_and_long_leases(tmp_pa
         b"worker-heartbeat-interval-key-0123456789",
     )
     try:
-        worker = TaskWorker(
-            store,
-            FakeRegistry(),
-            lease_seconds=1,
-            operator_identity_authority=FakeIdentityAuthority(),
-        )
         from omega.task_worker import _lease_heartbeat_interval
 
         assert _lease_heartbeat_interval(1) == 0.25
