@@ -36,5 +36,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: iaogpt-browser-ab-evidence
-          path: artifacts/
+          path: artifacts/browser-ab/
           if-no-files-found: warn
