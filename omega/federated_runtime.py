@@ -111,7 +111,31 @@ class FederatedTaskWorker:
             if not self.backend.is_current_lease(lease): raise ContractError("STALE_FENCING_TOKEN")
             if claim["capability"] not in self.executor.capabilities(): raise ContractError("PARTICIPANT_CAPABILITY_UNAVAILABLE")
             checkpoint=self.backend.latest_checkpoint(task_id)
-            result=self.executor.execute(claim["capability"],claim["payload"],checkpoint)
+            lease_state={"value":lease}; renew_stop=threading.Event(); renew_failed=threading.Event()
+            renew_lock=threading.Lock()
+            def renew_while_running():
+                interval=max(0.1,min(5.0,(lb["expiresAt"]-self.clock_ms())/3000))
+                while not renew_stop.wait(interval):
+                    try:
+                        with renew_lock: current=lease_state["value"]
+                        renewed_lease=self.backend.renew(current)
+                        if renewed_lease is None: raise ContractError("FEDERATED_LEASE_RENEWAL_REJECTED")
+                        renewed_body=verify_lease(renewed_lease,trusted_issuer_public_key=self.issuer_key,expected_holder_peer_id=self.peer_id,required_capability=claim["capability"],now_ms=self.clock_ms())
+                        if renewed_body["fencingToken"]!=body["fencingToken"]: raise ContractError("LEASE_RENEWAL_CHANGED_FENCING_TOKEN")
+                        verify_consent(claim["consent"],subject_public_key=claim["holderPublicKey"],expected_peer_id=self.peer_id,capability=claim["capability"],policy_digest=renewed_body["policyDigest"],current_revocation_epoch=claim["revocationEpoch"],now_ms=self.clock_ms())
+                        if not self.backend.is_current_lease(renewed_lease): raise ContractError("STALE_FENCING_TOKEN")
+                        with renew_lock: lease_state["value"]=renewed_lease
+                    except Exception:
+                        renew_failed.set()
+                        return
+            renew_thread=threading.Thread(target=renew_while_running,name="iao-federated-lease-renewal",daemon=True)
+            renew_thread.start()
+            try:
+                result=self.executor.execute(claim["capability"],claim["payload"],checkpoint)
+            finally:
+                renew_stop.set(); renew_thread.join(timeout=2.0)
+            if renew_failed.is_set(): raise ContractError("FEDERATED_LEASE_LOST_DURING_EXECUTION")
+            with renew_lock: lease=lease_state["value"]
             renewed=self.backend.renew(lease)
             if renewed is None: raise ContractError("FEDERATED_LEASE_RENEWAL_REJECTED")
             lease=renewed
