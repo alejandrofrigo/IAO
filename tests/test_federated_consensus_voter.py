@@ -1,6 +1,7 @@
 import multiprocessing
 
 import pytest
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.federated_consensus_voter import DurableVoteLockError, SQLiteConsensusVoter
@@ -54,7 +55,7 @@ def test_voter_rejects_epoch_and_revocation_rollback(tmp_path):
 
 def test_independent_processes_cannot_double_vote_from_shared_voter_database(tmp_path):
     key = Ed25519PrivateKey.generate()
-    key_bytes = key.private_bytes_raw()
+    key_bytes = key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
     path = str(tmp_path / "shared-voter.sqlite3")
     ctx = multiprocessing.get_context("spawn")
     output = ctx.Queue()
