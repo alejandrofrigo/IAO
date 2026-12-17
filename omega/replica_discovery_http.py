@@ -1,6 +1,7 @@
 """Strict-HTTPS adapters with per-source diagnostics and DNS-pinned TLS connections."""
 from __future__ import annotations
 
+import base64
 import concurrent.futures
 import http.client
 import ipaddress
@@ -12,7 +13,14 @@ import time
 import urllib.parse
 from typing import Any
 
-from omega.replica_discovery import discover_from_sources, verify_audit_attestation, verify_peer_record
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from omega.replica_discovery import (
+    MAX_RECORD_TTL_MS, PROTOCOL, b64decode, canonical, discover_from_sources,
+    peer_id_for_public_key, validate_endpoint, verify_audit_attestation,
+    verify_peer_record,
+)
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 DEFAULT_TIMEOUT_SECONDS = 8
@@ -22,8 +30,10 @@ def _resolve_public_addresses(url: str) -> tuple[urllib.parse.SplitResult, list[
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
         raise ValueError("HTTPS_URL_REQUIRED")
-    if parsed.query or parsed.fragment:
-        raise ValueError("QUERY_AND_FRAGMENT_NOT_ALLOWED")
+    # Query strings are required for nonce-bound peer audit requests. Fragments
+    # are client-side only and are never sent to the server.
+    if parsed.fragment:
+        raise ValueError("URL_FRAGMENT_NOT_ALLOWED")
     try:
         answers = socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)
     except OSError as exc:
@@ -87,6 +97,8 @@ def fetch_json_https(url: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS, max_
     for address in addresses:
         try:
             return _fetch_from_pinned_ip(parsed, address, timeout=timeout, max_bytes=max_bytes)
+        except ValueError:
+            raise
         except (OSError, ssl.SSLError) as exc:
             last_error = exc
     if last_error is not None:
@@ -97,10 +109,11 @@ def fetch_json_https(url: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS, max_
 def _source_error_code(exc: Exception) -> str:
     message = str(exc)
     known = {
-        "HTTPS_URL_REQUIRED", "QUERY_AND_FRAGMENT_NOT_ALLOWED", "DNS_RESOLUTION_FAILED",
+        "HTTPS_URL_REQUIRED", "URL_FRAGMENT_NOT_ALLOWED", "DNS_RESOLUTION_FAILED",
         "DNS_NO_ADDRESSES", "DNS_INVALID_ADDRESS", "NON_PUBLIC_DISCOVERY_ADDRESS_REJECTED",
         "HTTPS_REDIRECT_REJECTED", "JSON_CONTENT_TYPE_REQUIRED", "DISCOVERY_RESPONSE_TOO_LARGE",
         "INVALID_JSON_RESPONSE", "PINNED_HTTPS_CONNECTION_FAILED",
+        "SOURCE_JSON_OBJECT_OR_ARRAY_REQUIRED", "SOURCE_RECORDS_ARRAY_REQUIRED",
     }
     if message in known or message.startswith("HTTPS_STATUS_"):
         return message
@@ -113,10 +126,68 @@ def _source_error_code(exc: Exception) -> str:
     return "SOURCE_FETCH_OR_PARSE_FAILED"
 
 
+def _peer_record_rejection_reason(record: Any, *, now_ms: int | None = None) -> str | None:
+    """Return a stable, non-secret reason code for one rejected signed peer record."""
+    if not isinstance(record, dict):
+        return "RECORD_NOT_OBJECT"
+    body = record.get("body")
+    public_key = record.get("publicKey")
+    signature = record.get("signature")
+    if not isinstance(body, dict):
+        return "RECORD_BODY_NOT_OBJECT"
+    if not isinstance(public_key, str) or not public_key:
+        return "RECORD_PUBLIC_KEY_MISSING"
+    if not isinstance(signature, str) or not signature:
+        return "RECORD_SIGNATURE_MISSING"
+    if body.get("protocol") != PROTOCOL:
+        return "RECORD_PROTOCOL_MISMATCH"
+    if body.get("publicKey") != public_key:
+        return "RECORD_PUBLIC_KEY_MISMATCH"
+    try:
+        if peer_id_for_public_key(public_key) != body.get("peerId"):
+            return "RECORD_PEER_ID_MISMATCH"
+    except Exception:
+        return "RECORD_PUBLIC_KEY_INVALID"
+    if not isinstance(body.get("endpoint"), str) or not validate_endpoint(body["endpoint"]):
+        return "RECORD_ENDPOINT_INVALID"
+    issued, expires = body.get("issuedAt"), body.get("expiresAt")
+    if isinstance(issued, bool) or not isinstance(issued, int):
+        return "RECORD_ISSUED_AT_INVALID"
+    if isinstance(expires, bool) or not isinstance(expires, int):
+        return "RECORD_EXPIRES_AT_INVALID"
+    now = int(time.time() * 1000) if now_ms is None else now_ms
+    if issued > now + 60_000:
+        return "RECORD_ISSUED_IN_FUTURE"
+    if expires <= now:
+        return "RECORD_EXPIRED"
+    if expires <= issued:
+        return "RECORD_EXPIRY_NOT_AFTER_ISSUANCE"
+    if expires - issued > MAX_RECORD_TTL_MS:
+        return "RECORD_TTL_EXCEEDED"
+    capabilities = body.get("capabilities")
+    if not isinstance(capabilities, list) or not capabilities:
+        return "RECORD_CAPABILITIES_INVALID"
+    if any(not isinstance(item, str) or not item for item in capabilities):
+        return "RECORD_CAPABILITIES_INVALID"
+    try:
+        key_bytes = b64decode(public_key)
+        signature_bytes = b64decode(signature)
+        key = Ed25519PublicKey.from_public_bytes(key_bytes)
+    except Exception:
+        return "RECORD_KEY_OR_SIGNATURE_ENCODING_INVALID"
+    try:
+        key.verify(signature_bytes, canonical(body))
+    except InvalidSignature:
+        return "RECORD_SIGNATURE_INVALID"
+    except Exception:
+        return "RECORD_SIGNATURE_INVALID"
+    return None
+
+
 def discover_over_https_with_diagnostics(
     source_urls: dict[str, str], *, minimum_sources: int = 1, timeout: float = DEFAULT_TIMEOUT_SECONDS
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Fetch registries independently and retain per-source and per-record rejection counts."""
+    """Fetch registries independently and retain per-source, per-record rejection reasons."""
     if minimum_sources < 1:
         raise ValueError("MINIMUM_SOURCES_MUST_BE_POSITIVE")
     if not isinstance(source_urls, dict) or not source_urls:
@@ -132,9 +203,9 @@ def discover_over_https_with_diagnostics(
         for future in concurrent.futures.as_completed(futures):
             name = futures[future]
             diag = {
-                "sourceName": name, "status": "FETCH_FAILED", "errorCode": None,
+                "sourceName": name, "sourceUrl": source_urls[name], "status": "FETCH_FAILED", "errorCode": None,
                 "recordsReceived": 0, "validRecords": 0, "rejectedRecords": 0,
-                "rejectedReasons": {},
+                "rejectedReasons": {}, "rejectedRecordDetails": [],
             }
             try:
                 _, payload = future.result()
@@ -147,13 +218,21 @@ def discover_over_https_with_diagnostics(
                 if not isinstance(records, list):
                     raise ValueError("SOURCE_RECORDS_ARRAY_REQUIRED")
                 diag["recordsReceived"] = len(records)
-                valid = [record for record in records if verify_peer_record(record)]
-                rejected = len(records) - len(valid)
+                valid = []
+                for index, record in enumerate(records):
+                    reason = _peer_record_rejection_reason(record)
+                    if reason is None:
+                        valid.append(record)
+                        continue
+                    diag["rejectedReasons"][reason] = diag["rejectedReasons"].get(reason, 0) + 1
+                    body = record.get("body") if isinstance(record, dict) else None
+                    peer_id = body.get("peerId") if isinstance(body, dict) and isinstance(body.get("peerId"), str) else None
+                    diag["rejectedRecordDetails"].append({
+                        "recordIndex": index, "peerId": peer_id, "reason": reason,
+                    })
                 diag["validRecords"] = len(valid)
-                diag["rejectedRecords"] = rejected
-                if rejected:
-                    diag["rejectedReasons"]["INVALID_SIGNED_PEER_RECORD"] = rejected
-                diag["status"] = "FETCHED" if not rejected else "FETCHED_WITH_REJECTIONS"
+                diag["rejectedRecords"] = len(records) - len(valid)
+                diag["status"] = "FETCHED" if not diag["rejectedRecords"] else "FETCHED_WITH_REJECTIONS"
                 collected[name] = valid
             except Exception as exc:
                 diag["errorCode"] = _source_error_code(exc)
