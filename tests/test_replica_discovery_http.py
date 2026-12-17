@@ -68,7 +68,7 @@ def test_audit_failure_isolated_per_peer():
 
 def test_recurring_audit_never_reports_success_when_all_discovered_peers_fail():
     peer = {"record": {"body": {"peerId": "p1", "endpoint": "https://one.example"}}, "sourceCount": 2}
-    with patch("omega.replica_discovery_http.discover_over_https", return_value=[peer]), patch(
+    with patch("omega.replica_discovery_http.discover_over_https_with_diagnostics", return_value=([peer], [])), patch(
         "omega.replica_discovery_http.audit_discovered_peers",
         return_value=[{"peerId": "p1", "available": False, "result": "offline"}],
     ):
@@ -132,6 +132,7 @@ def test_pinned_tls_connection_uses_original_hostname_for_sni_and_host_header():
     wrapped = MagicMock()
     raw_context = MagicMock()
     raw_context.wrap_socket.return_value = wrapped
+    wrapped.__enter__.return_value = wrapped
     response = MagicMock()
     response.status = 200
     response.headers.get_content_type.return_value = "application/json"
