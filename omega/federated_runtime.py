@@ -1,0 +1,114 @@
+"""Federated runtime primitives and a Store-independent worker adapter."""
+from __future__ import annotations
+import base64, hashlib, json, threading, time
+from typing import Any, Protocol
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from omega.federated_execution import ContractError, canonical_json, content_digest, public_key_b64, verify_lease, verify_checkpoint, sign_checkpoint
+
+def _verify_envelope(envelope, public_key, expected_kind):
+    if not isinstance(envelope,dict) or set(envelope)!={"body","publicKey","signature"}: raise ContractError("INVALID_SIGNED_ENVELOPE")
+    if envelope["publicKey"]!=public_key or not isinstance(envelope["body"],dict): raise ContractError("SIGNER_IDENTITY_MISMATCH")
+    try: Ed25519PublicKey.from_public_bytes(base64.b64decode(public_key,validate=True)).verify(base64.b64decode(envelope["signature"],validate=True),canonical_json(envelope["body"]))
+    except (ValueError,TypeError,InvalidSignature) as exc: raise ContractError("INVALID_ED25519_SIGNATURE") from exc
+    if envelope["body"].get("kind")!=expected_kind: raise ContractError("SIGNED_OBJECT_KIND_MISMATCH")
+    return envelope["body"]
+
+def sign_consent(*,subject_peer_id,capabilities,policy_digest,issued_at_ms,expires_at_ms,nonce,revocation_epoch,private_key):
+    if not subject_peer_id or not capabilities or len(set(capabilities))!=len(capabilities): raise ContractError("CONSENT_FIELDS_INVALID")
+    body={"protocol":"iaogpt-federated-execution-v1","kind":"consent","subjectPeerId":subject_peer_id,"capabilities":sorted(capabilities),"policyDigest":policy_digest,"issuedAt":issued_at_ms,"expiresAt":expires_at_ms,"nonce":nonce,"revocationEpoch":revocation_epoch}
+    return {"body":body,"publicKey":public_key_b64(private_key),"signature":base64.b64encode(private_key.sign(canonical_json(body))).decode("ascii")}
+
+def verify_consent(envelope,*,subject_public_key,expected_peer_id,capability,policy_digest,current_revocation_epoch,now_ms=None):
+    body=_verify_envelope(envelope,subject_public_key,"consent"); now=int(time.time()*1000) if now_ms is None else now_ms
+    if body.get("protocol")!="iaogpt-federated-execution-v1": raise ContractError("CONSENT_PROTOCOL_MISMATCH")
+    if body.get("subjectPeerId")!=expected_peer_id: raise ContractError("CONSENT_SUBJECT_MISMATCH")
+    if capability not in body.get("capabilities",[]): raise ContractError("CONSENT_CAPABILITY_MISMATCH")
+    if body.get("policyDigest")!=policy_digest: raise ContractError("CONSENT_POLICY_MISMATCH")
+    if body.get("revocationEpoch")!=current_revocation_epoch: raise ContractError("CONSENT_REVOKED")
+    issued,expires=body.get("issuedAt"),body.get("expiresAt")
+    if isinstance(issued,bool) or not isinstance(issued,int) or isinstance(expires,bool) or not isinstance(expires,int) or issued>now or expires<=now or expires<=issued: raise ContractError("CONSENT_EXPIRED_OR_INVALID")
+    return body
+
+class QuorumFencingAuthority:
+    """Verify epoch-scoped 2f+1 certificates; consensus production is a backend duty."""
+    def __init__(self,*,members_by_epoch,fault_tolerance):
+        if fault_tolerance<0: raise ValueError("INVALID_FAULT_TOLERANCE")
+        self.members_by_epoch=members_by_epoch; self.threshold=2*fault_tolerance+1; self._highest={}; self._lock=threading.Lock()
+    def verify_and_accept(self,certificate,*,task_id,expected_holder,now_ms=None):
+        body=certificate.get("body") if isinstance(certificate,dict) else None; votes=certificate.get("votes") if isinstance(certificate,dict) else None
+        if not isinstance(body,dict) or not isinstance(votes,list): raise ContractError("QUORUM_CERTIFICATE_INVALID")
+        epoch,token=body.get("epoch"),body.get("fencingToken")
+        if body.get("kind")!="fencing-certificate" or body.get("taskId")!=task_id or body.get("holderPeerId")!=expected_holder or isinstance(epoch,bool) or not isinstance(epoch,int) or epoch<1 or isinstance(token,bool) or not isinstance(token,int) or token<1: raise ContractError("QUORUM_CERTIFICATE_FIELDS_INVALID")
+        members=self.members_by_epoch.get(epoch)
+        if not members: raise ContractError("QUORUM_MEMBERSHIP_EPOCH_UNKNOWN")
+        accepted=set()
+        for vote in votes:
+            if not isinstance(vote,dict): continue
+            peer,key=vote.get("peerId"),vote.get("publicKey")
+            if peer not in members or peer in accepted or not isinstance(key,str): continue
+            try:
+                vb=_verify_envelope(vote.get("signedVote"),key,"fencing-vote")
+                if vb.get("epoch")==epoch and vb.get("taskId")==task_id and vb.get("holderPeerId")==expected_holder and vb.get("fencingToken")==token and vb.get("membershipPeerId")==peer: accepted.add(peer)
+            except ContractError: pass
+        if len(accepted)<self.threshold: raise ContractError("QUORUM_NOT_REACHED")
+        with self._lock:
+            old_epoch,old_token=self._highest.get(task_id,(0,0))
+            if epoch<old_epoch or (epoch==old_epoch and token<=old_token): raise ContractError("STALE_FENCING_TOKEN")
+            self._highest[task_id]=(epoch,token)
+        return body
+
+def sign_retention_receipt(*,replica_peer_id,task_id,checkpoint_digest,fencing_token,retained_until_ms,private_key):
+    body={"kind":"checkpoint-retention","replicaPeerId":replica_peer_id,"taskId":task_id,"checkpointDigest":checkpoint_digest,"fencingToken":fencing_token,"retainedUntil":retained_until_ms}
+    return {"body":body,"publicKey":public_key_b64(private_key),"signature":base64.b64encode(private_key.sign(canonical_json(body))).decode("ascii")}
+
+def verify_retention_receipts(receipts,*,trusted_replicas,task_id,checkpoint_digest,fencing_token,minimum_replicas,now_ms=None):
+    now=int(time.time()*1000) if now_ms is None else now_ms; accepted=set()
+    for receipt in receipts:
+        try:
+            body=_verify_envelope(receipt,receipt.get("publicKey",""),"checkpoint-retention"); peer=body.get("replicaPeerId")
+            if peer in trusted_replicas and trusted_replicas[peer]==receipt["publicKey"] and body.get("taskId")==task_id and body.get("checkpointDigest")==checkpoint_digest and body.get("fencingToken")==fencing_token and isinstance(body.get("retainedUntil"),int) and body["retainedUntil"]>now: accepted.add(peer)
+        except (ContractError,KeyError,TypeError): pass
+    if len(accepted)<minimum_replicas: raise ContractError("CHECKPOINT_RETENTION_QUORUM_NOT_REACHED")
+    return accepted
+
+class FederatedBackend(Protocol):
+    def claim(self,task_id:str,participant_peer_id:str)->dict[str,Any]|None: ...
+    def renew(self,signed_lease:dict[str,Any])->dict[str,Any]|None: ...
+    def commit_checkpoint(self,signed_lease:dict[str,Any],signed_checkpoint:dict[str,Any],receipts:list[dict[str,Any]])->bool: ...
+    def latest_checkpoint(self,task_id:str)->dict[str,Any]|None: ...
+    def release(self,signed_lease:dict[str,Any])->bool: ...
+
+class FederatedTaskWorker:
+    """No Store/SQLite/supervisor dependency. Backend claim MUST be atomic and replicated."""
+    def __init__(self,*,backend:FederatedBackend,participant_peer_id,issuer_public_key,participant_private_key,executor,quorum,trusted_replicas,minimum_replicas=2,clock_ms=None):
+        self.backend,self.peer_id=backend,participant_peer_id; self.issuer_key,self.private_key=issuer_public_key,participant_private_key
+        self.executor,self.quorum=executor,quorum; self.trusted_replicas,self.minimum_replicas=trusted_replicas,minimum_replicas
+        self.clock_ms=clock_ms or (lambda:int(time.time()*1000)); self._active=set(); self._lock=threading.Lock()
+    def run_once(self,task_id):
+        claim=self.backend.claim(task_id,self.peer_id)
+        if claim is None: return False
+        lease=claim["signedLease"]; body=lease["body"]; lease_id=body["leaseId"]
+        with self._lock:
+            if lease_id in self._active: raise ContractError("DUPLICATE_LOCAL_EXECUTION_REJECTED")
+            self._active.add(lease_id)
+        try:
+            now=self.clock_ms()
+            lb=verify_lease(lease,trusted_issuer_public_key=self.issuer_key,expected_holder_peer_id=self.peer_id,required_capability=claim["capability"],now_ms=now)
+            verify_consent(claim["consent"],subject_public_key=claim["holderPublicKey"],expected_peer_id=self.peer_id,capability=claim["capability"],policy_digest=lb["policyDigest"],current_revocation_epoch=claim["revocationEpoch"],now_ms=now)
+            if lb.get("consentDigest")!=content_digest(canonical_json(claim["consent"]["body"])): raise ContractError("LEASE_CONSENT_BINDING_MISMATCH")
+            self.quorum.verify_and_accept(claim["quorumCertificate"],task_id=task_id,expected_holder=self.peer_id)
+            if claim["capability"] not in self.executor.capabilities(): raise ContractError("PARTICIPANT_CAPABILITY_UNAVAILABLE")
+            checkpoint=self.backend.latest_checkpoint(task_id)
+            result=self.executor.execute(claim["capability"],claim["payload"],checkpoint)
+            verify_consent(claim["consent"],subject_public_key=claim["holderPublicKey"],expected_peer_id=self.peer_id,capability=claim["capability"],policy_digest=lb["policyDigest"],current_revocation_epoch=claim["revocationEpoch"],now_ms=self.clock_ms())
+            verify_lease(lease,trusted_issuer_public_key=self.issuer_key,expected_holder_peer_id=self.peer_id,required_capability=claim["capability"],now_ms=self.clock_ms())
+            state=canonical_json({"taskId":task_id,"result":result}); digest=content_digest(state)
+            cp=sign_checkpoint(task_id=task_id,lease_id=lb["leaseId"],holder_peer_id=self.peer_id,fencing_token=lb["fencingToken"],sequence=1 if checkpoint is None else checkpoint["body"]["sequence"]+1,state_cid="sha256:"+digest,state_digest=digest,created_at_ms=self.clock_ms(),private_key=self.private_key)
+            verify_checkpoint(cp,holder_public_key=public_key_b64(self.private_key),lease=lb,now_ms=self.clock_ms())
+            receipts=claim.get("retentionReceipts",[])
+            verify_retention_receipts(receipts,trusted_replicas=self.trusted_replicas,task_id=task_id,checkpoint_digest=digest,fencing_token=lb["fencingToken"],minimum_replicas=self.minimum_replicas,now_ms=self.clock_ms())
+            if not self.backend.commit_checkpoint(lease,cp,receipts): raise ContractError("FEDERATED_CHECKPOINT_COMMIT_REJECTED")
+            return True
+        finally:
+            self._active.discard(lease_id); self.backend.release(lease)
