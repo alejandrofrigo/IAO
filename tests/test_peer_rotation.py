@@ -54,3 +54,24 @@ def test_source_rotation_prefers_health_then_falls_back():
     directory = PeerRotation(); sources = {"seed-b": "https://b.example", "seed-a": "https://a.example"}
     directory.observe_source("seed-b", available=False); directory.observe_source("seed-a", available=True)
     assert [name for name, _ in directory.rotate_sources(sources)] == ["seed-a", "seed-b"]
+
+
+def test_failed_gossip_can_retry_and_https_transport_uses_signed_neighbours():
+    from unittest.mock import patch
+    now = int(time.time() * 1000)
+    key, neighbour_key = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    record = signed_record(key, "https://peer.example", now - 1, now + 60000)
+    neighbour = signed_record(neighbour_key, "https://neighbour.example", now - 1, now + 60000)
+    directory = PeerRotation()
+    with patch("omega.replica_discovery_http.post_json_https", return_value={"accepted": False}) as post:
+        assert directory.propagate_over_https(record, [neighbour]) == {
+            "sent": 0, "failed": 1, "skipped": 0
+        }
+        post.assert_called_once_with(
+            "https://neighbour.example/v1/peers/announce",
+            {"record": record, "hopLimit": 3},
+        )
+    with patch("omega.replica_discovery_http.post_json_https", return_value={"accepted": True}):
+        assert directory.propagate_over_https(record, [neighbour]) == {
+            "sent": 1, "failed": 0, "skipped": 0
+        }
