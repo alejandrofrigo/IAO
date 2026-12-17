@@ -43,7 +43,7 @@ The remote peer must return a receipt signed by the Ed25519 key matching the con
 1. Each node writes immutable, content-addressed state records locally before announcing their CID and signed metadata.
 2. Replicas verify author signature, schema/version, CID hash, monotonic sequence and parent/head relation before accepting a record.
 3. Maintain a per-author append-only log; exchange signed head vectors and request missing ranges. Resolve concurrent updates using explicit CRDT types or deterministic application-specific conflict rules; never use wall-clock time as the sole ordering authority.
-4. Replicate encrypted blocks to at least two independently operated, consented peers. A replica receipt includes CID, peer identity, durable-storage capability, retention lease and timestamp. Only count durable acknowledgements from peers that actually fsync to persistent storage.
+4. Replicate content-addressed blocks to at least two independently operated, consented peers; encrypt sensitive payloads client-side before upload. A replica receipt includes CID, peer identity, durable-storage capability, retention lease and timestamp. Only count durable acknowledgements from peers that actually fsync to persistent storage.
 5. On restart, rehydrate from local IndexedDB first, then fetch verified missing blocks from peers, verify CID and signature, rebuild indexes, and replay the log idempotently. Keep unconfirmed writes in an outbox until quorum receipts arrive.
 6. If there is no authorized persistent peer or durable volume, report `BLOCKED_HOST_REQUIRED`; browser IndexedDB is a local cache/outbox, not a 24/7 replica or guaranteed durable storage.
 
