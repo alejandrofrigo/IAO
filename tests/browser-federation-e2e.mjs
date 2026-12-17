@@ -1,0 +1,104 @@
+import fs from "node:fs";
+import https from "node:https";
+import { once } from "node:events";
+import { WebSocketServer } from "ws";
+import { chromium } from "playwright";
+
+const cert = fs.readFileSync(process.env.IAO_TEST_TLS_CERT || "/tmp/iao-test-cert.pem");
+const key = fs.readFileSync(process.env.IAO_TEST_TLS_KEY || "/tmp/iao-test-key.pem");
+const server = https.createServer({ cert, key });
+const wss = new WebSocketServer({ server });
+const rooms = new Map();
+wss.on("connection", socket => {
+  let room = null;
+  let peer = null;
+  socket.on("message", raw => {
+    let msg;
+    try { msg = JSON.parse(String(raw)); } catch { return; }
+    if (msg.type === "join") {
+      room = msg.room; peer = msg.peerId;
+      if (!rooms.has(room)) rooms.set(room, new Set());
+      rooms.get(room).add(socket);
+      return;
+    }
+    if (msg.type === "signal" && room && msg.room === room) {
+      for (const other of rooms.get(room) || []) {
+        if (other !== socket && other.readyState === 1) other.send(JSON.stringify(msg));
+      }
+    }
+  });
+  socket.on("close", () => { if (room) rooms.get(room)?.delete(socket); });
+});
+server.listen(0, "127.0.0.1");
+await once(server, "listening");
+const url = `wss://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch({ headless: true, args: ["--ignore-certificate-errors", "--disable-features=WebRtcHideLocalIpsWithMdns"] });
+const contexts = [await browser.newContext(), await browser.newContext()];
+const peers = [];
+const logs = [[], []];
+const received = [[], []];
+const room = "e2e-" + crypto.randomUUID();
+try {
+  for (let i = 0; i < 2; i++) {
+    const page = await contexts[i].newPage();
+    page.on("console", msg => logs[i].push({ kind: "console", text: msg.text() }));
+    await page.goto("https://127.0.0.1:" + server.address().port);
+    await page.evaluate(() => { window.__events = []; });
+    await page.addScriptTag({ path: "web/hostless-federation.js" });
+    const peer = await page.evaluate(async ({ url, room, index }) => {
+      const node = new window.IAOGPTHostlessFederation({
+        signalingUrls: [url, url.replace("127.0.0.1", "localhost")],
+        roomId: room,
+        onMessage: message => { window.__events.push({ type: "message", message }); },
+        onStatus: status => { window.__events.push({ type: "status", status }); }
+      });
+      const started = await node.start();
+      window.__node = node;
+      return started;
+    }, { url, room, index: i });
+    peers.push({ page, peerId: peer.peerId });
+    logs[i].push({ kind: "peer", peerId: peer.peerId });
+  }
+  await peers[0].page.evaluate(id => window.__node.connectPeer(id), peers[1].peerId);
+  const waitFor = async (predicate, label, timeout = 25000) => {
+    const start = Date.now();
+    while (Date.now() - start < timeout) {
+      const values = await Promise.all(peers.map(p => p.page.evaluate(() => window.__events)));
+      if (predicate(values)) return values;
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    throw new Error("TIMEOUT_" + label + ":" + JSON.stringify(await Promise.all(peers.map(p => p.page.evaluate(() => window.__events)))));
+  };
+  await waitFor(events => events.every(list => list.some(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED")), "MUTUAL_HANDSHAKE");
+  const first = await peers[0].page.evaluate(() => window.__node.send({ test: "first", nonce: "A-to-B" }));
+  await waitFor(events => events[1].filter(e => e.type === "message" && e.message.id === first.id).length === 1, "FIRST_DELIVERY");
+  await peers[0].page.evaluate(id => window.__node.peers.get(id).close(), peers[1].peerId);
+  await waitFor(events => events[0].some(e => e.type === "status" && e.status.state === "PEER_DISCONNECTED"), "DISCONNECT");
+  await peers[0].page.evaluate(id => window.__node.connectPeer(id), peers[1].peerId);
+  await waitFor(events => events[0].filter(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED").length >= 2 &&
+    events[1].filter(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED").length >= 2, "RECONNECT");
+  const second = await peers[0].page.evaluate(() => window.__node.send({ test: "second", nonce: "after-reconnect" }));
+  const finalEvents = await waitFor(events => events[1].some(e => e.type === "message" && e.message.id === second.id), "SECOND_DELIVERY");
+  const countFirst = finalEvents[1].filter(e => e.type === "message" && e.message.id === first.id).length;
+  const countSecond = finalEvents[1].filter(e => e.type === "message" && e.message.id === second.id).length;
+  if (countFirst !== 1 || countSecond !== 1) throw new Error("DUPLICATE_DELIVERY:" + countFirst + ":" + countSecond);
+  for (let i = 0; i < 2; i++) logs[i].push({ kind: "events", events: await peers[i].page.evaluate(() => window.__events) });
+  fs.mkdirSync("artifacts", { recursive: true });
+  for (let i = 0; i < 2; i++) fs.writeFileSync(`artifacts/peer-${i === 0 ? "A" : "B"}.json`, JSON.stringify(logs[i], null, 2));
+  fs.writeFileSync("artifacts/summary.json", JSON.stringify({ result: "PASS", peerA: peers[0].peerId, peerB: peers[1].peerId, handshake: "mutual", reconnect: true, deliveries: { first: countFirst, second: countSecond } }, null, 2));
+  console.log("IAOGPT_BROWSER_AB_E2E_PASS");
+} catch (error) {
+  fs.mkdirSync("artifacts", { recursive: true });
+  for (let i = 0; i < logs.length; i++) {
+    if (peers[i]?.page) logs[i].push({ kind: "events", events: await peers[i].page.evaluate(() => window.__events).catch(() => []) });
+    fs.writeFileSync(`artifacts/peer-${i === 0 ? "A" : "B"}.json`, JSON.stringify(logs[i], null, 2));
+  }
+  fs.writeFileSync("artifacts/failure.txt", String(error?.stack || error));
+  throw error;
+} finally {
+  await Promise.all(contexts.map(context => context.close()));
+  await browser.close();
+  for (const socket of wss.clients) socket.close();
+  wss.close();
+  server.close();
+}
