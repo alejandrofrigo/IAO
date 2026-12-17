@@ -32,3 +32,13 @@ def test_configured_list_is_bounded_and_never_duplicates_defaults():
     assert result == peers[:MAX_BOOTSTRAP]
     assert len(result) == MAX_BOOTSTRAP
     assert len(result) == len(set(result))
+
+
+def test_invalid_early_entries_do_not_hide_later_valid_bootstrap_peers():
+    valid = _address("QmYwAPJzv5CZsnAzt8auVTLpQ6t7gZ2xM7s3p8v4n6k9r1", 10)
+    configured = ["not-a-multiaddr"] * MAX_BOOTSTRAP + [valid]
+    result = _bootstrap_addresses_from_env(json.dumps(configured))
+
+    assert result[0] == valid
+    assert len(result) <= MAX_BOOTSTRAP
+    assert len(result) == len(set(result))
