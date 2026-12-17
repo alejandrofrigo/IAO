@@ -205,9 +205,8 @@
         const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
         if (await digest(msg.publicKey) !== peerId ||
             !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
-        const alreadySeen = await this.hasSeen(msg.body.id);
-        if (!alreadySeen) {
-          await this.storeRequest(SEEN, "put", { id: msg.body.id, peerId, receivedAt: Date.now() });
+        const claimed = await this.claimSeen(msg.body.id, peerId);
+        if (claimed) {
           this.seenMemory.add(msg.body.id);
           this.onMessage({ ...msg.body, peerId });
         }
@@ -255,12 +254,23 @@
     }
     async putOutbox(row) { return this.storeRequest(STORE, "put", row); }
     async deleteOutbox(id) { return this.storeRequest(STORE, "delete", id); }
-    async hasSeen(id) {
+    async claimSeen(id, peerId) {
       return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(SEEN, "readonly");
-        const req = tx.objectStore(SEEN).get(id);
-        req.onsuccess = () => resolve(Boolean(req.result));
-        req.onerror = () => reject(req.error);
+        const tx = this.db.transaction(SEEN, "readwrite");
+        const req = tx.objectStore(SEEN).add({ id, peerId, receivedAt: Date.now() });
+        let duplicate = false;
+        req.onerror = event => {
+          if (req.error && req.error.name === "ConstraintError") {
+            duplicate = true;
+            event.preventDefault();
+            event.stopPropagation();
+          } else {
+            reject(req.error || new Error("SEEN_CLAIM_FAILED"));
+          }
+        };
+        tx.oncomplete = () => resolve(!duplicate);
+        tx.onabort = () => duplicate ? resolve(false) : reject(tx.error || new Error("SEEN_CLAIM_ABORTED"));
+        tx.onerror = () => {};
       });
     }
     async allOutbox() {
