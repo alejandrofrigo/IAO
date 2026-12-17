@@ -1,6 +1,20 @@
 name: IAOGPT recurring external replica availability and retention audit
 
 on:
+  push:
+    branches:
+      - feat/https-discovery-recurring-audit
+    paths:
+      - "omega/replica_discovery_http.py"
+      - "scripts/replica_recurring_audit.py"
+      - "tests/test_replica_discovery_http.py"
+      - ".github/workflows/replica-recurring-audit.yml"
+  pull_request:
+    paths:
+      - "omega/replica_discovery_http.py"
+      - "scripts/replica_recurring_audit.py"
+      - "tests/test_replica_discovery_http.py"
+      - ".github/workflows/replica-recurring-audit.yml"
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
