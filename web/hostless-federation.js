@@ -111,6 +111,11 @@
       const { from, payload } = msg;
       if (!payload || typeof payload.kind !== "string") return;
       let pc = this.peers.get(from);
+      if (pc && (pc.connectionState === "closed" || pc.connectionState === "failed" || pc.signalingState === "closed")) {
+        this.peers.delete(from);
+        this.authenticatedPeers.delete(from);
+        pc = null;
+      }
       if (!pc) pc = this.createPeer(from, false);
       if (payload.kind === "offer") {
         await pc.setRemoteDescription(payload.description);
@@ -139,7 +144,13 @@
       pc.onicecandidate = event => {
         if (event.candidate) this.broadcastSignal(peerId, { kind: "ice", candidate: event.candidate });
       };
-      pc.onconnectionstatechange = () => this.onStatus({ state: pc.connectionState, peerId });
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "closed" || pc.connectionState === "failed") {
+          this.authenticatedPeers.delete(peerId);
+          if (this.peers.get(peerId) === pc) this.peers.delete(peerId);
+        }
+        this.onStatus({ state: pc.connectionState, peerId });
+      };
       pc.ondatachannel = event => this.bindChannel(peerId, event.channel);
       if (initiator) this.bindChannel(peerId, pc.createDataChannel("iaogpt-v1", { ordered: true }));
       return pc;
