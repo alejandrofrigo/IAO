@@ -10,8 +10,8 @@ from omega.durable_federated_backend import (
 )
 
 
-def make_replicas(tmp_path):
-    keys = {f"peer-{i}": Ed25519PrivateKey.generate() for i in range(4)}
+def make_replicas(tmp_path, keys=None):
+    keys = keys or {f"peer-{i}": Ed25519PrivateKey.generate() for i in range(4)}
     membership = {
         peer: key.public_key().public_bytes_raw().hex()
         for peer, key in keys.items()
@@ -24,11 +24,11 @@ def make_replicas(tmp_path):
         )
         for peer, key in keys.items()
     ]
-    return replicas
+    return replicas, keys
 
 
 def test_quorum_fencing_is_durable_across_replica_restarts(tmp_path):
-    replicas = make_replicas(tmp_path)
+    replicas, keys = make_replicas(tmp_path)
     quorum = DurableQuorumFencing(
         replicas, fault_tolerance=1, epoch=3, revocation_epoch=8,
     )
@@ -42,7 +42,7 @@ def test_quorum_fencing_is_durable_across_replica_restarts(tmp_path):
         fencing_token=10, lease_digest="a" * 64,
     )
 
-    restarted = make_replicas(tmp_path)
+    restarted, _ = make_replicas(tmp_path, keys)
     quorum_after_restart = DurableQuorumFencing(
         restarted, fault_tolerance=1, epoch=3, revocation_epoch=8,
     )
@@ -59,7 +59,7 @@ def test_quorum_fencing_is_durable_across_replica_restarts(tmp_path):
 
 
 def test_same_token_cannot_be_reused_for_altered_lease_after_restart(tmp_path):
-    replicas = make_replicas(tmp_path)
+    replicas, _ = make_replicas(tmp_path)
     quorum = DurableQuorumFencing(
         replicas, fault_tolerance=1, epoch=3, revocation_epoch=8,
     )
