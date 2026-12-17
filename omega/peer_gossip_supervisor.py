@@ -130,7 +130,7 @@ class PeerGossipSupervisor:
         fetched: list[tuple[str, dict[str, Any]]] = []
         for peer in self.rotation.available_peers():
             try:
-                payload = fetch_json_https(peer.endpoint + "/v1/peers/announcements?limit=200")
+                payload = fetch_json_https(peer.endpoint + "/v1/peers/announcements")
                 records = payload.get("records", []) if isinstance(payload, dict) else []
                 if not isinstance(records, list):
                     raise ValueError("INVALID_PEER_ANNOUNCEMENT_LIST")
