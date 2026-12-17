@@ -1,0 +1,65 @@
+name: IAOGPT strict TLS replica recovery and retention audit
+
+on:
+  push:
+    branches:
+      - feat/replica-real-tls-audit
+  pull_request:
+    paths:
+      - "omega/replica_server.py"
+      - "apps/replica/**"
+      - "web/hostless-replica-http-adapter.js"
+      - "web/hostless-replicated-store.js"
+      - "tests/replica-tls-recovery-e2e.mjs"
+      - ".github/workflows/replica-tls-e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  strict-tls-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install API and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+          npm install --no-save fake-indexeddb
+      - name: Create ephemeral test CA and localhost certificate
+        run: |
+          mkdir -p .test-tls
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 2 \
+            -keyout .test-tls/ca.key -out .test-tls/ca.crt \
+            -subj "/CN=IAOGPT E2E Test CA"
+          openssl req -new -newkey rsa:2048 -nodes \
+            -keyout .test-tls/server.key -out .test-tls/server.csr \
+            -subj "/CN=localhost"
+          printf "subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n" > .test-tls/server.ext
+          openssl x509 -req -in .test-tls/server.csr -CA .test-tls/ca.crt \
+            -CAkey .test-tls/ca.key -CAcreateserial -out .test-tls/server.crt \
+            -days 2 -sha256 -extfile .test-tls/server.ext
+          chmod 600 .test-tls/ca.key .test-tls/server.key
+      - name: Run strict TLS replica recovery and retention audit
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ github.workspace }}/.test-tls/ca.crt
+          IAO_TEST_TLS_CA: ${{ github.workspace }}/.test-tls/ca.crt
+          IAO_TEST_TLS_KEY: ${{ github.workspace }}/.test-tls/server.key
+          IAO_TEST_TLS_CERT: ${{ github.workspace }}/.test-tls/server.crt
+        run: node tests/replica-tls-recovery-e2e.mjs
+      - name: Upload TLS recovery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-strict-tls-replica-recovery
+          path: artifacts/replica-tls-audit/
+          if-no-files-found: ignore
