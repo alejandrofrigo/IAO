@@ -285,4 +285,72 @@ def create_replica_router(
         except Exception as exc:
             raise HTTPException(status_code=503, detail="REPLICA_READBACK_FAILED") from exc
 
+
+    @router.post("/v1/peers/announce")
+    async def receive_peer_announcement(request: Request):
+        """Persist a signed, expiring peer announcement for later discovery."""
+        require_opt_in()
+        try:
+            raw = await request.body()
+            if len(raw) > 65_536:
+                raise ValueError("ANNOUNCEMENT_TOO_LARGE")
+            payload = json.loads(raw.decode("utf-8"))
+            if not isinstance(payload, dict) or set(payload) != {"record", "hopLimit"}:
+                raise ValueError("INVALID_ANNOUNCEMENT_ENVELOPE")
+            hop_limit = payload["hopLimit"]
+            if isinstance(hop_limit, bool) or not isinstance(hop_limit, int) or not 0 <= hop_limit <= 8:
+                raise ValueError("INVALID_GOSSIP_HOP_LIMIT")
+            record = payload["record"]
+            from omega.replica_discovery import verify_peer_record
+            now_ms = int(time.time() * 1000)
+            if not verify_peer_record(record, now_ms=now_ms):
+                raise ValueError("INVALID_OR_EXPIRED_SIGNED_ANNOUNCEMENT")
+            peer_id = record["body"]["peerId"]
+            announcement_id = hashlib.sha256(_canonical(record)).hexdigest()
+            encoded = _canonical(record)
+            with _database(root) as db:
+                db.execute(
+                    """INSERT OR IGNORE INTO peer_announcements(
+                        announcement_id, peer_id, record_json, expires_at, received_at
+                    ) VALUES(?, ?, ?, ?, ?)""",
+                    (announcement_id, peer_id, encoded, record["body"]["expiresAt"], now_ms),
+                )
+                db.execute("DELETE FROM peer_announcements WHERE expires_at <= ?", (now_ms,))
+                row = db.execute(
+                    "SELECT record_json FROM peer_announcements WHERE announcement_id=?",
+                    (announcement_id,),
+                ).fetchone()
+                if row is None or bytes(row[0]) != encoded:
+                    raise RuntimeError("ANNOUNCEMENT_PERSISTENCE_FAILED")
+            return JSONResponse(
+                {"accepted": True, "peerId": peer_id, "announcementId": announcement_id,
+                 "expiresAt": record["body"]["expiresAt"], "hopLimit": hop_limit},
+                headers={"Cache-Control": "no-store"},
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="PEER_ANNOUNCEMENT_STORE_FAILED") from exc
+
+    @router.get("/v1/peers/announcements")
+    def list_peer_announcements(limit: int = 100):
+        """Return persisted, unexpired signed announcements for peer rotation."""
+        require_opt_in()
+        if limit < 1 or limit > 500:
+            raise HTTPException(status_code=400, detail="INVALID_ANNOUNCEMENT_LIMIT")
+        now_ms = int(time.time() * 1000)
+        try:
+            with _database(root) as db:
+                db.execute("DELETE FROM peer_announcements WHERE expires_at <= ?", (now_ms,))
+                rows = db.execute(
+                    "SELECT record_json FROM peer_announcements WHERE expires_at > ? "
+                    "ORDER BY received_at DESC LIMIT ?", (now_ms, limit),
+                ).fetchall()
+            records = [json.loads(bytes(row[0]).decode("utf-8")) for row in rows]
+            return JSONResponse({"records": records}, headers={"Cache-Control": "no-store"})
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="PEER_ANNOUNCEMENT_READ_FAILED") from exc
+
     return router
