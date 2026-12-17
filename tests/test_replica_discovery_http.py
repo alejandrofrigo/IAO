@@ -148,3 +148,31 @@ def test_pinned_tls_connection_uses_original_hostname_for_sni_and_host_header():
     request = wrapped.sendall.call_args.args[0].decode("ascii")
     assert "Host: registry.example" in request
     assert "GET /peers HTTP/1.1" in request
+
+
+def test_pinned_https_fetch_preserves_signed_audit_challenge_query():
+    import socket
+    from urllib.parse import urlsplit
+    from omega.replica_discovery_http import fetch_json_https
+
+    answer = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))
+    with patch("omega.replica_discovery_http.socket.getaddrinfo", return_value=[answer]), patch(
+        "omega.replica_discovery_http._fetch_from_pinned_ip", return_value={"ok": True}
+    ) as pinned:
+        assert fetch_json_https(
+            "https://peer.example/v1/replica/audit/cid?challenge=fresh-nonce"
+        ) == {"ok": True}
+    parsed, _address = pinned.call_args.args
+    assert parsed.query == "challenge=fresh-nonce"
+    assert urlsplit("https://peer.example/path#fragment").fragment == "fragment"
+
+
+def test_pinned_https_rejects_url_fragments():
+    with patch("omega.replica_discovery_http.socket.getaddrinfo") as dns:
+        try:
+            fetch_json_https("https://peer.example/peers#fragment")
+        except ValueError as exc:
+            assert str(exc) == "URL_FRAGMENT_NOT_ALLOWED"
+        else:
+            raise AssertionError("URL fragment was accepted")
+        dns.assert_not_called()
