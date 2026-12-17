@@ -20,6 +20,8 @@ from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
 from omega.libp2p_discovery import (  # noqa: E402
     DEFAULT_BOOTSTRAP,
+    MAX_BOOTSTRAP,
+    _validate_bootstrap,
     _load_or_create_identity,
     _peer_record,
     persist_discovered_peers,
@@ -56,6 +58,32 @@ CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "tru
 EDGE_ADMISSION_OPT_IN = os.environ.get("IAO_EDGE_ADMISSION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 EDGE_REPLICATION_OPT_IN = os.environ.get("IAO_EDGE_REPLICATION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 PEER_INSTALL_OPT_IN = os.environ.get("IAO_PEER_INSTALL_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _bootstrap_addresses_from_env(raw: str | None = None) -> list[str]:
+    """Merge operator-supplied bootstrap peers with public defaults safely.
+
+    IAO_LIBP2P_BOOTSTRAP_PEERS is a JSON array of libp2p multiaddrs. Entries
+    are bounded and syntax-screened by the shared discovery validator; invalid
+    JSON or values are ignored, never treated as trusted federation members.
+    """
+    if raw is None:
+        raw = os.environ.get("IAO_LIBP2P_BOOTSTRAP_PEERS", "")
+    configured: list[str] = []
+    if raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            parsed = []
+        if isinstance(parsed, list):
+            configured = _validate_bootstrap(parsed)
+    merged: list[str] = []
+    for address in [*configured, *DEFAULT_BOOTSTRAP]:
+        if address not in merged:
+            merged.append(address)
+        if len(merged) >= MAX_BOOTSTRAP:
+            break
+    return merged
 
 
 def _now() -> str:
@@ -261,7 +289,8 @@ async def _run():
                     break
                 except Exception:
                     continue
-        for address in DEFAULT_BOOTSTRAP:
+        bootstrap_addresses = _bootstrap_addresses_from_env()
+        for address in bootstrap_addresses:
             try:
                 info = info_from_p2p_addr(Multiaddr(address))
                 host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
