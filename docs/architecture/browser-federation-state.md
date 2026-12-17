@@ -49,6 +49,8 @@ The remote peer must return a receipt signed by the Ed25519 key matching the con
 
 ## Evidence boundary
 
+The Chromium fixture demonstrates two independent live browser peers in isolated contexts, using local loopback signaling relays. It is a browser transport test, not proof of independently hosted or persistent replica nodes.
+
 The repository now includes `tests/browser-federation-e2e.mjs` and `.github/workflows/browser-federation-e2e.yml` for two isolated Chromium contexts and two loopback WSS relay fixtures. The test records independent A/B logs and exercises mutual signed hello, duplicate-frame suppression, peer disconnect/reconnect, and one-time delivery. Its result is not accredited until the workflow completes successfully and its artifacts are inspected. Even a passing loopback test does not prove ICE traversal across independent networks or public relay availability.
 
 The production relay service, external peer discovery, real-network ICE traversal, independent durable replica adapters, readback-verifiable quorum receipts, kill/restart recovery, and an authorized persistent host remain acceptance gates. Do not mark the system deployed or sovereign until retained logs and independent-node artifacts prove those gates. Keep `BLOCKED_HOST_REQUIRED` while no authorized persistent node and durable volume exist.
