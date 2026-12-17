@@ -81,3 +81,69 @@ def test_recurring_audit_without_peers_stays_blocked():
     with patch("omega.replica_discovery_http.discover_over_https", return_value=[]):
         report = recurring_audit({"a": "https://a.example"}, "cid")
     assert report["result"] == "BLOCKED_HOST_REQUIRED"
+
+
+def test_source_diagnostics_preserve_fetch_errors_and_invalid_record_reasons():
+    valid = _signed_record()
+    invalid = {**valid, "signature": "not-a-valid-signature"}
+
+    def fake(url, **kwargs):
+        if url.endswith("/offline"):
+            raise OSError("network detail must not leak")
+        return {"records": [valid, invalid]}
+
+    with patch("omega.replica_discovery_http.fetch_json_https", side_effect=fake):
+        from omega.replica_discovery_http import discover_over_https_with_diagnostics
+        peers, diagnostics = discover_over_https_with_diagnostics({
+            "seed-a": "https://a.example/peers",
+            "seed-b": "https://b.example/offline",
+        })
+    by_name = {item["sourceName"]: item for item in diagnostics}
+    assert len(peers) == 1
+    assert by_name["seed-a"]["status"] == "FETCHED_WITH_REJECTIONS"
+    assert by_name["seed-a"]["recordsReceived"] == 2
+    assert by_name["seed-a"]["validRecords"] == 1
+    assert by_name["seed-a"]["rejectedRecords"] == 1
+    assert by_name["seed-a"]["rejectedReasons"] == {"INVALID_SIGNED_PEER_RECORD": 1}
+    assert by_name["seed-b"]["status"] == "FETCH_FAILED"
+    assert by_name["seed-b"]["errorCode"] == "HTTPS_IO_ERROR"
+    assert "network detail" not in str(diagnostics)
+
+
+def test_fetch_pins_the_validated_public_ip_for_the_connection():
+    import socket
+    from omega.replica_discovery_http import fetch_json_https
+
+    answer = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))
+    with patch("omega.replica_discovery_http.socket.getaddrinfo", return_value=[answer]), patch(
+        "omega.replica_discovery_http._fetch_from_pinned_ip", return_value={"ok": True}
+    ) as pinned:
+        assert fetch_json_https("https://registry.example/peers") == {"ok": True}
+    parsed, address = pinned.call_args.args
+    assert parsed.hostname == "registry.example"
+    assert address == "8.8.8.8"
+
+
+def test_pinned_tls_connection_uses_original_hostname_for_sni_and_host_header():
+    from omega.replica_discovery_http import _fetch_from_pinned_ip
+    from unittest.mock import MagicMock
+
+    raw = MagicMock()
+    wrapped = MagicMock()
+    raw_context = MagicMock()
+    raw_context.wrap_socket.return_value = wrapped
+    response = MagicMock()
+    response.status = 200
+    response.headers.get_content_type.return_value = "application/json"
+    response.read.return_value = b'{"ok":true}'
+
+    with patch("omega.replica_discovery_http.socket.create_connection", return_value=raw) as connect, patch(
+        "omega.replica_discovery_http.ssl.create_default_context", return_value=raw_context
+    ), patch("omega.replica_discovery_http.http.client.HTTPResponse", return_value=response):
+        parsed = __import__("urllib.parse", fromlist=["urlsplit"]).urlsplit("https://registry.example/peers")
+        assert _fetch_from_pinned_ip(parsed, "8.8.8.8", timeout=3, max_bytes=1024) == {"ok": True}
+    connect.assert_called_once_with(("8.8.8.8", 443), timeout=3)
+    raw_context.wrap_socket.assert_called_once_with(raw, server_hostname="registry.example")
+    request = wrapped.sendall.call_args.args[0].decode("ascii")
+    assert "Host: registry.example" in request
+    assert "GET /peers HTTP/1.1" in request
