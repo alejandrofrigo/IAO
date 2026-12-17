@@ -171,7 +171,7 @@ def verify_proposal(proposal: Any, *, membership: Membership,
     body = proposal.get("body")
     if not isinstance(body, dict):
         raise ContractError("BFT_PROPOSAL_BODY_INVALID")
-    proposer = body.get("proposerPeerId")
+    proposer = body.get("peerId")
     if not isinstance(proposer, str) or proposer not in membership.validators:
         raise ContractError("BFT_PROPOSER_NOT_IN_MEMBERSHIP")
     signed_body = _verify_envelope(
