@@ -31,7 +31,7 @@ _BEARER_VALUE = re.compile(r"(?i)\bBearer\s+[^\s,;]+")
 def _safe_log_value(key: str, value: object) -> str:
     if _SENSITIVE_FIELD.search(key):
         return "[REDACTED]"
-    text = str(value).replace("\r", " ").replace("\n", " ")
+    text = str(value).replace("\r", " ").replace("\n", " ").replace(r"\r", " ").replace(r"\n", " ")
     text = _BEARER_VALUE.sub("Bearer [REDACTED]", text)
     return text[:160]
 
