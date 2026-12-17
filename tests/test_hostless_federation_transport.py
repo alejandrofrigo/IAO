@@ -38,3 +38,10 @@ def test_federation_rejects_data_and_ack_before_signed_peer_handshake():
     assert 'msg.body.protocol !== "iaogpt-federation-v1"' in source
     assert 'typeof msg.body.challenge !== "string"' in source
     assert "this.authenticatedPeers.add(peerId)" in source
+
+def test_duplicate_delivery_uses_atomic_persistent_claim():
+    source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "async claimSeen(id, peerId)" in source
+    assert 'objectStore(SEEN).add({ id, peerId, receivedAt: Date.now() })' in source
+    assert "tx.oncomplete = () => resolve(!duplicate)" in source
+    assert "const claimed = await this.claimSeen(msg.body.id, peerId)" in source
