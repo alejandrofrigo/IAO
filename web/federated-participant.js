@@ -12,6 +12,8 @@ export async function verifyLeaseAndConsent({lease,consent,expectedPeerId,capabi
   if(l.kind!=="lease"||l.holderPeerId!==expectedPeerId||l.capability!==capability) throw new Error("LEASE_BINDING_REJECTED");
   if(l.expiresAt<=now||c.expiresAt<=now||c.revocationEpoch!==revocationEpoch) throw new Error("LEASE_OR_CONSENT_EXPIRED_OR_REVOKED");
   if(c.subjectPeerId!==expectedPeerId||!c.capabilities.includes(capability)||c.policyDigest!==l.policyDigest) throw new Error("CONSENT_BINDING_REJECTED");
+  const consentDigest=[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical(consent.body))))].map(x=>x.toString(16).padStart(2,"0")).join("");
+  if(l.consentDigest!=="sha256:"+consentDigest && l.consentDigest!==consentDigest) throw new Error("LEASE_CONSENT_BINDING_MISMATCH");
   return {lease:l,consent:c};
 }
 export async function verifyCheckpointDigest(bytes,expectedHex) {
