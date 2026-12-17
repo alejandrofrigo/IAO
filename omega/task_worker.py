@@ -25,6 +25,11 @@ from omega.tools.registry import QUEUED_TOOL_ALLOWLIST, ToolRegistry
 from omega.tools.process_runner import ToolProcessTimeout, run_tool_isolated
 
 
+def _lease_heartbeat_interval(lease_seconds: float) -> float:
+    """Return a bounded renewal cadence safely inside the lease deadline."""
+    return max(0.1, min(5.0, float(lease_seconds) / 4.0))
+
+
 class TaskWorker:
     def __init__(
         self,
@@ -77,7 +82,7 @@ class TaskWorker:
             # Renew well before the lease deadline. A 500 ms floor is too
             # coarse for short leases: scheduler jitter can leave only one
             # renewal during a tool call that outlives the original lease.
-            interval = max(0.1, min(5.0, float(self.lease_seconds) / 4.0))
+            interval = _lease_heartbeat_interval(self.lease_seconds)
             while not heartbeat_stop.wait(interval):
                 try:
                     if not self.store.renew_task_lease(
