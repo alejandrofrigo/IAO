@@ -25,7 +25,7 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Create ephemeral test TLS certificate
-        run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/iao-test-key.pem -out /tmp/iao-test-cert.pem -subj "/CN=127.0.0.1" -days 1
+        run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/iao-test-key.pem -out /tmp/iao-test-cert.pem -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" -days 1
       - name: Run isolated browser A-B federation test
         run: node tests/browser-federation-e2e.mjs
       - name: Upload independent peer logs
