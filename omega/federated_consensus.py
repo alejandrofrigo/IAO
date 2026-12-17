@@ -88,8 +88,9 @@ def _verify_quorum(votes: Any, *, membership: Membership, phase: str,
             )
         except ContractError:
             continue
-        if (body.get("phase") == phase and body.get("height") == height
-                and body.get("view") == view
+        if (body.get("phase") == phase
+                and not isinstance(body.get("height"), bool) and body.get("height") == height
+                and not isinstance(body.get("view"), bool) and body.get("view") == view
                 and body.get("proposalDigest") == proposal_digest):
             accepted.add(peer_id)
     if len(accepted) < membership.quorum:
