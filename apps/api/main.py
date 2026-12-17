@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from omega.service import ApiError
+from omega.replica_server import create_replica_router
 
 _internet_pulse = None
 
@@ -65,6 +66,7 @@ async def _runtime_lifespan(_app):
 
 
 app = FastAPI(title="IAO API", version="11.2.0", lifespan=_runtime_lifespan)
+app.include_router(create_replica_router())
 _service = None
 _device_authority = None
 _federation_node = None
