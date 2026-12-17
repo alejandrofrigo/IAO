@@ -132,7 +132,7 @@ async def main_async(args):
 
     print("\nEvento publicado. El bridge lo descubrira en el proximo ciclo del pipeline.")
     print("Para verificar:")
-    print(f"  python3 tools/iao_federation_autonomous.py --dry-run")
+    print("  python3 tools/iao_federation_autonomous.py --dry-run")
     print("  grep discovery_nostr .state/iao-node-network/federation-audit/events.jsonl | tail -3")
     return 0
 
