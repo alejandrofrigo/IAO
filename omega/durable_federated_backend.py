@@ -10,10 +10,9 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-import time
 from contextlib import closing
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
@@ -38,11 +37,6 @@ def _public(key: Ed25519PrivateKey) -> str:
 
 def _digest(value: dict[str, Any]) -> str:
     return hashlib.sha256(_canonical(value)).hexdigest()
-
-
-def _signed(key: Ed25519PrivateKey, body: dict[str, Any]) -> dict[str, str]:
-    return {"peerId": "", "publicKey": _public(key),
-            "signature": key.sign(DOMAIN + _canonical(body)).hex()}
 
 
 def _verify(signed: dict[str, Any], body: dict[str, Any], expected_public: str) -> bool:
