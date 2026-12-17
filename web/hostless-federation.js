@@ -32,6 +32,7 @@
       this.pendingIce = new Map();
       this.seenMemory = new Set();
       this.seenSignals = new Set();
+      this.authenticatedPeers = new Set();
       this.db = null;
       this.identity = null;
       this.peerId = null;
@@ -150,81 +151,6 @@
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       this.broadcastSignal(peerId, { kind: "offer", description: pc.localDescription });
-    }
-
-    bindChannel(peerId, channel) {
-      channel.onopen = async () => {
-        const challenge = crypto.randomUUID();
-        const body = { protocol: "iaogpt-federation-v1", peerId: this.peerId, challenge, issuedAt: Date.now() };
-        const signature = await crypto.subtle.sign("Ed25519", this.identity.privateKey, encoder.encode(canonical(body)));
-        channel.send(JSON.stringify({ type: "hello", body, publicKey: bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey)), signature: bytesToB64(signature) }));
-        await this.retransmit(channel);
-      };
-      channel.onmessage = event => this.receive(peerId, channel, event.data).catch(() => {});
-      channel.onclose = () => this.onStatus({ state: "PEER_DISCONNECTED", peerId, queued: true });
-    }
-
-    async sign(body) {
-      return bytesToB64(await crypto.subtle.sign("Ed25519", this.identity.privateKey, encoder.encode(canonical(body))));
-    }
-
-    async receive(peerId, channel, raw) {
-      if (typeof raw !== "string" || encoder.encode(raw).length > MAX_MESSAGE_BYTES) return;
-      const msg = JSON.parse(raw);
-      if (msg.type === "hello") {
-        const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
-        const derivedId = await digest(msg.publicKey);
-        if (derivedId !== peerId || msg.body.peerId !== peerId ||
-            Math.abs(Date.now() - msg.body.issuedAt) > 120000 ||
-            !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) {
-          channel.close(); throw new Error("SIGNED_HANDSHAKE_INVALID");
-        }
-        this.onStatus({ state: "PEER_AUTHENTICATED", peerId });
-        return;
-      }
-      if (msg.type === "data") {
-        if (!msg.body || typeof msg.body.id !== "string" || typeof msg.body.payload !== "string" ||
-            msg.body.origin !== peerId || !msg.signature || !msg.publicKey) return;
-        const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
-        if (await digest(msg.publicKey) !== peerId ||
-            !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
-        const alreadySeen = await this.hasSeen(msg.body.id);
-        if (!alreadySeen) {
-          await this.storeRequest(SEEN, "put", { id: msg.body.id, peerId, receivedAt: Date.now() });
-          this.seenMemory.add(msg.body.id);
-          this.onMessage({ ...msg.body, peerId });
-        }
-        const ack = { id: msg.body.id, ackedAt: Date.now(), from: this.peerId };
-        const ackPublicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
-        channel.send(JSON.stringify({ type: "ack", body: ack, publicKey: ackPublicKey, signature: await this.sign(ack) }));
-      } else if (msg.type === "ack" && msg.body && typeof msg.body.id === "string" &&
-                 msg.body.from === peerId && msg.publicKey && msg.signature) {
-        const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
-        if (await digest(msg.publicKey) !== peerId ||
-            !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
-        await this.deleteOutbox(msg.body.id);
-      }
-    }
-
-    async send(payload) {
-      const serialized = typeof payload === "string" ? payload : canonical(payload);
-      if (encoder.encode(serialized).length > MAX_MESSAGE_BYTES) throw new Error("P2P_MESSAGE_TOO_LARGE");
-      const body = { id: crypto.randomUUID(), origin: this.peerId, createdAt: Date.now(), payload: serialized };
-      const signature = await this.sign(body);
-      const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
-      await this.putOutbox({ id: body.id, body, signature, publicKey, state: "PENDING" });
-      const packet = JSON.stringify({ type: "data", body, signature, publicKey });
-      let delivered = 0;
-      for (const pc of this.peers.values()) {
-        const channel = pc._iaoChannel;
-        if (channel && channel.readyState === "open") { channel.send(packet); delivered++; }
-      }
-      return { id: body.id, state: delivered ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE", delivered };
-    }
-
-    async retransmit(channel) {
-      const rows = await this.allOutbox();
-      for (const row of rows) channel.send(JSON.stringify({ type: "data", body: row.body, signature: row.signature, publicKey: row.publicKey }));
     }
 
     bindChannel(peerId, channel) {
