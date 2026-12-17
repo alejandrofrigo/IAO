@@ -201,11 +201,15 @@ class DurableQuorumFencing:
         self.epoch, self.revocation_epoch = epoch, revocation_epoch
         if fault_tolerance < 0 or len(self.replicas) < 3 * fault_tolerance + 1:
             raise DurableFencingError("INSUFFICIENT_REPLICA_MEMBERSHIP")
+        if len({r.peer_id for r in self.replicas}) != len(self.replicas):
+            raise DurableFencingError("DUPLICATE_REPLICA_IDENTITY")
         memberships = {tuple(sorted(r.membership.items())) for r in self.replicas}
         if len(memberships) != 1 or any(r.epoch != epoch or r.revocation_epoch != revocation_epoch
                                         for r in self.replicas):
             raise DurableFencingError("REPLICA_MEMBERSHIP_EPOCH_MISMATCH")
         self.membership = dict(self.replicas[0].membership)
+        if len(self.membership) < 3 * fault_tolerance + 1:
+            raise DurableFencingError("INSUFFICIENT_CONFIGURED_MEMBERSHIP")
         self.threshold = 2 * fault_tolerance + 1
 
     def certify(self, *, task_id: str, holder_peer_id: str, fencing_token: int,
