@@ -83,6 +83,7 @@ def audit_discovered_peers(peers: list[dict[str, Any]], cid: str, *, timeout: fl
     """Audit peers concurrently using fresh challenge-bound attestations."""
     if not peers:
         return []
+
     def audit(peer: dict[str, Any]) -> dict[str, Any]:
         body = peer["record"]["body"]
         endpoint = body["endpoint"].rstrip("/")
@@ -98,6 +99,7 @@ def audit_discovered_peers(peers: list[dict[str, Any]], cid: str, *, timeout: fl
             return {"peerId": body["peerId"], "endpoint": endpoint, "available": True, "retentionUntil": attestation["retentionUntil"], "sourceCount": peer.get("sourceCount", 1), "result": "AUDIT_VERIFIED"}
         except Exception as exc:
             return {"peerId": body["peerId"], "endpoint": endpoint, "available": False, "sourceCount": peer.get("sourceCount", 1), "result": str(exc) or "AUDIT_FAILED"}
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, len(peers))) as pool:
         return list(pool.map(audit, peers))
 
@@ -107,6 +109,7 @@ def recurring_audit(source_urls: dict[str, str], cid: str, *, minimum_sources: i
     peers = discover_over_https(source_urls, minimum_sources=minimum_sources)
     audits = audit_discovered_peers(peers, cid) if cid else []
     verified = sum(item["available"] for item in audits)
+    result = "BLOCKED_HOST_REQUIRED" if not peers else "AUDIT_COMPLETED_WITH_VERIFIED_PEERS" if verified else "AUDIT_COMPLETED_NO_VERIFIED_PEERS"
     return {
         "protocol": "iaogpt-recurring-replica-audit-v1",
         "startedAt": started,
@@ -117,6 +120,6 @@ def recurring_audit(source_urls: dict[str, str], cid: str, *, minimum_sources: i
         "minimumIndependentSources": minimum_sources,
         "sourceNames": sorted(source_urls),
         "audits": audits,
-        "result": "AUDIT_CYCLE_COMPLETE" if audits else "BLOCKED_HOST_REQUIRED",
+        "result": result,
         "evidenceBoundary": "Each verified result is a nonce-bound readback and unexpired lease at audit time only; scheduled CI is not a continuous availability guarantee."
     }
