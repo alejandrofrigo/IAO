@@ -48,6 +48,7 @@ jobs:
           node --check web/hostless-node.js
           node --check web/hostless-federation.js
           node --check web/hostless-replicated-store.js
+          node --check web/hostless-replica-http-adapter.js
           node --check web/iao-sw.js
 
       - name: Lint production integration
