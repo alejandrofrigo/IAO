@@ -1,0 +1,67 @@
+import multiprocessing
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from omega.federated_execution import public_key_b64
+from omega.federated_consensus_voter import DurableVoteLockError, SQLiteConsensusVoter
+
+
+def _cast(path, key_bytes, peer_id, holder, output):
+    key = Ed25519PrivateKey.from_private_bytes(key_bytes)
+    voter = SQLiteConsensusVoter(path, peer_id=peer_id, private_key=key)
+    try:
+        vote = voter.cast_vote(epoch=2, round_number=1, task_id="task-1",
+                               holder_peer_id=holder, fencing_token=7, revocation_epoch=3)
+        output.put(("ok", vote["body"]["holderPeerId"]))
+    except DurableVoteLockError as exc:
+        output.put(("rejected", str(exc)))
+
+
+def test_vote_lock_survives_restart_and_refuses_conflicting_proposal(tmp_path):
+    key = Ed25519PrivateKey.generate()
+    path = tmp_path / "voter.sqlite3"
+    voter = SQLiteConsensusVoter(path, peer_id="peer-a", private_key=key)
+    first = voter.cast_vote(epoch=2, round_number=1, task_id="task-1",
+                            holder_peer_id="holder-a", fencing_token=7, revocation_epoch=3)
+    restarted = SQLiteConsensusVoter(path, peer_id="peer-a", private_key=key)
+    assert restarted.cast_vote(epoch=2, round_number=1, task_id="task-1",
+                               holder_peer_id="holder-a", fencing_token=7, revocation_epoch=3) == first
+    with pytest.raises(DurableVoteLockError, match="DOUBLE_VOTE"):
+        restarted.cast_vote(epoch=2, round_number=1, task_id="task-1",
+                            holder_peer_id="holder-b", fencing_token=8, revocation_epoch=3)
+    assert restarted.verify_own_vote(first)
+
+
+def test_voter_rejects_epoch_and_revocation_rollback(tmp_path):
+    key = Ed25519PrivateKey.generate()
+    voter = SQLiteConsensusVoter(tmp_path / "voter.sqlite3", peer_id="peer-a", private_key=key)
+    voter.cast_vote(epoch=4, round_number=1, task_id="task-1",
+                    holder_peer_id="holder", fencing_token=1, revocation_epoch=5)
+    with pytest.raises(DurableVoteLockError, match="EPOCH_ROLLBACK"):
+        voter.cast_vote(epoch=3, round_number=2, task_id="task-1",
+                        holder_peer_id="holder", fencing_token=2, revocation_epoch=5)
+    with pytest.raises(DurableVoteLockError, match="REVOCATION_ROLLBACK"):
+        voter.cast_vote(epoch=4, round_number=2, task_id="task-1",
+                        holder_peer_id="holder", fencing_token=2, revocation_epoch=4)
+
+
+def test_independent_processes_cannot_double_vote_from_shared_voter_database(tmp_path):
+    key = Ed25519PrivateKey.generate()
+    key_bytes = key.private_bytes_raw()
+    path = str(tmp_path / "shared-voter.sqlite3")
+    ctx = multiprocessing.get_context("spawn")
+    output = ctx.Queue()
+    processes = [
+        ctx.Process(target=_cast, args=(path, key_bytes, "peer-a", holder, output))
+        for holder in ("holder-a", "holder-b")
+    ]
+    for process in processes:
+        process.start()
+    for process in processes:
+        process.join(20)
+        assert process.exitcode == 0
+    results = [output.get(timeout=3) for _ in processes]
+    assert sum(result[0] == "ok" for result in results) == 1
+    assert sum(result == ("rejected", "CONSENSUS_DOUBLE_VOTE_REFUSED") for result in results) == 1
