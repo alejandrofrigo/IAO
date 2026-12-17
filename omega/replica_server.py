@@ -295,6 +295,37 @@ def create_replica_router(
             raise HTTPException(status_code=503, detail="REPLICA_READBACK_FAILED") from exc
 
 
+    @router.get("/v1/peers/identity")
+    def publish_peer_identity():
+        """Publish this opted-in node's short-lived, self-signed discovery record."""
+        require_opt_in()
+        from omega.replica_discovery import PROTOCOL, validate_endpoint
+        endpoint = os.environ.get("IAO_REPLICA_PUBLIC_ENDPOINT", "").strip().rstrip("/")
+        if not validate_endpoint(endpoint):
+            raise HTTPException(status_code=503, detail="PUBLIC_REPLICA_ENDPOINT_REQUIRED")
+        try:
+            private_key, public_key, peer_id = _peer_identity(root)
+            issued_at = int(time.time() * 1000)
+            body = {
+                "protocol": PROTOCOL,
+                "peerId": peer_id,
+                "publicKey": public_key,
+                "endpoint": endpoint,
+                "capabilities": ["replica.store", "replica.audit", "peer.gossip"],
+                "issuedAt": issued_at,
+                "expiresAt": issued_at + 6 * 60 * 60 * 1000,
+            }
+            record = {
+                "body": body,
+                "publicKey": public_key,
+                "signature": _b64(private_key.sign(_canonical(body))),
+            }
+            return JSONResponse(record, headers={"Cache-Control": "no-store"})
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="PEER_IDENTITY_UNAVAILABLE") from exc
+
     @router.post("/v1/peers/announce")
     async def receive_peer_announcement(request: Request):
         """Persist a signed, expiring peer announcement for later discovery."""
