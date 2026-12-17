@@ -102,17 +102,21 @@ class FederatedTaskWorker:
             verify_consent(claim["consent"],subject_public_key=claim["holderPublicKey"],expected_peer_id=self.peer_id,capability=claim["capability"],policy_digest=lb["policyDigest"],current_revocation_epoch=claim["revocationEpoch"],now_ms=now)
             if lb.get("consentDigest")!=content_digest(canonical_json(claim["consent"]["body"])): raise ContractError("LEASE_CONSENT_BINDING_MISMATCH")
             self.quorum.verify_and_accept(claim["quorumCertificate"],task_id=task_id,expected_holder=self.peer_id,expected_revocation_epoch=claim["revocationEpoch"])
-            lease=self.backend.renew(lease)
-            if lease is None: raise ContractError("FEDERATED_LEASE_RENEWAL_REJECTED")
+            renewed=self.backend.renew(lease)
+            if renewed is None: raise ContractError("FEDERATED_LEASE_RENEWAL_REJECTED")
+            lease=renewed
             lb=verify_lease(lease,trusted_issuer_public_key=self.issuer_key,expected_holder_peer_id=self.peer_id,required_capability=claim["capability"],now_ms=self.clock_ms())
+            if lb["fencingToken"]!=body["fencingToken"]: raise ContractError("LEASE_RENEWAL_CHANGED_FENCING_TOKEN")
             verify_consent(claim["consent"],subject_public_key=claim["holderPublicKey"],expected_peer_id=self.peer_id,capability=claim["capability"],policy_digest=lb["policyDigest"],current_revocation_epoch=claim["revocationEpoch"],now_ms=self.clock_ms())
             if not self.backend.is_current_lease(lease): raise ContractError("STALE_FENCING_TOKEN")
             if claim["capability"] not in self.executor.capabilities(): raise ContractError("PARTICIPANT_CAPABILITY_UNAVAILABLE")
             checkpoint=self.backend.latest_checkpoint(task_id)
             result=self.executor.execute(claim["capability"],claim["payload"],checkpoint)
-            lease=self.backend.renew(lease)
-            if lease is None: raise ContractError("FEDERATED_LEASE_RENEWAL_REJECTED")
+            renewed=self.backend.renew(lease)
+            if renewed is None: raise ContractError("FEDERATED_LEASE_RENEWAL_REJECTED")
+            lease=renewed
             lb=verify_lease(lease,trusted_issuer_public_key=self.issuer_key,expected_holder_peer_id=self.peer_id,required_capability=claim["capability"],now_ms=self.clock_ms())
+            if lb["fencingToken"]!=body["fencingToken"]: raise ContractError("LEASE_RENEWAL_CHANGED_FENCING_TOKEN")
             verify_consent(claim["consent"],subject_public_key=claim["holderPublicKey"],expected_peer_id=self.peer_id,capability=claim["capability"],policy_digest=lb["policyDigest"],current_revocation_epoch=claim["revocationEpoch"],now_ms=self.clock_ms())
             verify_lease(lease,trusted_issuer_public_key=self.issuer_key,expected_holder_peer_id=self.peer_id,required_capability=claim["capability"],now_ms=self.clock_ms())
             state=canonical_json({"taskId":task_id,"result":result}); digest=content_digest(state)
@@ -125,4 +129,5 @@ class FederatedTaskWorker:
             if not self.backend.commit_checkpoint(lease,cp,receipts): raise ContractError("FEDERATED_CHECKPOINT_COMMIT_REJECTED")
             return True
         finally:
-            self._active.discard(lease_id); self.backend.release(lease)
+            self._active.discard(lease_id)
+            if isinstance(lease,dict): self.backend.release(lease)
