@@ -235,8 +235,10 @@ def test_worker_lease_heartbeat_interval_scales_for_short_and_long_leases(tmp_pa
             lease_seconds=1,
             operator_identity_authority=FakeIdentityAuthority(),
         )
-        # The worker's renewal cadence is one quarter of the lease, with
-        # bounded minimum/maximum values to tolerate scheduler jitter.
-        assert max(0.1, min(5.0, float(worker.lease_seconds) / 4.0)) == 0.25
+        from omega.task_worker import _lease_heartbeat_interval
+
+        assert _lease_heartbeat_interval(1) == 0.25
+        assert _lease_heartbeat_interval(60) == 5.0
+        assert _lease_heartbeat_interval(0.1) == 0.1
     finally:
         store.close()
