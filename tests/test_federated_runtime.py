@@ -13,7 +13,7 @@ def test_consent_is_scoped_and_revocable():
 
 def test_quorum_certificate_rejects_stale_fencing_token():
     keys={f"peer-{i}":Ed25519PrivateKey.generate() for i in range(3)}
-    authority=QuorumFencingAuthority(members_by_epoch={7:{peer:public_key_b64(key) for peer,key in keys.items()}},fault_tolerance=1)
+    authority=QuorumFencingAuthority(members_by_epoch={7:{peer:public_key_b64(key) for peer,key in keys.items()}},revocation_epochs_by_epoch={7:4},fault_tolerance=1)
     def cert(token):
         body={"kind":"fencing-certificate","epoch":7,"taskId":"t-1","holderPeerId":"holder","fencingToken":token,"revocationEpoch":4}; votes=[]
         for peer,key in keys.items():
@@ -88,7 +88,7 @@ def _federated_claim(now, current=True):
         def capabilities(self): return {"knowledge.search"}
         def execute(self,capability,payload,checkpoint): self.calls+=1; return {"ok":True}
     backend=Backend(); executor=Executor()
-    quorum=QuorumFencingAuthority(members_by_epoch={2:{peer:public_key_b64(key) for peer,key in members.items()}},fault_tolerance=1)
+    quorum=QuorumFencingAuthority(members_by_epoch={2:{peer:public_key_b64(key) for peer,key in members.items()}},revocation_epochs_by_epoch={2:9},fault_tolerance=1)
     worker=FederatedTaskWorker(backend=backend,participant_peer_id="holder",issuer_public_key=public_key_b64(issuer),
         participant_private_key=holder,executor=executor,quorum=quorum,
         trusted_replicas={peer:public_key_b64(key) for peer,key in replicas.items()},
