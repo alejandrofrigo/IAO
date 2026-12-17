@@ -7,6 +7,7 @@ Ed25519 receipt, and retains its peer identity in a private state directory.
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -78,22 +79,26 @@ def _peer_identity(state_dir: Path) -> tuple[Ed25519PrivateKey, str, str]:
     return private_key, public_key, peer_id
 
 
-def _database(state_dir: Path) -> sqlite3.Connection:
+@contextmanager
+def _database(state_dir: Path):
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     db_path = state_dir / "replica.sqlite3"
     connection = sqlite3.connect(db_path, timeout=30, isolation_level=None)
-    connection.execute("PRAGMA journal_mode=WAL")
-    connection.execute("PRAGMA synchronous=FULL")
-    connection.execute("PRAGMA foreign_keys=ON")
-    connection.execute(
-        """CREATE TABLE IF NOT EXISTS blocks (
-            cid TEXT PRIMARY KEY,
-            block_json BLOB NOT NULL,
-            retention_until INTEGER NOT NULL,
-            stored_at INTEGER NOT NULL
-        )"""
-    )
-    return connection
+    try:
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA synchronous=FULL")
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS blocks (
+                cid TEXT PRIMARY KEY,
+                block_json BLOB NOT NULL,
+                retention_until INTEGER NOT NULL,
+                stored_at INTEGER NOT NULL
+            )"""
+        )
+        yield connection
+    finally:
+        connection.close()
 
 
 def _verify_block(block: Any) -> tuple[str, bytes]:
