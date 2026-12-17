@@ -99,3 +99,35 @@ def test_replica_node_persists_and_serves_verified_peer_announcements(tmp_path):
             "record": {**record, "signature": "invalid"}, "hopLimit": 3
         })
         assert invalid.status_code == 400
+
+
+def test_opted_in_replica_publishes_a_verifiable_short_lived_identity(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from omega.replica_server import create_replica_router
+    from omega.replica_discovery import verify_peer_record
+
+    monkeypatch.setenv("IAO_REPLICA_PUBLIC_ENDPOINT", "https://node.example")
+    app = FastAPI()
+    app.include_router(create_replica_router(tmp_path / "replica", enabled=True))
+    with TestClient(app) as client:
+        response = client.get("/v1/peers/identity")
+    assert response.status_code == 200
+    record = response.json()
+    assert verify_peer_record(record)
+    assert record["body"]["endpoint"] == "https://node.example"
+    assert record["body"]["expiresAt"] - record["body"]["issuedAt"] == 6 * 60 * 60 * 1000
+
+
+def test_replica_identity_publication_requires_explicit_public_endpoint(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from omega.replica_server import create_replica_router
+
+    monkeypatch.delenv("IAO_REPLICA_PUBLIC_ENDPOINT", raising=False)
+    app = FastAPI()
+    app.include_router(create_replica_router(tmp_path / "replica", enabled=True))
+    with TestClient(app) as client:
+        response = client.get("/v1/peers/identity")
+    assert response.status_code == 503
+    assert response.json()["detail"] == "PUBLIC_REPLICA_ENDPOINT_REQUIRED"
