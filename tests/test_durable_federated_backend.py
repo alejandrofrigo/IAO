@@ -115,16 +115,11 @@ def test_quorum_failure_is_fail_closed_and_revocation_epoch_is_pinned(tmp_path):
             fencing_token=1, lease_digest="1" * 64,
         )
     with pytest.raises(DurableFencingError, match="REPLICA_MEMBERSHIP_EPOCH_MISMATCH"):
+        revoked = SQLiteFencingReplica(
+            peer_id="peer-0", path=tmp_path / "revoked.sqlite",
+            private_key=replicas[0].private_key, epoch=3,
+            revocation_epoch=9, membership=replicas[0].membership,
+        )
         DurableQuorumFencing(
-            [SQLiteFencingReplica(
-                peer_id="peer-0", path=tmp_path / "revoked.sqlite",
-                private_key=Ed25519PrivateKey.generate(), epoch=3,
-                revocation_epoch=9, membership={
-                    f"peer-{i}": key.public_key().public_bytes_raw().hex()
-                    for i, key in enumerate(
-                        [r.private_key for r in replicas]
-                    )
-                },
-            )],
-            fault_tolerance=0, epoch=3, revocation_epoch=8,
+            [revoked], fault_tolerance=0, epoch=3, revocation_epoch=8,
         )
