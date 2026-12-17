@@ -66,7 +66,8 @@ def _verify_envelope(envelope: Any, *, peer_id: str, membership: Membership,
         _public_key(expected_key).verify(signature, canonical_json(body))
     except (InvalidSignature, ValueError, TypeError, KeyError) as exc:
         raise ContractError("BFT_SIGNATURE_INVALID") from exc
-    if (isinstance(body.get("epoch"), bool) or not isinstance(body.get("epoch"), int)\n            or body.get("epoch") != membership.epoch):
+    if (isinstance(body.get("epoch"), bool) or not isinstance(body.get("epoch"), int)
+            or body.get("epoch") != membership.epoch):
         raise ContractError("BFT_MEMBERSHIP_EPOCH_MISMATCH")
     return body
 
@@ -136,7 +137,8 @@ def verify_view_change_certificate(certificate: Any, *, membership: Membership,
             )
         except ContractError:
             continue
-        if (isinstance(body.get("height"), bool) or body.get("height") != height\n                or isinstance(body.get("targetView"), bool) or body.get("targetView") != target_view):
+        if (isinstance(body.get("height"), bool) or body.get("height") != height
+                or isinstance(body.get("targetView"), bool) or body.get("targetView") != target_view):
             continue
         lock = body.get("highestLock")
         if lock is not None:
