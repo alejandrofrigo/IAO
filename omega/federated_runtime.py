@@ -32,15 +32,19 @@ def verify_consent(envelope,*,subject_public_key,expected_peer_id,capability,pol
 
 class QuorumFencingAuthority:
     """Verify epoch-scoped 2f+1 certificates; consensus production is a backend duty."""
-    def __init__(self,*,members_by_epoch,fault_tolerance):
+    def __init__(self,*,members_by_epoch,revocation_epochs_by_epoch,fault_tolerance):
         if fault_tolerance<0: raise ValueError("INVALID_FAULT_TOLERANCE")
-        if any(not isinstance(members,dict) for members in members_by_epoch.values()): raise ValueError("MEMBERSHIP_PUBLIC_KEYS_REQUIRED")
-        self.members_by_epoch=members_by_epoch; self.threshold=2*fault_tolerance+1; self._highest={}; self._lock=threading.Lock()
+        if not members_by_epoch or any(not isinstance(members,dict) for members in members_by_epoch.values()): raise ValueError("MEMBERSHIP_PUBLIC_KEYS_REQUIRED")
+        if set(members_by_epoch)!=set(revocation_epochs_by_epoch): raise ValueError("REVOCATION_EPOCH_SNAPSHOT_REQUIRED")
+        self.members_by_epoch=members_by_epoch; self.revocation_epochs_by_epoch=revocation_epochs_by_epoch
+        self.current_epoch=max(members_by_epoch); self.threshold=2*fault_tolerance+1; self._highest={}; self._lock=threading.Lock()
     def verify_and_accept(self,certificate,*,task_id,expected_holder,expected_revocation_epoch=None,now_ms=None):
         body=certificate.get("body") if isinstance(certificate,dict) else None; votes=certificate.get("votes") if isinstance(certificate,dict) else None
         if not isinstance(body,dict) or not isinstance(votes,list): raise ContractError("QUORUM_CERTIFICATE_INVALID")
         epoch,token=body.get("epoch"),body.get("fencingToken")
         if body.get("kind")!="fencing-certificate" or body.get("taskId")!=task_id or body.get("holderPeerId")!=expected_holder or (expected_revocation_epoch is not None and body.get("revocationEpoch")!=expected_revocation_epoch) or isinstance(epoch,bool) or not isinstance(epoch,int) or epoch<1 or isinstance(token,bool) or not isinstance(token,int) or token<1: raise ContractError("QUORUM_CERTIFICATE_FIELDS_INVALID")
+        if epoch!=self.current_epoch: raise ContractError("STALE_MEMBERSHIP_EPOCH")
+        if body.get("revocationEpoch")!=self.revocation_epochs_by_epoch.get(epoch): raise ContractError("STALE_REVOCATION_EPOCH")
         members=self.members_by_epoch.get(epoch)
         if not members: raise ContractError("QUORUM_MEMBERSHIP_EPOCH_UNKNOWN")
         accepted=set()
