@@ -9,6 +9,8 @@ def test_federation_transport_is_opt_in_and_requires_redundant_secure_relays():
     assert '/^wss:\\/\\//' in source
     assert 'new RTCPeerConnection' in source
     assert 'createDataChannel("iaogpt-v1"' in source
+    assert "seenSignals.has(msg.signalId)" in source
+    assert "msg.body.origin !== peerId" in source
 
 
 def test_federation_transport_authenticates_and_queues_messages():
