@@ -1,0 +1,44 @@
+name: IAOGPT recurring external replica availability and retention audit
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iaogpt-recurring-replica-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/https-discovery-recurring-audit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install audit runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+      - name: Discover and audit externally configured HTTPS replicas
+        env:
+          IAO_REPLICA_DISCOVERY_SOURCES: ${{ vars.IAO_REPLICA_DISCOVERY_SOURCES }}
+          IAO_REPLICA_AUDIT_CID: ${{ vars.IAO_REPLICA_AUDIT_CID }}
+          IAO_REPLICA_MINIMUM_SOURCES: ${{ vars.IAO_REPLICA_MINIMUM_SOURCES }}
+        run: python scripts/replica_recurring_audit.py
+      - name: Upload timestamped audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-recurring-replica-audit-${{ github.run_id }}
+          path: artifacts/replica-recurring-audit/report.json
+          if-no-files-found: error
+          retention-days: 90
