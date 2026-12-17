@@ -40,7 +40,7 @@
         req.onerror = () => reject(req.error);
       });
       this.authorPublicKey = b64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
-      this.authorId = await digest(unb64(this.authorPublicKey));
+      this.authorId = await digest(encoder.encode(this.authorPublicKey));
       return this;
     }
 
@@ -93,7 +93,7 @@
           receipt.durable !== true || !Number.isFinite(receipt.retentionUntil) ||
           receipt.retentionUntil < Date.now() + this.retentionMs ||
           typeof receipt.publicKey !== "string" || typeof receipt.signature !== "string") return false;
-      if (await digest(unb64(receipt.publicKey)) !== receipt.peerId) return false;
+      if (await digest(encoder.encode(receipt.publicKey)) !== receipt.peerId) return false;
       const body = { cid: receipt.cid, peerId: receipt.peerId, durable: receipt.durable, retentionUntil: receipt.retentionUntil, storedAt: receipt.storedAt };
       return this.verify(receipt.publicKey, body, receipt.signature);
     }
@@ -114,7 +114,7 @@
         const bytes = unb64(block.bytes);
         if (await digest(bytes) !== cid || block.cid !== cid ||
             block.metadata.cid !== cid || block.metadata.schema !== "iaogpt-block-v1" ||
-            await digest(unb64(block.metadata.authorPublicKey)) !== block.metadata.authorId ||
+            await digest(encoder.encode(block.metadata.authorPublicKey)) !== block.metadata.authorId ||
             !await this.verify(block.metadata.authorPublicKey, block.metadata, block.signature)) continue;
         await this.request("blocks", "put", { id: cid, ...block });
         const alreadyApplied = await new Promise((resolve, reject) => {
