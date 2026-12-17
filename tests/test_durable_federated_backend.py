@@ -59,7 +59,7 @@ def test_quorum_fencing_is_durable_across_replica_restarts(tmp_path):
 
 
 def test_same_token_cannot_be_reused_for_altered_lease_after_restart(tmp_path):
-    replicas, _ = make_replicas(tmp_path)
+    replicas, keys = make_replicas(tmp_path)
     quorum = DurableQuorumFencing(
         replicas, fault_tolerance=1, epoch=3, revocation_epoch=8,
     )
@@ -67,7 +67,7 @@ def test_same_token_cannot_be_reused_for_altered_lease_after_restart(tmp_path):
         task_id="task-2", holder_peer_id="holder-a",
         fencing_token=4, lease_digest="c" * 64,
     )
-    restarted = make_replicas(tmp_path)
+    restarted, _ = make_replicas(tmp_path, keys)
     with pytest.raises(DurableFencingError, match="FENCING_TOKEN_EQUIVOCATION"):
         restarted[1].accept({
             "kind": "fencing-proposal", "epoch": 3, "revocationEpoch": 8,
@@ -77,7 +77,7 @@ def test_same_token_cannot_be_reused_for_altered_lease_after_restart(tmp_path):
 
 
 def test_repeated_identical_proposal_is_idempotent_but_new_token_supersedes(tmp_path):
-    replicas = make_replicas(tmp_path)
+    replicas, _ = make_replicas(tmp_path)
     quorum = DurableQuorumFencing(
         replicas, fault_tolerance=1, epoch=3, revocation_epoch=8,
     )
@@ -105,7 +105,7 @@ def test_repeated_identical_proposal_is_idempotent_but_new_token_supersedes(tmp_
 
 
 def test_quorum_failure_is_fail_closed_and_revocation_epoch_is_pinned(tmp_path):
-    replicas = make_replicas(tmp_path)
+    replicas, _ = make_replicas(tmp_path)
     quorum = DurableQuorumFencing(
         replicas[:2], fault_tolerance=1, epoch=3, revocation_epoch=8,
     )
