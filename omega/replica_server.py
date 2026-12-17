@@ -89,6 +89,15 @@ def _database(state_dir: Path):
         connection.execute("PRAGMA synchronous=FULL")
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute(
+            """CREATE TABLE IF NOT EXISTS peer_announcements (
+                announcement_id TEXT PRIMARY KEY,
+                peer_id TEXT NOT NULL,
+                record_json BLOB NOT NULL,
+                expires_at INTEGER NOT NULL,
+                received_at INTEGER NOT NULL
+            )"""
+        )
+        connection.execute(
             """CREATE TABLE IF NOT EXISTS blocks (
                 cid TEXT PRIMARY KEY,
                 block_json BLOB NOT NULL,
