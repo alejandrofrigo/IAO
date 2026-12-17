@@ -6,10 +6,10 @@ import { chromium } from "playwright";
 
 const cert = fs.readFileSync(process.env.IAO_TEST_TLS_CERT || "/tmp/iao-test-cert.pem");
 const key = fs.readFileSync(process.env.IAO_TEST_TLS_KEY || "/tmp/iao-test-key.pem");
-const rooms = new Map();
 const servers = [];
 const relays = [];
 function attachRelay() {
+  const rooms = new Map();
   const server = https.createServer({ cert, key });
   server.on("request", (_request, response) => { response.writeHead(200, { "content-type": "text/plain" }); response.end("IAOGPT browser federation E2E relay"); });
   const wss = new WebSocketServer({ server });
@@ -56,7 +56,7 @@ try {
     await page.goto("https://127.0.0.1:" + servers[0].address().port);
     await page.evaluate(() => { window.__events = []; });
     await page.addScriptTag({ path: "web/hostless-federation.js" });
-    const peer = await page.evaluate(async ({ url, room, index }) => {
+    const peer = await page.evaluate(async ({ urls, room, index }) => {
       const node = new window.IAOGPTHostlessFederation({
         signalingUrls: urls,
         roomId: room,
@@ -66,7 +66,7 @@ try {
       const started = await node.start();
       window.__node = node;
       return started;
-    }, { url, room, index: i });
+    }, { urls, room, index: i });
     peers.push({ page, peerId: peer.peerId });
     logs[i].push({ kind: "peer", peerId: peer.peerId });
   }
