@@ -43,7 +43,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
       - name: Test strict HTTPS discovery and audit adapters
-        run: python -m pytest -q tests/test_replica_discovery_http.py tests/test_replica_discovery.py
+        run: python -m pytest -q tests/test_replica_discovery_http.py tests/test_replica_discovery.py tests/test_peer_rotation.py
       - name: Discover and audit externally configured HTTPS replicas
         env:
           IAO_REPLICA_DISCOVERY_SOURCES: ${{ vars.IAO_REPLICA_DISCOVERY_SOURCES }}
