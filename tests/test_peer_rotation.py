@@ -1,0 +1,56 @@
+import base64, time
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from omega.peer_rotation import PeerRotation
+from omega.replica_discovery import PROTOCOL, canonical, peer_id_for_public_key
+
+def signed_record(key, endpoint, issued, expires):
+    public = base64.b64encode(key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode("ascii")
+    body = {"protocol": PROTOCOL, "peerId": peer_id_for_public_key(public), "publicKey": public, "endpoint": endpoint, "capabilities": ["replica.store", "replica.audit"], "issuedAt": issued, "expiresAt": expires}
+    return {"body": body, "publicKey": public, "signature": base64.b64encode(key.sign(canonical(body))).decode("ascii")}
+
+def test_gossip_deduplicates_and_bounds_hops():
+    now = int(time.time() * 1000); key = Ed25519PrivateKey.generate()
+    record = signed_record(key, "https://peer.example", now - 1, now + 60000)
+    directory = PeerRotation(); calls = []
+    send = lambda endpoint, announcement, hops: calls.append((endpoint, hops)) or True
+    neighbours = [{"endpoint": "https://n1.example"}, {"endpoint": "https://n2.example"}]
+    assert directory.propagate(record, neighbours, send, hop_limit=3) == {"sent": 2, "failed": 0, "skipped": 0}
+    assert calls == [("https://n1.example", 2), ("https://n2.example", 2)]
+    assert directory.propagate(record, neighbours, send) == {"sent": 0, "failed": 0, "skipped": 2}
+
+def test_peer_id_dedup_and_signed_route_rotation():
+    now = int(time.time() * 1000); key = Ed25519PrivateKey.generate()
+    first = signed_record(key, "https://old.example", now - 100, now + 60000)
+    newer = signed_record(key, "https://new.example", now, now + 90000)
+    directory = PeerRotation()
+    assert directory.ingest(first, source="registry-a") == (True, "PEER_ADDED")
+    assert directory.ingest(newer, source="registry-b") == (True, "PEER_ROUTE_ROTATED")
+    peer = next(iter(directory.peers.values()))
+    assert peer.endpoint == "https://new.example" and peer.sources == {"registry-a", "registry-b"}
+    assert directory.ingest(first, source="registry-a")[0] is False
+
+def test_availability_ewma_and_automatic_failover():
+    now = int(time.time() * 1000); a, b = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    directory = PeerRotation()
+    ra = signed_record(a, "https://a.example", now - 1, now + 60000)
+    rb = signed_record(b, "https://b.example", now - 1, now + 60000)
+    directory.ingest(ra, source="seed"); directory.ingest(rb, source="seed")
+    aid, bid = ra["body"]["peerId"], rb["body"]["peerId"]
+    directory.observe(aid, available=True); directory.observe(bid, available=True)
+    directory.observe(aid, available=False)
+    assert directory.failover(aid).peer_id == bid and directory.peers[aid].failures == 1
+
+def test_expiry_prunes_peers_and_rejects_stale_records():
+    now = int(time.time() * 1000); clock = [now]
+    directory = PeerRotation(now_ms=lambda: clock[0]); key = Ed25519PrivateKey.generate()
+    record = signed_record(key, "https://peer.example", now - 1, now + 100)
+    assert directory.ingest(record, source="seed")[0]
+    clock[0] += 101
+    assert directory.available_peers() == []
+    assert directory.ingest(record, source="seed") == (False, "INVALID_OR_EXPIRED_SIGNED_ANNOUNCEMENT")
+
+def test_source_rotation_prefers_health_then_falls_back():
+    directory = PeerRotation(); sources = {"seed-b": "https://b.example", "seed-a": "https://a.example"}
+    directory.observe_source("seed-b", available=False); directory.observe_source("seed-a", available=True)
+    assert [name for name, _ in directory.rotate_sources(sources)] == ["seed-a", "seed-b"]
