@@ -7,9 +7,10 @@ export async function verifyEnvelope(envelope) {
   if (!await crypto.subtle.verify({name:"Ed25519"},key,decode(envelope.signature),new TextEncoder().encode(canonical(envelope.body)))) throw new Error("INVALID_ED25519_SIGNATURE");
   return envelope.body;
 }
-export async function verifyLeaseAndConsent({lease,consent,expectedPeerId,capability,revocationEpoch,now=Date.now()}) {
+export async function verifyLeaseAndConsent({lease,consent,expectedPeerId,capability,revocationEpoch,minimumFencingToken=0,now=Date.now()}) {
   const l=await verifyEnvelope(lease),c=await verifyEnvelope(consent);
   if(l.kind!=="lease"||l.holderPeerId!==expectedPeerId||l.capability!==capability) throw new Error("LEASE_BINDING_REJECTED");
+  if(!Number.isSafeInteger(l.fencingToken)||l.fencingToken<minimumFencingToken) throw new Error("STALE_FENCING_TOKEN");
   if(l.expiresAt<=now||c.expiresAt<=now||c.revocationEpoch!==revocationEpoch) throw new Error("LEASE_OR_CONSENT_EXPIRED_OR_REVOKED");
   if(c.subjectPeerId!==expectedPeerId||!c.capabilities.includes(capability)||c.policyDigest!==l.policyDigest) throw new Error("CONSENT_BINDING_REJECTED");
   const consentDigest=[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical(consent.body))))].map(x=>x.toString(16).padStart(2,"0")).join("");
