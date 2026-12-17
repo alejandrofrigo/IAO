@@ -1,6 +1,6 @@
 """Federated runtime primitives and a Store-independent worker adapter."""
 from __future__ import annotations
-import base64, hashlib, json, threading, time
+import base64, threading, time
 from typing import Any, Protocol
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
@@ -34,19 +34,20 @@ class QuorumFencingAuthority:
     """Verify epoch-scoped 2f+1 certificates; consensus production is a backend duty."""
     def __init__(self,*,members_by_epoch,fault_tolerance):
         if fault_tolerance<0: raise ValueError("INVALID_FAULT_TOLERANCE")
+        if any(not isinstance(members,dict) for members in members_by_epoch.values()): raise ValueError("MEMBERSHIP_PUBLIC_KEYS_REQUIRED")
         self.members_by_epoch=members_by_epoch; self.threshold=2*fault_tolerance+1; self._highest={}; self._lock=threading.Lock()
-    def verify_and_accept(self,certificate,*,task_id,expected_holder,now_ms=None):
+    def verify_and_accept(self,certificate,*,task_id,expected_holder,expected_revocation_epoch=None,now_ms=None):
         body=certificate.get("body") if isinstance(certificate,dict) else None; votes=certificate.get("votes") if isinstance(certificate,dict) else None
         if not isinstance(body,dict) or not isinstance(votes,list): raise ContractError("QUORUM_CERTIFICATE_INVALID")
         epoch,token=body.get("epoch"),body.get("fencingToken")
-        if body.get("kind")!="fencing-certificate" or body.get("taskId")!=task_id or body.get("holderPeerId")!=expected_holder or isinstance(epoch,bool) or not isinstance(epoch,int) or epoch<1 or isinstance(token,bool) or not isinstance(token,int) or token<1: raise ContractError("QUORUM_CERTIFICATE_FIELDS_INVALID")
+        if body.get("kind")!="fencing-certificate" or body.get("taskId")!=task_id or body.get("holderPeerId")!=expected_holder or (expected_revocation_epoch is not None and body.get("revocationEpoch")!=expected_revocation_epoch) or isinstance(epoch,bool) or not isinstance(epoch,int) or epoch<1 or isinstance(token,bool) or not isinstance(token,int) or token<1: raise ContractError("QUORUM_CERTIFICATE_FIELDS_INVALID")
         members=self.members_by_epoch.get(epoch)
         if not members: raise ContractError("QUORUM_MEMBERSHIP_EPOCH_UNKNOWN")
         accepted=set()
         for vote in votes:
             if not isinstance(vote,dict): continue
             peer,key=vote.get("peerId"),vote.get("publicKey")
-            if peer not in members or peer in accepted or not isinstance(key,str): continue
+            if peer not in members or peer in accepted or not isinstance(key,str) or members[peer]!=key: continue
             try:
                 vb=_verify_envelope(vote.get("signedVote"),key,"fencing-vote")
                 if vb.get("epoch")==epoch and vb.get("taskId")==task_id and vb.get("holderPeerId")==expected_holder and vb.get("fencingToken")==token and vb.get("membershipPeerId")==peer: accepted.add(peer)
@@ -76,6 +77,7 @@ class FederatedBackend(Protocol):
     def claim(self,task_id:str,participant_peer_id:str)->dict[str,Any]|None: ...
     def claim_next(self,participant_peer_id:str)->dict[str,Any]|None: ...
     def replicate_checkpoint(self,signed_checkpoint:dict[str,Any],content:bytes)->list[dict[str,Any]]: ...
+    def is_current_lease(self,signed_lease:dict[str,Any])->bool: ...
     def renew(self,signed_lease:dict[str,Any])->dict[str,Any]|None: ...
     def commit_checkpoint(self,signed_lease:dict[str,Any],signed_checkpoint:dict[str,Any],receipts:list[dict[str,Any]])->bool: ...
     def latest_checkpoint(self,task_id:str)->dict[str,Any]|None: ...
@@ -99,10 +101,12 @@ class FederatedTaskWorker:
             lb=verify_lease(lease,trusted_issuer_public_key=self.issuer_key,expected_holder_peer_id=self.peer_id,required_capability=claim["capability"],now_ms=now)
             verify_consent(claim["consent"],subject_public_key=claim["holderPublicKey"],expected_peer_id=self.peer_id,capability=claim["capability"],policy_digest=lb["policyDigest"],current_revocation_epoch=claim["revocationEpoch"],now_ms=now)
             if lb.get("consentDigest")!=content_digest(canonical_json(claim["consent"]["body"])): raise ContractError("LEASE_CONSENT_BINDING_MISMATCH")
-            self.quorum.verify_and_accept(claim["quorumCertificate"],task_id=task_id,expected_holder=self.peer_id)
+            self.quorum.verify_and_accept(claim["quorumCertificate"],task_id=task_id,expected_holder=self.peer_id,expected_revocation_epoch=claim["revocationEpoch"])
             lease=self.backend.renew(lease)
             if lease is None: raise ContractError("FEDERATED_LEASE_RENEWAL_REJECTED")
             lb=verify_lease(lease,trusted_issuer_public_key=self.issuer_key,expected_holder_peer_id=self.peer_id,required_capability=claim["capability"],now_ms=self.clock_ms())
+            verify_consent(claim["consent"],subject_public_key=claim["holderPublicKey"],expected_peer_id=self.peer_id,capability=claim["capability"],policy_digest=lb["policyDigest"],current_revocation_epoch=claim["revocationEpoch"],now_ms=self.clock_ms())
+            if not self.backend.is_current_lease(lease): raise ContractError("STALE_FENCING_TOKEN")
             if claim["capability"] not in self.executor.capabilities(): raise ContractError("PARTICIPANT_CAPABILITY_UNAVAILABLE")
             checkpoint=self.backend.latest_checkpoint(task_id)
             result=self.executor.execute(claim["capability"],claim["payload"],checkpoint)
@@ -114,8 +118,10 @@ class FederatedTaskWorker:
             state=canonical_json({"taskId":task_id,"result":result}); digest=content_digest(state)
             cp=sign_checkpoint(task_id=task_id,lease_id=lb["leaseId"],holder_peer_id=self.peer_id,fencing_token=lb["fencingToken"],sequence=1 if checkpoint is None else checkpoint["body"]["sequence"]+1,state_cid="sha256:"+digest,state_digest=digest,created_at_ms=self.clock_ms(),private_key=self.private_key)
             verify_checkpoint(cp,holder_public_key=public_key_b64(self.private_key),lease=lb,now_ms=self.clock_ms())
+            if not self.backend.is_current_lease(lease): raise ContractError("STALE_FENCING_TOKEN")
             receipts=self.backend.replicate_checkpoint(cp,state)
             verify_retention_receipts(receipts,trusted_replicas=self.trusted_replicas,task_id=task_id,checkpoint_digest=digest,fencing_token=lb["fencingToken"],minimum_replicas=self.minimum_replicas,now_ms=self.clock_ms())
+            if not self.backend.is_current_lease(lease): raise ContractError("STALE_FENCING_TOKEN")
             if not self.backend.commit_checkpoint(lease,cp,receipts): raise ContractError("FEDERATED_CHECKPOINT_COMMIT_REJECTED")
             return True
         finally:
