@@ -53,6 +53,7 @@
           const db = request.result;
           if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: "id" });
           if (!db.objectStoreNames.contains(SEEN)) db.createObjectStore(SEEN, { keyPath: "id" });
+          if (!db.objectStoreNames.contains("identity")) db.createObjectStore("identity");
         };
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
@@ -184,13 +185,19 @@
         const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
         if (await digest(msg.publicKey) !== peerId ||
             !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
-        if (!this.seenMemory.has(msg.body.id)) {
+        const alreadySeen = await this.hasSeen(msg.body.id);
+        if (!alreadySeen) {
+          await this.storeRequest(SEEN, "put", { id: msg.body.id, peerId, receivedAt: Date.now() });
           this.seenMemory.add(msg.body.id);
           this.onMessage({ ...msg.body, peerId });
         }
-        const ack = { id: msg.body.id, ackedAt: Date.now() };
-        channel.send(JSON.stringify({ type: "ack", body: ack, signature: await this.sign(ack) }));
-      } else if (msg.type === "ack" && msg.body && typeof msg.body.id === "string") {
+        const ack = { id: msg.body.id, ackedAt: Date.now(), from: this.peerId };
+        const ackPublicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
+        channel.send(JSON.stringify({ type: "ack", body: ack, publicKey: ackPublicKey, signature: await this.sign(ack) }));
+      } else if (msg.type === "ack" && msg.body && typeof msg.body.id === "string" && msg.publicKey && msg.signature) {
+        const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
+        if (await digest(msg.publicKey) !== peerId ||
+            !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
         await this.deleteOutbox(msg.body.id);
       }
     }
@@ -238,6 +245,14 @@
     }
     async putOutbox(row) { return this.storeRequest(STORE, "put", row); }
     async deleteOutbox(id) { return this.storeRequest(STORE, "delete", id); }
+    async hasSeen(id) {
+      return new Promise((resolve, reject) => {
+        const tx = this.db.transaction(SEEN, "readonly");
+        const req = tx.objectStore(SEEN).get(id);
+        req.onsuccess = () => resolve(Boolean(req.result));
+        req.onerror = () => reject(req.error);
+      });
+    }
     async allOutbox() {
       return new Promise((resolve, reject) => {
         const tx = this.db.transaction(STORE, "readonly");
