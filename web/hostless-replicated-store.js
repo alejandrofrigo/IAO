@@ -74,8 +74,9 @@
       const signature = await this.sign(metadata);
       await this.request("blocks", "put", { id: cid, bytes: b64(bytes), metadata, signature });
       const block = { cid, bytes: b64(bytes), metadata, signature };
+      const requestedRetentionUntil = Date.now() + this.retentionMs;
       const settled = await Promise.allSettled(this.replicas.map(replica => replica.storeBlock(block, {
-        retentionUntil: Date.now() + this.retentionMs,
+        retentionUntil: requestedRetentionUntil,
         durable: true
       })));
       const receipts = [];
@@ -83,7 +84,7 @@
         const item = settled[i];
         if (item.status !== "fulfilled") continue;
         const receipt = item.value;
-        if (await this.verifyReceipt(receipt, cid, this.replicas[i].peerId)) {
+        if (await this.verifyReceipt(receipt, cid, this.replicas[i].peerId, requestedRetentionUntil)) {
           receipts.push(receipt);
           await this.request("receipts", "put", { id: cid + ":" + receipt.peerId, ...receipt });
         }
@@ -92,10 +93,10 @@
       return { cid, state: unique.size >= this.quorum ? "QUORUM_CONFIRMED" : "QUORUM_PENDING", quorum: this.quorum, durableReceipts: unique.size };
     }
 
-    async verifyReceipt(receipt, cid, expectedPeerId) {
+    async verifyReceipt(receipt, cid, expectedPeerId, minRetentionUntil = Date.now() + this.retentionMs) {
       if (!receipt || receipt.cid !== cid || receipt.peerId !== expectedPeerId ||
           receipt.durable !== true || !Number.isFinite(receipt.retentionUntil) ||
-          receipt.retentionUntil < Date.now() + this.retentionMs ||
+          receipt.retentionUntil < minRetentionUntil ||
           typeof receipt.publicKey !== "string" || typeof receipt.signature !== "string") return false;
       if (await digest(encoder.encode(receipt.publicKey)) !== receipt.peerId) return false;
       const body = { cid: receipt.cid, peerId: receipt.peerId, durable: receipt.durable, retentionUntil: receipt.retentionUntil, storedAt: receipt.storedAt };
