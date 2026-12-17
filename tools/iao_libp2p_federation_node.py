@@ -76,7 +76,12 @@ def _bootstrap_addresses_from_env(raw: str | None = None) -> list[str]:
         except (TypeError, ValueError):
             parsed = []
         if isinstance(parsed, list):
-            configured = _validate_bootstrap(parsed)
+            # Validate entries individually so malformed early values cannot
+            # consume the shared validator's bounded slice and hide later peers.
+            for candidate in parsed[: MAX_BOOTSTRAP * 8]:
+                configured.extend(_validate_bootstrap([candidate]))
+                if len(configured) >= MAX_BOOTSTRAP:
+                    break
     merged: list[str] = []
     for address in [*configured, *DEFAULT_BOOTSTRAP]:
         if address not in merged:
