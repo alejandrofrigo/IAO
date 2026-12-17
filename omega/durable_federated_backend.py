@@ -243,7 +243,8 @@ class DurableQuorumFencing:
         current = 0
         for replica in self.replicas:
             state = replica.current(task_id)
-            if state and state["committed"] and state["epoch"] == self.epoch and
-                    state["fencing_token"] == fencing_token and state["proposal_digest"] == proposal_digest:
+            if (state and state["committed"] and state["epoch"] == self.epoch
+                    and state["fencing_token"] == fencing_token
+                    and state["proposal_digest"] == proposal_digest):
                 current += 1
         return current >= self.threshold
