@@ -224,7 +224,9 @@ def create_replica_router(
         except Exception as exc:
             raise HTTPException(status_code=503, detail="REPLICA_COMMIT_FAILED") from exc
 
-    @router.get("/v1/replica/blocks/{cid}")
+    # Base64 CIDs contain '/' and '='. The path converter preserves the full
+    # identifier instead of treating '/' as a path-segment separator.
+    @router.get("/v1/replica/blocks/{cid:path}")
     def fetch_block(cid: str):
         require_opt_in()
         try:
