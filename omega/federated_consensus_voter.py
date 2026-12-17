@@ -1,8 +1,8 @@
 """Crash-durable per-voter locks for epoch/round-scoped consensus proposals.
 
-This is a safety primitive, not a complete BFT protocol: proposal selection,
-view changes, quorum communication, membership transitions and commit
-certification remain the responsibility of a consensus driver.
+This is a strict safety primitive, not a complete BFT protocol: proposal
+selection, view changes, quorum communication, membership transitions and
+commit certification remain the responsibility of a consensus driver.
 """
 from __future__ import annotations
 
@@ -30,10 +30,12 @@ def _digest(value: dict[str, Any]) -> str:
 
 
 class SQLiteConsensusVoter:
-    """Persist one signed vote per (epoch, round, task) before returning it.
+    """Persist a task lock and signed votes before returning them.
 
-    Separate voters MUST use separate database files and private keys. SQLite
-    serializes concurrent local callers; it does not coordinate other peers.
+    A task remains locked to one (holder, fencing token, revocation epoch)
+    across rounds and membership epochs. Unlock/view-change proofs are
+    deliberately not guessed: conflicting proposals fail closed until a
+    complete consensus driver supplies a separately verified transition.
     """
 
     def __init__(self, path: str | Path, *, peer_id: str, private_key: Ed25519PrivateKey):
@@ -54,11 +56,17 @@ class SQLiteConsensusVoter:
                     revocation_epoch INTEGER NOT NULL
                 );
                 INSERT OR IGNORE INTO voter_state VALUES (1, 1, 0);
-                CREATE TABLE IF NOT EXISTS vote_locks (
+                CREATE TABLE IF NOT EXISTS task_locks (
+                    task_id TEXT PRIMARY KEY,
+                    proposal_digest TEXT NOT NULL,
+                    holder_peer_id TEXT NOT NULL,
+                    fencing_token INTEGER NOT NULL,
+                    revocation_epoch INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS signed_votes (
                     epoch INTEGER NOT NULL,
                     round INTEGER NOT NULL,
                     task_id TEXT NOT NULL,
-                    proposal_digest TEXT NOT NULL,
                     signed_vote TEXT NOT NULL,
                     created_at_ms INTEGER NOT NULL,
                     PRIMARY KEY(epoch, round, task_id)
@@ -77,22 +85,26 @@ class SQLiteConsensusVoter:
         self, *, epoch: int, round_number: int, task_id: str,
         holder_peer_id: str, fencing_token: int, revocation_epoch: int,
     ) -> dict[str, Any]:
-        values = (epoch, round_number, fencing_token, revocation_epoch)
-        if any(isinstance(v, bool) or not isinstance(v, int) or v < 1 for v in values):
+        counters = (epoch, round_number, fencing_token, revocation_epoch)
+        if any(isinstance(v, bool) or not isinstance(v, int) or v < 1 for v in counters):
             raise DurableVoteLockError("CONSENSUS_VOTE_COUNTER_INVALID")
         if not task_id or not holder_peer_id:
             raise DurableVoteLockError("CONSENSUS_VOTE_SUBJECT_INVALID")
-        proposal = {
-            "protocol": "iaogpt-federated-consensus-v1",
-            "kind": "fencing-vote",
-            "epoch": epoch,
-            "round": round_number,
+        lock_value = {
             "taskId": task_id,
             "holderPeerId": holder_peer_id,
             "fencingToken": fencing_token,
             "revocationEpoch": revocation_epoch,
         }
-        proposal_digest = _digest(proposal)
+        lock_digest = _digest(lock_value)
+        vote_body = {
+            "protocol": "iaogpt-federated-consensus-v1",
+            "kind": "fencing-vote",
+            **lock_value,
+            "epoch": epoch,
+            "round": round_number,
+            "membershipPeerId": self.peer_id,
+        }
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             state = db.execute(
@@ -105,30 +117,37 @@ class SQLiteConsensusVoter:
                 db.rollback()
                 raise DurableVoteLockError("CONSENSUS_REVOCATION_ROLLBACK")
             locked = db.execute(
-                "SELECT proposal_digest,signed_vote FROM vote_locks "
-                "WHERE epoch=? AND round=? AND task_id=?",
+                "SELECT proposal_digest FROM task_locks WHERE task_id=?", (task_id,)
+            ).fetchone()
+            if locked is not None and locked["proposal_digest"] != lock_digest:
+                db.rollback()
+                raise DurableVoteLockError("CONSENSUS_DOUBLE_VOTE_REFUSED")
+            previous_vote = db.execute(
+                "SELECT signed_vote FROM signed_votes WHERE epoch=? AND round=? AND task_id=?",
                 (epoch, round_number, task_id),
             ).fetchone()
-            if locked is not None:
-                if locked["proposal_digest"] != proposal_digest:
-                    db.rollback()
-                    raise DurableVoteLockError("CONSENSUS_DOUBLE_VOTE_REFUSED")
+            if previous_vote is not None:
                 db.commit()
-                return json.loads(locked["signed_vote"])
+                return json.loads(previous_vote["signed_vote"])
+            if locked is None:
+                db.execute(
+                    "INSERT INTO task_locks VALUES (?,?,?,?,?)",
+                    (task_id, lock_digest, holder_peer_id, fencing_token, revocation_epoch),
+                )
             db.execute(
                 "UPDATE voter_state SET highest_epoch=?,revocation_epoch=? WHERE singleton=1",
                 (max(epoch, state["highest_epoch"]), max(revocation_epoch, state["revocation_epoch"])),
             )
             envelope = {
-                "body": {**proposal, "membershipPeerId": self.peer_id},
+                "body": vote_body,
                 "publicKey": self.public_key,
             }
             envelope["signature"] = base64.b64encode(
-                self.private_key.sign(canonical_json(envelope["body"]))
+                self.private_key.sign(canonical_json(vote_body))
             ).decode("ascii")
             db.execute(
-                "INSERT INTO vote_locks VALUES (?,?,?,?,?,?)",
-                (epoch, round_number, task_id, proposal_digest,
+                "INSERT INTO signed_votes VALUES (?,?,?,?,?)",
+                (epoch, round_number, task_id,
                  json.dumps(envelope, sort_keys=True, separators=(",", ":")),
                  int(time.time() * 1000)),
             )
