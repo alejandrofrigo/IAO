@@ -43,6 +43,7 @@ def test_task_worker_delegates_to_federated_runtime_without_local_store():
 
 def _federated_claim(now, current=True):
     from omega.federated_execution import sign_lease
+    from omega.federated_runtime import FederatedTaskWorker
     from omega.federated_runtime import sign_consent
     issuer=Ed25519PrivateKey.generate(); holder=Ed25519PrivateKey.generate()
     consent=sign_consent(subject_peer_id="holder",capabilities=["knowledge.search"],policy_digest="b"*64,
