@@ -81,8 +81,26 @@ try {
     throw new Error("TIMEOUT_" + label + ":" + JSON.stringify(await Promise.all(peers.map(p => p.page.evaluate(() => window.__events)))));
   };
   await waitFor(events => events.every(list => list.some(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED")), "MUTUAL_HANDSHAKE");
+  await peers[0].page.evaluate(id => {
+    const channel = window.__node.peers.get(id)._iaoChannel;
+    const originalSend = channel.send.bind(channel);
+    window.__capturedDataPackets = [];
+    channel.send = data => {
+      if (typeof data === "string" && JSON.parse(data).type === "data") window.__capturedDataPackets.push(data);
+      return originalSend(data);
+    };
+  }, peers[1].peerId);
   const first = await peers[0].page.evaluate(() => window.__node.send({ test: "first", nonce: "A-to-B" }));
   await waitFor(events => events[1].filter(e => e.type === "message" && e.message.id === first.id).length === 1, "FIRST_DELIVERY");
+  await peers[0].page.evaluate(id => {
+    const channel = window.__node.peers.get(id)._iaoChannel;
+    const packet = window.__capturedDataPackets[0];
+    channel.send(packet);
+    channel.send(packet);
+  }, peers[1].peerId);
+  await new Promise(resolve => setTimeout(resolve, 500));
+  const duplicateCount = await peers[1].page.evaluate(id => window.__events.filter(e => e.type === "message" && e.message.id === id).length, first.id);
+  if (duplicateCount !== 1) throw new Error("REPLAY_DUPLICATED_DELIVERY:" + duplicateCount);
   await peers[0].page.evaluate(id => window.__node.peers.get(id).close(), peers[1].peerId);
   await waitFor(events => events[0].some(e => e.type === "status" && e.status.state === "PEER_DISCONNECTED"), "DISCONNECT");
   await peers[0].page.evaluate(id => window.__node.connectPeer(id), peers[1].peerId);
