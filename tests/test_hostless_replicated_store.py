@@ -25,3 +25,10 @@ def test_rehydration_is_content_verified_and_idempotent():
     assert 'this.db.transaction("applied", "readonly")' in source
     assert 'await this.onApply(' in source
     assert '"NO_VERIFIED_REPLICA"' in source
+
+def test_indexeddb_writes_wait_for_transaction_commit_and_surface_idempotency_key():
+    source = (ROOT / "web" / "hostless-replicated-store.js").read_text(encoding="utf-8")
+    assert "tx.oncomplete = () => resolve(result)" in source
+    assert 'tx.onabort = () => reject(tx.error || new Error("INDEXEDDB_TRANSACTION_ABORTED"))' in source
+    assert 'idempotencyKey: "iaogpt:" + cid' in source
+    assert 'deliverySemantics: "at-least-once-handler-must-be-idempotent"' in source
