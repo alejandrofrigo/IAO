@@ -26,5 +26,5 @@ try:
 except Exception as exc:
     report = {"protocol": "iaogpt-recurring-replica-audit-v1", "result": "AUDIT_CONFIGURATION_OR_EXECUTION_ERROR", "error": str(exc), "audits": []}
 Path("artifacts/replica-recurring-audit").mkdir(parents=True, exist_ok=True)
-Path("artifacts/replica-recurring-audit/report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+Path("artifacts/replica-recurring-audit/report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + bytes([10]).decode("ascii"), encoding="utf-8")
 print(json.dumps(report, sort_keys=True))
