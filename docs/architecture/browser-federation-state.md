@@ -32,7 +32,7 @@ No relay URL is bundled or implied. Remote peer IDs must currently be exchanged 
 
 ## Remote replica adapter contract
 
-`web/hostless-replica-http-adapter.js` adds an opt-in HTTPS client adapter. It refuses non-HTTPS endpoints, omits browser credentials, rejects redirects, and exposes:
+`web/hostless-replica-http-adapter.js` adds an opt-in HTTPS client adapter. The FastAPI replica routes are disabled by default; an independently operated node must explicitly set `IAO_REPLICA_NODE_ENABLED=true` and provide a persistent `IAO_REPLICA_STATE_DIR`. It refuses non-HTTPS endpoints, omits browser credentials, rejects redirects, and exposes:
 - `POST /v1/replica/blocks` with the signed block, requested retention lease, and durability flag.
 - `GET /v1/replica/blocks/{cid}` for readback after local loss.
 
