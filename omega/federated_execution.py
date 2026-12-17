@@ -89,6 +89,7 @@ def sign_lease(
     issued_at_ms: int,
     expires_at_ms: int,
     private_key: Ed25519PrivateKey,
+    consent_digest: str | None = None,
 ) -> dict[str, Any]:
     body = {
         "protocol": PROTOCOL,
@@ -102,6 +103,7 @@ def sign_lease(
         "policyDigest": policy_digest,
         "issuedAt": issued_at_ms,
         "expiresAt": expires_at_ms,
+        "consentDigest": consent_digest,
     }
     return _sign(body, private_key)
 
