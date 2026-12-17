@@ -283,3 +283,96 @@ class SQLiteConsensusVoter:
             )
             db.commit()
             return envelope
+
+
+    def apply_view_change_certificate(
+        self, *, membership: Any, height: int, target_view: int,
+        certificate: list[dict[str, Any]], task_id: str,
+    ) -> dict[str, Any]:
+        """Apply a quorum-certified view change before changing a durable task lock.
+
+        The certificate is verified against the supplied epoch-pinned validator
+        set. The transition and resulting lock are committed atomically. A
+        certificate with no surviving lock clears the prior lock; otherwise
+        the highest certified lock is carried into the target view.
+        """
+        from omega.federated_consensus import verify_view_change_certificate
+
+        if not task_id or isinstance(height, bool) or not isinstance(height, int) or height < 1:
+            raise DurableVoteLockError("CONSENSUS_VIEW_CHANGE_SUBJECT_INVALID")
+        if membership.epoch < 1:
+            raise DurableVoteLockError("CONSENSUS_VIEW_CHANGE_MEMBERSHIP_INVALID")
+        proof = verify_view_change_certificate(
+            certificate, membership=membership, height=height,
+            target_view=target_view,
+        )
+        transition_digest = hashlib.sha256(canonical_json({
+            "taskId": task_id, "height": height, "targetView": target_view,
+            "safeProposalDigest": proof["safeProposalDigest"],
+            "highestLockedView": proof["highestLockedView"],
+            "voters": sorted(proof["voters"]),
+        })).hexdigest()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            state = db.execute(
+                "SELECT highest_epoch FROM voter_state WHERE singleton=1"
+            ).fetchone()
+            if membership.epoch < state["highest_epoch"]:
+                db.rollback()
+                raise DurableVoteLockError("CONSENSUS_EPOCH_ROLLBACK")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS certified_view_changes (
+                    task_id TEXT NOT NULL,
+                    height INTEGER NOT NULL,
+                    target_view INTEGER NOT NULL,
+                    epoch INTEGER NOT NULL,
+                    transition_digest TEXT NOT NULL,
+                    certificate_json TEXT NOT NULL,
+                    created_at_ms INTEGER NOT NULL,
+                    PRIMARY KEY(task_id,height,target_view)
+                )
+            """)
+            existing = db.execute(
+                "SELECT transition_digest FROM certified_view_changes "
+                "WHERE task_id=? AND height=? AND target_view=?",
+                (task_id, height, target_view),
+            ).fetchone()
+            if existing is not None:
+                if existing["transition_digest"] != transition_digest:
+                    db.rollback()
+                    raise DurableVoteLockError("CONSENSUS_VIEW_CHANGE_CONFLICT")
+                db.commit()
+                return proof
+            lock = db.execute(
+                "SELECT locked_view,proposal_digest FROM phase_task_locks "
+                "WHERE task_id=? AND height=?", (task_id, height),
+            ).fetchone()
+            if lock is not None and target_view <= lock["locked_view"]:
+                db.rollback()
+                raise DurableVoteLockError("CONSENSUS_VIEW_CHANGE_NOT_MONOTONIC")
+            if proof["safeProposalDigest"] is None:
+                db.execute(
+                    "DELETE FROM phase_task_locks WHERE task_id=? AND height=?",
+                    (task_id, height),
+                )
+            else:
+                db.execute("""
+                    INSERT INTO phase_task_locks(task_id,height,locked_view,proposal_digest)
+                    VALUES(?,?,?,?)
+                    ON CONFLICT(task_id,height) DO UPDATE SET
+                        locked_view=excluded.locked_view,
+                        proposal_digest=excluded.proposal_digest
+                """, (task_id, height, target_view, proof["safeProposalDigest"]))
+            db.execute(
+                "INSERT INTO certified_view_changes VALUES (?,?,?,?,?,?,?)",
+                (task_id, height, target_view, membership.epoch,
+                 transition_digest,
+                 json.dumps(certificate, sort_keys=True, separators=(",", ":")),
+                 int(time.time() * 1000)),
+            )
+            db.execute(
+                "UPDATE voter_state SET highest_epoch=? WHERE singleton=1",
+                (max(membership.epoch, state["highest_epoch"]),),
+            )
+            db.commit()
+        return proof
