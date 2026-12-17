@@ -1,6 +1,9 @@
 name: IAOGPT browser federation A-B E2E
 
 on:
+  push:
+    branches:
+      - feat/browser-federation-e2e-recovery
   pull_request:
     paths:
       - "web/hostless-federation.js"
