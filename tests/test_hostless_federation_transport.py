@@ -27,3 +27,14 @@ def test_federation_state_contract_keeps_host_requirement_explicit():
     assert 'BLOCKED_HOST_REQUIRED' in doc
     assert 'two independent live browser peers' in doc
     assert 'at-least-once' in doc
+
+
+
+def test_federation_rejects_data_and_ack_before_signed_peer_handshake():
+    source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert source.count("bindChannel(peerId, channel) {") == 1
+    assert "this.authenticatedPeers = new Set()" in source
+    assert source.count('throw new Error("PEER_HANDSHAKE_REQUIRED")') == 2
+    assert 'msg.body.protocol !== "iaogpt-federation-v1"' in source
+    assert 'typeof msg.body.challenge !== "string"' in source
+    assert "this.authenticatedPeers.add(peerId)" in source
