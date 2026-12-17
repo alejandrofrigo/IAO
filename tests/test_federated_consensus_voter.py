@@ -110,3 +110,93 @@ def test_phase_vote_rejects_epoch_rollback_and_malformed_digest(tmp_path):
         voter.cast_phase_vote(epoch=3, height=2, view=0, phase="PREVOTE",
                               task_id="task-1", proposal_digest="not-a-digest",
                               membership_peer_id="peer-a")
+
+
+def test_certified_view_change_atomically_clears_unlocked_task_and_survives_restart(tmp_path):
+    import base64
+    from omega.federated_consensus import Membership
+    from omega.federated_execution import canonical_json, public_key_b64
+
+    keys = {f"peer-{i}": Ed25519PrivateKey.generate() for i in range(4)}
+    membership = Membership(
+        epoch=1,
+        validators={peer: public_key_b64(key) for peer, key in keys.items()},
+        fault_tolerance=1,
+    )
+    voter = SQLiteConsensusVoter(
+        tmp_path / "voter.sqlite3", peer_id="peer-0", private_key=keys["peer-0"],
+    )
+    voter.cast_phase_vote(
+        epoch=1, height=9, view=0, phase="PREVOTE", task_id="task-x",
+        proposal_digest="a" * 64, membership_peer_id="peer-0",
+    )
+    certificate = []
+    for peer in ("peer-0", "peer-1", "peer-2"):
+        body = {
+            "kind": "view-change", "epoch": 1, "peerId": peer,
+            "height": 9, "targetView": 1, "highestLock": None,
+        }
+        certificate.append({
+            "body": body,
+            "publicKey": public_key_b64(keys[peer]),
+            "signature": base64.b64encode(keys[peer].sign(canonical_json(body))).decode("ascii"),
+        })
+    proof = voter.apply_view_change_certificate(
+        membership=membership, height=9, target_view=1,
+        certificate=certificate, task_id="task-x",
+    )
+    assert proof["safeProposalDigest"] is None
+    restarted = SQLiteConsensusVoter(
+        tmp_path / "voter.sqlite3", peer_id="peer-0", private_key=keys["peer-0"],
+    )
+    accepted = restarted.cast_phase_vote(
+        epoch=1, height=9, view=1, phase="PREVOTE", task_id="task-x",
+        proposal_digest="b" * 64, membership_peer_id="peer-0",
+    )
+    assert accepted["body"]["proposalDigest"] == "b" * 64
+    assert restarted.apply_view_change_certificate(
+        membership=membership, height=9, target_view=1,
+        certificate=certificate, task_id="task-x",
+    )["safeProposalDigest"] is None
+
+
+def test_certified_view_change_rejects_insufficient_quorum_and_non_monotonic_view(tmp_path):
+    import base64
+    from omega.federated_consensus import Membership
+    from omega.federated_execution import canonical_json, public_key_b64
+
+    keys = {f"peer-{i}": Ed25519PrivateKey.generate() for i in range(4)}
+    membership = Membership(
+        epoch=1,
+        validators={peer: public_key_b64(key) for peer, key in keys.items()},
+        fault_tolerance=1,
+    )
+    voter = SQLiteConsensusVoter(
+        tmp_path / "voter.sqlite3", peer_id="peer-0", private_key=keys["peer-0"],
+    )
+    def signed(peer, target):
+        body = {
+            "kind": "view-change", "epoch": 1, "peerId": peer,
+            "height": 2, "targetView": target, "highestLock": None,
+        }
+        return {
+            "body": body, "publicKey": public_key_b64(keys[peer]),
+            "signature": base64.b64encode(keys[peer].sign(canonical_json(body))).decode("ascii"),
+        }
+    with pytest.raises(Exception, match="VIEW_CHANGE_QUORUM"):
+        voter.apply_view_change_certificate(
+            membership=membership, height=2, target_view=1,
+            certificate=[signed("peer-0", 1), signed("peer-1", 1)],
+            task_id="task-y",
+        )
+    voter.apply_view_change_certificate(
+        membership=membership, height=2, target_view=1,
+        certificate=[signed("peer-0", 1), signed("peer-1", 1), signed("peer-2", 1)],
+        task_id="task-y",
+    )
+    with pytest.raises(DurableVoteLockError, match="NOT_MONOTONIC"):
+        voter.apply_view_change_certificate(
+            membership=membership, height=2, target_view=1,
+            certificate=[signed("peer-0", 1), signed("peer-1", 1), signed("peer-2", 1)],
+            task_id="task-y",
+        )
