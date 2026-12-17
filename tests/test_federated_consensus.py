@@ -123,3 +123,19 @@ def test_duplicate_or_untrusted_voters_do_not_inflate_quorum():
         verify_commit_certificate(
             one * 3, membership=membership, height=1, view=0, proposal_digest=digest,
         )
+
+
+def test_boolean_epoch_and_view_counters_are_not_accepted_as_integers():
+    keys, membership = _fixture()
+    digest = hashlib.sha256(b"block").hexdigest()
+    malformed_epoch = _signed({
+        "kind": "consensus-vote", "epoch": True, "peerId": "peer-0",
+        "phase": "PRECOMMIT", "height": 1, "view": 0,
+        "proposalDigest": digest,
+    }, keys["peer-0"])
+    valid = _votes(keys, phase="PRECOMMIT", height=1, view=0, digest=digest, peers=["peer-1", "peer-2"])
+    with pytest.raises(ContractError, match="QUORUM_NOT_REACHED"):
+        verify_commit_certificate(
+            [malformed_epoch, *valid], membership=membership,
+            height=1, view=0, proposal_digest=digest,
+        )
