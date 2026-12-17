@@ -16,6 +16,8 @@ on:
       - "omega/replica_discovery_http.py"
       - "scripts/replica_recurring_audit.py"
       - "tests/test_replica_discovery_http.py"
+      - "omega/peer_rotation.py"
+      - "tests/test_peer_rotation.py"
       - ".github/workflows/replica-recurring-audit.yml"
   schedule:
     - cron: "*/15 * * * *"
