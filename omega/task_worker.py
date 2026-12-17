@@ -74,7 +74,10 @@ class TaskWorker:
         heartbeat_stop = threading.Event()
 
         def heartbeat() -> None:
-            interval = max(0.5, float(self.lease_seconds) / 3.0)
+            # Renew well before the lease deadline. A 500 ms floor is too
+            # coarse for short leases: scheduler jitter can leave only one
+            # renewal during a tool call that outlives the original lease.
+            interval = max(0.1, min(5.0, float(self.lease_seconds) / 4.0))
             while not heartbeat_stop.wait(interval):
                 try:
                     if not self.store.renew_task_lease(
