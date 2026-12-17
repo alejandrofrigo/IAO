@@ -343,6 +343,17 @@ class SQLiteConsensusVoter:
                     raise DurableVoteLockError("CONSENSUS_VIEW_CHANGE_CONFLICT")
                 db.commit()
                 return proof
+            latest_transition = db.execute(
+                "SELECT MAX(target_view) AS latest_view FROM certified_view_changes "
+                "WHERE task_id=? AND height=?",
+                (task_id, height),
+            ).fetchone()
+            if (
+                latest_transition["latest_view"] is not None
+                and target_view <= latest_transition["latest_view"]
+            ):
+                db.rollback()
+                raise DurableVoteLockError("CONSENSUS_VIEW_CHANGE_NOT_MONOTONIC")
             lock = db.execute(
                 "SELECT locked_view,proposal_digest FROM phase_task_locks "
                 "WHERE task_id=? AND height=?", (task_id, height),
