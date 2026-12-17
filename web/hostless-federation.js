@@ -31,6 +31,7 @@
       this.peers = new Map();
       this.pendingIce = new Map();
       this.seenMemory = new Set();
+      this.seenSignals = new Set();
       this.db = null;
       this.identity = null;
       this.peerId = null;
@@ -91,7 +92,7 @@
     }
 
     broadcastSignal(to, payload) {
-      const envelope = JSON.stringify({ type: "signal", room: this.room, from: this.peerId, to, payload });
+      const envelope = JSON.stringify({ type: "signal", signalId: crypto.randomUUID(), room: this.room, from: this.peerId, to, payload });
       let sent = 0;
       for (const socket of this.sockets) if (socket.readyState === WebSocket.OPEN) {
         socket.send(envelope); sent++;
@@ -103,7 +104,9 @@
       if (typeof raw !== "string" || raw.length > 256 * 1024) return;
       const msg = JSON.parse(raw);
       if (msg.type !== "signal" || msg.room !== this.room || msg.from === this.peerId ||
-          (msg.to && msg.to !== this.peerId) || typeof msg.from !== "string") return;
+          (msg.to && msg.to !== this.peerId) || typeof msg.from !== "string" ||
+          typeof msg.signalId !== "string" || this.seenSignals.has(msg.signalId)) return;
+      this.seenSignals.add(msg.signalId);
       const { from, payload } = msg;
       if (!payload || typeof payload.kind !== "string") return;
       let pc = this.peers.get(from);
@@ -181,7 +184,7 @@
       }
       if (msg.type === "data") {
         if (!msg.body || typeof msg.body.id !== "string" || typeof msg.body.payload !== "string" ||
-            !msg.signature || !msg.publicKey) return;
+            msg.body.origin !== peerId || !msg.signature || !msg.publicKey) return;
         const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
         if (await digest(msg.publicKey) !== peerId ||
             !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
@@ -194,7 +197,8 @@
         const ack = { id: msg.body.id, ackedAt: Date.now(), from: this.peerId };
         const ackPublicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
         channel.send(JSON.stringify({ type: "ack", body: ack, publicKey: ackPublicKey, signature: await this.sign(ack) }));
-      } else if (msg.type === "ack" && msg.body && typeof msg.body.id === "string" && msg.publicKey && msg.signature) {
+      } else if (msg.type === "ack" && msg.body && typeof msg.body.id === "string" &&
+                 msg.body.from === peerId && msg.publicKey && msg.signature) {
         const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
         if (await digest(msg.publicKey) !== peerId ||
             !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
