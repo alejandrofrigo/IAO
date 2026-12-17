@@ -30,3 +30,12 @@ def test_retention_receipts_require_distinct_trusted_replicas():
     assert len(verify_retention_receipts(receipts,trusted_replicas=trusted,task_id="t-1",checkpoint_digest=digest,fencing_token=3,minimum_replicas=2,now_ms=now))==2
     with pytest.raises(ContractError,match="CHECKPOINT_RETENTION_QUORUM_NOT_REACHED"):
         verify_retention_receipts(receipts[:1],trusted_replicas=trusted,task_id="t-1",checkpoint_digest=digest,fencing_token=3,minimum_replicas=2,now_ms=now)
+
+
+def test_task_worker_delegates_to_federated_runtime_without_local_store():
+    from omega.task_worker import TaskWorker
+    class Runtime:
+        def run_once(self):
+            return True
+    worker=TaskWorker(None,None,federated_worker=Runtime())
+    assert worker.run_once() is True
