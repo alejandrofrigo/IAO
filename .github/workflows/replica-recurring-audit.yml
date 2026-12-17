@@ -9,6 +9,7 @@ on:
       - "scripts/replica_recurring_audit.py"
       - "tests/test_replica_discovery_http.py"
       - "omega/peer_rotation.py"
+      - "omega/replica_server.py"
       - "tests/test_peer_rotation.py"
       - ".github/workflows/replica-recurring-audit.yml"
   pull_request:
@@ -17,6 +18,7 @@ on:
       - "scripts/replica_recurring_audit.py"
       - "tests/test_replica_discovery_http.py"
       - "omega/peer_rotation.py"
+      - "omega/replica_server.py"
       - "tests/test_peer_rotation.py"
       - ".github/workflows/replica-recurring-audit.yml"
   schedule:
