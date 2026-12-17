@@ -139,12 +139,22 @@ def _verify_block(block: Any) -> tuple[str, bytes]:
     return cid, raw
 
 
-def create_replica_router(state_dir: str | Path | None = None) -> APIRouter:
+def create_replica_router(
+    state_dir: str | Path | None = None, *, enabled: bool | None = None
+) -> APIRouter:
     root = Path(state_dir or os.environ.get("IAO_REPLICA_STATE_DIR", "/var/lib/iao/replica"))
+    opt_in = enabled if enabled is not None else os.environ.get(
+        "IAO_REPLICA_NODE_ENABLED", "false"
+    ).strip().lower() in {"1", "true", "yes", "on"}
     router = APIRouter()
+
+    def require_opt_in() -> None:
+        if not opt_in:
+            raise HTTPException(status_code=404, detail="REPLICA_NODE_NOT_ENABLED")
 
     @router.get("/v1/replica/status")
     def replica_status():
+        require_opt_in()
         try:
             _private, public_key, peer_id = _peer_identity(root)
             with _database(root) as db:
@@ -159,6 +169,7 @@ def create_replica_router(state_dir: str | Path | None = None) -> APIRouter:
 
     @router.post("/v1/replica/blocks")
     async def store_block(request: Request):
+        require_opt_in()
         try:
             payload = await request.json()
             if not isinstance(payload, dict):
@@ -215,6 +226,7 @@ def create_replica_router(state_dir: str | Path | None = None) -> APIRouter:
 
     @router.get("/v1/replica/blocks/{cid}")
     def fetch_block(cid: str):
+        require_opt_in()
         try:
             with _database(root) as db:
                 row = db.execute(
