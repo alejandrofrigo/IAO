@@ -96,7 +96,6 @@ def _federated_claim(now, current=True):
     return worker,backend,executor
 
 def test_federated_worker_handoff_claim_executes_once_and_commits_replicated_checkpoint():
-    from omega.federated_runtime import FederatedTaskWorker
     now=int(time.time()*1000); worker,backend,executor=_federated_claim(now)
     assert worker.run_once() is True
     assert worker.run_once() is False
@@ -105,7 +104,6 @@ def test_federated_worker_handoff_claim_executes_once_and_commits_replicated_che
     assert backend.releases==1
 
 def test_federated_worker_rejects_stale_token_before_execution():
-    from omega.federated_runtime import FederatedTaskWorker
     now=int(time.time()*1000); worker,backend,executor=_federated_claim(now,current=False)
     with pytest.raises(ContractError,match="STALE_FENCING_TOKEN"):
         worker.run_once()
