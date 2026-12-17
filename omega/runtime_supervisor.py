@@ -1,10 +1,11 @@
 """Single-container supervisor for the API and its durable task worker.
 
-Render's persistent disk is attached to one service. Running both processes in
-that service gives them the same SQLite database, identity files, peer store,
-audit chain and heartbeat path without pretending that a disk is shared across
-independent Render services. Readiness remains fail-closed if the worker cannot
-start or its heartbeat expires.
+The API and worker must share one authorized persistent state volume so they
+use the same SQLite database, identity files, peer store, audit chain and
+heartbeat path. The container runtime or host service manager is responsible
+for restarting this process after host/container failure; GitHub Actions is
+finite validation only. Readiness remains fail-closed if the worker is absent
+or its heartbeat expires.
 """
 from __future__ import annotations
 
