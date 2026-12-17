@@ -1,82 +1,174 @@
-"""Strict-HTTPS adapters for multi-source replica discovery and recurring audits."""
+"""Strict-HTTPS adapters with per-source diagnostics and DNS-pinned TLS connections."""
 from __future__ import annotations
 
 import concurrent.futures
+import http.client
 import ipaddress
 import json
 import secrets
 import socket
+import ssl
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from typing import Any
 
-from omega.replica_discovery import discover_from_sources, verify_audit_attestation
+from omega.replica_discovery import discover_from_sources, verify_audit_attestation, verify_peer_record
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 DEFAULT_TIMEOUT_SECONDS = 8
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise urllib.error.HTTPError(req.full_url, code, "HTTPS_REDIRECT_REJECTED", headers, fp)
-
-
-def _assert_public_https_url(url: str) -> None:
+def _resolve_public_addresses(url: str) -> tuple[urllib.parse.SplitResult, list[str]]:
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
         raise ValueError("HTTPS_URL_REQUIRED")
     if parsed.query or parsed.fragment:
         raise ValueError("QUERY_AND_FRAGMENT_NOT_ALLOWED")
     try:
-        addresses = {item[4][0] for item in socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)}
+        answers = socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)
     except OSError as exc:
         raise ValueError("DNS_RESOLUTION_FAILED") from exc
+    addresses = list(dict.fromkeys(item[4][0].split("%", 1)[0] for item in answers))
     if not addresses:
         raise ValueError("DNS_NO_ADDRESSES")
     for address in addresses:
-        ip = ipaddress.ip_address(address.split("%", 1)[0])
+        try:
+            ip = ipaddress.ip_address(address)
+        except ValueError as exc:
+            raise ValueError("DNS_INVALID_ADDRESS") from exc
         if not ip.is_global:
             raise ValueError("NON_PUBLIC_DISCOVERY_ADDRESS_REJECTED")
+    return parsed, addresses
+
+
+def _fetch_from_pinned_ip(parsed: urllib.parse.SplitResult, address: str, *, timeout: float, max_bytes: int) -> Any:
+    """Connect to the checked IP while TLS SNI and certificate checks use the URL hostname."""
+    host = parsed.hostname
+    port = parsed.port or 443
+    raw = socket.create_connection((address, port), timeout=timeout)
+    try:
+        context = ssl.create_default_context()
+        with context.wrap_socket(raw, server_hostname=host) as conn:
+            path = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+            conn.sendall((
+                f"GET {path} HTTP/1.1\r\n"
+                f"Host: {host if port == 443 else host + ':' + str(port)}\r\n"
+                "Accept: application/json\r\n"
+                "Cache-Control: no-store\r\n"
+                "Connection: close\r\n"
+                "User-Agent: IAOGPT-Replica-Auditor/1\r\n\r\n"
+            ).encode("ascii"))
+            response = http.client.HTTPResponse(conn)
+            response.begin()
+            if 300 <= response.status < 400:
+                raise ValueError("HTTPS_REDIRECT_REJECTED")
+            if response.status < 200 or response.status >= 300:
+                raise ValueError(f"HTTPS_STATUS_{response.status}")
+            if response.headers.get_content_type() != "application/json":
+                raise ValueError("JSON_CONTENT_TYPE_REQUIRED")
+            payload = response.read(max_bytes + 1)
+            if len(payload) > max_bytes:
+                raise ValueError("DISCOVERY_RESPONSE_TOO_LARGE")
+            try:
+                return json.loads(payload.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ValueError("INVALID_JSON_RESPONSE") from exc
+    finally:
+        try:
+            raw.close()
+        except OSError:
+            pass
 
 
 def fetch_json_https(url: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS, max_bytes: int = MAX_RESPONSE_BYTES) -> Any:
-    """Fetch bounded JSON over certificate-validated HTTPS; never follows redirects."""
-    _assert_public_https_url(url)
-    request = urllib.request.Request(url, headers={"Accept": "application/json", "Cache-Control": "no-store", "User-Agent": "IAOGPT-Replica-Auditor/1"})
-    opener = urllib.request.build_opener(_NoRedirect())
-    with opener.open(request, timeout=timeout) as response:
-        if response.geturl() != url:
-            raise ValueError("UNEXPECTED_FINAL_URL")
-        content_type = response.headers.get_content_type()
-        if content_type != "application/json":
-            raise ValueError("JSON_CONTENT_TYPE_REQUIRED")
-        payload = response.read(max_bytes + 1)
-    if len(payload) > max_bytes:
-        raise ValueError("DISCOVERY_RESPONSE_TOO_LARGE")
-    return json.loads(payload.decode("utf-8"))
+    """Fetch bounded JSON via a previously validated, pinned public IP and strict TLS."""
+    parsed, addresses = _resolve_public_addresses(url)
+    last_error: Exception | None = None
+    for address in addresses:
+        try:
+            return _fetch_from_pinned_ip(parsed, address, timeout=timeout, max_bytes=max_bytes)
+        except (OSError, ssl.SSLError) as exc:
+            last_error = exc
+    if last_error is not None:
+        raise ValueError("PINNED_HTTPS_CONNECTION_FAILED") from last_error
+    raise ValueError("PINNED_HTTPS_CONNECTION_FAILED")
+
+
+def _source_error_code(exc: Exception) -> str:
+    message = str(exc)
+    known = {
+        "HTTPS_URL_REQUIRED", "QUERY_AND_FRAGMENT_NOT_ALLOWED", "DNS_RESOLUTION_FAILED",
+        "DNS_NO_ADDRESSES", "DNS_INVALID_ADDRESS", "NON_PUBLIC_DISCOVERY_ADDRESS_REJECTED",
+        "HTTPS_REDIRECT_REJECTED", "JSON_CONTENT_TYPE_REQUIRED", "DISCOVERY_RESPONSE_TOO_LARGE",
+        "INVALID_JSON_RESPONSE", "PINNED_HTTPS_CONNECTION_FAILED",
+    }
+    if message in known or message.startswith("HTTPS_STATUS_"):
+        return message
+    if isinstance(exc, ssl.SSLError):
+        return "TLS_CERTIFICATE_OR_HANDSHAKE_FAILED"
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return "HTTPS_TIMEOUT"
+    if isinstance(exc, OSError):
+        return "HTTPS_IO_ERROR"
+    return "SOURCE_FETCH_OR_PARSE_FAILED"
+
+
+def discover_over_https_with_diagnostics(
+    source_urls: dict[str, str], *, minimum_sources: int = 1, timeout: float = DEFAULT_TIMEOUT_SECONDS
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Fetch registries independently and retain per-source and per-record rejection counts."""
+    if minimum_sources < 1:
+        raise ValueError("MINIMUM_SOURCES_MUST_BE_POSITIVE")
+    if not isinstance(source_urls, dict) or not source_urls:
+        return [], []
+    collected: dict[str, list[dict[str, Any]]] = {}
+    diagnostics: dict[str, dict[str, Any]] = {}
+
+    def fetch_one(name: str, url: str) -> tuple[str, Any]:
+        return name, fetch_json_https(url, timeout=timeout)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, len(source_urls))) as pool:
+        futures = {pool.submit(fetch_one, name, url): name for name, url in source_urls.items()}
+        for future in concurrent.futures.as_completed(futures):
+            name = futures[future]
+            diag = {
+                "sourceName": name, "status": "FETCH_FAILED", "errorCode": None,
+                "recordsReceived": 0, "validRecords": 0, "rejectedRecords": 0,
+                "rejectedReasons": {},
+            }
+            try:
+                _, payload = future.result()
+                if isinstance(payload, list):
+                    records = payload
+                elif isinstance(payload, dict):
+                    records = payload.get("records", [])
+                else:
+                    raise ValueError("SOURCE_JSON_OBJECT_OR_ARRAY_REQUIRED")
+                if not isinstance(records, list):
+                    raise ValueError("SOURCE_RECORDS_ARRAY_REQUIRED")
+                diag["recordsReceived"] = len(records)
+                valid = [record for record in records if verify_peer_record(record)]
+                rejected = len(records) - len(valid)
+                diag["validRecords"] = len(valid)
+                diag["rejectedRecords"] = rejected
+                if rejected:
+                    diag["rejectedReasons"]["INVALID_SIGNED_PEER_RECORD"] = rejected
+                diag["status"] = "FETCHED" if not rejected else "FETCHED_WITH_REJECTIONS"
+                collected[name] = valid
+            except Exception as exc:
+                diag["errorCode"] = _source_error_code(exc)
+                diag["status"] = "FETCH_FAILED"
+                collected[name] = []
+            diagnostics[name] = diag
+
+    peers = discover_from_sources(collected, minimum_sources=minimum_sources)
+    return peers, [diagnostics[name] for name in sorted(diagnostics)]
 
 
 def discover_over_https(source_urls: dict[str, str], *, minimum_sources: int = 1, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> list[dict[str, Any]]:
-    """Read source registries concurrently; one unavailable source cannot mask others."""
-    if not isinstance(source_urls, dict) or not source_urls:
-        return []
-    collected: dict[str, list[dict[str, Any]]] = {}
-    workers = min(16, len(source_urls))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(fetch_json_https, url, timeout=timeout): name for name, url in source_urls.items()}
-        for future in concurrent.futures.as_completed(futures):
-            name = futures[future]
-            try:
-                payload = future.result()
-                records = payload if isinstance(payload, list) else payload.get("records", []) if isinstance(payload, dict) else []
-                if not isinstance(records, list):
-                    raise ValueError("SOURCE_RECORDS_ARRAY_REQUIRED")
-                collected[name] = records
-            except Exception:
-                collected[name] = []
-    return discover_from_sources(collected, minimum_sources=minimum_sources)
+    """Backward-compatible discovery API; diagnostics are available in recurring reports."""
+    peers, _ = discover_over_https_with_diagnostics(source_urls, minimum_sources=minimum_sources, timeout=timeout)
+    return peers
 
 
 def audit_discovered_peers(peers: list[dict[str, Any]], cid: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> list[dict[str, Any]]:
@@ -106,10 +198,11 @@ def audit_discovered_peers(peers: list[dict[str, Any]], cid: str, *, timeout: fl
 
 def recurring_audit(source_urls: dict[str, str], cid: str, *, minimum_sources: int = 1) -> dict[str, Any]:
     started = int(time.time() * 1000)
-    peers = discover_over_https(source_urls, minimum_sources=minimum_sources)
+    peers, source_diagnostics = discover_over_https_with_diagnostics(source_urls, minimum_sources=minimum_sources)
     audits = audit_discovered_peers(peers, cid) if cid else []
     verified = sum(item["available"] for item in audits)
     result = "BLOCKED_HOST_REQUIRED" if not peers else "AUDIT_COMPLETED_WITH_VERIFIED_PEERS" if verified else "AUDIT_COMPLETED_NO_VERIFIED_PEERS"
+    contributing_sources = sorted({name for peer in peers for name in peer.get("sources", [])})
     return {
         "protocol": "iaogpt-recurring-replica-audit-v1",
         "startedAt": started,
@@ -118,7 +211,9 @@ def recurring_audit(source_urls: dict[str, str], cid: str, *, minimum_sources: i
         "auditedPeers": len(audits),
         "verifiedPeers": verified,
         "minimumIndependentSources": minimum_sources,
-        "sourceNames": sorted(source_urls),
+        "sourceNames": contributing_sources,
+        "configuredSourceNames": sorted(source_urls),
+        "sources": source_diagnostics,
         "audits": audits,
         "result": result,
         "evidenceBoundary": "Each verified result is a nonce-bound readback and unexpired lease at audit time only; scheduled CI is not a continuous availability guarantee."
