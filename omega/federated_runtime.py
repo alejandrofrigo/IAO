@@ -74,6 +74,8 @@ def verify_retention_receipts(receipts,*,trusted_replicas,task_id,checkpoint_dig
 
 class FederatedBackend(Protocol):
     def claim(self,task_id:str,participant_peer_id:str)->dict[str,Any]|None: ...
+    def claim_next(self,participant_peer_id:str)->dict[str,Any]|None: ...
+    def replicate_checkpoint(self,signed_checkpoint:dict[str,Any],content:bytes)->list[dict[str,Any]]: ...
     def renew(self,signed_lease:dict[str,Any])->dict[str,Any]|None: ...
     def commit_checkpoint(self,signed_lease:dict[str,Any],signed_checkpoint:dict[str,Any],receipts:list[dict[str,Any]])->bool: ...
     def latest_checkpoint(self,task_id:str)->dict[str,Any]|None: ...
@@ -85,10 +87,10 @@ class FederatedTaskWorker:
         self.backend,self.peer_id=backend,participant_peer_id; self.issuer_key,self.private_key=issuer_public_key,participant_private_key
         self.executor,self.quorum=executor,quorum; self.trusted_replicas,self.minimum_replicas=trusted_replicas,minimum_replicas
         self.clock_ms=clock_ms or (lambda:int(time.time()*1000)); self._active=set(); self._lock=threading.Lock()
-    def run_once(self,task_id):
-        claim=self.backend.claim(task_id,self.peer_id)
+    def run_once(self,task_id=None):
+        claim=self.backend.claim_next(self.peer_id) if task_id is None else self.backend.claim(task_id,self.peer_id)
         if claim is None: return False
-        lease=claim["signedLease"]; body=lease["body"]; lease_id=body["leaseId"]
+        task_id=claim["taskId"]; lease=claim["signedLease"]; body=lease["body"]; lease_id=body["leaseId"]
         with self._lock:
             if lease_id in self._active: raise ContractError("DUPLICATE_LOCAL_EXECUTION_REJECTED")
             self._active.add(lease_id)
@@ -98,15 +100,21 @@ class FederatedTaskWorker:
             verify_consent(claim["consent"],subject_public_key=claim["holderPublicKey"],expected_peer_id=self.peer_id,capability=claim["capability"],policy_digest=lb["policyDigest"],current_revocation_epoch=claim["revocationEpoch"],now_ms=now)
             if lb.get("consentDigest")!=content_digest(canonical_json(claim["consent"]["body"])): raise ContractError("LEASE_CONSENT_BINDING_MISMATCH")
             self.quorum.verify_and_accept(claim["quorumCertificate"],task_id=task_id,expected_holder=self.peer_id)
+            lease=self.backend.renew(lease)
+            if lease is None: raise ContractError("FEDERATED_LEASE_RENEWAL_REJECTED")
+            lb=verify_lease(lease,trusted_issuer_public_key=self.issuer_key,expected_holder_peer_id=self.peer_id,required_capability=claim["capability"],now_ms=self.clock_ms())
             if claim["capability"] not in self.executor.capabilities(): raise ContractError("PARTICIPANT_CAPABILITY_UNAVAILABLE")
             checkpoint=self.backend.latest_checkpoint(task_id)
             result=self.executor.execute(claim["capability"],claim["payload"],checkpoint)
+            lease=self.backend.renew(lease)
+            if lease is None: raise ContractError("FEDERATED_LEASE_RENEWAL_REJECTED")
+            lb=verify_lease(lease,trusted_issuer_public_key=self.issuer_key,expected_holder_peer_id=self.peer_id,required_capability=claim["capability"],now_ms=self.clock_ms())
             verify_consent(claim["consent"],subject_public_key=claim["holderPublicKey"],expected_peer_id=self.peer_id,capability=claim["capability"],policy_digest=lb["policyDigest"],current_revocation_epoch=claim["revocationEpoch"],now_ms=self.clock_ms())
             verify_lease(lease,trusted_issuer_public_key=self.issuer_key,expected_holder_peer_id=self.peer_id,required_capability=claim["capability"],now_ms=self.clock_ms())
             state=canonical_json({"taskId":task_id,"result":result}); digest=content_digest(state)
             cp=sign_checkpoint(task_id=task_id,lease_id=lb["leaseId"],holder_peer_id=self.peer_id,fencing_token=lb["fencingToken"],sequence=1 if checkpoint is None else checkpoint["body"]["sequence"]+1,state_cid="sha256:"+digest,state_digest=digest,created_at_ms=self.clock_ms(),private_key=self.private_key)
             verify_checkpoint(cp,holder_public_key=public_key_b64(self.private_key),lease=lb,now_ms=self.clock_ms())
-            receipts=claim.get("retentionReceipts",[])
+            receipts=self.backend.replicate_checkpoint(cp,state)
             verify_retention_receipts(receipts,trusted_replicas=self.trusted_replicas,task_id=task_id,checkpoint_digest=digest,fencing_token=lb["fencingToken"],minimum_replicas=self.minimum_replicas,now_ms=self.clock_ms())
             if not self.backend.commit_checkpoint(lease,cp,receipts): raise ContractError("FEDERATED_CHECKPOINT_COMMIT_REJECTED")
             return True
