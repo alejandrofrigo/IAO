@@ -115,7 +115,7 @@ def test_phase_vote_rejects_epoch_rollback_and_malformed_digest(tmp_path):
 def test_certified_view_change_atomically_clears_unlocked_task_and_survives_restart(tmp_path):
     import base64
     from omega.federated_consensus import Membership
-    from omega.federated_execution import canonical_json, public_key_b64
+    from omega.federated_execution import ContractError, canonical_json, public_key_b64
 
     keys = {f"peer-{i}": Ed25519PrivateKey.generate() for i in range(4)}
     membership = Membership(
@@ -183,7 +183,7 @@ def test_certified_view_change_rejects_insufficient_quorum_and_non_monotonic_vie
             "body": body, "publicKey": public_key_b64(keys[peer]),
             "signature": base64.b64encode(keys[peer].sign(canonical_json(body))).decode("ascii"),
         }
-    with pytest.raises(Exception, match="VIEW_CHANGE_QUORUM"):
+    with pytest.raises(ContractError, match="VIEW_CHANGE_QUORUM"):
         voter.apply_view_change_certificate(
             membership=membership, height=2, target_view=1,
             certificate=[signed("peer-0", 1), signed("peer-1", 1)],
@@ -200,3 +200,52 @@ def test_certified_view_change_rejects_insufficient_quorum_and_non_monotonic_vie
             certificate=[signed("peer-0", 1), signed("peer-1", 1), signed("peer-2", 1)],
             task_id="task-y",
         )
+
+
+def _cast_independent_phase_vote(path, key_bytes, peer_id, output):
+    key = Ed25519PrivateKey.from_private_bytes(key_bytes)
+    voter = SQLiteConsensusVoter(path, peer_id=peer_id, private_key=key)
+    vote = voter.cast_phase_vote(
+        epoch=1, height=11, view=0, phase="PREVOTE", task_id="task-independent",
+        proposal_digest="e" * 64, membership_peer_id=peer_id,
+    )
+    output.put(vote)
+
+
+def test_independent_processes_keys_and_databases_form_real_lock_certificate(tmp_path):
+    import base64
+    from omega.federated_consensus import Membership, verify_lock_certificate
+    from omega.federated_execution import public_key_b64
+
+    keys = {f"validator-{i}": Ed25519PrivateKey.generate() for i in range(4)}
+    membership = Membership(
+        epoch=1,
+        validators={peer: public_key_b64(key) for peer, key in keys.items()},
+        fault_tolerance=1,
+    )
+    ctx = multiprocessing.get_context("spawn")
+    output = ctx.Queue()
+    processes = []
+    for peer in ("validator-0", "validator-1", "validator-2"):
+        key_bytes = keys[peer].private_bytes(
+            serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+            serialization.NoEncryption(),
+        )
+        db_path = str(tmp_path / f"{peer}.sqlite3")
+        process = ctx.Process(
+            target=_cast_independent_phase_vote,
+            args=(db_path, key_bytes, peer, output),
+        )
+        processes.append(process)
+    for process in processes:
+        process.start()
+    for process in processes:
+        process.join(30)
+        assert process.exitcode == 0
+    votes = [output.get(timeout=5) for _ in processes]
+    verified = verify_lock_certificate(
+        {"view": 0, "proposalDigest": "e" * 64, "votes": votes},
+        membership=membership, height=11,
+    )
+    assert len(verified["voters"]) == 3
+    assert len({vote["body"]["peerId"] for vote in votes}) == 3
