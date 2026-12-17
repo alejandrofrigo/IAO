@@ -5,6 +5,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.federated_consensus_voter import DurableVoteLockError, SQLiteConsensusVoter
+from omega.federated_execution import ContractError
 
 
 def _cast(path, key_bytes, peer_id, holder, output):
