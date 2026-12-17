@@ -41,7 +41,13 @@ class TaskWorker:
         max_concurrency: int = 8,
         scale_up_after: int = 3,
         idle_down_after: int = 10,
+        federated_worker: Any = None,
     ) -> None:
+        if store is None and federated_worker is None:
+            raise ValueError('WORKER_BACKEND_REQUIRED')
+        if federated_worker is None and registry is None:
+            raise ValueError('LOCAL_TOOL_REGISTRY_REQUIRED')
+        self.federated_worker = federated_worker
         self.store = store
         self.registry = registry
         self.operator_identity_authority = operator_identity_authority
