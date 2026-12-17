@@ -30,6 +30,14 @@ No relay URL is bundled or implied. Remote peer IDs must currently be exchanged 
 - Rehydration reports `deliverySemantics: at-least-once-handler-must-be-idempotent`. The application handler must persist the idempotency key with its own side effect; the browser store cannot atomically commit an arbitrary external side effect and its local applied marker.
 - Application messages are data only. This module does not execute remote code, grant capabilities, or treat discovery as consent.
 
+## Remote replica adapter contract
+
+`web/hostless-replica-http-adapter.js` adds an opt-in HTTPS client adapter. It refuses non-HTTPS endpoints, omits browser credentials, rejects redirects, and exposes:
+- `POST /v1/replica/blocks` with the signed block, requested retention lease, and durability flag.
+- `GET /v1/replica/blocks/{cid}` for readback after local loss.
+
+The remote peer must return a receipt signed by the Ed25519 key matching the configured PeerID. The store independently checks the receipt signature, CID, PeerID and retention claim; rehydration rechecks the block CID and author signature. This client adapter is not a remote peer server: no public endpoint, independent storage node, persistent retention guarantee, or readback receipt has been provisioned or proven. Treat adapter integration as pending until an independently operated peer implements this contract and a cross-process store/fetch/restart test succeeds.
+
 ## Replication and rehydration
 
 1. Each node writes immutable, content-addressed state records locally before announcing their CID and signed metadata.
