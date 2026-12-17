@@ -84,7 +84,28 @@ class PeerRotation:
                 else: failed += 1
             except Exception:
                 failed += 1
+        if sent == 0:
+            self.seen.pop(self.announcement_id(record), None)
         return {"sent": sent, "failed": failed, "skipped": 0}
+
+    def propagate_over_https(self, record: dict[str, Any], neighbours: list[dict[str, Any]], *, hop_limit: int = 4) -> dict[str, int]:
+        """Send to independently signed neighbour records over DNS-pinned HTTPS/TLS."""
+        from omega.replica_discovery_http import post_json_https
+
+        targets = [
+            {"endpoint": peer["body"]["endpoint"]}
+            for peer in neighbours
+            if verify_peer_record(peer, now_ms=self._now())
+        ]
+
+        def send(endpoint: str, announcement: dict[str, Any], hops: int) -> bool:
+            response = post_json_https(
+                endpoint.rstrip("/") + "/v1/peers/announce",
+                {"record": announcement, "hopLimit": hops},
+            )
+            return isinstance(response, dict) and response.get("accepted") is True
+
+        return self.propagate(record, targets, send, hop_limit=hop_limit)
 
     def observe(self, peer_id: str, *, available: bool) -> float:
         state = self.peers.get(peer_id)
