@@ -9,6 +9,7 @@ start or its heartbeat expires.
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -22,9 +23,27 @@ STOP = Event()
 _CHILDREN: list[subprocess.Popen] = []
 
 
+_SENSITIVE_FIELD = re.compile(r"(?:token|secret|password|credential|authorization|api[_-]?key)", re.I)
+_BEARER_VALUE = re.compile(r"(?i)\\bBearer\\s+[^\\s,;]+")
+
+
+def _safe_log_value(key: str, value: object) -> str:
+    if _SENSITIVE_FIELD.search(key):
+        return "[REDACTED]"
+    text = str(value).replace("\\r", " ").replace("\\n", " ")
+    text = _BEARER_VALUE.sub("Bearer [REDACTED]", text)
+    return text[:160]
+
+
 def _log(event: str, **fields: object) -> None:
-    safe = " ".join(f"{key}={str(value)[:160]}" for key, value in fields.items())
+    safe = " ".join(f"{key}={_safe_log_value(key, value)}" for key, value in fields.items())
     print(f"IAO_SUPERVISOR {event}" + (f" {safe}" if safe else ""), flush=True)
+
+
+def _next_restart_delay(failures: int, *, base: float = 2.0, maximum: float = 60.0) -> float:
+    if failures < 1 or base <= 0 or maximum < base:
+        raise ValueError("INVALID_RESTART_BACKOFF")
+    return min(maximum, base * (2 ** min(failures - 1, 16)))
 
 
 def _stop(signum: int, _frame: object) -> None:
@@ -131,8 +150,9 @@ def main() -> int:
     else:
         _log("TASK_WORKER_BLOCKED", reason=reason if not valid else "DISABLED_BY_POLICY")
 
-    backoff = 2.0
-    max_backoff = max(5.0, float(os.environ.get("IAO_WORKER_RESTART_MAX_SECONDS", "60")))
+    failures = 0
+    max_backoff = max(2.0, float(os.environ.get("IAO_WORKER_RESTART_MAX_SECONDS", "60")))
+    worker_started_at = time.monotonic() if worker is not None else None
     try:
         while not STOP.wait(2.0):
             api_exit = api.poll()
@@ -141,7 +161,11 @@ def main() -> int:
                 return int(api_exit or 0)
             if worker is not None and worker.poll() is not None:
                 code = worker.returncode
-                _log("TASK_WORKER_EXITED", exit_code=code, restart_after=backoff)
+                if worker_started_at is not None and time.monotonic() - worker_started_at >= 60.0:
+                    failures = 0
+                failures += 1
+                backoff = _next_restart_delay(failures, maximum=max_backoff)
+                _log("TASK_WORKER_EXITED", exit_code=code, restart_after=backoff, failures=failures)
                 if STOP.wait(backoff):
                     break
                 valid, reason = _worker_configuration_valid()
@@ -154,16 +178,18 @@ def main() -> int:
                     env=os.environ.copy(),
                 )
                 _CHILDREN.append(worker)
+                worker_started_at = time.monotonic()
                 _log("TASK_WORKER_RESTARTED", pid=worker.pid)
-                backoff = min(max_backoff, backoff * 2.0)
             elif worker is not None and worker.poll() is None:
-                backoff = 2.0
+                if worker_started_at is not None and time.monotonic() - worker_started_at >= 60.0:
+                    failures = 0
             elif worker is None and valid and worker_enabled:
                 worker = subprocess.Popen(
                     [sys.executable, "-m", "omega.task_worker"],
                     env=os.environ.copy(),
                 )
                 _CHILDREN.append(worker)
+                worker_started_at = time.monotonic()
                 _log("TASK_WORKER_STARTED", pid=worker.pid)
     finally:
         for child in reversed(_CHILDREN):
