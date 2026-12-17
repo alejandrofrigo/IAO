@@ -102,6 +102,6 @@ def test_replica_rejects_tampered_content_and_non_durable_claim(tmp_path):
         })
         assert response.status_code == 400
         response = peer.post("/v1/replica/blocks", json={
-            "block": block, "retentionUntil": 1797475933000, "durable": False
+            "block": block, "retentionUntil": int(time.time() * 1000) + 60 * 60 * 1000, "durable": False
         })
         assert response.status_code == 400
