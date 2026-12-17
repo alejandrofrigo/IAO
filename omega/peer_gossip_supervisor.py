@@ -62,20 +62,20 @@ class PeerGossipSupervisor:
         try:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=FULL")
-        db.execute("""CREATE TABLE IF NOT EXISTS peers (
-            peer_id TEXT PRIMARY KEY, record_json BLOB NOT NULL,
-            score REAL NOT NULL, sources_json BLOB NOT NULL,
-            successes INTEGER NOT NULL, failures INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL
-        )""")
-        db.execute("""CREATE TABLE IF NOT EXISTS source_health (
-            source TEXT PRIMARY KEY, score REAL NOT NULL, updated_at INTEGER NOT NULL
-        )""")
-        db.execute("""CREATE TABLE IF NOT EXISTS audit_history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, started_at INTEGER NOT NULL,
-            peer_id TEXT NOT NULL, endpoint TEXT NOT NULL, available INTEGER NOT NULL,
-            result TEXT NOT NULL, retention_until INTEGER
-        )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS peers (
+                peer_id TEXT PRIMARY KEY, record_json BLOB NOT NULL,
+                score REAL NOT NULL, sources_json BLOB NOT NULL,
+                successes INTEGER NOT NULL, failures INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS source_health (
+                source TEXT PRIMARY KEY, score REAL NOT NULL, updated_at INTEGER NOT NULL
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS audit_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, started_at INTEGER NOT NULL,
+                peer_id TEXT NOT NULL, endpoint TEXT NOT NULL, available INTEGER NOT NULL,
+                result TEXT NOT NULL, retention_until INTEGER
+            )""")
             db.execute("""CREATE TABLE IF NOT EXISTS supervisor_runs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, started_at INTEGER NOT NULL,
                 completed_at INTEGER NOT NULL, result TEXT NOT NULL,
