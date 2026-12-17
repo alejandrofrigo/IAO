@@ -1,6 +1,6 @@
 // Browser-side verifier. Unsupported WebCrypto Ed25519 fails closed.
 const decode = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-const canonical = obj => JSON.stringify(obj, Object.keys(obj).sort());
+const canonical = obj => { if (Array.isArray(obj)) return "["+obj.map(canonical).join(",")+"]"; if (obj && typeof obj==="object") return "{"+Object.keys(obj).sort().map(k=>JSON.stringify(k)+":"+canonical(obj[k])).join(",")+"}"; return JSON.stringify(obj); };
 export async function verifyEnvelope(envelope) {
   if (!crypto?.subtle || !envelope?.body) throw new Error("BROWSER_CRYPTO_OR_ENVELOPE_UNAVAILABLE");
   const key=await crypto.subtle.importKey("raw",decode(envelope.publicKey),{name:"Ed25519"},false,["verify"]);
