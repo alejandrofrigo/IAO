@@ -6,10 +6,13 @@ import { chromium } from "playwright";
 
 const cert = fs.readFileSync(process.env.IAO_TEST_TLS_CERT || "/tmp/iao-test-cert.pem");
 const key = fs.readFileSync(process.env.IAO_TEST_TLS_KEY || "/tmp/iao-test-key.pem");
-const server = https.createServer({ cert, key });
-const wss = new WebSocketServer({ server });
 const rooms = new Map();
-wss.on("connection", socket => {
+const servers = [];
+const relays = [];
+function attachRelay() {
+  const server = https.createServer({ cert, key });
+  const wss = new WebSocketServer({ server });
+  wss.on("connection", socket => {
   let room = null;
   let peer = null;
   socket.on("message", raw => {
@@ -28,10 +31,17 @@ wss.on("connection", socket => {
     }
   });
   socket.on("close", () => { if (room) rooms.get(room)?.delete(socket); });
-});
-server.listen(0, "127.0.0.1");
-await once(server, "listening");
-const url = `wss://127.0.0.1:${server.address().port}`;
+  });
+  server.listen(0, "127.0.0.1");
+  return { server, wss };
+}
+for (let i = 0; i < 2; i++) {
+  const relay = attachRelay();
+  await once(relay.server, "listening");
+  servers.push(relay.server);
+  relays.push(relay.wss);
+}
+const urls = servers.map(server => `wss://127.0.0.1:${server.address().port}`);
 const browser = await chromium.launch({ headless: true, args: ["--ignore-certificate-errors", "--disable-features=WebRtcHideLocalIpsWithMdns"] });
 const contexts = [await browser.newContext(), await browser.newContext()];
 const peers = [];
@@ -42,12 +52,12 @@ try {
   for (let i = 0; i < 2; i++) {
     const page = await contexts[i].newPage();
     page.on("console", msg => logs[i].push({ kind: "console", text: msg.text() }));
-    await page.goto("https://127.0.0.1:" + server.address().port);
+    await page.goto("https://127.0.0.1:" + servers[0].address().port);
     await page.evaluate(() => { window.__events = []; });
     await page.addScriptTag({ path: "web/hostless-federation.js" });
     const peer = await page.evaluate(async ({ url, room, index }) => {
       const node = new window.IAOGPTHostlessFederation({
-        signalingUrls: [url, url.replace("127.0.0.1", "localhost")],
+        signalingUrls: urls,
         roomId: room,
         onMessage: message => { window.__events.push({ type: "message", message }); },
         onStatus: status => { window.__events.push({ type: "status", status }); }
@@ -98,7 +108,9 @@ try {
 } finally {
   await Promise.all(contexts.map(context => context.close()));
   await browser.close();
-  for (const socket of wss.clients) socket.close();
-  wss.close();
-  server.close();
+  for (const relay of relays) {
+    for (const socket of relay.clients) socket.close();
+    relay.close();
+  }
+  for (const server of servers) server.close();
 }
