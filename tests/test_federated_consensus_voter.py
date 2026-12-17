@@ -1,10 +1,8 @@
 import multiprocessing
-from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from omega.federated_execution import public_key_b64
 from omega.federated_consensus_voter import DurableVoteLockError, SQLiteConsensusVoter
 
 
@@ -28,9 +26,16 @@ def test_vote_lock_survives_restart_and_refuses_conflicting_proposal(tmp_path):
     restarted = SQLiteConsensusVoter(path, peer_id="peer-a", private_key=key)
     assert restarted.cast_vote(epoch=2, round_number=1, task_id="task-1",
                                holder_peer_id="holder-a", fencing_token=7, revocation_epoch=3) == first
+    # A conflicting holder is rejected even in a later round/epoch; no
+    # unsafe implicit unlock is permitted without a verified view-change proof.
     with pytest.raises(DurableVoteLockError, match="DOUBLE_VOTE"):
-        restarted.cast_vote(epoch=2, round_number=1, task_id="task-1",
+        restarted.cast_vote(epoch=3, round_number=2, task_id="task-1",
                             holder_peer_id="holder-b", fencing_token=8, revocation_epoch=3)
+    same_lock_new_round = restarted.cast_vote(
+        epoch=3, round_number=2, task_id="task-1",
+        holder_peer_id="holder-a", fencing_token=7, revocation_epoch=3,
+    )
+    assert same_lock_new_round["body"]["round"] == 2
     assert restarted.verify_own_vote(first)
 
 
