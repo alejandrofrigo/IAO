@@ -75,3 +75,27 @@ def test_failed_gossip_can_retry_and_https_transport_uses_signed_neighbours():
         assert directory.propagate_over_https(record, [neighbour]) == {
             "sent": 1, "failed": 0, "skipped": 0
         }
+
+
+def test_replica_node_persists_and_serves_verified_peer_announcements(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from omega.replica_server import create_replica_router
+
+    now = int(time.time() * 1000)
+    record = signed_record(Ed25519PrivateKey.generate(), "https://remote.example", now - 1, now + 60000)
+    app = FastAPI()
+    app.include_router(create_replica_router(tmp_path / "replica", enabled=True))
+    with TestClient(app) as client:
+        envelope = {"record": record, "hopLimit": 3}
+        accepted = client.post("/v1/peers/announce", json=envelope)
+        assert accepted.status_code == 200 and accepted.json()["accepted"] is True
+        duplicate = client.post("/v1/peers/announce", json=envelope)
+        assert duplicate.status_code == 200 and duplicate.json()["accepted"] is True
+        listing = client.get("/v1/peers/announcements")
+        assert listing.status_code == 200
+        assert listing.json()["records"] == [record]
+        invalid = client.post("/v1/peers/announce", json={
+            "record": {**record, "signature": "invalid"}, "hopLimit": 3
+        })
+        assert invalid.status_code == 400
