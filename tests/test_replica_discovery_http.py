@@ -1,4 +1,5 @@
 import base64
+import socket
 import time
 from unittest.mock import patch
 
@@ -6,7 +7,10 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.replica_discovery import PROTOCOL, canonical, peer_id_for_public_key
-from omega.replica_discovery_http import discover_over_https, fetch_json_https, audit_discovered_peers, recurring_audit
+from omega.replica_discovery_http import (
+    discover_over_https, fetch_json_https, audit_discovered_peers, recurring_audit,
+    discover_over_https_with_diagnostics,
+)
 
 
 def _signed_record():
@@ -68,7 +72,7 @@ def test_audit_failure_isolated_per_peer():
 
 def test_recurring_audit_never_reports_success_when_all_discovered_peers_fail():
     peer = {"record": {"body": {"peerId": "p1", "endpoint": "https://one.example"}}, "sourceCount": 2}
-    with patch("omega.replica_discovery_http.discover_over_https", return_value=[peer]), patch(
+    with patch("omega.replica_discovery_http.discover_over_https_with_diagnostics", return_value=([peer], [])), patch(
         "omega.replica_discovery_http.audit_discovered_peers",
         return_value=[{"peerId": "p1", "available": False, "result": "offline"}],
     ):
@@ -78,42 +82,47 @@ def test_recurring_audit_never_reports_success_when_all_discovered_peers_fail():
 
 
 def test_recurring_audit_without_peers_stays_blocked():
-    with patch("omega.replica_discovery_http.discover_over_https", return_value=[]):
+    with patch("omega.replica_discovery_http.discover_over_https_with_diagnostics", return_value=([], [])):
         report = recurring_audit({"a": "https://a.example"}, "cid")
     assert report["result"] == "BLOCKED_HOST_REQUIRED"
 
 
-def test_source_diagnostics_preserve_fetch_errors_and_invalid_record_reasons():
+def test_source_diagnostics_preserve_fetch_errors_and_each_record_rejection_reason():
     valid = _signed_record()
-    invalid = {**valid, "signature": "not-a-valid-signature"}
+    invalid_signature = {**valid, "signature": "not-a-valid-signature"}
+    invalid_endpoint = _signed_record()
+    invalid_endpoint["body"]["endpoint"] = "http://peer.example"
+    invalid_endpoint["signature"] = "signature-no-longer-matches"
 
     def fake(url, **kwargs):
         if url.endswith("/offline"):
             raise OSError("network detail must not leak")
-        return {"records": [valid, invalid]}
+        return {"records": [valid, invalid_signature, invalid_endpoint, {"broken": True}]}
 
     with patch("omega.replica_discovery_http.fetch_json_https", side_effect=fake):
-        from omega.replica_discovery_http import discover_over_https_with_diagnostics
         peers, diagnostics = discover_over_https_with_diagnostics({
             "seed-a": "https://a.example/peers",
             "seed-b": "https://b.example/offline",
         })
     by_name = {item["sourceName"]: item for item in diagnostics}
     assert len(peers) == 1
-    assert by_name["seed-a"]["status"] == "FETCHED_WITH_REJECTIONS"
-    assert by_name["seed-a"]["recordsReceived"] == 2
-    assert by_name["seed-a"]["validRecords"] == 1
-    assert by_name["seed-a"]["rejectedRecords"] == 1
-    assert by_name["seed-a"]["rejectedReasons"] == {"INVALID_SIGNED_PEER_RECORD": 1}
+    diag = by_name["seed-a"]
+    assert diag["status"] == "FETCHED_WITH_REJECTIONS"
+    assert diag["recordsReceived"] == 4
+    assert diag["validRecords"] == 1
+    assert diag["rejectedRecords"] == 3
+    assert diag["rejectedReasons"] == {
+        "RECORD_SIGNATURE_INVALID": 1,
+        "RECORD_ENDPOINT_INVALID": 1,
+        "RECORD_BODY_NOT_OBJECT": 1,
+    }
+    assert [item["recordIndex"] for item in diag["rejectedRecordDetails"]] == [1, 2, 3]
     assert by_name["seed-b"]["status"] == "FETCH_FAILED"
     assert by_name["seed-b"]["errorCode"] == "HTTPS_IO_ERROR"
     assert "network detail" not in str(diagnostics)
 
 
 def test_fetch_pins_the_validated_public_ip_for_the_connection():
-    import socket
-    from omega.replica_discovery_http import fetch_json_https
-
     answer = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))
     with patch("omega.replica_discovery_http.socket.getaddrinfo", return_value=[answer]), patch(
         "omega.replica_discovery_http._fetch_from_pinned_ip", return_value={"ok": True}
@@ -147,3 +156,30 @@ def test_pinned_tls_connection_uses_original_hostname_for_sni_and_host_header():
     request = wrapped.sendall.call_args.args[0].decode("ascii")
     assert "Host: registry.example" in request
     assert "GET /peers HTTP/1.1" in request
+
+
+def test_private_dns_answer_rejects_entire_resolution_before_connecting():
+    answers = [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443)),
+    ]
+    with patch("omega.replica_discovery_http.socket.getaddrinfo", return_value=answers), patch(
+        "omega.replica_discovery_http.socket.create_connection"
+    ) as connect:
+        try:
+            fetch_json_https("https://registry.example/peers")
+        except ValueError as exc:
+            assert str(exc) == "NON_PUBLIC_DISCOVERY_ADDRESS_REJECTED"
+        else:
+            raise AssertionError("Mixed public/private DNS answers were accepted")
+        connect.assert_not_called()
+
+
+def test_nonce_query_is_allowed_for_signed_replica_audit_endpoint():
+    answer = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))
+    with patch("omega.replica_discovery_http.socket.getaddrinfo", return_value=[answer]), patch(
+        "omega.replica_discovery_http._fetch_from_pinned_ip", return_value={"ok": True}
+    ) as pinned:
+        assert fetch_json_https("https://peer.example/v1/replica/audit/cid?challenge=fresh") == {"ok": True}
+    parsed = pinned.call_args.args[0]
+    assert parsed.query == "challenge=fresh"
