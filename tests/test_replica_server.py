@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import time
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
@@ -54,7 +55,6 @@ def _verify_receipt(receipt: dict, cid: str) -> None:
     body = {key: receipt[key] for key in (
         "cid", "peerId", "durable", "retentionUntil", "storedAt"
     )}
-    Ed25519PrivateKey  # keep the test's cryptography dependency explicit
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     Ed25519PublicKey.from_public_bytes(public).verify(
         base64.b64decode(receipt["signature"]),
@@ -65,7 +65,7 @@ def _verify_receipt(receipt: dict, cid: str) -> None:
 def test_two_persistent_peers_recover_block_after_origin_loss_and_restart(tmp_path):
     block = _author_block()
     cid = block["cid"]
-    retention = 1797475933000
+    retention = int(time.time() * 1000) + 60 * 60 * 1000
     peer_b_path = tmp_path / "peer-b"
     peer_c_path = tmp_path / "peer-c"
 
@@ -98,7 +98,7 @@ def test_replica_rejects_tampered_content_and_non_durable_claim(tmp_path):
     with _client(tmp_path / "peer") as peer:
         bad = {**block, "bytes": _b64(b"tampered")}
         response = peer.post("/v1/replica/blocks", json={
-            "block": bad, "retentionUntil": 1797475933000, "durable": True
+            "block": bad, "retentionUntil": int(time.time() * 1000) + 60 * 60 * 1000, "durable": True
         })
         assert response.status_code == 400
         response = peer.post("/v1/replica/blocks", json={
