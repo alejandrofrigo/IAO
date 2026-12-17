@@ -1,12 +1,10 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { webcrypto } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import "fake-indexeddb/auto";
 
-globalThis.crypto = webcrypto;
 globalThis.window = globalThis;
 
 const root = process.cwd();
