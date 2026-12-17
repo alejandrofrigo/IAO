@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { webcrypto } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import "fake-indexeddb/auto";
 
@@ -100,6 +100,7 @@ try {
     throw new Error("INITIAL_REMOTE_READBACK_FAILED");
   }
 
+  store.db.close();
   await deleteBrowserStore();
   await stopPeer(0);
   await stopPeer(1);
@@ -127,12 +128,12 @@ try {
     throw new Error("REHYDRATION_NOT_IDEMPOTENT: " + JSON.stringify(replay));
   }
 
-  console.log(JSON.stringify({
+  const evidence = {
     result: "PASS",
     independentUvicornProcesses: 2,
     distinctPeerIds: true,
     signedReceiptQuorum: written.durableReceipts,
-    cid: cid,
+    cid,
     originBrowserStoreDeleted: true,
     bothReplicaProcessesRestarted: true,
     peerIdentityStable: true,
@@ -141,7 +142,10 @@ try {
     adapter: "IAOGPTHttpReplicaAdapter",
     store: "IAOGPTReplicatedStore",
     transportNote: "The test fetch shim maps the adapter's HTTPS-shaped URL to loopback HTTP; production TLS is separately enforced by the adapter constructor."
-  }, null, 2));
+  };
+  await mkdir("artifacts/replica-recovery", { recursive: true });
+  await writeFile("artifacts/replica-recovery/summary.json", JSON.stringify(evidence, null, 2) + "\n");
+  console.log(JSON.stringify(evidence, null, 2));
 } catch (error) {
   console.error(error);
   process.exitCode = 1;
