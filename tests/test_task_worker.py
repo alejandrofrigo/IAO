@@ -221,3 +221,18 @@ def test_worker_scales_to_multiple_concurrent_tasks(tmp_path):
         assert worker.concurrency >= 2
     finally:
         store.close()
+
+
+def test_worker_lease_heartbeat_interval_scales_for_short_and_long_leases(tmp_path):
+    store = Store(
+        tmp_path / "worker-heartbeat-interval.db",
+        b"worker-heartbeat-interval-key-0123456789",
+    )
+    try:
+        from omega.task_worker import _lease_heartbeat_interval
+
+        assert _lease_heartbeat_interval(1) == 0.25
+        assert _lease_heartbeat_interval(60) == 5.0
+        assert _lease_heartbeat_interval(0.1) == 0.1
+    finally:
+        store.close()
