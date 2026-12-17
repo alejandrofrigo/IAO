@@ -46,6 +46,7 @@ jobs:
           node --check web/device-authority.js
           node --check web/operator-identity.js
           node --check web/hostless-node.js
+          node --check web/hostless-federation.js
           node --check web/iao-sw.js
 
       - name: Lint production integration
