@@ -224,6 +224,45 @@ def create_replica_router(
         except Exception as exc:
             raise HTTPException(status_code=503, detail="REPLICA_COMMIT_FAILED") from exc
 
+    @router.get("/v1/replica/audit/{cid:path}")
+    def audit_block(cid: str, challenge: str):
+        require_opt_in()
+        if not challenge or len(challenge) < 16 or len(challenge) > 256:
+            raise HTTPException(status_code=400, detail="INVALID_AUDIT_CHALLENGE")
+        try:
+            private_key, public_key, peer_id = _peer_identity(root)
+            with _database(root) as db:
+                row = db.execute(
+                    "SELECT block_json, retention_until, stored_at FROM blocks WHERE cid=?",
+                    (cid,),
+                ).fetchone()
+            now_ms = int(time.time() * 1000)
+            if row is None or row[1] <= now_ms:
+                raise HTTPException(status_code=404, detail="REPLICA_BLOCK_NOT_AVAILABLE")
+            block = json.loads(bytes(row[0]).decode("utf-8"))
+            verified_cid, _raw = _verify_block(block)
+            if verified_cid != cid:
+                raise RuntimeError("REPLICA_AUDIT_CID_MISMATCH")
+            body = {
+                "protocol": "iaogpt-replica-peer-v1",
+                "peerId": peer_id,
+                "cid": cid,
+                "challenge": challenge,
+                "durable": True,
+                "retentionUntil": int(row[1]),
+                "storedAt": int(row[2]),
+                "auditedAt": now_ms,
+            }
+            return JSONResponse(
+                {**body, "publicKey": public_key,
+                 "signature": _b64(private_key.sign(_canonical(body)))},
+                headers={"Cache-Control": "no-store"},
+            )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="REPLICA_AUDIT_FAILED") from exc
+
     # Base64 CIDs contain '/' and '='. The path converter preserves the full
     # identifier instead of treating '/' as a path-segment separator.
     @router.get("/v1/replica/blocks/{cid:path}")
