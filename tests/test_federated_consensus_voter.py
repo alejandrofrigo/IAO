@@ -195,11 +195,25 @@ def test_certified_view_change_rejects_insufficient_quorum_and_non_monotonic_vie
         certificate=[signed("peer-0", 1), signed("peer-1", 1), signed("peer-2", 1)],
         task_id="task-y",
     )
+    replay = voter.apply_view_change_certificate(
+        membership=membership, height=2, target_view=1,
+        certificate=[signed("peer-0", 1), signed("peer-1", 1), signed("peer-2", 1)],
+        task_id="task-y",
+    )
+    assert replay["safeProposalDigest"] is None
+
+    # Monotonicity must survive even when the certified transition clears
+    # the proposal lock; otherwise an older view can be replayed as new state.
+    voter.apply_view_change_certificate(
+        membership=membership, height=2, target_view=2,
+        certificate=[signed("peer-0", 2), signed("peer-1", 2), signed("peer-2", 2)],
+        task_id="task-z",
+    )
     with pytest.raises(DurableVoteLockError, match="NOT_MONOTONIC"):
         voter.apply_view_change_certificate(
             membership=membership, height=2, target_view=1,
             certificate=[signed("peer-0", 1), signed("peer-1", 1), signed("peer-2", 1)],
-            task_id="task-y",
+            task_id="task-z",
         )
 
 
