@@ -203,7 +203,7 @@ def discover_over_https_with_diagnostics(
         for future in concurrent.futures.as_completed(futures):
             name = futures[future]
             diag = {
-                "sourceName": name, "sourceUrl": source_urls[name], "status": "FETCH_FAILED", "errorCode": None,
+                "sourceName": name, "status": "FETCH_FAILED", "errorCode": None,
                 "recordsReceived": 0, "validRecords": 0, "rejectedRecords": 0,
                 "rejectedReasons": {}, "rejectedRecordDetails": [],
             }
