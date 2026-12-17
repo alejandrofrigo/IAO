@@ -48,8 +48,12 @@
       return new Promise((resolve, reject) => {
         const tx = this.db.transaction(store, "readwrite");
         const req = tx.objectStore(store)[method](value);
-        req.onsuccess = () => resolve(req.result);
+        let result;
+        req.onsuccess = () => { result = req.result; };
         req.onerror = () => reject(req.error);
+        tx.oncomplete = () => resolve(result);
+        tx.onabort = () => reject(tx.error || new Error("INDEXEDDB_TRANSACTION_ABORTED"));
+        tx.onerror = () => reject(tx.error || new Error("INDEXEDDB_TRANSACTION_FAILED"));
       });
     }
 
@@ -124,10 +128,12 @@
           req.onerror = () => reject(req.error);
         });
         if (!alreadyApplied) {
-          await this.onApply({ cid, value: decoder.decode(bytes), metadata: block.metadata });
-          await this.request("applied", "put", { id: cid, appliedAt: Date.now() });
+          // The handler must use idempotencyKey for any external side effect.
+          // IndexedDB cannot atomically commit an arbitrary application side effect.
+          await this.onApply({ cid, idempotencyKey: "iaogpt:" + cid, value: decoder.decode(bytes), metadata: block.metadata });
+          await this.request("applied", "put", { id: cid, appliedAt: Date.now(), idempotencyKey: "iaogpt:" + cid });
         }
-        return { cid, restored: true, applied: !alreadyApplied };
+        return { cid, restored: true, applied: !alreadyApplied, deliverySemantics: "at-least-once-handler-must-be-idempotent" };
       }
       return { cid, restored: false, reason: "NO_VERIFIED_REPLICA" };
     }
