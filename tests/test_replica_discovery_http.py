@@ -89,7 +89,7 @@ def test_recurring_audit_without_peers_stays_blocked():
 
 def test_source_diagnostics_preserve_fetch_errors_and_each_record_rejection_reason():
     valid = _signed_record()
-    invalid_signature = {**valid, "signature": "not-a-valid-signature"}
+    invalid_signature = {**valid, "signature": base64.b64encode(b"wrong-signature").decode("ascii")}
     invalid_endpoint = _signed_record()
     invalid_endpoint["body"]["endpoint"] = "http://peer.example"
     invalid_endpoint["signature"] = "signature-no-longer-matches"
