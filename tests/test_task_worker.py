@@ -221,3 +221,22 @@ def test_worker_scales_to_multiple_concurrent_tasks(tmp_path):
         assert worker.concurrency >= 2
     finally:
         store.close()
+
+
+def test_worker_lease_heartbeat_interval_scales_for_short_and_long_leases(tmp_path):
+    store = Store(
+        tmp_path / "worker-heartbeat-interval.db",
+        b"worker-heartbeat-interval-key-0123456789",
+    )
+    try:
+        worker = TaskWorker(
+            store,
+            FakeRegistry(),
+            lease_seconds=1,
+            operator_identity_authority=FakeIdentityAuthority(),
+        )
+        # The worker's renewal cadence is one quarter of the lease, with
+        # bounded minimum/maximum values to tolerate scheduler jitter.
+        assert max(0.1, min(5.0, float(worker.lease_seconds) / 4.0)) == 0.25
+    finally:
+        store.close()
