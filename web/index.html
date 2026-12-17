@@ -44,6 +44,16 @@ button:disabled{opacity:.5}
 <p>La invitación pública no instala software ni activa tu teléfono. El paquete Android de calificación se publica como artefacto de CI cuando la compilación y sus pruebas terminan correctamente; todavía no equivale a una versión firmada de producción.</p>
 <p><a href="https://github.com/alejandrofrigo/IAO/actions/workflows/android-edge-client.yml" target="_blank" rel="noopener noreferrer">Consultar compilación y artefacto Android</a></p>
 </section>
+<section class="panel" id="hostless-node">
+<h2>Nodo digital local IAOGPT</h2>
+<p>Este navegador puede conservar una cola local sin API ni servidor, trabajar sin conexión y compartir anuncios entre pestañas abiertas del mismo origen. No requiere instalar un host.</p>
+<p><strong>Estado:</strong> <span id="hostless-status" role="status">Inicializando almacenamiento local…</span></p>
+<p><strong>Elementos locales:</strong> <span id="hostless-count">0</span></p>
+<label for="hostless-input">Guardar una tarea local (no se envía a ningún servidor)</label>
+<textarea id="hostless-input" rows="2" maxlength="262144" placeholder="Escribe una nota o tarea local…"></textarea>
+<button id="hostless-add" type="button">Guardar y anunciar a otras pestañas</button>
+<small>Alcance actual: persistencia en este navegador e intercambio entre pestañas del mismo origen. No ejecuta inferencia IA ni ofrece cómputo 24/7; la conexión WebRTC entre dispositivos y el consenso remoto requieren una capa P2P adicional.</small>
+</section>
 <section class="panel">
 <div id="messages" aria-live="polite"></div>
 <label for="agent-profile" id="agent-profile-label" hidden>Agente IAO (solo operador con teléfono autorizado)</label>
@@ -69,6 +79,7 @@ button:disabled{opacity:.5}
 </section>
 </main>
 <script src="./api-config.js"></script>
+<script src="./hostless-node.js" defer></script>
 <script>
 (() => {
   const statusEl = document.querySelector("#status");
