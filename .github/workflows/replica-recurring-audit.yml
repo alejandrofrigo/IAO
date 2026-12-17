@@ -23,6 +23,9 @@ on:
       - "omega/peer_rotation.py"
       - "omega/replica_server.py"
       - "tests/test_peer_rotation.py"
+      - "omega/peer_gossip_supervisor.py"
+      - "omega/runtime_supervisor.py"
+      - "tests/test_peer_gossip_supervisor.py"
       - ".github/workflows/replica-recurring-audit.yml"
   schedule:
     - cron: "*/15 * * * *"
