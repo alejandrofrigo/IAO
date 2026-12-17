@@ -237,10 +237,10 @@ def post_json_https(
                 path = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
                 host = parsed.hostname if (parsed.port or 443) == 443 else f"{parsed.hostname}:{parsed.port}"
                 headers = (
-                    f"POST {path} HTTP/1.1\\r\\nHost: {host}\\r\\n"
-                    "Content-Type: application/json\\r\\nAccept: application/json\\r\\n"
-                    f"Content-Length: {len(body)}\\r\\nConnection: close\\r\\n"
-                    "User-Agent: IAOGPT-Replica-Gossip/1\\r\\n\\r\\n"
+                    f"POST {path} HTTP/1.1\r\nHost: {host}\r\n"
+                    "Content-Type: application/json\r\nAccept: application/json\r\n"
+                    f"Content-Length: {len(body)}\r\nConnection: close\r\n"
+                    "User-Agent: IAOGPT-Replica-Gossip/1\r\n\r\n"
                 ).encode("ascii")
                 conn.sendall(headers + body)
                 response = http.client.HTTPResponse(conn)
