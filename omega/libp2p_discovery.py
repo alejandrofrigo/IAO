@@ -123,7 +123,16 @@ def _peer_record(peer_id: Any, addrs: Any) -> dict[str, Any] | None:
     multiaddrs = []
     if isinstance(addrs, (list, tuple)):
         for addr in addrs[:16]:
-            value = str(addr)
+            # A peer may advertise an address that is syntactically present in
+            # the peerstore but cannot be rendered (for example wildcard SNI
+            # in a libp2p.direct multiaddr). Isolate that record and continue:
+            # one malformed address must not hide valid alternatives.
+            try:
+                value = str(addr)
+            except (TypeError, ValueError, UnicodeError):
+                continue
+            except Exception:
+                continue
             if value.startswith("/") and len(value) <= 512 and all(
                 32 < ord(char) < 127 for char in value
             ):

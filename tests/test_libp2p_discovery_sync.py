@@ -29,3 +29,35 @@ def test_discover_sync_forwards_timeout_inside_coroutine(monkeypatch):
 
     assert result == {"status": "DISCOVERY_COMPLETED"}
     assert observed == {"bootstrap_addrs": bootstrap, "timeout": 42.0}
+
+
+def test_peer_record_skips_unserializable_multiaddr_and_keeps_valid_alternative():
+    class BinaryParseError(Exception):
+        pass
+
+    class BrokenMultiaddr:
+        def __str__(self):
+            raise BinaryParseError("wildcard SNI cannot be encoded")
+
+    class ValidMultiaddr:
+        def __str__(self):
+            return "/ip4/203.0.113.10/tcp/4001"
+
+    peer_id = SimpleNamespace(pretty=lambda: "12D3KooWValidPeerIdentity123456789")
+    record = libp2p_discovery._peer_record(
+        peer_id, [BrokenMultiaddr(), ValidMultiaddr()]
+    )
+
+    assert record is not None
+    assert record["multiaddrs"] == ["/ip4/203.0.113.10/tcp/4001"]
+    assert record["status"] == "DISCOVERED_UNVERIFIED"
+    assert record["granted_capabilities"] == []
+
+
+def test_peer_record_discards_peer_when_all_multiaddrs_are_unserializable():
+    class BrokenMultiaddr:
+        def __str__(self):
+            raise ValueError("invalid multiaddr encoding")
+
+    peer_id = SimpleNamespace(pretty=lambda: "12D3KooWValidPeerIdentity123456789")
+    assert libp2p_discovery._peer_record(peer_id, [BrokenMultiaddr()]) is None
