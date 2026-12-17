@@ -76,7 +76,19 @@ class SQLiteConsensusVoter:
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         db.row_factory = sqlite3.Row
-        db.execute("PRAGMA journal_mode=WAL")
+        # Multiple independent processes may open a brand-new voter DB at
+        # the same time. journal_mode changes take a schema lock, so retry
+        # SQLITE_BUSY here instead of failing the first process during startup.
+        for attempt in range(40):
+            try:
+                db.execute("PRAGMA journal_mode=WAL")
+                break
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() or attempt == 39:
+                    db.close()
+                    raise
+                time.sleep(0.025 * (attempt + 1))
+        db.execute("PRAGMA busy_timeout=30000")
         db.execute("PRAGMA synchronous=FULL")
         db.execute("PRAGMA foreign_keys=ON")
         return db
