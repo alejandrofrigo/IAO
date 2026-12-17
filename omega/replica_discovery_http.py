@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-from omega.replica_discovery import discover_from_sources, verify_audit_attestation, validate_endpoint
+from omega.replica_discovery import discover_from_sources, verify_audit_attestation
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 DEFAULT_TIMEOUT_SECONDS = 8
