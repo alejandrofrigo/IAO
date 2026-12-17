@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from contextlib import contextmanager
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -55,10 +56,12 @@ class PeerGossipSupervisor:
         self.rotation = PeerRotation(now_ms=now_ms)
         self._restore()
 
-    def _db(self) -> sqlite3.Connection:
+    @contextmanager
+    def _db(self):
         db = sqlite3.connect(self.db_path, timeout=30)
-        db.execute("PRAGMA journal_mode=WAL")
-        db.execute("PRAGMA synchronous=FULL")
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
         db.execute("""CREATE TABLE IF NOT EXISTS peers (
             peer_id TEXT PRIMARY KEY, record_json BLOB NOT NULL,
             score REAL NOT NULL, sources_json BLOB NOT NULL,
@@ -73,13 +76,15 @@ class PeerGossipSupervisor:
             peer_id TEXT NOT NULL, endpoint TEXT NOT NULL, available INTEGER NOT NULL,
             result TEXT NOT NULL, retention_until INTEGER
         )""")
-        db.execute("""CREATE TABLE IF NOT EXISTS supervisor_runs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, started_at INTEGER NOT NULL,
-            completed_at INTEGER NOT NULL, result TEXT NOT NULL,
-            discovered INTEGER NOT NULL, audited INTEGER NOT NULL,
-            verified INTEGER NOT NULL, report_json BLOB NOT NULL
-        )""")
-        return db
+            db.execute("""CREATE TABLE IF NOT EXISTS supervisor_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, started_at INTEGER NOT NULL,
+                completed_at INTEGER NOT NULL, result TEXT NOT NULL,
+                discovered INTEGER NOT NULL, audited INTEGER NOT NULL,
+                verified INTEGER NOT NULL, report_json BLOB NOT NULL
+            )""")
+            yield db
+        finally:
+            db.close()
 
     def _restore(self) -> None:
         with self._db() as db:
