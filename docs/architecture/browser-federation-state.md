@@ -23,9 +23,9 @@ No relay URL is bundled or implied. Remote peer IDs must currently be exchanged 
 ## Security and delivery semantics
 
 - Ed25519 identity is generated in the browser and the non-extractable CryptoKeyPair is stored in IndexedDB. Peer ID is SHA-256 of the raw public-key encoding.
-- Signed hello binds protocol, peer ID, random challenge and issue time. Every data envelope is signed; receiver checks key-to-peer-ID binding, signature, size and message ID.
-- Sender persists each message before transmission. Reconnect replays the outbox; receiver deduplicates message IDs in its live process and returns an acknowledgement; sender removes acknowledged items.
-- This is **at-least-once transport with receiver-side in-memory deduplication**, not exactly-once durable application processing. Durable deduplication and signed acknowledgement verification are required before production.
+- Each peer sends a signed hello binding protocol, peer ID, random challenge and issue time. Data and ACK frames are rejected until that peer's signed hello has been verified on the channel. This is mutual proof of possession, not a certificate from a global authority.
+- Every data envelope is signed; receiver checks key-to-peer-ID binding, signature, size and message ID. Sender persists each message before transmission. Reconnect replays the outbox; receiver stores seen IDs in IndexedDB before acknowledging; sender validates the signed ACK against the peer ID before removing the outbox item.
+- Delivery remains **at-least-once transport**. Durable receiver deduplication prevents repeat callback delivery after a successful IndexedDB write, but it does not make arbitrary application side effects exactly-once; applications must make processing idempotent and handle a crash between callback side effects and ACK.
 - Application messages are data only. This module does not execute remote code, grant capabilities, or treat discovery as consent.
 
 ## Replication and rehydration
