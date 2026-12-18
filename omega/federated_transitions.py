@@ -167,8 +167,7 @@ class SQLiteFederationTransitionLedger:
         elif kind == "revocation":
             valid = (epoch == current["epoch"]
                      and rev_epoch == current["revocationEpoch"] + 1
-                     and set(new_members).issubset(set(current["members"]))
-                     and set(current["members"]) - set(new_members)
+                     and (set(current["members"]) - set(new_members))
                          .issubset(set(revoked) - set(current["revoked"]))
                      and set(revoked) > set(current["revoked"]))
         else:
