@@ -82,7 +82,25 @@ def _federated_claim(now, ledger_path, current=True):
             return [sign_retention_receipt(replica_peer_id=peer,task_id="task-x",
                 checkpoint_digest=digest,fencing_token=8,retained_until_ms=now+50000,private_key=key)
                 for peer,key in replicas.items()]
-        def commit_checkpoint(self,signed,checkpoint,receipts): self.commits+=1; return True
+        def commit_checkpoint(self,signed,checkpoint,receipts):
+            self.commits += 1
+            body = {
+                "kind": "checkpoint-commit-certificate", "taskId": "task-x",
+                "holderPeerId": "holder", "epoch": 2, "fencingToken": 8,
+                "revocationEpoch": 9, "checkpointDigest": checkpoint["body"]["stateDigest"],
+                "sequence": checkpoint["body"]["sequence"],
+            }
+            votes = []
+            for peer, key in members.items():
+                vote_body = dict(body, kind="checkpoint-commit-vote", membershipPeerId=peer)
+                votes.append({
+                    "peerId": peer, "publicKey": public_key_b64(key),
+                    "signedVote": {
+                        "body": vote_body, "publicKey": public_key_b64(key),
+                        "signature": base64.b64encode(key.sign(canonical_json(vote_body))).decode(),
+                    },
+                })
+            return {"body": body, "votes": votes}
         def release(self,signed): self.releases+=1; return True
     class Executor:
         calls=0
