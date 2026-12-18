@@ -1,0 +1,46 @@
+name: IAOGPT independent replica HTTP recovery E2E
+
+on:
+  push:
+    branches:
+      - feat/persistent-replica-node
+  pull_request:
+    paths:
+      - "omega/replica_server.py"
+      - "apps/replica/**"
+      - "web/hostless-replica-http-adapter.js"
+      - "web/hostless-replicated-store.js"
+      - "tests/replica-http-recovery-e2e.mjs"
+      - ".github/workflows/replica-http-e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  independent-replicas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install API and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+          npm install --no-save fake-indexeddb
+      - name: Run two-process replica and browser-store recovery test
+        run: node tests/replica-http-recovery-e2e.mjs
+      - name: Upload recovery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-independent-replica-recovery
+          path: artifacts/replica-recovery/
+          if-no-files-found: ignore

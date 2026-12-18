@@ -111,6 +111,11 @@
       const { from, payload } = msg;
       if (!payload || typeof payload.kind !== "string") return;
       let pc = this.peers.get(from);
+      if (pc && (pc.connectionState === "closed" || pc.connectionState === "failed" || pc.signalingState === "closed")) {
+        this.peers.delete(from);
+        this.authenticatedPeers.delete(from);
+        pc = null;
+      }
       if (!pc) pc = this.createPeer(from, false);
       if (payload.kind === "offer") {
         await pc.setRemoteDescription(payload.description);
@@ -139,7 +144,13 @@
       pc.onicecandidate = event => {
         if (event.candidate) this.broadcastSignal(peerId, { kind: "ice", candidate: event.candidate });
       };
-      pc.onconnectionstatechange = () => this.onStatus({ state: pc.connectionState, peerId });
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "closed" || pc.connectionState === "failed") {
+          this.authenticatedPeers.delete(peerId);
+          if (this.peers.get(peerId) === pc) this.peers.delete(peerId);
+        }
+        this.onStatus({ state: pc.connectionState, peerId });
+      };
       pc.ondatachannel = event => this.bindChannel(peerId, event.channel);
       if (initiator) this.bindChannel(peerId, pc.createDataChannel("iaogpt-v1", { ordered: true }));
       return pc;
@@ -194,9 +205,8 @@
         const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
         if (await digest(msg.publicKey) !== peerId ||
             !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
-        const alreadySeen = await this.hasSeen(msg.body.id);
-        if (!alreadySeen) {
-          await this.storeRequest(SEEN, "put", { id: msg.body.id, peerId, receivedAt: Date.now() });
+        const claimed = await this.claimSeen(msg.body.id, peerId);
+        if (claimed) {
           this.seenMemory.add(msg.body.id);
           this.onMessage({ ...msg.body, peerId });
         }
@@ -244,12 +254,23 @@
     }
     async putOutbox(row) { return this.storeRequest(STORE, "put", row); }
     async deleteOutbox(id) { return this.storeRequest(STORE, "delete", id); }
-    async hasSeen(id) {
+    async claimSeen(id, peerId) {
       return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(SEEN, "readonly");
-        const req = tx.objectStore(SEEN).get(id);
-        req.onsuccess = () => resolve(Boolean(req.result));
-        req.onerror = () => reject(req.error);
+        const tx = this.db.transaction(SEEN, "readwrite");
+        const req = tx.objectStore(SEEN).add({ id, peerId, receivedAt: Date.now() });
+        let duplicate = false;
+        req.onerror = event => {
+          if (req.error && req.error.name === "ConstraintError") {
+            duplicate = true;
+            event.preventDefault();
+            event.stopPropagation();
+          } else {
+            reject(req.error || new Error("SEEN_CLAIM_FAILED"));
+          }
+        };
+        tx.oncomplete = () => resolve(!duplicate);
+        tx.onabort = () => duplicate ? resolve(false) : reject(tx.error || new Error("SEEN_CLAIM_ABORTED"));
+        tx.onerror = () => {};
       });
     }
     async allOutbox() {
