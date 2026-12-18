@@ -71,3 +71,42 @@ def test_independent_processes_cannot_double_vote_from_shared_voter_database(tmp
     results = [output.get(timeout=3) for _ in processes]
     assert sum(result[0] == "ok" for result in results) == 1
     assert sum(result == ("rejected", "CONSENSUS_DOUBLE_VOTE_REFUSED") for result in results) == 1
+
+
+def test_phase_vote_is_durable_scoped_and_rejects_equivocation(tmp_path):
+    key = Ed25519PrivateKey.generate()
+    path = tmp_path / "phase-voter.sqlite3"
+    voter = SQLiteConsensusVoter(path, peer_id="peer-a", private_key=key)
+    digest = "a" * 64
+    first = voter.cast_phase_vote(epoch=2, height=5, view=1, phase="PREVOTE",
+                                  task_id="task-1", proposal_digest=digest,
+                                  membership_peer_id="peer-a")
+    restarted = SQLiteConsensusVoter(path, peer_id="peer-a", private_key=key)
+    assert restarted.cast_phase_vote(epoch=2, height=5, view=1, phase="PREVOTE",
+                                     task_id="task-1", proposal_digest=digest,
+                                     membership_peer_id="peer-a") == first
+    with pytest.raises(DurableVoteLockError, match="PHASE_LOCK_CONFLICT"):
+        restarted.cast_phase_vote(epoch=2, height=5, view=2, phase="PREVOTE",
+                                  task_id="task-1", proposal_digest="b" * 64,
+                                  membership_peer_id="peer-a")
+    second = restarted.cast_phase_vote(epoch=2, height=5, view=1, phase="PRECOMMIT",
+                                       task_id="task-1", proposal_digest=digest,
+                                       membership_peer_id="peer-a")
+    assert second["body"]["phase"] == "PRECOMMIT"
+
+
+def test_phase_vote_rejects_epoch_rollback_and_malformed_digest(tmp_path):
+    key = Ed25519PrivateKey.generate()
+    voter = SQLiteConsensusVoter(tmp_path / "phase-voter.sqlite3",
+                                 peer_id="peer-a", private_key=key)
+    voter.cast_phase_vote(epoch=3, height=1, view=0, phase="PREVOTE",
+                          task_id="task-1", proposal_digest="c" * 64,
+                          membership_peer_id="peer-a")
+    with pytest.raises(DurableVoteLockError, match="EPOCH_ROLLBACK"):
+        voter.cast_phase_vote(epoch=2, height=2, view=0, phase="PREVOTE",
+                              task_id="task-1", proposal_digest="d" * 64,
+                              membership_peer_id="peer-a")
+    with pytest.raises(DurableVoteLockError, match="DIGEST_INVALID"):
+        voter.cast_phase_vote(epoch=3, height=2, view=0, phase="PREVOTE",
+                              task_id="task-1", proposal_digest="not-a-digest",
+                              membership_peer_id="peer-a")

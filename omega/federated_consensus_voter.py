@@ -71,6 +71,24 @@ class SQLiteConsensusVoter:
                     created_at_ms INTEGER NOT NULL,
                     PRIMARY KEY(epoch, round, task_id)
                 );
+                CREATE TABLE IF NOT EXISTS phase_votes (
+                    epoch INTEGER NOT NULL,
+                    height INTEGER NOT NULL,
+                    view INTEGER NOT NULL,
+                    phase TEXT NOT NULL CHECK(phase IN ('PREVOTE','PRECOMMIT')),
+                    task_id TEXT NOT NULL,
+                    proposal_digest TEXT NOT NULL,
+                    signed_vote TEXT NOT NULL,
+                    created_at_ms INTEGER NOT NULL,
+                    PRIMARY KEY(epoch,height,view,phase,task_id)
+                );
+                CREATE TABLE IF NOT EXISTS phase_task_locks (
+                    task_id TEXT NOT NULL,
+                    height INTEGER NOT NULL,
+                    locked_view INTEGER NOT NULL,
+                    proposal_digest TEXT NOT NULL,
+                    PRIMARY KEY(task_id,height)
+                );
             """)
 
     def _connect(self) -> sqlite3.Connection:
@@ -184,3 +202,84 @@ class SQLiteConsensusVoter:
                 "SELECT highest_epoch,revocation_epoch FROM voter_state WHERE singleton=1"
             ).fetchone()
         return {"highest_epoch": row["highest_epoch"], "revocation_epoch": row["revocation_epoch"]}
+
+
+    def cast_phase_vote(
+        self, *, epoch: int, height: int, view: int, phase: str,
+        task_id: str, proposal_digest: str, membership_peer_id: str,
+    ) -> dict[str, Any]:
+        """Durably sign one phase vote; retries are idempotent and equivocation fails closed.
+
+        This method deliberately does not unlock an existing task/height lock.
+        A verified view-change/lock certificate transition is required before
+        a different digest can be accepted by a future consensus driver.
+        """
+        counters = (epoch, height, view)
+        if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in counters):
+            raise DurableVoteLockError("CONSENSUS_PHASE_COUNTER_INVALID")
+        if epoch < 1 or height < 1 or phase not in {"PREVOTE", "PRECOMMIT"}:
+            raise DurableVoteLockError("CONSENSUS_PHASE_FIELDS_INVALID")
+        if not task_id or membership_peer_id != self.peer_id:
+            raise DurableVoteLockError("CONSENSUS_PHASE_SUBJECT_INVALID")
+        if not isinstance(proposal_digest, str) or len(proposal_digest) != 64:
+            raise DurableVoteLockError("CONSENSUS_PHASE_DIGEST_INVALID")
+        try:
+            int(proposal_digest, 16)
+        except ValueError as exc:
+            raise DurableVoteLockError("CONSENSUS_PHASE_DIGEST_INVALID") from exc
+        body = {
+            "kind": "consensus-vote", "epoch": epoch, "peerId": self.peer_id,
+            "height": height, "view": view, "phase": phase,
+            "proposalDigest": proposal_digest,
+        }
+        envelope = {
+            "body": body, "publicKey": self.public_key,
+            "signature": base64.b64encode(self.private_key.sign(canonical_json(body))).decode("ascii"),
+        }
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            state = db.execute(
+                "SELECT highest_epoch,revocation_epoch FROM voter_state WHERE singleton=1"
+            ).fetchone()
+            if epoch < state["highest_epoch"]:
+                db.rollback()
+                raise DurableVoteLockError("CONSENSUS_EPOCH_ROLLBACK")
+            lock = db.execute(
+                "SELECT locked_view,proposal_digest FROM phase_task_locks WHERE task_id=? AND height=?",
+                (task_id, height),
+            ).fetchone()
+            if lock is not None and lock["proposal_digest"] != proposal_digest:
+                db.rollback()
+                raise DurableVoteLockError("CONSENSUS_PHASE_LOCK_CONFLICT")
+            prior = db.execute(
+                """SELECT signed_vote FROM phase_votes
+                   WHERE epoch=? AND height=? AND view=? AND phase=? AND task_id=?""",
+                (epoch, height, view, phase, task_id),
+            ).fetchone()
+            if prior is not None:
+                saved = json.loads(prior["signed_vote"])
+                if saved["body"]["proposalDigest"] != proposal_digest:
+                    db.rollback()
+                    raise DurableVoteLockError("CONSENSUS_PHASE_DOUBLE_VOTE_REFUSED")
+                db.commit()
+                return saved
+            if lock is None:
+                db.execute(
+                    "INSERT INTO phase_task_locks VALUES (?,?,?,?)",
+                    (task_id, height, view, proposal_digest),
+                )
+            elif view < lock["locked_view"]:
+                db.rollback()
+                raise DurableVoteLockError("CONSENSUS_PHASE_VIEW_ROLLBACK")
+            db.execute(
+                "INSERT INTO phase_votes VALUES (?,?,?,?,?,?,?,?)",
+                (epoch, height, view, phase, task_id, proposal_digest,
+                 json.dumps(envelope, sort_keys=True, separators=(",", ":")),
+                 int(time.time() * 1000)),
+            )
+            db.execute(
+                "UPDATE voter_state SET highest_epoch=? WHERE singleton=1",
+                (max(epoch, state["highest_epoch"]),),
+            )
+            db.commit()
+            return envelope
