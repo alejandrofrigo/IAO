@@ -436,6 +436,32 @@ def _validate_promotion_attestation(attestation: Any, remote: dict[str, Any]) ->
     return body
 
 
+def _verify_transition_gossip_document(document: Any, remote: dict[str, Any]) -> dict[str, Any]:
+    required = {"type", "sender_node_id", "sender_public_key", "issued_at",
+                "nonce", "certificate", "signature"}
+    if not isinstance(document, dict) or set(document) != required:
+        raise ValueError("P2P_TRANSITION_GOSSIP_DOCUMENT_INVALID")
+    body = {k: v for k, v in document.items() if k != "signature"}
+    if (body["type"] != "federation.transition.gossip"
+            or body["sender_node_id"] != remote.get("node_id")
+            or body["sender_public_key"] != remote.get("public_key")
+            or not isinstance(body["issued_at"], (int, float))
+            or isinstance(body["issued_at"], bool)
+            or abs(time.time() - float(body["issued_at"])) > MAX_CLOCK_SKEW
+            or not isinstance(body["nonce"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])
+            or not isinstance(body["certificate"], dict)
+            or not isinstance(document["signature"], str)):
+        raise ValueError("P2P_TRANSITION_GOSSIP_BINDING_INVALID")
+    try:
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(body["sender_public_key"])).verify(
+            bytes.fromhex(document["signature"]), DOMAIN + _canonical(body),
+        )
+    except Exception as exc:
+        raise ValueError("P2P_TRANSITION_GOSSIP_SIGNATURE_INVALID") from exc
+    return body
+
+
 def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         capabilities: list[str], *, consent: bool = False,
                         reasoning_handler: ReasoningHandler | None = None,
@@ -443,7 +469,8 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         replication_registry: Any | None = None,
                         promotion_inbox: str | Path | None = None,
                         install_grant_store: Any | None = None,
-                        install_state_dir: str | Path | None = None):
+                        install_state_dir: str | Path | None = None,
+                        transition_ledger: Any | None = None):
     """Build the inbound handler; callers register it with host.set_stream_handler."""
     local_capabilities = _validated_capabilities(capabilities)
 
@@ -473,6 +500,27 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 if str(exc) == "P2P_STREAM_EOF":
                     return
                 raise
+            if request.get("type") == "federation.transition.gossip":
+                if ("federation.transition.gossip" not in negotiated
+                        or "federation.transition.gossip" not in local_capabilities
+                        or transition_ledger is None):
+                    await _write_frame(stream, {"type": "error", "code": "P2P_TRANSITION_GOSSIP_UNAVAILABLE"})
+                    return
+                gossip = _verify_transition_gossip_document(request, remote)
+                applied = transition_ledger.apply(gossip["certificate"])
+                node_id, public_key = _node_identity(key)
+                acknowledgement = _sign_document(key, {
+                    "type": "federation.transition.ack",
+                    "sequence": applied["sequence"],
+                    "digest": applied["digest"],
+                    "node_id": node_id,
+                    "public_key": public_key,
+                    "remote_node_id": remote["node_id"],
+                    "timestamp": time.time(),
+                    "nonce": secrets.token_hex(32),
+                })
+                await _write_frame(stream, acknowledgement)
+                return
             if request.get("type") == "release.status":
                 request_id = request.get("request_id")
                 if not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f]{32}", request_id):
@@ -777,7 +825,8 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
                       replication_registry: Any | None = None,
                       promotion_inbox: str | Path | None = None,
                       install_grant_store: Any | None = None,
-                      install_state_dir: str | Path | None = None) -> None:
+                      install_state_dir: str | Path | None = None,
+                      transition_ledger: Any | None = None) -> None:
     """Register /iao/federation/1.0.0 on a running libp2p host."""
     host.set_stream_handler(
         PROTOCOL_ID,
@@ -789,8 +838,62 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
             promotion_inbox=promotion_inbox,
             install_grant_store=install_grant_store,
             install_state_dir=install_state_dir,
+            transition_ledger=transition_ledger,
         ),
     )
+
+
+async def publish_federation_transition(
+    host: Any, peer_id: Any, key: Ed25519PrivateKey,
+    capabilities: list[str], certificate: dict[str, Any], *,
+    consent: bool = False,
+) -> dict[str, Any]:
+    """Gossip a BFT-certified transition over a mutually authenticated libp2p stream."""
+    if not isinstance(certificate, dict):
+        raise ValueError("P2P_TRANSITION_CERTIFICATE_REQUIRED")
+    stream, remote = await open_verified_stream(
+        host, peer_id, key, capabilities, consent=consent,
+    )
+    try:
+        capability = "federation.transition.gossip"
+        if capability not in remote["negotiated_capabilities"]:
+            raise ValueError("P2P_TRANSITION_GOSSIP_NOT_NEGOTIATED")
+        node_id, public_key = _node_identity(key)
+        body = {
+            "type": "federation.transition.gossip",
+            "sender_node_id": node_id,
+            "sender_public_key": public_key,
+            "issued_at": time.time(),
+            "nonce": secrets.token_hex(32),
+            "certificate": certificate,
+        }
+        document = dict(body, signature=key.sign(DOMAIN + _canonical(body)).hex())
+        await _write_frame(stream, document)
+        response = await _read_frame(stream)
+        if response.get("type") != "federation.transition.ack":
+            raise ValueError(str(response.get("code", "P2P_TRANSITION_GOSSIP_REJECTED")))
+        ack = {k: v for k, v in response.items() if k != "signature"}
+        if (ack.get("node_id") != remote["node_id"]
+                or ack.get("public_key") != remote["public_key"]
+                or ack.get("remote_node_id") != node_id
+                or not isinstance(ack.get("sequence"), int)
+                or not isinstance(ack.get("digest"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", ack["digest"])
+                or not isinstance(ack.get("timestamp"), (int, float))
+                or abs(time.time() - float(ack["timestamp"])) > MAX_CLOCK_SKEW
+                or not isinstance(ack.get("nonce"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", ack["nonce"])
+                or not isinstance(response.get("signature"), str)):
+            raise ValueError("P2P_TRANSITION_ACK_BINDING_INVALID")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(remote["public_key"])).verify(
+            bytes.fromhex(response["signature"]), DOMAIN + _canonical(ack),
+        )
+        return {"remote": remote, "acknowledgement": ack}
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
 
 
 async def submit_resource_offer(
