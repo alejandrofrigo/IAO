@@ -33,8 +33,8 @@ def _lease_heartbeat_interval(lease_seconds: float) -> float:
 class TaskWorker:
     def __init__(
         self,
-        store: Store,
-        registry: ToolRegistry,
+        store: Store | None,
+        registry: ToolRegistry | None,
         worker_id: str | None = None,
         *,
         lease_seconds: int = 60,
@@ -46,7 +46,13 @@ class TaskWorker:
         max_concurrency: int = 8,
         scale_up_after: int = 3,
         idle_down_after: int = 10,
+        federated_worker: Any = None,
     ) -> None:
+        if store is None and federated_worker is None:
+            raise ValueError('WORKER_BACKEND_REQUIRED')
+        if federated_worker is None and registry is None:
+            raise ValueError('LOCAL_TOOL_REGISTRY_REQUIRED')
+        self.federated_worker = federated_worker
         self.store = store
         self.registry = registry
         self.operator_identity_authority = operator_identity_authority
@@ -67,6 +73,10 @@ class TaskWorker:
         self._stop.set()
 
     def run_once(self) -> bool:
+        if self.federated_worker is not None:
+            return self.federated_worker.run_once()
+        if self.store is None:
+            raise RuntimeError('LOCAL_STORE_UNAVAILABLE')
         task = self.store.claim_next_task(
             self.worker_id, lease_seconds=self.lease_seconds
         )
@@ -492,6 +502,17 @@ class TaskWorker:
 
     def run_forever(self) -> None:
         """Run independent claims concurrently and adapt to sustained backlog."""
+        if self.federated_worker is not None:
+            while not self._stop.is_set():
+                try:
+                    self.run_once()
+                except Exception:
+                    # Federated backend errors fail closed; retry after poll interval.
+                    pass
+                self._stop.wait(self.poll_seconds)
+            return
+        if self.store is None:
+            raise RuntimeError("LOCAL_STORE_UNAVAILABLE")
         active: set[Future[bool]] = set()
         busy_streak = idle_streak = 0
         with ThreadPoolExecutor(
