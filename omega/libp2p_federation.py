@@ -59,7 +59,7 @@ def is_public_dialable_multiaddr(value: Any, *, expected_peer_id: str | None = N
     if not value.startswith("/") or value.endswith("/") or "//" in value:
         return False
     parts = value[1:].split("/")
-    if len(parts) < 4 or any(not atom for atom in parts):
+    if len(parts) < 2 or any(not atom for atom in parts):
         return False
 
     if "p2p" in parts:
@@ -71,6 +71,8 @@ def is_public_dialable_multiaddr(value: Any, *, expected_peer_id: str | None = N
         parts = parts[:-2]
     host_protocol, host = parts[0], parts[1]
     if host_protocol in {"ip4", "ip6"}:
+        if len(parts) < 4:
+            return False
         try:
             address = ipaddress.ip_address(host)
         except ValueError:
@@ -78,6 +80,8 @@ def is_public_dialable_multiaddr(value: Any, *, expected_peer_id: str | None = N
         if not address.is_global:
             return False
     elif host_protocol in {"dns", "dns4", "dns6", "dnsaddr"}:
+        if len(parts) < 4:
+            return False
         hostname = host.lower().rstrip(".")
         labels = hostname.split(".")
         if (len(labels) < 2 or any(not label for label in labels)
