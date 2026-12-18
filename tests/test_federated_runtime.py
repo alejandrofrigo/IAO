@@ -146,4 +146,4 @@ def test_federated_worker_rejects_boolean_commit_ack(tmp_path):
         worker.run_once()
     assert executor.calls==1
     assert backend.prepared==1
-    assert backend.commits==1
+    assert backend.commits==0
