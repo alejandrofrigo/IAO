@@ -69,7 +69,9 @@ def test_membership_removal_tombstones_identity_and_prevents_reuse(tmp_path):
 
 def test_revocation_transition_requires_new_epoch_and_quorum(tmp_path):
     keys, members, ledger = _fixture(tmp_path)
+    replacement = Ed25519PrivateKey.generate()
     reduced = {k: v for k, v in members.items() if k != "v3"}
+    reduced["v4"] = public_key_b64(replacement)
     cert = _cert(keys, members, ledger.state(), kind="revocation",
                  new_members=reduced, revoked=["v3"])
     applied = ledger.apply(cert)
