@@ -11,7 +11,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 from typing import Any
-from omega.federated_execution import ContractError, canonical_json
+from omega.federated_execution import ContractError, canonical_json, verify_checkpoint, verify_lease
 
 class DurableFencingError(ContractError):
     """A verified fencing certificate conflicts with durable local state."""
@@ -175,7 +175,9 @@ class SQLiteDurableFencingAuthority:
                                      signed_checkpoint: dict[str, Any],
                                      content: bytes, receipts: list[dict[str, Any]],
                                      commit_certificate: dict[str, Any],
-                                     epoch: int, revocation_epoch: int) -> dict[str, Any]:
+                                     epoch: int, revocation_epoch: int,
+                                     issuer_public_key: str, holder_public_key: str,
+                                     now_ms: int | None = None) -> dict[str, Any]:
         """Atomically persist checkpoint bytes, signed evidence and fencing snapshot.
 
         This is a crash-durable local transaction. The 2f+1 certificate is the
@@ -186,10 +188,18 @@ class SQLiteDurableFencingAuthority:
         if (not isinstance(lease, dict) or not isinstance(checkpoint, dict)
                 or not isinstance(content, bytes) or not isinstance(receipts, list)):
             raise DurableFencingError("ATOMIC_CHECKPOINT_INPUT_INVALID")
-        task_id = lease.get("taskId")
-        holder = lease.get("holderPeerId")
-        token = lease.get("fencingToken")
-        sequence = checkpoint.get("sequence")
+        verified_lease = verify_lease(
+            signed_lease, trusted_issuer_public_key=issuer_public_key,
+            expected_holder_peer_id=lease.get("holderPeerId"), now_ms=now_ms,
+        )
+        verified_checkpoint = verify_checkpoint(
+            signed_checkpoint, holder_public_key=holder_public_key,
+            lease=verified_lease, now_ms=now_ms,
+        )
+        task_id = verified_lease.get("taskId")
+        holder = verified_lease.get("holderPeerId")
+        token = verified_lease.get("fencingToken")
+        sequence = verified_checkpoint.get("sequence")
         digest = hashlib.sha256(content).hexdigest()
         if (not isinstance(task_id, str) or not task_id
                 or checkpoint.get("taskId") != task_id
