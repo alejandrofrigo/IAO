@@ -145,11 +145,12 @@ def test_multiaddr_candidate_validation_accepts_multiple_transports_and_binds_pe
         "/ip4/8.8.8.8/tcp/4001",
         expected_peer_id="12D3KooWPeerA",
     )
-    # Private and DNS addresses are candidates too: overlay, LAN and
-    # split-horizon networks are valid deployment environments.
-    assert is_public_dialable_multiaddr("/ip4/127.0.0.1/tcp/4001")
-    assert is_public_dialable_multiaddr("/ip4/10.0.0.2/tcp/4001")
-    assert is_public_dialable_multiaddr("/dns4/internal.example/tcp/4001")
+    # Loopback, RFC1918 and split-horizon/internal DNS are deliberately
+    # rejected by the public discovery filter to avoid private-network dials.
+    # Local overlay transports must use a separately authorized dial path.
+    assert not is_public_dialable_multiaddr("/ip4/127.0.0.1/tcp/4001")
+    assert not is_public_dialable_multiaddr("/ip4/10.0.0.2/tcp/4001")
+    assert not is_public_dialable_multiaddr("/dns4/internal.example/tcp/4001")
     assert is_public_dialable_multiaddr(
         "/ip4/8.8.8.8/tcp/4001/p2p/12D3KooWPeerA",
         expected_peer_id="12D3KooWPeerA",
