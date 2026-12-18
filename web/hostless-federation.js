@@ -177,7 +177,17 @@
       this.reconnectAttempts.set(peerId, attempt + 1);
       const delay = Math.min(30000, 500 * (2 ** attempt));
       setTimeout(() => {
-        if (this.closed || this.peers.has(peerId)) return;
+        if (this.closed) return;
+        const existing = this.peers.get(peerId);
+        if (existing) {
+          // A DataChannel may close while its RTCPeerConnection remains
+          // `disconnected`; do not mistake that stale transport for a live peer.
+          if (["connected", "connecting", "new"].includes(existing.connectionState)) return;
+          try { existing.close(); } catch (_) {}
+          if (this.peers.get(peerId) === existing) this.peers.delete(peerId);
+          this.authenticatedPeers.delete(peerId);
+          this.pendingIce.delete(peerId);
+        }
         this.connectPeer(peerId).catch(error => {
           this.onStatus({ state: "PEER_RECONNECT_FAILED", peerId, attempt: attempt + 1, reason: error.message });
           this.scheduleReconnect(peerId);
