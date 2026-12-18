@@ -33,7 +33,7 @@ function attachRelay() {
       return;
     }
         if (msg.type === "signal" && room && msg.room === room) {
-      for (const other of rooms.get(room) || []) {
+      for (const [other] of rooms.get(room) || []) {
         if (other !== socket && other.readyState === 1) other.send(JSON.stringify(msg));
       }
     }
