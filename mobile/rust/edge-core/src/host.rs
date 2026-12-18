@@ -1632,6 +1632,15 @@ async fn run_swarm(
                         // take multiple heartbeats to reform; explicit peers receive
                         // signed pulses immediately without requiring a topic mesh/ACK.
                         swarm.behaviour_mut().gossipsub.add_explicit_peer(&peer_id);
+                        // A restarted remote can miss the original subscription
+                        // announcement while it is offline. Re-advertise our topic
+                        // subscription after authenticated reconnection so its
+                        // Subscribed event triggers an immediate fresh signed pulse.
+                        let _ = swarm.behaviour_mut().gossipsub.unsubscribe(&pulse_topic);
+                        match swarm.behaviour_mut().gossipsub.subscribe(&pulse_topic) {
+                            Ok(_) => eprintln!("IAOGPT_PULSE_RESUBSCRIBED peer_id={peer_id}"),
+                            Err(error) => eprintln!("IAOGPT_PULSE_RESUBSCRIBE_FAILED peer_id={peer_id} reason={error}"),
+                        }
                         if let Ok(mut peers) = connected_peer_ids.lock() {
                             let peer = peer_id.to_string();
                             if !peers.contains(&peer) { peers.push(peer); }
