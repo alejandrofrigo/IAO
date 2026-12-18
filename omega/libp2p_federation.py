@@ -45,30 +45,63 @@ ReasoningHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 def is_public_dialable_multiaddr(value: Any, *, expected_peer_id: str | None = None) -> bool:
-    """Validate a peer-address candidate across supported libp2p transports.
+    """Validate a public peer-address candidate across libp2p transports.
 
-    The PeerId may be supplied separately by a signed discovery record; if the
-    multiaddr embeds /p2p, that suffix must be terminal and match the expected
-    identity. This is structural validation only: the libp2p dialer performs
-    protocol parsing/reachability checks and the signed IAOGPT handshake
-    authenticates the remote identity and consent.
+    Peer reports carry the PeerId separately, so the terminal /p2p component is
+    optional here (the dialer appends it before connecting). If present, it must
+    be the final component and match expected_peer_id. This is candidate
+    validation, not a claim that a transport is installed or reachable.
     """
     if (not isinstance(value, str) or not 1 <= len(value) <= 512
-            or value != value.strip() or any(ch.isspace() or ord(ch) < 32 for ch in value)):
+            or value != value.strip()
+            or any(ch.isspace() or ord(ch) < 32 for ch in value)):
         return False
-    if not value.startswith("/") or value.endswith("//"):
+    if not value.startswith("/") or value.endswith("/") or "//" in value:
         return False
-    parts = value.strip("/").split("/")
-    if len(parts) < 2 or any(not atom or "/" in atom for atom in parts):
+    parts = value[1:].split("/")
+    if len(parts) < 4 or any(not atom for atom in parts):
         return False
+
     if "p2p" in parts:
         peer_index = len(parts) - 2
         if parts[peer_index] != "p2p" or not parts[peer_index + 1]:
             return False
         if expected_peer_id is not None and parts[peer_index + 1] != expected_peer_id:
             return False
-    return True
+        parts = parts[:-2]
+    elif expected_peer_id is None:
+        return False
 
+    host_protocol, host = parts[0], parts[1]
+    if host_protocol in {"ip4", "ip6"}:
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            return False
+        if not address.is_global:
+            return False
+    elif host_protocol in {"dns", "dns4", "dns6", "dnsaddr"}:
+        hostname = host.lower().rstrip(".")
+        labels = hostname.split(".")
+        if (len(labels) < 2 or any(not label for label in labels)
+                or hostname in {"localhost", "internal"}
+                or any(label in {"internal", "local", "localhost", "lan", "test"}
+                       for label in labels)):
+            return False
+    elif host_protocol == "onion3":
+        onion_host, separator, onion_port = host.partition(":")
+        if (not separator or len(onion_host) != 56
+                or not re.fullmatch(r"[a-z2-7]{56}", onion_host)
+                or not onion_port.isdigit()
+                or not 1 <= int(onion_port) <= 65535):
+            return False
+    else:
+        return False
+
+    allowed = {"tcp", "udp", "quic", "quic-v1", "tls", "ws", "wss",
+               "http", "https", "webrtc-direct", "p2p-circuit", "sni",
+               "certhash", "webtransport"}
+    return any(atom in allowed for atom in parts[2:])
 
 def _canonical(value: dict[str, Any]) -> bytes:
     return json.dumps(
