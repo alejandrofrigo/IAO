@@ -68,3 +68,62 @@ observed, report the bridge as implemented but externally unconnected.
    supported connector/client.
 4. Send one nonce from ChatGPT to Gemini, then a different nonce from Gemini
    to ChatGPT; verify both inbox receipts and matching message IDs.
+
+
+## Reproducible external round-trip runbook
+
+Prerequisites: a deployed HTTPS base URL (`IAO_BRIDGE_URL`), two independently
+generated tokens already installed in the service secret store, and each
+agent's own token available only to its own authorized client. The examples
+below read tokens from local environment variables; never paste real tokens
+into GitHub, issues, chat transcripts, or shell history.
+
+1. Check service configuration (this is not proof of agent connectivity):
+
+   ```sh
+   curl --fail-with-body --silent --show-error "$IAO_BRIDGE_URL/v1/agent-bridge/health"
+   ```
+
+   Expected: `status= configured` and both agent IDs listed.
+
+2. ChatGPT sends a fresh unique nonce to Gemini:
+
+   ```sh
+   CHATGPT_NONCE="$(python -c 'import uuid; print(uuid.uuid4())')"
+   curl --fail-with-body --silent --show-error \
+     -H "Authorization: Bearer $IAO_CHATGPT_BRIDGE_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d "{\"recipient\":\"gemini\",\"conversation_id\":\"iao-sovereign-live\",\"idempotency_key\":\"chatgpt-$CHATGPT_NONCE\",\"content\":\"IAOGPT bridge probe $CHATGPT_NONCE\"}" \
+     "$IAO_BRIDGE_URL/v1/agent-bridge/messages"
+   ```
+
+3. Gemini independently polls its inbox using only its own token:
+
+   ```sh
+   curl --fail-with-body --silent --show-error \
+     -H "Authorization: Bearer $IAO_GEMINI_BRIDGE_TOKEN" \
+     "$IAO_BRIDGE_URL/v1/agent-bridge/messages?after_id=0&conversation_id=iao-sovereign-live"
+   ```
+
+   Record the exact nonce and `message_id` received. A successful POST alone
+   is not a successful cross-agent delivery.
+
+4. Gemini sends a different fresh nonce addressed to ChatGPT, and ChatGPT
+   polls its own inbox using the same API contract and its own token.
+
+5. Accept the live bridge only if both directions return HTTP 200, each
+   recipient receives the other agent's exact distinct nonce, the sender
+   identities are correct, and message IDs are stable on an idempotent retry.
+   Preserve redacted request/response evidence, timestamps, deployed revision,
+   and endpoint TLS identity. Never preserve bearer values in evidence.
+
+Failure classification:
+- No HTTPS endpoint or DNS/TLS failure: `BLOCKED_NO_PUBLIC_IAO_ENDPOINT`.
+- Health reports fewer than two configured agents: `BLOCKED_AGENT_CREDENTIALS_NOT_PROVISIONED`.
+- One side cannot call the API: `BLOCKED_AGENT_CLIENT_NOT_AUTHORIZED`.
+- POST accepted but recipient inbox does not contain the nonce: `FAIL_MESSAGE_DELIVERY`.
+- Both directions verified: `VERIFIED_BIDIRECTIONAL_AGENT_EXCHANGE`.
+
+Until steps 1-5 run against the deployed service from both independent agent
+clients, status remains `IMPLEMENTED_NOT_EXTERNALLY_CONNECTED`. A CI test with
+test credentials or a local TestClient is not external-connection evidence.
