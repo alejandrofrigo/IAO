@@ -103,3 +103,42 @@ def test_quorum_round_rejects_untrusted_or_tampered_votes(tmp_path):
     unknown = dict(vote, peerId="unknown")
     with pytest.raises(QuorumRoundError, match="NOT_MEMBER"):
         receiver.receive_vote(_body(), unknown)
+
+
+def test_quorum_certificate_applies_to_durable_transition_ledger(tmp_path):
+    from omega.federated_transitions import SQLiteFederationTransitionLedger
+
+    keys, members = _members()
+    ledger = SQLiteFederationTransitionLedger(
+        tmp_path / "transitions.sqlite3", initial_epoch=1,
+        initial_revocation_epoch=0, initial_members=members,
+        fault_tolerance=1,
+    )
+    body = {
+        "protocol": "iaogpt-federation-transition-v1",
+        "kind": "federation-transition",
+        "transitionType": "epoch",
+        "sequence": 1,
+        "previousDigest": ledger.state()["digest"],
+        "epoch": 2,
+        "revocationEpoch": 0,
+        "members": members,
+        "revoked": [],
+    }
+    receiver = SQLiteFederationQuorumRound(
+        tmp_path / "receiver.sqlite3", local_peer_id="validator-0",
+        private_key=keys["validator-0"], members=members, epoch=2,
+        fault_tolerance=1,
+    )
+    receiver.sign_proposal(body)
+    for peer in ("validator-1", "validator-2"):
+        remote = SQLiteFederationQuorumRound(
+            tmp_path / f"{peer}.sqlite3", local_peer_id=peer,
+            private_key=keys[peer], members=members, epoch=2,
+            fault_tolerance=1,
+        )
+        receiver.receive_vote(body, remote.sign_proposal(body))
+
+    applied = ledger.apply(receiver.certificate(body))
+    assert applied["epoch"] == 2
+    assert applied["sequence"] == 1
