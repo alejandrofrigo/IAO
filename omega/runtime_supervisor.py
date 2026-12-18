@@ -1,11 +1,8 @@
-"""Single-container supervisor for the API and its durable task worker.
+"""Supervisor for API, worker and opt-in peer gossip on a shared durable state volume.
 
-The API and worker must share one authorized persistent state volume so they
-use the same SQLite database, identity files, peer store, audit chain and
-heartbeat path. The container runtime or host service manager is responsible
-for restarting this process after host/container failure; GitHub Actions is
-finite validation only. Readiness remains fail-closed if the worker is absent
-or its heartbeat expires.
+The container runtime or host service manager must restart this process after
+host/container failure; GitHub Actions is finite validation only. Readiness
+remains fail-closed when the worker is absent or its heartbeat expires.
 """
 from __future__ import annotations
 
@@ -23,28 +20,27 @@ from threading import Event
 STOP = Event()
 _CHILDREN: list[subprocess.Popen] = []
 
-
 _SENSITIVE_FIELD = re.compile(r"(?:token|secret|password|credential|authorization|api[_-]?key)", re.I)
-_BEARER_VALUE = re.compile(r"(?i)\bBearer\s+[^\s,;]+")
+_BEARER_VALUE = re.compile(r"(?i)\\bBearer\\s+[^\\s,;]+")
 
 
 def _safe_log_value(key: str, value: object) -> str:
     if _SENSITIVE_FIELD.search(key):
         return "[REDACTED]"
-    text = str(value).replace("\r", " ").replace("\n", " ").replace(r"\r", " ").replace(r"\n", " ")
+    text = str(value).replace("\\r", " ").replace("\\n", " ").replace(r"\\r", " ").replace(r"\\n", " ")
     text = _BEARER_VALUE.sub("Bearer [REDACTED]", text)
     return text[:160]
-
-
-def _log(event: str, **fields: object) -> None:
-    safe = " ".join(f"{key}={_safe_log_value(key, value)}" for key, value in fields.items())
-    print(f"IAO_SUPERVISOR {event}" + (f" {safe}" if safe else ""), flush=True)
 
 
 def _next_restart_delay(failures: int, *, base: float = 2.0, maximum: float = 60.0) -> float:
     if failures < 1 or base <= 0 or maximum < base:
         raise ValueError("INVALID_RESTART_BACKOFF")
     return min(maximum, base * (2 ** min(failures - 1, 16)))
+
+
+def _log(event: str, **fields: object) -> None:
+    safe = " ".join(f"{key}={_safe_log_value(key, value)}" for key, value in fields.items())
+    print(f"IAO_SUPERVISOR {event}" + (f" {safe}" if safe else ""), flush=True)
 
 
 def _stop(signum: int, _frame: object) -> None:
@@ -140,6 +136,17 @@ def main() -> int:
     worker_enabled = os.environ.get("IAO_TASK_WORKER_ENABLED", "true").lower() in {
         "1", "true", "yes", "on",
     }
+    peer_gossip_enabled = os.environ.get("IAO_PEER_GOSSIP_ENABLED", "false").lower() in {
+        "1", "true", "yes", "on",
+    }
+    peer_gossip: subprocess.Popen | None = None
+    if peer_gossip_enabled:
+        peer_gossip = subprocess.Popen(
+            [sys.executable, "-m", "omega.peer_gossip_supervisor"],
+            env=os.environ.copy(),
+        )
+        _CHILDREN.append(peer_gossip)
+        _log("PEER_GOSSIP_SUPERVISOR_STARTED", pid=peer_gossip.pid)
     worker: subprocess.Popen | None = None
     if valid and worker_enabled:
         worker = subprocess.Popen(
@@ -151,6 +158,7 @@ def main() -> int:
     else:
         _log("TASK_WORKER_BLOCKED", reason=reason if not valid else "DISABLED_BY_POLICY")
 
+    gossip_backoff = 2.0
     failures = 0
     max_backoff = max(2.0, float(os.environ.get("IAO_WORKER_RESTART_MAX_SECONDS", "60")))
     worker_started_at = time.monotonic() if worker is not None else None
@@ -160,6 +168,17 @@ def main() -> int:
             if api_exit is not None:
                 _log("API_EXITED", exit_code=api_exit)
                 return int(api_exit or 0)
+            if peer_gossip_enabled and peer_gossip is not None and peer_gossip.poll() is not None:
+                gossip_code = peer_gossip.returncode
+                _log("PEER_GOSSIP_SUPERVISOR_EXITED", exit_code=gossip_code, restart_after=gossip_backoff)
+                if STOP.wait(gossip_backoff):
+                    break
+                peer_gossip = subprocess.Popen(
+                    [sys.executable, "-m", "omega.peer_gossip_supervisor"],
+                    env=os.environ.copy(),
+                )
+                _CHILDREN.append(peer_gossip)
+                _log("PEER_GOSSIP_SUPERVISOR_RESTARTED", pid=peer_gossip.pid)
             if worker is not None and worker.poll() is not None:
                 code = worker.returncode
                 if worker_started_at is not None and time.monotonic() - worker_started_at >= 60.0:
