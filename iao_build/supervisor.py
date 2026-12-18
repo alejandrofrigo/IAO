@@ -111,25 +111,41 @@ class Queue:
             return cur.rowcount
 
     def claim(self, owner: str) -> Task | None:
+        # Expire old leases first, then serialize selection + lease assignment
+        # across *all* Queue instances/processes using SQLite's write lock.
         self.recover_expired()
         now = time.time()
         until = now + self.lease_seconds
         with self._lock:
-            row = self.db.execute(
-                "SELECT * FROM tasks WHERE status='queued' ORDER BY created_at LIMIT 1"
-            ).fetchone()
-            if row is None:
-                return None
-            self.db.execute(
-                "UPDATE tasks SET status='running',lease_owner=?,lease_until=?,attempts=attempts+1,updated_at=? WHERE task_id=? AND status='queued'",
-                (owner, until, now, row["task_id"]),
-            )
-            self.db.commit()
-            self._audit("claim", row["task_id"], {"owner": owner})
-            row = self.db.execute("SELECT * FROM tasks WHERE task_id=?", (row["task_id"],)).fetchone()
-            return Task(row["task_id"], row["kind"], json.loads(row["payload"]), row["dedupe_key"],
-                        row["status"], row["lease_owner"], row["lease_until"], row["attempts"],
-                        json.loads(row["checkpoint"]) if row["checkpoint"] else None)
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self.db.execute(
+                    "SELECT * FROM tasks WHERE status='queued' ORDER BY created_at LIMIT 1"
+                ).fetchone()
+                if row is None:
+                    self.db.commit()
+                    return None
+                claimed = self.db.execute(
+                    "UPDATE tasks SET status='running',lease_owner=?,lease_until=?,"
+                    "attempts=attempts+1,updated_at=? WHERE task_id=? AND status='queued'",
+                    (owner, until, now, row["task_id"]),
+                )
+                if claimed.rowcount != 1:
+                    self.db.rollback()
+                    return None
+                self._audit("claim", row["task_id"], {"owner": owner})
+                row = self.db.execute(
+                    "SELECT * FROM tasks WHERE task_id=?", (row["task_id"],)
+                ).fetchone()
+                return Task(
+                    row["task_id"], row["kind"], json.loads(row["payload"]),
+                    row["dedupe_key"], row["status"], row["lease_owner"],
+                    row["lease_until"], row["attempts"],
+                    json.loads(row["checkpoint"]) if row["checkpoint"] else None,
+                )
+            except Exception:
+                self.db.rollback()
+                raise
 
     def heartbeat(self, task_id: str, owner: str) -> bool:
         now = time.time()

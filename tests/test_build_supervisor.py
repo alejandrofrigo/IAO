@@ -35,5 +35,37 @@ class SupervisorTests(unittest.TestCase):
             self.assertTrue(q.finish(task_id, "w", ok=True))
             self.assertEqual(q.metrics()["done"], 1)
 
+
+    def test_two_queue_instances_cannot_claim_the_same_task(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        with tempfile.TemporaryDirectory() as td:
+            path = f"{td}/shared-queue.db"
+            first = Queue(path, lease_seconds=30)
+            second = Queue(path, lease_seconds=30)
+            task_id, created = first.enqueue("self_check", {}, "cross-process-dedupe")
+            self.assertTrue(created)
+            barrier = threading.Barrier(2)
+
+            def claim(queue, worker):
+                barrier.wait(timeout=5)
+                return queue.claim(worker)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = [
+                    pool.submit(claim, first, "worker-a"),
+                    pool.submit(claim, second, "worker-b"),
+                ]
+                claims = [future.result(timeout=10) for future in results]
+
+            successful = [claim for claim in claims if claim is not None]
+            self.assertEqual(len(successful), 1)
+            self.assertEqual(successful[0].task_id, task_id)
+            self.assertIn(successful[0].lease_owner, {"worker-a", "worker-b"})
+            self.assertEqual(first.metrics()["running"], 1)
+            first.db.close()
+            second.db.close()
+
 if __name__ == "__main__":
     unittest.main()
