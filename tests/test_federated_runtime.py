@@ -41,7 +41,7 @@ def test_task_worker_delegates_to_federated_runtime_without_local_store():
     assert worker.run_once() is True
 
 
-def _federated_claim(now, ledger_path, current=True, commit_boolean=False):
+def _federated_claim(now, ledger_path, current=True, commit_boolean=False, tamper_certificate=False):
     from omega.federated_execution import sign_lease
     from omega.federated_runtime import FederatedTaskWorker
     from omega.federated_runtime import sign_consent
@@ -102,7 +102,10 @@ def _federated_claim(now, ledger_path, current=True, commit_boolean=False):
                         "signature": base64.b64encode(key.sign(canonical_json(vote_body))).decode(),
                     },
                 })
-            return {"body": body, "votes": votes}
+            certificate = {"body": body, "votes": votes}
+            if tamper_certificate:
+                certificate["votes"][0]["signedVote"]["body"]["sequence"] += 1
+            return certificate
         def commit_checkpoint(self,signed,checkpoint,receipts,certificate):
             self.commits += 1
             assert certificate["body"]["checkpointDigest"] == checkpoint["body"]["stateDigest"]
@@ -152,3 +155,17 @@ def test_federated_worker_rejects_boolean_commit_ack(tmp_path):
     assert executor.calls==1
     assert backend.prepared==1
     assert backend.commits==0
+
+
+def test_federated_worker_never_persists_checkpoint_with_invalid_bft_certificate(tmp_path):
+    now = int(time.time() * 1000)
+    worker, backend, executor = _federated_claim(
+        now, tmp_path / "fencing-invalid-certificate.sqlite3",
+        tamper_certificate=True,
+    )
+    with pytest.raises(ContractError, match="BFT_COMMIT_QUORUM_NOT_REACHED"):
+        worker.run_once()
+    assert executor.calls == 1
+    assert backend.durable_quorum.latest_checkpoint("task-x") is None
+    with pytest.raises(KeyError, match="FEDERATED_CHECKPOINT_NOT_FOUND"):
+        backend.durable_quorum.checkpoint_content("task-x", 1)
