@@ -10,7 +10,7 @@ def test_accepts_dns_and_quic_peer_addresses():
         expected_peer_id=PEER,
     )
     assert is_public_dialable_multiaddr(
-        f"/ip4/203.0.113.10/udp/4001/quic-v1/p2p/{PEER}",
+        f"/ip4/8.8.8.8/udp/4001/quic-v1/p2p/{PEER}",
         expected_peer_id=PEER,
     )
 
@@ -21,7 +21,7 @@ def test_accepts_onion_and_webrtc_direct_candidates():
         expected_peer_id=PEER,
     )
     assert is_public_dialable_multiaddr(
-        f"/ip4/192.0.2.10/udp/4001/webrtc-direct/p2p/{PEER}",
+        f"/ip4/1.1.1.1/udp/4001/webrtc-direct/p2p/{PEER}",
         expected_peer_id=PEER,
     )
 
@@ -32,4 +32,4 @@ def test_requires_expected_peer_binding_and_rejects_malformed_values():
         expected_peer_id="different-peer",
     )
     assert not is_public_dialable_multiaddr("https://bootstrap.example")
-    assert not is_public_dialable_multiaddr(f"/dns4/example.com/tcp/4001/p2p/{PEER} ")
+    assert not is_public_dialable_multiaddr(f"/dns4/internal.example/tcp/4001/p2p/{PEER} ")
