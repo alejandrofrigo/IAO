@@ -158,7 +158,10 @@ class FederatedTaskWorker:
             verify_consent(claim["consent"],subject_public_key=claim["holderPublicKey"],expected_peer_id=self.peer_id,capability=claim["capability"],policy_digest=lb["policyDigest"],current_revocation_epoch=claim["revocationEpoch"],now_ms=self.clock_ms())
             if not self.backend.is_current_lease(lease): raise ContractError("STALE_FENCING_TOKEN")
             if claim["capability"] not in self.executor.capabilities(): raise ContractError("PARTICIPANT_CAPABILITY_UNAVAILABLE")
-            checkpoint=self.backend.latest_checkpoint(task_id)
+            checkpoint_reader = getattr(self.quorum, "latest_checkpoint", None)
+            checkpoint = checkpoint_reader(task_id) if callable(checkpoint_reader) else None
+            if checkpoint is None:
+                checkpoint = self.backend.latest_checkpoint(task_id)
             lease_state={"value":lease}; renew_stop=threading.Event(); renew_failed=threading.Event()
             renew_lock=threading.Lock()
             def renew_while_running():
