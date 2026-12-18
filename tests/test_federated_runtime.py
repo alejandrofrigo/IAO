@@ -41,7 +41,7 @@ def test_task_worker_delegates_to_federated_runtime_without_local_store():
     assert worker.run_once() is True
 
 
-def _federated_claim(now, ledger_path, current=True):
+def _federated_claim(now, ledger_path, current=True, commit_boolean=False):
     from omega.federated_execution import sign_lease
     from omega.federated_runtime import FederatedTaskWorker
     from omega.federated_runtime import sign_consent
@@ -82,7 +82,27 @@ def _federated_claim(now, ledger_path, current=True):
             return [sign_retention_receipt(replica_peer_id=peer,task_id="task-x",
                 checkpoint_digest=digest,fencing_token=8,retained_until_ms=now+50000,private_key=key)
                 for peer,key in replicas.items()]
-        def commit_checkpoint(self,signed,checkpoint,receipts): self.commits+=1; return True
+        def commit_checkpoint(self,signed,checkpoint,receipts):
+            self.commits += 1
+            if commit_boolean:
+                return True
+            body = {
+                "kind": "checkpoint-commit-certificate", "taskId": "task-x",
+                "holderPeerId": "holder", "epoch": 2, "fencingToken": 8,
+                "revocationEpoch": 9, "checkpointDigest": checkpoint["body"]["stateDigest"],
+                "sequence": checkpoint["body"]["sequence"],
+            }
+            votes = []
+            for peer, key in members.items():
+                vote_body = dict(body, kind="checkpoint-commit-vote", membershipPeerId=peer)
+                votes.append({
+                    "peerId": peer, "publicKey": public_key_b64(key),
+                    "signedVote": {
+                        "body": vote_body, "publicKey": public_key_b64(key),
+                        "signature": base64.b64encode(key.sign(canonical_json(vote_body))).decode(),
+                    },
+                })
+            return {"body": body, "votes": votes}
         def release(self,signed): self.releases+=1; return True
     class Executor:
         calls=0
@@ -111,3 +131,13 @@ def test_federated_worker_rejects_stale_token_before_execution(tmp_path):
         worker.run_once()
     assert executor.calls==0
     assert backend.commits==0
+
+def test_federated_worker_rejects_boolean_commit_ack(tmp_path):
+    now=int(time.time()*1000)
+    worker,backend,executor=_federated_claim(
+        now,tmp_path/"fencing-boolean.sqlite3",commit_boolean=True
+    )
+    with pytest.raises(ContractError,match="BFT_COMMIT_CERTIFICATE_REQUIRED"):
+        worker.run_once()
+    assert executor.calls==1
+    assert backend.commits==1
