@@ -352,6 +352,10 @@ async def _run():
                             break
                         record = _peer_record(peer_id, host.get_peerstore().addrs(peer_id))
                         if record:
+                            # Retain all syntactically valid peer-bound
+                            # multiaddrs. The dialer selects available transports;
+                            # the signed IAOGPT handshake, not address type, is
+                            # the trust boundary.
                             record["multiaddrs"] = [
                                 address for address in record["multiaddrs"]
                                 if is_public_dialable_multiaddr(
