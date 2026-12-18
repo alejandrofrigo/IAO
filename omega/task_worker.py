@@ -10,6 +10,7 @@ import os
 import signal
 import threading
 import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -24,11 +25,16 @@ from omega.tools.registry import QUEUED_TOOL_ALLOWLIST, ToolRegistry
 from omega.tools.process_runner import ToolProcessTimeout, run_tool_isolated
 
 
+def _lease_heartbeat_interval(lease_seconds: float) -> float:
+    """Return a bounded renewal cadence safely inside the lease deadline."""
+    return max(0.1, min(5.0, float(lease_seconds) / 4.0))
+
+
 class TaskWorker:
     def __init__(
         self,
-        store: Store,
-        registry: ToolRegistry,
+        store: Store | None,
+        registry: ToolRegistry | None,
         worker_id: str | None = None,
         *,
         lease_seconds: int = 60,
@@ -36,12 +42,28 @@ class TaskWorker:
         operator_identity_authority: Any = None,
         tool_executor: Any = None,
         model_adapter: Any = None,
+        concurrency: int = 1,
+        max_concurrency: int = 8,
+        scale_up_after: int = 3,
+        idle_down_after: int = 10,
+        federated_worker: Any = None,
     ) -> None:
+        if store is None and federated_worker is None:
+            raise ValueError('WORKER_BACKEND_REQUIRED')
+        if federated_worker is None and registry is None:
+            raise ValueError('LOCAL_TOOL_REGISTRY_REQUIRED')
+        self.federated_worker = federated_worker
         self.store = store
         self.registry = registry
         self.operator_identity_authority = operator_identity_authority
         self.tool_executor = tool_executor or run_tool_isolated
         self.model_adapter = model_adapter
+        if not 1 <= concurrency <= max_concurrency <= 64:
+            raise ValueError("INVALID_WORKER_CONCURRENCY")
+        self.concurrency = concurrency
+        self.max_concurrency = max_concurrency
+        self.scale_up_after = max(1, scale_up_after)
+        self.idle_down_after = max(1, idle_down_after)
         self.worker_id = worker_id or ("worker-" + uuid.uuid4().hex)
         self.lease_seconds = lease_seconds
         self.poll_seconds = poll_seconds
@@ -51,6 +73,10 @@ class TaskWorker:
         self._stop.set()
 
     def run_once(self) -> bool:
+        if self.federated_worker is not None:
+            return self.federated_worker.run_once()
+        if self.store is None:
+            raise RuntimeError('LOCAL_STORE_UNAVAILABLE')
         task = self.store.claim_next_task(
             self.worker_id, lease_seconds=self.lease_seconds
         )
@@ -63,7 +89,10 @@ class TaskWorker:
         heartbeat_stop = threading.Event()
 
         def heartbeat() -> None:
-            interval = max(0.5, float(self.lease_seconds) / 3.0)
+            # Renew well before the lease deadline. A 500 ms floor is too
+            # coarse for short leases: scheduler jitter can leave only one
+            # renewal during a tool call that outlives the original lease.
+            interval = _lease_heartbeat_interval(self.lease_seconds)
             while not heartbeat_stop.wait(interval):
                 try:
                     if not self.store.renew_task_lease(
@@ -472,9 +501,74 @@ class TaskWorker:
             )
 
     def run_forever(self) -> None:
-        while not self._stop.is_set():
-            if not self.run_once():
+        """Run independent claims concurrently and adapt to sustained backlog."""
+        if self.federated_worker is not None:
+            while not self._stop.is_set():
+                try:
+                    self.run_once()
+                except Exception:
+                    # Federated backend errors fail closed; retry after poll interval.
+                    pass
                 self._stop.wait(self.poll_seconds)
+            return
+        if self.store is None:
+            raise RuntimeError("LOCAL_STORE_UNAVAILABLE")
+        active: set[Future[bool]] = set()
+        busy_streak = idle_streak = 0
+        with ThreadPoolExecutor(
+            max_workers=self.max_concurrency,
+            thread_name_prefix="iao-task-worker",
+        ) as executor:
+            while not self._stop.is_set():
+                completed = {future for future in active if future.done()}
+                for future in completed:
+                    active.remove(future)
+                    try:
+                        future.result()
+                    except Exception:
+                        self.store.audit(
+                            "system", "TASK_WORKER_THREAD_FAILED", self.worker_id,
+                            decision="FAIL_CLOSED",
+                        )
+
+                queued = self.store.queued_task_count()
+                free = max(0, self.concurrency - len(active))
+                started = 0
+                for _ in range(min(free, queued)):
+                    active.add(executor.submit(self.run_once))
+                    started += 1
+
+                # Increase only when all current slots are occupied and a
+                # durable backlog remains; never exceed the configured ceiling.
+                if queued > len(active) and free == 0:
+                    busy_streak += 1
+                    idle_streak = 0
+                    if busy_streak >= self.scale_up_after:
+                        self.concurrency = min(
+                            self.max_concurrency, self.concurrency + 1
+                        )
+                        busy_streak = 0
+                elif queued == 0 and not active and started == 0:
+                    idle_streak += 1
+                    busy_streak = 0
+                    if idle_streak >= self.idle_down_after:
+                        self.concurrency = max(1, self.concurrency - 1)
+                        idle_streak = 0
+                else:
+                    idle_streak = 0
+
+                self._stop.wait(self.poll_seconds)
+
+            # Graceful shutdown: let already-claimed work finish. Unclaimed
+            # tasks remain queued for the next supervised process.
+            for future in active:
+                try:
+                    future.result()
+                except Exception:
+                    self.store.audit(
+                        "system", "TASK_WORKER_THREAD_FAILED", self.worker_id,
+                        decision="FAIL_CLOSED",
+                    )
 
 
 def _worker_state_dir(production: bool) -> Path:
@@ -516,12 +610,16 @@ def main() -> None:
         if service.operator_identity_authority is None:
             raise RuntimeError("PRODUCTION_OPERATOR_IDENTITY_UNAVAILABLE")
         service.operator_identity_authority.assert_production_identity_ready()
+    initial_concurrency = int(os.environ.get("IAO_WORKER_CONCURRENCY", "1"))
+    max_concurrency = int(os.environ.get("IAO_WORKER_MAX_CONCURRENCY", "8"))
     worker = TaskWorker(
         service.store,
         service.registry,
         worker_id=os.environ.get("IAO_WORKER_ID") or None,
         lease_seconds=int(os.environ.get("IAO_WORKER_LEASE_SECONDS", "60")),
         poll_seconds=float(os.environ.get("IAO_WORKER_POLL_SECONDS", "1")),
+        concurrency=initial_concurrency,
+        max_concurrency=max_concurrency,
         operator_identity_authority=service.operator_identity_authority,
         model_adapter=service.model,
     )
