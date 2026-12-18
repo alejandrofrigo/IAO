@@ -63,6 +63,47 @@ class QuorumFencingAuthority:
             self._highest[task_id]=(epoch,token)
         return body
 
+    def verify_commit_certificate(self, certificate, *, task_id, expected_holder,
+                                   epoch, fencing_token, revocation_epoch,
+                                   checkpoint_digest, sequence):
+        body = certificate.get("body") if isinstance(certificate, dict) else None
+        votes = certificate.get("votes") if isinstance(certificate, dict) else None
+        expected = {
+            "kind": "checkpoint-commit-certificate", "taskId": task_id,
+            "holderPeerId": expected_holder, "epoch": epoch,
+            "fencingToken": fencing_token, "revocationEpoch": revocation_epoch,
+            "checkpointDigest": checkpoint_digest, "sequence": sequence,
+        }
+        if (not isinstance(body, dict) or not isinstance(votes, list)
+                or body != expected or not isinstance(checkpoint_digest, str)
+                or len(checkpoint_digest) != 64):
+            raise ContractError("BFT_COMMIT_CERTIFICATE_BINDING_INVALID")
+        try:
+            int(checkpoint_digest, 16)
+        except ValueError as exc:
+            raise ContractError("BFT_COMMIT_CERTIFICATE_DIGEST_INVALID") from exc
+        members = self.members_by_epoch.get(epoch)
+        if not members or epoch != self.current_epoch:
+            raise ContractError("BFT_COMMIT_MEMBERSHIP_EPOCH_INVALID")
+        if self.revocation_epochs_by_epoch.get(epoch) != revocation_epoch:
+            raise ContractError("BFT_COMMIT_REVOCATION_EPOCH_INVALID")
+        accepted = set()
+        for vote in votes:
+            if not isinstance(vote, dict):
+                continue
+            peer, public = vote.get("peerId"), vote.get("publicKey")
+            if peer not in members or peer in accepted or members[peer] != public:
+                continue
+            try:
+                vote_body = _verify_envelope(vote.get("signedVote"), public, "checkpoint-commit-vote")
+                if all(vote_body.get(k) == v for k, v in expected.items() if k != "kind") and vote_body.get("kind") == "checkpoint-commit-vote" and vote_body.get("membershipPeerId") == peer:
+                    accepted.add(peer)
+            except ContractError:
+                continue
+        if len(accepted) < self.threshold:
+            raise ContractError("BFT_COMMIT_QUORUM_NOT_REACHED")
+        return body
+
 def sign_retention_receipt(*,replica_peer_id,task_id,checkpoint_digest,fencing_token,retained_until_ms,private_key):
     body={"kind":"checkpoint-retention","replicaPeerId":replica_peer_id,"taskId":task_id,"checkpointDigest":checkpoint_digest,"fencingToken":fencing_token,"retainedUntil":retained_until_ms}
     return {"body":body,"publicKey":public_key_b64(private_key),"signature":base64.b64encode(private_key.sign(canonical_json(body))).decode("ascii")}
@@ -83,7 +124,7 @@ class FederatedBackend(Protocol):
     def replicate_checkpoint(self,signed_checkpoint:dict[str,Any],content:bytes)->list[dict[str,Any]]: ...
     def is_current_lease(self,signed_lease:dict[str,Any])->bool: ...
     def renew(self,signed_lease:dict[str,Any])->dict[str,Any]|None: ...
-    def commit_checkpoint(self,signed_lease:dict[str,Any],signed_checkpoint:dict[str,Any],receipts:list[dict[str,Any]])->bool: ...
+    def commit_checkpoint(self,signed_lease:dict[str,Any],signed_checkpoint:dict[str,Any],receipts:list[dict[str,Any]])->dict[str,Any]: ...
     def latest_checkpoint(self,task_id:str)->dict[str,Any]|None: ...
     def release(self,signed_lease:dict[str,Any])->bool: ...
 
@@ -156,7 +197,16 @@ class FederatedTaskWorker:
             receipts=self.backend.replicate_checkpoint(cp,state)
             verify_retention_receipts(receipts,trusted_replicas=self.trusted_replicas,task_id=task_id,checkpoint_digest=digest,fencing_token=lb["fencingToken"],minimum_replicas=self.minimum_replicas,now_ms=self.clock_ms())
             if not self.backend.is_current_lease(lease): raise ContractError("STALE_FENCING_TOKEN")
-            if not self.backend.commit_checkpoint(lease,cp,receipts): raise ContractError("FEDERATED_CHECKPOINT_COMMIT_REJECTED")
+            commit_certificate = self.backend.commit_checkpoint(lease,cp,receipts)
+            if not isinstance(commit_certificate, dict):
+                raise ContractError("BFT_COMMIT_CERTIFICATE_REQUIRED")
+            self.quorum.verify_commit_certificate(
+                commit_certificate, task_id=task_id, expected_holder=self.peer_id,
+                epoch=claim["quorumCertificate"]["body"]["epoch"],
+                fencing_token=lb["fencingToken"],
+                revocation_epoch=claim["revocationEpoch"],
+                checkpoint_digest=digest, sequence=cp["body"]["sequence"],
+            )
             return True
         finally:
             self._active.discard(lease_id)
