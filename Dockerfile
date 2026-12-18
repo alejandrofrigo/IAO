@@ -41,7 +41,7 @@ USER iao
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/live', timeout=3).read()" || exit 1
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/live', timeout=3).read()"
 
 # Start the process supervisor, not the API alone. The supervisor owns API +
 # durable task worker lifecycle and handles SIGTERM/SIGINT for both children.
