@@ -110,7 +110,7 @@ try {
   if (duplicateCount !== 1) throw new Error("REPLAY_DUPLICATED_DELIVERY:" + duplicateCount);
   await peers[0].page.evaluate(id => window.__node.peers.get(id).close(), peers[1].peerId);
   await waitFor(events => events[0].some(e => e.type === "status" && e.status.state === "PEER_DISCONNECTED"), "DISCONNECT");
-  await peers[0].page.evaluate(id => window.__node.connectPeer(id), peers[1].peerId);
+  // Reconnection is initiated autonomously by the signed peer identity ordering.
   await waitFor(events => events[0].filter(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED").length >= 2 &&
     events[1].filter(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED").length >= 2, "RECONNECT");
   const second = await peers[0].page.evaluate(() => window.__node.send({ test: "second", nonce: "after-reconnect" }));
