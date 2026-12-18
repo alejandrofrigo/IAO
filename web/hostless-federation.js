@@ -105,10 +105,6 @@
     async onSignal(raw) {
       if (typeof raw !== "string" || raw.length > 256 * 1024) return;
       const msg = JSON.parse(raw);
-      if (msg.type !== "signal" || msg.room !== this.room || msg.from === this.peerId ||
-          (msg.to && msg.to !== this.peerId) || typeof msg.from !== "string" ||
-          typeof msg.signalId !== "string" || this.seenSignals.has(msg.signalId)) return;
-      this.seenSignals.add(msg.signalId);
       if (msg.type === "peer_join") {
         if (msg.room !== this.room || typeof msg.peerId !== "string" || msg.peerId === this.peerId) return;
         // Deterministic dialer prevents both peers racing to create offers.
@@ -117,7 +113,10 @@
         }
         return;
       }
-      if (msg.type !== "signal") return;
+      if (msg.type !== "signal" || msg.room !== this.room || msg.from === this.peerId ||
+          (msg.to && msg.to !== this.peerId) || typeof msg.from !== "string" ||
+          typeof msg.signalId !== "string" || this.seenSignals.has(msg.signalId)) return;
+      this.seenSignals.add(msg.signalId);
       const { from, payload } = msg;
       if (!payload || typeof payload.kind !== "string") return;
       let pc = this.peers.get(from);
