@@ -55,3 +55,25 @@ def test_invalid_agent_cannot_read_or_send(tmp_path, monkeypatch):
     client = TestClient(app)
     assert client.get("/v1/agent-bridge/messages").status_code == 401
     assert client.post("/v1/agent-bridge/messages", json={}).status_code == 401
+
+
+
+def test_idempotency_key_cannot_be_reused_for_different_content(tmp_path, monkeypatch):
+    tokens = {"chatgpt": "c" * 40, "gemini": "g" * 40}
+    monkeypatch.setenv("IAO_AGENT_BRIDGE_TOKENS", json.dumps(tokens))
+    monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path))
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {tokens['chatgpt']}"}
+    payload = {
+        "recipient": "gemini",
+        "conversation_id": "shared-iao",
+        "idempotency_key": "fixed-key",
+        "content": "original",
+    }
+    assert client.post("/v1/agent-bridge/messages", headers=headers, json=payload).status_code == 200
+    payload["content"] = "tampered replay"
+    response = client.post("/v1/agent-bridge/messages", headers=headers, json=payload)
+    assert response.status_code == 409
+    assert response.json()["error"] == "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD"
