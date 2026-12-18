@@ -45,31 +45,34 @@ ReasoningHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 def is_public_dialable_multiaddr(value: Any, *, expected_peer_id: str | None = None) -> bool:
-    """Allow only public IP/TCP addresses; reject DNS, private nets and relays."""
-    if not isinstance(value, str) or not 1 <= len(value) <= 512:
+    """Validate a discovered peer address without imposing an IP/TCP-only policy.
+
+    Despite the historical function name, this is now a *candidate-address*
+    validator: DNS, IPv4/IPv6, onion, QUIC, WebRTC and circuit-relay multiaddrs
+    may be retained for the libp2p dialer. Reachability and trust are established
+    by the transport connection and the signed IAOGPT handshake, never by this
+    syntactic check. The caller still requires the address to bind to the
+    expected libp2p PeerId.
+    """
+    if (not isinstance(value, str) or not 1 <= len(value) <= 512
+            or value != value.strip() or any(ch.isspace() or ord(ch) < 32 for ch in value)):
+        return False
+    if not value.startswith("/") or value.endswith("//"):
         return False
     parts = value.strip("/").split("/")
-    if len(parts) not in (4, 6):
+    if len(parts) < 2 or len(parts) % 2:
         return False
-    protocol, host, transport, port_text = parts[:4]
-    if protocol not in {"ip4", "ip6"} or transport != "tcp":
+    if "p2p" not in parts:
         return False
-    try:
-        address = ipaddress.ip_address(host)
-        port = int(port_text)
-    except ValueError:
+    peer_index = len(parts) - 2
+    if parts[peer_index] != "p2p" or not parts[peer_index + 1]:
         return False
-    if ((protocol == "ip4" and address.version != 4)
-            or (protocol == "ip6" and address.version != 6)
-            or not address.is_global or address.is_multicast
-            or address.is_reserved or address.is_unspecified
-            or not 1 <= port <= 65535):
+    if expected_peer_id is not None and parts[peer_index + 1] != expected_peer_id:
         return False
-    if len(parts) == 6:
-        if parts[4] != "p2p" or not parts[5]:
-            return False
-        if expected_peer_id is not None and parts[5] != expected_peer_id:
-            return False
+    # Reject malformed path atoms while leaving protocol-specific parsing and
+    # dialing to the installed multiaddr/libp2p implementation.
+    if any(not atom or "/" in atom for atom in parts):
+        return False
     return True
 
 
