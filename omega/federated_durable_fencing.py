@@ -49,6 +49,22 @@ class SQLiteDurableFencingAuthority:
                     certificate_digest TEXT NOT NULL,
                     PRIMARY KEY(task_id, sequence)
                 );
+                CREATE TABLE IF NOT EXISTS federated_checkpoints (
+                    task_id TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    checkpoint_digest TEXT NOT NULL,
+                    content BLOB NOT NULL,
+                    signed_checkpoint TEXT NOT NULL,
+                    signed_lease TEXT NOT NULL,
+                    retention_receipts TEXT NOT NULL,
+                    commit_certificate TEXT NOT NULL,
+                    membership_epoch INTEGER NOT NULL,
+                    fencing_token INTEGER NOT NULL,
+                    revocation_epoch INTEGER NOT NULL,
+                    certificate_digest TEXT NOT NULL,
+                    PRIMARY KEY(task_id, sequence),
+                    UNIQUE(task_id, checkpoint_digest)
+                );
             """)
 
     def _connect(self) -> sqlite3.Connection:
@@ -133,13 +149,67 @@ class SQLiteDurableFencingAuthority:
                                    epoch: int, fencing_token: int,
                                    revocation_epoch: int, checkpoint_digest: str,
                                    sequence: int) -> dict[str, Any]:
+        """Verify a certificate without mutating durable state.
+
+        Persistence is deliberately deferred to commit_checkpoint_atomically so
+        certificate acceptance and checkpoint bytes share one SQLite transaction.
+        """
         accepted = self.quorum.verify_commit_certificate(
             certificate, task_id=task_id, expected_holder=expected_holder,
             epoch=epoch, fencing_token=fencing_token,
             revocation_epoch=revocation_epoch,
             checkpoint_digest=checkpoint_digest, sequence=sequence,
         )
-        certificate_digest = hashlib.sha256(canonical_json(certificate)).hexdigest()
+        with closing(self._connect()) as db:
+            fencing = db.execute(
+                "SELECT membership_epoch,fencing_token,revocation_epoch "
+                "FROM accepted_fencing_tokens WHERE task_id=?", (task_id,)
+            ).fetchone()
+        if (fencing is None or fencing["membership_epoch"] != epoch
+                or fencing["fencing_token"] != fencing_token
+                or fencing["revocation_epoch"] != revocation_epoch):
+            raise DurableFencingError("BFT_COMMIT_FENCING_STATE_MISMATCH")
+        return accepted
+
+    def commit_checkpoint_atomically(self, *, signed_lease: dict[str, Any],
+                                     signed_checkpoint: dict[str, Any],
+                                     content: bytes, receipts: list[dict[str, Any]],
+                                     commit_certificate: dict[str, Any],
+                                     epoch: int, revocation_epoch: int) -> dict[str, Any]:
+        """Atomically persist checkpoint bytes, signed evidence and fencing snapshot.
+
+        This is a crash-durable local transaction. The 2f+1 certificate is the
+        externally generated quorum proof; SQLite does not itself replicate state.
+        """
+        lease = signed_lease.get("body") if isinstance(signed_lease, dict) else None
+        checkpoint = signed_checkpoint.get("body") if isinstance(signed_checkpoint, dict) else None
+        if (not isinstance(lease, dict) or not isinstance(checkpoint, dict)
+                or not isinstance(content, bytes) or not isinstance(receipts, list)):
+            raise DurableFencingError("ATOMIC_CHECKPOINT_INPUT_INVALID")
+        task_id = lease.get("taskId")
+        holder = lease.get("holderPeerId")
+        token = lease.get("fencingToken")
+        sequence = checkpoint.get("sequence")
+        digest = hashlib.sha256(content).hexdigest()
+        if (not isinstance(task_id, str) or not task_id
+                or checkpoint.get("taskId") != task_id
+                or checkpoint.get("holderPeerId") != holder
+                or checkpoint.get("fencingToken") != token
+                or checkpoint.get("stateDigest") != digest
+                or checkpoint.get("stateCid") != "sha256:" + digest
+                or isinstance(token, bool) or not isinstance(token, int)
+                or isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1):
+            raise DurableFencingError("ATOMIC_CHECKPOINT_CONTENT_OR_LEASE_MISMATCH")
+        accepted = self.quorum.verify_commit_certificate(
+            commit_certificate, task_id=task_id, expected_holder=holder,
+            epoch=epoch, fencing_token=token, revocation_epoch=revocation_epoch,
+            checkpoint_digest=digest, sequence=sequence,
+        )
+        certificate_digest = hashlib.sha256(canonical_json(commit_certificate)).hexdigest()
+        serialized_checkpoint = canonical_json(signed_checkpoint).decode("utf-8")
+        serialized_lease = canonical_json(signed_lease).decode("utf-8")
+        serialized_certificate = canonical_json(commit_certificate).decode("utf-8")
+        serialized_receipts = canonical_json(receipts).decode("utf-8")
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             fencing = db.execute(
@@ -147,28 +217,62 @@ class SQLiteDurableFencingAuthority:
                 "FROM accepted_fencing_tokens WHERE task_id=?", (task_id,)
             ).fetchone()
             if (fencing is None or fencing["membership_epoch"] != epoch
-                    or fencing["fencing_token"] != fencing_token
+                    or fencing["fencing_token"] != token
                     or fencing["revocation_epoch"] != revocation_epoch):
                 db.rollback()
                 raise DurableFencingError("BFT_COMMIT_FENCING_STATE_MISMATCH")
-            prior = db.execute(
-                "SELECT checkpoint_digest,fencing_token,certificate_digest "
-                "FROM accepted_checkpoint_commits WHERE task_id=? AND sequence=?",
-                (task_id, sequence),
-            ).fetchone()
-            if prior is not None:
-                if (prior["checkpoint_digest"] != checkpoint_digest
-                        or prior["fencing_token"] != fencing_token
-                        or prior["certificate_digest"] != certificate_digest):
-                    db.rollback()
-                    raise DurableFencingError("BFT_COMMIT_REPLAY_CONFLICT")
-            else:
+            latest = db.execute(
+                "SELECT MAX(sequence) AS sequence FROM federated_checkpoints WHERE task_id=?",
+                (task_id,),
+            ).fetchone()["sequence"]
+            if sequence != (1 if latest is None else latest + 1):
+                db.rollback()
+                raise DurableFencingError("ATOMIC_CHECKPOINT_SEQUENCE_CONFLICT")
+            try:
                 db.execute(
                     "INSERT INTO accepted_checkpoint_commits VALUES (?,?,?,?,?)",
-                    (task_id, sequence, checkpoint_digest, fencing_token, certificate_digest),
+                    (task_id, sequence, digest, token, certificate_digest),
                 )
-            db.commit()
-        return accepted
+                db.execute(
+                    """INSERT INTO federated_checkpoints
+                       (task_id,sequence,checkpoint_digest,content,signed_checkpoint,
+                        signed_lease,retention_receipts,commit_certificate,
+                        membership_epoch,fencing_token,revocation_epoch,certificate_digest)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (task_id, sequence, digest, content, serialized_checkpoint,
+                     serialized_lease, serialized_receipts, serialized_certificate,
+                     epoch, token, revocation_epoch, certificate_digest),
+                )
+                db.commit()
+            except sqlite3.IntegrityError as exc:
+                db.rollback()
+                raise DurableFencingError("ATOMIC_CHECKPOINT_REPLAY_OR_CONFLICT") from exc
+        return {"committed": True, "task_id": task_id, "sequence": sequence,
+                "checkpoint_digest": digest, "certificate_digest": certificate_digest}
+
+    def latest_checkpoint(self, task_id: str) -> dict[str, Any] | None:
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT signed_checkpoint FROM federated_checkpoints "
+                "WHERE task_id=? ORDER BY sequence DESC LIMIT 1", (task_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        import json
+        return json.loads(row["signed_checkpoint"])
+
+    def checkpoint_content(self, task_id: str, sequence: int) -> bytes:
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT content,checkpoint_digest FROM federated_checkpoints "
+                "WHERE task_id=? AND sequence=?", (task_id, sequence)
+            ).fetchone()
+        if row is None:
+            raise KeyError("FEDERATED_CHECKPOINT_NOT_FOUND")
+        content = bytes(row["content"])
+        if hashlib.sha256(content).hexdigest() != row["checkpoint_digest"]:
+            raise DurableFencingError("DURABLE_CHECKPOINT_CONTENT_CORRUPT")
+        return content
 
     def state(self) -> dict[str, int]:
         with closing(self._connect()) as db:
