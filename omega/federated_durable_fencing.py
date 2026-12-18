@@ -41,6 +41,14 @@ class SQLiteDurableFencingAuthority:
                     certificate_digest TEXT NOT NULL,
                     accepted_at_ms INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS accepted_checkpoint_commits (
+                    task_id TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    checkpoint_digest TEXT NOT NULL,
+                    fencing_token INTEGER NOT NULL,
+                    certificate_digest TEXT NOT NULL,
+                    PRIMARY KEY(task_id, sequence)
+                );
             """)
 
     def _connect(self) -> sqlite3.Connection:
@@ -119,6 +127,48 @@ class SQLiteDurableFencingAuthority:
             )
             db.commit()
         return verified
+
+    def verify_commit_certificate(self, certificate: dict[str, Any], *,
+                                   task_id: str, expected_holder: str,
+                                   epoch: int, fencing_token: int,
+                                   revocation_epoch: int, checkpoint_digest: str,
+                                   sequence: int) -> dict[str, Any]:
+        accepted = self.quorum.verify_commit_certificate(
+            certificate, task_id=task_id, expected_holder=expected_holder,
+            epoch=epoch, fencing_token=fencing_token,
+            revocation_epoch=revocation_epoch,
+            checkpoint_digest=checkpoint_digest, sequence=sequence,
+        )
+        certificate_digest = hashlib.sha256(canonical_json(certificate)).hexdigest()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            fencing = db.execute(
+                "SELECT membership_epoch,fencing_token,revocation_epoch "
+                "FROM accepted_fencing_tokens WHERE task_id=?", (task_id,)
+            ).fetchone()
+            if (fencing is None or fencing["membership_epoch"] != epoch
+                    or fencing["fencing_token"] != fencing_token
+                    or fencing["revocation_epoch"] != revocation_epoch):
+                db.rollback()
+                raise DurableFencingError("BFT_COMMIT_FENCING_STATE_MISMATCH")
+            prior = db.execute(
+                "SELECT checkpoint_digest,fencing_token,certificate_digest "
+                "FROM accepted_checkpoint_commits WHERE task_id=? AND sequence=?",
+                (task_id, sequence),
+            ).fetchone()
+            if prior is not None:
+                if (prior["checkpoint_digest"] != checkpoint_digest
+                        or prior["fencing_token"] != fencing_token
+                        or prior["certificate_digest"] != certificate_digest):
+                    db.rollback()
+                    raise DurableFencingError("BFT_COMMIT_REPLAY_CONFLICT")
+            else:
+                db.execute(
+                    "INSERT INTO accepted_checkpoint_commits VALUES (?,?,?,?,?)",
+                    (task_id, sequence, checkpoint_digest, fencing_token, certificate_digest),
+                )
+            db.commit()
+        return accepted
 
     def state(self) -> dict[str, int]:
         with closing(self._connect()) as db:
