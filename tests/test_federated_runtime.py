@@ -115,6 +115,7 @@ def _federated_claim(now, ledger_path, current=True, commit_boolean=False):
     backend=Backend(); executor=Executor()
     quorum=QuorumFencingAuthority(members_by_epoch={2:{peer:public_key_b64(key) for peer,key in members.items()}},revocation_epochs_by_epoch={2:9},fault_tolerance=1)
     durable_quorum=SQLiteDurableFencingAuthority(ledger_path,quorum=quorum)
+    backend.durable_quorum = durable_quorum
     worker=FederatedTaskWorker(backend=backend,participant_peer_id="holder",issuer_public_key=public_key_b64(issuer),
         participant_private_key=holder,executor=executor,quorum=durable_quorum,
         trusted_replicas={peer:public_key_b64(key) for peer,key in replicas.items()},
@@ -127,7 +128,11 @@ def test_federated_worker_handoff_claim_executes_once_and_commits_replicated_che
     assert worker.run_once() is False
     assert executor.calls==1
     assert backend.prepared==1
-    assert backend.commits==1
+    assert backend.commits==0
+    stored = backend.durable_quorum.latest_checkpoint("task-x")
+    assert stored is not None
+    assert stored["body"]["sequence"] == 1
+    assert backend.durable_quorum.checkpoint_content("task-x", 1) == b'{"result":{"ok":true},"taskId":"task-x"}'
     assert backend.releases==1
 
 def test_federated_worker_rejects_stale_token_before_execution(tmp_path):
