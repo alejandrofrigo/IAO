@@ -63,7 +63,9 @@ class SQLiteFederationQuorumRound:
         for public in members.values():
             _decode_key(public)
         local_public = base64.b64encode(
-            private_key.public_key().public_bytes(\n                serialization.Encoding.Raw, serialization.PublicFormat.Raw,\n            )
+            private_key.public_key().public_bytes(
+                serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+            )
         ).decode("ascii")
         if members[local_peer_id] != local_public:
             raise QuorumRoundError("QUORUM_ROUND_LOCAL_IDENTITY_MISMATCH")
