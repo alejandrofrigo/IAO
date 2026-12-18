@@ -22,7 +22,11 @@ function attachRelay() {
     if (msg.type === "join") {
       room = msg.room; peer = msg.peerId;
       if (!rooms.has(room)) rooms.set(room, new Set());
-      rooms.get(room).add(socket);
+      const members = rooms.get(room);
+      for (const other of members) {
+        if (other !== socket && other.readyState === 1) other.send(JSON.stringify({ type: "peer_join", room, peerId: peer }));
+      }
+      members.add(socket);
       return;
     }
     if (msg.type === "signal" && room && msg.room === room) {
@@ -70,7 +74,7 @@ try {
     peers.push({ page, peerId: peer.peerId });
     logs[i].push({ kind: "peer", peerId: peer.peerId });
   }
-  await peers[0].page.evaluate(id => window.__node.connectPeer(id), peers[1].peerId);
+  // Peers must discover and dial each other from relay membership alone.
   const waitFor = async (predicate, label, timeout = 25000) => {
     const start = Date.now();
     while (Date.now() - start < timeout) {
