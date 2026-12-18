@@ -120,6 +120,17 @@ def main() -> int:
     worker_enabled = os.environ.get("IAO_TASK_WORKER_ENABLED", "true").lower() in {
         "1", "true", "yes", "on",
     }
+    peer_gossip_enabled = os.environ.get("IAO_PEER_GOSSIP_ENABLED", "false").lower() in {
+        "1", "true", "yes", "on",
+    }
+    peer_gossip: subprocess.Popen | None = None
+    if peer_gossip_enabled:
+        peer_gossip = subprocess.Popen(
+            [sys.executable, "-m", "omega.peer_gossip_supervisor"],
+            env=os.environ.copy(),
+        )
+        _CHILDREN.append(peer_gossip)
+        _log("PEER_GOSSIP_SUPERVISOR_STARTED", pid=peer_gossip.pid)
     worker: subprocess.Popen | None = None
     if valid and worker_enabled:
         worker = subprocess.Popen(
@@ -139,6 +150,17 @@ def main() -> int:
             if api_exit is not None:
                 _log("API_EXITED", exit_code=api_exit)
                 return int(api_exit or 0)
+            if peer_gossip_enabled and peer_gossip is not None and peer_gossip.poll() is not None:
+                gossip_code = peer_gossip.returncode
+                _log("PEER_GOSSIP_SUPERVISOR_EXITED", exit_code=gossip_code, restart_after=backoff)
+                if STOP.wait(backoff):
+                    break
+                peer_gossip = subprocess.Popen(
+                    [sys.executable, "-m", "omega.peer_gossip_supervisor"],
+                    env=os.environ.copy(),
+                )
+                _CHILDREN.append(peer_gossip)
+                _log("PEER_GOSSIP_SUPERVISOR_RESTARTED", pid=peer_gossip.pid)
             if worker is not None and worker.poll() is not None:
                 code = worker.returncode
                 _log("TASK_WORKER_EXITED", exit_code=code, restart_after=backoff)
