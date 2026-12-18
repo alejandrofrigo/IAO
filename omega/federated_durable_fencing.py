@@ -18,6 +18,7 @@ class DurableFencingError(ContractError):
 
 class SQLiteDurableFencingAuthority:
     """Persist accepted (epoch, fencing token, revocation epoch) tuples."""
+    crash_durable = True
     def __init__(self, path: str | Path, *, quorum: Any):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)

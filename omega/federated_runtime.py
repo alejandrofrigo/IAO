@@ -91,6 +91,8 @@ class FederatedTaskWorker:
     """No Store/SQLite/supervisor dependency. Backend claim MUST be atomic and replicated."""
     def __init__(self,*,backend:FederatedBackend,participant_peer_id,issuer_public_key,participant_private_key,executor,quorum,trusted_replicas,minimum_replicas=2,clock_ms=None):
         self.backend,self.peer_id=backend,participant_peer_id; self.issuer_key,self.private_key=issuer_public_key,participant_private_key
+        if getattr(quorum, "crash_durable", False) is not True:
+            raise ContractError("CRASH_DURABLE_FENCING_AUTHORITY_REQUIRED")
         self.executor,self.quorum=executor,quorum; self.trusted_replicas,self.minimum_replicas=trusted_replicas,minimum_replicas
         self.clock_ms=clock_ms or (lambda:int(time.time()*1000)); self._active=set(); self._lock=threading.Lock()
     def run_once(self,task_id=None):
