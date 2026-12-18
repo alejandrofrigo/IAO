@@ -37,6 +37,7 @@
       this.identity = null;
       this.peerId = null;
       this.closed = false;
+      this.autoDiscover = true;
     }
 
     async start() {
@@ -89,7 +90,7 @@
       });
       socket.onmessage = event => this.onSignal(event.data).catch(() => {});
       socket.onclose = () => this.onStatus({ state: "SIGNALING_RELAY_LOST", url });
-      socket.send(JSON.stringify({ type: "join", room: this.room, peerId: this.peerId }));
+      socket.send(JSON.stringify({ type: "join", room: this.room, peerId: this.peerId, protocol: "iaogpt-federation-v1" }));
     }
 
     broadcastSignal(to, payload) {
@@ -108,6 +109,15 @@
           (msg.to && msg.to !== this.peerId) || typeof msg.from !== "string" ||
           typeof msg.signalId !== "string" || this.seenSignals.has(msg.signalId)) return;
       this.seenSignals.add(msg.signalId);
+      if (msg.type === "peer_join") {
+        if (msg.room !== this.room || typeof msg.peerId !== "string" || msg.peerId === this.peerId) return;
+        // Deterministic dialer prevents both peers racing to create offers.
+        if (this.autoDiscover && this.peerId.localeCompare(msg.peerId) < 0 && !this.peers.has(msg.peerId)) {
+          this.connectPeer(msg.peerId).catch(error => this.onStatus({ state: "PEER_DIAL_FAILED", peerId: msg.peerId, reason: error.message }));
+        }
+        return;
+      }
+      if (msg.type !== "signal") return;
       const { from, payload } = msg;
       if (!payload || typeof payload.kind !== "string") return;
       let pc = this.peers.get(from);
@@ -158,6 +168,7 @@
 
     async connectPeer(peerId) {
       if (!peerId || peerId === this.peerId) throw new Error("INVALID_REMOTE_PEER");
+      if (this.peers.has(peerId)) return;
       const pc = this.createPeer(peerId, true);
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
