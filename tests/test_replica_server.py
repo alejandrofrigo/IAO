@@ -105,3 +105,42 @@ def test_replica_rejects_tampered_content_and_non_durable_claim(tmp_path):
             "block": block, "retentionUntil": int(time.time() * 1000) + 60 * 60 * 1000, "durable": False
         })
         assert response.status_code == 400
+
+
+def test_replica_audit_returns_nonce_bound_signed_retention_attestation(tmp_path):
+    block = _author_block()
+    retention = int(time.time() * 1000) + 60 * 60 * 1000
+    challenge = "audit-challenge-unique-123"
+    with _client(tmp_path / "audited-peer") as peer:
+        stored = peer.post("/v1/replica/blocks", json={
+            "block": block, "retentionUntil": retention, "durable": True
+        })
+        assert stored.status_code == 200
+        audit = peer.get(
+            f"/v1/replica/audit/{block['cid']}",
+            params={"challenge": challenge},
+        )
+        assert audit.status_code == 200
+        body = audit.json()
+        assert body["cid"] == block["cid"]
+        assert body["challenge"] == challenge
+        assert body["durable"] is True
+        assert body["retentionUntil"] >= retention
+        assert body["protocol"] == "iaogpt-replica-peer-v1"
+        public = base64.b64decode(body["publicKey"])
+        peer_id = _b64(hashlib.sha256(body["publicKey"].encode()).digest())
+        assert body["peerId"] == peer_id
+        signed = {key: body[key] for key in (
+            "protocol", "peerId", "cid", "challenge", "durable",
+            "retentionUntil", "storedAt", "auditedAt"
+        )}
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        Ed25519PublicKey.from_public_bytes(public).verify(
+            base64.b64decode(body["signature"]),
+            json.dumps(signed, separators=(",", ":")).encode(),
+        )
+        invalid = peer.get(
+            f"/v1/replica/audit/{block['cid']}",
+            params={"challenge": "short"},
+        )
+        assert invalid.status_code == 400
