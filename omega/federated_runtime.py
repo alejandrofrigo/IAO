@@ -215,6 +215,9 @@ class FederatedTaskWorker:
                 receipts=receipts, commit_certificate=commit_certificate,
                 epoch=claim["quorumCertificate"]["body"]["epoch"],
                 revocation_epoch=claim["revocationEpoch"],
+                issuer_public_key=self.issuer_key,
+                holder_public_key=public_key_b64(self.private_key),
+                now_ms=self.clock_ms(),
             )
             if not isinstance(committed, dict) or committed.get("committed") is not True:
                 raise ContractError("FEDERATED_CHECKPOINT_ATOMIC_COMMIT_NOT_CONFIRMED")
