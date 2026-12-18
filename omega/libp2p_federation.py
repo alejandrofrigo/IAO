@@ -69,9 +69,6 @@ def is_public_dialable_multiaddr(value: Any, *, expected_peer_id: str | None = N
         if expected_peer_id is not None and parts[peer_index + 1] != expected_peer_id:
             return False
         parts = parts[:-2]
-    elif expected_peer_id is None:
-        return False
-
     host_protocol, host = parts[0], parts[1]
     if host_protocol in {"ip4", "ip6"}:
         try:
@@ -89,6 +86,8 @@ def is_public_dialable_multiaddr(value: Any, *, expected_peer_id: str | None = N
                        for label in labels)):
             return False
     elif host_protocol == "onion3":
+        if len(parts) != 2:
+            return False
         onion_host, separator, onion_port = host.partition(":")
         if (not separator or len(onion_host) != 56
                 or not re.fullmatch(r"[a-z2-7]{56}", onion_host)
@@ -98,6 +97,8 @@ def is_public_dialable_multiaddr(value: Any, *, expected_peer_id: str | None = N
     else:
         return False
 
+    if host_protocol == "onion3":
+        return True
     allowed = {"tcp", "udp", "quic", "quic-v1", "tls", "ws", "wss",
                "http", "https", "webrtc-direct", "p2p-circuit", "sni",
                "certhash", "webtransport"}
