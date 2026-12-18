@@ -167,7 +167,9 @@ class SQLiteFederationTransitionLedger:
         elif kind == "revocation":
             valid = (epoch == current["epoch"]
                      and rev_epoch == current["revocationEpoch"] + 1
-                     and new_members == current["members"]
+                     and set(new_members).issubset(set(current["members"]))
+                     and set(current["members"]) - set(new_members)
+                         .issubset(set(revoked) - set(current["revoked"]))
                      and set(revoked) > set(current["revoked"]))
         else:
             raise TransitionError("TRANSITION_TYPE_INVALID")
