@@ -124,7 +124,8 @@ class FederatedBackend(Protocol):
     def replicate_checkpoint(self,signed_checkpoint:dict[str,Any],content:bytes)->list[dict[str,Any]]: ...
     def is_current_lease(self,signed_lease:dict[str,Any])->bool: ...
     def renew(self,signed_lease:dict[str,Any])->dict[str,Any]|None: ...
-    def commit_checkpoint(self,signed_lease:dict[str,Any],signed_checkpoint:dict[str,Any],receipts:list[dict[str,Any]])->dict[str,Any]: ...
+    def prepare_checkpoint_commit(self,signed_lease:dict[str,Any],signed_checkpoint:dict[str,Any],receipts:list[dict[str,Any]])->dict[str,Any]: ...
+    def commit_checkpoint(self,signed_lease:dict[str,Any],signed_checkpoint:dict[str,Any],receipts:list[dict[str,Any]],commit_certificate:dict[str,Any])->dict[str,Any]: ...
     def latest_checkpoint(self,task_id:str)->dict[str,Any]|None: ...
     def release(self,signed_lease:dict[str,Any])->bool: ...
 
@@ -197,7 +198,10 @@ class FederatedTaskWorker:
             receipts=self.backend.replicate_checkpoint(cp,state)
             verify_retention_receipts(receipts,trusted_replicas=self.trusted_replicas,task_id=task_id,checkpoint_digest=digest,fencing_token=lb["fencingToken"],minimum_replicas=self.minimum_replicas,now_ms=self.clock_ms())
             if not self.backend.is_current_lease(lease): raise ContractError("STALE_FENCING_TOKEN")
-            commit_certificate = self.backend.commit_checkpoint(lease,cp,receipts)
+            # Obtain the quorum certificate before any durable checkpoint commit.
+            # The backend's commit method must atomically persist checkpoint bytes,
+            # this verified certificate, and the accepted fencing state.
+            commit_certificate = self.backend.prepare_checkpoint_commit(lease, cp, receipts)
             if not isinstance(commit_certificate, dict):
                 raise ContractError("BFT_COMMIT_CERTIFICATE_REQUIRED")
             self.quorum.verify_commit_certificate(
@@ -207,6 +211,11 @@ class FederatedTaskWorker:
                 revocation_epoch=claim["revocationEpoch"],
                 checkpoint_digest=digest, sequence=cp["body"]["sequence"],
             )
+            committed = self.backend.commit_checkpoint(
+                lease, cp, receipts, commit_certificate,
+            )
+            if not isinstance(committed, dict) or committed.get("committed") is not True:
+                raise ContractError("FEDERATED_CHECKPOINT_ATOMIC_COMMIT_NOT_CONFIRMED")
             return True
         finally:
             self._active.discard(lease_id)
