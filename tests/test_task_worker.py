@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+import threading
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
@@ -55,7 +56,7 @@ class FakeIdentityAuthority:
         assert device_id == "b" * 64
 
 
-def queue_task(store):
+def queue_task(store, task_id="worker-heartbeat-task"):
     expires = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
     intent = {
         "policy_version": POLICY_VERSION,
@@ -67,7 +68,7 @@ def queue_task(store):
         "operator_session_digest": "a" * 64,
         "operator_device_id": "b" * 64,
     }
-    task, created = store.create_task("worker-heartbeat-task", "operator:test", intent, None)
+    task, created = store.create_task(task_id, "operator:test", intent, None)
     assert created
     store.set_task_state(task["id"], "AUTHORIZED")
     assert store.queue_task(task["id"])
@@ -169,3 +170,69 @@ def test_worker_keeps_development_state_default(monkeypatch):
     monkeypatch.delenv("IAO_STATE_DIR", raising=False)
     monkeypatch.delenv("OMEGA_STATE_DIR", raising=False)
     assert _worker_state_dir(False) == Path(".state")
+
+
+
+def test_worker_scales_to_multiple_concurrent_tasks(tmp_path):
+    store = Store(
+        tmp_path / "worker-parallel.db",
+        b"worker-parallel-audit-key-0123456789",
+    )
+    try:
+        for index in range(6):
+            queue_task(store, f"parallel-task-{index}")
+
+        active = 0
+        maximum_active = 0
+        lock = threading.Lock()
+        reached_parallelism = threading.Event()
+
+        def parallel_executor(_run, _verify, _payload, _timeout):
+            nonlocal active, maximum_active
+            with lock:
+                active += 1
+                maximum_active = max(maximum_active, active)
+                if active >= 2:
+                    reached_parallelism.set()
+            time.sleep(0.35)
+            with lock:
+                active -= 1
+            return {"tool": "knowledge.search", "items": []}, "PASS"
+
+        worker = TaskWorker(
+            store,
+            FakeRegistry(),
+            worker_id="worker-parallel",
+            lease_seconds=2,
+            poll_seconds=0.01,
+            operator_identity_authority=FakeIdentityAuthority(),
+            tool_executor=parallel_executor,
+            concurrency=1,
+            max_concurrency=3,
+            scale_up_after=1,
+        )
+        thread = threading.Thread(target=worker.run_forever)
+        thread.start()
+        assert reached_parallelism.wait(4)
+        worker.stop()
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+        assert maximum_active >= 2
+        assert worker.concurrency >= 2
+    finally:
+        store.close()
+
+
+def test_worker_lease_heartbeat_interval_scales_for_short_and_long_leases(tmp_path):
+    store = Store(
+        tmp_path / "worker-heartbeat-interval.db",
+        b"worker-heartbeat-interval-key-0123456789",
+    )
+    try:
+        from omega.task_worker import _lease_heartbeat_interval
+
+        assert _lease_heartbeat_interval(1) == 0.25
+        assert _lease_heartbeat_interval(60) == 5.0
+        assert _lease_heartbeat_interval(0.1) == 0.1
+    finally:
+        store.close()
