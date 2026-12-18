@@ -21,15 +21,18 @@ function attachRelay() {
     try { msg = JSON.parse(String(raw)); } catch { return; }
     if (msg.type === "join") {
       room = msg.room; peer = msg.peerId;
-      if (!rooms.has(room)) rooms.set(room, new Set());
+      if (!rooms.has(room)) rooms.set(room, new Map());
       const members = rooms.get(room);
-      for (const other of members) {
-        if (other !== socket && other.readyState === 1) other.send(JSON.stringify({ type: "peer_join", room, peerId: peer }));
+      for (const [other, otherPeerId] of members) {
+        if (other.readyState === 1) {
+          other.send(JSON.stringify({ type: "peer_join", room, peerId: peer }));
+          socket.send(JSON.stringify({ type: "peer_join", room, peerId: otherPeerId }));
+        }
       }
-      members.add(socket);
+      members.set(socket, peer);
       return;
     }
-    if (msg.type === "signal" && room && msg.room === room) {
+        if (msg.type === "signal" && room && msg.room === room) {
       for (const other of rooms.get(room) || []) {
         if (other !== socket && other.readyState === 1) other.send(JSON.stringify(msg));
       }
