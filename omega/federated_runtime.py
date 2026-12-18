@@ -124,7 +124,8 @@ class FederatedBackend(Protocol):
     def replicate_checkpoint(self,signed_checkpoint:dict[str,Any],content:bytes)->list[dict[str,Any]]: ...
     def is_current_lease(self,signed_lease:dict[str,Any])->bool: ...
     def renew(self,signed_lease:dict[str,Any])->dict[str,Any]|None: ...
-    def commit_checkpoint(self,signed_lease:dict[str,Any],signed_checkpoint:dict[str,Any],receipts:list[dict[str,Any]])->dict[str,Any]: ...
+    def prepare_checkpoint_commit(self,signed_lease:dict[str,Any],signed_checkpoint:dict[str,Any],receipts:list[dict[str,Any]])->dict[str,Any]: ...
+    def commit_checkpoint(self,signed_lease:dict[str,Any],signed_checkpoint:dict[str,Any],receipts:list[dict[str,Any]],commit_certificate:dict[str,Any])->dict[str,Any]: ...
     def latest_checkpoint(self,task_id:str)->dict[str,Any]|None: ...
     def release(self,signed_lease:dict[str,Any])->bool: ...
 
@@ -157,7 +158,10 @@ class FederatedTaskWorker:
             verify_consent(claim["consent"],subject_public_key=claim["holderPublicKey"],expected_peer_id=self.peer_id,capability=claim["capability"],policy_digest=lb["policyDigest"],current_revocation_epoch=claim["revocationEpoch"],now_ms=self.clock_ms())
             if not self.backend.is_current_lease(lease): raise ContractError("STALE_FENCING_TOKEN")
             if claim["capability"] not in self.executor.capabilities(): raise ContractError("PARTICIPANT_CAPABILITY_UNAVAILABLE")
-            checkpoint=self.backend.latest_checkpoint(task_id)
+            checkpoint_reader = getattr(self.quorum, "latest_checkpoint", None)
+            checkpoint = checkpoint_reader(task_id) if callable(checkpoint_reader) else None
+            if checkpoint is None:
+                checkpoint = self.backend.latest_checkpoint(task_id)
             lease_state={"value":lease}; renew_stop=threading.Event(); renew_failed=threading.Event()
             renew_lock=threading.Lock()
             def renew_while_running():
@@ -197,16 +201,26 @@ class FederatedTaskWorker:
             receipts=self.backend.replicate_checkpoint(cp,state)
             verify_retention_receipts(receipts,trusted_replicas=self.trusted_replicas,task_id=task_id,checkpoint_digest=digest,fencing_token=lb["fencingToken"],minimum_replicas=self.minimum_replicas,now_ms=self.clock_ms())
             if not self.backend.is_current_lease(lease): raise ContractError("STALE_FENCING_TOKEN")
-            commit_certificate = self.backend.commit_checkpoint(lease,cp,receipts)
+            # Obtain the quorum certificate before any durable checkpoint commit.
+            # The backend's commit method must atomically persist checkpoint bytes,
+            # this verified certificate, and the accepted fencing state.
+            commit_certificate = self.backend.prepare_checkpoint_commit(lease, cp, receipts)
             if not isinstance(commit_certificate, dict):
                 raise ContractError("BFT_COMMIT_CERTIFICATE_REQUIRED")
-            self.quorum.verify_commit_certificate(
-                commit_certificate, task_id=task_id, expected_holder=self.peer_id,
+            atomic_commit = getattr(self.quorum, "commit_checkpoint_atomically", None)
+            if not callable(atomic_commit):
+                raise ContractError("ATOMIC_CHECKPOINT_STORE_REQUIRED")
+            committed = atomic_commit(
+                signed_lease=lease, signed_checkpoint=cp, content=state,
+                receipts=receipts, commit_certificate=commit_certificate,
                 epoch=claim["quorumCertificate"]["body"]["epoch"],
-                fencing_token=lb["fencingToken"],
                 revocation_epoch=claim["revocationEpoch"],
-                checkpoint_digest=digest, sequence=cp["body"]["sequence"],
+                issuer_public_key=self.issuer_key,
+                holder_public_key=public_key_b64(self.private_key),
+                now_ms=self.clock_ms(),
             )
+            if not isinstance(committed, dict) or committed.get("committed") is not True:
+                raise ContractError("FEDERATED_CHECKPOINT_ATOMIC_COMMIT_NOT_CONFIRMED")
             return True
         finally:
             self._active.discard(lease_id)
