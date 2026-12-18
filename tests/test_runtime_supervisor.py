@@ -70,3 +70,8 @@ def test_supervisor_logs_redact_secrets_and_control_characters(capsys):
     assert "[REDACTED]" in output
     assert "\\n" not in output
     assert "status=healthy" in output
+
+
+def test_peer_gossip_restart_backoff_uses_bounded_shared_policy():
+    delays = [runtime_supervisor._next_restart_delay(n, maximum=12.0) for n in range(1, 6)]
+    assert delays == [2.0, 4.0, 8.0, 12.0, 12.0]
