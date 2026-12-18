@@ -12,7 +12,7 @@ import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
@@ -59,7 +59,9 @@ class SQLiteFencingReplica:
                  revocation_epoch: int, membership: dict[str, str]) -> None:
         if not peer_id or peer_id not in membership or membership[peer_id] != _public(private_key):
             raise DurableFencingError("REPLICA_IDENTITY_NOT_IN_MEMBERSHIP")
-        if epoch < 1 or revocation_epoch < 0:
+        if (isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 1
+                or isinstance(revocation_epoch, bool)
+                or not isinstance(revocation_epoch, int) or revocation_epoch < 0):
             raise DurableFencingError("REPLICA_EPOCH_INVALID")
         self.peer_id, self.path, self.private_key = peer_id, Path(path), private_key
         self.epoch, self.revocation_epoch = epoch, revocation_epoch
@@ -93,8 +95,11 @@ class SQLiteFencingReplica:
         if not isinstance(proposal, dict) or set(proposal) != required:
             raise DurableFencingError("FENCING_PROPOSAL_INVALID")
         epoch, rev, token = proposal["epoch"], proposal["revocationEpoch"], proposal["fencingToken"]
-        if (proposal["kind"] != "fencing-proposal" or epoch != self.epoch
-                or rev != self.revocation_epoch or not isinstance(proposal["taskId"], str)
+        if (proposal["kind"] != "fencing-proposal"
+                or isinstance(epoch, bool) or not isinstance(epoch, int)
+                or isinstance(rev, bool) or not isinstance(rev, int)
+                or epoch != self.epoch or rev != self.revocation_epoch
+                or not isinstance(proposal["taskId"], str)
                 or not proposal["taskId"] or not isinstance(proposal["holderPeerId"], str)
                 or not proposal["holderPeerId"] or isinstance(token, bool)
                 or not isinstance(token, int) or token < 1
@@ -150,6 +155,11 @@ class SQLiteFencingReplica:
                     and body.get("epoch") == proposal["epoch"]
                     and _verify(vote, body, expected)):
                 valid.add(peer)
+        if (isinstance(threshold, bool) or not isinstance(threshold, int)
+                or threshold < 1 or threshold > len(self.membership)):
+            raise DurableFencingError("FENCING_COMMIT_THRESHOLD_INVALID")
+        if not isinstance(certificate, dict) or certificate.get("proposal") != proposal:
+            raise DurableFencingError("FENCING_CERTIFICATE_PROPOSAL_MISMATCH")
         if len(valid) < threshold:
             raise DurableFencingError("FENCING_COMMIT_QUORUM_INVALID")
         with closing(self._connect()) as db:
