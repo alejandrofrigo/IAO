@@ -1,0 +1,272 @@
+/* Browser federation transport. Requires two independent peers and configured,
+ * consented WebSocket signaling relays. Signaling relays forward opaque envelopes;
+ * they are not trusted with peer identity or application-message authenticity.
+ */
+(() => {
+  "use strict";
+  const DB = "iaogpt-federation-v1";
+  const STORE = "outbox";
+  const SEEN = "seen";
+  const MAX_MESSAGE_BYTES = 64 * 1024;
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+
+  const bytesToB64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  const b64ToBytes = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+  const canonical = value => JSON.stringify(value);
+  const digest = async value => bytesToB64(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
+
+  class HostlessFederation {
+    constructor({ signalingUrls, roomId, onMessage = () => {}, onStatus = () => {} }) {
+      if (!Array.isArray(signalingUrls) || signalingUrls.length < 2 ||
+          signalingUrls.some(url => !/^wss:\/\//.test(url))) {
+        throw new Error("TWO_SECURE_SIGNALING_RELAYS_REQUIRED");
+      }
+      if (!roomId || typeof roomId !== "string") throw new Error("ROOM_ID_REQUIRED");
+      this.urls = [...new Set(signalingUrls)];
+      this.room = roomId;
+      this.onMessage = onMessage;
+      this.onStatus = onStatus;
+      this.sockets = [];
+      this.peers = new Map();
+      this.pendingIce = new Map();
+      this.seenMemory = new Set();
+      this.seenSignals = new Set();
+      this.authenticatedPeers = new Set();
+      this.db = null;
+      this.identity = null;
+      this.peerId = null;
+      this.closed = false;
+    }
+
+    async start() {
+      this.db = await this.openDb();
+      this.identity = await this.loadIdentity();
+      this.peerId = await digest(bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey)));
+      await Promise.all(this.urls.map(url => this.connectRelay(url)));
+      this.onStatus({ state: "SIGNALING_CONNECTED", peerId: this.peerId, relayCount: this.sockets.filter(s => s.readyState === WebSocket.OPEN).length });
+      return { peerId: this.peerId, relayCount: this.sockets.filter(s => s.readyState === WebSocket.OPEN).length };
+    }
+
+    openDb() {
+      return new Promise((resolve, reject) => {
+        const request = indexedDB.open(DB, 1);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: "id" });
+          if (!db.objectStoreNames.contains(SEEN)) db.createObjectStore(SEEN, { keyPath: "id" });
+          if (!db.objectStoreNames.contains("identity")) db.createObjectStore("identity");
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    }
+
+    async loadIdentity() {
+      const stored = await new Promise((resolve, reject) => {
+        const tx = this.db.transaction("identity", "readonly");
+        const req = tx.objectStore("identity").get("ed25519");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      }).catch(() => null);
+      if (stored) return stored;
+      const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
+      // Private CryptoKey is non-extractable; persist via structured clone.
+      await new Promise((resolve, reject) => {
+        const tx = this.db.transaction("identity", "readwrite");
+        tx.objectStore("identity").put(pair, "ed25519");
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      return pair;
+    }
+
+    async connectRelay(url) {
+      const socket = new WebSocket(url);
+      this.sockets.push(socket);
+      await new Promise((resolve, reject) => {
+        socket.onopen = resolve;
+        socket.onerror = () => reject(new Error("SIGNALING_RELAY_UNAVAILABLE"));
+      });
+      socket.onmessage = event => this.onSignal(event.data).catch(() => {});
+      socket.onclose = () => this.onStatus({ state: "SIGNALING_RELAY_LOST", url });
+      socket.send(JSON.stringify({ type: "join", room: this.room, peerId: this.peerId }));
+    }
+
+    broadcastSignal(to, payload) {
+      const envelope = JSON.stringify({ type: "signal", signalId: crypto.randomUUID(), room: this.room, from: this.peerId, to, payload });
+      let sent = 0;
+      for (const socket of this.sockets) if (socket.readyState === WebSocket.OPEN) {
+        socket.send(envelope); sent++;
+      }
+      if (!sent) throw new Error("NO_SIGNALING_RELAY_AVAILABLE");
+    }
+
+    async onSignal(raw) {
+      if (typeof raw !== "string" || raw.length > 256 * 1024) return;
+      const msg = JSON.parse(raw);
+      if (msg.type !== "signal" || msg.room !== this.room || msg.from === this.peerId ||
+          (msg.to && msg.to !== this.peerId) || typeof msg.from !== "string" ||
+          typeof msg.signalId !== "string" || this.seenSignals.has(msg.signalId)) return;
+      this.seenSignals.add(msg.signalId);
+      const { from, payload } = msg;
+      if (!payload || typeof payload.kind !== "string") return;
+      let pc = this.peers.get(from);
+      if (!pc) pc = this.createPeer(from, false);
+      if (payload.kind === "offer") {
+        await pc.setRemoteDescription(payload.description);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        this.broadcastSignal(from, { kind: "answer", description: pc.localDescription });
+        await this.flushIce(from);
+      } else if (payload.kind === "answer" && pc.signalingState === "have-local-offer") {
+        await pc.setRemoteDescription(payload.description);
+        await this.flushIce(from);
+      } else if (payload.kind === "ice" && payload.candidate) {
+        if (pc.remoteDescription) await pc.addIceCandidate(payload.candidate);
+        else this.pendingIce.set(from, [...(this.pendingIce.get(from) || []), payload.candidate]);
+      }
+    }
+
+    async flushIce(peerId) {
+      const pc = this.peers.get(peerId);
+      for (const candidate of this.pendingIce.get(peerId) || []) await pc.addIceCandidate(candidate);
+      this.pendingIce.delete(peerId);
+    }
+
+    createPeer(peerId, initiator) {
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+      this.peers.set(peerId, pc);
+      pc.onicecandidate = event => {
+        if (event.candidate) this.broadcastSignal(peerId, { kind: "ice", candidate: event.candidate });
+      };
+      pc.onconnectionstatechange = () => this.onStatus({ state: pc.connectionState, peerId });
+      pc.ondatachannel = event => this.bindChannel(peerId, event.channel);
+      if (initiator) this.bindChannel(peerId, pc.createDataChannel("iaogpt-v1", { ordered: true }));
+      return pc;
+    }
+
+    async connectPeer(peerId) {
+      if (!peerId || peerId === this.peerId) throw new Error("INVALID_REMOTE_PEER");
+      const pc = this.createPeer(peerId, true);
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      this.broadcastSignal(peerId, { kind: "offer", description: pc.localDescription });
+    }
+
+    bindChannel(peerId, channel) {
+      this.peers.get(peerId)._iaoChannel = channel;
+      channel.onopen = async () => {
+        const challenge = crypto.randomUUID();
+        const body = { protocol: "iaogpt-federation-v1", peerId: this.peerId, challenge, issuedAt: Date.now() };
+        const signature = await crypto.subtle.sign("Ed25519", this.identity.privateKey, encoder.encode(canonical(body)));
+        channel.send(JSON.stringify({ type: "hello", body, publicKey: bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey)), signature: bytesToB64(signature) }));
+        await this.retransmit(channel);
+      };
+      channel.onmessage = event => this.receive(peerId, channel, event.data).catch(() => {});
+      channel.onclose = () => this.onStatus({ state: "PEER_DISCONNECTED", peerId, queued: true });
+    }
+
+    async sign(body) {
+      return bytesToB64(await crypto.subtle.sign("Ed25519", this.identity.privateKey, encoder.encode(canonical(body))));
+    }
+
+    async receive(peerId, channel, raw) {
+      if (typeof raw !== "string" || encoder.encode(raw).length > MAX_MESSAGE_BYTES) return;
+      const msg = JSON.parse(raw);
+      if (msg.type === "hello") {
+        const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
+        const derivedId = await digest(msg.publicKey);
+        if (derivedId !== peerId || msg.body.peerId !== peerId ||
+            msg.body.protocol !== "iaogpt-federation-v1" ||
+            typeof msg.body.challenge !== "string" || msg.body.challenge.length < 16 ||
+            Math.abs(Date.now() - msg.body.issuedAt) > 120000 ||
+            !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) {
+          channel.close(); throw new Error("SIGNED_HANDSHAKE_INVALID");
+        }
+        this.authenticatedPeers.add(peerId);
+        this.onStatus({ state: "PEER_AUTHENTICATED", peerId });
+        return;
+      }
+      if (msg.type === "data") {
+        if (!this.authenticatedPeers.has(peerId)) throw new Error("PEER_HANDSHAKE_REQUIRED");
+        if (!msg.body || typeof msg.body.id !== "string" || typeof msg.body.payload !== "string" ||
+            msg.body.origin !== peerId || !msg.signature || !msg.publicKey) return;
+        const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
+        if (await digest(msg.publicKey) !== peerId ||
+            !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
+        const alreadySeen = await this.hasSeen(msg.body.id);
+        if (!alreadySeen) {
+          await this.storeRequest(SEEN, "put", { id: msg.body.id, peerId, receivedAt: Date.now() });
+          this.seenMemory.add(msg.body.id);
+          this.onMessage({ ...msg.body, peerId });
+        }
+        const ack = { id: msg.body.id, ackedAt: Date.now(), from: this.peerId };
+        const ackPublicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
+        channel.send(JSON.stringify({ type: "ack", body: ack, publicKey: ackPublicKey, signature: await this.sign(ack) }));
+      } else if (msg.type === "ack" && msg.body && typeof msg.body.id === "string" &&
+                 msg.body.from === peerId && msg.publicKey && msg.signature) {
+        if (!this.authenticatedPeers.has(peerId)) throw new Error("PEER_HANDSHAKE_REQUIRED");
+        const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
+        if (await digest(msg.publicKey) !== peerId ||
+            !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
+        await this.deleteOutbox(msg.body.id);
+      }
+    }
+
+    async send(payload) {
+      const serialized = typeof payload === "string" ? payload : canonical(payload);
+      if (encoder.encode(serialized).length > MAX_MESSAGE_BYTES) throw new Error("P2P_MESSAGE_TOO_LARGE");
+      const body = { id: crypto.randomUUID(), origin: this.peerId, createdAt: Date.now(), payload: serialized };
+      const signature = await this.sign(body);
+      const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
+      await this.putOutbox({ id: body.id, body, signature, publicKey, state: "PENDING" });
+      const packet = JSON.stringify({ type: "data", body, signature, publicKey });
+      let delivered = 0;
+      for (const pc of this.peers.values()) {
+        const channel = pc._iaoChannel;
+        if (channel && channel.readyState === "open") { channel.send(packet); delivered++; }
+      }
+      return { id: body.id, state: delivered ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE", delivered };
+    }
+
+    async retransmit(channel) {
+      const rows = await this.allOutbox();
+      for (const row of rows) channel.send(JSON.stringify({ type: "data", body: row.body, signature: row.signature, publicKey: row.publicKey }));
+    }
+
+    storeRequest(store, method, value) {
+      return new Promise((resolve, reject) => {
+        const tx = this.db.transaction(store, "readwrite");
+        const req = tx.objectStore(store)[method](value);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    async putOutbox(row) { return this.storeRequest(STORE, "put", row); }
+    async deleteOutbox(id) { return this.storeRequest(STORE, "delete", id); }
+    async hasSeen(id) {
+      return new Promise((resolve, reject) => {
+        const tx = this.db.transaction(SEEN, "readonly");
+        const req = tx.objectStore(SEEN).get(id);
+        req.onsuccess = () => resolve(Boolean(req.result));
+        req.onerror = () => reject(req.error);
+      });
+    }
+    async allOutbox() {
+      return new Promise((resolve, reject) => {
+        const tx = this.db.transaction(STORE, "readonly");
+        const req = tx.objectStore(STORE).getAll();
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    close() {
+      this.closed = true;
+      for (const socket of this.sockets) socket.close();
+      for (const pc of this.peers.values()) pc.close();
+      this.onStatus({ state: "STOPPED" });
+    }
+  }
+
+  window.IAOGPTHostlessFederation = HostlessFederation;
+})();
