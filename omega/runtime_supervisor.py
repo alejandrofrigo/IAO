@@ -158,7 +158,8 @@ def main() -> int:
     else:
         _log("TASK_WORKER_BLOCKED", reason=reason if not valid else "DISABLED_BY_POLICY")
 
-    gossip_backoff = 2.0
+    gossip_failures = 0
+    gossip_started_at = time.monotonic() if peer_gossip is not None else None
     failures = 0
     max_backoff = max(2.0, float(os.environ.get("IAO_WORKER_RESTART_MAX_SECONDS", "60")))
     worker_started_at = time.monotonic() if worker is not None else None
@@ -170,7 +171,16 @@ def main() -> int:
                 return int(api_exit or 0)
             if peer_gossip_enabled and peer_gossip is not None and peer_gossip.poll() is not None:
                 gossip_code = peer_gossip.returncode
-                _log("PEER_GOSSIP_SUPERVISOR_EXITED", exit_code=gossip_code, restart_after=gossip_backoff)
+                if gossip_started_at is not None and time.monotonic() - gossip_started_at >= 60.0:
+                    gossip_failures = 0
+                gossip_failures += 1
+                gossip_backoff = _next_restart_delay(gossip_failures, maximum=max_backoff)
+                _log(
+                    "PEER_GOSSIP_SUPERVISOR_EXITED",
+                    exit_code=gossip_code,
+                    restart_after=gossip_backoff,
+                    failures=gossip_failures,
+                )
                 if STOP.wait(gossip_backoff):
                     break
                 peer_gossip = subprocess.Popen(
@@ -178,7 +188,11 @@ def main() -> int:
                     env=os.environ.copy(),
                 )
                 _CHILDREN.append(peer_gossip)
+                gossip_started_at = time.monotonic()
                 _log("PEER_GOSSIP_SUPERVISOR_RESTARTED", pid=peer_gossip.pid)
+            elif peer_gossip is not None and peer_gossip.poll() is None:
+                if gossip_started_at is not None and time.monotonic() - gossip_started_at >= 60.0:
+                    gossip_failures = 0
             if worker is not None and worker.poll() is not None:
                 code = worker.returncode
                 if worker_started_at is not None and time.monotonic() - worker_started_at >= 60.0:
