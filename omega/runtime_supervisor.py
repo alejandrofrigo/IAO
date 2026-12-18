@@ -21,7 +21,7 @@ STOP = Event()
 _CHILDREN: list[subprocess.Popen] = []
 
 _SENSITIVE_FIELD = re.compile(r"(?:token|secret|password|credential|authorization|api[_-]?key)", re.I)
-_BEARER_VALUE = re.compile(r"(?i)\\bBearer\\s+[^\\s,;]+")
+_BEARER_VALUE = re.compile(r"(?i)\bBearer\s+[^\s,;]+")
 
 
 def _safe_log_value(key: str, value: object) -> str:
