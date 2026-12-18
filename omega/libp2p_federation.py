@@ -60,7 +60,7 @@ def is_public_dialable_multiaddr(value: Any, *, expected_peer_id: str | None = N
     if not value.startswith("/") or value.endswith("//"):
         return False
     parts = value.strip("/").split("/")
-    if len(parts) < 2 or len(parts) % 2:
+    if len(parts) < 2:
         return False
     if "p2p" not in parts:
         return False
