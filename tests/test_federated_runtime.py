@@ -41,10 +41,11 @@ def test_task_worker_delegates_to_federated_runtime_without_local_store():
     assert worker.run_once() is True
 
 
-def _federated_claim(now, current=True):
+def _federated_claim(now, ledger_path, current=True):
     from omega.federated_execution import sign_lease
     from omega.federated_runtime import FederatedTaskWorker
     from omega.federated_runtime import sign_consent
+    from omega.federated_durable_fencing import SQLiteDurableFencingAuthority
     issuer=Ed25519PrivateKey.generate(); holder=Ed25519PrivateKey.generate()
     consent=sign_consent(subject_peer_id="holder",capabilities=["knowledge.search"],policy_digest="b"*64,
         issued_at_ms=now-10,expires_at_ms=now+60000,nonce="consent-1",revocation_epoch=9,private_key=holder)
@@ -89,22 +90,23 @@ def _federated_claim(now, current=True):
         def execute(self,capability,payload,checkpoint): self.calls+=1; return {"ok":True}
     backend=Backend(); executor=Executor()
     quorum=QuorumFencingAuthority(members_by_epoch={2:{peer:public_key_b64(key) for peer,key in members.items()}},revocation_epochs_by_epoch={2:9},fault_tolerance=1)
+    durable_quorum=SQLiteDurableFencingAuthority(ledger_path,quorum=quorum)
     worker=FederatedTaskWorker(backend=backend,participant_peer_id="holder",issuer_public_key=public_key_b64(issuer),
-        participant_private_key=holder,executor=executor,quorum=quorum,
+        participant_private_key=holder,executor=executor,quorum=durable_quorum,
         trusted_replicas={peer:public_key_b64(key) for peer,key in replicas.items()},
         minimum_replicas=2,clock_ms=lambda:now)
     return worker,backend,executor
 
-def test_federated_worker_handoff_claim_executes_once_and_commits_replicated_checkpoint():
-    now=int(time.time()*1000); worker,backend,executor=_federated_claim(now)
+def test_federated_worker_handoff_claim_executes_once_and_commits_replicated_checkpoint(tmp_path):
+    now=int(time.time()*1000); worker,backend,executor=_federated_claim(now,tmp_path/"fencing.sqlite3")
     assert worker.run_once() is True
     assert worker.run_once() is False
     assert executor.calls==1
     assert backend.commits==1
     assert backend.releases==1
 
-def test_federated_worker_rejects_stale_token_before_execution():
-    now=int(time.time()*1000); worker,backend,executor=_federated_claim(now,current=False)
+def test_federated_worker_rejects_stale_token_before_execution(tmp_path):
+    now=int(time.time()*1000); worker,backend,executor=_federated_claim(now,tmp_path/"fencing.sqlite3",current=False)
     with pytest.raises(ContractError,match="STALE_FENCING_TOKEN"):
         worker.run_once()
     assert executor.calls==0
