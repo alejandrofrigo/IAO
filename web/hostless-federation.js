@@ -39,6 +39,7 @@
       this.closed = false;
       this.autoDiscover = true;
       this.reconnectAttempts = new Map();
+      this.reconnectTimers = new Map();
     }
 
     async start() {
@@ -158,6 +159,7 @@
         if (pc.connectionState === "closed" || pc.connectionState === "failed") {
           this.authenticatedPeers.delete(peerId);
           if (this.peers.get(peerId) === pc) this.peers.delete(peerId);
+          this.scheduleReconnect(peerId);
         }
         this.onStatus({ state: pc.connectionState, peerId });
       };
@@ -168,7 +170,7 @@
 
     scheduleReconnect(peerId) {
       // Only the lexicographically smaller identity dials, avoiding offer glare.
-      if (this.closed || this.peerId.localeCompare(peerId) >= 0) return;
+      if (this.closed || this.peerId.localeCompare(peerId) >= 0 || this.reconnectTimers.has(peerId)) return;
       const attempt = this.reconnectAttempts.get(peerId) || 0;
       if (attempt >= 8) {
         this.onStatus({ state: "PEER_RECONNECT_EXHAUSTED", peerId, attempts: attempt });
@@ -239,6 +241,9 @@
         }
         this.authenticatedPeers.add(peerId);
         this.reconnectAttempts.delete(peerId);
+        const reconnectTimer = this.reconnectTimers.get(peerId);
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        this.reconnectTimers.delete(peerId);
         this.onStatus({ state: "PEER_AUTHENTICATED", peerId });
         return;
       }
@@ -327,6 +332,8 @@
     }
     close() {
       this.closed = true;
+      for (const timer of this.reconnectTimers.values()) clearTimeout(timer);
+      this.reconnectTimers.clear();
       for (const socket of this.sockets) socket.close();
       for (const pc of this.peers.values()) pc.close();
       this.onStatus({ state: "STOPPED" });
