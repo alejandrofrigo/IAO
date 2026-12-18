@@ -54,7 +54,9 @@ def test_certified_epoch_transition_is_durable_and_replay_is_rejected(tmp_path):
 
 def test_membership_removal_tombstones_identity_and_prevents_reuse(tmp_path):
     keys, members, ledger = _fixture(tmp_path)
+    replacement = Ed25519PrivateKey.generate()
     reduced = {k: v for k, v in members.items() if k != "v3"}
+    reduced["v4"] = public_key_b64(replacement)
     cert = _cert(keys, members, ledger.state(), kind="membership",
                  new_members=reduced, revoked=["v3"])
     state = ledger.apply(cert)
@@ -67,9 +69,12 @@ def test_membership_removal_tombstones_identity_and_prevents_reuse(tmp_path):
 
 def test_revocation_transition_requires_new_epoch_and_quorum(tmp_path):
     keys, members, ledger = _fixture(tmp_path)
+    reduced = {k: v for k, v in members.items() if k != "v3"}
     cert = _cert(keys, members, ledger.state(), kind="revocation",
-                 revoked=["retired-peer"])
-    assert ledger.apply(cert)["revocationEpoch"] == 3
+                 new_members=reduced, revoked=["v3"])
+    applied = ledger.apply(cert)
+    assert applied["revocationEpoch"] == 3
+    assert "v3" not in applied["members"]
     state = ledger.state()
     bad = _cert(keys, members, state, kind="epoch", signers=("v0", "v1"))
     with pytest.raises(TransitionError, match="QUORUM"):
