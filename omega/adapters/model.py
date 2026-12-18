@@ -184,6 +184,93 @@ class HttpsModelAdapter:
         return self._redact(text)[: self.limits.max_prompt_chars]
 
 
+class OllamaModelAdapter:
+    """Local Ollama runtime. It never sends prompts to a remote host.
+
+    The endpoint is deliberately fixed to loopback; network-exposed Ollama
+    gateways must use a separately reviewed, authenticated adapter.
+    """
+
+    def __init__(
+        self, model_id: str, limits: AdapterLimits | None = None,
+        transport: Transport | None = None,
+    ) -> None:
+        if not _MODEL_ID_RE.fullmatch(model_id):
+            raise ValueError("MODEL_ID invalid")
+        self.model_id = model_id
+        self.limits = limits or AdapterLimits()
+        if not (0 < self.limits.timeout_seconds <= 120 and
+                0 < self.limits.max_output_tokens <= 8192):
+            raise ValueError("limits out of range")
+        self._transport = transport or self._local_transport
+
+    @staticmethod
+    def _local_transport(
+        url: str, headers: dict[str, str], body: bytes, timeout: float,
+    ) -> tuple[int, bytes]:
+        if url != "http://127.0.0.1:11434/api/chat":
+            raise ModelError("LOCAL_MODEL_ENDPOINT_REFUSED", 500)
+        opener = urllib.request.build_opener(_NoRedirect)
+        request = urllib.request.Request(
+            url, data=body, headers=headers, method="POST",
+        )
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                return response.status, response.read(MAX_RESPONSE_BYTES + 1)
+        except urllib.error.HTTPError as error:
+            return error.code, error.read(MAX_RESPONSE_BYTES + 1)
+        except TimeoutError:
+            raise ModelError("LOCAL_MODEL_TIMEOUT", 504) from None
+        except (OSError, urllib.error.URLError):
+            raise ModelError("LOCAL_MODEL_UNAVAILABLE", 503) from None
+
+    def __repr__(self) -> str:
+        return f"OllamaModelAdapter(model_id={self.model_id!r}, endpoint='loopback')"
+
+    def chat(self, messages: list[dict[str, str]]) -> str:
+        if (
+            not messages or messages[-1].get("role") != "user"
+            or sum(len(item.get("content", "")) for item in messages)
+            > self.limits.max_prompt_chars
+            or len(messages) > self.limits.max_history_messages
+        ):
+            raise ModelError("INVALID_PROMPT", 400)
+        payload = {
+            "model": self.model_id,
+            "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *messages],
+            "stream": False,
+            "options": {"num_predict": self.limits.max_output_tokens},
+        }
+        try:
+            status, raw = self._transport(
+                "http://127.0.0.1:11434/api/chat",
+                {"Content-Type": "application/json"},
+                json.dumps(payload).encode(),
+                self.limits.timeout_seconds,
+            )
+        except ModelError:
+            raise
+        except TimeoutError:
+            raise ModelError("LOCAL_MODEL_TIMEOUT", 504) from None
+        except (OSError, urllib.error.URLError):
+            raise ModelError("LOCAL_MODEL_UNAVAILABLE", 503) from None
+        if len(raw) > MAX_RESPONSE_BYTES:
+            raise ModelError("PROVIDER_RESPONSE_TOO_LARGE")
+        if status != 200:
+            raise ModelError(
+                "LOCAL_MODEL_NOT_FOUND" if status == 404 else "LOCAL_MODEL_ERROR",
+                503,
+            )
+        try:
+            data = json.loads(raw)
+            answer = data["message"]["content"]
+        except (ValueError, KeyError, TypeError):
+            raise ModelError("PROVIDER_INVALID_OUTPUT") from None
+        if not isinstance(answer, str) or not answer.strip():
+            raise ModelError("PROVIDER_EMPTY_OUTPUT")
+        return answer.strip()[: self.limits.max_prompt_chars]
+
+
 def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
     """Build the explicitly selected model adapter; never expose credentials."""
     mode = env.get("MODEL_ADAPTER", "").strip().lower()
@@ -192,8 +279,8 @@ def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
     if mode == "disabled":
         return None
     if mode:
-        if mode not in _PROVIDERS:
-            raise ValueError("MODEL_ADAPTER must be disabled, openai, anthropic, gemini, groq, or deepseek")
+        if mode not in _PROVIDERS and mode != "ollama":
+            raise ValueError("MODEL_ADAPTER must be disabled, ollama, openai, anthropic, gemini, groq, or deepseek")
         if legacy_provider and legacy_provider != mode:
             raise ValueError("MODEL_ADAPTER and MODEL_PROVIDER must match")
         provider = mode
@@ -202,6 +289,14 @@ def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
 
     if not provider or provider == "disabled":
         return None
+    if provider == "ollama":
+        return OllamaModelAdapter(
+            env.get("MODEL_ID", ""),
+            AdapterLimits(
+                timeout_seconds=float(env.get("MODEL_TIMEOUT_SECONDS", "30")),
+                max_output_tokens=int(env.get("MODEL_MAX_OUTPUT_TOKENS", "1024")),
+            ),
+        )
     provider_key = env.get("MODEL_API_KEY", "")
     if not provider_key:
         provider_key = env.get({

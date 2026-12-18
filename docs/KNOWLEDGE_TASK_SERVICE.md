@@ -43,3 +43,14 @@ allocation and local SQLite. A continuously reachable public service cannot be
 promised at zero budget without an already available host, persistent storage,
 network endpoint, and any required model capacity. This change does not add a
 mandatory paid provider or a centralized cloud dependency.
+
+
+## Local sovereign inference (optional Compose profile)
+
+IAOGPT can run inference on the same persistent node without an external model API. The production Compose file includes an opt-in `local-model` profile:
+- Set `IAOGPT_MODEL_ADAPTER=ollama` in the Compose environment.
+- Optionally set `IAOGPT_MODEL_ID`; the default is `qwen2.5:3b`.
+- Start the `local-model` profile. Ollama binds only to loopback in the API network namespace; the adapter refuses non-loopback endpoints.
+- The model is stored in the persistent `iao-ollama-models` volume and reused after restart.
+
+The profile is not enabled by default. Pulling a model requires an initial network download and enough disk/RAM/CPU on the node. After the model is present, inference requests are local. This Compose configuration is not evidence that any host, Ollama daemon, model, or live inference is currently running.
