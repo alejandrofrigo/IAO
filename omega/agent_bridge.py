@@ -139,6 +139,12 @@ async def send_message(request: Request, authorization: str | None = Header(defa
             ).fetchone()
             if row is None:
                 return _error(409, "IDEMPOTENCY_CONFLICT")
+            if (
+                row["recipient"] != recipient
+                or row["conversation_id"] != conversation_id
+                or row["content"] != content
+            ):
+                return _error(409, "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD")
         return {"message": dict(row), "accepted": True}
 
 
