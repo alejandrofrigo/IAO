@@ -137,18 +137,25 @@ def test_stale_native_peer_report_is_not_routable(tmp_path, monkeypatch):
     assert federation_libp2p_llm.providers(report_path=report) == []
 
 
-def test_public_multiaddr_filter_rejects_private_dns_and_mismatched_peer_ids():
+def test_multiaddr_candidate_validation_accepts_multiple_transports_and_binds_peer_ids():
     from omega.libp2p_federation import is_public_dialable_multiaddr
 
-    assert is_public_dialable_multiaddr("/ip4/8.8.8.8/tcp/4001")
+    # PeerId may be carried by the signed discovery record separately.
+    assert is_public_dialable_multiaddr(
+        "/ip4/8.8.8.8/tcp/4001",
+        expected_peer_id="12D3KooWPeerA",
+    )
+    # Private and DNS addresses are candidates too: overlay, LAN and
+    # split-horizon networks are valid deployment environments.
+    assert is_public_dialable_multiaddr("/ip4/127.0.0.1/tcp/4001")
+    assert is_public_dialable_multiaddr("/ip4/10.0.0.2/tcp/4001")
+    assert is_public_dialable_multiaddr("/dns4/internal.example/tcp/4001")
     assert is_public_dialable_multiaddr(
         "/ip4/8.8.8.8/tcp/4001/p2p/12D3KooWPeerA",
         expected_peer_id="12D3KooWPeerA",
     )
-    assert not is_public_dialable_multiaddr("/ip4/127.0.0.1/tcp/4001")
-    assert not is_public_dialable_multiaddr("/ip4/10.0.0.2/tcp/4001")
-    assert not is_public_dialable_multiaddr("/dns4/internal.example/tcp/4001")
     assert not is_public_dialable_multiaddr(
         "/ip4/8.8.8.8/tcp/4001/p2p/other-peer",
         expected_peer_id="12D3KooWPeerA",
     )
+    assert not is_public_dialable_multiaddr("https://bootstrap.example")
