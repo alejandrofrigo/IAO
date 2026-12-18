@@ -9,14 +9,25 @@ Uso:
   python3 tools/publish_nostr_authorization.py --relay wss://relay.damus.io
   python3 tools/publish_nostr_authorization.py --dry-run   # solo construye, no publica
 """
-import argparse, asyncio, json, sys, time
+import argparse
+import asyncio
+import json
+import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from omega.federation_protocols.nostr_schnorr import nostr_event_id, verify_nostr_event
-from omega.federation_protocols.nostr_bridge import bridge_pubkey_hex, AUTHORIZE_MARKER, AUTHORIZE_TAG
+from omega.federation_protocols.nostr_schnorr import (  # noqa: E402
+    nostr_event_id,
+    verify_nostr_event,
+)
+from omega.federation_protocols.nostr_bridge import (  # noqa: E402
+    AUTHORIZE_MARKER,
+    AUTHORIZE_TAG,
+    bridge_pubkey_hex,
+)
 
 STATE = ROOT / ".state"
 PUBLISHED_DIR = STATE / "nostr-published-events"
@@ -87,7 +98,8 @@ async def main_async(args):
 
     # Verificar localmente antes de publicar
     if not verify_nostr_event(ev):
-        print("FALLO: el evento no verifica localmente"); return 1
+        print("FALLO: el evento no verifica localmente")
+        return 1
     print("Verificacion local: OK")
 
     PUBLISHED_DIR.mkdir(parents=True, exist_ok=True)
@@ -120,7 +132,7 @@ async def main_async(args):
 
     print("\nEvento publicado. El bridge lo descubrira en el proximo ciclo del pipeline.")
     print("Para verificar:")
-    print(f"  python3 tools/iao_federation_autonomous.py --dry-run")
+    print("  python3 tools/iao_federation_autonomous.py --dry-run")
     print("  grep discovery_nostr .state/iao-node-network/federation-audit/events.jsonl | tail -3")
     return 0
 

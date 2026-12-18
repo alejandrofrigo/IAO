@@ -12,14 +12,18 @@ en iao-external-nodes.json, y ejecuta el pipeline. Verifica:
   4. authorized:false -> SKIPPED_NOT_AUTHORIZED_BY_OPERATOR.
   5. Firma invalida -> verify_nostr_event retorna False, bridge descarta.
 """
-import json, os, sys, hashlib
+import json
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from omega.federation_protocols.nostr_schnorr import verify_nostr_event, nostr_event_id
-from omega.federation_protocols.nostr_bridge import (
+from omega.federation_protocols.nostr_schnorr import (  # noqa: E402
+    nostr_event_id,
+    verify_nostr_event,
+)
+from omega.federation_protocols.nostr_bridge import (  # noqa: E402
     bridge_pubkey_hex, NostrBridge, AUTHORIZE_MARKER, AUTHORIZE_TAG,
 )
 
@@ -103,7 +107,6 @@ def main():
 
     # Test D: evento sin marker -> bridge no lo procesa
     ev_nomarker = build_event(prim, "pubkey_que_no_es_el_bridge")
-    contract_nomarker = bridge.to_participation_contract({"nostr_event": ev_nomarker, "endpoint": "nostr://test"})
     # to_participation_contract no mira el marker (ya se filtro en _filter_authorizations),
     # pero verificamos que el filtro lo descarta:
     from omega.federation_protocols.nostr_bridge import _filter_authorizations
