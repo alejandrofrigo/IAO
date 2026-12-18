@@ -106,13 +106,9 @@ def test_repeated_identical_proposal_is_idempotent_but_new_token_supersedes(tmp_
 
 def test_quorum_failure_is_fail_closed_and_revocation_epoch_is_pinned(tmp_path):
     replicas, _ = make_replicas(tmp_path)
-    quorum = DurableQuorumFencing(
-        replicas[:2], fault_tolerance=1, epoch=3, revocation_epoch=8,
-    )
     with pytest.raises(DurableFencingError, match="INSUFFICIENT_REPLICA_MEMBERSHIP"):
-        quorum.certify(
-            task_id="task-4", holder_peer_id="holder-a",
-            fencing_token=1, lease_digest="1" * 64,
+        DurableQuorumFencing(
+            replicas[:2], fault_tolerance=1, epoch=3, revocation_epoch=8,
         )
     with pytest.raises(DurableFencingError, match="REPLICA_MEMBERSHIP_EPOCH_MISMATCH"):
         revoked = SQLiteFencingReplica(
