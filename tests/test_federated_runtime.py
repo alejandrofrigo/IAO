@@ -41,7 +41,7 @@ def test_task_worker_delegates_to_federated_runtime_without_local_store():
     assert worker.run_once() is True
 
 
-def _federated_claim(now, ledger_path, current=True):
+def _federated_claim(now, ledger_path, current=True, commit_boolean=False):
     from omega.federated_execution import sign_lease
     from omega.federated_runtime import FederatedTaskWorker
     from omega.federated_runtime import sign_consent
@@ -84,6 +84,8 @@ def _federated_claim(now, ledger_path, current=True):
                 for peer,key in replicas.items()]
         def commit_checkpoint(self,signed,checkpoint,receipts):
             self.commits += 1
+            if commit_boolean:
+                return True
             body = {
                 "kind": "checkpoint-commit-certificate", "taskId": "task-x",
                 "holderPeerId": "holder", "epoch": 2, "fencingToken": 8,
@@ -129,3 +131,13 @@ def test_federated_worker_rejects_stale_token_before_execution(tmp_path):
         worker.run_once()
     assert executor.calls==0
     assert backend.commits==0
+
+def test_federated_worker_rejects_boolean_commit_ack(tmp_path):
+    now=int(time.time()*1000)
+    worker,backend,executor=_federated_claim(
+        now,tmp_path/"fencing-boolean.sqlite3",commit_boolean=True
+    )
+    with pytest.raises(ContractError,match="BFT_COMMIT_CERTIFICATE_REQUIRED"):
+        worker.run_once()
+    assert executor.calls==1
+    assert backend.commits==1
