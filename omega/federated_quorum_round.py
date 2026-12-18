@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
@@ -62,7 +63,7 @@ class SQLiteFederationQuorumRound:
         for public in members.values():
             _decode_key(public)
         local_public = base64.b64encode(
-            private_key.public_key().public_bytes_raw()
+            private_key.public_key().public_bytes(\n                serialization.Encoding.Raw, serialization.PublicFormat.Raw,\n            )
         ).decode("ascii")
         if members[local_peer_id] != local_public:
             raise QuorumRoundError("QUORUM_ROUND_LOCAL_IDENTITY_MISMATCH")
