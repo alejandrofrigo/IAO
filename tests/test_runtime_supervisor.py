@@ -39,3 +39,31 @@ def test_api_health_url_uses_local_port(monkeypatch):
     monkeypatch.setenv("PORT", "9182")
     monkeypatch.setenv("IAO_SUPERVISOR_HEALTH_HOST", "127.0.0.1")
     assert runtime_supervisor._api_url() == "http://127.0.0.1:9182/health/live"
+
+
+def test_supervisor_restart_backoff_is_exponential_and_bounded():
+    assert [runtime_supervisor._next_restart_delay(n) for n in range(1, 6)] == [
+        2.0, 4.0, 8.0, 16.0, 32.0,
+    ]
+    assert runtime_supervisor._next_restart_delay(20, maximum=12.0) == 12.0
+
+
+def test_supervisor_restart_backoff_rejects_invalid_policy():
+    import pytest
+
+    with pytest.raises(ValueError, match="INVALID_RESTART_BACKOFF"):
+        runtime_supervisor._next_restart_delay(0)
+
+
+def test_supervisor_log_redacts_secret_fields_and_bearer_values(capsys):
+    runtime_supervisor._log(
+        "TEST",
+        api_token="must-not-appear",
+        reason="request failed Bearer hidden-value",
+        status="healthy",
+    )
+    output = capsys.readouterr().out
+    assert "must-not-appear" not in output
+    assert "hidden-value" not in output
+    assert "[REDACTED]" in output
+    assert "status=healthy" in output
