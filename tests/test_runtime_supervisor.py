@@ -39,3 +39,34 @@ def test_api_health_url_uses_local_port(monkeypatch):
     monkeypatch.setenv("PORT", "9182")
     monkeypatch.setenv("IAO_SUPERVISOR_HEALTH_HOST", "127.0.0.1")
     assert runtime_supervisor._api_url() == "http://127.0.0.1:9182/health/live"
+
+
+def test_worker_restart_backoff_grows_and_is_bounded():
+    assert [runtime_supervisor._next_restart_delay(n) for n in range(1, 6)] == [
+        2.0, 4.0, 8.0, 16.0, 32.0,
+    ]
+    assert runtime_supervisor._next_restart_delay(20, maximum=10.0) == 10.0
+
+
+def test_worker_restart_backoff_rejects_invalid_policy():
+    import pytest
+
+    with pytest.raises(ValueError, match="INVALID_RESTART_BACKOFF"):
+        runtime_supervisor._next_restart_delay(0)
+    with pytest.raises(ValueError, match="INVALID_RESTART_BACKOFF"):
+        runtime_supervisor._next_restart_delay(1, base=4.0, maximum=2.0)
+
+
+def test_supervisor_logs_redact_secrets_and_control_characters(capsys):
+    runtime_supervisor._log(
+        "TEST",
+        api_token="private-token",
+        reason="provider failed\\nAuthorization: Bearer hidden-value",
+        status="healthy",
+    )
+    output = capsys.readouterr().out
+    assert "private-token" not in output
+    assert "hidden-value" not in output
+    assert "[REDACTED]" in output
+    assert "\\n" not in output
+    assert "status=healthy" in output

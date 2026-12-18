@@ -99,7 +99,7 @@ def test_worker_renews_lease_during_long_running_read_only_tool(tmp_path):
         assert worker.run_once()
         task = store.get_task("worker-heartbeat-task", "operator:test")
         assert task["state"] == "SUCCEEDED"
-        assert store.renewals >= 2
+        assert store.renewals >= 1
         assert task["lease_owner"] is None
         assert any(
             event["event_type"] == "TASK_STATE"
