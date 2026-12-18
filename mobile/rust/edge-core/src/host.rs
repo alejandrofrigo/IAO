@@ -1118,6 +1118,10 @@ fn build_swarm(
             let pulse_topic = gossipsub::IdentTopic::new(crate::pulse::PULSE_TOPIC);
             let pulse_config = gossipsub::ConfigBuilder::default()
                 .heartbeat_interval(Duration::from_secs(10))
+                // Signed liveness pulses are tiny and low-frequency. Flood publish
+                // lets directly connected, authenticated peers receive them while
+                // the mesh is rebuilding after a remote node restart.
+                .flood_publish(true)
                 .build()
                 .expect("valid gossipsub pulse configuration");
             let mut pulse = gossipsub::Behaviour::new(
