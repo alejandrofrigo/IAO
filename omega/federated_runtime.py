@@ -204,15 +204,14 @@ class FederatedTaskWorker:
             commit_certificate = self.backend.prepare_checkpoint_commit(lease, cp, receipts)
             if not isinstance(commit_certificate, dict):
                 raise ContractError("BFT_COMMIT_CERTIFICATE_REQUIRED")
-            self.quorum.verify_commit_certificate(
-                commit_certificate, task_id=task_id, expected_holder=self.peer_id,
+            atomic_commit = getattr(self.quorum, "commit_checkpoint_atomically", None)
+            if not callable(atomic_commit):
+                raise ContractError("ATOMIC_CHECKPOINT_STORE_REQUIRED")
+            committed = atomic_commit(
+                signed_lease=lease, signed_checkpoint=cp, content=state,
+                receipts=receipts, commit_certificate=commit_certificate,
                 epoch=claim["quorumCertificate"]["body"]["epoch"],
-                fencing_token=lb["fencingToken"],
                 revocation_epoch=claim["revocationEpoch"],
-                checkpoint_digest=digest, sequence=cp["body"]["sequence"],
-            )
-            committed = self.backend.commit_checkpoint(
-                lease, cp, receipts, commit_certificate,
             )
             if not isinstance(committed, dict) or committed.get("committed") is not True:
                 raise ContractError("FEDERATED_CHECKPOINT_ATOMIC_COMMIT_NOT_CONFIRMED")
