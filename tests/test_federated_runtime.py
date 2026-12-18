@@ -65,7 +65,7 @@ def _federated_claim(now, ledger_path, current=True, commit_boolean=False):
             "signature":base64.b64encode(key.sign(canonical_json(vote_body))).decode()}})
     replicas={f"replica-{i}":Ed25519PrivateKey.generate() for i in range(2)}
     class Backend:
-        def __init__(self): self.claimed=False; self.commits=0; self.releases=0
+        def __init__(self): self.claimed=False; self.commits=0; self.prepared=0; self.releases=0
         def claim_next(self,peer):
             if self.claimed: return None
             self.claimed=True
@@ -82,8 +82,8 @@ def _federated_claim(now, ledger_path, current=True, commit_boolean=False):
             return [sign_retention_receipt(replica_peer_id=peer,task_id="task-x",
                 checkpoint_digest=digest,fencing_token=8,retained_until_ms=now+50000,private_key=key)
                 for peer,key in replicas.items()]
-        def commit_checkpoint(self,signed,checkpoint,receipts):
-            self.commits += 1
+        def prepare_checkpoint_commit(self,signed,checkpoint,receipts):
+            self.prepared += 1
             if commit_boolean:
                 return True
             body = {
@@ -103,6 +103,10 @@ def _federated_claim(now, ledger_path, current=True, commit_boolean=False):
                     },
                 })
             return {"body": body, "votes": votes}
+        def commit_checkpoint(self,signed,checkpoint,receipts,certificate):
+            self.commits += 1
+            assert certificate["body"]["checkpointDigest"] == checkpoint["body"]["stateDigest"]
+            return {"committed": True}
         def release(self,signed): self.releases+=1; return True
     class Executor:
         calls=0
@@ -122,6 +126,7 @@ def test_federated_worker_handoff_claim_executes_once_and_commits_replicated_che
     assert worker.run_once() is True
     assert worker.run_once() is False
     assert executor.calls==1
+    assert backend.prepared==1
     assert backend.commits==1
     assert backend.releases==1
 
@@ -140,4 +145,5 @@ def test_federated_worker_rejects_boolean_commit_ack(tmp_path):
     with pytest.raises(ContractError,match="BFT_COMMIT_CERTIFICATE_REQUIRED"):
         worker.run_once()
     assert executor.calls==1
+    assert backend.prepared==1
     assert backend.commits==1
