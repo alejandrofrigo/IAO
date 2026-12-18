@@ -7,6 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOST=0.0.0.0 \
     PORT=8080 \
     IAO_STATE_DIR=/var/lib/iao \
+    OMEGA_STATE_DIR=/var/lib/iao \
     IAO_CORPUS_DIR=/app/knowledge \
     IAO_NETWORK_DISCOVERY_CONFIG=/app/config/network-discovery.json
 
@@ -39,4 +40,9 @@ USER iao
 
 EXPOSE 8080
 
-CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8080"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/live', timeout=3).read()"
+
+# Start the process supervisor, not the API alone. The supervisor owns API +
+# durable task worker lifecycle and handles SIGTERM/SIGINT for both children.
+CMD ["python", "-m", "omega.runtime_supervisor"]
