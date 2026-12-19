@@ -8,6 +8,13 @@ on:
       - ".github/workflows/p2p-public-discovery-evidence.yml"
       - "scripts/p2p_public_discovery_smoke.py"
       - "omega/libp2p_discovery.py"
+      - "tests/test_libp2p_discovery_candidates.py"
+  pull_request:
+    paths:
+      - ".github/workflows/p2p-public-discovery-evidence.yml"
+      - "scripts/p2p_public_discovery_smoke.py"
+      - "omega/libp2p_discovery.py"
+      - "tests/test_libp2p_discovery_candidates.py"
   workflow_dispatch:
   schedule:
     - cron: "17 * * * *"
@@ -26,7 +33,9 @@ jobs:
           python-version: "3.12"
       - name: Install the pinned P2P runtime
         run: python -m pip install -e ".[dev,p2p]"
-      - name: Contact public libp2p DHT and record evidence
+      - name: Test bounded authenticated-dial candidate selection
+        run: python -m pytest -q tests/test_libp2p_discovery_candidates.py
+      - name: Contact public libp2p DHT, authenticate reachable TCP peers, and record evidence
         run: python scripts/p2p_public_discovery_smoke.py --timeout 90 --output artifacts/p2p-public-discovery.json
       - name: Upload public-network observation
         if: always()
