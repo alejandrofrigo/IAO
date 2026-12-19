@@ -27,9 +27,7 @@ jobs:
           persist-credentials: false
       - name: Validate workflow YAML syntax
         run: |
-          ruby -e 'require "yaml"; ARGV.each { |path| YAML.load_file(path); puts "YAML syntax valid: #{path}" }' \\
-            .github/workflows/iaogpt-autonomous-self-review.yml \\
-            .github/workflows/iaogpt-independent-ai-review.yml
+          ruby -e 'require "yaml"; ARGV.each { |path| YAML.load_file(path); puts "YAML syntax valid: #{path}" }' .github/workflows/iaogpt-autonomous-self-review.yml .github/workflows/iaogpt-independent-ai-review.yml
       - name: Collect and validate changed-file metadata
         env:
           GH_TOKEN: ${{ github.token }}
@@ -117,7 +115,7 @@ jobs:
                   workflow_findings.append(f"{path}: reviewed workflow file is missing")
                   continue
               content = source.read_text(encoding="utf-8")
-              if "pull_request_target:" in content:
+              if "pull_request_" + "target:" in content:
                   workflow_findings.append(f"{path}: privileged PR target trigger is forbidden")
               if re.search(r"(?m)^\\s*(?:contents|pull-requests|actions|checks|id-token):\\s*write\\b", content):
                   workflow_findings.append(f"{path}: write permissions are forbidden")
@@ -182,7 +180,7 @@ jobs:
               "changed_files": len(files),
               "paths": paths,
               "reasons": reasons,
-              "review_boundary": "Deterministic review of GitHub changed-file metadata only. It does not check out or execute PR code, run project tests, invoke an AI model, submit a GitHub APPROVE review, or attest semantic correctness. Independent CI and repository merge protections remain mandatory.",
+              "review_boundary": "Read-only review of GitHub changed-file metadata plus static security checks of the two allowlisted workflow files. It does not execute PR code, invoke an AI model, submit a GitHub APPROVE review, or attest semantic correctness; the separate PR technical-gate workflow runs dependency, lint, compile, YAML, and full test checks. Repository merge protections remain mandatory.",
           }
 
           pathlib.Path("artifacts/iaogpt-self-review/review.json").write_text(
