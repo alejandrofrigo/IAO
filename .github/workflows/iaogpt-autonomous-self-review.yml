@@ -117,9 +117,9 @@ jobs:
               content = source.read_text(encoding="utf-8")
               if "pull_request_" + "target:" in content:
                   workflow_findings.append(f"{path}: privileged PR target trigger is forbidden")
-              if re.search(r"(?m)^\\s*(?:contents|pull-requests|actions|checks|id-token):\\s*write\\b", content):
+              if re.search(r"(?m)^\s*(?:contents|pull-requests|actions|checks|id-token):\s*write\b", content):
                   workflow_findings.append(f"{path}: write permissions are forbidden")
-              if re.search(r"(?m)^\\s*uses:\\s*[^#\\s]+@(?![0-9a-f]{40}(?:\\s|$))", content):
+              if re.search(r"(?m)^\s*uses:\s*[^#\s]+@(?![0-9a-f]{40}(?:\s|$))", content):
                   workflow_findings.append(f"{path}: actions must be pinned to full commit SHAs")
               if "timeout-minutes:" not in content:
                   workflow_findings.append(f"{path}: job timeout is required")
