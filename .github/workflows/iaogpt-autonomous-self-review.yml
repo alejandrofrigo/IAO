@@ -49,7 +49,8 @@ jobs:
           event_number = pr.get("number")
           event_repo = event.get("repository", {}).get("full_name")
           event_base_ref = pr.get("base", {}).get("ref")
-          comparison_head = comparison.get("head_commit", {}).get("sha")
+          comparison_commits = comparison.get("commits")
+          comparison_head = comparison_commits[-1].get("sha") if isinstance(comparison_commits, list) and comparison_commits else None
           comparison_base = comparison.get("base_commit", {}).get("sha")
           merge_base = comparison.get("merge_base_commit", {}).get("sha")
 
