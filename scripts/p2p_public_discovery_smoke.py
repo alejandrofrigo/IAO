@@ -42,8 +42,13 @@ def main() -> int:
         "connected_bootstrappers": report.get("connected_bootstrappers", 0),
         "routing_peers_discovered": report.get("routing_peers_discovered", 0),
         "persisted_new_peers": report.get("persisted_new_peers", 0),
-        "evidence_file": str(args.output),
+        "connection_probe_attempted": report.get("connection_probe_attempted", 0),
+        "authenticated_connections": report.get("authenticated_connections", 0),
+        "connection_probe_failures": report.get("connection_probe_failures", 0),
+        "unsupported_transport_addresses": report.get("unsupported_transport_addresses", 0),
+        "verified_connections": report.get("verified_connections", []),
         "discovery_only": True,
+        "application_messages_exchanged": False,
     }, sort_keys=True))
     return 0 if report.get("connected_bootstrappers", 0) > 0 else 2
 
