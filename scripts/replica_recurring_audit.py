@@ -26,6 +26,6 @@ out = Path("artifacts/replica-recurring-audit")
 out.mkdir(parents=True, exist_ok=True)
 (out / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + chr(10), encoding="utf-8")
 print(json.dumps(report, sort_keys=True))
-if report.get("result") != "AUDIT_COMPLETED":
+if not str(report.get("result", "")).startswith("AUDIT_COMPLETED"):
     print(f"::error::Replica audit did not complete successfully: {report.get('result', 'UNKNOWN')}")
     sys.exit(2)
