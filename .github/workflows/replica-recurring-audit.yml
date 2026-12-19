@@ -39,6 +39,14 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+
+      - name: Restore previous replica cycle state
+        uses: actions/cache@v4
+        with:
+          path: .iao-cycle-state/previous.json
+          key: iaogpt-cycle-replica-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            iaogpt-cycle-replica-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -55,11 +63,17 @@ jobs:
           IAO_REPLICA_AUDIT_CID: ${{ vars.IAO_REPLICA_AUDIT_CID }}
           IAO_REPLICA_MINIMUM_SOURCES: ${{ vars.IAO_REPLICA_MINIMUM_SOURCES }}
         run: PYTHONPATH=. python scripts/replica_recurring_audit.py
+      - name: Chain incremental replica cycle snapshot
+        if: ${{ always() && hashFiles('artifacts/replica-recurring-audit/report.json') != '' }}
+        env:
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          python scripts/iaogpt_cycle_snapshot.py --report artifacts/replica-recurring-audit/report.json --previous .iao-cycle-state/previous.json --output artifacts/replica-recurring-audit/snapshot.json
       - name: Upload timestamped audit evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: iaogpt-recurring-replica-audit-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/replica-recurring-audit/report.json
+          path: artifacts/replica-recurring-audit/
           if-no-files-found: error
           retention-days: 90
