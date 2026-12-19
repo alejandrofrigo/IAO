@@ -1,4 +1,4 @@
-name: IAOGPT automatic review authorization
+name: IAOGPT automatic technical review and merge readiness
 
 on:
   pull_request:
@@ -11,14 +11,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: iaogpt-review-authorization-${{ github.event.pull_request.number || github.ref }}
+  group: iaogpt-technical-review-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 
 jobs:
-  automatic-review-authorization:
-    name: Automatic reviewer authorization
+  technical-review:
+    name: Automatic technical review
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,19 +29,55 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Issue automatic authorization without external API
+          cache: pip
+      - name: Install project and development dependencies
+        id: install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Check dependency consistency
+        id: dependencies
+        run: python -m pip check
+      - name: Lint changed reviewer implementation
+        id: lint
+        run: python -m ruff check scripts/iaogpt_review_authorization.py tests/test_iaogpt_review_authorization.py
+      - name: Compile Python sources
+        id: compile
+        run: python -m compileall -q omega apps tests scripts
+      - name: Run complete repository test suite
+        id: tests
+        run: python -m pytest -q
+      - name: Write technical review decision
+        if: always()
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_SHA: ${{ github.sha }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
           GITHUB_WORKFLOW: ${{ github.workflow }}
-        run: python scripts/iaogpt_review_authorization.py --output artifacts/iaogpt-review-authorization/authorization.json
-      - name: Upload authorization evidence
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          IAOGPT_TECHNICAL_CHECKS_PASSED: ${{ steps.install.outcome == 'success' && steps.dependencies.outcome == 'success' && steps.lint.outcome == 'success' && steps.compile.outcome == 'success' && steps.tests.outcome == 'success' }}
+        run: python scripts/iaogpt_review_authorization.py --output artifacts/iaogpt-technical-review/review.json
+      - name: Upload technical review evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: iaogpt-review-authorization-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/iaogpt-review-authorization/
-          if-no-files-found: error
+          name: iaogpt-technical-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/iaogpt-technical-review/
+          if-no-files-found: ignore
           retention-days: 90
+
+  request-github-auto-merge:
+    name: Request GitHub native auto-merge
+    needs: technical-review
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Enable native auto-merge after technical gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --squash "$PR_URL"
