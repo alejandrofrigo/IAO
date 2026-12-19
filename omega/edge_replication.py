@@ -241,11 +241,13 @@ class EdgeShardReplicationRegistry:
 
     def record_replica_receipt(
         self, receipt: dict[str, Any], *, expected_public_key: bytes,
-        expected_node_id: str, expected_peer_id: str | None = None,
+        expected_node_id: str, expected_peer_id: str,
     ) -> bool:
-        if (not verify_replica_receipt(receipt, expected_public_key=expected_public_key)
+        if (not isinstance(expected_node_id, str) or not _NODE.fullmatch(expected_node_id)
+                or not isinstance(expected_peer_id, str) or not _PEER.fullmatch(expected_peer_id)
+                or not verify_replica_receipt(receipt, expected_public_key=expected_public_key)
                 or receipt.get("node_id") != expected_node_id
-                or (expected_peer_id is not None and receipt.get("peer_id") != expected_peer_id)):
+                or receipt.get("peer_id") != expected_peer_id):
             raise ValueError("EDGE_REPLICA_RECEIPT_UNTRUSTED")
         manifest_id = receipt["manifest_id"]
         manifest = self.get_manifest(manifest_id)
@@ -361,7 +363,7 @@ async def replicate_to_peers(
     """Fan out ciphertext and accept only signed receipts bound to each peer identity.
 
     send_shard(peer, manifest, index, ciphertext) must return the result from
-    store_shard_on_peer: {attestation: {node_id, public_key}, receipt: signed_receipt}.
+    store_shard_on_peer: {attestation: {node_id, public_key, libp2p_peer_id}, receipt: signed_receipt}.
     """
     checked = verify_manifest(manifest)
     if not checked.get("ok") or not isinstance(shards, list) or len(shards) != manifest["shard_count"]:
