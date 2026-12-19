@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import sys
 from contextlib import nullcontext
@@ -87,7 +88,7 @@ def test_persistent_node_signed_stream_stores_and_recovers_remote_shards(tmp_pat
     storage_peer_id = libp2p_peer_id_from_public_key(
         storage_transport_key.public_key().public_bytes_raw()
     )
-    storage_node_id = __import__("hashlib").sha256(storage_public).hexdigest()
+    storage_node_id = hashlib.sha256(storage_public).hexdigest()
     capabilities = ["edge.shard.store", "edge.shard.fetch"]
 
     storage_path = tmp_path / "persistent-storage-peer"
