@@ -18,6 +18,14 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+
+      - name: Restore previous p2p cycle state
+        uses: actions/cache@v4
+        with:
+          path: .iao-cycle-state/previous.json
+          key: iaogpt-cycle-p2p-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            iaogpt-cycle-p2p-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -32,6 +40,12 @@ jobs:
           GITHUB_SHA: ${{ github.sha }}
           GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
         run: python scripts/p2p_evidence_manifest.py --report artifacts/p2p-public-discovery.json --output artifacts/p2p-public-discovery-manifest.json
+      - name: Chain incremental p2p cycle snapshot
+        if: ${{ always() && hashFiles('artifacts/p2p-public-discovery.json') != '' }}
+        env:
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          python scripts/iaogpt_cycle_snapshot.py --report artifacts/p2p-public-discovery.json --previous .iao-cycle-state/previous.json --output artifacts/p2p-public-discovery-snapshot.json
       - name: Upload immutable observation and integrity manifest
         if: always()
         uses: actions/upload-artifact@v4
@@ -40,5 +54,6 @@ jobs:
           path: |
             artifacts/p2p-public-discovery.json
             artifacts/p2p-public-discovery-manifest.json
+            artifacts/p2p-public-discovery-snapshot.json
           if-no-files-found: error
           retention-days: 90
