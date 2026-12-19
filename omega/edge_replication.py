@@ -266,7 +266,7 @@ class EdgeShardReplicationRegistry:
                 VALUES (?, ?, ?, ?, 'AVAILABLE', ?)
                 ON CONFLICT(manifest_id, shard_index, peer_id) DO UPDATE SET
                 shard_sha256=excluded.shard_sha256, status='AVAILABLE', stored_at=excluded.stored_at""",
-                (manifest_id, index, receipt["shard_sha256"], expected_node_id, receipt["stored_at"]))
+                (manifest_id, index, receipt["shard_sha256"], receipt["peer_id"], receipt["stored_at"]))
         return True
 
     def receipt_evidence(self, manifest_id: str) -> list[dict[str, Any]]:
