@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import shutil
 import sys
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -183,3 +184,7 @@ def test_persistent_node_signed_stream_stores_and_recovers_remote_shards(tmp_pat
     assert plan["healthy"] is True
     assert plan["deficits"] == []
     assert len(source_registry.receipt_evidence(manifest_id)) == len(shards)
+
+    # Simulate loss of the origin's persistent state. Only the remote peer's
+    # independent storage directory remains available for recovery.
+    shutil.rmtree(tmp_path / "source")
