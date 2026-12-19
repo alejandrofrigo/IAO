@@ -18,9 +18,15 @@ from typing import Any
 
 
 def git_diff(base: str) -> str:
-    subprocess.run(["git", "fetch", "--no-tags", "origin", base], check=True, capture_output=True, text=True)
+    event = os.environ.get("GITHUB_EVENT_NAME", "pull_request")
+    if event == "pull_request":
+        subprocess.run(["git", "fetch", "--no-tags", "origin", base], check=True, capture_output=True, text=True)
+        revision = f"origin/{base}...HEAD"
+    else:
+        # Scheduled/manual runs review the latest committed change on the checked-out branch.
+        revision = "HEAD^...HEAD"
     result = subprocess.run(
-        ["git", "diff", "--no-ext-diff", "--unified=3", f"origin/{base}...HEAD"],
+        ["git", "diff", "--no-ext-diff", "--unified=3", revision],
         check=True, capture_output=True, text=True,
     )
     return result.stdout
