@@ -35,9 +35,13 @@ jobs:
 
           event = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
           raw_pages = json.loads(pathlib.Path("artifacts/iaogpt-self-review/files-pages.json").read_text())
-          files = [item for page in raw_pages for item in page] if isinstance(raw_pages, list) else []
-          reasons = []
           metadata_errors = []
+          if not isinstance(raw_pages, list) or any(not isinstance(page, list) for page in raw_pages):
+              metadata_errors.append("changed-file API response has an unexpected paginated shape")
+              files = []
+          else:
+              files = [item for page in raw_pages for item in page]
+          reasons = []
 
           pr = event.get("pull_request", {})
           event_head = pr.get("head", {}).get("sha")
@@ -52,8 +56,8 @@ jobs:
               metadata_errors.append("event PR number does not match the requested PR")
           if event_repo != os.environ["GH_REPO"]:
               metadata_errors.append("event repository does not match the requested repository")
-          if len(files) > 300:
-              metadata_errors.append("changed-file count exceeds the GitHub API review limit")
+          if len(files) >= 300:
+              metadata_errors.append("changed-file count reached the GitHub API review limit; complete enumeration cannot be guaranteed")
           
           paths = [item.get("filename", "") for item in files]
           if any(not path or path.startswith("/") or ".." in pathlib.PurePosixPath(path).parts for path in paths):
