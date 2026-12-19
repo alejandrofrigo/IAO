@@ -81,7 +81,13 @@ def test_persistent_node_signed_stream_stores_and_recovers_remote_shards(tmp_pat
     )
     storage_key = Ed25519PrivateKey.generate()
     storage_public = storage_key.public_key().public_bytes_raw()
-    storage_peer_id = libp2p_peer_id_from_public_key(storage_public)
+    # Deliberately independent transport identity: this mirrors the daemon's
+    # libp2p host key and federation application signing key.
+    storage_transport_key = Ed25519PrivateKey.generate()
+    storage_peer_id = libp2p_peer_id_from_public_key(
+        storage_transport_key.public_key().public_bytes_raw()
+    )
+    storage_node_id = __import__("hashlib").sha256(storage_public).hexdigest()
     capabilities = ["edge.shard.store", "edge.shard.fetch"]
 
     storage_path = tmp_path / "persistent-storage-peer"
@@ -152,10 +158,13 @@ def test_persistent_node_signed_stream_stores_and_recovers_remote_shards(tmp_pat
         )
         assert receipt["manifest_id"] == manifest_id
         assert receipt["shard_index"] == index
+        assert receipt["node_id"] == storage_node_id
+        assert receipt["peer_id"] == storage_peer_id
         source_registry.record_replica_receipt(
             receipt,
             expected_public_key=storage_public,
-            expected_node_id=storage_peer_id,
+            expected_node_id=storage_node_id,
+            expected_peer_id=storage_peer_id,
         )
 
     # Reopen the storage registry as a restarted persistent peer.
