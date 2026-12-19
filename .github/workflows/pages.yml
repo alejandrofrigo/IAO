@@ -5,6 +5,8 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "23 * * * *"
 permissions:
   contents: read
   pages: write
@@ -23,6 +25,8 @@ jobs:
           test -f web/index.html
           mkdir -p _site
           cp -a web/. _site/
+      - name: Probe public Internet services and write timestamped evidence
+        run: python tools/network_pulse.py
       - name: Configure validated API origin
         env:
           IAO_API_BASE_URL: ${{ vars.IAO_API_BASE_URL }}
@@ -31,7 +35,7 @@ jobs:
         with:
           path: _site
   deploy:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || github.event_name == 'schedule'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
