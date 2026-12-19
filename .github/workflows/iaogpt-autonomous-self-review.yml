@@ -25,28 +25,33 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           mkdir -p artifacts/iaogpt-self-review
-          gh api --paginate --slurp "repos/$GH_REPO/pulls/$PR_NUMBER/files?per_page=100" > artifacts/iaogpt-self-review/files-pages.json
+          BASE_REF_ENCODED=$(python -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["BASE_REF"], safe=""))')
+          gh api "repos/$GH_REPO/compare/$BASE_REF_ENCODED...$EXPECTED_SHA" > artifacts/iaogpt-self-review/comparison.json
           python - <<'PY'
           import json
           import os
           import pathlib
 
           event = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-          raw_pages = json.loads(pathlib.Path("artifacts/iaogpt-self-review/files-pages.json").read_text())
+          comparison = json.loads(pathlib.Path("artifacts/iaogpt-self-review/comparison.json").read_text())
+          files = comparison.get("files")
           metadata_errors = []
-          if not isinstance(raw_pages, list) or any(not isinstance(page, list) for page in raw_pages):
-              metadata_errors.append("changed-file API response has an unexpected paginated shape")
+          if not isinstance(files, list):
+              metadata_errors.append("compare API response has no valid changed-file list")
               files = []
-          else:
-              files = [item for page in raw_pages for item in page]
           reasons = []
 
           pr = event.get("pull_request", {})
           event_head = pr.get("head", {}).get("sha")
           event_number = pr.get("number")
           event_repo = event.get("repository", {}).get("full_name")
+          event_base_ref = pr.get("base", {}).get("ref")
+          comparison_head = comparison.get("head_commit", {}).get("sha")
+          comparison_base = comparison.get("base_commit", {}).get("sha")
+          merge_base = comparison.get("merge_base_commit", {}).get("sha")
 
           if not files:
               metadata_errors.append("changed-file metadata unavailable or empty")
@@ -56,8 +61,16 @@ jobs:
               metadata_errors.append("event PR number does not match the requested PR")
           if event_repo != os.environ["GH_REPO"]:
               metadata_errors.append("event repository does not match the requested repository")
+          if event_base_ref != os.environ["BASE_REF"]:
+              metadata_errors.append("event base branch does not match the requested base branch")
+          if comparison_head != os.environ["EXPECTED_SHA"]:
+              metadata_errors.append("compare API head SHA does not match the reviewed SHA")
+          if not comparison_base or not merge_base:
+              metadata_errors.append("compare API did not identify both base and merge-base commits")
+          if comparison.get("status") not in {"ahead", "identical"}:
+              metadata_errors.append("compare API returned an unexpected comparison status")
           if len(files) >= 300:
-              metadata_errors.append("changed-file count reached the GitHub API review limit; complete enumeration cannot be guaranteed")
+              metadata_errors.append("changed-file count reached the GitHub compare API limit; complete enumeration cannot be guaranteed")
           
           paths = [item.get("filename", "") for item in files]
           if any(not path or path.startswith("/") or ".." in pathlib.PurePosixPath(path).parts for path in paths):
@@ -108,6 +121,10 @@ jobs:
               "repository": os.environ["GH_REPO"],
               "pull_request": int(os.environ["PR_NUMBER"]),
               "head_sha": os.environ["EXPECTED_SHA"],
+              "base_ref": os.environ["BASE_REF"],
+              "base_sha": comparison_base,
+              "merge_base_sha": merge_base,
+              "comparison_status": comparison.get("status"),
               "changed_files": len(files),
               "paths": paths,
               "reasons": reasons,
