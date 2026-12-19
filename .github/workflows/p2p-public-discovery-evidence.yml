@@ -8,13 +8,25 @@ on:
       - ".github/workflows/p2p-public-discovery-evidence.yml"
       - "scripts/p2p_public_discovery_smoke.py"
       - "omega/libp2p_discovery.py"
+      - "omega/edge_replication.py"
+      - "omega/edge_shards.py"
+      - "omega/libp2p_federation.py"
+      - "tools/iao_libp2p_federation_node.py"
       - "tests/test_libp2p_discovery_candidates.py"
+      - "tests/test_edge_replication.py"
+      - "tests/test_persistent_federation_replication_stream.py"
   pull_request:
     paths:
       - ".github/workflows/p2p-public-discovery-evidence.yml"
       - "scripts/p2p_public_discovery_smoke.py"
       - "omega/libp2p_discovery.py"
+      - "omega/edge_replication.py"
+      - "omega/edge_shards.py"
+      - "omega/libp2p_federation.py"
+      - "tools/iao_libp2p_federation_node.py"
       - "tests/test_libp2p_discovery_candidates.py"
+      - "tests/test_edge_replication.py"
+      - "tests/test_persistent_federation_replication_stream.py"
   workflow_dispatch:
   schedule:
     - cron: "17 * * * *"
@@ -25,7 +37,7 @@ permissions:
 jobs:
   public-dht-discovery:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -37,6 +49,13 @@ jobs:
         run: python -m pytest -q tests/test_libp2p_discovery_candidates.py
       - name: Contact public libp2p DHT, authenticate reachable TCP peers, and record evidence
         run: python scripts/p2p_public_discovery_smoke.py --timeout 90 --output artifacts/p2p-public-discovery.json
+      - name: Run signed federation replication and origin-loss recovery contract
+        run: |
+          mkdir -p artifacts
+          python -m pytest -q \
+            tests/test_edge_replication.py \
+            tests/test_persistent_federation_replication_stream.py \
+            --junitxml=artifacts/iaogpt-signed-replication.xml
       - name: Upload public-network observation
         if: always()
         uses: actions/upload-artifact@v4
@@ -45,3 +64,11 @@ jobs:
           path: artifacts/p2p-public-discovery.json
           if-no-files-found: warn
           retention-days: 14
+      - name: Upload signed replication cycle evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-signed-replication-cycle
+          path: artifacts/iaogpt-signed-replication.xml
+          if-no-files-found: warn
+          retention-days: 30
