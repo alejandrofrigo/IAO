@@ -3,6 +3,7 @@ uniffi::setup_scaffolding!();
 mod dht_record_store;
 mod host;
 mod protocol;
+mod pulse;
 mod self_certifying;
 mod shard_store;
 
