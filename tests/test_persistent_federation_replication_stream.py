@@ -170,5 +170,5 @@ def test_persistent_node_signed_stream_stores_and_recovers_remote_shards(tmp_pat
 
     plan = source_registry.repair_plan(manifest_id, desired_replicas=2)
     assert plan["healthy"] is True
-    assert all(item["available_replicas"] == 2 for item in plan["shards"])
+    assert plan["deficits"] == []
     assert len(source_registry.receipt_evidence(manifest_id)) == len(shards)
