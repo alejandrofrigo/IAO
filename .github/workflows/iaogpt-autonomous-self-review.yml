@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Collect changed-file metadata without checking out PR code
-        if: github.event_name == 'pull_request_target'
+        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
