@@ -263,9 +263,7 @@ impl DurableRecordStore {
         file.sync_all()?;
         fs::rename(&temp, &self.path)?;
         if let Some(parent) = self.path.parent() {
-            if let Ok(directory) = File::open(parent) {
-                let _ = directory.sync_all();
-            }
+            File::open(parent)?.sync_all()?;
         }
         Ok(())
     }

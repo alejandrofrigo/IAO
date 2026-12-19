@@ -17,7 +17,7 @@ use crate::{
 };
 use futures::StreamExt;
 use libp2p::{
-    autonat, dcutr, identify, identity, kad, mdns, noise, ping, relay, request_response,
+    autonat, dcutr, gossipsub, identify, identity, kad, mdns, noise, ping, relay, request_response,
     swarm::{NetworkBehaviour, SwarmEvent},
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
@@ -30,6 +30,7 @@ struct EdgeBehaviour {
     identify: identify::Behaviour,
     mdns: mdns::tokio::Behaviour,
     ping: ping::Behaviour,
+    gossipsub: gossipsub::Behaviour,
     edge: request_response::Behaviour<EdgeCodec>,
     dht: kad::Behaviour<DurableRecordStore>,
     relay_client: relay::client::Behaviour,
@@ -1114,6 +1115,17 @@ fn build_swarm(
                 .set_provider_record_ttl(Some(DHT_RECORD_TTL))
                 .set_provider_publication_interval(Some(DHT_PROVIDER_PUBLICATION_INTERVAL));
             let mut dht = kad::Behaviour::with_config(local_peer_id, record_store, dht_config);
+            let pulse_topic = gossipsub::IdentTopic::new(crate::pulse::PULSE_TOPIC);
+            let pulse_config = gossipsub::ConfigBuilder::default()
+                .heartbeat_interval(Duration::from_secs(10))
+                .build()
+                .expect("valid gossipsub pulse configuration");
+            let mut pulse = gossipsub::Behaviour::new(
+                gossipsub::MessageAuthenticity::Signed(key.clone()),
+                pulse_config,
+            )
+            .expect("local libp2p identity must sign gossipsub messages");
+            let _ = pulse.subscribe(&pulse_topic);
 
             // Only the separately operated server-node binary participates as
             // a DHT server. Mobile devices remain in libp2p's automatic/client
@@ -1130,6 +1142,7 @@ fn build_swarm(
                 )),
                 mdns,
                 ping: ping::Behaviour::default(),
+                gossipsub: pulse,
                 dht,
                 relay_client,
                 #[cfg(feature = "server-node")]
@@ -1162,6 +1175,8 @@ async fn run_swarm(
     peer_cache_path: Option<PathBuf>,
     dht_store_path: PathBuf,
 ) {
+    let pulse_sequence_path = dht_store_path.with_extension("pulse-sequence");
+    let pulse_received_path = dht_store_path.with_extension("pulse-received");
     let mut swarm = match build_swarm(identity_seed.to_vec(), dht_store_path) {
         Ok(swarm) => swarm,
         Err(_) => {
@@ -1335,9 +1350,11 @@ async fn run_swarm(
             let _ = swarm.dial(address);
         }
     }
-    let _ = ready_tx.send(Ok((peer_id, listen_address)));
+    let _ = ready_tx.send(Ok((peer_id.clone(), listen_address)));
     let mut bootstrap_retry_tick = tokio::time::interval(Duration::from_secs(5 * 60));
     let mut reannounce_tick = tokio::time::interval(Duration::from_secs(12 * 60 * 60));
+    let mut pulse_tick = tokio::time::interval(Duration::from_secs(20));
+    let pulse_topic = gossipsub::IdentTopic::new(crate::pulse::PULSE_TOPIC);
 
     loop {
         tokio::select! {
@@ -1346,6 +1363,24 @@ async fn run_swarm(
                     if let Ok(address) = Multiaddr::from_str(cached) { let _ = swarm.dial(address); }
                 }
                 let _ = swarm.behaviour_mut().dht.bootstrap();
+            }
+            _ = pulse_tick.tick() => {
+                // Fire-and-forget: sequence persistence and publish are local,
+                // non-blocking operations. No peer response/ACK is awaited.
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                match crate::pulse::next_sequence(&pulse_sequence_path) {
+                    Ok(sequence) => {
+                        let payload = crate::pulse::encode_payload(&peer_id, sequence, now);
+                        match swarm.behaviour_mut().gossipsub.publish(pulse_topic.clone(), payload) {
+                            Ok(message_id) => eprintln!("IAOGPT_PULSE_QUEUED sequence={sequence} message_id={message_id}"),
+                            Err(error) => eprintln!("IAOGPT_PULSE_NOT_QUEUED sequence={sequence} reason={error}"),
+                        }
+                    }
+                    Err(error) => eprintln!("IAOGPT_PULSE_SEQUENCE_ERROR reason={}", error.kind()),
+                }
             }
             _ = reannounce_tick.tick() => {
                 let config = storage.lock().ok().and_then(|guard| guard.clone());
@@ -1362,8 +1397,7 @@ async fn run_swarm(
             }
             command = command_rx.recv() => {
                 match command {
-                    Some(HostCommand::Stop) | None => break,
-                    Some(HostCommand::Dial(address)) => {
+                    Some(HostCommand::Stop) | None => break,                    Some(HostCommand::Dial(address)) => {
                         if let Ok(address) = Multiaddr::from_str(&address) { let _ = swarm.dial(address); }
                     }
                     Some(HostCommand::Bootstrap(address)) => {
@@ -1425,6 +1459,31 @@ async fn run_swarm(
             }
             event = swarm.select_next_some() => {
                 match event {
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Gossipsub(gossipsub::Event::Message { message, .. })) => {
+                        // Gossipsub's Signed authenticity verifies the libp2p
+                        // Ed25519 source. Validate payload identity, TTL and replay
+                        // sequence locally; this receive path sends no ACK.
+                        if let Some(source) = message.source {
+                            let source_id = source.to_string();
+                            let now = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_secs();
+                            match crate::pulse::accept_payload_durable(
+                                &message.data,
+                                &source_id,
+                                now,
+                                &pulse_received_path,
+                            ) {
+                                Ok(true) => eprintln!("IAOGPT_PULSE_RECEIVED peer_id={source_id}"),
+                                Ok(false) => {}
+                                Err(error) => eprintln!(
+                                    "IAOGPT_PULSE_RECEIVE_STATE_ERROR peer_id={source_id} reason={}",
+                                    error.kind()
+                                ),
+                            }
+                        }
+                    }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Mdns(mdns::Event::Discovered(peers))) => {
                         // LAN discovery is active only while the owner has explicitly started
                         // the network-only node. mDNS hints are never persisted or trusted:
@@ -1525,6 +1584,11 @@ async fn run_swarm(
                         let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+                        // Treat authenticated direct connections as explicit Gossipsub
+                        // peers. After a remote node restarts its mesh subscription may
+                        // take multiple heartbeats to reform; explicit peers receive
+                        // signed pulses immediately without requiring a topic mesh/ACK.
+                        swarm.behaviour_mut().gossipsub.add_explicit_peer(&peer_id);
                         if let Ok(mut peers) = connected_peer_ids.lock() {
                             let peer = peer_id.to_string();
                             if !peers.contains(&peer) { peers.push(peer); }
@@ -1552,6 +1616,7 @@ async fn run_swarm(
                     }
                     SwarmEvent::ConnectionClosed { peer_id, num_established, .. } => {
                         if num_established == 0 {
+                            swarm.behaviour_mut().gossipsub.remove_explicit_peer(&peer_id);
                             if let Ok(mut peers) = connected_peer_ids.lock() {
                                 peers.retain(|peer| peer != &peer_id.to_string());
                             }
@@ -1833,12 +1898,20 @@ mod tests {
             .expect("first node dials second PeerID");
 
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while node_a.status().active_connections == 0 && std::time::Instant::now() < deadline {
+        while !node_a
+            .status()
+            .connected_peer_ids
+            .contains(&status_b.peer_id)
+            && std::time::Instant::now() < deadline
+        {
             thread::sleep(Duration::from_millis(50));
         }
         assert!(
-            node_a.status().active_connections > 0,
-            "libp2p connection must be established"
+            node_a
+                .status()
+                .connected_peer_ids
+                .contains(&status_b.peer_id),
+            "libp2p connection to the intended authenticated peer must be established"
         );
 
         let network_id =
@@ -1854,6 +1927,118 @@ mod tests {
             .expect("peer self-certification succeeds without shard-storage consent");
         let parsed: serde_json::Value = serde_json::from_str(&descriptor).unwrap();
         assert_eq!(parsed["peer_id"].as_str(), Some(status_b.peer_id.as_str()));
+
+        // Exercise the reverse application-level request/response direction too.
+        let reverse_nonce = "d".repeat(64);
+        let reverse_descriptor = node_b
+            .authenticate_peer_identity(
+                node_a.status().peer_id.clone(),
+                crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned())
+                    .unwrap(),
+                reverse_nonce,
+                now,
+            )
+            .expect("node B authenticates node A over the same live transport");
+        let reverse_parsed: serde_json::Value = serde_json::from_str(&reverse_descriptor).unwrap();
+        assert_eq!(
+            reverse_parsed["peer_id"].as_str(),
+            Some(node_a.status().peer_id.as_str())
+        );
+
+        // Verify a real signed Gossipsub pulse crosses the live two-node Swarm.
+        let received_path_a = root.join("a-peer-cache.kad-record-store.pulse-received");
+        let pulse_deadline = std::time::Instant::now() + Duration::from_secs(45);
+        let first_received_sequence = loop {
+            let received = fs::read(&received_path_a)
+                .ok()
+                .and_then(|bytes| {
+                    serde_json::from_slice::<HashMap<String, (u64, u64)>>(&bytes).ok()
+                })
+                .unwrap_or_default();
+            if let Some((sequence, _)) = received.get(&status_b.peer_id) {
+                break *sequence;
+            }
+            assert!(
+                std::time::Instant::now() < pulse_deadline,
+                "node A must durably receive node B's signed Gossipsub pulse"
+            );
+            thread::sleep(Duration::from_millis(100));
+        };
+
+        assert_ne!(
+            status_b.peer_id,
+            node_a.status().peer_id,
+            "independent Ed25519 seeds must produce distinct libp2p identities"
+        );
+        let reverse_deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while node_b.status().active_connections == 0
+            && std::time::Instant::now() < reverse_deadline
+        {
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            node_b.status().active_connections > 0,
+            "the established libp2p session must be visible from both nodes"
+        );
+
+        // Restart B with the same persisted identity and DHT/peer-cache paths.
+        node_b.stop_node().unwrap();
+        let restarted_b = node_b
+            .start_node()
+            .expect("node B restarts from durable state");
+        assert_eq!(
+            restarted_b.peer_id, status_b.peer_id,
+            "restart must preserve the Ed25519-derived libp2p PeerId"
+        );
+        let restarted_tcp = restarted_b
+            .listen_address
+            .split(" ; ")
+            .find(|address| address.contains("/tcp/"))
+            .expect("restarted node publishes TCP listener")
+            .replace("/ip4/0.0.0.0/", "/ip4/127.0.0.1/");
+        node_a
+            .bootstrap_peer(format!("{restarted_tcp}/p2p/{}", restarted_b.peer_id))
+            .expect("node A reconnects to restarted node B");
+        let recovery_deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !node_a
+            .status()
+            .connected_peer_ids
+            .contains(&status_b.peer_id)
+            && std::time::Instant::now() < recovery_deadline
+        {
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            node_a
+                .status()
+                .connected_peer_ids
+                .contains(&status_b.peer_id),
+            "node A must reconnect to the same authenticated B PeerID after B restarts"
+        );
+
+        // B's transmitter sequence and A's replay state both survive restart.
+        // A restarted Gossipsub peer must re-form topic mesh after transport reconnection.
+        // Allow several 20s transmit and 10s heartbeat cycles under loaded CI runners.
+        let pulse_recovery_deadline = std::time::Instant::now() + Duration::from_secs(90);
+        loop {
+            let received = fs::read(&received_path_a)
+                .ok()
+                .and_then(|bytes| {
+                    serde_json::from_slice::<HashMap<String, (u64, u64)>>(&bytes).ok()
+                })
+                .unwrap_or_default();
+            if received
+                .get(&status_b.peer_id)
+                .is_some_and(|(sequence, _)| *sequence > first_received_sequence)
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < pulse_recovery_deadline,
+                "node A must receive a newer B pulse after B restarts; replay state must persist"
+            );
+            thread::sleep(Duration::from_millis(100));
+        }
 
         node_a.stop_node().unwrap();
         node_b.stop_node().unwrap();
