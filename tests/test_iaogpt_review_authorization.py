@@ -8,7 +8,7 @@ from scripts.iaogpt_review_authorization import authorization_record
 
 
 class AutomaticTechnicalReviewTests(unittest.TestCase):
-    def test_review_is_approved_only_when_all_gates_are_passed(self) -> None:
+    def test_review_passes_only_when_all_automated_gates_pass(self) -> None:
         with patch.dict(
             os.environ,
             {
@@ -18,31 +18,27 @@ class AutomaticTechnicalReviewTests(unittest.TestCase):
             clear=True,
         ):
             record = authorization_record()
-        self.assertEqual(record["authorization"], "AUTO_AUTHORIZED")
-        self.assertFalse(record["external_reviewer_required"])
-        self.assertEqual(
-            record["technical_review_verdict"],
-            "AUTO_APPROVED_BY_REQUIRED_GATES",
-        )
-        self.assertEqual(record["github_auto_merge"], "REQUESTED_AFTER_GATES")
+        self.assertEqual(record["execution_stage"], "GITHUB_ACTIONS_TRANSITIONAL")
+        self.assertEqual(record["authorization"], "AUTOMATIC_CI_EVALUATION_AUTHORIZED")
+        self.assertFalse(record["external_technical_reviewer_required_by_this_workflow"])
+        self.assertEqual(record["technical_review_verdict"], "AUTOMATED_GATES_PASSED")
+        self.assertEqual(record["github_merge_action"], "NOT_REQUESTED_BY_WORKFLOW")
+        self.assertFalse(record["decentralized_peer_review_claimed"])
+        self.assertIsNone(record["required_external_api_provider"])
 
-    def test_failed_or_missing_gates_never_approve(self) -> None:
+    def test_failed_or_missing_gates_never_pass(self) -> None:
         with patch.dict(os.environ, {}, clear=True):
             record = authorization_record()
-        self.assertEqual(
-            record["technical_review_verdict"],
-            "BLOCKED_CHECKS_NOT_PASSED",
-        )
-        self.assertEqual(record["github_auto_merge"], "NOT_REQUESTED")
+        self.assertEqual(record["technical_review_verdict"], "BLOCKED_CHECKS_NOT_PASSED")
+        self.assertEqual(record["github_merge_action"], "NOT_REQUESTED_BY_WORKFLOW")
 
-    def test_github_review_is_not_fabricated_or_protection_bypassed(self) -> None:
+    def test_no_fabricated_github_approval_or_protection_bypass(self) -> None:
         record = authorization_record()
         self.assertEqual(
             record["github_review_approval"],
-            "NOT_SUBMITTED_GITHUB_APP_REVIEWER_REQUIRED",
+            "NOT_SUBMITTED_AUTOMATED_CI_POLICY_ONLY",
         )
-        self.assertTrue(record["branch_protection_and_required_reviews_remain_enforced"])
-        self.assertFalse(record["automatic_merge_bypasses_protection"])
+        self.assertTrue(record["repository_branch_protection_remains_enforced"])
 
 
 if __name__ == "__main__":
