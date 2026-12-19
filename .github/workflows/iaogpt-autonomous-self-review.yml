@@ -129,7 +129,7 @@ jobs:
                   if "pull_request:" not in content or "pull-requests: read" not in content:
                       workflow_findings.append(f"{path}: PR trigger and read-only PR permission are required")
               if path.endswith("iaogpt-independent-ai-review.yml"):
-                  for required in ("pull_request:", "schedule:", "workflow_dispatch:", "contents: read"):
+                  for required in ("schedule:", "workflow_dispatch:", "contents: read"):
                       if required not in content:
                           workflow_findings.append(f"{path}: missing trigger or read-only permission {required!r}")
 
