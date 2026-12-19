@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from omega.federation_identity import load_or_create_key, public_identity  # noqa: E402
+from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
 from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
 from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
@@ -178,6 +179,7 @@ async def _run():
     p2p_state = state_root / "federation" / "libp2p"
     p2p_state.mkdir(parents=True, exist_ok=True, mode=0o700)
     record_store = DurableDHTRecordStore(p2p_state / "dht-app-records.sqlite3")
+    evidence_inbox = FederationEvidenceInbox(state_root / "federation" / "evidence-inbox.sqlite3")
     attestation_outbox = state_root / "federation" / "promotions" / "attestation-outbox"
     attestation_outbox.mkdir(parents=True, exist_ok=True, mode=0o700)
     sent_attestations = attestation_outbox / "sent"
@@ -365,17 +367,30 @@ async def _run():
                             ]
                             if record["multiaddrs"]:
                                 discovered[record["peer_id"]] = (peer_id, record)
-                persist_discovered_peers(
-                    [item[1] for item in discovered.values()], state_dir=p2p_state,
-                )
+                discovery_records = [item[1] for item in discovered.values()]
+                persist_discovered_peers(discovery_records, state_dir=p2p_state)
+                # Discovery observations enter a durable local inbox. This
+                # queues bounded signed-handshake attempts but never enrolls
+                # peers or grants capabilities.
+                evidence_inbox.observe(discovery_records)
                 _prune_expired_verifications(verified)
                 cycle_verified = 0
                 cycle_failed = 0
                 outbound_attestations_sent = 0
-                handshake_batch, handshake_cursor = _rotating_handshake_batch(
-                    list(discovered.items()), handshake_cursor,
+                claimed_evidence = (
+                    evidence_inbox.claim(limit=MAX_HANDSHAKES_PER_CYCLE)
+                    if CONSENT else []
                 )
-                for peer_text, (peer_id, record) in handshake_batch:
+                for evidence in claimed_evidence:
+                    peer_text = evidence["peer_id"]
+                    current_peer = discovered.get(peer_text)
+                    if current_peer is None:
+                        evidence_inbox.complete(
+                            peer_text, verified=False,
+                            reason="PEER_NOT_IN_CURRENT_DHT_VIEW",
+                        )
+                        continue
+                    peer_id, record = current_peer
                     if STOP:
                         break
                     if peer_text == str(host.get_id()):
@@ -409,15 +424,22 @@ async def _run():
                             "enrollment_performed": False,
                             "reasoning_verified": False,
                         }
+                        evidence_inbox.complete(
+                            peer_text, verified=True, attestation=attestation,
+                        )
                         failed.pop(peer_text, None)
                         cycle_verified += 1
                     except Exception as exc:
                         # A failed refresh immediately withdraws the old route;
                         # a stale successful handshake must not mask revocation.
                         verified.pop(peer_text, None)
+                        evidence_inbox.complete(
+                            peer_text, verified=False,
+                            reason=f"{type(exc).__name__}:{exc}",
+                        )
                         failed[peer_text] = {
                             "status": "UNVERIFIED",
-                            "reason": type(exc).__name__,
+                            "reason": str(exc)[:160] or type(exc).__name__,
                             "last_attempt": _now(),
                         }
                         cycle_failed += 1
@@ -632,6 +654,12 @@ async def _run():
                     "dht_protocol": IAOGPT_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "discovery_dht_protocol": PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "dht_peers_discovered": len(discovered),
+                    "federation_evidence_inbox": {
+                        "database": str(state_root / "federation" / "evidence-inbox.sqlite3"),
+                        "queue": evidence_inbox.status(),
+                        "attempts_claimed_this_cycle": len(claimed_evidence),
+                        "local_consent_gate": bool(CONSENT),
+                    },
                     "protocol_verified_peers": len(verified),
                     "iaogpt_dht_members": sum(
                         1 for peer in verified.values() if peer.get("iaogpt_dht_member")
