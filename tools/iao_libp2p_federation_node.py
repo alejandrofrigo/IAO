@@ -45,6 +45,8 @@ from omega.libp2p_federation import (  # noqa: E402
     publish_release_bundle,
     request_release_status,
     require_active_storage_peer,
+    DISCOVERY_EVIDENCE_CAPABILITY,
+    publish_discovery_evidence,
 )
 
 STOP = False
@@ -191,7 +193,7 @@ async def _run():
     app_key = load_or_create_key(state_root / "federation-node-ed25519.key")
     # Advertise reasoning only when a local, configured model provider exists.
     # Federated peers are excluded here to prevent recursive relay loops.
-    capabilities = ["federation.identity", "federation.capabilities", PROMOTION_CAPABILITY]
+    capabilities = ["federation.identity", "federation.capabilities", PROMOTION_CAPABILITY, DISCOVERY_EVIDENCE_CAPABILITY]
     install_grant_store = None
     if CONSENT and PEER_INSTALL_OPT_IN:
         install_grant_store = PeerInstallGrantStore(
@@ -270,6 +272,7 @@ async def _run():
         promotion_inbox=state_root / "federation" / "promotions" / "inbox",
         install_grant_store=install_grant_store,
         install_state_dir=state_root,
+        evidence_inbox=evidence_inbox,
     )
 
     bootstrap_connected = 0
@@ -385,9 +388,32 @@ async def _run():
                     peer_text = evidence["peer_id"]
                     current_peer = discovered.get(peer_text)
                     if current_peer is None:
+                        # A signed observation received from another verified
+                        # peer is usable as a dial candidate after local
+                        # multiaddr/PeerID validation; it is still unverified.
+                        for address in evidence.get("multiaddrs", []):
+                            if not is_public_dialable_multiaddr(
+                                address, expected_peer_id=peer_text,
+                            ):
+                                continue
+                            try:
+                                info = info_from_p2p_addr(Multiaddr(address))
+                                if str(info.peer_id) != peer_text:
+                                    continue
+                                record = {
+                                    "peer_id": peer_text,
+                                    "multiaddrs": [address],
+                                    "source": evidence.get("source", "federation_gossip"),
+                                }
+                                current_peer = (info.peer_id, record)
+                                discovered[peer_text] = current_peer
+                                break
+                            except Exception:
+                                continue
+                    if current_peer is None:
                         evidence_inbox.complete(
                             peer_text, verified=False,
-                            reason="PEER_NOT_IN_CURRENT_DHT_VIEW",
+                            reason="NO_VALID_DIALABLE_GOSSIP_ADDRESS",
                         )
                         continue
                     peer_id, record = current_peer
@@ -443,6 +469,30 @@ async def _run():
                             "last_attempt": _now(),
                         }
                         cycle_failed += 1
+                # Exchange bounded DHT observations over authenticated libp2p.
+                # Receivers store them as unverified; local consent and signed
+                # handshake remain mandatory before federation membership.
+                evidence_gossip_sent = 0
+                evidence_gossip_accepted = 0
+                if CONSENT and discovery_records:
+                    gossip_batch = discovery_records[:16]
+                    for peer_text, peer_report in list(verified.items())[:4]:
+                        if (DISCOVERY_EVIDENCE_CAPABILITY not in peer_report.get("negotiated_capabilities", [])
+                                or peer_text == str(host.get_id())):
+                            continue
+                        peer_tuple = discovered.get(peer_text)
+                        if peer_tuple is None:
+                            continue
+                        try:
+                            result = await publish_discovery_evidence(
+                                host, peer_tuple[0], app_key, capabilities,
+                                gossip_batch, consent=CONSENT,
+                            )
+                            evidence_gossip_sent += 1
+                            evidence_gossip_accepted += int(result.get("accepted", 0))
+                        except Exception:
+                            continue
+
                 # Gossip locally qualified, locally signed attestations to
                 # independently verified peers that negotiated this capability.
                 for attestation_path in sorted(attestation_outbox.glob("*.json"))[:4]:
@@ -654,6 +704,11 @@ async def _run():
                     "dht_protocol": IAOGPT_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "discovery_dht_protocol": PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "dht_peers_discovered": len(discovered),
+                    "federation_evidence_gossip": {
+                        "capability": DISCOVERY_EVIDENCE_CAPABILITY,
+                        "peer_streams_completed": evidence_gossip_sent,
+                        "observations_accepted_by_peers": evidence_gossip_accepted,
+                    },
                     "federation_evidence_inbox": {
                         "database": str(state_root / "federation" / "evidence-inbox.sqlite3"),
                         "queue": evidence_inbox.status(),

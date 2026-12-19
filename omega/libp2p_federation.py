@@ -34,6 +34,9 @@ MAX_CLOCK_SKEW = 180
 PROMOTION_DOMAIN = b"IAOGPT_PEER_RELEASE_ATTESTATION_V1\x00"
 PROMOTION_ATTESTATION_SCHEMA = "IAOGPT_PEER_RELEASE_ATTESTATION_V1"
 PROMOTION_CAPABILITY = "federation.release.attest"
+DISCOVERY_EVIDENCE_CAPABILITY = "federation.discovery.evidence"
+DISCOVERY_EVIDENCE_DOMAIN = b"IAOGPT_DISCOVERY_EVIDENCE_GOSSIP_V1\x00"
+MAX_DISCOVERY_EVIDENCE = 16
 MAX_CAPABILITIES = 32
 CAPABILITY_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,95}$")
 REASONING_CAPABILITIES = frozenset({
@@ -497,6 +500,50 @@ def _verify_transition_gossip_document(document: Any, remote: dict[str, Any]) ->
     return body
 
 
+def _verify_discovery_evidence_gossip(document: Any, remote: dict[str, Any]) -> list[dict[str, Any]]:
+    """Verify peer-signed DHT observations; these remain untrusted discoveries."""
+    required = {"type", "sender_node_id", "sender_public_key", "issued_at", "nonce", "records", "signature"}
+    if not isinstance(document, dict) or set(document) != required:
+        raise ValueError("P2P_DISCOVERY_EVIDENCE_DOCUMENT_INVALID")
+    body = {k: v for k, v in document.items() if k != "signature"}
+    if (body["type"] != "federation.discovery.evidence"
+            or body["sender_node_id"] != remote.get("node_id")
+            or body["sender_public_key"] != remote.get("public_key")
+            or not isinstance(body["issued_at"], (int, float))
+            or isinstance(body["issued_at"], bool)
+            or abs(time.time() - float(body["issued_at"])) > MAX_CLOCK_SKEW
+            or not isinstance(body["nonce"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])
+            or not isinstance(body["records"], list)
+            or len(body["records"]) > MAX_DISCOVERY_EVIDENCE
+            or not isinstance(document["signature"], str)):
+        raise ValueError("P2P_DISCOVERY_EVIDENCE_BINDING_INVALID")
+    try:
+        public = bytes.fromhex(body["sender_public_key"])
+        if len(public) != 32 or hashlib.sha256(public).hexdigest()[:16] != body["sender_node_id"]:
+            raise ValueError("P2P_DISCOVERY_EVIDENCE_IDENTITY_INVALID")
+        Ed25519PublicKey.from_public_bytes(public).verify(
+            bytes.fromhex(document["signature"]),
+            DISCOVERY_EVIDENCE_DOMAIN + _canonical(body),
+        )
+    except Exception as exc:
+        raise ValueError("P2P_DISCOVERY_EVIDENCE_SIGNATURE_INVALID") from exc
+    clean = []
+    for record in body["records"]:
+        if not isinstance(record, dict):
+            continue
+        peer_id, addresses = record.get("peer_id"), record.get("multiaddrs")
+        if (not isinstance(peer_id, str) or not 20 <= len(peer_id) <= 120
+                or not isinstance(addresses, list) or len(addresses) > 16):
+            continue
+        valid = [addr for addr in addresses
+                 if is_public_dialable_multiaddr(addr, expected_peer_id=peer_id)]
+        if valid:
+            clean.append({"peer_id": peer_id, "multiaddrs": valid[:16],
+                          "source": "gossip:" + body["sender_node_id"]})
+    return clean
+
+
 def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         capabilities: list[str], *, consent: bool = False,
                         reasoning_handler: ReasoningHandler | None = None,
@@ -505,7 +552,8 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         promotion_inbox: str | Path | None = None,
                         install_grant_store: Any | None = None,
                         install_state_dir: str | Path | None = None,
-                        transition_ledger: Any | None = None):
+                        transition_ledger: Any | None = None,
+                        evidence_inbox: Any | None = None):
     """Build the inbound handler; callers register it with host.set_stream_handler."""
     local_capabilities = _validated_capabilities(capabilities)
 
@@ -535,6 +583,26 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 if str(exc) == "P2P_STREAM_EOF":
                     return
                 raise
+            if request.get("type") == "federation.discovery.evidence":
+                if (DISCOVERY_EVIDENCE_CAPABILITY not in negotiated
+                        or DISCOVERY_EVIDENCE_CAPABILITY not in local_capabilities
+                        or evidence_inbox is None):
+                    await _write_frame(stream, {"type": "error", "code": "P2P_DISCOVERY_EVIDENCE_UNAVAILABLE"})
+                    return
+                records = _verify_discovery_evidence_gossip(request, remote)
+                accepted = evidence_inbox.observe(records)
+                node_id, public_key = _node_identity(key)
+                acknowledgement = _sign_document(key, {
+                    "type": "federation.discovery.evidence.ack",
+                    "accepted": accepted,
+                    "node_id": node_id,
+                    "public_key": public_key,
+                    "remote_node_id": remote["node_id"],
+                    "timestamp": time.time(),
+                    "nonce": secrets.token_hex(32),
+                })
+                await _write_frame(stream, acknowledgement)
+                return
             if request.get("type") == "federation.transition.gossip":
                 if ("federation.transition.gossip" not in negotiated
                         or "federation.transition.gossip" not in local_capabilities
@@ -853,7 +921,8 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
                       promotion_inbox: str | Path | None = None,
                       install_grant_store: Any | None = None,
                       install_state_dir: str | Path | None = None,
-                      transition_ledger: Any | None = None) -> None:
+                      transition_ledger: Any | None = None,
+                      evidence_inbox: Any | None = None) -> None:
     """Register /iao/federation/1.0.0 on a running libp2p host."""
     host.set_stream_handler(
         PROTOCOL_ID,
@@ -866,9 +935,66 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
             install_grant_store=install_grant_store,
             install_state_dir=install_state_dir,
             transition_ledger=transition_ledger,
+            evidence_inbox=evidence_inbox,
         ),
     )
 
+
+async def publish_discovery_evidence(
+    host: Any, peer_id: Any, key: Ed25519PrivateKey,
+    capabilities: list[str], records: list[dict[str, Any]], *,
+    consent: bool = False,
+) -> dict[str, Any]:
+    """Share bounded local DHT observations with an authenticated peer."""
+    if not isinstance(records, list) or len(records) > MAX_DISCOVERY_EVIDENCE:
+        raise ValueError("P2P_DISCOVERY_EVIDENCE_BATCH_INVALID")
+    stream, remote = await open_verified_stream(host, peer_id, key, capabilities, consent=consent)
+    try:
+        if DISCOVERY_EVIDENCE_CAPABILITY not in remote["negotiated_capabilities"]:
+            raise ValueError("P2P_DISCOVERY_EVIDENCE_CAPABILITY_NOT_NEGOTIATED")
+        node_id, public_key = _node_identity(key)
+        clean = []
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            peer_text, addresses = record.get("peer_id"), record.get("multiaddrs")
+            if not isinstance(peer_text, str) or not isinstance(addresses, list):
+                continue
+            valid = [addr for addr in addresses if is_public_dialable_multiaddr(addr, expected_peer_id=peer_text)]
+            if valid:
+                clean.append({"peer_id": peer_text, "multiaddrs": valid[:16]})
+        clean = clean[:MAX_DISCOVERY_EVIDENCE]
+        body = {
+            "type": "federation.discovery.evidence",
+            "sender_node_id": node_id, "sender_public_key": public_key,
+            "issued_at": time.time(), "nonce": secrets.token_hex(32),
+            "records": clean,
+        }
+        document = dict(body, signature=key.sign(DISCOVERY_EVIDENCE_DOMAIN + _canonical(body)).hex())
+        await _write_frame(stream, document)
+        response = await _read_frame(stream)
+        if response.get("type") != "federation.discovery.evidence.ack":
+            raise ValueError(str(response.get("code", "P2P_DISCOVERY_EVIDENCE_REJECTED")))
+        ack = {k: v for k, v in response.items() if k != "signature"}
+        if (ack.get("node_id") != remote["node_id"]
+                or ack.get("public_key") != remote["public_key"]
+                or ack.get("remote_node_id") != node_id
+                or ack.get("accepted") != len(clean)
+                or not isinstance(ack.get("timestamp"), (int, float))
+                or abs(time.time() - float(ack["timestamp"])) > MAX_CLOCK_SKEW
+                or not isinstance(ack.get("nonce"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", ack["nonce"])
+                or not isinstance(response.get("signature"), str)):
+            raise ValueError("P2P_DISCOVERY_EVIDENCE_ACK_INVALID")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(remote["public_key"])).verify(
+            bytes.fromhex(response["signature"]), DOMAIN + _canonical(ack),
+        )
+        return {"remote": remote, "accepted": ack["accepted"]}
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
 
 async def publish_federation_transition(
     host: Any, peer_id: Any, key: Ed25519PrivateKey,
