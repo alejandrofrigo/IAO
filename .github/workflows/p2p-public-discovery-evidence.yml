@@ -11,6 +11,8 @@ on:
       - "omega/edge_replication.py"
       - "omega/edge_shards.py"
       - "omega/libp2p_federation.py"
+      - "omega/federation_evidence_inbox.py"
+      - "tests/test_federation_evidence_inbox.py"
       - "tools/iao_libp2p_federation_node.py"
       - "tests/test_libp2p_discovery_candidates.py"
       - "tests/test_edge_replication.py"
@@ -55,6 +57,7 @@ jobs:
           python -m pytest -q \
             tests/test_edge_replication.py \
             tests/test_persistent_federation_replication_stream.py \
+            tests/test_federation_evidence_inbox.py \
             --junitxml=artifacts/iaogpt-signed-replication.xml
       - name: Upload public-network observation
         if: always()
