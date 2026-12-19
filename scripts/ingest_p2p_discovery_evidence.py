@@ -48,6 +48,7 @@ def main() -> int:
             "peer_id": peer_id,
             "observation_status": str(peer.get("status") or "DISCOVERED_UNVERIFIED").upper(),
             "source": "public_libp2p_dht",
+            "multiaddrs": [addr for addr in peer.get("multiaddrs", []) if isinstance(addr, str) and addr.startswith("/")][:16],
         })
 
     verified_connections = report.get("verified_connections", [])
@@ -66,6 +67,7 @@ def main() -> int:
             "peer_id": peer_id,
             "transport_status": "AUTHENTICATED_TRANSPORT_OBSERVED",
             "source": "public_libp2p_dht",
+            "multiaddr": item.get("multiaddr") if isinstance(item.get("multiaddr"), str) else None,
         })
 
     output = {
