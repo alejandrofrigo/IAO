@@ -9,6 +9,12 @@ on:
       - "scripts/p2p_public_discovery_smoke.py"
       - "omega/libp2p_discovery.py"
       - "tests/test_libp2p_discovery_candidates.py"
+  pull_request:
+    paths:
+      - ".github/workflows/p2p-public-discovery-evidence.yml"
+      - "scripts/p2p_public_discovery_smoke.py"
+      - "omega/libp2p_discovery.py"
+      - "tests/test_libp2p_discovery_candidates.py"
   workflow_dispatch:
   schedule:
     - cron: "17 * * * *"
