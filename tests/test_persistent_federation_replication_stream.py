@@ -77,8 +77,9 @@ def test_persistent_node_signed_stream_stores_and_recovers_remote_shards(tmp_pat
         chunk_bytes=1024,
     )
     sender_key = Ed25519PrivateKey.generate()
+    sender_transport_key = Ed25519PrivateKey.generate()
     sender_peer_id = libp2p_peer_id_from_public_key(
-        sender_key.public_key().public_bytes_raw()
+        sender_transport_key.public_key().public_bytes_raw()
     )
     storage_key = Ed25519PrivateKey.generate()
     storage_public = storage_key.public_key().public_bytes_raw()
