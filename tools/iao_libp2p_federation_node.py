@@ -535,6 +535,7 @@ async def _run():
                             return await store_shard_on_peer(
                                 host, peer, app_key, capabilities, manifest,
                                 shard_index, ciphertext, consent=CONSENT,
+                                admission_registry=admission_registry,
                             )
 
                         try:
