@@ -1,26 +1,31 @@
 name: IAOGPT public P2P discovery evidence
-
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - ".github/workflows/p2p-public-discovery-evidence.yml"
       - "scripts/p2p_public_discovery_smoke.py"
+      - "scripts/p2p_evidence_manifest.py"
       - "omega/libp2p_discovery.py"
   workflow_dispatch:
   schedule:
     - cron: "17 * * * *"
-
 permissions:
   contents: read
-
 jobs:
   public-dht-discovery:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+
+      - name: Restore previous p2p cycle state
+        uses: actions/cache@v4
+        with:
+          path: .iao-cycle-state/previous.json
+          key: iaogpt-cycle-p2p-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            iaogpt-cycle-p2p-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -28,11 +33,27 @@ jobs:
         run: python -m pip install -e ".[dev,p2p]"
       - name: Contact public libp2p DHT and record evidence
         run: python scripts/p2p_public_discovery_smoke.py --timeout 90 --output artifacts/p2p-public-discovery.json
-      - name: Upload public-network observation
+      - name: Validate schema and fingerprint observation
+        env:
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: python scripts/p2p_evidence_manifest.py --report artifacts/p2p-public-discovery.json --output artifacts/p2p-public-discovery-manifest.json
+      - name: Chain incremental p2p cycle snapshot
+        if: ${{ always() && hashFiles('artifacts/p2p-public-discovery.json') != '' }}
+        env:
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          python scripts/iaogpt_cycle_snapshot.py --report artifacts/p2p-public-discovery.json --previous .iao-cycle-state/previous.json --output artifacts/p2p-public-discovery-snapshot.json
+      - name: Upload immutable observation and integrity manifest
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: iaogpt-public-p2p-discovery
-          path: artifacts/p2p-public-discovery.json
-          if-no-files-found: warn
-          retention-days: 14
+          name: iaogpt-public-p2p-discovery-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            artifacts/p2p-public-discovery.json
+            artifacts/p2p-public-discovery-manifest.json
+            artifacts/p2p-public-discovery-snapshot.json
+          if-no-files-found: error
+          retention-days: 90

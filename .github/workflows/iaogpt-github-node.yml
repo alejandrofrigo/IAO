@@ -36,6 +36,14 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - name: Restore previous node cycle state
+        uses: actions/cache@v4
+        with:
+          path: .iao-cycle-state/previous.json
+          key: iaogpt-cycle-node-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            iaogpt-cycle-node-
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -138,6 +146,12 @@ jobs:
           print(json.dumps(report, indent=2))
           PY
 
+      - name: Chain incremental node cycle snapshot
+        if: ${{ always() && hashFiles('artifacts/github-node-execution-report.json') != '' }}
+        env:
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          python scripts/iaogpt_cycle_snapshot.py --report artifacts/github-node-execution-report.json --previous .iao-cycle-state/previous.json --output artifacts/github-node-cycle-snapshot.json
       - name: Upload execution evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -145,4 +159,4 @@ jobs:
           name: iaogpt-github-node-${{ github.run_id }}
           path: artifacts/
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 90
