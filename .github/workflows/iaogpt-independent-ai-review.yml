@@ -1,9 +1,6 @@
-name: IAOGPT GitHub-stage autonomous technical review
+name: IAOGPT GitHub-stage scheduled maintenance review
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]
   schedule:
     - cron: "43 */6 * * *"
   workflow_dispatch:
@@ -12,20 +9,21 @@ permissions:
   contents: read
 
 concurrency:
-  group: iaogpt-technical-review-${{ github.event.pull_request.number || github.ref }}
+  group: iaogpt-technical-review-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   technical-review:
-    name: IAOGPT automated technical gates
+    name: IAOGPT scheduled automated technical gates
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
     steps:
-      - name: Checkout reviewed source without persistent credentials
+      - name: Checkout default-branch source without persistent credentials
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
           persist-credentials: false
       - name: Set up Python
