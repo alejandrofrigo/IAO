@@ -178,13 +178,16 @@
       }
       this.reconnectAttempts.set(peerId, attempt + 1);
       const delay = Math.min(30000, 500 * (2 ** attempt));
-      setTimeout(() => {
+      const timer = setTimeout(() => {
+        this.reconnectTimers.delete(peerId);
         if (this.closed) return;
         const existing = this.peers.get(peerId);
         if (existing) {
-          // A DataChannel may close while its RTCPeerConnection remains
-          // `disconnected`; do not mistake that stale transport for a live peer.
-          if (["connected", "connecting", "new"].includes(existing.connectionState)) return;
+          const channel = existing._iaoChannel;
+          // A closed DataChannel is authoritative even when its RTCPeerConnection
+          // still reports "connected" or "connecting". Replace that stale pair.
+          if (channel && channel.readyState === "open" &&
+              ["connected", "connecting", "new"].includes(existing.connectionState)) return;
           try { existing.close(); } catch (_) {}
           if (this.peers.get(peerId) === existing) this.peers.delete(peerId);
           this.authenticatedPeers.delete(peerId);
@@ -195,6 +198,7 @@
           this.scheduleReconnect(peerId);
         });
       }, delay);
+      this.reconnectTimers.set(peerId, timer);
     }
 
     async connectPeer(peerId) {
