@@ -1,0 +1,102 @@
+name: IAOGPT autonomous self-review
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: iaogpt-self-review-\${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  autonomous-policy-review:
+    name: IAOGPT self-review (fail-closed policy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Collect changed-file metadata without checking out PR code
+        if: github.event_name == 'pull_request_target'
+        env:
+          GH_TOKEN: \${{ github.token }}
+          GH_REPO: \${{ github.repository }}
+          PR_NUMBER: \${{ github.event.pull_request.number }}
+          EXPECTED_SHA: \${{ github.event.pull_request.head.sha }}
+        run: |
+          mkdir -p artifacts/iaogpt-self-review
+          gh api --paginate "repos/$GH_REPO/pulls/$PR_NUMBER/files?per_page=100" > artifacts/iaogpt-self-review/files-pages.json
+          python - <<'PY'
+          import json, os, pathlib, sys
+          event = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+          raw = json.loads(pathlib.Path("artifacts/iaogpt-self-review/files-pages.json").read_text())
+          files = raw if isinstance(raw, list) else []
+          reasons = []
+          if not files:
+              reasons.append("changed-file metadata unavailable")
+          if event.get("pull_request", {}).get("head", {}).get("sha") != os.environ["EXPECTED_SHA"]:
+              reasons.append("head SHA mismatch")
+          paths = [x.get("filename", "") for x in files]
+          if len(paths) > 100:
+              reasons.append("changed-file count exceeds bounded review limit")
+          if any(not p or p.startswith("/") or ".." in pathlib.PurePosixPath(p).parts for p in paths):
+              reasons.append("invalid repository path")
+          protected = (
+              ".github/workflows/", "omega/auth", "omega/identity", "omega/authority",
+              "omega/security", "omega/secrets", "omega/permissions", "omega/capabilities",
+              "deploy/", "infra/", "Dockerfile", "pyproject.toml", "Cargo.toml",
+              "Cargo.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+          )
+          elevated = [p for p in paths if any(p == x or p.startswith(x) for x in protected)]
+          deleted = [x.get("filename", "") for x in files if x.get("status") == "removed"]
+          renamed = [x.get("filename", "") for x in files if x.get("status") == "renamed"]
+          if elevated:
+              reasons.append("sensitive infrastructure, identity, authorization, dependency or deployment paths require expanded review: " + ", ".join(elevated[:20]))
+          if deleted:
+              reasons.append("deletions require expanded review: " + ", ".join(deleted[:20]))
+          if renamed:
+              reasons.append("renames require expanded review: " + ", ".join(renamed[:20]))
+          decision = "IAOGPT_SELF_REVIEW_BLOCKED" if reasons else "IAOGPT_SELF_REVIEW_APPROVED"
+          report = {
+              "protocol": "iaogpt-autonomous-self-review-v1",
+              "decision": decision,
+              "repository": os.environ["GH_REPO"],
+              "pull_request": int(os.environ["PR_NUMBER"]),
+              "head_sha": os.environ["EXPECTED_SHA"],
+              "changed_files": len(files),
+              "paths": paths,
+              "reasons": reasons,
+              "review_boundary": "Deterministic policy review of PR metadata only. It does not execute PR code, run tests, invoke an AI model, or attest semantic correctness. CI remains independently required.",
+          }
+          pathlib.Path("artifacts/iaogpt-self-review/review.json").write_text(json.dumps(report, indent=2) + "\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("# IAOGPT autonomous self-review\n\n")
+              f.write(f"**Decision:** {decision}\n\n")
+              f.write(f"**Reviewed SHA:** {os.environ['EXPECTED_SHA']}\n\n")
+              f.write(f"**Files:** {len(files)}\n\n")
+              f.write("**Boundary:** " + report["review_boundary"] + "\n\n")
+              if reasons:
+                  f.write("## Reasons\n" + "\n".join(f"- {x}" for x in reasons) + "\n")
+          print(json.dumps(report, indent=2))
+          if decision != "IAOGPT_SELF_REVIEW_APPROVED":
+              sys.exit(1)
+          PY
+      - name: Record manual invocation as blocked without PR context
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          mkdir -p artifacts/iaogpt-self-review
+          printf '%s\n' '{"protocol":"iaogpt-autonomous-self-review-v1","decision":"IAOGPT_SELF_REVIEW_BLOCKED","reason":"workflow_dispatch requires a pull_request event context; no PR was selected"}' > artifacts/iaogpt-self-review/review.json
+          echo "Manual run has no PR context; no approval was issued." >> "$GITHUB_STEP_SUMMARY"
+          python -c "raise SystemExit(1)"
+      - name: Retain review evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-self-review-\${{ github.event.pull_request.number || github.run_id }}-\${{ github.run_attempt }}
+          path: artifacts/iaogpt-self-review/
+          if-no-files-found: warn
+          retention-days: 90
