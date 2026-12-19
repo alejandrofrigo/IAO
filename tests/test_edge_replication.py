@@ -54,7 +54,8 @@ def test_replica_registry_counts_only_local_copy_and_signed_remote_receipts(tmp_
         )
         assert registry.record_replica_receipt(
             receipt, expected_public_key=remote_public,
-            expected_node_id=remote_peer_id,
+            expected_node_id=hashlib.sha256(remote_public).hexdigest(),
+            expected_peer_id=remote_peer_id,
         )
     assert registry.fetch_local(manifest_id, 0) == shards[0]
     assert registry.repair_plan(manifest_id, desired_replicas=2)["healthy"] is True
@@ -133,14 +134,15 @@ def test_replication_fanout_collects_receipts_and_reports_underreplication():
             raise OSError("offline")
         key = peers[peer]
         public = key.public_key().public_bytes_raw()
-        node_id = libp2p_peer_id_from_public_key(public)
+        peer_id = libp2p_peer_id_from_public_key(public)
+        node_id = hashlib.sha256(public).hexdigest()
         receipt = create_replica_receipt(
             key, manifest_id=EdgeShardReplicationRegistry.manifest_id(manifest),
             shard_index=index, shard_sha256=hashlib.sha256(shard).hexdigest(),
-            peer_id=node_id,
+            peer_id=peer_id,
         )
-        return {"attestation": {"node_id": node_id, "public_key": public.hex(),
-                                 "verified": True, "transport": "libp2p"},
+        return {"attestation": {"node_id": node_id[:16], "libp2p_peer_id": peer_id,
+                                 "public_key": public.hex(), "verified": True, "transport": "libp2p"},
                 "receipt": receipt}
     result = asyncio.run(replicate_to_peers(
         manifest, shards, ["offline", "peer-1", "peer-2"],
@@ -181,13 +183,15 @@ def test_persistent_replication_job_runs_and_records_signed_remote_receipts(tmp_
     async def send(peer, _manifest, index, shard):
         key = remote_keys[peer]
         remote_public = key.public_key().public_bytes_raw()
-        node_id = libp2p_peer_id_from_public_key(remote_public)
+        peer_id = libp2p_peer_id_from_public_key(remote_public)
+        node_id = hashlib.sha256(remote_public).hexdigest()
         receipt = create_replica_receipt(
             key, manifest_id=manifest_id, shard_index=index,
-            shard_sha256=hashlib.sha256(shard).hexdigest(), peer_id=node_id,
+            shard_sha256=hashlib.sha256(shard).hexdigest(), peer_id=peer_id,
         )
         return {
-            "attestation": {"node_id": node_id, "public_key": remote_public.hex(),
+            "attestation": {"node_id": node_id[:16], "libp2p_peer_id": peer_id,
+                            "public_key": remote_public.hex(),
                             "verified": True, "transport": "libp2p"},
             "receipt": receipt,
         }
