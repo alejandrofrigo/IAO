@@ -320,7 +320,7 @@ def create_replica_receipt(
     if not isinstance(peer_id, str) or not _PEER.fullmatch(peer_id):
         raise ValueError("EDGE_REPLICA_PEER_ID_INVALID")
     public_key = node_public_key(key)
-    body = {"schema": "iaogpt-edge-replica-receipt", "version": 1,
+    body = {"schema": "iaogpt-edge-replica-receipt", "version": 2,
             "manifest_id": manifest_id, "shard_index": shard_index,
             "shard_sha256": shard_sha256,
             "node_id": hashlib.sha256(public_key).hexdigest(),
@@ -340,7 +340,7 @@ def verify_replica_receipt(receipt: Any, *, expected_public_key: bytes) -> bool:
     body = {k: v for k, v in receipt.items() if k != "signature"}
     try:
         if (body.get("schema") != "iaogpt-edge-replica-receipt"
-                or body.get("version") != 1
+                or body.get("version") != 2
                 or not isinstance(body.get("manifest_id"), str) or not _NODE.fullmatch(body["manifest_id"])
                 or not isinstance(body.get("shard_sha256"), str) or not _NODE.fullmatch(body["shard_sha256"])
                 or not isinstance(body.get("shard_index"), int) or isinstance(body.get("shard_index"), bool)
