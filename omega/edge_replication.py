@@ -241,10 +241,11 @@ class EdgeShardReplicationRegistry:
 
     def record_replica_receipt(
         self, receipt: dict[str, Any], *, expected_public_key: bytes,
-        expected_node_id: str,
+        expected_node_id: str, expected_peer_id: str | None = None,
     ) -> bool:
         if (not verify_replica_receipt(receipt, expected_public_key=expected_public_key)
-                or receipt.get("peer_id") != expected_node_id):
+                or receipt.get("node_id") != expected_node_id
+                or (expected_peer_id is not None and receipt.get("peer_id") != expected_peer_id)):
             raise ValueError("EDGE_REPLICA_RECEIPT_UNTRUSTED")
         manifest_id = receipt["manifest_id"]
         manifest = self.get_manifest(manifest_id)
@@ -259,7 +260,7 @@ class EdgeShardReplicationRegistry:
             db.execute("""INSERT OR IGNORE INTO replica_receipts
                 (receipt_id, manifest_id, shard_index, peer_id, receipt_json, verified_at)
                 VALUES (?, ?, ?, ?, ?, ?)""",
-                (receipt_id, manifest_id, index, expected_node_id, serialized_receipt, int(time.time())))
+                (receipt_id, manifest_id, index, receipt["peer_id"], serialized_receipt, int(time.time())))
             db.execute("""INSERT INTO replicas
                 (manifest_id, shard_index, shard_sha256, peer_id, status, stored_at)
                 VALUES (?, ?, ?, ?, 'AVAILABLE', ?)
@@ -314,13 +315,15 @@ def create_replica_receipt(
         raise ValueError("EDGE_REPLICA_RECEIPT_HASH_INVALID")
     if not isinstance(shard_index, int) or isinstance(shard_index, bool) or shard_index < 0:
         raise ValueError("EDGE_REPLICA_RECEIPT_INDEX_INVALID")
-    if (not isinstance(peer_id, str) or not _PEER.fullmatch(peer_id)
-            or peer_id != libp2p_peer_id_from_public_key(node_public_key(key))):
+    if not isinstance(peer_id, str) or not _PEER.fullmatch(peer_id):
         raise ValueError("EDGE_REPLICA_PEER_ID_INVALID")
+    public_key = node_public_key(key)
     body = {"schema": "iaogpt-edge-replica-receipt", "version": 1,
             "manifest_id": manifest_id, "shard_index": shard_index,
-            "shard_sha256": shard_sha256, "peer_id": peer_id,
-            "public_key": node_public_key(key).hex(),
+            "shard_sha256": shard_sha256,
+            "node_id": hashlib.sha256(public_key).hexdigest(),
+            "peer_id": peer_id,
+            "public_key": public_key.hex(),
             "stored_at": int(time.time()) if stored_at is None else int(stored_at)}
     return {**body, "signature": key.sign(RECEIPT_DOMAIN + canonical(body)).hex()}
 
@@ -329,7 +332,7 @@ def verify_replica_receipt(receipt: Any, *, expected_public_key: bytes) -> bool:
     if not isinstance(receipt, dict) or not isinstance(expected_public_key, bytes) or len(expected_public_key) != 32:
         return False
     required = {"schema", "version", "manifest_id", "shard_index", "shard_sha256",
-                "peer_id", "public_key", "stored_at", "signature"}
+                "node_id", "peer_id", "public_key", "stored_at", "signature"}
     if set(receipt) != required or receipt.get("public_key") != expected_public_key.hex():
         return False
     body = {k: v for k, v in receipt.items() if k != "signature"}
@@ -340,8 +343,8 @@ def verify_replica_receipt(receipt: Any, *, expected_public_key: bytes) -> bool:
                 or not isinstance(body.get("shard_sha256"), str) or not _NODE.fullmatch(body["shard_sha256"])
                 or not isinstance(body.get("shard_index"), int) or isinstance(body.get("shard_index"), bool)
                 or body["shard_index"] < 0
+                or body.get("node_id") != hashlib.sha256(expected_public_key).hexdigest()
                 or not isinstance(body.get("peer_id"), str) or not _PEER.fullmatch(body["peer_id"])
-                or body["peer_id"] != libp2p_peer_id_from_public_key(expected_public_key)
                 or not isinstance(body.get("stored_at"), int) or isinstance(body.get("stored_at"), bool)):
             return False
         Ed25519PublicKey.from_public_bytes(expected_public_key).verify(
@@ -386,13 +389,17 @@ async def replicate_to_peers(
                         or attestation.get("transport") != "libp2p"
                         or not isinstance(receipt, dict)):
                     continue
-                node_id = attestation.get("node_id")
+                advertised_node_id = attestation.get("node_id")
                 public_hex = attestation.get("public_key")
-                if (not isinstance(node_id, str) or not isinstance(public_hex, str)
-                        or node_id in seen_nodes):
+                transport_peer_id = attestation.get("libp2p_peer_id")
+                if (not isinstance(advertised_node_id, str) or not isinstance(public_hex, str)
+                        or not isinstance(transport_peer_id, str) or not _PEER.fullmatch(transport_peer_id)):
                     continue
                 public = bytes.fromhex(public_hex)
-                if (receipt.get("peer_id") != node_id
+                node_id = hashlib.sha256(public).hexdigest()
+                if (advertised_node_id != node_id[:16] or node_id in seen_nodes
+                        or receipt.get("node_id") != node_id
+                        or receipt.get("peer_id") != transport_peer_id
                         or receipt.get("manifest_id") != manifest_id
                         or receipt.get("shard_index") != index
                         or receipt.get("shard_sha256") != expected["sha256"]
@@ -400,6 +407,7 @@ async def replicate_to_peers(
                     continue
                 seen_nodes.add(node_id)
                 successful.append({"peer": str(peer), "node_id": node_id,
+                                   "peer_id": transport_peer_id,
                                    "public_key": public_hex, "receipt": receipt})
                 if len(successful) >= desired_replicas:
                     break
@@ -476,6 +484,7 @@ async def run_replication_job(
                 registry.record_replica_receipt(
                     receipt, expected_public_key=bytes.fromhex(replica["public_key"]),
                     expected_node_id=replica["node_id"],
+                    expected_peer_id=replica["peer_id"],
                 )
         registry.update_job(manifest_id, status="COMPLETE" if result["healthy"] else "DEGRADED")
         return result
