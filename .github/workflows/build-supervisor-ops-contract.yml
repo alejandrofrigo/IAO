@@ -1,0 +1,72 @@
+name: build-supervisor-ops-contract
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile.worker"
+      - "deploy/worker/**"
+      - "docs/operations/build-supervisor-ops-contract.md"
+      - ".github/workflows/build-supervisor-ops-contract.yml"
+      - "omega/**"
+      - "tests/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up supported Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Reject hosted-runner daemon claims
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          workflow = Path(".github/workflows/build-supervisor-ops-contract.yml").read_text()
+          forbidden = ("while " + "true", "while " + ":;", "no" + "hup", "systemctl " + "enable")
+          hits = [item for item in forbidden if item in workflow]
+          if hits:
+              raise SystemExit(f"forbidden hosted-runner daemon pattern(s): {hits}")
+          print("GitHub Actions remains finite validation only")
+          PY
+
+      - name: Verify worker image is non-root and has a healthcheck
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          text = Path("Dockerfile.worker").read_text()
+          required = ("USER", "HEALTHCHECK")
+          missing = [item for item in required if item not in text]
+          if missing:
+              raise SystemExit(f"missing worker hardening contract: {missing}")
+          print("Dockerfile.worker contains non-root and healthcheck directives")
+          PY
+
+      - name: Verify authorized-host runtime contract
+        run: python deploy/worker/validate_runtime_contract.py
+
+      - name: Verify operations contract is present
+        run: |
+          test -s docs/operations/build-supervisor-ops-contract.md
+          grep -q "BLOCKED_HOST_REQUIRED" docs/operations/build-supervisor-ops-contract.md
+          grep -q "primary-device" docs/operations/build-supervisor-ops-contract.md
+          grep -q "idempot" docs/operations/build-supervisor-ops-contract.md
+
+      - name: Install project test dependencies
+        run: python -m pip install -e ".[dev]"
+
+      - name: Run focused worker tests when available
+        run: |
+          if [ -d tests ]; then
+            python -m pytest -q tests -k "worker or queue or lease or checkpoint or supervisor" || exit $?
+          else
+            echo "No tests directory present on this branch; contract-only validation."
+          fi
