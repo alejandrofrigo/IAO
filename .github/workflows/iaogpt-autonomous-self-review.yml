@@ -19,6 +19,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Checkout reviewed source without persistent credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Validate workflow YAML syntax
+        run: |
+          ruby -e 'require "yaml"; ARGV.each { |path| YAML.load_file(path); puts "YAML syntax valid: #{path}" }' \\
+            .github/workflows/iaogpt-autonomous-self-review.yml \\
+            .github/workflows/iaogpt-independent-ai-review.yml
       - name: Collect and validate changed-file metadata
         env:
           GH_TOKEN: ${{ github.token }}
@@ -34,6 +45,7 @@ jobs:
           import json
           import os
           import pathlib
+          import re
 
           event = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
           comparison = json.loads(pathlib.Path("artifacts/iaogpt-self-review/comparison.json").read_text())
@@ -93,6 +105,47 @@ jobs:
               for item in files
               if item.get("status") == "renamed" or item.get("previous_filename")
           ]
+
+          workflow_review_paths = {
+              ".github/workflows/iaogpt-autonomous-self-review.yml",
+              ".github/workflows/iaogpt-independent-ai-review.yml",
+          }
+          workflow_findings = []
+          for path in sorted(set(paths) & workflow_review_paths):
+              source = pathlib.Path(path)
+              if not source.is_file():
+                  workflow_findings.append(f"{path}: reviewed workflow file is missing")
+                  continue
+              content = source.read_text(encoding="utf-8")
+              if "pull_request_target:" in content:
+                  workflow_findings.append(f"{path}: privileged PR target trigger is forbidden")
+              if re.search(r"(?m)^\\s*(?:contents|pull-requests|actions|checks|id-token):\\s*write\\b", content):
+                  workflow_findings.append(f"{path}: write permissions are forbidden")
+              if re.search(r"(?m)^\\s*uses:\\s*[^#\\s]+@(?![0-9a-f]{40}(?:\\s|$))", content):
+                  workflow_findings.append(f"{path}: actions must be pinned to full commit SHAs")
+              if "timeout-minutes:" not in content:
+                  workflow_findings.append(f"{path}: job timeout is required")
+              if "actions/checkout@" in content and "persist-credentials: false" not in content:
+                  workflow_findings.append(f"{path}: checkout must disable persistent credentials")
+              if path.endswith("iaogpt-autonomous-self-review.yml"):
+                  if "pull_request:" not in content or "pull-requests: read" not in content:
+                      workflow_findings.append(f"{path}: PR trigger and read-only PR permission are required")
+              if path.endswith("iaogpt-independent-ai-review.yml"):
+                  for required in ("pull_request:", "schedule:", "workflow_dispatch:", "contents: read"):
+                      if required not in content:
+                          workflow_findings.append(f"{path}: missing trigger or read-only permission {required!r}")
+
+          elevated = [
+              path for path in paths
+              if any(path == item or path.startswith(item) for item in protected)
+              and path not in workflow_review_paths
+          ]
+          unknown_workflows = [
+              path for path in paths
+              if path.startswith(".github/workflows/") and path not in workflow_review_paths
+          ]
+          elevated.extend(unknown_workflows)
+          reasons.extend(workflow_findings)
 
           if elevated:
               reasons.append(
