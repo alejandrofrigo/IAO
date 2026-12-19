@@ -43,6 +43,7 @@ from omega.libp2p_federation import (  # noqa: E402
     publish_promotion_attestation,
     publish_release_bundle,
     request_release_status,
+    require_active_storage_peer,
 )
 
 STOP = False
@@ -519,11 +520,20 @@ async def _run():
                 replication_degraded = 0
                 replication_pending = 0
                 if replication_registry is not None:
-                    replication_peers = [
-                        discovered[peer_text][0]
-                        for peer_text in verified
-                        if peer_text in discovered
-                    ]
+                    replication_peers = []
+                    if admission_registry is not None:
+                        for peer_text, peer_report in verified.items():
+                            if (peer_text not in discovered
+                                    or "edge.shard.store" not in peer_report.get("negotiated_capabilities", [])):
+                                continue
+                            try:
+                                require_active_storage_peer(
+                                    {"public_key": peer_report.get("application_public_key")},
+                                    admission_registry,
+                                )
+                            except (KeyError, TypeError, ValueError):
+                                continue
+                            replication_peers.append(discovered[peer_text][0])
                     replication_pending = len(replication_registry.pending_jobs(limit=128))
                     for job in replication_registry.pending_jobs(limit=4):
                         required_remote = max(0, job["desired_replicas"] - 1)
@@ -535,6 +545,7 @@ async def _run():
                             return await store_shard_on_peer(
                                 host, peer, app_key, capabilities, manifest,
                                 shard_index, ciphertext, consent=CONSENT,
+                                admission_registry=admission_registry,
                             )
 
                         try:
