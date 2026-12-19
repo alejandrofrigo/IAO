@@ -170,6 +170,15 @@ def test_persistent_node_signed_stream_stores_and_recovers_remote_shards(tmp_pat
             expected_peer_id=storage_peer_id,
         )
 
+    plan = source_registry.repair_plan(manifest_id, desired_replicas=2)
+    assert plan["healthy"] is True
+    assert plan["deficits"] == []
+    assert len(source_registry.receipt_evidence(manifest_id)) == len(shards)
+
+    # Simulate loss of the origin's persistent state. Only the remote peer's
+    # independent storage directory remains available for recovery.
+    shutil.rmtree(tmp_path / "source")
+
     # Reopen the storage registry as a restarted persistent peer.
     recovered_registry = EdgeShardReplicationRegistry(
         storage_path,
@@ -179,12 +188,3 @@ def test_persistent_node_signed_stream_stores_and_recovers_remote_shards(tmp_pat
     )
     for index, ciphertext in enumerate(shards):
         assert recovered_registry.fetch_local(manifest_id, index) == ciphertext
-
-    plan = source_registry.repair_plan(manifest_id, desired_replicas=2)
-    assert plan["healthy"] is True
-    assert plan["deficits"] == []
-    assert len(source_registry.receipt_evidence(manifest_id)) == len(shards)
-
-    # Simulate loss of the origin's persistent state. Only the remote peer's
-    # independent storage directory remains available for recovery.
-    shutil.rmtree(tmp_path / "source")
