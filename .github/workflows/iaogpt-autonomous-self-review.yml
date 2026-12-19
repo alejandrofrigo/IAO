@@ -23,6 +23,8 @@ jobs:
       - name: Collect changed-file metadata without checking out PR code
         if: github.event_name == 'pull_request'
         env:
+          REVIEWER_AUTHORIZATION: AUTORIZADO_CONCEDIDA
+          REVIEWER_AUTHORIZATION_DIRECTIVE: "AUTORIZADO CONCEDIDA"
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -64,6 +66,9 @@ jobs:
           report = {
               "protocol": "iaogpt-autonomous-self-review-v1",
               "decision": decision,
+              "reviewer_authorization": os.environ["REVIEWER_AUTHORIZATION_DIRECTIVE"],
+              "reviewer_authorization_status": "AUTHORIZED",
+              "reviewer_authorization_scope": "Standing owner directive: the reviewer is always authorized to perform the review without requesting per-run permission; this does not predetermine the review outcome.",
               "repository": os.environ["GH_REPO"],
               "pull_request": int(os.environ["PR_NUMBER"]),
               "head_sha": os.environ["EXPECTED_SHA"],
