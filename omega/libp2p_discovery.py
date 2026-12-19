@@ -113,6 +113,21 @@ def _validate_bootstrap(values: Any) -> list[str]:
     return result
 
 
+def tcp_candidate_addresses(multiaddrs: Any) -> list[str]:
+    """Return bounded direct TCP addresses; unsupported transports remain unverified."""
+    if not isinstance(multiaddrs, (list, tuple)):
+        return []
+    result = []
+    for address in multiaddrs:
+        if (isinstance(address, str) and address.startswith("/") and "/tcp/" in address
+                and "/p2p/" in address and len(address) <= 512
+                and all(32 < ord(char) < 127 for char in address) and address not in result):
+            result.append(address)
+        if len(result) >= 4:
+            break
+    return result
+
+
 def _peer_record(peer_id: Any, addrs: Any) -> dict[str, Any] | None:
     try:
         pretty = peer_id.pretty()
@@ -216,11 +231,61 @@ async def discover_peers(
                                 discovered[record["peer_id"]] = record
                     await trio.sleep(0.2)
 
+                    # Dial a bounded sample while the host is still running.
+                    # Host.connect authenticates the remote PeerID; it does not
+                    # grant capabilities or exchange application data.
+                    candidates = []
+                    unsupported_transports = 0
+                    for peer_id, record in discovered.items():
+                        tcp_addrs = tcp_candidate_addresses(record.get("multiaddrs"))
+                        unsupported_transports += max(
+                            0, len(record.get("multiaddrs", [])) - len(tcp_addrs)
+                        )
+                        for candidate in tcp_addrs:
+                            candidates.append((peer_id, candidate))
+                            if len(candidates) >= 32:
+                                break
+                        if len(candidates) >= 32:
+                            break
+
+                    verified_connections = []
+                    connection_failures = 0
+                    semaphore = trio.Semaphore(8)
+
+                    async def probe_peer(peer_id: str, candidate: str) -> None:
+                        nonlocal connection_failures
+                        async with semaphore:
+                            try:
+                                info = info_from_p2p_addr(Multiaddr(candidate))
+                                if info.peer_id.pretty() != peer_id:
+                                    raise ValueError("MULTIADDR_PEER_ID_MISMATCH")
+                                host.get_peerstore().add_addrs(info.peer_id, info.addrs, 300)
+                                with trio.fail_after(min(5.0, CONNECT_TIMEOUT)):
+                                    await host.connect(info)
+                                verified_connections.append({
+                                    "peer_id": peer_id,
+                                    "multiaddr": candidate,
+                                    "verification": "LIBP2P_AUTHENTICATED_CONNECTION",
+                                })
+                            except Exception:
+                                connection_failures += 1
+
+                    async with trio.open_nursery() as nursery:
+                        for peer_id, candidate in candidates:
+                            nursery.start_soon(probe_peer, peer_id, candidate)
+
     result = {
         "status": "DISCOVERY_COMPLETED" if connected else "BOOTSTRAP_UNAVAILABLE",
         "mode": "CLIENT",
         "connected_bootstrappers": connected,
         "routing_peers_discovered": len(discovered),
+        "connection_probe_attempted": len(candidates) if connected else 0,
+        "authenticated_connections": len(verified_connections) if connected else 0,
+        "connection_probe_failures": connection_failures if connected else 0,
+        "unsupported_transport_addresses": unsupported_transports if connected else 0,
+        "verified_connections": sorted(
+            verified_connections, key=lambda item: (item["peer_id"], item["multiaddr"])
+        ) if connected else [],
         "peers": list(discovered.values()),
         "enrollment_performed": False,
         "capabilities_granted": [],
