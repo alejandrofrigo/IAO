@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     str::FromStr,
     sync::{
@@ -21,7 +21,7 @@ use libp2p::{
     swarm::{NetworkBehaviour, SwarmEvent},
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
-use std::path::PathBuf;
+use std::{io::Read, path::PathBuf};
 use tokio::sync::mpsc as tokio_mpsc;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -670,7 +670,7 @@ fn handle_edge_request(
         );
         return match descriptor {
             Ok(descriptor) => {
-                serde_json::json!({"type":"edge.peer.identity","descriptor":descriptor})
+                serde_json::json!({"type":"edge.peer.identity","descriptor":descriptor,"network_id":network_id})
             }
             Err(_) => serde_json::json!({"type":"error","code":"PEER_IDENTITY_DESCRIPTOR_FAILED"}),
         };
@@ -831,6 +831,73 @@ fn handle_edge_request(
         }
         _ => serde_json::json!({"type":"error","code":"UNSUPPORTED_MESSAGE"}),
     }
+}
+
+/// Build a fresh challenge-bound IAOGPT hello for every newly connected peer.
+/// The nonce comes from the operating system CSPRNG; failure is fail-closed.
+fn automatic_peer_hello() -> Option<(String, String, serde_json::Value)> {
+    let network_id =
+        crate::self_certifying::derive_mesh_network_id(MESH_GENESIS_MANIFEST.to_owned()).ok()?;
+    let mut nonce_bytes = [0u8; 32];
+    std::fs::File::open("/dev/urandom")
+        .ok()?
+        .read_exact(&mut nonce_bytes)
+        .ok()?;
+    let nonce = nonce_bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let request = serde_json::json!({
+        "type":"edge.peer.hello",
+        "network_id":network_id,
+        "nonce":nonce,
+        "protocol_version":"1.0"
+    });
+    Some((network_id, nonce, request))
+}
+
+/// Application messages are accepted only after the peer proves its identity.
+/// The hello itself is the sole unauthenticated message and carries no authority.
+fn may_process_peer_request(
+    peer: &PeerId,
+    request: &serde_json::Value,
+    authenticated: &HashSet<PeerId>,
+) -> bool {
+    request.get("type").and_then(|value| value.as_str()) == Some("edge.peer.hello")
+        || authenticated.contains(peer)
+}
+
+/// A successful handshake establishes only a provisional peer identity.
+/// Capability exchange and task permissions remain separate consent-gated steps.
+fn verify_auto_peer_identity(
+    response: &serde_json::Value,
+    authenticated_peer: &PeerId,
+    expected_network_id: &str,
+    nonce: &str,
+) -> bool {
+    let Some(descriptor) = response.get("descriptor").and_then(|value| value.as_str()) else {
+        return false;
+    };
+    let Some(network_id) = response.get("network_id").and_then(|value| value.as_str()) else {
+        return false;
+    };
+    if response.get("type").and_then(|value| value.as_str()) != Some("edge.peer.identity")
+        || network_id != expected_network_id
+        || !is_supported_mesh_network(network_id)
+        || !descriptor_matches_authenticated_peer(descriptor, &authenticated_peer.to_string())
+    {
+        return false;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    crate::self_certifying::verify_self_signed_peer_descriptor(
+        descriptor.to_owned(),
+        network_id.to_owned(),
+        nonce.to_owned(),
+        now,
+    )
 }
 
 fn is_lower_hex_string(value: &str, expected_len: usize) -> bool {
@@ -1208,6 +1275,12 @@ async fn run_swarm(
             mpsc::SyncSender<Result<(String, serde_json::Value), ()>>,
         ),
     > = HashMap::new();
+    // A provisional identity is valid only for the current authenticated transport session.
+    let mut pending_auto_auth: HashMap<
+        request_response::OutboundRequestId,
+        (PeerId, String, String),
+    > = HashMap::new();
+    let mut auto_authenticated: HashSet<PeerId> = HashSet::new();
     let mut provider_queries: HashMap<
         kad::QueryId,
         (mpsc::SyncSender<Result<Vec<String>, ()>>, Vec<PeerId>),
@@ -1246,8 +1319,17 @@ async fn run_swarm(
                     }
                     Some(HostCommand::Request { peer_id, request, reply }) => {
                         if let Ok(peer) = PeerId::from_str(&peer_id) {
-                            pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
-                        } else { let _ = reply.send(Err(())); }
+                            if auto_authenticated.contains(&peer) {
+                                pending.insert(
+                                    swarm.behaviour_mut().edge.send_request(&peer, request),
+                                    (peer, reply),
+                                );
+                            } else {
+                                let _ = reply.send(Err(()));
+                            }
+                        } else {
+                            let _ = reply.send(Err(()));
+                        }
                     }
                     Some(HostCommand::Reannounce) => {
                         // Storage may be enabled after peers are already connected.
@@ -1401,8 +1483,17 @@ async fn run_swarm(
                     }
                     Some(HostCommand::Request { peer_id, request, reply }) => {
                         if let Ok(peer) = PeerId::from_str(&peer_id) {
-                            pending.insert(swarm.behaviour_mut().edge.send_request(&peer, request), (peer, reply));
-                        } else { let _ = reply.send(Err(())); }
+                            if auto_authenticated.contains(&peer) {
+                                pending.insert(
+                                    swarm.behaviour_mut().edge.send_request(&peer, request),
+                                    (peer, reply),
+                                );
+                            } else {
+                                let _ = reply.send(Err(()));
+                            }
+                        } else {
+                            let _ = reply.send(Err(()));
+                        }
                     }
                     Some(HostCommand::Reannounce) => {
                         let config = storage.lock().ok().and_then(|guard| guard.clone());
@@ -1436,9 +1527,13 @@ async fn run_swarm(
                         }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::Message {
-                        peer: _, message: request_response::Message::Request { request, channel, .. }, ..
+                        peer, message: request_response::Message::Request { request, channel, .. }, ..
                     })) => {
-                        let response = handle_edge_request(request, &local_peer_id, &identity_seed, &storage);
+                        let response = if may_process_peer_request(&peer, &request, &auto_authenticated) {
+                            handle_edge_request(request, &local_peer_id, &identity_seed, &storage)
+                        } else {
+                            serde_json::json!({"type":"error","code":"PEER_IDENTITY_REQUIRED"})
+                        };
                         if response.get("type").and_then(|v| v.as_str()) == Some("edge.shard.receipt") {
                             if let (Some(manifest_id), Some(index)) = (
                                 response.get("receipt").and_then(|v| v.get("manifest_id")).and_then(|v| v.as_str()),
@@ -1455,14 +1550,35 @@ async fn run_swarm(
                     })) => {
                         if let Some((expected_peer, reply)) = pending.remove(&request_id) {
                             if peer == expected_peer {
-                                let _ = reply.send(Ok((peer.to_string(), response)));
+                                let _ = reply.send(Ok((peer.to_string(), response.clone())));
                             } else {
                                 let _ = reply.send(Err(()));
+                            }
+                        }
+                        if let Some((expected_peer, expected_network_id, nonce)) =
+                            pending_auto_auth.remove(&request_id)
+                        {
+                            if peer == expected_peer
+                                && verify_auto_peer_identity(
+                                    &response,
+                                    &peer,
+                                    &expected_network_id,
+                                    &nonce,
+                                )
+                            {
+                                auto_authenticated.insert(peer.clone());
+                                if let Ok(mut peers) = connected_peer_ids.lock() {
+                                    let authenticated_id = peer.to_string();
+                                    if !peers.contains(&authenticated_id) {
+                                        peers.push(authenticated_id);
+                                    }
+                                }
                             }
                         }
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Edge(request_response::Event::OutboundFailure { request_id, .. })) => {
                         if let Some((_peer, reply)) = pending.remove(&request_id) { let _ = reply.send(Err(())); }
+                        pending_auto_auth.remove(&request_id);
                     }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Dht(kad::Event::OutboundQueryProgressed {
                         id, result: kad::QueryResult::GetProviders(Ok(kad::GetProvidersOk::FoundProviders { providers, .. })), step, ..
@@ -1525,10 +1641,15 @@ async fn run_swarm(
                         let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, .. } => {
-                        if let Ok(mut peers) = connected_peer_ids.lock() {
-                            let peer = peer_id.to_string();
-                            if !peers.contains(&peer) { peers.push(peer); }
+                        if !auto_authenticated.contains(&peer_id)
+                            && !pending_auto_auth.values().any(|(peer, _, _)| peer == &peer_id)
+                        {
+                            if let Some((network_id, nonce, request)) = automatic_peer_hello() {
+                                let request_id = swarm.behaviour_mut().edge.send_request(&peer_id, request);
+                                pending_auto_auth.insert(request_id, (peer_id, network_id, nonce));
+                            }
                         }
+                        // Transport connections are counted separately from authenticated peers.
                         active_connections.fetch_add(1, Ordering::SeqCst);
                         // A newly authenticated peer may be the first reachable
                         // DHT seed. Bootstrap opportunistically; no fixed server
@@ -1552,6 +1673,9 @@ async fn run_swarm(
                     }
                     SwarmEvent::ConnectionClosed { peer_id, num_established, .. } => {
                         if num_established == 0 {
+                            // Authentication expires with the transport session; reconnects re-challenge.
+                            auto_authenticated.remove(&peer_id);
+                            pending_auto_auth.retain(|_, (pending_peer, _, _)| pending_peer != &peer_id);
                             if let Ok(mut peers) = connected_peer_ids.lock() {
                                 peers.retain(|peer| peer != &peer_id.to_string());
                             }
@@ -2494,6 +2618,78 @@ mod peer_admission_tests {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_secs() as i64
+        ));
+    }
+
+    #[test]
+    fn application_requests_require_a_proven_peer_identity() {
+        let mut seed = [41u8; 32];
+        let peer = identity::Keypair::ed25519_from_bytes(&mut seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let hello = serde_json::json!({"type":"edge.peer.hello"});
+        let data = serde_json::json!({"type":"edge.shard.fetch"});
+        let mut authenticated = HashSet::new();
+
+        assert!(may_process_peer_request(&peer, &hello, &authenticated));
+        assert!(!may_process_peer_request(&peer, &data, &authenticated));
+        authenticated.insert(peer.clone());
+        assert!(may_process_peer_request(&peer, &data, &authenticated));
+    }
+
+    #[test]
+    fn automatic_handshake_uses_os_nonce_and_verifies_only_matching_peer() {
+        let (network_id, nonce, request) = automatic_peer_hello().expect("OS CSPRNG available");
+        assert_eq!(
+            request.get("type").and_then(|v| v.as_str()),
+            Some("edge.peer.hello")
+        );
+        assert_eq!(
+            request.get("network_id").and_then(|v| v.as_str()),
+            Some(network_id.as_str())
+        );
+        assert_eq!(
+            request.get("nonce").and_then(|v| v.as_str()),
+            Some(nonce.as_str())
+        );
+        assert!(is_lower_hex_string(&nonce, 64));
+
+        let seed = [29u8; 32];
+        let mut peer_seed = seed;
+        let peer = identity::Keypair::ed25519_from_bytes(&mut peer_seed)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let response = handle_edge_request(request, &peer, &seed, &Arc::new(Mutex::new(None)));
+        assert!(verify_auto_peer_identity(
+            &response,
+            &peer,
+            &network_id,
+            &nonce
+        ));
+        assert!(!verify_auto_peer_identity(
+            &response,
+            &peer,
+            &network_id,
+            &"0".repeat(64)
+        ));
+        assert!(!verify_auto_peer_identity(
+            &response,
+            &peer,
+            "different-network",
+            &nonce
+        ));
+
+        let other_peer = identity::Keypair::ed25519_from_bytes(&mut [31u8; 32])
+            .unwrap()
+            .public()
+            .to_peer_id();
+        assert!(!verify_auto_peer_identity(
+            &response,
+            &other_peer,
+            &network_id,
+            &nonce
         ));
     }
 }
