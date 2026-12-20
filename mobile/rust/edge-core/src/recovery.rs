@@ -127,7 +127,10 @@ pub fn recover_content_from_signed_manifest(
 
     let manifest: serde_json::Value =
         serde_json::from_str(manifest_json).map_err(|_| "RECOVERY_MANIFEST_INVALID")?;
-    let mut unsigned = manifest.as_object().cloned().ok_or("RECOVERY_MANIFEST_INVALID")?;
+    let mut unsigned = manifest
+        .as_object()
+        .cloned()
+        .ok_or("RECOVERY_MANIFEST_INVALID")?;
     let signature_b64 = unsigned
         .remove("signature")
         .and_then(|v| v.as_str().map(str::to_owned))
