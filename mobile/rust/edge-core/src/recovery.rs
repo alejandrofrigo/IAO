@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-const DOMAIN: &[u8] = b"IAOGPT_OWNER_RECOVERY_ENVELOPE_V1\\0";
+const DOMAIN: &[u8] = b"IAOGPT_OWNER_RECOVERY_ENVELOPE_V1\0";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RecoveryEnvelope {
@@ -111,7 +111,7 @@ mod tests {
         });
         let canonical = serde_json::to_vec(&unsigned).unwrap();
         let manifest_id = hex_bytes(&Sha256::digest(&canonical));
-        let mut message = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\\0".to_vec();
+        let mut message = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\0".to_vec();
         message.extend_from_slice(&canonical);
         let mut manifest = unsigned;
         manifest["signature"] = serde_json::Value::String(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, owner.sign(&message).to_bytes()));
