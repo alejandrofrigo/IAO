@@ -300,12 +300,22 @@ fn run() -> Result<(), String> {
         .map_err(|_| "REMOTE_MANIFEST_FETCH_FAILED")?;
     let remote_manifest: serde_json::Value =
         serde_json::from_str(&remote_manifest_json).map_err(|_| "REMOTE_MANIFEST_INVALID")?;
-    let remote_hash = remote_manifest.pointer("/shards/0/sha256")
-        .and_then(|v| v.as_str()).ok_or("REMOTE_SHARD_HASH_MISSING")?;
-    let remote_bytes = remote_manifest.pointer("/shards/0/bytes")
-        .and_then(|v| v.as_u64()).ok_or("REMOTE_SHARD_SIZE_MISSING")?;
+    let remote_hash = remote_manifest
+        .pointer("/shards/0/sha256")
+        .and_then(|v| v.as_str())
+        .ok_or("REMOTE_SHARD_HASH_MISSING")?;
+    let remote_bytes = remote_manifest
+        .pointer("/shards/0/bytes")
+        .and_then(|v| v.as_u64())
+        .ok_or("REMOTE_SHARD_SIZE_MISSING")?;
     let remote_ciphertext = node
-        .fetch_shard_from_peer(peer.to_string(), mid_for_manifest(&manifest)?, 0, remote_hash.to_owned(), remote_bytes)
+        .fetch_shard_from_peer(
+            peer.to_string(),
+            mid_for_manifest(&manifest)?,
+            0,
+            remote_hash.to_owned(),
+            remote_bytes,
+        )
         .map_err(|_| "REMOTE_CIPHERTEXT_FETCH_FAILED")?;
     let recovery_key_hex = required("IAO_CONTENT_RECOVERY_KEY_HEX")?;
     let recovered_plaintext = iaogpt_mobile_edge_core::recover_content_from_signed_manifest(
@@ -314,7 +324,8 @@ fn run() -> Result<(), String> {
         &recovery_key_hex,
         &hex(&signing.verifying_key().to_bytes()),
         0,
-    ).map_err(str::to_owned)?;
+    )
+    .map_err(str::to_owned)?;
     let recovered_sha256 = hex(&Sha256::digest(recovered_plaintext.as_slice()));
     if recovered_sha256 != plaintext_sha256 {
         return Err("REMOTE_CONTENT_RECOVERY_HASH_MISMATCH".into());
@@ -479,7 +490,11 @@ fn verify(path: &str) -> Result<(), String> {
             != Some(target)
         || p.pointer("/remote_recovery/recovered_plaintext_sha256")
             .and_then(|v| v.as_str())
-            .map(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+            .map(|v| {
+                v.len() == 64
+                    && v.bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
             != Some(true)
     {
         return Err("MANIFEST_CONTENT_BINDING_INVALID".into());
@@ -535,8 +550,11 @@ fn verify(path: &str) -> Result<(), String> {
 }
 fn mid_for_manifest(manifest: &serde_json::Value) -> Result<String, String> {
     let mut unsigned = manifest.clone();
-    unsigned.as_object_mut().ok_or("MANIFEST_INVALID")?
-        .remove("signature").ok_or("MANIFEST_SIGNATURE_MISSING")?;
+    unsigned
+        .as_object_mut()
+        .ok_or("MANIFEST_INVALID")?
+        .remove("signature")
+        .ok_or("MANIFEST_SIGNATURE_MISSING")?;
     let canonical = serde_json::to_vec(&unsigned).map_err(|_| "MANIFEST_SERIALIZATION_FAILED")?;
     Ok(hex(&Sha256::digest(&canonical)))
 }
