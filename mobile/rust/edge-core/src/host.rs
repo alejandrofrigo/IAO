@@ -657,6 +657,9 @@ fn handle_edge_request(
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
+        let storage_config = storage.lock().ok().and_then(|guard| guard.clone());
+        let storage_consent = storage_config.is_some();
+        let storage_bytes = storage_config.as_ref().map(|config| config.offered_bytes).unwrap_or(0);
         let descriptor = crate::self_certifying::create_self_signed_peer_descriptor(
             identity_seed.to_vec(),
             network_id.to_owned(),
@@ -665,8 +668,8 @@ fn handle_edge_request(
             now + 300,
             nonce.to_owned(),
             true,
-            false,
-            0,
+            storage_consent,
+            storage_bytes,
         );
         return match descriptor {
             Ok(descriptor) => {
