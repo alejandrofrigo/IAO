@@ -380,14 +380,16 @@ async def _run():
                 # Import GitHub-cycle observations into this persistent inbox.
                 # They remain candidates; local consent and the signed libp2p
                 # handshake below are still mandatory for protocol verification.
+                # GitHub's evidence feed is an optional migration bridge only.
+                # Native public-DHT discovery and signed peer-to-peer gossip run
+                # independently; no central URL is contacted unless explicitly
+                # configured by the operator.
+                feed_url = os.environ.get("IAO_FEDERATION_EVIDENCE_FEED_URL", "").strip()
                 try:
                     feed_result = import_public_feed(
                         evidence_inbox,
                         state_root / "federation" / "evidence-feed.cursor",
-                        url=os.environ.get(
-                            "IAO_FEDERATION_EVIDENCE_FEED_URL",
-                            "https://raw.githubusercontent.com/alejandrofrigo/IAO/iaogpt-federation-evidence-feed/latest.json",
-                        ),
+                        url=feed_url or None,
                     )
                 except Exception as exc:
                     feed_result = {

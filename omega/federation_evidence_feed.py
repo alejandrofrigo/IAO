@@ -13,10 +13,6 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-DEFAULT_FEED_URL = (
-    "https://raw.githubusercontent.com/alejandrofrigo/IAO/"
-    "iaogpt-federation-evidence-feed/latest.json"
-)
 MAX_FEED_BYTES = 1_000_000
 MAX_FEED_AGE_SECONDS = 48 * 60 * 60
 
@@ -43,10 +39,16 @@ def _read_feed(url: str, *, timeout: float = 8.0) -> dict[str, Any]:
 
 
 def import_public_feed(
-    inbox: Any, cursor_path: str | Path, *, url: str = DEFAULT_FEED_URL,
+    inbox: Any, cursor_path: str | Path, *, url: str | None = None,
     now: float | None = None,
 ) -> dict[str, Any]:
-    """Import fresh, successful discovery records; all remain unverified candidates."""
+    """Import optional transitional feed data; candidates remain unverified.
+
+    With no explicitly configured URL, the node stays fully on its native
+    peer-to-peer discovery path and performs no central-feed network request.
+    """
+    if not isinstance(url, str) or not url.strip():
+        return {"status": "DISABLED_NO_CENTRAL_FEED", "observed": 0}
     import time
     current = time.time() if now is None else float(now)
     feed = _read_feed(url)
