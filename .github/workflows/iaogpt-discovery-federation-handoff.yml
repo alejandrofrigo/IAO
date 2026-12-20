@@ -32,11 +32,11 @@ jobs:
       - name: Normalize observations for the federation evidence inbox
         run: |
           mkdir -p artifacts
-          python scripts/ingest_p2p_discovery_evidence.py \\
-            --input artifacts/source/p2p-public-discovery.json \\
-            --output artifacts/federation-evidence-inbox.json \\
-            --source-run-id "${{ github.event.workflow_run.id }}" \\
-            --source-sha "${{ github.event.workflow_run.head_sha }}" \\
+          python scripts/ingest_p2p_discovery_evidence.py \
+            --input artifacts/source/p2p-public-discovery.json \
+            --output artifacts/federation-evidence-inbox.json \
+            --source-run-id "${{ github.event.workflow_run.id }}" \
+            --source-sha "${{ github.event.workflow_run.head_sha }}" \
             --source-conclusion "${{ github.event.workflow_run.conclusion }}"
       - name: Publish normalized evidence for downstream federation cycles
         if: always()
