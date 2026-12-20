@@ -28,7 +28,7 @@ concurrency:
 jobs:
   invariant:
     name: Check sovereign digital-only baseline
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     timeout-minutes: 5
     steps:
       - name: Checkout source for static validation
