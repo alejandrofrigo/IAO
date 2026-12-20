@@ -18,7 +18,7 @@ The qualification client in this PR is not yet sufficient to establish a complet
 
 - A supported non-Linux/non-Android peer runtime and its persistent storage behavior have not been demonstrated.
 - The qualification client now rejects non-global IPv4 ranges (including shared, documentation, benchmarking, reserved, and multicast space) and IPv6 outside global unicast plus explicit special-purpose/documentation exclusions; the new unit tests still require CI execution.
-- The current encrypted test shard is an opaque ciphertext test. The client destroys its content-encryption key and does not provide a recipient-authorized key recovery mechanism. Therefore this test cannot claim content recovery.
+- The qualification client now places an owner-authorized AES-256-GCM recovery envelope for the content key inside the publisher-signed manifest. The owner-held recovery key is supplied only at runtime and is never written to the manifest or proof. A local durable-store test exercises close/reopen, envelope retrieval, key recovery, plaintext verification, wrong-key rejection, and ciphertext-tamper rejection. This is not yet proof of remote peer content recovery after source loss: the public-peer protocol still needs a manifest-and-shard fetch/recovery round trip.
 - A signed receipt at one point in time is not proof of persistence after restart or recovery after loss of the source.
 - CI compilation, loopback tests, hosted previews, and ephemeral runners do not prove independent public peers.
 
@@ -28,12 +28,12 @@ The qualification client in this PR is not yet sufficient to establish a complet
 2. A direct authenticated peer connection using globally routable unicast addresses, with no mandatory hosted relay or coordinator.
 3. Fresh challenge-bound Ed25519 identities and explicit, signed, revocable network and storage consent, including quota and expiry.
 4. A publisher-signed manifest and a peer-signed receipt binding the exact stored shard, manifest, peer identity, and operation.
-5. A documented owner-authorized method to recover and verify the original test content; otherwise the claim must remain limited to opaque ciphertext storage.
+5. The owner-authorized recovery envelope is implemented and locally tested; public-peer qualification still requires fetching the signed manifest and ciphertext from an independent peer and recovering the original content after source loss.
 6. Proof that the replica survives its own restart, followed by recovery after the source endpoint is unavailable.
 7. Separate operator attestations, exact software commit, timestamps, and an offline-verifiable evidence bundle.
 
 ## Safe current status
 
-Until the above requirements are implemented and demonstrated, report the public-peer qualification as **BLOCKED — independent endpoint and recoverable replication evidence pending**. Do not present a CI pass or a signed one-time receipt as proof of worldwide autonomy, continuous uptime, or sovereign decentralization.
+Owner-authorized key wrapping and local durable-store recovery are implemented in the PR branch, pending CI validation. Until independent non-Linux/non-Android endpoints, remote manifest-and-shard retrieval, and source-loss recovery are demonstrated, report public-peer qualification as **BLOCKED — independent endpoint and remote recovery evidence pending**. Do not present a CI pass or a signed one-time receipt as proof of worldwide autonomy, continuous uptime, or sovereign decentralization.
 
 All changes toward qualification must remain additive and isolated. Do not alter existing recurring workflows or active cycles as part of this work.
