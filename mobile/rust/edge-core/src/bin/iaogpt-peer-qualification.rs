@@ -222,6 +222,10 @@ fn run() -> Result<(), String> {
             .unwrap_or_else(|_| ".state/peer-qualification".into()),
     );
     fs::create_dir_all(&state).map_err(|_| "STATE_DIR_CREATE_FAILED")?;
+    // EdgeNode requires an absolute cache path. Resolve the operator-configured
+    // state directory once, after creation, so the default relative path works
+    // without weakening the node's storage-path policy.
+    let state = fs::canonicalize(&state).map_err(|_| "STATE_DIR_RESOLVE_FAILED")?;
     let node = EdgeNode::new(seed.to_vec()).map_err(|_| "EDGE_NODE_CREATE_FAILED")?;
     node.configure_peer_cache(state.join("peer-cache.json").to_string_lossy().into_owned())
         .map_err(|_| "PEER_CACHE_CONFIG_FAILED")?;
