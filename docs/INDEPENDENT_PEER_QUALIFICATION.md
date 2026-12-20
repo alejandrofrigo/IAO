@@ -10,6 +10,22 @@ A qualifying peer must be a digital endpoint independently controlled by its ope
 
 A public-IP connection alone does not prove independent ownership, durable storage, or decentralization. The two operators must attest separately to control of their endpoints. Network and storage participation must be opt-in and revocable by each operator.
 
+## Decentralized discovery and bootstrap model
+
+The peer host uses several complementary discovery paths rather than a privileged discovery service:
+
+- Kademlia DHT for distributed peer/provider routing and provider records.
+- mDNS for opportunistic local-network discovery.
+- Operator-supplied multiaddresses and a bounded local cache of previously authenticated public peer addresses as replaceable entry hints.
+- libp2p Identify: after an authenticated connection, advertised addresses are bound to that authenticated Peer ID, added to the local DHT routing view, and eligible public addresses are cached for later restarts.
+- DNS multiaddresses are supported by the libp2p transport stack where an operator supplies them.
+
+Bootstrap addresses are untrusted network-entry hints, not authorities: they do not grant identity, storage, or governance privileges. The node verifies the libp2p transport identity and challenge-bound application identity/consent separately. Learned peers can expand the routing view, so no single fixed bootstrap host, hosted rendezvous service, relay, or cloud provider is designated as the network authority.
+
+A completely isolated peer with no known address, no local peer, and no out-of-band discovery information cannot discover an unknown network from zero information. Initial entry therefore requires at least one reachable peer hint or local discovery; resilience comes from multiple independently sourced hints, peer exchange, and the distributed DHT—not from pretending that bootstrap can be eliminated mathematically.
+
+The server-capable DHT peer role is now included in macOS and Windows portability compilation, so Linux is not the only build target for a full peer role. Cross-platform compilation is not by itself proof of runtime reachability or independent operation.
+
 ## Current implementation boundary
 
 The qualification client now:
