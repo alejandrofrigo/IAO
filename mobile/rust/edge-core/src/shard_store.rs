@@ -105,6 +105,29 @@ impl ShardStore {
         Ok(bytes)
     }
 
+
+    /// Read a persisted manifest by its content-addressed identifier.
+    pub fn get_manifest(&self, manifest_id: &str) -> Result<String, StoreError> {
+        if !valid_hex(manifest_id) {
+            return Err(StoreError::Invalid);
+        }
+        let path = self.root.join(format!("{manifest_id}.manifest.json"));
+        let bytes = fs::read(path).map_err(|_| StoreError::Io)?;
+        if bytes.len() > 262_144 {
+            return Err(StoreError::Invalid);
+        }
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|_| StoreError::Invalid)?;
+        let mut unsigned = manifest.as_object().cloned().ok_or(StoreError::Invalid)?;
+        unsigned.remove("signature");
+        let canonical = serde_json::to_vec(&serde_json::Value::Object(unsigned))
+            .map_err(|_| StoreError::Invalid)?;
+        if hex(&Sha256::digest(&canonical)) != manifest_id {
+            return Err(StoreError::Invalid);
+        }
+        String::from_utf8(bytes).map_err(|_| StoreError::Invalid)
+    }
+
     pub fn put_manifest(&self, manifest_id: &str, manifest_json: &str) -> Result<(), StoreError> {
         if !valid_hex(manifest_id) || manifest_json.len() > 262_144 {
             return Err(StoreError::Invalid);
