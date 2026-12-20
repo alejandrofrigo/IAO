@@ -31,8 +31,8 @@ jobs:
         run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
       - name: Test cross-platform edge core and durable storage
         run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --lib
-      - name: Compile operator-run peer qualification client
-        run: cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release --bin iaogpt-peer-qualification
+      - name: Compile the full peer and DHT-server role on this non-Linux platform
+        run: cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release --all-targets --features server-node
   rust-edge-core:
     runs-on: ubuntu-latest
     steps:
