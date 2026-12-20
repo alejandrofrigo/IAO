@@ -121,7 +121,7 @@ mod public_ip_tests {
     #[test]
     fn ipv6_rejects_non_global_and_special_ranges() {
         for ip in [
-            "::", "::1", "fc00::1", "fe80::1", "ff02::1", "2001:db8::1",
+            "::", "::1", "fc00::1", "fe80::1", "ff02::1", "2001:db8::1", "2001:100::1",
             "2001:2::1", "2002::1", "3fff::1", "::ffff:8.8.8.8",
         ] {
             assert!(!is_public_ipv6(ip.parse().unwrap()), "{ip} must be rejected");
