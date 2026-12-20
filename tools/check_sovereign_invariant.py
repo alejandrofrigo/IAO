@@ -18,6 +18,9 @@ def main() -> int:
         policy = ADR.read_text(encoding="utf-8")
         for phrase in (
             "100% digital and decentralized",
+            "100% digital and 100% decentralized system",
+            "No operating system or device class—including Linux or Android—may be a mandatory sovereign runtime.",
+            "The same invariant applies permanently after that exit",
             "Linux servers, Linux hosts or Linux nodes",
             "GitHub Actions runners are ephemeral test workers only",
             "Any code, workflow, dependency, deployment recipe or PR",
