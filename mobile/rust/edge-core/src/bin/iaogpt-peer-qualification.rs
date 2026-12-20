@@ -19,7 +19,7 @@ fn public_target(s:&str)->Result<(Multiaddr,PeerId),String>{
  let a=Multiaddr::from_str(s).map_err(|_|"TARGET_MULTIADDR_INVALID")?; let p:Vec<_>=s.split('/').collect();
  if p.len()<6{return Err("TARGET_MULTIADDR_INCOMPLETE".into())}
  let ip=match p.get(1).copied(){Some("ip4")=>IpAddr::V4(Ipv4Addr::from_str(p.get(2).copied().unwrap_or("")).map_err(|_|"TARGET_IP_INVALID")?),Some("ip6")=>IpAddr::V6(Ipv6Addr::from_str(p.get(2).copied().unwrap_or("")).map_err(|_|"TARGET_IP_INVALID")?),_=>return Err("TARGET_MUST_USE_LITERAL_PUBLIC_IP".into())};
- let ok=match ip{IpAddr::V4(v)=>!v.is_private()&&!v.is_loopback()&&!v.is_link_local()&&!v.is_unspecified()&&!v.is_multicast()&&v!=Ipv4Addr::BROADCAST,IpAddr::V6(v)=>!v.is_loopback()&&!v.is_unspecified()&&!v.is_unique_local()&&!v.is_unicast_link_local()&&!v.is_multicast()};
+ let ok=match ip{IpAddr::V4(v)=>!v.is_private()&&!v.is_loopback()&&!v.is_link_local()&&!v.is_unspecified()&&!v.is_multicast()&&v!=Ipv4Addr::BROADCAST,IpAddr::V6(v)=>{let o=v.octets();!v.is_loopback()&&!v.is_unspecified()&&(o[0]&0xfe)!=0xfc&&!(o[0]==0xfe&&(o[1]&0xc0)==0x80)&&o[0]!=0xff}};
  if !ok{return Err("TARGET_NOT_PUBLIC_ROUTABLE_IP".into())}
  let peer=PeerId::from_str(p.last().ok_or("TARGET_PEER_ID_MISSING")?).map_err(|_|"TARGET_PEER_ID_INVALID")?;
  if !s.ends_with(&format!("/p2p/{peer}")){return Err("TARGET_PEER_ID_BINDING_INVALID".into())} Ok((a,peer))
@@ -29,6 +29,7 @@ fn signed_manifest(k:&SigningKey,c:&[u8])->Result<serde_json::Value,String>{
  let b=serde_json::to_vec(&m).map_err(|_|"MANIFEST_SERIALIZATION_FAILED")?;let mut msg=MANIFEST_DOMAIN.to_vec();msg.extend_from_slice(&b);
  m["signature"]=serde_json::Value::String(STANDARD.encode(k.sign(&msg).to_bytes()));Ok(m)
 }
+fn publisher_key()->Result<(),String>{let seed=decode_hex(&required("IAO_NODE_IDENTITY_SEED_HEX")?)?;let sk:[u8;32]=seed.as_slice().try_into().map_err(|_|"IDENTITY_SEED_MUST_BE_32_BYTES")?;let key=SigningKey::from_bytes(&sk);println!("{}",hex(&key.verifying_key().to_bytes()));Ok(())}
 fn run()->Result<(),String>{
  if !env::var("IAO_EDGE_NETWORK_CONSENT").map(|v|matches!(v.to_ascii_lowercase().as_str(),"1"|"true"|"yes"|"on")).unwrap_or(false){return Err("EDGE_NETWORK_CONSENT_REQUIRED".into())}
  let seed=Zeroizing::new(decode_hex(&required("IAO_NODE_IDENTITY_SEED_HEX")?)?);let sk:[u8;32]=seed.as_slice().try_into().map_err(|_|"IDENTITY_SEED_MUST_BE_32_BYTES")?;let signing=SigningKey::from_bytes(&sk);
@@ -60,9 +61,9 @@ fn verify(path:&str)->Result<(),String>{
  let vk=VerifyingKey::from_bytes(&pk).map_err(|_|"SOURCE_KEY_INVALID")?;let signature=Signature::from_slice(&decode_hex(&sig)?).map_err(|_|"SOURCE_SIGNATURE_INVALID")?;
  let mut msg=PROOF_DOMAIN.to_vec();msg.extend_from_slice(&serde_json::to_vec(&p).map_err(|_|"PROOF_SERIALIZATION_FAILED")?);vk.verify(&msg,&signature).map_err(|_|"SOURCE_PROOF_SIGNATURE_INVALID")?;
  let desc=p.get("target_descriptor").ok_or("TARGET_DESCRIPTOR_MISSING")?;let nonce=p.get("challenge_nonce").and_then(|v|v.as_str()).ok_or("NONCE_MISSING")?;let net=p.get("network_id").and_then(|v|v.as_str()).ok_or("NETWORK_ID_MISSING")?;let target=p.get("target_peer_id").and_then(|v|v.as_str()).ok_or("TARGET_PEER_MISSING")?;
- if desc.get("peer_id").and_then(|v|v.as_str())!=Some(target)||!verify_self_signed_peer_descriptor(serde_json::to_string(desc).map_err(|_|"DESCRIPTOR_INVALID")?,net.to_owned(),nonce.to_owned(),now()?){return Err("TARGET_IDENTITY_SIGNATURE_INVALID".into())}
+ if desc.get("peer_id").and_then(|v|v.as_str())!=Some(target)||desc.pointer("/consent/storage").and_then(|v|v.as_bool())!=Some(true)||!verify_self_signed_peer_descriptor(serde_json::to_string(desc).map_err(|_|"DESCRIPTOR_INVALID")?,net.to_owned(),nonce.to_owned(),p["observed_at"].as_i64().ok_or("OBSERVED_AT_MISSING")?){return Err("TARGET_IDENTITY_SIGNATURE_INVALID".into())}
  let receipt=p.get("replica_receipt").ok_or("RECEIPT_MISSING")?;let key=receipt.get("public_key").and_then(|v|v.as_str()).ok_or("RECEIPT_KEY_MISSING")?;
  if !verify_replica_receipt(serde_json::to_string(receipt).map_err(|_|"RECEIPT_INVALID")?,key.to_owned(),p["manifest_id"].as_str().ok_or("MANIFEST_ID_MISSING")?.to_owned(),0,p["shard_sha256"].as_str().ok_or("SHARD_HASH_MISSING")?.to_owned(),target.to_owned()){return Err("REMOTE_RECEIPT_SIGNATURE_INVALID".into())}
  println!("{}",serde_json::json!({"result":"PROOF_SIGNATURES_VALID","source_peer_id":p["source_peer_id"],"target_peer_id":target,"worldwide_autonomy_proven":false}));Ok(())
 }
-fn main(){let a:Vec<String>=env::args().collect();let r=if a.get(1).map(String::as_str)==Some("--verify"){a.get(2).ok_or("PROOF_PATH_REQUIRED").and_then(|p|verify(p))}else{run()};if let Err(e)=r{eprintln!("IAOGPT_PEER_QUALIFICATION_BLOCKED:{e}");std::process::exit(2)}}
+fn main(){let a:Vec<String>=env::args().collect();let r=match a.get(1).map(String::as_str){Some("--verify")=>a.get(2).ok_or("PROOF_PATH_REQUIRED").and_then(|p|verify(p)),Some("--publisher-key")=>publisher_key(),_=>run()};if let Err(e)=r{eprintln!("IAOGPT_PEER_QUALIFICATION_BLOCKED:{e}");std::process::exit(2)}}
