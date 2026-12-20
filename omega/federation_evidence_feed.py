@@ -66,7 +66,9 @@ def import_public_feed(
             or source.get("conclusion") != "success"):
         raise ValueError("FEDERATION_EVIDENCE_FEED_PROVENANCE_INVALID")
     created_at = feed.get("created_at")
-    if (not isinstance(created_at, (int, float))\n            or current - float(created_at) > MAX_FEED_AGE_SECONDS\n            or current - float(created_at) < -300):
+    if (not isinstance(created_at, (int, float))
+            or current - float(created_at) > MAX_FEED_AGE_SECONDS
+            or current - float(created_at) < -300):
         raise ValueError("FEDERATION_EVIDENCE_FEED_STALE")
     peers = evidence.get("discovered_peers")
     if not isinstance(peers, list):
@@ -108,7 +110,7 @@ def import_public_feed(
     fd, temporary = tempfile.mkstemp(prefix=".feed-cursor-", dir=str(cursor.parent))
     try:
         with os.fdopen(fd, "w", encoding="ascii") as handle:
-            handle.write(digest + "\\n")
+            handle.write(digest + "\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, cursor)
