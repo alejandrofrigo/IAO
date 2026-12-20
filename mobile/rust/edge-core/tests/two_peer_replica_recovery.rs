@@ -1,3 +1,4 @@
+use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
 use ed25519_dalek::{Signer, SigningKey};
 use iaogpt_mobile_edge_core::{EdgeNode, verify_replica_receipt};
 use sha2::{Digest, Sha256};
@@ -81,22 +82,31 @@ fn two_independent_swarms_replicate_signed_ciphertext_and_recover_after_origin_l
 
     // Opaque ciphertext fixture: the edge protocol stores and verifies bytes;
     // decryption keys and plaintext are deliberately never sent to the replica.
-    let ciphertext = (0..8192)
+    let plaintext = (0..8192)
         .map(|index| ((index * 37 + 11) % 251) as u8)
         .collect::<Vec<_>>();
+    let encryption_key = [41u8; 32];
+    let nonce_bytes = [42u8; 12];
+    let cipher = Aes256Gcm::new_from_slice(&encryption_key).unwrap();
+    let ciphertext = cipher.encrypt(Nonce::from_slice(&nonce_bytes), plaintext.as_ref()).unwrap();
     let manifest = signed_manifest(&publisher, &ciphertext);
     let manifest_json = serde_json::to_string(&manifest).unwrap();
     let shard_hash = format!("{:x}", Sha256::digest(&ciphertext));
 
     let source = EdgeNode::new(source_seed.to_vec()).unwrap();
     let replica = EdgeNode::new(replica_seed.to_vec()).unwrap();
-    replica
-        .enable_storage(replica_path.to_string_lossy().into_owned(), 200_000, publisher_public_hex.clone())
-        .unwrap();
     source.start_node().unwrap();
     let replica_status = replica.start_node().unwrap();
     let replica_peer_id = replica_status.peer_id;
     connect_local(&source, &replica);
+
+    // A peer that has not opted into storage must reject the transfer.
+    assert!(source.store_shard_on_peer(
+        replica_peer_id.clone(), manifest_json.clone(), 0, ciphertext.clone()
+    ).is_err());
+    replica
+        .enable_storage(replica_path.to_string_lossy().into_owned(), 200_000, publisher_public_hex.clone())
+        .unwrap();
 
     let receipt_json = source
         .store_shard_on_peer(replica_peer_id.clone(), manifest_json, 0, ciphertext.clone())
