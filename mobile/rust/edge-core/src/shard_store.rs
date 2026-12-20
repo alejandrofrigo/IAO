@@ -105,7 +105,6 @@ impl ShardStore {
         Ok(bytes)
     }
 
-
     /// Read a persisted manifest by its content-addressed identifier.
     pub fn get_manifest(&self, manifest_id: &str) -> Result<String, StoreError> {
         if !valid_hex(manifest_id) {
