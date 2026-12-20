@@ -33,6 +33,11 @@ DEFAULT_BOOTSTRAP_PEER_IDS = {
 }
 
 
+def is_default_bootstrap_peer(peer_id: Any) -> bool:
+    """Identify public first-contact peers that must not count as recovery peers."""
+    return isinstance(peer_id, str) and peer_id in DEFAULT_BOOTSTRAP_PEER_IDS
+
+
 def _secure_identity_file(path: str | Path) -> None:
     """Enforce private permissions without following a symlink."""
     target = Path(path)
@@ -203,7 +208,7 @@ async def discover_peers(
     addresses = _validate_bootstrap(bootstrap_addrs)
     persisted_peers = [
         record for record in load_persisted_peers(state_dir=state)
-        if record["peer_id"] not in DEFAULT_BOOTSTRAP_PEER_IDS
+        if not is_default_bootstrap_peer(record["peer_id"])
     ]
 
     host = new_host(key_pair=key_pair)
