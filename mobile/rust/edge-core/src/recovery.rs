@@ -28,7 +28,8 @@ fn decode_hex(value: &str) -> Result<Vec<u8>, &'static str> {
     if value.len() % 2 != 0 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("RECOVERY_HEX_INVALID");
     }
-    (0..value.len()).step_by(2)
+    (0..value.len())
+        .step_by(2)
         .map(|i| u8::from_str_radix(&value[i..i + 2], 16).map_err(|_| "RECOVERY_HEX_INVALID"))
         .collect()
 }
@@ -39,13 +40,26 @@ fn aad(ciphertext_sha256: &str) -> Vec<u8> {
 }
 
 /// Wrap a 32-byte content-encryption key using a 32-byte owner-held recovery key.
-pub fn wrap_content_key(recovery_key: &[u8; 32], dek: &[u8; 32], ciphertext: &[u8]) -> Result<RecoveryEnvelope, &'static str> {
-    if ciphertext.is_empty() { return Err("RECOVERY_CIPHERTEXT_EMPTY"); }
+pub fn wrap_content_key(
+    recovery_key: &[u8; 32],
+    dek: &[u8; 32],
+    ciphertext: &[u8],
+) -> Result<RecoveryEnvelope, &'static str> {
+    if ciphertext.is_empty() {
+        return Err("RECOVERY_CIPHERTEXT_EMPTY");
+    }
     let digest = hex(&Sha256::digest(ciphertext));
     let mut nonce = [0u8; 12];
     OsRng.fill_bytes(&mut nonce);
     let cipher = Aes256Gcm::new_from_slice(recovery_key).map_err(|_| "RECOVERY_KEY_INVALID")?;
-    let wrapped = cipher.encrypt(Nonce::from_slice(&nonce), aes_gcm::aead::Payload { msg: dek, aad: &aad(&digest) })
+    let wrapped = cipher
+        .encrypt(
+            Nonce::from_slice(&nonce),
+            aes_gcm::aead::Payload {
+                msg: dek,
+                aad: &aad(&digest),
+            },
+        )
         .map_err(|_| "RECOVERY_WRAP_FAILED")?;
     Ok(RecoveryEnvelope {
         schema: "iaogpt-owner-recovery-envelope".into(),
@@ -58,19 +72,43 @@ pub fn wrap_content_key(recovery_key: &[u8; 32], dek: &[u8; 32], ciphertext: &[u
 }
 
 /// Recover the DEK only when the owner supplies the matching recovery key and ciphertext.
-pub fn unwrap_content_key(recovery_key: &[u8; 32], envelope: &RecoveryEnvelope, ciphertext: &[u8]) -> Result<Zeroizing<[u8; 32]>, &'static str> {
-    if envelope.schema != "iaogpt-owner-recovery-envelope" || envelope.version != 1 || envelope.algorithm != "AES-256-GCM" {
+pub fn unwrap_content_key(
+    recovery_key: &[u8; 32],
+    envelope: &RecoveryEnvelope,
+    ciphertext: &[u8],
+) -> Result<Zeroizing<[u8; 32]>, &'static str> {
+    if envelope.schema != "iaogpt-owner-recovery-envelope"
+        || envelope.version != 1
+        || envelope.algorithm != "AES-256-GCM"
+    {
         return Err("RECOVERY_ENVELOPE_UNSUPPORTED");
     }
     let digest = hex(&Sha256::digest(ciphertext));
-    if ciphertext.is_empty() || digest != envelope.ciphertext_sha256 { return Err("RECOVERY_CIPHERTEXT_BINDING_INVALID"); }
+    if ciphertext.is_empty() || digest != envelope.ciphertext_sha256 {
+        return Err("RECOVERY_CIPHERTEXT_BINDING_INVALID");
+    }
     let nonce = decode_hex(&envelope.nonce)?;
-    let nonce: [u8; 12] = nonce.as_slice().try_into().map_err(|_| "RECOVERY_NONCE_INVALID")?;
+    let nonce: [u8; 12] = nonce
+        .as_slice()
+        .try_into()
+        .map_err(|_| "RECOVERY_NONCE_INVALID")?;
     let wrapped = decode_hex(&envelope.wrapped_dek)?;
     let cipher = Aes256Gcm::new_from_slice(recovery_key).map_err(|_| "RECOVERY_KEY_INVALID")?;
-    let dek_bytes = Zeroizing::new(cipher.decrypt(Nonce::from_slice(&nonce), aes_gcm::aead::Payload { msg: wrapped.as_ref(), aad: &aad(&digest) })
-        .map_err(|_| "RECOVERY_AUTHENTICATION_FAILED")?);
-    let dek: [u8; 32] = dek_bytes.as_slice().try_into().map_err(|_| "RECOVERY_DEK_INVALID")?;
+    let dek_bytes = Zeroizing::new(
+        cipher
+            .decrypt(
+                Nonce::from_slice(&nonce),
+                aes_gcm::aead::Payload {
+                    msg: wrapped.as_ref(),
+                    aad: &aad(&digest),
+                },
+            )
+            .map_err(|_| "RECOVERY_AUTHENTICATION_FAILED")?,
+    );
+    let dek: [u8; 32] = dek_bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| "RECOVERY_DEK_INVALID")?;
     Ok(Zeroizing::new(dek))
 }
 
@@ -80,9 +118,14 @@ mod tests {
     use crate::shard_store::ShardStore;
     use aes_gcm::aead::Aead;
     use ed25519_dalek::{Signer, SigningKey};
-    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
-    fn hex_bytes(bytes: &[u8]) -> String { hex(bytes) }
+    fn hex_bytes(bytes: &[u8]) -> String {
+        hex(bytes)
+    }
 
     #[test]
     fn owner_recovers_content_key_after_durable_store_reopen_and_rejects_tampering() {
@@ -92,13 +135,27 @@ mod tests {
         let plaintext = b"owner-authorized replica recovery survives store reopen";
         let nonce = [74u8; 12];
         let cipher = Aes256Gcm::new_from_slice(&dek).unwrap();
-        let ciphertext = cipher.encrypt(Nonce::from_slice(&nonce), plaintext.as_ref()).unwrap();
+        let ciphertext = cipher
+            .encrypt(Nonce::from_slice(&nonce), plaintext.as_ref())
+            .unwrap();
         let envelope = wrap_content_key(&recovery_key, &dek, &ciphertext).unwrap();
         let recovered = unwrap_content_key(&recovery_key, &envelope, &ciphertext).unwrap();
         let reopened_cipher = Aes256Gcm::new_from_slice(recovered.as_ref()).unwrap();
-        assert_eq!(reopened_cipher.decrypt(Nonce::from_slice(&nonce), ciphertext.as_ref()).unwrap(), plaintext);
+        assert_eq!(
+            reopened_cipher
+                .decrypt(Nonce::from_slice(&nonce), ciphertext.as_ref())
+                .unwrap(),
+            plaintext
+        );
 
-        let dir = std::env::temp_dir().join(format!("iao-owner-recovery-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let dir = std::env::temp_dir().join(format!(
+            "iao-owner-recovery-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         let store = ShardStore::open(&dir, 500_000).unwrap();
         let public = owner.verifying_key().to_bytes();
         let public_hex = hex_bytes(&public);
@@ -115,22 +172,47 @@ mod tests {
         let mut message = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\0".to_vec();
         message.extend_from_slice(&canonical);
         let mut manifest = unsigned;
-        manifest["signature"] = serde_json::Value::String(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, owner.sign(&message).to_bytes()));
-        store.put_manifest(&manifest_id, &manifest.to_string()).unwrap();
-        store.put(&manifest_id, 0, &hash, ciphertext.len() as u64, &ciphertext).unwrap();
+        manifest["signature"] = serde_json::Value::String(base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            owner.sign(&message).to_bytes(),
+        ));
+        store
+            .put_manifest(&manifest_id, &manifest.to_string())
+            .unwrap();
+        store
+            .put(&manifest_id, 0, &hash, ciphertext.len() as u64, &ciphertext)
+            .unwrap();
         drop(store);
 
         let reopened = ShardStore::open(&dir, 500_000).unwrap();
-        assert_eq!(reopened.verified_shards(&public).unwrap(), vec![(manifest_id.clone(), 0)]);
-        let persisted = reopened.get(&manifest_id, 0, &hash, ciphertext.len() as u64).unwrap();
-        let persisted_manifest: serde_json::Value = serde_json::from_slice(&fs::read(dir.join(format!("{manifest_id}.manifest.json"))).unwrap()).unwrap();
-        let persisted_envelope: RecoveryEnvelope = serde_json::from_value(persisted_manifest["recovery_envelope"].clone()).unwrap();
+        assert_eq!(
+            reopened.verified_shards(&public).unwrap(),
+            vec![(manifest_id.clone(), 0)]
+        );
+        let persisted = reopened
+            .get(&manifest_id, 0, &hash, ciphertext.len() as u64)
+            .unwrap();
+        let persisted_manifest: serde_json::Value = serde_json::from_slice(
+            &fs::read(dir.join(format!("{manifest_id}.manifest.json"))).unwrap(),
+        )
+        .unwrap();
+        let persisted_envelope: RecoveryEnvelope =
+            serde_json::from_value(persisted_manifest["recovery_envelope"].clone()).unwrap();
         let recovered = unwrap_content_key(&recovery_key, &persisted_envelope, &persisted).unwrap();
         let cipher = Aes256Gcm::new_from_slice(recovered.as_ref()).unwrap();
-        assert_eq!(cipher.decrypt(Nonce::from_slice(&nonce), persisted.as_ref()).unwrap(), plaintext);
+        assert_eq!(
+            cipher
+                .decrypt(Nonce::from_slice(&nonce), persisted.as_ref())
+                .unwrap(),
+            plaintext
+        );
         assert!(unwrap_content_key(&[99u8; 32], &persisted_envelope, &persisted).is_err());
-        let mut changed = persisted.clone(); changed[0] ^= 1;
-        assert_eq!(unwrap_content_key(&recovery_key, &persisted_envelope, &changed).unwrap_err(), "RECOVERY_CIPHERTEXT_BINDING_INVALID");
+        let mut changed = persisted.clone();
+        changed[0] ^= 1;
+        assert_eq!(
+            unwrap_content_key(&recovery_key, &persisted_envelope, &changed).unwrap_err(),
+            "RECOVERY_CIPHERTEXT_BINDING_INVALID"
+        );
         let _ = fs::remove_dir_all(dir);
     }
 }
