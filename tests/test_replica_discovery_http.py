@@ -212,3 +212,32 @@ def test_pinned_https_rejects_url_fragments():
         else:
             raise AssertionError("URL fragment was accepted")
         dns.assert_not_called()
+
+
+
+def test_default_recurring_report_does_not_require_a_linux_or_https_host():
+    from scripts.replica_recurring_audit import build_report
+
+    report = build_report({}, "", minimum=1)
+
+    assert report["result"] == "DECENTRALIZED_PEER_EVIDENCE_PENDING"
+    assert report["transport"] == "LIBP2P_PEER_FEDERATION"
+    assert report["host_required"] is False
+    assert report["production_gate"] is False
+    assert report["legacy_https_adapter"] == "DISABLED_NO_CENTRAL_REGISTRY"
+    assert report["replicationVerified"] is False
+    assert "origin_loss_replica_recovery" in report["requiredEvidence"]
+
+
+def test_legacy_https_audit_is_explicitly_non_authoritative_for_production():
+    from scripts.replica_recurring_audit import build_report
+
+    with patch(
+        "scripts.replica_recurring_audit.recurring_audit",
+        return_value={"result": "AUDIT_COMPLETED_NO_VERIFIED_PEERS", "verifiedPeers": 0},
+    ):
+        report = build_report({"registry-a": "https://registry.example/peers"}, "cid")
+
+    assert report["transport"] == "LEGACY_HTTPS_COMPATIBILITY"
+    assert report["production_gate"] is False
+    assert report["host_required"] is False
