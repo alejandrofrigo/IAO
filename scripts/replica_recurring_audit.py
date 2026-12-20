@@ -91,7 +91,7 @@ def main() -> int:
         }
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     REPORT_PATH.write_text(
-        json.dumps(report, indent=2, sort_keys=True) + "\\n",
+        json.dumps(report, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
     print(json.dumps(report, sort_keys=True))
