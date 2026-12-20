@@ -183,11 +183,12 @@ fn signed_manifest(
 }
 fn publisher_key() -> Result<(), String> {
     let seed = decode_hex(&required("IAO_NODE_IDENTITY_SEED_HEX")?)?;
-    let sk: [u8; 32] = seed
+    let mut sk: [u8; 32] = seed
         .as_slice()
         .try_into()
         .map_err(|_| "IDENTITY_SEED_MUST_BE_32_BYTES")?;
     let key = SigningKey::from_bytes(&sk);
+    sk.fill(0);
     println!("{}", hex(&key.verifying_key().to_bytes()));
     Ok(())
 }
@@ -199,7 +200,7 @@ fn run() -> Result<(), String> {
         return Err("EDGE_NETWORK_CONSENT_REQUIRED".into());
     }
     let seed = Zeroizing::new(decode_hex(&required("IAO_NODE_IDENTITY_SEED_HEX")?)?);
-    let sk: [u8; 32] = seed
+    let mut sk: [u8; 32] = seed
         .as_slice()
         .try_into()
         .map_err(|_| "IDENTITY_SEED_MUST_BE_32_BYTES")?;
@@ -317,7 +318,7 @@ fn run() -> Result<(), String> {
             remote_bytes,
         )
         .map_err(|_| "REMOTE_CIPHERTEXT_FETCH_FAILED")?;
-    let recovery_key_hex = required("IAO_CONTENT_RECOVERY_KEY_HEX")?;
+    let recovery_key_hex = Zeroizing::new(required("IAO_CONTENT_RECOVERY_KEY_HEX")?);
     let recovered_plaintext = iaogpt_mobile_edge_core::recover_content_from_signed_manifest(
         &remote_manifest_json,
         &remote_ciphertext,
