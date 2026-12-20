@@ -35,7 +35,7 @@ fn signed_manifest(publisher: &SigningKey, ciphertext: &[u8]) -> serde_json::Val
         "shards": [{"sha256": hash, "bytes": ciphertext.len()}]
     });
     let canonical = serde_json::to_vec(&manifest).unwrap();
-    let mut message = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\\0".to_vec();
+    let mut message = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\0".to_vec();
     message.extend_from_slice(&canonical);
     let signature = publisher.sign(&message);
     manifest["signature"] = serde_json::Value::String(STANDARD.encode(signature.to_bytes()));
@@ -90,12 +90,12 @@ fn two_independent_swarms_replicate_signed_ciphertext_and_recover_after_origin_l
 
     let source = EdgeNode::new(source_seed.to_vec()).unwrap();
     let replica = EdgeNode::new(replica_seed.to_vec()).unwrap();
-    let replica_peer_id = replica.status().peer_id;
     replica
         .enable_storage(replica_path.to_string_lossy().into_owned(), 200_000, publisher_public_hex.clone())
         .unwrap();
     source.start_node().unwrap();
-    replica.start_node().unwrap();
+    let replica_status = replica.start_node().unwrap();
+    let replica_peer_id = replica_status.peer_id;
     connect_local(&source, &replica);
 
     let receipt_json = source
