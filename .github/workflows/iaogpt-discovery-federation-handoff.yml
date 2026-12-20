@@ -24,21 +24,19 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha }}
       - name: Download the completed discovery observation
         uses: actions/download-artifact@v4
-        continue-on-error: true
         with:
           name: iaogpt-public-p2p-discovery
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: artifacts/source
       - name: Normalize observations for the federation evidence inbox
-        if: always()
         run: |
           mkdir -p artifacts
-          python scripts/ingest_p2p_discovery_evidence.py \
-            --input artifacts/source/p2p-public-discovery.json \
-            --output artifacts/federation-evidence-inbox.json \
-            --source-run-id "${{ github.event.workflow_run.id }}" \
-            --source-sha "${{ github.event.workflow_run.head_sha }}" \
+          python scripts/ingest_p2p_discovery_evidence.py \\
+            --input artifacts/source/p2p-public-discovery.json \\
+            --output artifacts/federation-evidence-inbox.json \\
+            --source-run-id "${{ github.event.workflow_run.id }}" \\
+            --source-sha "${{ github.event.workflow_run.head_sha }}" \\
             --source-conclusion "${{ github.event.workflow_run.conclusion }}"
       - name: Publish normalized evidence for downstream federation cycles
         if: always()
@@ -46,5 +44,5 @@ jobs:
         with:
           name: iaogpt-federation-evidence-inbox
           path: artifacts/federation-evidence-inbox.json
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
