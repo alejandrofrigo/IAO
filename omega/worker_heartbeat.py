@@ -12,6 +12,17 @@ def heartbeat_path(state_dir: str | Path) -> Path:
     return Path(state_dir) / "task-worker-heartbeat.json"
 
 
+def _pid_is_alive(pid: int) -> bool:
+    """Check process existence in this container's PID namespace; fail closed."""
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except (ProcessLookupError, OSError):
+        return False
+
+
 def write_worker_heartbeat(
     state_dir: str | Path, worker_id: str, *, status: str = "RUNNING",
 ) -> None:
@@ -74,6 +85,8 @@ def read_worker_heartbeat(
                 or not isinstance(worker_id, str) or not worker_id
                 or age < -5 or age > max_age_seconds):
             return {"running": False, "reason": "HEARTBEAT_STALE_OR_INVALID"}
+        if not _pid_is_alive(pid):
+            return {"running": False, "reason": "HEARTBEAT_PROCESS_NOT_ALIVE"}
         return {
             "running": True, "worker_id": worker_id,
             "pid": pid, "age_seconds": round(age, 2),
