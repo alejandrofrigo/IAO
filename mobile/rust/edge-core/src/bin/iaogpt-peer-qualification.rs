@@ -276,6 +276,7 @@ fn run() -> Result<(), String> {
     let mut iv = [0u8; 12];
     OsRng.fill_bytes(&mut key);
     OsRng.fill_bytes(&mut iv);
+    let plaintext_sha256 = hex(&Sha256::digest(&plain));
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| "CIPHER_INIT_FAILED")?;
     let encrypted = cipher
         .encrypt(Nonce::from_slice(&iv), plain.as_ref())
@@ -294,6 +295,30 @@ fn run() -> Result<(), String> {
     let receipt_json = node
         .store_shard_on_peer(peer.to_string(), mj, 0, encrypted.clone())
         .map_err(|_| "REMOTE_SIGNED_RECEIPT_FAILED")?;
+    let remote_manifest_json = node
+        .fetch_manifest_from_peer(peer.to_string(), mid_for_manifest(&manifest)?)
+        .map_err(|_| "REMOTE_MANIFEST_FETCH_FAILED")?;
+    let remote_manifest: serde_json::Value =
+        serde_json::from_str(&remote_manifest_json).map_err(|_| "REMOTE_MANIFEST_INVALID")?;
+    let remote_hash = remote_manifest.pointer("/shards/0/sha256")
+        .and_then(|v| v.as_str()).ok_or("REMOTE_SHARD_HASH_MISSING")?;
+    let remote_bytes = remote_manifest.pointer("/shards/0/bytes")
+        .and_then(|v| v.as_u64()).ok_or("REMOTE_SHARD_SIZE_MISSING")?;
+    let remote_ciphertext = node
+        .fetch_shard_from_peer(peer.to_string(), mid_for_manifest(&manifest)?, 0, remote_hash.to_owned(), remote_bytes)
+        .map_err(|_| "REMOTE_CIPHERTEXT_FETCH_FAILED")?;
+    let recovery_key_hex = required("IAO_CONTENT_RECOVERY_KEY_HEX")?;
+    let recovered_plaintext = iaogpt_mobile_edge_core::recover_content_from_signed_manifest(
+        &remote_manifest_json,
+        &remote_ciphertext,
+        &recovery_key_hex,
+        &hex(&signing.verifying_key().to_bytes()),
+        0,
+    ).map_err(str::to_owned)?;
+    let recovered_sha256 = hex(&Sha256::digest(recovered_plaintext.as_slice()));
+    if recovered_sha256 != plaintext_sha256 {
+        return Err("REMOTE_CONTENT_RECOVERY_HASH_MISMATCH".into());
+    }
     let receipt: serde_json::Value =
         serde_json::from_str(&receipt_json).map_err(|_| "RECEIPT_INVALID")?;
     let mut unsigned = manifest.clone();
@@ -305,7 +330,7 @@ fn run() -> Result<(), String> {
         serde_json::to_vec(&unsigned).map_err(|_| "MANIFEST_SERIALIZATION_FAILED")?,
     ));
     let hash = hex(&Sha256::digest(&encrypted));
-    let mut proof = serde_json::json!({"schema":"iaogpt-independent-peer-proof","version":1,"observed_at":now()?,"transport":"libp2p-noise-authenticated-public-ip","loopback":false,"network_id":net,"challenge_nonce":nonce,"source_peer_id":local,"source_public_key":hex(&signing.verifying_key().to_bytes()),"target_multiaddr":target,"target_peer_id":peer.to_string(),"target_descriptor":dv,"manifest":manifest,"manifest_id":mid,"shard_sha256":hash,"shard_bytes":encrypted.len(),"replica_receipt":receipt,"claims":{"independent_operator_attestation_required":true,"durable_storage_receipt_verified":true,"public_internet_reachability_observed":true,"opaque_ciphertext_only":true,"owner_recovery_envelope_present":true,"content_recovery_proven":false,"worldwide_autonomy_proven":false}});
+    let mut proof = serde_json::json!({"schema":"iaogpt-independent-peer-proof","version":1,"observed_at":now()?,"transport":"libp2p-noise-authenticated-public-ip","loopback":false,"network_id":net,"challenge_nonce":nonce,"source_peer_id":local,"source_public_key":hex(&signing.verifying_key().to_bytes()),"target_multiaddr":target,"target_peer_id":peer.to_string(),"target_descriptor":dv,"manifest":manifest,"manifest_id":mid,"shard_sha256":hash,"shard_bytes":encrypted.len(),"remote_recovery":{"manifest_fetched_from_peer":peer.to_string(),"ciphertext_fetched_from_peer":peer.to_string(),"recovered_plaintext_sha256":recovered_sha256},"replica_receipt":receipt,"claims":{"independent_operator_attestation_required":true,"durable_storage_receipt_verified":true,"public_internet_reachability_observed":true,"opaque_ciphertext_only":true,"owner_recovery_envelope_present":true,"content_recovery_proven":true,"worldwide_autonomy_proven":false}});
     let mut msg = PROOF_DOMAIN.to_vec();
     msg.extend_from_slice(&serde_json::to_vec(&proof).map_err(|_| "PROOF_SERIALIZATION_FAILED")?);
     proof["source_signature"] = serde_json::Value::String(hex(&signing.sign(&msg).to_bytes()));
@@ -497,6 +522,13 @@ fn verify(path: &str) -> Result<(), String> {
     );
     let _ = target_addr;
     Ok(())
+}
+fn mid_for_manifest(manifest: &serde_json::Value) -> Result<String, String> {
+    let mut unsigned = manifest.clone();
+    unsigned.as_object_mut().ok_or("MANIFEST_INVALID")?
+        .remove("signature").ok_or("MANIFEST_SIGNATURE_MISSING")?;
+    let canonical = serde_json::to_vec(&unsigned).map_err(|_| "MANIFEST_SERIALIZATION_FAILED")?;
+    Ok(hex(&Sha256::digest(&canonical)))
 }
 fn main() {
     let a: Vec<String> = env::args().collect();
