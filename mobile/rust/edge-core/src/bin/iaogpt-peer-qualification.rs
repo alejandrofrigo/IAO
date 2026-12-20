@@ -168,8 +168,8 @@ mod public_ip_tests {
         }
     }
 }
-fn signed_manifest(k: &SigningKey, c: &[u8], envelope: &RecoveryEnvelope) -> Result<serde_json::Value, String> {
-    let mut m = serde_json::json!({"schema":"iaogpt-encrypted-shards","version":1,"algorithm":"AES-256-GCM","content_recovery":"owner_authorized_aes256gcm_v1","recovery_envelope":envelope,"replication_scope":"opaque_ciphertext_only","signing_public_key":hex(&k.verifying_key().to_bytes()),"remote_code_execution":false,"private_data_access":false,"shards":[{"index":0,"sha256":hex(&Sha256::digest(c)),"bytes":c.len()}]});
+fn signed_manifest(k: &SigningKey, c: &[u8], envelope: &RecoveryEnvelope, content_nonce: &[u8; 12]) -> Result<serde_json::Value, String> {
+    let mut m = serde_json::json!({"schema":"iaogpt-encrypted-shards","version":1,"algorithm":"AES-256-GCM","content_recovery":"owner_authorized_aes256gcm_v1","recovery_envelope":envelope,"content_nonce":hex(content_nonce),"replication_scope":"opaque_ciphertext_only","signing_public_key":hex(&k.verifying_key().to_bytes()),"remote_code_execution":false,"private_data_access":false,"shards":[{"index":0,"sha256":hex(&Sha256::digest(c)),"bytes":c.len()}]});
     let b = serde_json::to_vec(&m).map_err(|_| "MANIFEST_SERIALIZATION_FAILED")?;
     let mut msg = MANIFEST_DOMAIN.to_vec();
     msg.extend_from_slice(&b);
@@ -275,13 +275,13 @@ fn run() -> Result<(), String> {
     let encrypted = cipher
         .encrypt(Nonce::from_slice(&iv), plain.as_ref())
         .map_err(|_| "CIPHERTEXT_CREATE_FAILED")?;
-    let recovery_bytes = decode_hex(&required("IAO_CONTENT_RECOVERY_KEY_HEX")?)?;
+    let recovery_bytes = Zeroizing::new(decode_hex(&required("IAO_CONTENT_RECOVERY_KEY_HEX")?)?);
     let recovery_array: [u8; 32] = recovery_bytes.as_slice().try_into().map_err(|_| "RECOVERY_KEY_MUST_BE_32_BYTES")?;
     let recovery_key = Zeroizing::new(recovery_array);
     let envelope = wrap_content_key(&recovery_key, &key, &encrypted).map_err(str::to_owned)?;
     key.fill(0);
     plain.fill(0);
-    let manifest = signed_manifest(&signing, &encrypted, &envelope)?;
+    let manifest = signed_manifest(&signing, &encrypted, &envelope, &iv)?;
     let mj = serde_json::to_string(&manifest).map_err(|_| "MANIFEST_SERIALIZATION_FAILED")?;
     let receipt_json = node
         .store_shard_on_peer(peer.to_string(), mj, 0, encrypted.clone())
@@ -435,7 +435,9 @@ fn verify(path: &str) -> Result<(), String> {
     }
     let envelope: RecoveryEnvelope = serde_json::from_value(manifest.get("recovery_envelope").cloned().ok_or("RECOVERY_ENVELOPE_MISSING")?)
         .map_err(|_| "RECOVERY_ENVELOPE_INVALID")?;
-    if envelope.ciphertext_sha256 != p.get("shard_sha256").and_then(|v| v.as_str()).unwrap_or("") {
+    if envelope.ciphertext_sha256 != p.get("shard_sha256").and_then(|v| v.as_str()).unwrap_or("")
+        || manifest.get("content_nonce").and_then(|v| v.as_str()).map(|v| decode_hex(v).map(|b| b.len() == 12).unwrap_or(false)) != Some(true)
+    {
         return Err("RECOVERY_ENVELOPE_CONTENT_BINDING_INVALID".into());
     }
     let raw = STANDARD
