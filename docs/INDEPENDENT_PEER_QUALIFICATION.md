@@ -1,59 +1,39 @@
-# Independent public-peer qualification (operator-run)
+# Independent public-peer qualification — blocked pending a supported digital endpoint
 
-This is an opt-in, one-shot test using two independently controlled devices. It does not start, stop, or reconfigure IAOGPT recurring workflows. GitHub Actions is not a peer. No hosted coordinator or hosted relay is used.
+This document defines the evidence contract for an operator-run qualification. It is deliberately **not an execution recipe yet**: the current peer daemon path is Linux-specific, and this project must not make Linux, Android, a hosted service, GitHub Actions, or any central coordinator a production requirement.
 
-## What it qualifies
+No recurring workflow is started, stopped, cancelled, or reconfigured by this procedure. GitHub Actions is CI evidence only and is never a peer, runtime, coordinator, registry authority, or trust authority.
 
-- A direct libp2p Noise-authenticated connection to a literal globally routable IP. Loopback, private, link-local and multicast target addresses are rejected.
-- A fresh challenge-bound Ed25519 identity descriptor bound to the remote libp2p PeerID.
-- Explicit storage consent and a quota in that signed descriptor.
-- An AES-256-GCM ciphertext shard, publisher-signed manifest and peer-signed durable receipt.
-- A locally signed proof envelope that can be checked offline.
+## Sovereignty constraints
 
-A network transcript cannot by itself prove that two machines have different owners. Both operators must separately attest to control of their respective devices. This first run does not prove long-term uptime, recovery after loss of both devices, or worldwide autonomy.
+A qualifying peer must be a digital endpoint independently controlled by its operator. The qualification path must run on a supported non-Linux, non-Android endpoint without requiring a hosted relay, hosted coordinator, central API, central registry, or central storage service.
 
-## Device B — storage peer
+A public-IP connection alone does not prove independent ownership, durable storage, or decentralization. The two operators must attest separately to control of their endpoints. Network and storage participation must be opt-in and revocable by each operator.
 
-First, Device A exports its publisher public key from its private seed:\n\n    cargo run --release --manifest-path mobile/rust/edge-core/Cargo.toml --bin iaogpt-peer-qualification -- --publisher-key\n\nDevice A shares only that printed public key with Device B. Build the existing standalone peer on the operator's own supported host:
+## Current implementation boundary
 
-    cargo build --release --manifest-path mobile/rust/edge-core/Cargo.toml --features server-node --bin iaogpt-edge-node
+The current `iaogpt-edge-node` standalone daemon is not an acceptable mandatory peer runtime for this qualification because its documented defaults and operational path are Linux-specific. Do not use the `server-node` build instructions as a substitute for a verified non-Linux endpoint.
 
-Set these values locally; never commit secrets:
+The qualification client in this PR is not yet sufficient to establish a complete end-to-end qualification. In particular:
 
-- IAO_NODE_IDENTITY_SEED_HEX: a securely generated private 32-byte Ed25519 seed, retained by this operator.
-- IAO_EDGE_NETWORK_CONSENT=true
-- IAO_EDGE_STORAGE_CONSENT=true
-- IAO_EDGE_STORAGE_QUOTA_BYTES: explicit quota from 1 to 500000 bytes.
-- IAO_EDGE_TRUSTED_MANIFEST_KEY_HEX: publisher public key printed by Device A before this peer is started.
-- IAO_STATE_DIR: operator-controlled persistent directory.
-- IAO_P2P_TCP_LISTEN=/ip4/0.0.0.0/tcp/4001
-- IAO_P2P_QUIC_LISTEN=/ip4/0.0.0.0/udp/4001/quic-v1
+- A supported non-Linux/non-Android peer runtime and its persistent storage behavior have not been demonstrated.
+- The current IP screening must reject all special-purpose and non-global address ranges, not only RFC1918, loopback, link-local, and multicast.
+- The current encrypted test shard is an opaque ciphertext test. The client destroys its content-encryption key and does not provide a recipient-authorized key recovery mechanism. Therefore this test cannot claim content recovery.
+- A signed receipt at one point in time is not proof of persistence after restart or recovery after loss of the source.
+- CI compilation, loopback tests, hosted previews, and ephemeral runners do not prove independent public peers.
 
-Run the binary directly. The operator makes TCP/UDP reachable on their own network (router port-forward or globally routable IPv6). No hosted relay is assumed. The public multiaddress is /ip4/PUBLIC_IP/tcp/4001/p2p/PEER_ID; obtain PEER_ID from the startup log. Share this address and the publisher public key with Device A over a channel chosen by both operators.
+## Evidence required before qualification
 
-The peer refuses to run without explicit network consent. Storage remains disabled unless storage consent, quota and the pinned publisher key are supplied.
+1. Two independently controlled digital endpoints on supported non-Linux, non-Android platforms.
+2. A direct authenticated peer connection using globally routable unicast addresses, with no mandatory hosted relay or coordinator.
+3. Fresh challenge-bound Ed25519 identities and explicit, signed, revocable network and storage consent, including quota and expiry.
+4. A publisher-signed manifest and a peer-signed receipt binding the exact stored shard, manifest, peer identity, and operation.
+5. A documented owner-authorized method to recover and verify the original test content; otherwise the claim must remain limited to opaque ciphertext storage.
+6. Proof that the replica survives its own restart, followed by recovery after the source endpoint is unavailable.
+7. Separate operator attestations, exact software commit, timestamps, and an offline-verifiable evidence bundle.
 
-## Device A — source/qualification peer
+## Safe current status
 
-Set locally:
+Until the above requirements are implemented and demonstrated, report the public-peer qualification as **BLOCKED — independent endpoint and recoverable replication evidence pending**. Do not present a CI pass or a signed one-time receipt as proof of worldwide autonomy, continuous uptime, or sovereign decentralization.
 
-- IAO_EDGE_NETWORK_CONSENT=true
-- IAO_NODE_IDENTITY_SEED_HEX: a different private 32-byte Ed25519 seed from Device B.
-- IAO_QUALIFICATION_TARGET_MULTIADDR: Device B's public multiaddress.
-- IAO_QUALIFICATION_OUTPUT: path for the proof JSON.
-
-Run:
-
-    cargo run --release --manifest-path mobile/rust/edge-core/Cargo.toml --bin iaogpt-peer-qualification
-
-The program generates a fresh encrypted test shard, challenges the remote identity, requires its signed storage-consent descriptor, transfers the shard, verifies the replica receipt, and writes a signed proof file. It does not export the encryption key or plaintext.
-
-## Offline proof check
-
-    cargo run --release --manifest-path mobile/rust/edge-core/Cargo.toml --bin iaogpt-peer-qualification -- --verify iao-independent-peer-proof.json
-
-A valid result means the source proof signature, remote challenge descriptor and remote durable receipt signatures verify. It does not replace the two operators' attestations or independent inspection of the device/network context.
-
-## Evidence handling
-
-Keep the proof JSON, both operator attestations, exact software commit, timestamps and offline verifier output together. Do not publish identity seeds, encryption keys, plaintext, private addresses or private data. Repeat after restarting the replica to qualify persistence; the first run proves only a successful signed remote storage receipt at that time.
+All changes toward qualification must remain additive and isolated. Do not alter existing recurring workflows or active cycles as part of this work.
