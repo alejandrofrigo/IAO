@@ -32,6 +32,8 @@ jobs:
         run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets dht_record_store
       - name: Test shared FFI protocol, quota, authenticated receipt identity and Swarm lifecycle
         run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets
+      - name: Gate CI on two independent libp2p identities, bidirectional connection and restart recovery
+        run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets two_nodes_complete_authenticated_peer_admission_without_storage_consent -- --nocapture
       - name: Check release library
         run: cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release
       - name: Build standalone server node daemon
