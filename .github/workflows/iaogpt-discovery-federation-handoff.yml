@@ -76,7 +76,7 @@ jobs:
               "admission_boundary": "Candidates only. Persistent peers must independently verify signed consent and the IAOGPT libp2p protocol."
           }
           path = Path("evidence-feed/latest.json")
-          path.write_text(json.dumps(feed, sort_keys=True, indent=2) + "\\n")
+          path.write_text(json.dumps(feed, sort_keys=True, indent=2) + "\n")
           PY
           cd evidence-feed
           git config user.name "github-actions[bot]"
