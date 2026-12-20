@@ -341,7 +341,7 @@ fn run() -> Result<(), String> {
         serde_json::to_vec(&unsigned).map_err(|_| "MANIFEST_SERIALIZATION_FAILED")?,
     ));
     let hash = hex(&Sha256::digest(&encrypted));
-    let mut proof = serde_json::json!({"schema":"iaogpt-independent-peer-proof","version":1,"observed_at":now()?,"transport":"libp2p-noise-authenticated-public-ip","loopback":false,"network_id":net,"challenge_nonce":nonce,"source_peer_id":local,"source_public_key":hex(&signing.verifying_key().to_bytes()),"target_multiaddr":target,"target_peer_id":peer.to_string(),"target_descriptor":dv,"manifest":manifest,"manifest_id":mid,"shard_sha256":hash,"shard_bytes":encrypted.len(),"remote_recovery":{"manifest_fetched_from_peer":peer.to_string(),"ciphertext_fetched_from_peer":peer.to_string(),"recovered_plaintext_sha256":recovered_sha256},"replica_receipt":receipt,"claims":{"independent_operator_attestation_required":true,"durable_storage_receipt_verified":true,"public_internet_reachability_observed":true,"opaque_ciphertext_only":true,"owner_recovery_envelope_present":true,"content_recovery_proven":true,"worldwide_autonomy_proven":false}});
+    let mut proof = serde_json::json!({"schema":"iaogpt-independent-peer-proof","version":1,"observed_at":now()?,"transport":"libp2p-noise-authenticated-public-ip","loopback":false,"network_id":net,"challenge_nonce":nonce,"source_peer_id":local,"source_public_key":hex(&signing.verifying_key().to_bytes()),"target_multiaddr":target,"target_peer_id":peer.to_string(),"target_descriptor":dv,"manifest":manifest,"manifest_id":mid,"shard_sha256":hash,"shard_bytes":encrypted.len(),"remote_recovery":{"mode":"immediate_read_after_write_source_online","source_was_online":true,"source_loss_tested":false,"manifest_fetched_from_peer":peer.to_string(),"ciphertext_fetched_from_peer":peer.to_string(),"recovered_plaintext_sha256":recovered_sha256},"replica_receipt":receipt,"claims":{"independent_operator_attestation_required":true,"durable_storage_receipt_verified":true,"public_internet_reachability_observed":true,"opaque_ciphertext_only":true,"owner_recovery_envelope_present":true,"remote_content_recovery_observed":true,"source_loss_recovery_proven":false,"worldwide_autonomy_proven":false}});
     let mut msg = PROOF_DOMAIN.to_vec();
     msg.extend_from_slice(&serde_json::to_vec(&proof).map_err(|_| "PROOF_SERIALIZATION_FAILED")?);
     proof["source_signature"] = serde_json::Value::String(hex(&signing.sign(&msg).to_bytes()));
@@ -479,9 +479,18 @@ fn verify(path: &str) -> Result<(), String> {
         || p.pointer("/claims/owner_recovery_envelope_present")
             .and_then(|v| v.as_bool())
             != Some(true)
-        || p.pointer("/claims/content_recovery_proven")
+        || p.pointer("/claims/remote_content_recovery_observed")
             .and_then(|v| v.as_bool())
             != Some(true)
+        || p.pointer("/claims/source_loss_recovery_proven")
+            .and_then(|v| v.as_bool())
+            != Some(false)
+        || p.pointer("/remote_recovery/mode").and_then(|v| v.as_str())
+            != Some("immediate_read_after_write_source_online")
+        || p.pointer("/remote_recovery/source_was_online").and_then(|v| v.as_bool())
+            != Some(true)
+        || p.pointer("/remote_recovery/source_loss_tested").and_then(|v| v.as_bool())
+            != Some(false)
         || p.pointer("/remote_recovery/manifest_fetched_from_peer")
             .and_then(|v| v.as_str())
             != Some(target)
