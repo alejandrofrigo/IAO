@@ -217,7 +217,7 @@ def test_pinned_https_rejects_url_fragments():
 def test_replica_audit_is_libp2p_only_even_when_legacy_registry_is_configured():
     from scripts.replica_recurring_audit import build_report
 
-    with patch("scripts.replica_recurring_audit.recurring_audit") as legacy_audit:
+    with patch("omega.replica_discovery_http.recurring_audit") as legacy_audit:
         report = build_report({"registry-a": "https://registry.example/peers"}, "cid")
 
     legacy_audit.assert_not_called()
