@@ -64,6 +64,15 @@ EDGE_ADMISSION_OPT_IN = os.environ.get("IAO_EDGE_ADMISSION_ENABLED", "").strip()
 EDGE_REPLICATION_OPT_IN = os.environ.get("IAO_EDGE_REPLICATION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 PEER_INSTALL_OPT_IN = os.environ.get("IAO_PEER_INSTALL_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 
+# Public libp2p bootstrap identities are first-contact infrastructure, not
+# durable federation peers. Never let their cached addresses masquerade as
+# independent peers during restart recovery.
+_DEFAULT_BOOTSTRAP_PEER_IDS = {
+    address.rsplit("/p2p/", 1)[1]
+    for address in DEFAULT_BOOTSTRAP
+    if "/p2p/" in address
+}
+
 
 def _bootstrap_addresses_from_env(raw: str | None = None) -> list[str]:
     """Merge operator-supplied bootstrap peers with public defaults safely.
@@ -277,8 +286,12 @@ async def _run():
     )
 
     bootstrap_connected = 0
-    persisted_peers = load_persisted_peers(state_dir=p2p_state)
+    persisted_peers = [
+        record for record in load_persisted_peers(state_dir=p2p_state)
+        if record["peer_id"] not in _DEFAULT_BOOTSTRAP_PEER_IDS
+    ]
     persisted_peer_connected = 0
+    bootstrap_attempted = False
     verified = {}
     failed = {}
     handshake_cursor = 0
@@ -301,16 +314,20 @@ async def _run():
                     break
                 except Exception:
                     continue
-        bootstrap_addresses = _bootstrap_addresses_from_env()
-        for address in bootstrap_addresses:
-            try:
-                info = info_from_p2p_addr(Multiaddr(address))
-                host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
-                with trio.fail_after(10):
-                    await host.connect(info)
-                bootstrap_connected += 1
-            except Exception:
-                continue
+        # Known non-bootstrap peers are the normal restart path. Public
+        # bootstrap nodes are contacted only on first contact or when every
+        # persisted independent peer is unreachable.
+        if persisted_peer_connected == 0:
+            bootstrap_attempted = True
+            for address in _bootstrap_addresses_from_env():
+                try:
+                    info = info_from_p2p_addr(Multiaddr(address))
+                    host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
+                    with trio.fail_after(10):
+                        await host.connect(info)
+                    bootstrap_connected += 1
+                except Exception:
+                    continue
 
         # py-libp2p 0.8.2 persistent value/provider stores survive process and
         # host restarts; the state volume is owned by this independent peer.
@@ -720,6 +737,12 @@ async def _run():
                         "records_republished_this_cycle": republished_this_cycle,
                     },
                     "bootstrap_connected": bootstrap_connected,
+                    "bootstrap_attempted": bootstrap_attempted,
+                    "bootstrap_mode": (
+                        "PEER_RECOVERY" if persisted_peer_connected
+                        else "FIRST_CONTACT" if bootstrap_connected
+                        else "NO_PEER_PATH"
+                    ),
                     "persisted_peer_records": len(persisted_peers),
                     "persisted_peer_connections": persisted_peer_connected,
                     "dht_protocol": IAOGPT_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
