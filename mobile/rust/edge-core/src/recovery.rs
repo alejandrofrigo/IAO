@@ -112,7 +112,6 @@ pub fn unwrap_content_key(
     Ok(Zeroizing::new(dek))
 }
 
-
 /// Verify the publisher signature and recover plaintext from ciphertext fetched from a peer.
 /// The recovery key is supplied by the owner at call time and is never serialized.
 pub fn recover_content_from_signed_manifest(
