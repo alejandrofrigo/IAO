@@ -17,7 +17,7 @@ The current `iaogpt-edge-node` standalone daemon is not an acceptable mandatory 
 The qualification client in this PR is not yet sufficient to establish a complete end-to-end qualification. In particular:
 
 - A supported non-Linux/non-Android peer runtime and its persistent storage behavior have not been demonstrated.
-- The current IP screening must reject all special-purpose and non-global address ranges, not only RFC1918, loopback, link-local, and multicast.
+- The qualification client now rejects non-global IPv4 ranges (including shared, documentation, benchmarking, reserved, and multicast space) and IPv6 outside global unicast plus explicit special-purpose/documentation exclusions; the new unit tests still require CI execution.
 - The current encrypted test shard is an opaque ciphertext test. The client destroys its content-encryption key and does not provide a recipient-authorized key recovery mechanism. Therefore this test cannot claim content recovery.
 - A signed receipt at one point in time is not proof of persistence after restart or recovery after loss of the source.
 - CI compilation, loopback tests, hosted previews, and ephemeral runners do not prove independent public peers.
