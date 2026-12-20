@@ -64,6 +64,21 @@ def test_rejects_failed_or_stale_evidence(monkeypatch, tmp_path):
         import_public_feed(FakeInbox(), tmp_path / "cursor", url="https://raw.githubusercontent.com/test/feed", now=1000000)
 
 
+
+def test_no_explicit_feed_url_disables_central_fetch(monkeypatch, tmp_path):
+    def unexpected_fetch(_url):
+        raise AssertionError("central feed must not be contacted by default")
+
+    monkeypatch.setattr(
+        "omega.federation_evidence_feed._read_feed", unexpected_fetch,
+    )
+    inbox = FakeInbox()
+    cursor = tmp_path / "cursor"
+    result = import_public_feed(inbox, cursor)
+    assert result == {"status": "DISABLED_NO_CENTRAL_FEED", "observed": 0}
+    assert inbox.records == []
+    assert not cursor.exists()
+
 def test_never_accepts_non_raw_github_url():
     with pytest.raises(ValueError, match="URL_INVALID"):
         import_public_feed(FakeInbox(), Path("/tmp/cursor"), url="https://example.com/feed")
