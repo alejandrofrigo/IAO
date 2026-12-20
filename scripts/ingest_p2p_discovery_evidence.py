@@ -147,7 +147,7 @@ def main() -> int:
 
     destination = Path(args.output)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(json.dumps(output, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+    destination.write_text(json.dumps(output, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps({
         "status": output["handoff_status"],
         "discovered_peers": len(output["discovered_peers"]),
