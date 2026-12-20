@@ -1,6 +1,6 @@
 use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
 use ed25519_dalek::{Signer, SigningKey};
-use iaogpt_mobile_edge_core::{EdgeNode, verify_replica_receipt};
+use iaogpt_mobile_edge_core::{verify_replica_receipt, EdgeNode};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -24,7 +24,10 @@ fn signed_manifest(publisher: &SigningKey, ciphertext: &[u8]) -> serde_json::Val
     use base64::{engine::general_purpose::STANDARD, Engine};
 
     let public = publisher.verifying_key().to_bytes();
-    let public_hex = public.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let public_hex = public
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
     let hash = format!("{:x}", Sha256::digest(ciphertext));
     let mut manifest = serde_json::json!({
         "schema": "iaogpt-encrypted-shards",
@@ -52,10 +55,16 @@ fn connect_local(from: &EdgeNode, to: &EdgeNode) {
         .expect("TCP listener address must be present")
         .replace("/ip4/0.0.0.0/", "/ip4/127.0.0.1/");
     let address = format!("{tcp_address}/p2p/{}", status.peer_id);
-    from.bootstrap_peer(address).expect("local libp2p dial must be queued");
+    from.bootstrap_peer(address)
+        .expect("local libp2p dial must be queued");
 
     for _ in 0..100 {
-        if from.status().connected_peer_ids.iter().any(|peer| peer == &status.peer_id) {
+        if from
+            .status()
+            .connected_peer_ids
+            .iter()
+            .any(|peer| peer == &status.peer_id)
+        {
             return;
         }
         thread::sleep(Duration::from_millis(100));
@@ -88,7 +97,9 @@ fn two_independent_swarms_replicate_signed_ciphertext_and_recover_after_origin_l
     let encryption_key = [41u8; 32];
     let nonce_bytes = [42u8; 12];
     let cipher = Aes256Gcm::new_from_slice(&encryption_key).unwrap();
-    let ciphertext = cipher.encrypt(Nonce::from_slice(&nonce_bytes), plaintext.as_ref()).unwrap();
+    let ciphertext = cipher
+        .encrypt(Nonce::from_slice(&nonce_bytes), plaintext.as_ref())
+        .unwrap();
     let manifest = signed_manifest(&publisher, &ciphertext);
     let manifest_json = serde_json::to_string(&manifest).unwrap();
     let shard_hash = format!("{:x}", Sha256::digest(&ciphertext));
@@ -101,15 +112,29 @@ fn two_independent_swarms_replicate_signed_ciphertext_and_recover_after_origin_l
     connect_local(&source, &replica);
 
     // A peer that has not opted into storage must reject the transfer.
-    assert!(source.store_shard_on_peer(
-        replica_peer_id.clone(), manifest_json.clone(), 0, ciphertext.clone()
-    ).is_err());
+    assert!(source
+        .store_shard_on_peer(
+            replica_peer_id.clone(),
+            manifest_json.clone(),
+            0,
+            ciphertext.clone()
+        )
+        .is_err());
     replica
-        .enable_storage(replica_path.to_string_lossy().into_owned(), 200_000, publisher_public_hex.clone())
+        .enable_storage(
+            replica_path.to_string_lossy().into_owned(),
+            200_000,
+            publisher_public_hex.clone(),
+        )
         .unwrap();
 
     let receipt_json = source
-        .store_shard_on_peer(replica_peer_id.clone(), manifest_json, 0, ciphertext.clone())
+        .store_shard_on_peer(
+            replica_peer_id.clone(),
+            manifest_json,
+            0,
+            ciphertext.clone(),
+        )
         .expect("replica must return a valid signed durable receipt");
     let receipt: serde_json::Value = serde_json::from_str(&receipt_json).unwrap();
     let manifest_id = receipt["manifest_id"].as_str().unwrap().to_owned();
@@ -131,8 +156,11 @@ fn two_independent_swarms_replicate_signed_ciphertext_and_recover_after_origin_l
 
     let restarted_replica = EdgeNode::new(replica_seed.to_vec()).unwrap();
     restarted_replica
-        .enable_storage(replica_path.to_string_lossy().into_owned(), 200_000,
-                        manifest["signing_public_key"].as_str().unwrap().to_owned())
+        .enable_storage(
+            replica_path.to_string_lossy().into_owned(),
+            200_000,
+            manifest["signing_public_key"].as_str().unwrap().to_owned(),
+        )
         .unwrap();
     let restarted_status = restarted_replica.start_node().unwrap();
     assert_eq!(restarted_status.peer_id, replica_peer_id);
