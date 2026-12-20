@@ -39,14 +39,14 @@ jobs:
             --source-sha "${{ github.event.workflow_run.head_sha }}" \
             --source-conclusion "${{ github.event.workflow_run.conclusion }}"
       - name: Publish successful discovery evidence to the persistent peer feed
-        if: success() && ${{ github.event.workflow_run.conclusion == 'success' }}
+        if: success() && github.event.workflow_run.conclusion == 'success'
         uses: actions/checkout@v4
         with:
           ref: iaogpt-federation-evidence-feed
           path: evidence-feed
           persist-credentials: true
       - name: Update public candidate feed (never grants membership)
-        if: success() && ${{ github.event.workflow_run.conclusion == 'success' }}
+        if: success() && github.event.workflow_run.conclusion == 'success'
         env:
           SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
           SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
