@@ -148,7 +148,7 @@ pub fn recover_content_from_signed_manifest(
         .map_err(|_| "RECOVERY_MANIFEST_SIGNATURE_INVALID")?;
     let signature = Signature::from_slice(&signature_bytes)
         .map_err(|_| "RECOVERY_MANIFEST_SIGNATURE_INVALID")?;
-    let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\\0".to_vec();
+    let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\0".to_vec();
     signed.extend_from_slice(&canonical);
     publisher.verify(&signed, &signature)
         .map_err(|_| "RECOVERY_MANIFEST_SIGNATURE_INVALID")?;
