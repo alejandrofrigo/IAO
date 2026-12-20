@@ -38,6 +38,15 @@ def is_default_bootstrap_peer(peer_id: Any) -> bool:
     return isinstance(peer_id, str) and peer_id in DEFAULT_BOOTSTRAP_PEER_IDS
 
 
+def bootstrap_fallback_addresses(
+    persisted_peer_connections: int, addresses: Any
+) -> list[str]:
+    """Return bootstrap addresses only when no known independent peer reconnects."""
+    if persisted_peer_connections > 0:
+        return []
+    return list(addresses) if isinstance(addresses, (list, tuple)) else []
+
+
 def _secure_identity_file(path: str | Path) -> None:
     """Enforce private permissions without following a symlink."""
     target = Path(path)
@@ -233,8 +242,9 @@ async def discover_peers(
                     continue
 
         # Bootstrap is a fallback, not a permanent dependency.
-        if persisted_connected == 0:
-            for address in addresses:
+        fallback_addresses = bootstrap_fallback_addresses(persisted_connected, addresses)
+        if fallback_addresses:
+            for address in fallback_addresses:
                 try:
                     peer_info = info_from_p2p_addr(Multiaddr(address))
                     host.get_peerstore().add_addrs(peer_info.peer_id, peer_info.addrs, 3600)
@@ -312,7 +322,7 @@ async def discover_peers(
         "mode": "CLIENT",
         "connected_bootstrappers": bootstrap_connected,
         "persisted_peer_connections": persisted_connected,
-        "bootstrap_attempted": persisted_connected == 0,
+        "bootstrap_attempted": bool(fallback_addresses),
         "bootstrap_mode": (
             "PEER_RECOVERY" if persisted_connected
             else "FIRST_CONTACT" if bootstrap_connected
