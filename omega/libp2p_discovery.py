@@ -244,8 +244,7 @@ async def discover_peers(
                 except Exception:
                     continue
 
-    connected = persisted_connected + bootstrap_connected
-
+        connected = persisted_connected + bootstrap_connected
         if connected:
             dht = KadDHT(host, DHTMode.CLIENT, enable_random_walk=True)
             with trio.fail_after(timeout):
