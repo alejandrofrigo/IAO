@@ -25,7 +25,34 @@ SCHEMA_VERSION = 1
 DEFAULT_LEASE_SECONDS = 120
 DEFAULT_HEARTBEAT_SECONDS = 20
 MAX_CONCURRENCY = 4
+_SENSITIVE_EVENT_KEY_PARTS = ("authorization", "token", "secret", "signature", "credential", "password", "api_key", "private_key", "payload")
 ALLOWED_KINDS = frozenset({"self_check", "capability_scan", "improvement_plan"})
+
+
+def _sanitize_metadata(value: object, *, depth: int = 0) -> object:
+    """Bound and redact structured metadata before it reaches state or audit events."""
+    if depth > 6:
+        return "[TRUNCATED]"
+    if isinstance(value, Mapping):
+        clean: dict[str, object] = {}
+        for index, (key, item) in enumerate(value.items()):
+            if index >= 64:
+                clean["_truncated"] = True
+                break
+            name = str(key)[:128]
+            lowered = name.lower().replace("-", "_")
+            if any(part in lowered for part in _SENSITIVE_EVENT_KEY_PARTS):
+                clean[name] = "[REDACTED]"
+            else:
+                clean[name] = _sanitize_metadata(item, depth=depth + 1)
+        return clean
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_metadata(item, depth=depth + 1) for item in value[:64]]
+    if isinstance(value, str):
+        return value[:512]
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return f"[UNSUPPORTED:{type(value).__name__}]"
 
 
 def _digest(value: object) -> str:
@@ -148,7 +175,7 @@ class PersistentBuildQueue:
     def _event(self, task_id: str, event_type: str, payload: Mapping[str, object]) -> None:
         self._conn.execute(
             "INSERT INTO build_events(task_id,event_type,payload_json,created_at) VALUES(?,?,?,?)",
-            (task_id, event_type, json.dumps(payload, sort_keys=True), time.time()),
+            (task_id, event_type, json.dumps(_sanitize_metadata(payload), sort_keys=True), time.time()),
         )
 
     def recover_expired(self) -> int:
@@ -225,8 +252,9 @@ class PersistentBuildQueue:
         with self._lock:
             cur = self._conn.execute(
                 """UPDATE build_tasks SET lease_until=?, updated_at=?
-                   WHERE task_id=? AND lease_owner=? AND state IN ('RUNNING','CHECKPOINTED')""",
-                (now + lease_seconds, now, task_id, owner),
+                   WHERE task_id=? AND lease_owner=? AND state IN ('RUNNING','CHECKPOINTED')
+                     AND lease_until IS NOT NULL AND lease_until>=?""",
+                (now + lease_seconds, now, task_id, owner, now),
             )
             if cur.rowcount:
                 self._event(task_id, "HEARTBEAT", {"owner": owner})
@@ -236,16 +264,17 @@ class PersistentBuildQueue:
         now = time.time()
         with self._lock:
             row = self._conn.execute(
-                "SELECT kind FROM build_tasks WHERE task_id=? AND lease_owner=? AND state IN ('RUNNING','CHECKPOINTED')",
-                (task_id, owner),
+                "SELECT kind FROM build_tasks WHERE task_id=? AND lease_owner=? AND state IN ('RUNNING','CHECKPOINTED') AND lease_until IS NOT NULL AND lease_until>=?",
+                (task_id, owner, now),
             ).fetchone()
             if row is None:
                 return False
-            enriched = {"kind": str(row["kind"]), **dict(checkpoint)}
+            enriched = _sanitize_metadata({"kind": str(row["kind"]), **dict(checkpoint)})
             cur = self._conn.execute(
                 """UPDATE build_tasks SET state='CHECKPOINTED', checkpoint_json=?, updated_at=?
-                   WHERE task_id=? AND lease_owner=? AND state IN ('RUNNING','CHECKPOINTED')""",
-                (json.dumps(enriched, sort_keys=True), now, task_id, owner),
+                   WHERE task_id=? AND lease_owner=? AND state IN ('RUNNING','CHECKPOINTED')
+                     AND lease_until IS NOT NULL AND lease_until>=?""",
+                (json.dumps(enriched, sort_keys=True), now, task_id, owner, now),
             )
             if cur.rowcount:
                 self._event(task_id, "CHECKPOINT", {"checkpoint": checkpoint})
@@ -258,14 +287,16 @@ class PersistentBuildQueue:
             cur = self._conn.execute(
                 """UPDATE build_tasks SET state=?, result_json=?, error_code=?,
                    lease_owner=NULL, lease_until=NULL, updated_at=?
-                   WHERE task_id=? AND lease_owner=? AND state IN ('RUNNING','CHECKPOINTED')""",
+                   WHERE task_id=? AND lease_owner=? AND state IN ('RUNNING','CHECKPOINTED')
+                     AND lease_until IS NOT NULL AND lease_until>=?""",
                 (
                     state,
-                    json.dumps(result or {}, sort_keys=True),
+                    json.dumps(_sanitize_metadata(result or {}), sort_keys=True),
                     error_code,
                     now,
                     task_id,
                     owner,
+                    now,
                 ),
             )
             if cur.rowcount:
