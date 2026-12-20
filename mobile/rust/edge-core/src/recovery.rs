@@ -112,6 +112,83 @@ pub fn unwrap_content_key(
     Ok(Zeroizing::new(dek))
 }
 
+
+/// Verify the publisher signature and recover plaintext from ciphertext fetched from a peer.
+/// The recovery key is supplied by the owner at call time and is never serialized.
+pub fn recover_content_from_signed_manifest(
+    manifest_json: &str,
+    ciphertext: &[u8],
+    recovery_key_hex: &str,
+    trusted_publisher_key_hex: &str,
+    shard_index: usize,
+) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+    use aes_gcm::aead::Aead;
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+
+    let manifest: serde_json::Value =
+        serde_json::from_str(manifest_json).map_err(|_| "RECOVERY_MANIFEST_INVALID")?;
+    let mut unsigned = manifest.as_object().cloned().ok_or("RECOVERY_MANIFEST_INVALID")?;
+    let signature_b64 = unsigned.remove("signature")
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .ok_or("RECOVERY_MANIFEST_SIGNATURE_MISSING")?;
+    let canonical = serde_json::to_vec(&serde_json::Value::Object(unsigned))
+        .map_err(|_| "RECOVERY_MANIFEST_INVALID")?;
+    let publisher_hex = manifest.get("signing_public_key").and_then(|v| v.as_str())
+        .ok_or("RECOVERY_PUBLISHER_KEY_MISSING")?;
+    if publisher_hex != trusted_publisher_key_hex || decode_hex(publisher_hex)? .len() != 32 {
+        return Err("RECOVERY_PUBLISHER_NOT_TRUSTED");
+    }
+    let publisher_bytes = decode_hex(publisher_hex)?;
+    let publisher_array: [u8; 32] = publisher_bytes.as_slice().try_into()
+        .map_err(|_| "RECOVERY_PUBLISHER_KEY_INVALID")?;
+    let publisher = VerifyingKey::from_bytes(&publisher_array)
+        .map_err(|_| "RECOVERY_PUBLISHER_KEY_INVALID")?;
+    let signature_bytes = STANDARD.decode(signature_b64)
+        .map_err(|_| "RECOVERY_MANIFEST_SIGNATURE_INVALID")?;
+    let signature = Signature::from_slice(&signature_bytes)
+        .map_err(|_| "RECOVERY_MANIFEST_SIGNATURE_INVALID")?;
+    let mut signed = b"IAOGPT_EDGE_SHARD_MANIFEST_V1\\0".to_vec();
+    signed.extend_from_slice(&canonical);
+    publisher.verify(&signed, &signature)
+        .map_err(|_| "RECOVERY_MANIFEST_SIGNATURE_INVALID")?;
+    if manifest.get("schema").and_then(|v| v.as_str()) != Some("iaogpt-encrypted-shards")
+        || manifest.get("version").and_then(|v| v.as_u64()) != Some(1)
+        || manifest.get("algorithm").and_then(|v| v.as_str()) != Some("AES-256-GCM")
+        || manifest.get("content_recovery").and_then(|v| v.as_str())
+            != Some("owner_authorized_aes256gcm_v1")
+    {
+        return Err("RECOVERY_MANIFEST_UNSUPPORTED");
+    }
+    let entry = manifest.get("shards").and_then(|v| v.as_array())
+        .and_then(|v| v.get(shard_index)).ok_or("RECOVERY_SHARD_ENTRY_MISSING")?;
+    let expected_hash = entry.get("sha256").and_then(|v| v.as_str())
+        .ok_or("RECOVERY_SHARD_HASH_MISSING")?;
+    let expected_size = entry.get("bytes").and_then(|v| v.as_u64())
+        .ok_or("RECOVERY_SHARD_SIZE_MISSING")?;
+    if ciphertext.len() as u64 != expected_size || hex(&Sha256::digest(ciphertext)) != expected_hash {
+        return Err("RECOVERY_CIPHERTEXT_INVALID");
+    }
+    let envelope: RecoveryEnvelope = serde_json::from_value(
+        manifest.get("recovery_envelope").cloned().ok_or("RECOVERY_ENVELOPE_MISSING")?
+    ).map_err(|_| "RECOVERY_ENVELOPE_INVALID")?;
+    let recovery_bytes = Zeroizing::new(decode_hex(recovery_key_hex)?);
+    let recovery_array: [u8; 32] = recovery_bytes.as_slice().try_into()
+        .map_err(|_| "RECOVERY_KEY_MUST_BE_32_BYTES")?;
+    let recovery_key = Zeroizing::new(recovery_array);
+    let dek = unwrap_content_key(&recovery_key, &envelope, ciphertext)?;
+    let nonce_bytes = decode_hex(manifest.get("content_nonce").and_then(|v| v.as_str())
+        .ok_or("RECOVERY_CONTENT_NONCE_MISSING")?)?;
+    let nonce: [u8; 12] = nonce_bytes.as_slice().try_into()
+        .map_err(|_| "RECOVERY_CONTENT_NONCE_INVALID")?;
+    let cipher = Aes256Gcm::new_from_slice(dek.as_ref()).map_err(|_| "RECOVERY_DEK_INVALID")?;
+    let plaintext = cipher.decrypt(
+        Nonce::from_slice(&nonce),
+        aes_gcm::aead::Payload { msg: ciphertext, aad: &[] },
+    ).map_err(|_| "RECOVERY_CONTENT_AUTHENTICATION_FAILED")?;
+    Ok(Zeroizing::new(plaintext))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
