@@ -188,3 +188,59 @@ def test_queue_refuses_to_start_without_a_verifier(tmp_path) -> None:
         assert str(exc) == "BUILD_AUTHORIZATION_VERIFIER_REQUIRED"
     else:
         raise AssertionError("queue must fail closed without cryptographic authority")
+
+
+
+def test_expired_lease_is_fenced_from_heartbeat_checkpoint_and_finish(tmp_path) -> None:
+    queue = PersistentBuildQueue(
+        tmp_path / "build.sqlite3",
+        authorization_verifier=lambda digest, kind, payload: True,
+    )
+    task_id = queue.enqueue(
+        kind="self_check", payload={"target": "repo"}, authorization_digest="approved"
+    )
+    claimed = queue.claim("worker-a", lease_seconds=30)
+    assert claimed is not None
+    with queue._lock:
+        queue._conn.execute(
+            "UPDATE build_tasks SET lease_until=? WHERE task_id=?",
+            (time.time() - 1, task_id),
+        )
+    assert queue.heartbeat(task_id, "worker-a", lease_seconds=30) is False
+    assert queue.checkpoint(task_id, "worker-a", {"phase": "late"}) is False
+    assert queue.finish(task_id, "worker-a", success=True, result={"ok": True}) is False
+    assert queue.status(task_id)["state"] == "RUNNING"
+    assert queue.recover_expired() == 1
+    assert queue.status(task_id)["state"] == "QUEUED"
+    queue.close()
+
+
+def test_checkpoint_and_result_metadata_are_redacted(tmp_path) -> None:
+    queue = PersistentBuildQueue(
+        tmp_path / "build.sqlite3",
+        authorization_verifier=lambda digest, kind, payload: True,
+    )
+    task_id = queue.enqueue(
+        kind="self_check", payload={"target": "repo"}, authorization_digest="approved"
+    )
+    assert queue.claim("worker-a", lease_seconds=30) is not None
+    assert queue.checkpoint(
+        task_id, "worker-a",
+        {"phase": "tests", "api_token": "never-log-this", "nested": {"password": "secret"}},
+    )
+    checkpoint = queue.status(task_id)["checkpoint_json"]
+    assert "never-log-this" not in checkpoint
+    assert "secret" not in checkpoint
+    assert "[REDACTED]" in checkpoint
+    assert queue.finish(
+        task_id, "worker-a", success=True,
+        result={"summary": "complete", "credential": "hidden"},
+    )
+    result = queue.status(task_id)["result_json"]
+    assert "hidden" not in result
+    assert "[REDACTED]" in result
+    events = queue._conn.execute(
+        "SELECT payload_json FROM build_events WHERE task_id=?", (task_id,)
+    ).fetchall()
+    assert all("never-log-this" not in row["payload_json"] for row in events)
+    queue.close()
