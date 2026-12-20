@@ -1,0 +1,48 @@
+name: IAOGPT discovery-to-federation evidence handoff
+
+on:
+  workflow_run:
+    workflows:
+      - IAOGPT public P2P discovery evidence
+    types:
+      - completed
+    branches:
+      - main
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  normalize-discovery-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout the source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Download the completed discovery observation
+        uses: actions/download-artifact@v4
+        with:
+          name: iaogpt-public-p2p-discovery
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts/source
+      - name: Normalize observations for the federation evidence inbox
+        run: |
+          mkdir -p artifacts
+          python scripts/ingest_p2p_discovery_evidence.py \
+            --input artifacts/source/p2p-public-discovery.json \
+            --output artifacts/federation-evidence-inbox.json \
+            --source-run-id "${{ github.event.workflow_run.id }}" \
+            --source-sha "${{ github.event.workflow_run.head_sha }}" \
+            --source-conclusion "${{ github.event.workflow_run.conclusion }}"
+      - name: Publish normalized evidence for downstream federation cycles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-federation-evidence-inbox
+          path: artifacts/federation-evidence-inbox.json
+          if-no-files-found: warn
+          retention-days: 30
