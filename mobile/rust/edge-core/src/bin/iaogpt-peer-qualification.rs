@@ -470,7 +470,17 @@ fn verify(path: &str) -> Result<(), String> {
             != Some(true)
         || p.pointer("/claims/content_recovery_proven")
             .and_then(|v| v.as_bool())
-            != Some(false)
+            != Some(true)
+        || p.pointer("/remote_recovery/manifest_fetched_from_peer")
+            .and_then(|v| v.as_str())
+            != Some(target)
+        || p.pointer("/remote_recovery/ciphertext_fetched_from_peer")
+            .and_then(|v| v.as_str())
+            != Some(target)
+        || p.pointer("/remote_recovery/recovered_plaintext_sha256")
+            .and_then(|v| v.as_str())
+            .map(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+            != Some(true)
     {
         return Err("MANIFEST_CONTENT_BINDING_INVALID".into());
     }
