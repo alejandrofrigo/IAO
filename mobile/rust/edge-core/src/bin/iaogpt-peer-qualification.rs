@@ -57,22 +57,8 @@ fn public_target(s: &str) -> Result<(Multiaddr, PeerId), String> {
         _ => return Err("TARGET_MUST_USE_LITERAL_PUBLIC_IP".into()),
     };
     let ok = match ip {
-        IpAddr::V4(v) => {
-            !v.is_private()
-                && !v.is_loopback()
-                && !v.is_link_local()
-                && !v.is_unspecified()
-                && !v.is_multicast()
-                && v != Ipv4Addr::BROADCAST
-        }
-        IpAddr::V6(v) => {
-            let o = v.octets();
-            !v.is_loopback()
-                && !v.is_unspecified()
-                && (o[0] & 0xfe) != 0xfc
-                && !(o[0] == 0xfe && (o[1] & 0xc0) == 0x80)
-                && o[0] != 0xff
-        }
+        IpAddr::V4(v) => is_public_ipv4(v),
+        IpAddr::V6(v) => is_public_ipv6(v),
     };
     if !ok {
         return Err("TARGET_NOT_PUBLIC_ROUTABLE_IP".into());
@@ -83,6 +69,70 @@ fn public_target(s: &str) -> Result<(Multiaddr, PeerId), String> {
         return Err("TARGET_PEER_ID_BINDING_INVALID".into());
     }
     Ok((a, peer))
+}
+fn is_public_ipv4(v: Ipv4Addr) -> bool {
+    let [a, b, c, _] = v.octets();
+    !(a == 0
+        || a == 10
+        || (a == 100 && (64..=127).contains(&b))
+        || a == 127
+        || (a == 169 && b == 254)
+        || (a == 172 && (16..=31).contains(&b))
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 192 && b == 0 && c == 2)
+        || (a == 192 && b == 88 && c == 99)
+        || (a == 192 && b == 168)
+        || (a == 198 && (18..=19).contains(&b))
+        || (a == 198 && b == 51 && c == 100)
+        || (a == 203 && b == 0 && c == 113)
+        || a >= 224)
+}
+fn is_public_ipv6(v: Ipv6Addr) -> bool {
+    let o = v.octets();
+    // Accept only global-unicast 2000::/3, excluding special-purpose,
+    // documentation, benchmarking, 6to4 and reserved documentation space.
+    (o[0] & 0xe0) == 0x20
+        && !(o[0] == 0x20 && o[1] == 0x01 && o[2] == 0x00 && o[3] == 0x00)
+        && !(o[0] == 0x20 && o[1] == 0x01 && o[2] == 0x00 && o[3] == 0x02)
+        && !(o[0] == 0x20 && o[1] == 0x01 && o[2] == 0x0d && o[3] == 0xb8)
+        && !(o[0] == 0x20 && o[1] == 0x02)
+        && !(o[0] == 0x3f && (o[1] & 0xf0) == 0xf0)
+}
+#[cfg(test)]
+mod public_ip_tests {
+    use super::*;
+    #[test]
+    fn ipv4_rejects_non_global_special_ranges() {
+        for ip in [
+            "0.1.2.3", "10.0.0.1", "100.64.0.1", "127.0.0.1",
+            "169.254.1.1", "172.16.0.1", "192.0.0.1", "192.0.2.1",
+            "192.88.99.1", "192.168.1.1", "198.18.0.1", "198.51.100.1",
+            "203.0.113.1", "224.0.0.1", "240.0.0.1", "255.255.255.255",
+        ] {
+            assert!(!is_public_ipv4(ip.parse().unwrap()), "{ip} must be rejected");
+        }
+    }
+    #[test]
+    fn ipv4_accepts_global_unicast_examples() {
+        for ip in ["1.1.1.1", "8.8.8.8", "93.184.216.34", "208.67.222.222"] {
+            assert!(is_public_ipv4(ip.parse().unwrap()), "{ip} should be accepted");
+        }
+    }
+    #[test]
+    fn ipv6_rejects_non_global_and_special_ranges() {
+        for ip in [
+            "::", "::1", "fc00::1", "fe80::1", "ff02::1", "2001:db8::1",
+            "2001:2::1", "2002::1", "3fff::1", "::ffff:8.8.8.8",
+        ] {
+            assert!(!is_public_ipv6(ip.parse().unwrap()), "{ip} must be rejected");
+        }
+    }
+    #[test]
+    fn ipv6_accepts_global_unicast_examples() {
+        for ip in ["2001:4860:4860::8888", "2606:4700:4700::1111"] {
+            assert!(is_public_ipv6(ip.parse().unwrap()), "{ip} should be accepted");
+        }
+    }
 }
 fn signed_manifest(k: &SigningKey, c: &[u8]) -> Result<serde_json::Value, String> {
     let mut m = serde_json::json!({"schema":"iaogpt-encrypted-shards","version":1,"algorithm":"AES-256-GCM","signing_public_key":hex(&k.verifying_key().to_bytes()),"remote_code_execution":false,"private_data_access":false,"shards":[{"sha256":hex(&Sha256::digest(c)),"bytes":c.len()}]});
@@ -378,7 +428,7 @@ fn main() {
     let r = match a.get(1).map(String::as_str) {
         Some("--verify") => a
             .get(2)
-            .ok_or("PROOF_PATH_REQUIRED")
+            .ok_or_else(|| "PROOF_PATH_REQUIRED".to_owned())
             .and_then(|p| verify(p)),
         Some("--publisher-key") => publisher_key(),
         _ => run(),
