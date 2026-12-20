@@ -56,14 +56,52 @@ fn run()->Result<(),String>{
 }
 fn verify(path:&str)->Result<(),String>{
  let mut p:serde_json::Value=serde_json::from_slice(&fs::read(path).map_err(|_|"PROOF_READ_FAILED")?).map_err(|_|"PROOF_JSON_INVALID")?;
- let sig=p.get("source_signature").and_then(|v|v.as_str()).ok_or("SOURCE_SIGNATURE_MISSING")?.to_owned();p.as_object_mut().ok_or("PROOF_INVALID")?.remove("source_signature");
- let pubhex=p.get("source_public_key").and_then(|v|v.as_str()).ok_or("SOURCE_KEY_MISSING")?;let pk:[u8;32]=decode_hex(pubhex)?.as_slice().try_into().map_err(|_|"SOURCE_KEY_INVALID")?;
- let vk=VerifyingKey::from_bytes(&pk).map_err(|_|"SOURCE_KEY_INVALID")?;let signature=Signature::from_slice(&decode_hex(&sig)?).map_err(|_|"SOURCE_SIGNATURE_INVALID")?;
- let mut msg=PROOF_DOMAIN.to_vec();msg.extend_from_slice(&serde_json::to_vec(&p).map_err(|_|"PROOF_SERIALIZATION_FAILED")?);vk.verify(&msg,&signature).map_err(|_|"SOURCE_PROOF_SIGNATURE_INVALID")?;
- let desc=p.get("target_descriptor").ok_or("TARGET_DESCRIPTOR_MISSING")?;let nonce=p.get("challenge_nonce").and_then(|v|v.as_str()).ok_or("NONCE_MISSING")?;let net=p.get("network_id").and_then(|v|v.as_str()).ok_or("NETWORK_ID_MISSING")?;let target=p.get("target_peer_id").and_then(|v|v.as_str()).ok_or("TARGET_PEER_MISSING")?;
- if desc.get("peer_id").and_then(|v|v.as_str())!=Some(target)||desc.pointer("/consent/storage").and_then(|v|v.as_bool())!=Some(true)||!verify_self_signed_peer_descriptor(serde_json::to_string(desc).map_err(|_|"DESCRIPTOR_INVALID")?,net.to_owned(),nonce.to_owned(),p["observed_at"].as_i64().ok_or("OBSERVED_AT_MISSING")?){return Err("TARGET_IDENTITY_SIGNATURE_INVALID".into())}
- let receipt=p.get("replica_receipt").ok_or("RECEIPT_MISSING")?;let key=receipt.get("public_key").and_then(|v|v.as_str()).ok_or("RECEIPT_KEY_MISSING")?;
- if !verify_replica_receipt(serde_json::to_string(receipt).map_err(|_|"RECEIPT_INVALID")?,key.to_owned(),p["manifest_id"].as_str().ok_or("MANIFEST_ID_MISSING")?.to_owned(),0,p["shard_sha256"].as_str().ok_or("SHARD_HASH_MISSING")?.to_owned(),target.to_owned()){return Err("REMOTE_RECEIPT_SIGNATURE_INVALID".into())}
- println!("{}",serde_json::json!({"result":"PROOF_SIGNATURES_VALID","source_peer_id":p["source_peer_id"],"target_peer_id":target,"worldwide_autonomy_proven":false}));Ok(())
+ let sig=p.get("source_signature").and_then(|v|v.as_str()).ok_or("SOURCE_SIGNATURE_MISSING")?.to_owned();
+ p.as_object_mut().ok_or("PROOF_INVALID")?.remove("source_signature");
+ let pubhex=p.get("source_public_key").and_then(|v|v.as_str()).ok_or("SOURCE_KEY_MISSING")?;
+ let pk:[u8;32]=decode_hex(pubhex)?.as_slice().try_into().map_err(|_|"SOURCE_KEY_INVALID")?;
+ let vk=VerifyingKey::from_bytes(&pk).map_err(|_|"SOURCE_KEY_INVALID")?;
+ let signature=Signature::from_slice(&decode_hex(&sig)?).map_err(|_|"SOURCE_SIGNATURE_INVALID")?;
+ let mut signed=PROOF_DOMAIN.to_vec();signed.extend_from_slice(&serde_json::to_vec(&p).map_err(|_|"PROOF_SERIALIZATION_FAILED")?);
+ vk.verify(&signed,&signature).map_err(|_|"SOURCE_PROOF_SIGNATURE_INVALID")?;
+ let mut protobuf=vec![0x08,0x01,0x12,0x20];protobuf.extend_from_slice(&pk);
+ let source_peer=identity::PublicKey::try_decode_protobuf(&protobuf).map_err(|_|"SOURCE_KEY_INVALID")?.to_peer_id().to_string();
+ if p.get("source_peer_id").and_then(|v|v.as_str())!=Some(source_peer.as_str()){return Err("SOURCE_PEER_KEY_BINDING_INVALID".into())}
+ let (target_addr,target_peer)=public_target(p.get("target_multiaddr").and_then(|v|v.as_str()).ok_or("TARGET_MULTIADDR_MISSING")?)?;
+ let target=p.get("target_peer_id").and_then(|v|v.as_str()).ok_or("TARGET_PEER_MISSING")?;
+ if target_peer.to_string()!=target{return Err("TARGET_MULTIADDR_PEER_BINDING_INVALID".into())}
+ let desc=p.get("target_descriptor").ok_or("TARGET_DESCRIPTOR_MISSING")?;
+ let nonce=p.get("challenge_nonce").and_then(|v|v.as_str()).ok_or("NONCE_MISSING")?;
+ let net=p.get("network_id").and_then(|v|v.as_str()).ok_or("NETWORK_ID_MISSING")?;
+ if desc.get("peer_id").and_then(|v|v.as_str())!=Some(target)
+  ||desc.pointer("/consent/storage").and_then(|v|v.as_bool())!=Some(true)
+  ||desc.pointer("/consent/storage_bytes").and_then(|v|v.as_u64()).unwrap_or(0)==0
+  ||!verify_self_signed_peer_descriptor(serde_json::to_string(desc).map_err(|_|"DESCRIPTOR_INVALID")?,net.to_owned(),nonce.to_owned(),p["observed_at"].as_i64().ok_or("OBSERVED_AT_MISSING")?){
+  return Err("TARGET_IDENTITY_SIGNATURE_INVALID".into())
+ }
+ let mut manifest=p.get("manifest").cloned().ok_or("MANIFEST_MISSING")?;
+ let manifest_sig=manifest.get("signature").and_then(|v|v.as_str()).ok_or("MANIFEST_SIGNATURE_MISSING")?.to_owned();
+ manifest.as_object_mut().ok_or("MANIFEST_INVALID")?.remove("signature");
+ let canonical=serde_json::to_vec(&manifest).map_err(|_|"MANIFEST_SERIALIZATION_FAILED")?;
+ let mid=hex(&Sha256::digest(&canonical));
+ if p.get("manifest_id").and_then(|v|v.as_str())!=Some(mid.as_str())
+  ||manifest.get("signing_public_key").and_then(|v|v.as_str())!=Some(pubhex)
+  ||manifest.pointer("/shards/0/sha256").and_then(|v|v.as_str())!=p.get("shard_sha256").and_then(|v|v.as_str())
+  ||manifest.pointer("/shards/0/bytes").and_then(|v|v.as_u64())!=p.get("shard_bytes").and_then(|v|v.as_u64())
+  ||manifest.get("remote_code_execution").and_then(|v|v.as_bool())!=Some(false)
+  ||manifest.get("private_data_access").and_then(|v|v.as_bool())!=Some(false){
+  return Err("MANIFEST_CONTENT_BINDING_INVALID".into())
+ }
+ let raw=STANDARD.decode(manifest_sig).map_err(|_|"MANIFEST_SIGNATURE_INVALID")?;
+ let msig=Signature::from_slice(&raw).map_err(|_|"MANIFEST_SIGNATURE_INVALID")?;
+ let mut mmsg=MANIFEST_DOMAIN.to_vec();mmsg.extend_from_slice(&canonical);
+ vk.verify(&mmsg,&msig).map_err(|_|"MANIFEST_SIGNATURE_INVALID")?;
+ let receipt=p.get("replica_receipt").ok_or("RECEIPT_MISSING")?;
+ let receipt_key=receipt.get("public_key").and_then(|v|v.as_str()).ok_or("RECEIPT_KEY_MISSING")?;
+ if !verify_replica_receipt(serde_json::to_string(receipt).map_err(|_|"RECEIPT_INVALID")?,receipt_key.to_owned(),mid,0,p["shard_sha256"].as_str().ok_or("SHARD_HASH_MISSING")?.to_owned(),target.to_owned()){
+  return Err("REMOTE_RECEIPT_SIGNATURE_INVALID".into())
+ }
+ println!("{}",serde_json::json!({"result":"PROOF_SIGNATURES_VALID","source_peer_id":source_peer,"target_peer_id":target,"target_address_public":true,"worldwide_autonomy_proven":false}));
+ let _=target_addr;Ok(())
 }
 fn main(){let a:Vec<String>=env::args().collect();let r=match a.get(1).map(String::as_str){Some("--verify")=>a.get(2).ok_or("PROOF_PATH_REQUIRED").and_then(|p|verify(p)),Some("--publisher-key")=>publisher_key(),_=>run()};if let Err(e)=r{eprintln!("IAOGPT_PEER_QUALIFICATION_BLOCKED:{e}");std::process::exit(2)}}
