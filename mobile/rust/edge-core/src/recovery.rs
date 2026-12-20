@@ -275,6 +275,18 @@ mod tests {
         .unwrap();
         let persisted_envelope: RecoveryEnvelope =
             serde_json::from_value(persisted_manifest["recovery_envelope"].clone()).unwrap();
+        let persisted_manifest_json = serde_json::to_string(&persisted_manifest).unwrap();
+        let recovered_content = recover_content_from_signed_manifest(
+            &persisted_manifest_json,
+            &persisted,
+            &hex_bytes(&recovery_key),
+            &public_hex,
+            0,
+        ).unwrap();
+        assert_eq!(
+            hex_bytes(&Sha256::digest(recovered_content.as_slice())),
+            hex_bytes(&Sha256::digest(plaintext))
+        );
         let recovered = unwrap_content_key(&recovery_key, &persisted_envelope, &persisted).unwrap();
         let cipher = Aes256Gcm::new_from_slice(recovered.as_ref()).unwrap();
         assert_eq!(
