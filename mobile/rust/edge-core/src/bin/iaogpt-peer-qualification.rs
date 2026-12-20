@@ -92,11 +92,11 @@ fn is_public_ipv6(v: Ipv6Addr) -> bool {
     // Accept only global-unicast 2000::/3, excluding special-purpose,
     // documentation, benchmarking, 6to4 and reserved documentation space.
     (o[0] & 0xe0) == 0x20
-        && !(o[0] == 0x20 && o[1] == 0x01 && o[2] == 0x00 && o[3] == 0x00)
+        && !(o[0] == 0x20 && o[1] == 0x01 && o[2] == 0x00 && (o[3] & 0xfe) == 0x00)
         && !(o[0] == 0x20 && o[1] == 0x01 && o[2] == 0x00 && o[3] == 0x02)
         && !(o[0] == 0x20 && o[1] == 0x01 && o[2] == 0x0d && o[3] == 0xb8)
         && !(o[0] == 0x20 && o[1] == 0x02)
-        && !(o[0] == 0x3f && (o[1] & 0xf0) == 0xf0)
+        && !(o[0] == 0x3f && o[1] == 0xff && (o[2] & 0xf0) == 0x00)
 }
 #[cfg(test)]
 mod public_ip_tests {
