@@ -104,33 +104,66 @@ mod public_ip_tests {
     #[test]
     fn ipv4_rejects_non_global_special_ranges() {
         for ip in [
-            "0.1.2.3", "10.0.0.1", "100.64.0.1", "127.0.0.1",
-            "169.254.1.1", "172.16.0.1", "192.0.0.1", "192.0.2.1",
-            "192.88.99.1", "192.168.1.1", "198.18.0.1", "198.51.100.1",
-            "203.0.113.1", "224.0.0.1", "240.0.0.1", "255.255.255.255",
+            "0.1.2.3",
+            "10.0.0.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.1.1",
+            "172.16.0.1",
+            "192.0.0.1",
+            "192.0.2.1",
+            "192.88.99.1",
+            "192.168.1.1",
+            "198.18.0.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "224.0.0.1",
+            "240.0.0.1",
+            "255.255.255.255",
         ] {
-            assert!(!is_public_ipv4(ip.parse().unwrap()), "{ip} must be rejected");
+            assert!(
+                !is_public_ipv4(ip.parse().unwrap()),
+                "{ip} must be rejected"
+            );
         }
     }
     #[test]
     fn ipv4_accepts_global_unicast_examples() {
         for ip in ["1.1.1.1", "8.8.8.8", "93.184.216.34", "208.67.222.222"] {
-            assert!(is_public_ipv4(ip.parse().unwrap()), "{ip} should be accepted");
+            assert!(
+                is_public_ipv4(ip.parse().unwrap()),
+                "{ip} should be accepted"
+            );
         }
     }
     #[test]
     fn ipv6_rejects_non_global_and_special_ranges() {
         for ip in [
-            "::", "::1", "fc00::1", "fe80::1", "ff02::1", "2001:db8::1", "2001:100::1",
-            "2001:2::1", "2002::1", "3fff::1", "::ffff:8.8.8.8",
+            "::",
+            "::1",
+            "fc00::1",
+            "fe80::1",
+            "ff02::1",
+            "2001:db8::1",
+            "2001:100::1",
+            "2001:2::1",
+            "2002::1",
+            "3fff::1",
+            "::ffff:8.8.8.8",
         ] {
-            assert!(!is_public_ipv6(ip.parse().unwrap()), "{ip} must be rejected");
+            assert!(
+                !is_public_ipv6(ip.parse().unwrap()),
+                "{ip} must be rejected"
+            );
         }
     }
     #[test]
     fn ipv6_accepts_global_unicast_examples() {
         for ip in ["2001:4860:4860::8888", "2606:4700:4700::1111"] {
-            assert!(is_public_ipv6(ip.parse().unwrap()), "{ip} should be accepted");
+            assert!(
+                is_public_ipv6(ip.parse().unwrap()),
+                "{ip} should be accepted"
+            );
         }
     }
 }
@@ -387,13 +420,14 @@ fn verify(path: &str) -> Result<(), String> {
             .get("private_data_access")
             .and_then(|v| v.as_bool())
             != Some(false)
-        || manifest.get("content_recovery").and_then(|v| v.as_str())
-            != Some("not_provided")
+        || manifest.get("content_recovery").and_then(|v| v.as_str()) != Some("not_provided")
         || manifest.get("replication_scope").and_then(|v| v.as_str())
             != Some("opaque_ciphertext_only")
-        || p.pointer("/claims/opaque_ciphertext_only").and_then(|v| v.as_bool())
+        || p.pointer("/claims/opaque_ciphertext_only")
+            .and_then(|v| v.as_bool())
             != Some(true)
-        || p.pointer("/claims/content_recovery_proven").and_then(|v| v.as_bool())
+        || p.pointer("/claims/content_recovery_proven")
+            .and_then(|v| v.as_bool())
             != Some(false)
     {
         return Err("MANIFEST_CONTENT_BINDING_INVALID".into());
