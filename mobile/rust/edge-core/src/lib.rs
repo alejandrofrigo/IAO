@@ -108,13 +108,24 @@ pub fn verify_replica_receipt(
         return false;
     };
     let required = [
-        "schema", "version", "manifest_id", "shard_index", "shard_sha256",
-        "peer_id", "public_key", "stored_at", "signature",
+        "schema",
+        "version",
+        "manifest_id",
+        "shard_index",
+        "shard_sha256",
+        "peer_id",
+        "public_key",
+        "stored_at",
+        "signature",
     ];
     if object.len() != required.len() || required.iter().any(|key| !object.contains_key(*key)) {
         return false;
     }
-    let Some(signature_hex) = object.get("signature").and_then(|v| v.as_str()).map(str::to_owned) else {
+    let Some(signature_hex) = object
+        .get("signature")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+    else {
         return false;
     };
     let Some(public_hex) = object.get("public_key").and_then(|v| v.as_str()) else {
@@ -123,14 +134,26 @@ pub fn verify_replica_receipt(
     if public_hex != expected_public_key_hex {
         return false;
     }
-    let Ok(public_bytes) = decode_hex(public_hex) else { return false; };
-    let Ok(signature_bytes) = decode_hex(&signature_hex) else { return false; };
-    let Ok(public_array) = <[u8; 32]>::try_from(public_bytes.as_slice()) else { return false; };
-    let Ok(key) = VerifyingKey::from_bytes(&public_array) else { return false; };
-    let Ok(signature) = Signature::from_slice(&signature_bytes) else { return false; };
+    let Ok(public_bytes) = decode_hex(public_hex) else {
+        return false;
+    };
+    let Ok(signature_bytes) = decode_hex(&signature_hex) else {
+        return false;
+    };
+    let Ok(public_array) = <[u8; 32]>::try_from(public_bytes.as_slice()) else {
+        return false;
+    };
+    let Ok(key) = VerifyingKey::from_bytes(&public_array) else {
+        return false;
+    };
+    let Ok(signature) = Signature::from_slice(&signature_bytes) else {
+        return false;
+    };
     let mut protobuf_public_key = vec![0x08, 0x01, 0x12, 0x20];
     protobuf_public_key.extend_from_slice(&public_array);
-    let Ok(libp2p_public_key) = libp2p::identity::PublicKey::try_decode_protobuf(&protobuf_public_key) else {
+    let Ok(libp2p_public_key) =
+        libp2p::identity::PublicKey::try_decode_protobuf(&protobuf_public_key)
+    else {
         return false;
     };
     if libp2p_public_key.to_peer_id().to_string() != expected_peer_id {
@@ -140,31 +163,42 @@ pub fn verify_replica_receipt(
         || object.get("version").and_then(|v| v.as_u64()) != Some(1)
         || object.get("manifest_id").and_then(|v| v.as_str()) != Some(expected_manifest_id.as_str())
         || object.get("shard_index").and_then(|v| v.as_u64()) != Some(expected_shard_index as u64)
-        || object.get("shard_sha256").and_then(|v| v.as_str()) != Some(expected_shard_sha256.as_str())
+        || object.get("shard_sha256").and_then(|v| v.as_str())
+            != Some(expected_shard_sha256.as_str())
         || object.get("peer_id").and_then(|v| v.as_str()) != Some(expected_peer_id.as_str())
         || object.get("stored_at").and_then(|v| v.as_i64()).is_none()
         || !is_lower_hex(&expected_manifest_id, 64)
         || !is_lower_hex(&expected_shard_sha256, 64)
         || expected_peer_id.is_empty()
-        || !expected_peer_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b':' || b == b'_' || b == b'-')
+        || !expected_peer_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b':' || b == b'_' || b == b'-')
     {
         return false;
     }
     object.remove("signature");
-    let Ok(canonical) = serde_json::to_vec(&receipt) else { return false; };
+    let Ok(canonical) = serde_json::to_vec(&receipt) else {
+        return false;
+    };
     let mut message = b"IAOGPT_EDGE_REPLICA_RECEIPT_V1\0".to_vec();
     message.extend_from_slice(&canonical);
     key.verify(&message, &signature).is_ok()
 }
 
 fn decode_hex(value: &str) -> Result<Vec<u8>, ()> {
-    if value.len() % 2 != 0 { return Err(()); }
-    (0..value.len()).step_by(2)
+    if value.len() % 2 != 0 {
+        return Err(());
+    }
+    (0..value.len())
+        .step_by(2)
         .map(|index| u8::from_str_radix(&value[index..index + 2], 16).map_err(|_| ()))
         .collect()
 }
 fn is_lower_hex(value: &str, length: usize) -> bool {
-    value.len() == length && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    value.len() == length
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 #[cfg(test)]
@@ -176,10 +210,16 @@ mod tests {
     fn verifies_python_compatible_replica_receipt_and_rejects_tampering() {
         let signing = SigningKey::from_bytes(&[19u8; 32]);
         let public = signing.verifying_key().to_bytes();
-        let public_hex = public.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let public_hex = public
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
         let mut protobuf_public_key = vec![0x08, 0x01, 0x12, 0x20];
         protobuf_public_key.extend_from_slice(&public);
-        let peer_id = libp2p::identity::PublicKey::try_decode_protobuf(&protobuf_public_key).unwrap().to_peer_id().to_string();
+        let peer_id = libp2p::identity::PublicKey::try_decode_protobuf(&protobuf_public_key)
+            .unwrap()
+            .to_peer_id()
+            .to_string();
         let manifest_id = "a".repeat(64);
         let shard_hash = "b".repeat(64);
         let body = serde_json::json!({
@@ -192,39 +232,94 @@ mod tests {
         message.extend_from_slice(&canonical);
         let signature = signing.sign(&message);
         let mut receipt = body;
-        receipt["signature"] = serde_json::Value::String(signature.to_bytes().iter().map(|b| format!("{b:02x}")).collect());
+        receipt["signature"] = serde_json::Value::String(
+            signature
+                .to_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
+        );
         let encoded = serde_json::to_string(&receipt).unwrap();
-        assert!(verify_replica_receipt(encoded.clone(), public_hex.clone(), manifest_id.clone(), 2, shard_hash.clone(), peer_id.clone()));
-        assert!(!verify_replica_receipt(encoded.clone(), public_hex.clone(), manifest_id, 3, shard_hash.clone(), peer_id.clone()));
+        assert!(verify_replica_receipt(
+            encoded.clone(),
+            public_hex.clone(),
+            manifest_id.clone(),
+            2,
+            shard_hash.clone(),
+            peer_id.clone()
+        ));
+        assert!(!verify_replica_receipt(
+            encoded.clone(),
+            public_hex.clone(),
+            manifest_id,
+            3,
+            shard_hash.clone(),
+            peer_id.clone()
+        ));
         let mut wrong_seed = [20u8; 32];
         let wrong_keypair = libp2p::identity::Keypair::ed25519_from_bytes(&mut wrong_seed).unwrap();
-        assert!(!verify_replica_receipt(encoded.clone(), public_hex.clone(), "a".repeat(64), 2, shard_hash.clone(), wrong_keypair.public().to_peer_id().to_string()));
+        assert!(!verify_replica_receipt(
+            encoded.clone(),
+            public_hex.clone(),
+            "a".repeat(64),
+            2,
+            shard_hash.clone(),
+            wrong_keypair.public().to_peer_id().to_string()
+        ));
         receipt["shard_sha256"] = serde_json::Value::String("c".repeat(64));
-        assert!(!verify_replica_receipt(serde_json::to_string(&receipt).unwrap(), public_hex, "a".repeat(64), 2, shard_hash, peer_id));
+        assert!(!verify_replica_receipt(
+            serde_json::to_string(&receipt).unwrap(),
+            public_hex,
+            "a".repeat(64),
+            2,
+            shard_hash,
+            peer_id
+        ));
     }
 
     #[test]
     fn frame_round_trip_uses_big_endian_length_prefix() {
         let encoded = encode_protocol_frame(r#"{"type":"edge.ping"}"#.into()).unwrap();
         assert_eq!(&encoded[..4], &[0, 0, 0, 20]);
-        assert_eq!(decode_protocol_frame(encoded).unwrap(), r#"{"type":"edge.ping"}"#);
+        assert_eq!(
+            decode_protocol_frame(encoded).unwrap(),
+            r#"{"type":"edge.ping"}"#
+        );
     }
 
     #[test]
     fn frame_rejects_truncation_and_length_mismatch() {
-        assert!(matches!(decode_protocol_frame(vec![0, 0, 0]), Err(EdgeCoreError::FrameTruncated)));
-        assert!(matches!(decode_protocol_frame(vec![0, 0, 0, 2, b'{']), Err(EdgeCoreError::FrameSizeInvalid)));
+        assert!(matches!(
+            decode_protocol_frame(vec![0, 0, 0]),
+            Err(EdgeCoreError::FrameTruncated)
+        ));
+        assert!(matches!(
+            decode_protocol_frame(vec![0, 0, 0, 2, b'{']),
+            Err(EdgeCoreError::FrameSizeInvalid)
+        ));
     }
 
     #[test]
     fn frame_rejects_non_object_json() {
-        assert!(matches!(encode_protocol_frame("[]".into()), Err(EdgeCoreError::FrameJsonInvalid)));
+        assert!(matches!(
+            encode_protocol_frame("[]".into()),
+            Err(EdgeCoreError::FrameJsonInvalid)
+        ));
     }
 
     #[test]
     fn storage_limit_is_decimal_half_megabyte() {
-        assert_eq!(reserve_storage_bytes(499_000, 1_000, 500_000).unwrap(), 500_000);
-        assert!(matches!(reserve_storage_bytes(500_000, 1, 500_000), Err(EdgeCoreError::StorageOfferExceeded)));
-        assert!(matches!(reserve_storage_bytes(0, 500_001, 600_000), Err(EdgeCoreError::StorageOfferExceeded)));
+        assert_eq!(
+            reserve_storage_bytes(499_000, 1_000, 500_000).unwrap(),
+            500_000
+        );
+        assert!(matches!(
+            reserve_storage_bytes(500_000, 1, 500_000),
+            Err(EdgeCoreError::StorageOfferExceeded)
+        ));
+        assert!(matches!(
+            reserve_storage_bytes(0, 500_001, 600_000),
+            Err(EdgeCoreError::StorageOfferExceeded)
+        ));
     }
 }
