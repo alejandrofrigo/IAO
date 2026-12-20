@@ -7,7 +7,7 @@
 
 ## 1. Single governing criterion
 
-IAOGPT Soberana is, from its origin and at every stage, a 100% digital and decentralized system. Its architecture, execution, identity, discovery, communication, storage, task coordination, governance and recovery must remain peer-to-peer and independently controlled. No feature may introduce a centralized production authority or a mandatory Linux host/node.
+IAOGPT Soberana is, from its origin and permanently at every stage, a 100% digital and 100% decentralized system. This is an unconditional invariant for every product, module, protocol, decision, execution path, identity, discovery mechanism, communication path, storage layer, task coordination mechanism, governance process, audit, recovery path and future change. All system functions and state transitions must be implemented and carried out digitally by independently controlled peers. No centralized authority, coordinator, registry, control plane, service, provider, operator, host, or node may become mandatory for trust, execution, continuity, or recovery. No operating system or device class—including Linux or Android—may be a mandatory sovereign runtime. Physical devices and network links are only the substrate on which digital peers execute; they do not create a centralized authority or relax this invariant.
 
 This is an invariant, not a future migration target. Temporary development infrastructure must never be mistaken for the product architecture.
 
@@ -27,7 +27,7 @@ This list does not prohibit using ordinary developer tooling to edit, test, dist
 ## 3. Permitted decentralized execution model
 
 - Production participants are independently controlled digital endpoints that opt into the relevant network and resource permissions.
-- The supported mobile participation path remains Android unless a separate cross-platform decision is accepted. Android devices are endpoint peers, not centrally managed hosts.
+- Peers may execute on any supported digital endpoint and operating-system family; no single OS, device class, or mobile platform is mandatory. Android and other endpoints are optional peers, never centrally managed hosts or prerequisites for sovereignty.
 - Each peer owns its persistent identity, local policy, state and revocation controls.
 - Peers communicate using the native libp2p federation protocol with authenticated transport, application identity binding, signed fresh challenges, explicit consent and bounded capabilities.
 - Discovery records, bootstrap hints, relays and DHT entries are replaceable untrusted routing hints. None grants membership, authority or capabilities.
@@ -40,7 +40,7 @@ GitHub may temporarily hold source, proposed changes, test definitions and repro
 
 A green workflow, artifact, Pages publication, container image or static web deployment proves only the exact operation it performed. It does not prove peer admission, persistent availability, replication, worldwide operation or sovereignty.
 
-Transitional tooling must not be embedded as a mandatory runtime dependency. The eventual exit criterion is that peers can discover, authenticate, exchange state, route work, replicate and recover without GitHub or another central control plane.
+Transitional tooling must not be embedded as a mandatory runtime dependency. The eventual exit criterion is that peers can discover, authenticate, exchange state, route work, replicate and recover without GitHub or another central control plane. The same invariant applies permanently after that exit; decentralization is not a deployment phase that can later be relaxed.
 
 ## 5. Mandatory evidence and release gates
 
