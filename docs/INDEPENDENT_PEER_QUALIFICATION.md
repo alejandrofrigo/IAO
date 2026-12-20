@@ -14,7 +14,7 @@ A network transcript cannot by itself prove that two machines have different own
 
 ## Device B — storage peer
 
-Build the existing standalone peer on the operator's own supported host:
+First, Device A exports its publisher public key from its private seed:\n\n    cargo run --release --manifest-path mobile/rust/edge-core/Cargo.toml --bin iaogpt-peer-qualification -- --publisher-key\n\nDevice A shares only that printed public key with Device B. Build the existing standalone peer on the operator's own supported host:
 
     cargo build --release --manifest-path mobile/rust/edge-core/Cargo.toml --features server-node --bin iaogpt-edge-node
 
