@@ -104,9 +104,10 @@ fn two_independent_swarms_replicate_signed_ciphertext_and_recover_after_origin_l
     let receipt: serde_json::Value = serde_json::from_str(&receipt_json).unwrap();
     let manifest_id = receipt["manifest_id"].as_str().unwrap().to_owned();
     assert_eq!(receipt["peer_id"].as_str(), Some(replica_peer_id.as_str()));
+    let replica_public_key = receipt["public_key"].as_str().unwrap().to_owned();
     assert!(verify_replica_receipt(
         receipt_json,
-        publisher_public_hex,
+        replica_public_key,
         manifest_id.clone(),
         0,
         shard_hash.clone(),
