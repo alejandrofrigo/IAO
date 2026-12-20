@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
 
 from omega.federation_identity import load_or_create_key, public_identity  # noqa: E402
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
+from omega.federation_evidence_feed import import_public_feed  # noqa: E402
 from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
 from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
@@ -376,6 +377,24 @@ async def _run():
                 # queues bounded signed-handshake attempts but never enrolls
                 # peers or grants capabilities.
                 evidence_inbox.observe(discovery_records)
+                # Import GitHub-cycle observations into this persistent inbox.
+                # They remain candidates; local consent and the signed libp2p
+                # handshake below are still mandatory for protocol verification.
+                try:
+                    feed_result = import_public_feed(
+                        evidence_inbox,
+                        state_root / "federation" / "evidence-feed.cursor",
+                        url=os.environ.get(
+                            "IAO_FEDERATION_EVIDENCE_FEED_URL",
+                            "https://raw.githubusercontent.com/alejandrofrigo/IAO/iaogpt-federation-evidence-feed/latest.json",
+                        ),
+                    )
+                except Exception as exc:
+                    feed_result = {
+                        "status": "FEED_IMPORT_UNAVAILABLE",
+                        "reason": f"{type(exc).__name__}:{exc}"[:160],
+                        "observed": 0,
+                    }
                 _prune_expired_verifications(verified)
                 cycle_verified = 0
                 cycle_failed = 0
@@ -709,6 +728,7 @@ async def _run():
                         "peer_streams_completed": evidence_gossip_sent,
                         "observations_accepted_by_peers": evidence_gossip_accepted,
                     },
+                    "federation_evidence_feed": feed_result,
                     "federation_evidence_inbox": {
                         "database": str(state_root / "federation" / "evidence-inbox.sqlite3"),
                         "queue": evidence_inbox.status(),
