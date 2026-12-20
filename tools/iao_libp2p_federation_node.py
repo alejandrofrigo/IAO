@@ -16,7 +16,6 @@ if str(ROOT) not in sys.path:
 
 from omega.federation_identity import load_or_create_key, public_identity  # noqa: E402
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
-from omega.federation_evidence_feed import import_public_feed  # noqa: E402
 from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
 from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
@@ -385,26 +384,13 @@ async def _run():
                 # queues bounded signed-handshake attempts but never enrolls
                 # peers or grants capabilities.
                 evidence_inbox.observe(discovery_records)
-                # Import GitHub-cycle observations into this persistent inbox.
-                # They remain candidates; local consent and the signed libp2p
-                # handshake below are still mandatory for protocol verification.
-                # GitHub's evidence feed is an optional migration bridge only.
-                # Native public-DHT discovery and signed peer-to-peer gossip run
-                # independently; no central URL is contacted unless explicitly
-                # configured by the operator.
-                feed_url = os.environ.get("IAO_FEDERATION_EVIDENCE_FEED_URL", "").strip()
-                try:
-                    feed_result = import_public_feed(
-                        evidence_inbox,
-                        state_root / "federation" / "evidence-feed.cursor",
-                        url=feed_url or None,
-                    )
-                except Exception as exc:
-                    feed_result = {
-                        "status": "FEED_IMPORT_UNAVAILABLE",
-                        "reason": f"{type(exc).__name__}:{exc}"[:160],
-                        "observed": 0,
-                    }
+                # Native peer discovery and signed peer-to-peer gossip are the
+                # sole runtime observation path. GitHub Actions artifacts and
+                # feeds are deliberately not consulted by this federation node.
+                feed_result = {
+                    "status": "DISABLED_NO_CENTRAL_FEED",
+                    "observed": 0,
+                }
                 _prune_expired_verifications(verified)
                 cycle_verified = 0
                 cycle_failed = 0
