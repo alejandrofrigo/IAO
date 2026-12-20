@@ -7,7 +7,7 @@ use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 const DOMAIN: &[u8] = b"IAOGPT_OWNER_RECOVERY_ENVELOPE_V1\0";
 
@@ -68,10 +68,9 @@ pub fn unwrap_content_key(recovery_key: &[u8; 32], envelope: &RecoveryEnvelope, 
     let nonce: [u8; 12] = nonce.as_slice().try_into().map_err(|_| "RECOVERY_NONCE_INVALID")?;
     let wrapped = decode_hex(&envelope.wrapped_dek)?;
     let cipher = Aes256Gcm::new_from_slice(recovery_key).map_err(|_| "RECOVERY_KEY_INVALID")?;
-    let mut dek_bytes = cipher.decrypt(Nonce::from_slice(&nonce), aes_gcm::aead::Payload { msg: wrapped.as_ref(), aad: &aad(&digest) })
-        .map_err(|_| "RECOVERY_AUTHENTICATION_FAILED")?;
+    let dek_bytes = Zeroizing::new(cipher.decrypt(Nonce::from_slice(&nonce), aes_gcm::aead::Payload { msg: wrapped.as_ref(), aad: &aad(&digest) })
+        .map_err(|_| "RECOVERY_AUTHENTICATION_FAILED")?);
     let dek: [u8; 32] = dek_bytes.as_slice().try_into().map_err(|_| "RECOVERY_DEK_INVALID")?;
-    dek_bytes.zeroize();
     Ok(Zeroizing::new(dek))
 }
 
