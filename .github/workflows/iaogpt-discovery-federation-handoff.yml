@@ -9,9 +9,13 @@ on:
     branches:
       - main
 
+concurrency:
+  group: iaogpt-discovery-federation-evidence-feed
+  cancel-in-progress: false
+
 permissions:
   actions: read
-  contents: read
+  contents: write
 
 jobs:
   normalize-discovery-evidence:
@@ -38,6 +42,54 @@ jobs:
             --source-run-id "${{ github.event.workflow_run.id }}" \
             --source-sha "${{ github.event.workflow_run.head_sha }}" \
             --source-conclusion "${{ github.event.workflow_run.conclusion }}"
+      - name: Publish successful discovery evidence to the persistent peer feed
+        if: success() && github.event.workflow_run.conclusion == 'success'
+        uses: actions/checkout@v4
+        with:
+          ref: iaogpt-federation-evidence-feed
+          path: evidence-feed
+          persist-credentials: true
+      - name: Update public candidate feed (never grants membership)
+        if: success() && github.event.workflow_run.conclusion == 'success'
+        env:
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          python - <<'PY'
+          import json
+          from datetime import datetime, timezone
+          from pathlib import Path
+          source = json.loads(Path("artifacts/federation-evidence-inbox.json").read_text())
+          if source.get("handoff_status") != "READY_FOR_REVIEW":
+              raise SystemExit("SOURCE_EVIDENCE_NOT_READY")
+          feed = {
+              "schema": "iaogpt.federation-evidence-feed.v1",
+              "status": "READY_FOR_ADMISSION_ATTEMPT",
+              "created_at": datetime.now(timezone.utc).timestamp(),
+              "source": {
+                  "run_id": str(__import__("os").environ["SOURCE_RUN_ID"]),
+                  "commit_sha": __import__("os").environ["SOURCE_SHA"],
+                  "conclusion": __import__("os").environ["SOURCE_CONCLUSION"],
+              },
+              "evidence": {
+                  "discovered_peers": source.get("discovered_peers", [])[:32],
+                  "authenticated_transport_peers": source.get("authenticated_transport_peers", [])[:32],
+                  "observation": source.get("observation", {}),
+              },
+              "admission_boundary": "Candidates only. Persistent peers must independently verify signed consent and the IAOGPT libp2p protocol."
+          }
+          path = Path("evidence-feed/latest.json")
+          path.write_text(json.dumps(feed, sort_keys=True, indent=2) + "\n")
+          PY
+          cd evidence-feed
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add latest.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish IAOGPT discovery candidates from run ${SOURCE_RUN_ID}"
+            git push origin iaogpt-federation-evidence-feed
+          fi
       - name: Publish normalized evidence for downstream federation cycles
         if: always()
         uses: actions/upload-artifact@v4
