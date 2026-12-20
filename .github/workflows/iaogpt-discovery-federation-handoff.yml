@@ -9,6 +9,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: iaogpt-discovery-federation-evidence-feed
+  cancel-in-progress: false
+
 permissions:
   actions: read
   contents: write
