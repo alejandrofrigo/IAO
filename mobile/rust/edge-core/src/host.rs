@@ -659,7 +659,10 @@ fn handle_edge_request(
             .as_secs() as i64;
         let storage_config = storage.lock().ok().and_then(|guard| guard.clone());
         let storage_consent = storage_config.is_some();
-        let storage_bytes = storage_config.as_ref().map(|config| config.offered_bytes).unwrap_or(0);
+        let storage_bytes = storage_config
+            .as_ref()
+            .map(|config| config.offered_bytes)
+            .unwrap_or(0);
         let descriptor = crate::self_certifying::create_self_signed_peer_descriptor(
             identity_seed.to_vec(),
             network_id.to_owned(),
