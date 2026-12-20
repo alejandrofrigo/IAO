@@ -113,7 +113,12 @@ async fn write_json<T: AsyncWrite + Unpin>(io: &mut T, value: serde_json::Value)
     }
     io.write_all(&(body.len() as u32).to_be_bytes()).await?;
     io.write_all(&body).await?;
-    io.flush().await
+    io.flush().await?;
+    // request_response expects each request/response substream to be closed
+    // after its single framed message. A flush alone leaves the write half open
+    // and can race the remote handler's response/close, surfacing as UnexpectedEof
+    // on a subsequent independent peer request.
+    io.close().await
 }
 
 #[cfg(test)]
