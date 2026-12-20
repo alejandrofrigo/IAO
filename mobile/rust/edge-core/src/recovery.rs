@@ -106,7 +106,8 @@ mod tests {
         let unsigned = serde_json::json!({
             "schema":"iaogpt-encrypted-shards", "version":1, "algorithm":"AES-256-GCM",
             "signing_public_key":public_hex, "content_recovery":"owner_authorized_aes256gcm_v1",
-            "recovery_envelope":envelope, "remote_code_execution":false, "private_data_access":false,
+            "recovery_envelope":envelope, "content_nonce":hex_bytes(&nonce),
+            "remote_code_execution":false, "private_data_access":false,
             "shards":[{"index":0,"sha256":hash,"bytes":ciphertext.len()}]
         });
         let canonical = serde_json::to_vec(&unsigned).unwrap();
@@ -120,6 +121,7 @@ mod tests {
         drop(store);
 
         let reopened = ShardStore::open(&dir, 500_000).unwrap();
+        assert_eq!(reopened.verified_shards(&public).unwrap(), vec![(manifest_id.clone(), 0)]);
         let persisted = reopened.get(&manifest_id, 0, &hash, ciphertext.len() as u64).unwrap();
         let persisted_manifest: serde_json::Value = serde_json::from_slice(&fs::read(dir.join(format!("{manifest_id}.manifest.json"))).unwrap()).unwrap();
         let persisted_envelope: RecoveryEnvelope = serde_json::from_value(persisted_manifest["recovery_envelope"].clone()).unwrap();
