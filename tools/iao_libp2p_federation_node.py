@@ -28,6 +28,7 @@ from omega.libp2p_discovery import (  # noqa: E402
     persist_discovered_peers,
     load_persisted_peers,
     is_default_bootstrap_peer,
+    bootstrap_fallback_addresses,
 )
 from omega.dht_record_store import (  # noqa: E402
     DurableDHTRecordStore,
@@ -307,9 +308,12 @@ async def _run():
         # Known non-bootstrap peers are the normal restart path. Public
         # bootstrap nodes are contacted only on first contact or when every
         # persisted independent peer is unreachable.
-        if persisted_peer_connected == 0:
-            bootstrap_attempted = True
-            for address in _bootstrap_addresses_from_env():
+        fallback_addresses = bootstrap_fallback_addresses(
+            persisted_peer_connected, _bootstrap_addresses_from_env()
+        )
+        bootstrap_attempted = bool(fallback_addresses)
+        if fallback_addresses:
+            for address in fallback_addresses:
                 try:
                     info = info_from_p2p_addr(Multiaddr(address))
                     host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
