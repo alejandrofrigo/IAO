@@ -1,8 +1,7 @@
-"""Run the optional HTTPS compatibility audit without making it a production prerequisite.
+"""Emit the sovereign peer-to-peer replica audit contract.
 
-IAOGPT's production federation is peer-to-peer. The legacy HTTPS registry auditor
-is retained as an optional adapter, but its absence must never be translated
-into a Linux-host requirement or a false production deployment failure.
+The production audit path is libp2p-only. GitHub Actions may execute this
+reporting code, but a runner is not an IAOGPT peer and cannot certify replicas.
 """
 from __future__ import annotations
 
@@ -11,35 +10,40 @@ import os
 from pathlib import Path
 from typing import Any
 
-from omega.replica_discovery_http import recurring_audit
-
 REPORT_DIR = Path("artifacts/replica-recurring-audit")
 REPORT_PATH = REPORT_DIR / "report.json"
 
 
-def build_report(sources: dict[str, str], cid: str, minimum: int = 1) -> dict[str, Any]:
+def build_report(
+    sources: dict[str, str] | None = None,
+    cid: str = "",
+    minimum: int = 1,
+) -> dict[str, Any]:
+    """Return a fail-closed report without activating centralized discovery."""
     if minimum < 1:
         raise ValueError("IAO_REPLICA_MINIMUM_SOURCES_MUST_BE_POSITIVE")
+    if sources is None:
+        sources = {}
     if not isinstance(sources, dict) or any(
         not isinstance(key, str) or not isinstance(value, str)
         for key, value in sources.items()
     ):
         raise ValueError("IAO_REPLICA_DISCOVERY_SOURCES_MUST_BE_JSON_OBJECT")
-    if sources and not cid:
-        raise ValueError("IAO_REPLICA_AUDIT_CID_REQUIRED")
+    if not isinstance(cid, str):
+        raise ValueError("IAO_REPLICA_AUDIT_CID_MUST_BE_STRING")
 
-    if sources:
-        report = recurring_audit(sources, cid, minimum_sources=minimum)
-        report["transport"] = "LEGACY_HTTPS_COMPATIBILITY"
-        report["production_gate"] = False
-        report["host_required"] = False
-        return report
-
+    legacy_configuration_rejected = bool(sources or cid)
     return {
-        "protocol": "iaogpt-recurring-replica-audit-v2",
+        "protocol": "iaogpt-recurring-replica-audit-v3",
         "result": "DECENTRALIZED_PEER_EVIDENCE_PENDING",
         "transport": "LIBP2P_PEER_FEDERATION",
-        "legacy_https_adapter": "DISABLED_NO_CENTRAL_REGISTRY",
+        "legacy_https_adapter": "DISABLED_BY_SOVEREIGN_POLICY",
+        "legacyConfigurationRejected": legacy_configuration_rejected,
+        "legacyConfigurationReason": (
+            "CENTRAL_HTTPS_REGISTRY_NOT_PERMITTED"
+            if legacy_configuration_rejected
+            else None
+        ),
         "production_gate": False,
         "host_required": False,
         "discoveredPeers": 0,
@@ -48,16 +52,15 @@ def build_report(sources: dict[str, str], cid: str, minimum: int = 1) -> dict[st
         "auditedPeers": 0,
         "verifiedPeers": 0,
         "replicationVerified": False,
-        "minimumIndependentSources": minimum,
+        "minimumIndependentPeers": minimum,
         "sourceNames": [],
         "audits": [],
         "evidenceBoundary": (
-            "No HTTPS registry, Linux host, or central directory is required. "
-            "This scheduled runner has no persistent IAOGPT peer identity and "
-            "cannot certify remote storage. A peer must publish a signed "
-            "libp2p identity, explicit storage consent, a challenge-bound "
-            "durability receipt, and a recovery proof before replication is "
-            "counted as verified."
+            "Only authenticated, independently operated libp2p peers can "
+            "supply production replica evidence. A scheduled GitHub runner "
+            "has no persistent IAOGPT peer identity and cannot certify "
+            "remote storage. No HTTPS registry, Linux host, or central "
+            "directory is a prerequisite or an authority."
         ),
         "requiredEvidence": [
             "distinct_persistent_libp2p_peer_identities",
@@ -80,7 +83,7 @@ def main() -> int:
         report = build_report(sources, cid, minimum)
     except Exception as exc:
         report = {
-            "protocol": "iaogpt-recurring-replica-audit-v2",
+            "protocol": "iaogpt-recurring-replica-audit-v3",
             "result": "AUDIT_CONFIGURATION_OR_EXECUTION_ERROR",
             "host_required": False,
             "error": str(exc),
@@ -88,7 +91,7 @@ def main() -> int:
         }
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     REPORT_PATH.write_text(
-        json.dumps(report, indent=2, sort_keys=True) + "\n",
+        json.dumps(report, indent=2, sort_keys=True) + "\\n",
         encoding="utf-8",
     )
     print(json.dumps(report, sort_keys=True))
