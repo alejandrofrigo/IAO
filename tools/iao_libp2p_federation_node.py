@@ -28,6 +28,7 @@ from omega.libp2p_discovery import (  # noqa: E402
     _peer_record,
     persist_discovered_peers,
     load_persisted_peers,
+    is_default_bootstrap_peer,
 )
 from omega.dht_record_store import (  # noqa: E402
     DurableDHTRecordStore,
@@ -63,16 +64,6 @@ CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "tru
 EDGE_ADMISSION_OPT_IN = os.environ.get("IAO_EDGE_ADMISSION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 EDGE_REPLICATION_OPT_IN = os.environ.get("IAO_EDGE_REPLICATION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 PEER_INSTALL_OPT_IN = os.environ.get("IAO_PEER_INSTALL_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
-
-# Public libp2p bootstrap identities are first-contact infrastructure, not
-# durable federation peers. Never let their cached addresses masquerade as
-# independent peers during restart recovery.
-_DEFAULT_BOOTSTRAP_PEER_IDS = {
-    address.rsplit("/p2p/", 1)[1]
-    for address in DEFAULT_BOOTSTRAP
-    if "/p2p/" in address
-}
-
 
 def _bootstrap_addresses_from_env(raw: str | None = None) -> list[str]:
     """Merge operator-supplied bootstrap peers with public defaults safely.
@@ -288,7 +279,7 @@ async def _run():
     bootstrap_connected = 0
     persisted_peers = [
         record for record in load_persisted_peers(state_dir=p2p_state)
-        if record["peer_id"] not in _DEFAULT_BOOTSTRAP_PEER_IDS
+        if not is_default_bootstrap_peer(record["peer_id"])
     ]
     persisted_peer_connected = 0
     bootstrap_attempted = False
