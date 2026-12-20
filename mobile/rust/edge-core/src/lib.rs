@@ -8,7 +8,7 @@ mod self_certifying;
 mod shard_store;
 
 pub use host::{EdgeNode, EdgeNodeError, EdgeNodeStatus};
-pub use recovery::{unwrap_content_key, wrap_content_key, RecoveryEnvelope};
+pub use recovery::{recover_content_from_signed_manifest, unwrap_content_key, wrap_content_key, RecoveryEnvelope};
 pub use self_certifying::{
     create_self_signed_peer_descriptor, derive_mesh_network_id, verify_self_signed_peer_descriptor,
     PeerAdmissionError,
