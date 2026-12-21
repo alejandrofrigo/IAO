@@ -21,6 +21,10 @@ def main() -> int:
             "Linux servers, Linux hosts or Linux nodes",
             "GitHub Actions runners are ephemeral test workers only",
             "Any code, workflow, dependency, deployment recipe or PR",
+            "No operating system or device class is mandatory",
+            "Known implementation debt (not sovereignty evidence)",
+            "omega/federation_discovery.py",
+            "omega/peer_gossip_supervisor.py",
         ):
             if phrase not in policy:
                 errors.append(f"ADR_024_REQUIRED_RULE_MISSING:{phrase}")
@@ -39,6 +43,12 @@ def main() -> int:
         if '"host_required": False' not in audit:
             errors.append("LINUX_HOST_MUST_NOT_BE_REQUIRED")
 
+    # Android and Linux are optional endpoint platforms, never mandatory system classes.
+    if "supported mobile participation path remains Android" in policy:
+        errors.append("ANDROID_MUST_NOT_BE_A_MANDATORY_ENDPOINT_CLASS")
+    if "Linux servers, Linux hosts or Linux nodes" not in policy:
+        errors.append("LINUX_INDEPENDENCE_CLAUSE_MISSING")
+
     if errors:
         print("SOVEREIGN_INVARIANT_GUARD=FAIL")
         for error in errors:
@@ -48,6 +58,7 @@ def main() -> int:
     print("SOVEREIGN_INVARIANT_GUARD=PASS")
     print("Scope: ADR-024 presence and libp2p-only recurring replica audit baseline.")
     print("Boundary: this static guard does not prove live peers, replication, or mesh autonomy.")
+    print("Legacy HTTP discovery paths are explicitly tracked as implementation debt, not sovereign discovery.")
     return 0
 
 
