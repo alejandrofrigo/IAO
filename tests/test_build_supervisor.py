@@ -25,6 +25,29 @@ class SupervisorTests(unittest.TestCase):
             self.assertEqual(q.recover_expired(), 1)
             self.assertEqual(q.claim("w2").task_id, task_id)
 
+
+    def test_expired_lease_fences_heartbeat_checkpoint_and_finish(self):
+        with tempfile.TemporaryDirectory() as td:
+            q = Queue(f"{td}/queue.db", lease_seconds=30)
+            task_id, _ = q.enqueue("self_check", {"target": "repo"}, "expired-lease")
+            claimed = q.claim("worker-a")
+            self.assertEqual(claimed.task_id, task_id)
+
+            # Simulate a worker pause beyond its lease without sleeping.
+            with q._lock:
+                q.db.execute(
+                    "UPDATE tasks SET lease_until=? WHERE task_id=?",
+                    (time.time() - 1, task_id),
+                )
+                q.db.commit()
+
+            self.assertFalse(q.heartbeat(task_id, "worker-a"))
+            self.assertFalse(q.checkpoint(task_id, "worker-a", {"phase": "late"}))
+            self.assertFalse(q.finish(task_id, "worker-a", ok=True))
+            self.assertEqual(q.recover_expired(), 1)
+            self.assertEqual(q.claim("worker-b").task_id, task_id)
+            q.db.close()
+
     def test_checkpoint_finish_and_metrics(self):
         with tempfile.TemporaryDirectory() as td:
             q = Queue(f"{td}/queue.db")
