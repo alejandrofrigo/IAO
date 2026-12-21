@@ -194,30 +194,45 @@ class PeerGossipSupervisor:
 
         verified = sum(bool(item["available"]) for item in audits)
         if not peers:
-            outcome = "BLOCKED_HOST_REQUIRED"
+            legacy_outcome = "BLOCKED_HOST_REQUIRED"
         elif not self.audit_cid:
-            outcome = "AUDIT_CID_REQUIRED"
+            legacy_outcome = "AUDIT_CID_REQUIRED"
         elif verified:
-            outcome = "AUDIT_COMPLETED_WITH_VERIFIED_PEERS"
+            legacy_outcome = "AUDIT_COMPLETED_WITH_VERIFIED_PEERS"
         else:
-            outcome = "AUDIT_COMPLETED_NO_VERIFIED_PEERS"
+            legacy_outcome = "AUDIT_COMPLETED_NO_VERIFIED_PEERS"
+        # This worker still uses HTTPS registries and HTTPS gossip. Preserve its
+        # compatibility observations and durable history, but never count them
+        # as sovereign libp2p peers, replicas, or production evidence.
+        outcome = "DECENTRALIZED_PEER_EVIDENCE_PENDING"
         completed = int(time.time() * 1000)
         report = {
-            "protocol": "iaogpt-peer-gossip-supervisor-v1",
+            "protocol": "iaogpt-peer-gossip-supervisor-v2",
             "startedAt": started,
             "completedAt": completed,
             "result": outcome,
-            "discoveredPeers": len(peers),
-            "auditedPeers": len(audits),
-            "verifiedPeers": verified,
-            "gossipSent": gossip_sent,
-            "gossipFailed": gossip_failed,
+            "transport": "LEGACY_HTTPS_COMPATIBILITY_ONLY",
+            "evidenceClass": "NON_SOVEREIGN_COMPATIBILITY_OBSERVATION",
+            "production_gate": False,
+            "legacyHttpsResult": legacy_outcome,
+            "legacyHttpsDiscoveredPeers": len(peers),
+            "legacyHttpsAuditedPeers": len(audits),
+            "legacyHttpsVerifiedPeers": verified,
+            "legacyHttpsGossipSent": gossip_sent,
+            "legacyHttpsGossipFailed": gossip_failed,
+            "discoveredPeers": 0,
+            "auditedPeers": 0,
+            "verifiedPeers": 0,
+            "gossipSent": 0,
+            "gossipFailed": 0,
             "sourceDiagnostics": source_diagnostics,
             "audits": audits,
             "persistence": "sqlite-wal-synchronous-full",
             "evidenceBoundary": (
-                "Only nonce-bound signed audits of independently reachable peers count "
-                "as verified. In-process tests and scheduled CI do not prove external P2P."
+                "HTTPS registry records, HTTPS announcements, HTTPS gossip, and HTTPS "
+                "audits are compatibility observations only. They are never counted as "
+                "sovereign libp2p peers, durable replicas, or production evidence. "
+                "In-process tests and scheduled CI do not prove external P2P."
             ),
         }
         with self._db() as db:
