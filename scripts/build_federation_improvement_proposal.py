@@ -89,10 +89,10 @@ def build_proposal(evidence: dict[str, Any]) -> dict[str, Any]:
 
 def render_markdown(proposal: dict[str, Any]) -> str:
     lines = ["# IAOGPT evidence-driven improvement proposal", "",
-             f"- Decision: \`{proposal['decision']}\`",
-             f"- Fingerprint: \`{proposal['fingerprint']}\`",
-             f"- Source run: \`{proposal['source'].get('run_id', '')}\`",
-             f"- Source SHA: \`{proposal['source'].get('commit_sha', '')}\`",
+             f"- Decision: {proposal['decision']}",
+             f"- Fingerprint: {proposal['fingerprint']}",
+             f"- Source run: {proposal['source'].get('run_id', '')}",
+             f"- Source SHA: {proposal['source'].get('commit_sha', '')}",
              "", "## Observed metrics", ""]
     lines.extend(f"- {key}: **{value}**" for key, value in proposal["metrics"].items())
     lines.extend(["", "## Proposed improvements", ""])
@@ -100,7 +100,7 @@ def render_markdown(proposal: dict[str, Any]) -> str:
         lines.extend([f"### {item['priority']} — {item['title']}", "",
                       f"- Evidence: {item['evidence']}",
                       f"- Recommended change: {item['recommended_change']}",
-                      f"- Key: \`{item['key']}\`", ""])
+                      f"- Key: {item['key']}", ""])
     lines.extend(["## Guardrails", "",
         "This report is a proposal, not a code change or approval. Code review and required CI remain mandatory.",
         "Discovery, transport authentication, and CI success do not prove consent, persistent replication, source-loss recovery, or worldwide autonomy.", ""])
