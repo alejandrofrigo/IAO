@@ -128,6 +128,53 @@ def tcp_candidate_addresses(multiaddrs: Any) -> list[str]:
     return result
 
 
+
+def classify_multiaddr_transport(address: Any) -> str:
+    """Classify an advertised multiaddr without claiming that its transport is dialable."""
+    if (not isinstance(address, str) or not address.startswith("/")
+            or len(address) > 512 or any(ord(char) <= 32 or ord(char) >= 127 for char in address)):
+        return "invalid"
+    parts = set(address.strip("/").split("/"))
+    if "p2p-circuit" in parts:
+        return "circuit_relay"
+    if "onion3" in parts:
+        return "tor_onion"
+    if "quic-v1" in parts or "quic" in parts:
+        return "quic"
+    if "webtransport" in parts:
+        return "webtransport"
+    if "webrtc-direct" in parts:
+        return "webrtc_direct"
+    if "ws" in parts or "wss" in parts:
+        return "websocket"
+    if "tcp" in parts:
+        return "tcp"
+    if "udp" in parts:
+        return "udp_other"
+    return "other"
+
+
+def summarize_transport_addresses(peers: Any) -> dict[str, int]:
+    """Count unique advertised addresses by syntax-level transport family."""
+    counts: dict[str, int] = {}
+    if not isinstance(peers, (list, tuple)):
+        return counts
+    seen: set[str] = set()
+    for peer in peers[:MAX_PEERS]:
+        if not isinstance(peer, dict):
+            continue
+        addresses = peer.get("multiaddrs")
+        if not isinstance(addresses, (list, tuple)):
+            continue
+        for address in addresses[:16]:
+            if not isinstance(address, str) or address in seen:
+                continue
+            seen.add(address)
+            family = classify_multiaddr_transport(address)
+            counts[family] = counts.get(family, 0) + 1
+    return dict(sorted(counts.items()))
+
+
 def _peer_record(peer_id: Any, addrs: Any) -> dict[str, Any] | None:
     try:
         pretty = peer_id.pretty()
@@ -274,6 +321,10 @@ async def discover_peers(
                         for peer_id, candidate in candidates:
                             nursery.start_soon(probe_peer, peer_id, candidate)
 
+    transport_address_counts = summarize_transport_addresses(list(discovered.values()))
+    non_tcp_transport_addresses = sum(
+        count for family, count in transport_address_counts.items() if family != "tcp"
+    )
     result = {
         "status": "DISCOVERY_COMPLETED" if connected else "BOOTSTRAP_UNAVAILABLE",
         "mode": "CLIENT",
@@ -283,6 +334,9 @@ async def discover_peers(
         "authenticated_connections": len(verified_connections) if connected else 0,
         "connection_probe_failures": connection_failures if connected else 0,
         "unsupported_transport_addresses": unsupported_transports if connected else 0,
+        "transport_address_counts": transport_address_counts,
+        "non_tcp_transport_addresses": non_tcp_transport_addresses,
+        "probe_transport_scope": "TCP_ONLY",
         "verified_connections": sorted(
             verified_connections, key=lambda item: (item["peer_id"], item["multiaddr"])
         ) if connected else [],
