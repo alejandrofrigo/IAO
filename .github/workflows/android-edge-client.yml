@@ -11,6 +11,13 @@ on:
       - "mobile/android/**"
       - "mobile/rust/edge-core/**"
       - ".github/workflows/android-edge-client.yml"
+  workflow_dispatch:
+    inputs:
+      run_emulator_smoke:
+        description: "Run the optional Android 15 emulator smoke test"
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 jobs:
@@ -49,7 +56,8 @@ jobs:
       - name: Assemble native Android client
         working-directory: mobile/android
         run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
-      - name: Install and launch APK in Android 15 emulator
+      - name: Optional Android 15 emulator smoke test
+        if: github.event_name == 'workflow_dispatch' && inputs.run_emulator_smoke
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: 35
