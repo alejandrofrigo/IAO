@@ -107,6 +107,8 @@ jobs:
           workflow_review_paths = {
               ".github/workflows/iaogpt-autonomous-self-review.yml",
               ".github/workflows/iaogpt-independent-ai-review.yml",
+          ".github/workflows/android-edge-client.yml",
+          ".github/workflows/rust-mobile-edge-core.yml",
           }
           workflow_findings = []
           for path in sorted(set(paths) & workflow_review_paths):
