@@ -41,7 +41,7 @@ The owner recovery key is supplied only at runtime. It must never be committed, 
 
 The current `iaogpt-edge-node` standalone daemon's documented deployment path is Linux-specific and must not be treated as the mandatory sovereign peer runtime. A supported non-Linux/non-Android runtime and its durable-storage behavior still need independent demonstration.
 
-## Evidence required before this PR is ready to merge
+## Evidence required before independent public-peer recovery is declared
 
 1. A supported non-Linux/non-Android peer runtime is built and exercised without making Linux, Android, a hosted service, GitHub Actions, or a central coordinator mandatory.
 2. Two independently controlled digital endpoints are operated by separate operators, with persistent identities and separately controlled durable storage.
