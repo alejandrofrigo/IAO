@@ -22,8 +22,7 @@
   set("bridge-api", window.IAO_API_BASE
     ? "Origen configurado; disponibilidad operativa no verificada desde esta página."
     : "No conectado (" + apiStatus + ").");
-  window.addEventListener("iaogpt-hostless-ready", event => {
-    const detail = event.detail || {};
+  const applyLocalCapabilities = detail => {
     set("bridge-local", localStatus
       ? localStatus.textContent + (localCount ? " · elementos locales: " + localCount.textContent : "")
       : "Almacenamiento local inicializado.");
@@ -33,11 +32,24 @@
     set("bridge-webrtc", detail.webRtcAvailable
       ? "Compatible; no hay conexión remota acreditada."
       : "No compatible en este navegador.");
-  });
+  };
+  if (window.IAOGPTHostlessNodeCapabilities) {
+    applyLocalCapabilities(window.IAOGPTHostlessNodeCapabilities);
+  } else {
+    window.addEventListener("iaogpt-hostless-ready", event => {
+      applyLocalCapabilities(event.detail || {});
+    }, { once: true });
+  }
   if (localStatus && "MutationObserver" in window) {
     new MutationObserver(() => {
       set("bridge-local", localStatus.textContent +
         (localCount ? " · elementos locales: " + localCount.textContent : ""));
     }).observe(localStatus, { childList: true, characterData: true, subtree: true });
+  }
+  if (localCount && "MutationObserver" in window) {
+    new MutationObserver(() => {
+      if (localStatus) set("bridge-local", localStatus.textContent +
+        " · elementos locales: " + localCount.textContent);
+    }).observe(localCount, { childList: true, characterData: true, subtree: true });
   }
 })();
