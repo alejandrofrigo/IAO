@@ -151,8 +151,8 @@ class Queue:
         now = time.time()
         with self._lock:
             cur = self.db.execute(
-                "UPDATE tasks SET lease_until=?,updated_at=? WHERE task_id=? AND status='running' AND lease_owner=?",
-                (now + self.lease_seconds, now, task_id, owner),
+                "UPDATE tasks SET lease_until=?,updated_at=? WHERE task_id=? AND status='running' AND lease_owner=? AND lease_until IS NOT NULL AND lease_until>=?",
+                (now + self.lease_seconds, now, task_id, owner, now),
             )
             self.db.commit()
             return cur.rowcount == 1
@@ -160,8 +160,8 @@ class Queue:
     def checkpoint(self, task_id: str, owner: str, value: dict[str, Any]) -> bool:
         with self._lock:
             cur = self.db.execute(
-                "UPDATE tasks SET checkpoint=?,updated_at=? WHERE task_id=? AND status='running' AND lease_owner=?",
-                (json.dumps(value, sort_keys=True), time.time(), task_id, owner),
+                "UPDATE tasks SET checkpoint=?,updated_at=? WHERE task_id=? AND status='running' AND lease_owner=? AND lease_until IS NOT NULL AND lease_until>=?",
+                (json.dumps(value, sort_keys=True), time.time(), task_id, owner, time.time()),
             )
             self.db.commit()
             if cur.rowcount:
@@ -172,8 +172,8 @@ class Queue:
         with self._lock:
             cur = self.db.execute(
                 "UPDATE tasks SET status=?,lease_owner=NULL,lease_until=NULL,updated_at=?,last_error=? "
-                "WHERE task_id=? AND status='running' AND lease_owner=?",
-                ("done" if ok else "failed", time.time(), error[:500] if error else None, task_id, owner),
+                "WHERE task_id=? AND status='running' AND lease_owner=? AND lease_until IS NOT NULL AND lease_until>=?",
+                ("done" if ok else "failed", time.time(), error[:500] if error else None, task_id, owner, time.time()),
             )
             self.db.commit()
             if cur.rowcount:
