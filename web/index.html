@@ -55,6 +55,19 @@ button:disabled{opacity:.5}
 <button id="hostless-add" type="button">Guardar y anunciar a otras pestañas</button>
 <small>Alcance actual: persistencia en este navegador e intercambio entre pestañas del mismo origen. No ejecuta inferencia IA ni ofrece cómputo 24/7; la conexión WebRTC entre dispositivos y el consenso remoto requieren una capa P2P adicional.</small>
 </section>
+<section class="panel" id="deployment-bridge">
+<h2>Estado de integración y red digital</h2>
+<p>Este panel conecta la interfaz pública con los módulos locales que ya carga esta publicación. Distingue capacidades disponibles de conexiones y réplicas realmente verificadas.</p>
+<ul>
+<li><strong>Almacenamiento local:</strong> <span id="bridge-local">Comprobando…</span></li>
+<li><strong>Intercambio entre pestañas:</strong> <span id="bridge-tabs">Comprobando…</span></li>
+<li><strong>WebRTC en este navegador:</strong> <span id="bridge-webrtc">Comprobando…</span></li>
+<li><strong>Transporte P2P autenticado:</strong> <span id="bridge-p2p">Código disponible; sesión no iniciada.</span></li>
+<li><strong>Réplicas independientes:</strong> <span id="bridge-replicas">Sin recibos remotos verificados.</span></li>
+<li><strong>API persistente:</strong> <span id="bridge-api">Comprobando…</span></li>
+</ul>
+<p class="muted" id="bridge-disclosure">La cola local y el intercambio entre pestañas no son una red mundial. La compatibilidad WebRTC no demuestra conectividad. La replicación exige pares independientes, consentimiento y recibos firmados; la recuperación desde la fuente desconectada sigue siendo una prueba separada.</p>
+</section>
 <section class="panel">
 <div id="messages" aria-live="polite"></div>
 <label for="agent-profile" id="agent-profile-label" hidden>Agente IAO (solo operador con teléfono autorizado)</label>
@@ -315,5 +328,6 @@ button:disabled{opacity:.5}
 </script>
 <script src="./device-authority.js" defer></script>
 <script src="./operator-identity.js" defer></script>
+<script src="./deployment-bridge-status.js" defer></script>
 </body>
 </html>
