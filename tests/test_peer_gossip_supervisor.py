@@ -88,12 +88,19 @@ def test_supervisor_writes_durable_audit_history_and_report(tmp_path, monkeypatc
     )
 
     report = supervisor.run_once()
-    assert report["result"] == "AUDIT_COMPLETED_WITH_VERIFIED_PEERS"
-    assert report["discoveredPeers"] == 2
-    assert report["auditedPeers"] == report["verifiedPeers"] == 2
-    assert report["gossipSent"] == 2
+    assert report["result"] == "DECENTRALIZED_PEER_EVIDENCE_PENDING"
+    assert report["transport"] == "LEGACY_HTTPS_COMPATIBILITY_ONLY"
+    assert report["evidenceClass"] == "NON_SOVEREIGN_COMPATIBILITY_OBSERVATION"
+    assert report["production_gate"] is False
+    assert report["discoveredPeers"] == 0
+    assert report["auditedPeers"] == report["verifiedPeers"] == 0
+    assert report["gossipSent"] == 0
+    assert report["legacyHttpsDiscoveredPeers"] == 2
+    assert report["legacyHttpsAuditedPeers"] == report["legacyHttpsVerifiedPeers"] == 2
+    assert report["legacyHttpsGossipSent"] == 2
     saved = json.loads(supervisor.report_path.read_text(encoding="utf-8"))
-    assert saved["verifiedPeers"] == 2
+    assert saved["verifiedPeers"] == 0
+    assert saved["legacyHttpsVerifiedPeers"] == 2
 
     with supervisor._db() as db:
         assert db.execute("SELECT COUNT(*) FROM peers").fetchone()[0] == 2
@@ -104,6 +111,8 @@ def test_supervisor_writes_durable_audit_history_and_report(tmp_path, monkeypatc
 def test_supervisor_keeps_blocked_state_without_external_hosts(tmp_path):
     supervisor = PeerGossipSupervisor(tmp_path, {}, audit_cid="")
     report = supervisor.run_once()
-    assert report["result"] == "BLOCKED_HOST_REQUIRED"
+    assert report["result"] == "DECENTRALIZED_PEER_EVIDENCE_PENDING"
+    assert report["legacyHttpsResult"] == "BLOCKED_HOST_REQUIRED"
     assert report["discoveredPeers"] == 0
     assert report["verifiedPeers"] == 0
+    assert report["transport"] == "LEGACY_HTTPS_COMPATIBILITY_ONLY"
