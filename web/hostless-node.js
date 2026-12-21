@@ -129,9 +129,12 @@
       navigator.serviceWorker.register("./iao-sw.js").catch(() => {});
     }
     await refresh();
+    window.IAOGPTHostlessNodeCapabilities = {
+      nodeId, indexedDb: true, broadcastChannel: Boolean(channel),
+      webRtcAvailable: "RTCPeerConnection" in window
+    };
     window.dispatchEvent(new CustomEvent("iaogpt-hostless-ready", {
-      detail: { nodeId, indexedDb: true, broadcastChannel: Boolean(channel),
-        webRtcAvailable: "RTCPeerConnection" in window }
+      detail: window.IAOGPTHostlessNodeCapabilities
     }));
   }).catch(error => {
     statusEl.textContent = "Modo local no disponible: " + error.message;
