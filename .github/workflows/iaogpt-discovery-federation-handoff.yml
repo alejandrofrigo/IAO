@@ -45,9 +45,9 @@ jobs:
       - name: Build a deterministic improvement proposal from observed metrics
         if: success() && github.event.workflow_run.conclusion == 'success'
         run: |
-          python scripts/build_federation_improvement_proposal.py \\
-            --input artifacts/federation-evidence-inbox.json \\
-            --json-output artifacts/improvement-proposal/proposal.json \\
+          python scripts/build_federation_improvement_proposal.py \
+            --input artifacts/federation-evidence-inbox.json \
+            --json-output artifacts/improvement-proposal/proposal.json \
             --markdown-output artifacts/improvement-proposal/proposal.md
       - name: Publish successful discovery evidence to the persistent peer feed
         if: success() && github.event.workflow_run.conclusion == 'success'
@@ -97,9 +97,9 @@ jobs:
           proposal_dir = Path("evidence-feed/proposals")
           proposal_dir.mkdir(parents=True, exist_ok=True)
           run_id = os.environ["SOURCE_RUN_ID"]
-          (proposal_dir / (run_id + ".json")).write_text(json.dumps(proposal, sort_keys=True, indent=2) + "\\n")
+          (proposal_dir / (run_id + ".json")).write_text(json.dumps(proposal, sort_keys=True, indent=2) + "\n")
           (proposal_dir / (run_id + ".md")).write_text(Path("artifacts/improvement-proposal/proposal.md").read_text())
-          Path("evidence-feed/latest-proposal.json").write_text(json.dumps(proposal, sort_keys=True, indent=2) + "\\n")
+          Path("evidence-feed/latest-proposal.json").write_text(json.dumps(proposal, sort_keys=True, indent=2) + "\n")
           PY
           cd evidence-feed
           git config user.name "github-actions[bot]"
