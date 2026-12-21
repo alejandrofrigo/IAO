@@ -26,6 +26,26 @@ MAX_PEERS = 250
 CONNECT_TIMEOUT = 8.0
 DISCOVERY_TIMEOUT = 30.0
 
+DEFAULT_BOOTSTRAP_PEER_IDS = {
+    address.rsplit("/p2p/", 1)[1]
+    for address in DEFAULT_BOOTSTRAP
+    if "/p2p/" in address
+}
+
+
+def is_default_bootstrap_peer(peer_id: Any) -> bool:
+    """Identify public first-contact peers that must not count as recovery peers."""
+    return isinstance(peer_id, str) and peer_id in DEFAULT_BOOTSTRAP_PEER_IDS
+
+
+def bootstrap_fallback_addresses(
+    persisted_peer_connections: int, addresses: Any
+) -> list[str]:
+    """Return bootstrap addresses only when no known independent peer reconnects."""
+    if persisted_peer_connections > 0:
+        return []
+    return list(addresses) if isinstance(addresses, (list, tuple)) else []
+
 
 def _secure_identity_file(path: str | Path) -> None:
     """Enforce private permissions without following a symlink."""
@@ -242,23 +262,46 @@ async def discover_peers(
 
 
     addresses = _validate_bootstrap(bootstrap_addrs)
-    if not addresses:
-        return {"status": "NO_VALID_BOOTSTRAP_PEERS", "peers": []}
+    persisted_peers = [
+        record for record in load_persisted_peers(state_dir=state)
+        if not is_default_bootstrap_peer(record["peer_id"])
+    ]
 
     host = new_host(key_pair=key_pair)
     discovered: dict[str, dict[str, Any]] = {}
-    connected = 0
+    persisted_connected = 0
+    bootstrap_connected = 0
     async with host.run(listen_addrs=[]):
-        for address in addresses:
-            try:
-                peer_info = info_from_p2p_addr(Multiaddr(address))
-                host.get_peerstore().add_addrs(peer_info.peer_id, peer_info.addrs, 3600)
-                with trio.fail_after(CONNECT_TIMEOUT):
-                    await host.connect(peer_info)
-                connected += 1
-            except Exception:
-                continue
+        # Recover from locally persisted non-bootstrap peers before any
+        # first-contact infrastructure is considered.
+        for record in persisted_peers:
+            for address in record["multiaddrs"]:
+                try:
+                    peer_info = info_from_p2p_addr(Multiaddr(address))
+                    if peer_info.peer_id.pretty() != record["peer_id"]:
+                        continue
+                    host.get_peerstore().add_addrs(peer_info.peer_id, peer_info.addrs, 3600)
+                    with trio.fail_after(CONNECT_TIMEOUT):
+                        await host.connect(peer_info)
+                    persisted_connected += 1
+                    break
+                except Exception:
+                    continue
 
+        # Bootstrap is a fallback, not a permanent dependency.
+        fallback_addresses = bootstrap_fallback_addresses(persisted_connected, addresses)
+        if fallback_addresses:
+            for address in fallback_addresses:
+                try:
+                    peer_info = info_from_p2p_addr(Multiaddr(address))
+                    host.get_peerstore().add_addrs(peer_info.peer_id, peer_info.addrs, 3600)
+                    with trio.fail_after(CONNECT_TIMEOUT):
+                        await host.connect(peer_info)
+                    bootstrap_connected += 1
+                except Exception:
+                    continue
+
+        connected = persisted_connected + bootstrap_connected
         if connected:
             dht = KadDHT(host, DHTMode.CLIENT, enable_random_walk=True)
             with trio.fail_after(timeout):
@@ -328,7 +371,14 @@ async def discover_peers(
     result = {
         "status": "DISCOVERY_COMPLETED" if connected else "BOOTSTRAP_UNAVAILABLE",
         "mode": "CLIENT",
-        "connected_bootstrappers": connected,
+        "connected_bootstrappers": bootstrap_connected,
+        "persisted_peer_connections": persisted_connected,
+        "bootstrap_attempted": bool(fallback_addresses),
+        "bootstrap_mode": (
+            "PEER_RECOVERY" if persisted_connected
+            else "FIRST_CONTACT" if bootstrap_connected
+            else "NO_PEER_PATH"
+        ),
         "routing_peers_discovered": len(discovered),
         "connection_probe_attempted": len(candidates) if connected else 0,
         "authenticated_connections": len(verified_connections) if connected else 0,

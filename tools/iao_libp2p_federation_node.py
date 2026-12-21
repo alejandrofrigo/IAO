@@ -16,7 +16,6 @@ if str(ROOT) not in sys.path:
 
 from omega.federation_identity import load_or_create_key, public_identity  # noqa: E402
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
-from omega.federation_evidence_feed import import_public_feed  # noqa: E402
 from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
 from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
@@ -28,6 +27,8 @@ from omega.libp2p_discovery import (  # noqa: E402
     _peer_record,
     persist_discovered_peers,
     load_persisted_peers,
+    is_default_bootstrap_peer,
+    bootstrap_fallback_addresses,
 )
 from omega.dht_record_store import (  # noqa: E402
     DurableDHTRecordStore,
@@ -63,7 +64,6 @@ CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "tru
 EDGE_ADMISSION_OPT_IN = os.environ.get("IAO_EDGE_ADMISSION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 EDGE_REPLICATION_OPT_IN = os.environ.get("IAO_EDGE_REPLICATION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 PEER_INSTALL_OPT_IN = os.environ.get("IAO_PEER_INSTALL_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
-
 
 def _bootstrap_addresses_from_env(raw: str | None = None) -> list[str]:
     """Merge operator-supplied bootstrap peers with public defaults safely.
@@ -277,8 +277,12 @@ async def _run():
     )
 
     bootstrap_connected = 0
-    persisted_peers = load_persisted_peers(state_dir=p2p_state)
+    persisted_peers = [
+        record for record in load_persisted_peers(state_dir=p2p_state)
+        if not is_default_bootstrap_peer(record["peer_id"])
+    ]
     persisted_peer_connected = 0
+    bootstrap_attempted = False
     verified = {}
     failed = {}
     handshake_cursor = 0
@@ -301,16 +305,23 @@ async def _run():
                     break
                 except Exception:
                     continue
-        bootstrap_addresses = _bootstrap_addresses_from_env()
-        for address in bootstrap_addresses:
-            try:
-                info = info_from_p2p_addr(Multiaddr(address))
-                host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
-                with trio.fail_after(10):
-                    await host.connect(info)
-                bootstrap_connected += 1
-            except Exception:
-                continue
+        # Known non-bootstrap peers are the normal restart path. Public
+        # bootstrap nodes are contacted only on first contact or when every
+        # persisted independent peer is unreachable.
+        fallback_addresses = bootstrap_fallback_addresses(
+            persisted_peer_connected, _bootstrap_addresses_from_env()
+        )
+        bootstrap_attempted = bool(fallback_addresses)
+        if fallback_addresses:
+            for address in fallback_addresses:
+                try:
+                    info = info_from_p2p_addr(Multiaddr(address))
+                    host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
+                    with trio.fail_after(10):
+                        await host.connect(info)
+                    bootstrap_connected += 1
+                except Exception:
+                    continue
 
         # py-libp2p 0.8.2 persistent value/provider stores survive process and
         # host restarts; the state volume is owned by this independent peer.
@@ -377,26 +388,13 @@ async def _run():
                 # queues bounded signed-handshake attempts but never enrolls
                 # peers or grants capabilities.
                 evidence_inbox.observe(discovery_records)
-                # Import GitHub-cycle observations into this persistent inbox.
-                # They remain candidates; local consent and the signed libp2p
-                # handshake below are still mandatory for protocol verification.
-                # GitHub's evidence feed is an optional migration bridge only.
-                # Native public-DHT discovery and signed peer-to-peer gossip run
-                # independently; no central URL is contacted unless explicitly
-                # configured by the operator.
-                feed_url = os.environ.get("IAO_FEDERATION_EVIDENCE_FEED_URL", "").strip()
-                try:
-                    feed_result = import_public_feed(
-                        evidence_inbox,
-                        state_root / "federation" / "evidence-feed.cursor",
-                        url=feed_url or None,
-                    )
-                except Exception as exc:
-                    feed_result = {
-                        "status": "FEED_IMPORT_UNAVAILABLE",
-                        "reason": f"{type(exc).__name__}:{exc}"[:160],
-                        "observed": 0,
-                    }
+                # Native peer discovery and signed peer-to-peer gossip are the
+                # sole runtime observation path. GitHub Actions artifacts and
+                # feeds are deliberately not consulted by this federation node.
+                feed_result = {
+                    "status": "DISABLED_NO_CENTRAL_FEED",
+                    "observed": 0,
+                }
                 _prune_expired_verifications(verified)
                 cycle_verified = 0
                 cycle_failed = 0
@@ -720,6 +718,12 @@ async def _run():
                         "records_republished_this_cycle": republished_this_cycle,
                     },
                     "bootstrap_connected": bootstrap_connected,
+                    "bootstrap_attempted": bootstrap_attempted,
+                    "bootstrap_mode": (
+                        "PEER_RECOVERY" if persisted_peer_connected
+                        else "FIRST_CONTACT" if bootstrap_connected
+                        else "NO_PEER_PATH"
+                    ),
                     "persisted_peer_records": len(persisted_peers),
                     "persisted_peer_connections": persisted_peer_connected,
                     "dht_protocol": IAOGPT_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
