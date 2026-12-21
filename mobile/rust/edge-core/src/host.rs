@@ -536,6 +536,46 @@ impl EdgeNode {
         Ok(receipt_json)
     }
 
+    /// Fetch and content-address-verify a publisher-signed manifest from an authenticated peer.
+    pub fn fetch_manifest_from_peer(
+        &self,
+        peer_id: String,
+        manifest_id: String,
+    ) -> Result<String, EdgeNodeError> {
+        if !is_lower_hex_string(&manifest_id, 64) {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let request = serde_json::json!({
+            "type":"edge.manifest.fetch","manifest_id":manifest_id
+        });
+        let envelope: serde_json::Value =
+            serde_json::from_str(&self.request_peer(peer_id.clone(), request.to_string())?)
+                .map_err(|_| EdgeNodeError::DialFailed)?;
+        if envelope.get("peer_id").and_then(|v| v.as_str()) != Some(peer_id.as_str()) {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let response = envelope.get("response").ok_or(EdgeNodeError::DialFailed)?;
+        if response.get("type").and_then(|v| v.as_str()) != Some("edge.manifest.data")
+            || response.get("manifest_id").and_then(|v| v.as_str()) != Some(manifest_id.as_str())
+        {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        let manifest = response.get("manifest").ok_or(EdgeNodeError::DialFailed)?;
+        let mut unsigned = manifest.clone();
+        unsigned
+            .as_object_mut()
+            .ok_or(EdgeNodeError::DialFailed)?
+            .remove("signature")
+            .ok_or(EdgeNodeError::DialFailed)?;
+        let canonical = serde_json::to_vec(&unsigned).map_err(|_| EdgeNodeError::DialFailed)?;
+        use sha2::{Digest, Sha256};
+        let actual_id = format!("{:x}", Sha256::digest(&canonical));
+        if actual_id != manifest_id {
+            return Err(EdgeNodeError::DialFailed);
+        }
+        serde_json::to_string(manifest).map_err(|_| EdgeNodeError::DialFailed)
+    }
+
     pub fn fetch_shard_from_peer(
         &self,
         peer_id: String,
@@ -657,6 +697,12 @@ fn handle_edge_request(
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
+        let storage_config = storage.lock().ok().and_then(|guard| guard.clone());
+        let storage_consent = storage_config.is_some();
+        let storage_bytes = storage_config
+            .as_ref()
+            .map(|config| config.offered_bytes)
+            .unwrap_or(0);
         let descriptor = crate::self_certifying::create_self_signed_peer_descriptor(
             identity_seed.to_vec(),
             network_id.to_owned(),
@@ -665,8 +711,8 @@ fn handle_edge_request(
             now + 300,
             nonce.to_owned(),
             true,
-            false,
-            0,
+            storage_consent,
+            storage_bytes,
         );
         return match descriptor {
             Ok(descriptor) => {
@@ -805,6 +851,26 @@ fn handle_edge_request(
                     .collect(),
             );
             serde_json::json!({"type":"edge.shard.receipt","status":"AVAILABLE","receipt":receipt})
+        }
+        Some("edge.manifest.fetch") => {
+            let Some(manifest_id) = request.get("manifest_id").and_then(|v| v.as_str()) else {
+                return serde_json::json!({"type":"error","code":"EDGE_MANIFEST_ID_REQUIRED"});
+            };
+            match store.get_manifest(manifest_id) {
+                Ok(manifest_json) => {
+                    match serde_json::from_str::<serde_json::Value>(&manifest_json) {
+                        Ok(manifest) => serde_json::json!({
+                            "type":"edge.manifest.data","manifest_id":manifest_id,"manifest":manifest
+                        }),
+                        Err(_) => {
+                            serde_json::json!({"type":"error","code":"EDGE_MANIFEST_INVALID"})
+                        }
+                    }
+                }
+                Err(_) => {
+                    serde_json::json!({"type":"error","code":"EDGE_MANIFEST_NOT_FOUND_OR_INVALID"})
+                }
+            }
         }
         Some("edge.shard.fetch") => {
             let (Some(manifest_id), Some(index)) = (

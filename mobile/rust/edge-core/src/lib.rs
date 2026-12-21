@@ -3,16 +3,20 @@ uniffi::setup_scaffolding!();
 mod dht_record_store;
 mod host;
 mod protocol;
+mod recovery;
 mod self_certifying;
 mod shard_store;
 
 pub use host::{EdgeNode, EdgeNodeError, EdgeNodeStatus};
+pub use recovery::{
+    recover_content_from_signed_manifest, unwrap_content_key, wrap_content_key, RecoveryEnvelope,
+};
 pub use self_certifying::{
     create_self_signed_peer_descriptor, derive_mesh_network_id, verify_self_signed_peer_descriptor,
     PeerAdmissionError,
 };
 
-/// Hard protocol limits shared by Android edge clients and standalone federation nodes.
+/// Hard protocol limits shared by digital edge clients and federation peers.
 pub const MAX_DEVICE_STORAGE_BYTES: u64 = 500_000;
 pub const MAX_FRAME_BYTES: usize = 1_048_576;
 
@@ -43,7 +47,6 @@ pub fn encode_protocol_frame(json_document: String) -> Result<Vec<u8>, EdgeCoreE
     if !parsed.is_object() {
         return Err(EdgeCoreError::FrameJsonInvalid);
     }
-
     let mut frame = Vec::with_capacity(body.len() + 4);
     frame.extend_from_slice(&(body.len() as u32).to_be_bytes());
     frame.extend_from_slice(body);
@@ -68,7 +71,7 @@ pub fn decode_protocol_frame(frame: Vec<u8>) -> Result<String, EdgeCoreError> {
     Ok(body.to_owned())
 }
 
-/// Enforce the device-wide 500,000-byte ceiling and the owner's signed offer.
+/// Enforce the device-wide storage ceiling and the owner's signed offer.
 #[uniffi::export]
 pub fn reserve_storage_bytes(
     current_bytes: u64,
@@ -89,9 +92,7 @@ pub fn reserve_storage_bytes(
     Ok(current_bytes + incoming_bytes)
 }
 
-/// Verify the Python-compatible Ed25519 replica receipt before treating a
-/// ciphertext fragment as replicated. The expected peer key comes from the
-/// independently authenticated libp2p attestation, not from the receipt.
+/// Verify a replica receipt against the independently authenticated peer identity.
 #[uniffi::export]
 pub fn verify_replica_receipt(
     receipt_json: String,
@@ -150,7 +151,6 @@ pub fn verify_replica_receipt(
     let Ok(signature) = Signature::from_slice(&signature_bytes) else {
         return false;
     };
-
     let mut protobuf_public_key = vec![0x08, 0x01, 0x12, 0x20];
     protobuf_public_key.extend_from_slice(&public_array);
     let Ok(libp2p_public_key) =
@@ -158,8 +158,7 @@ pub fn verify_replica_receipt(
     else {
         return false;
     };
-    let derived_peer_id = libp2p_public_key.to_peer_id().to_string();
-    if derived_peer_id != expected_peer_id {
+    if libp2p_public_key.to_peer_id().to_string() != expected_peer_id {
         return false;
     }
     if object.get("schema").and_then(|v| v.as_str()) != Some("iaogpt-edge-replica-receipt")
@@ -172,14 +171,13 @@ pub fn verify_replica_receipt(
         || object.get("stored_at").and_then(|v| v.as_i64()).is_none()
         || !is_lower_hex(&expected_manifest_id, 64)
         || !is_lower_hex(&expected_shard_sha256, 64)
+        || expected_peer_id.is_empty()
         || !expected_peer_id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b':' || b == b'_' || b == b'-')
-        || expected_peer_id.is_empty()
     {
         return false;
     }
-
     object.remove("signature");
     let Ok(canonical) = serde_json::to_vec(&receipt) else {
         return false;
@@ -198,7 +196,6 @@ fn decode_hex(value: &str) -> Result<Vec<u8>, ()> {
         .map(|index| u8::from_str_radix(&value[index..index + 2], 16).map_err(|_| ()))
         .collect()
 }
-
 fn is_lower_hex(value: &str, length: usize) -> bool {
     value.len() == length
         && value
@@ -228,14 +225,9 @@ mod tests {
         let manifest_id = "a".repeat(64);
         let shard_hash = "b".repeat(64);
         let body = serde_json::json!({
-            "schema": "iaogpt-edge-replica-receipt",
-            "version": 1,
-            "manifest_id": manifest_id,
-            "shard_index": 2,
-            "shard_sha256": shard_hash,
-            "peer_id": peer_id,
-            "public_key": public_hex,
-            "stored_at": 1_800_000_000i64
+            "schema":"iaogpt-edge-replica-receipt","version":1,"manifest_id":manifest_id,
+            "shard_index":2,"shard_sha256":shard_hash,"peer_id":peer_id,
+            "public_key":public_hex,"stored_at":1_800_000_000i64
         });
         let canonical = serde_json::to_vec(&body).unwrap();
         let mut message = b"IAOGPT_EDGE_REPLICA_RECEIPT_V1\0".to_vec();
@@ -268,14 +260,13 @@ mod tests {
         ));
         let mut wrong_seed = [20u8; 32];
         let wrong_keypair = libp2p::identity::Keypair::ed25519_from_bytes(&mut wrong_seed).unwrap();
-        let wrong_peer_id = wrong_keypair.public().to_peer_id().to_string();
         assert!(!verify_replica_receipt(
             encoded.clone(),
             public_hex.clone(),
             "a".repeat(64),
             2,
             shard_hash.clone(),
-            wrong_peer_id
+            wrong_keypair.public().to_peer_id().to_string()
         ));
         receipt["shard_sha256"] = serde_json::Value::String("c".repeat(64));
         assert!(!verify_replica_receipt(
