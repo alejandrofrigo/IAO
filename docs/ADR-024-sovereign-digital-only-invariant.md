@@ -27,7 +27,7 @@ This list does not prohibit using ordinary developer tooling to edit, test, dist
 ## 3. Permitted decentralized execution model
 
 - Production participants are independently controlled digital endpoints that opt into the relevant network and resource permissions.
-- The supported mobile participation path remains Android unless a separate cross-platform decision is accepted. Android devices are endpoint peers, not centrally managed hosts.
+- No operating system or device class is mandatory. Android, iOS, Windows, macOS, Linux, browser-capable devices and other compatible digital endpoints may participate when their implementation satisfies the same protocol and security contracts. Android is one optional endpoint, never the reference architecture or a prerequisite.
 - Each peer owns its persistent identity, local policy, state and revocation controls.
 - Peers communicate using the native libp2p federation protocol with authenticated transport, application identity binding, signed fresh challenges, explicit consent and bounded capabilities.
 - Discovery records, bootstrap hints, relays and DHT entries are replaceable untrusted routing hints. None grants membership, authority or capabilities.
@@ -61,6 +61,19 @@ Unit tests, loopback tests, DHT discovery, build artifacts and ephemeral CI are 
 
 Any code, workflow, dependency, deployment recipe or PR that introduces a prohibited production dependency must be rejected or isolated from the sovereign runtime. Do not stop or reconfigure existing recurring work merely to apply this decision. New work must be additive, tested on its own branch, and integrated only after required checks pass.
 
-## 7. Current status
+## 7. Permanent cross-platform and transport requirements
+
+- “Digital” describes the complete system boundary: identity, trust, discovery, communication, storage, computation, task coordination, governance, audit and recovery are software-defined and cryptographically verifiable.
+- “Decentralized” means no single peer, operator, organization, network service, software vendor, operating system, hosting provider or repository is required for normal operation or recovery.
+- No OS-specific path, filesystem layout, process manager, package manager, background-service API or hardware feature may be a mandatory prerequisite. Platform adapters are optional implementations of a shared protocol contract.
+- Every discovery and transport implementation must declare whether it is native peer-to-peer, a replaceable routing hint, or a legacy/compatibility adapter. HTTPS repository search, a hosted API, static manifest host or CI workflow is never peer discovery authority and never proves peer reachability.
+- Legacy centralized/HTTP paths must be isolated behind explicit opt-in compatibility boundaries, excluded from sovereign trust and recovery decisions, and progressively removed from sovereign execution paths. They must not silently become fallback authorities when native P2P is unavailable.
+- Existing recurring work must not be stopped to perform this migration. New implementation and qualification work is additive; each change must preserve existing workflow concurrency and must not introduce cancel-in-progress true for ongoing cycles.
+
+## 8. Known implementation debt (not sovereignty evidence)
+
+The current repository still contains legacy HTTP-based discovery paths, including omega/federation_discovery.py (GitHub repository search and raw-content manifest fetch) and omega/peer_gossip_supervisor.py (HTTPS announcement/discovery adapters). Their presence means the repository has not yet completed the invariant at runtime. They are not acceptable evidence of sovereign peer discovery, and must be replaced or isolated by independently operating native peer-to-peer discovery and signed peer exchange. This ADR does not claim those paths have already been removed.
+
+## 9. Current status
 
 This ADR establishes the single governing architectural constraint. It does not claim that the independent mesh is already operational. The next implementation priority is to complete and qualify native libp2p peer-to-peer replica auditing and recovery on independently controlled digital endpoints, then prove the same mesh continues without GitHub.
