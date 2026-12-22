@@ -24,6 +24,7 @@ from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E40
 from omega.federation_cycle_evidence import evaluate_federation_cycle_evidence  # noqa: E402
 from omega.independent_peer_recovery import IndependentRecoveryProofStore  # noqa: E402
 from omega.independent_peer_recovery_transport import register_recovery_protocol  # noqa: E402
+from omega.independent_recovery_cycle import run_independent_recovery_cycle  # noqa: E402
 from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
 from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
@@ -723,6 +724,36 @@ async def _run():
                                 replication_degraded += 1
                         except Exception:
                             replication_degraded += 1
+                # Autonomous recovery runs as a bounded subtask inside each
+                # existing native federation cycle. It does not alter the
+                # cycle interval, process lifecycle, or GitHub Actions.
+                recovery_cycle = {
+                    "enabled": False,
+                    "status": "DISABLED_LOCAL_CONSENT_OR_STORAGE_REQUIRED",
+                    "source_loss_observations": 0,
+                    "recovery_attempts": 0,
+                    "recovered_shards_persisted": 0,
+                    "failures": 0,
+                    "blocked": [],
+                }
+                if CONSENT and replication_registry is not None:
+                    try:
+                        recovery_cycle = await run_independent_recovery_cycle(
+                            host, app_key, sovereign_ledger, replication_registry,
+                            recovery_proof_store, verified, discovered,
+                            requester_peer_id=str(host.get_id()),
+                            consent=CONSENT, max_manifests=4, max_attempts=2,
+                        )
+                    except Exception as recovery_error:
+                        # Recovery is isolated: a failed subtask never terminates
+                        # discovery, messaging, replication, or the next cycle.
+                        recovery_cycle["status"] = "RECOVERY_SUBTASK_FAILED"
+                        recovery_cycle["failures"] = (
+                            int(recovery_cycle.get("failures", 0)) + 1
+                        )
+                        recovery_cycle["last_error"] = (
+                            f"{type(recovery_error).__name__}:{recovery_error}"[:160]
+                        )
                 onion_file = Path(os.environ.get(
                     "IAO_TOR_ONION_HOSTNAME_FILE",
                     str(p2p_state / "tor-onion-hostname"),
@@ -860,12 +891,18 @@ async def _run():
                     "edge_replication_database": str(state_root / "federation" / "edge-replicas" / "replicas.sqlite3") if replication_registry is not None else None,
                     "edge_replication_signer_trust_count": len(replication_registry.signer_trust) if replication_registry is not None else 0,
                     "independent_recovery": {
+                        "cycle": recovery_cycle,
                         "protocol": "/iao/sovereign/recovery/1.0.0",
                         "transport_registered": bool(CONSENT and replication_registry is not None),
                         "requires_local_consent": True,
                         "requires_admitted_peer_capability": "edge.shard.fetch",
                         "verified_proofs_persisted": recovery_proof_store.verified_count(),
-                        "automatic_source_loss_probe": False,
+                        "automatic_source_loss_probe": bool(CONSENT and replication_registry is not None),
+                        "automatic_cycle_invocation": bool(recovery_cycle.get("enabled")),
+                        "source_loss_observations_this_cycle": recovery_cycle.get("source_loss_observations", 0),
+                        "recovery_attempts_this_cycle": recovery_cycle.get("recovery_attempts", 0),
+                        "recovered_shards_persisted_this_cycle": recovery_cycle.get("recovered_shards_persisted", 0),
+                        "cycle_status": recovery_cycle.get("status"),
                     },
                     "replication_jobs_pending": replication_pending,
                     "replication_jobs_completed_this_cycle": replication_completed,
