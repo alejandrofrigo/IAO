@@ -357,9 +357,24 @@ def test_authenticated_libp2p_stream_stores_and_fetches_opaque_shard(tmp_path, m
         def get_id(self):
             return local_peer
 
+    from omega.sovereign_peer_cycle import (
+        SovereignPeerLedger, create_consent_acceptance, create_consent_offer,
+    )
+    sovereign_ledger = SovereignPeerLedger(tmp_path / "sovereign-peer-ledger.sqlite3")
+    offer = create_consent_offer(
+        remote_key, sender_peer_id=remote_peer, recipient_peer_id=local_peer,
+        capabilities=["edge.shard.store", "edge.shard.fetch"],
+    )
+    acceptance = create_consent_acceptance(
+        local_key, offer, responder_peer_id=local_peer,
+    )
+    sovereign_ledger.admit(
+        offer, acceptance, local_peer_id=local_peer, remote_peer_id=remote_peer,
+    )
     handler = make_stream_handler(
         Host(), local_key, ["edge.shard.store", "edge.shard.fetch"],
         consent=True, replication_registry=registry,
+        sovereign_ledger=sovereign_ledger,
     )
     store_stream = Stream({
         "type": "edge.shard.store", "manifest": manifest, "shard_index": 0,
