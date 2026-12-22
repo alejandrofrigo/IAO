@@ -104,7 +104,8 @@ class FederationEvidenceInbox:
                 FROM peer_evidence
                 WHERE status IN ('DISCOVERED_UNVERIFIED', 'RETRYABLE_FAILURE')
                   AND next_attempt_at <= ?
-                ORDER BY last_seen DESC LIMIT ?""", (current, limit)).fetchall()
+                ORDER BY attempts ASC, first_seen ASC, peer_id ASC LIMIT ?""",
+                (current, limit)).fetchall()
             claimed = []
             for row in rows:
                 changed = db.execute("""UPDATE peer_evidence SET status='ATTEMPTING',
