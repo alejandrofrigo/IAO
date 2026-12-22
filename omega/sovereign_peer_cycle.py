@@ -225,6 +225,11 @@ class SovereignPeerLedger:
                 received_at INTEGER NOT NULL,
                 PRIMARY KEY(sender_peer_id, message_id),
                 UNIQUE(sender_peer_id, sequence), UNIQUE(sender_peer_id, nonce))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS admission_receipts (
+                peer_id TEXT NOT NULL, local_peer_id TEXT NOT NULL,
+                nonce TEXT NOT NULL, receipt_json TEXT NOT NULL,
+                recorded_at INTEGER NOT NULL,
+                PRIMARY KEY(peer_id, nonce))""")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10)
@@ -254,6 +259,37 @@ class SovereignPeerLedger:
         return {"peer_id": remote_peer_id, "node_id": remote["responder_node_id"],
                 "status": "ADMITTED_SCOPED", "capabilities": verified["capabilities"],
                 "storage_bytes": verified["storage_bytes"], "expires_at": verified["expires_at"]}
+
+    def record_verified_receipt(self, receipt: dict[str, Any], *,
+                                peer_id: str, local_peer_id: str,
+                                now: int | None = None) -> None:
+        """Persist a receipt only after the transport has verified its Ed25519 signature."""
+        body = {key: value for key, value in receipt.items() if key != "signature"}
+        if (not isinstance(receipt, dict) or not isinstance(receipt.get("signature"), str)
+                or body.get("type") != "sovereign.admission.receipt"
+                or body.get("local_peer_id") != peer_id
+                or body.get("remote_peer_id") != local_peer_id
+                or body.get("status") != "ADMITTED_SCOPED"
+                or not isinstance(body.get("nonce"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])):
+            raise ValueError("SOVEREIGN_ADMISSION_RECEIPT_INVALID")
+        current = int(time.time()) if now is None else int(now)
+        with closing(self._connect()) as db, db:
+            db.execute("""INSERT OR IGNORE INTO admission_receipts
+                (peer_id, local_peer_id, nonce, receipt_json, recorded_at)
+                VALUES (?, ?, ?, ?, ?)""",
+                (peer_id, local_peer_id, body["nonce"],
+                 json.dumps(receipt, sort_keys=True), current))
+
+    def expire_leases(self, *, now: int | None = None) -> int:
+        """Persist lease expiry as a terminal admission state until renewed."""
+        current = int(time.time()) if now is None else int(now)
+        with closing(self._connect()) as db, db:
+            result = db.execute(
+                "UPDATE admissions SET status='EXPIRED' "
+                "WHERE status='ADMITTED_SCOPED' AND expires_at<=?", (current,)
+            )
+            return result.rowcount
 
     def revoke(self, peer_id: str) -> bool:
         with closing(self._connect()) as db, db:
