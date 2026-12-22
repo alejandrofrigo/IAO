@@ -88,6 +88,10 @@ try {
     throw new Error("TIMEOUT_" + label + ":" + JSON.stringify(await Promise.all(peers.map(p => p.page.evaluate(() => window.__events)))));
   };
   await waitFor(events => events.every(list => list.some(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED")), "MUTUAL_HANDSHAKE");
+  if (peers[0].peerId === peers[1].peerId) throw new Error("PEER_IDENTITIES_NOT_INDEPENDENT");
+  const mutualAuth = await Promise.all(peers.map((peer, index) => peer.page.evaluate(remoteId =>
+    window.__node.authenticatedPeers.has(remoteId), peers[1 - index].peerId)));
+  if (!mutualAuth.every(Boolean)) throw new Error("MUTUAL_SIGNED_PEER_AUTHENTICATION_MISSING");
   await peers[0].page.evaluate(id => {
     const channel = window.__node.peers.get(id)._iaoChannel;
     const originalSend = channel.send.bind(channel);
