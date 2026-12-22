@@ -22,6 +22,8 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
 from omega.federation_cycle_evidence import evaluate_federation_cycle_evidence  # noqa: E402
+from omega.independent_peer_recovery import IndependentRecoveryProofStore  # noqa: E402
+from omega.independent_peer_recovery_transport import register_recovery_protocol  # noqa: E402
 from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
 from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
@@ -291,6 +293,16 @@ async def _run():
     register_sovereign_protocol(
         host, app_key, sovereign_ledger, capabilities, consent=CONSENT,
     )
+    # Independent recovery is a peer-to-peer extension of the live host. It is
+    # exposed only when this node has explicitly enabled consent and shard
+    # storage/fetch; no GitHub or coordinator path participates.
+    recovery_proof_store = IndependentRecoveryProofStore(
+        state_root / "federation" / "sovereign-peer-ledger.sqlite3",
+    )
+    if CONSENT and replication_registry is not None:
+        register_recovery_protocol(
+            host, app_key, sovereign_ledger, replication_registry, consent=CONSENT,
+        )
 
     bootstrap_connected = 0
     persisted_peers = [
@@ -847,6 +859,14 @@ async def _run():
                     "edge_replication_enabled": bool(replication_registry is not None),
                     "edge_replication_database": str(state_root / "federation" / "edge-replicas" / "replicas.sqlite3") if replication_registry is not None else None,
                     "edge_replication_signer_trust_count": len(replication_registry.signer_trust) if replication_registry is not None else 0,
+                    "independent_recovery": {
+                        "protocol": "/iao/sovereign/recovery/1.0.0",
+                        "transport_registered": bool(CONSENT and replication_registry is not None),
+                        "requires_local_consent": True,
+                        "requires_admitted_peer_capability": "edge.shard.fetch",
+                        "verified_proofs_persisted": recovery_proof_store.verified_count(),
+                        "automatic_source_loss_probe": False,
+                    },
                     "replication_jobs_pending": replication_pending,
                     "replication_jobs_completed_this_cycle": replication_completed,
                     "replication_jobs_degraded_this_cycle": replication_degraded,

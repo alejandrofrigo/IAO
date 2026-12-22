@@ -19,6 +19,7 @@ def evaluate_federation_cycle_evidence(
     admitted: set[str] = set()
     receipt_peers: set[str] = set()
     persistent: set[str] = set()
+    recovery_proofs = 0
     if ledger.is_file():
         with sqlite3.connect(ledger) as db:
             db.execute(
@@ -51,6 +52,8 @@ def evaluate_federation_cycle_evidence(
                 ).fetchall()
             }
             persistent = set(active) & admitted & receipt_peers & observed_repeatedly
+            from omega.independent_peer_recovery import count_verified_recovery_proofs
+            recovery_proofs = count_verified_recovery_proofs(ledger, now=cycle_timestamp)
 
     remote_replicas: set[str] = set()
     if replication_db_path is not None and Path(replication_db_path).is_file():
@@ -61,9 +64,6 @@ def evaluate_federation_cycle_evidence(
                 ).fetchall() if row[0]
             }
 
-    # No signed independent source-loss proof store exists yet. Never infer it
-    # from local tests, replica receipts, or a successful CI run.
-    recovery_proofs = 0
     gates = {
         "persistent_connections": {
             "status": "PASS" if persistent else "BLOCKED",
@@ -83,12 +83,15 @@ def evaluate_federation_cycle_evidence(
         "independent_recovery": {
             "status": "PASS" if recovery_proofs else "BLOCKED",
             "verified_source_loss_recoveries": recovery_proofs,
-            "reason": "SIGNED_INDEPENDENT_SOURCE_LOSS_PROOF_NOT_IMPLEMENTED",
+            "reason": (
+                "SIGNED_INDEPENDENT_RECOVERY_PROOF_RECORDED"
+                if recovery_proofs else "SIGNED_INDEPENDENT_SOURCE_LOSS_PROOF_NOT_OBSERVED"
+            ),
         },
     }
     passed = all(item["status"] == "PASS" for item in gates.values())
     return {
-        "schema": "IAOGPT_FEDERATION_CYCLE_EVIDENCE_V1",
+        "schema": "IAOGPT_FEDERATION_CYCLE_EVIDENCE_V2",
         "cycle_timestamp": cycle_timestamp,
         "status": "PASS" if passed else "BLOCKED",
         "production_gate": passed,
@@ -99,7 +102,8 @@ def evaluate_federation_cycle_evidence(
         "missing_evidence": [name for name, item in gates.items() if item["status"] != "PASS"],
         "evidence_boundary": (
             "Only live connections, unexpired local admissions, persisted verified consent "
-            "receipts, and remote replica receipts count. Independent source-loss recovery "
-            "remains blocked until a signed remote challenge/response is implemented and observed."
+            "receipts, remote replica receipts, and requester-verified signed recovery proofs "
+            "count. A recovery proof binds an independently admitted responder, source peer, "
+            "manifest, shard digest, nonce, signature, and returned bytes."
         ),
     }
