@@ -10,6 +10,7 @@ from omega.sovereign_peer_cycle import (
     sign_application_message,
     verify_bilateral_consent,
     verify_consent_offer,
+    canonical,
 )
 
 
