@@ -282,6 +282,7 @@ async def _run():
         install_grant_store=install_grant_store,
         install_state_dir=state_root,
         evidence_inbox=evidence_inbox,
+        sovereign_ledger=sovereign_ledger,
     )
     # Register the PR #247 bilateral consent/message ledger on the same live
     # libp2p host. The old protocol remains available for compatibility; no
@@ -680,6 +681,7 @@ async def _run():
                                 host, peer, app_key, capabilities, manifest,
                                 shard_index, ciphertext, consent=CONSENT,
                                 admission_registry=admission_registry,
+                                sovereign_ledger=sovereign_ledger,
                             )
 
                         try:
