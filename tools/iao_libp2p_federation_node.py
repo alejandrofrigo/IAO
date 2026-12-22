@@ -912,9 +912,15 @@ async def _run():
                     "persistent_independent_peer_records": len(persisted_independent_peers),
                     "persistent_independent_peer_connections": persistent_independent_peer_connected,
                     "persistent_independent_peer_registry": {
-                        **persistent_peer_registry.status()
-                        if persistent_peer_registry_error is None
-                        else {"records": len(persisted_independent_peers), "active_verified": 0, "expired_or_invalid": len(persisted_independent_peers)},
+                        **(
+                            persistent_peer_registry.status()
+                            if persistent_peer_registry_error is None
+                            else {
+                                "records": len(persisted_independent_peers),
+                                "active_verified": 0,
+                                "expired_or_invalid": len(persisted_independent_peers),
+                            }
+                        ),
                         "last_error": persistent_peer_registry_error,
                     },
                     "dht_protocol": IAOGPT_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
