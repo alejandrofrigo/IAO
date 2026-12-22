@@ -242,15 +242,16 @@ def count_verified_recovery_proofs(path: str | Path, *, now: int | None = None) 
                 response = proof["response"]
                 requester_public = bytes.fromhex(challenge["requester_public_key"])
                 responder_public = bytes.fromhex(response["responder_public_key"])
+                responded_at = response["responded_at"]
                 challenge_body = verify_challenge(
-                    challenge, expected_requester_public_key=requester_public, now=current,
+                    challenge, expected_requester_public_key=requester_public, now=responded_at,
                 )
                 admission = db.execute(
                     "SELECT public_key, capabilities_json, expires_at, status FROM admissions WHERE peer_id=?",
                     (proof["responder_peer_id"],),
                 ).fetchone()
-                if (admission is None or admission["status"] != "ADMITTED_SCOPED"
-                        or admission["expires_at"] <= current
+                if (admission is None or admission["status"] not in {"ADMITTED_SCOPED", "EXPIRED"}
+                        or admission["expires_at"] <= responded_at
                         or admission["public_key"] != responder_public.hex()
                         or RECOVERY_CAPABILITY not in json.loads(admission["capabilities_json"])
                         or challenge_body["source_peer_id"] != proof["source_peer_id"]
@@ -261,7 +262,7 @@ def count_verified_recovery_proofs(path: str | Path, *, now: int | None = None) 
                     challenge, response, expected_requester_public_key=requester_public,
                     expected_responder_public_key=responder_public,
                     expected_requester_peer_id=proof["requester_peer_id"],
-                    expected_responder_peer_id=proof["responder_peer_id"], now=current,
+                    expected_responder_peer_id=proof["responder_peer_id"], now=responded_at,
                 )
                 if hashlib.sha256(ciphertext).hexdigest() != proof["ciphertext_sha256"]:
                     continue
