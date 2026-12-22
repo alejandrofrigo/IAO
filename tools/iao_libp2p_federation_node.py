@@ -18,7 +18,7 @@ from omega.federation_identity import load_or_create_key, public_identity  # noq
 from omega.sovereign_peer_cycle import SovereignPeerLedger  # noqa: E402
 from omega.sovereign_libp2p_transport import (  # noqa: E402
     SOVEREIGN_PROTOCOL_ID, register_sovereign_protocol,
-    send_signed_application_message,
+    establish_bilateral_admission, send_signed_application_message,
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
 from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
@@ -411,6 +411,8 @@ async def _run():
                     "observed": 0,
                 }
                 _prune_expired_verifications(verified)
+                expired_sovereign_leases = sovereign_ledger.expire_leases()
+                sovereign_admissions_completed = 0
                 cycle_verified = 0
                 cycle_failed = 0
                 outbound_attestations_sent = 0
@@ -463,6 +465,18 @@ async def _run():
                                 host, peer_id, app_key, capabilities, consent=CONSENT,
                             )
                             await stream.close()
+                        # Complete the bilateral Ed25519 admission on the same
+                        # active libp2p host before recording federation membership.
+                        # The remote offer is checked against this node's local
+                        # capability policy; unsupported peers remain isolated.
+                        with trio.fail_after(20):
+                            admission = await establish_bilateral_admission(
+                                host, peer_id, app_key, sovereign_ledger,
+                                capabilities, consent=CONSENT,
+                            )
+                        if admission.get("status") != "ADMITTED_SCOPED":
+                            raise ValueError("SOVEREIGN_BILATERAL_ADMISSION_INCOMPLETE")
+                        sovereign_admissions_completed += 1
                         # Promote only peers that additionally advertise and
                         # answer the shared IAOGPT DHT protocol. Android clients
                         # may remain DHT clients while still using this peer's
@@ -481,6 +495,7 @@ async def _run():
                             "capabilities": attestation["capabilities"],
                             "negotiated_capabilities": attestation["negotiated_capabilities"],
                             "consent": True,
+                            "sovereign_admission": admission,
                             "lease_expires_at": time.time() + attestation["lease_seconds"],
                             "last_verified": _now(),
                             "enrollment_performed": False,
@@ -751,6 +766,8 @@ async def _run():
                         "local_consent_enabled": bool(CONSENT),
                         "signed_application_receipts_verified_this_cycle": sovereign_messages_sent,
                         "admission_or_message_failures_this_cycle": sovereign_admission_failures,
+                        "bilateral_admissions_completed_this_cycle": sovereign_admissions_completed,
+                        "expired_leases_this_cycle": expired_sovereign_leases,
                     },
                     "peer_id": str(host.get_id()),
                     "listen_addresses": [str(item) for item in host.get_addrs()],
