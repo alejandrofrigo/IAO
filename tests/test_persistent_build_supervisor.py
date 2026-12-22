@@ -244,3 +244,20 @@ def test_checkpoint_and_result_metadata_are_redacted(tmp_path) -> None:
     ).fetchall()
     assert all("never-log-this" not in row["payload_json"] for row in events)
     queue.close()
+
+def test_enqueue_redacts_secret_fields_before_durable_storage(tmp_path) -> None:
+    queue = PersistentBuildQueue(
+        tmp_path / "build.sqlite3",
+        authorization_verifier=lambda digest, kind, payload: (
+            digest == "approved" and payload.get("api_token") == "[REDACTED]"
+        ),
+    )
+    task_id = queue.enqueue(
+        kind="self_check",
+        payload={"target": "repo", "api_token": "never-store-this"},
+        authorization_digest="approved",
+    )
+    status = queue.status(task_id)
+    assert "never-store-this" not in status["payload_json"]
+    assert '"api_token": "[REDACTED]"' in status["payload_json"]
+    queue.close()
