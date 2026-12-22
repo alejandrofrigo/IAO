@@ -314,7 +314,13 @@ async def _run():
     persistent_peer_registry = PersistentIndependentPeerRegistry(
         p2p_state / "independent-peers.json",
     )
-    persisted_independent_peers = persistent_peer_registry.load_verified()
+    persistent_peer_registry_error = None
+    try:
+        persisted_independent_peers = persistent_peer_registry.load_verified()
+    except Exception as registry_error:
+        # A damaged local peer cache must not terminate the federation cycle.
+        persisted_independent_peers = []
+        persistent_peer_registry_error = f"{type(registry_error).__name__}:{registry_error}"[:160]
     persistent_independent_peer_connected = 0
     persisted_peer_connected = 0
     bootstrap_attempted = False
@@ -543,14 +549,19 @@ async def _run():
                             "enrollment_performed": False,
                             "reasoning_verified": False,
                         }
-                        persistent_peer_registry.remember_verified(
-                            peer_id=peer_text,
-                            multiaddrs=record.get("multiaddrs", []),
-                            application_node_id=attestation["node_id"],
-                            application_public_key=attestation["public_key"],
-                            capabilities=attestation.get("negotiated_capabilities", []),
-                            lease_expires_at=verified[peer_text]["lease_expires_at"],
-                        )
+                        try:
+                            persistent_peer_registry.remember_verified(
+                                peer_id=peer_text,
+                                multiaddrs=record.get("multiaddrs", []),
+                                application_node_id=attestation["node_id"],
+                                application_public_key=attestation["public_key"],
+                                capabilities=attestation.get("negotiated_capabilities", []),
+                                lease_expires_at=verified[peer_text]["lease_expires_at"],
+                            )
+                        except Exception as registry_error:
+                            persistent_peer_registry_error = (
+                                f"{type(registry_error).__name__}:{registry_error}"[:160]
+                            )
                         evidence_inbox.complete(
                             peer_text, verified=True, attestation=attestation,
                         )
@@ -560,7 +571,12 @@ async def _run():
                         # A failed refresh immediately withdraws the old route;
                         # a stale successful handshake must not mask revocation.
                         verified.pop(peer_text, None)
-                        persistent_peer_registry.forget(peer_text)
+                        try:
+                            persistent_peer_registry.forget(peer_text)
+                        except Exception as registry_error:
+                            persistent_peer_registry_error = (
+                                f"{type(registry_error).__name__}:{registry_error}"[:160]
+                            )
                         evidence_inbox.complete(
                             peer_text, verified=False,
                             reason=f"{type(exc).__name__}:{exc}",
@@ -895,7 +911,12 @@ async def _run():
                     "persisted_peer_connections": persisted_peer_connected,
                     "persistent_independent_peer_records": len(persisted_independent_peers),
                     "persistent_independent_peer_connections": persistent_independent_peer_connected,
-                    "persistent_independent_peer_registry": persistent_peer_registry.status(),
+                    "persistent_independent_peer_registry": {
+                        **persistent_peer_registry.status()
+                        if persistent_peer_registry_error is None
+                        else {"records": len(persisted_independent_peers), "active_verified": 0, "expired_or_invalid": len(persisted_independent_peers)},
+                        "last_error": persistent_peer_registry_error,
+                    },
                     "dht_protocol": IAOGPT_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "discovery_dht_protocol": PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "dht_peers_discovered": len(discovered),
