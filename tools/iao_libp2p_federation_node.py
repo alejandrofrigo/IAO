@@ -15,6 +15,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from omega.federation_identity import load_or_create_key, public_identity  # noqa: E402
+from omega.sovereign_peer_cycle import SovereignPeerLedger  # noqa: E402
+from omega.sovereign_libp2p_transport import (  # noqa: E402
+    SOVEREIGN_PROTOCOL_ID, register_sovereign_protocol,
+    send_signed_application_message,
+)
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
 from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
 from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
@@ -183,6 +188,9 @@ async def _run():
     p2p_state.mkdir(parents=True, exist_ok=True, mode=0o700)
     record_store = DurableDHTRecordStore(p2p_state / "dht-app-records.sqlite3")
     evidence_inbox = FederationEvidenceInbox(state_root / "federation" / "evidence-inbox.sqlite3")
+    sovereign_ledger = SovereignPeerLedger(
+        state_root / "federation" / "sovereign-peer-ledger.sqlite3",
+    )
     attestation_outbox = state_root / "federation" / "promotions" / "attestation-outbox"
     attestation_outbox.mkdir(parents=True, exist_ok=True, mode=0o700)
     sent_attestations = attestation_outbox / "sent"
@@ -274,6 +282,12 @@ async def _run():
         install_grant_store=install_grant_store,
         install_state_dir=state_root,
         evidence_inbox=evidence_inbox,
+    )
+    # Register the PR #247 bilateral consent/message ledger on the same live
+    # libp2p host. The old protocol remains available for compatibility; no
+    # discovery candidate is admitted by this registration alone.
+    register_sovereign_protocol(
+        host, app_key, sovereign_ledger, capabilities, consent=CONSENT,
     )
 
     bootstrap_connected = 0
@@ -399,6 +413,8 @@ async def _run():
                 cycle_verified = 0
                 cycle_failed = 0
                 outbound_attestations_sent = 0
+                sovereign_messages_sent = 0
+                sovereign_admission_failures = 0
                 claimed_evidence = (
                     evidence_inbox.claim(limit=MAX_HANDSHAKES_PER_CYCLE)
                     if CONSENT else []
@@ -488,6 +504,33 @@ async def _run():
                             "last_attempt": _now(),
                         }
                         cycle_failed += 1
+                # Exercise PR #247 on the active libp2p transport. Only peers
+                # that passed the existing signed identity handshake are
+                # contacted; each side must still sign its own scoped offer.
+                # Failed/unsupported peers remain unadmitted and do not stop
+                # the discovery or federation cycle.
+                if CONSENT:
+                    for peer_text, peer_report in list(verified.items())[:4]:
+                        peer_tuple = discovered.get(peer_text)
+                        if peer_tuple is None or peer_text == str(host.get_id()):
+                            continue
+                        try:
+                            result = await send_signed_application_message(
+                                host, peer_tuple[0], app_key, sovereign_ledger,
+                                capabilities, sequence=int(time.time() * 1000),
+                                capability="federation.message",
+                                payload={
+                                    "kind": "federation.cycle.heartbeat",
+                                    "protocol": "IAOGPT_SOVEREIGN_PEER_CYCLE_V1",
+                                    "issued_at": int(time.time()),
+                                },
+                                consent=CONSENT,
+                            )
+                            if result.get("status") == "SIGNED_RECEIPT_VERIFIED":
+                                sovereign_messages_sent += 1
+                        except Exception:
+                            sovereign_admission_failures += 1
+
                 # Exchange bounded DHT observations over authenticated libp2p.
                 # Receivers store them as unverified; local consent and signed
                 # handshake remain mandatory before federation membership.
@@ -700,6 +743,13 @@ async def _run():
                     "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
                     "updated_at": _now(),
                     "protocol": PROTOCOL_ID,
+                    "sovereign_transport": {
+                        "protocol": SOVEREIGN_PROTOCOL_ID,
+                        "ledger_database": str(state_root / "federation" / "sovereign-peer-ledger.sqlite3"),
+                        "local_consent_enabled": bool(CONSENT),
+                        "signed_application_receipts_verified_this_cycle": sovereign_messages_sent,
+                        "admission_or_message_failures_this_cycle": sovereign_admission_failures,
+                    },
                     "peer_id": str(host.get_id()),
                     "listen_addresses": [str(item) for item in host.get_addrs()],
                     "dht_mode": "SERVER",
