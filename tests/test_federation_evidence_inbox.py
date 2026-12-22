@@ -35,3 +35,29 @@ def test_invalid_discovery_never_enters_the_queue(tmp_path):
     inbox = FederationEvidenceInbox(tmp_path / "inbox.sqlite3")
     assert inbox.observe([{"peer_id": "short", "multiaddrs": []}]) == 0
     assert inbox.status() == {"total": 0}
+
+
+def test_claim_batches_prioritize_unattempted_peers_without_starvation(tmp_path):
+    inbox = FederationEvidenceInbox(tmp_path / "fair-queue.sqlite3")
+    records = [
+        {"peer_id": f"peer-{index:02d}-" + "x" * 20,
+         "multiaddrs": [f"/ip4/8.8.8.{index + 1}/tcp/4001/p2p/peer-{index:02d}-" + "x" * 20],
+         "source": "test"}
+        for index in range(25)
+    ]
+    inbox.observe(records, now=100)
+    first = inbox.claim(limit=12, now=100)
+    for item in first:
+        inbox.complete(item["peer_id"], verified=False, reason="NO_CONSENT", now=100)
+    second = inbox.claim(limit=12, now=101)
+    assert len(first) == 12
+    assert len(second) == 12
+    assert not ({item["peer_id"] for item in first} &
+                {item["peer_id"] for item in second})
+    for item in second:
+        inbox.complete(item["peer_id"], verified=False, reason="NO_CONSENT", now=101)
+    third = inbox.claim(limit=12, now=102)
+    assert len(third) == 1
+    assert third[0]["peer_id"] not in {
+        item["peer_id"] for item in first + second
+    }
