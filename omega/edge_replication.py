@@ -232,6 +232,17 @@ class EdgeShardReplicationRegistry:
                 (manifest_id, desired_replicas, int(time.time())))
         return manifest_id
 
+    def recovery_inventory(self, *, limit: int = 32) -> list[dict[str, Any]]:
+        """Return a bounded peer-local inventory for source-loss inspection."""
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 128:
+            raise ValueError("EDGE_RECOVERY_INVENTORY_LIMIT_INVALID")
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT manifest_id, shard_count, registered_at FROM manifests "
+                "ORDER BY registered_at DESC, manifest_id LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def get_manifest(self, manifest_id: str) -> dict[str, Any]:
         with closing(self._connect()) as db:
             row = db.execute("SELECT manifest_json FROM manifests WHERE manifest_id=?", (manifest_id,)).fetchone()
