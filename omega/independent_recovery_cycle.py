@@ -112,10 +112,15 @@ async def run_independent_recovery_cycle(
                 # No address means no observation: absence of data is not proof
                 # that a peer is offline.
                 source_entry = discovered.get(source_peer_id)
-                if source_entry is None:
+                source_peer_obj = source_entry[0] if source_entry else next(
+                    (peer for peer in host.get_peerstore().peer_ids()
+                     if str(peer) == source_peer_id),
+                    None,
+                )
+                if source_peer_obj is None:
                     result["blocked"].append("SOURCE_ADDRESS_NOT_DISCOVERED")
                     continue
-                addresses = list(host.get_peerstore().addrs(source_entry[0]))
+                addresses = list(host.get_peerstore().addrs(source_peer_obj))
                 if not addresses:
                     result["blocked"].append("SOURCE_ADDRESS_UNAVAILABLE")
                     continue
