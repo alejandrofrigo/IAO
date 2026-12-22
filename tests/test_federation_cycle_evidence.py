@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+import sqlite3
+
+from omega.federation_cycle_evidence import evaluate_federation_cycle_evidence
+
+
+def _ledger(path):
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE admissions (
+                peer_id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, status TEXT NOT NULL
+            );
+            CREATE TABLE admission_receipts (
+                peer_id TEXT NOT NULL, nonce TEXT NOT NULL, receipt_json TEXT NOT NULL,
+                PRIMARY KEY(peer_id, nonce)
+            );
+        """)
+        db.execute("INSERT INTO admissions VALUES ('peer-independent-000000000000', 5000, 'ADMITTED_SCOPED')")
+        db.execute("INSERT INTO admission_receipts VALUES ('peer-independent-000000000000', 'n1', '{}')")
+
+
+def test_cycle_gate_requires_repeat_connection_consent_replica_and_recovery(tmp_path):
+    ledger, replicas = tmp_path / "ledger.sqlite3", tmp_path / "replicas.sqlite3"
+    _ledger(ledger)
+    with sqlite3.connect(replicas) as db:
+        db.execute("CREATE TABLE replica_receipts (peer_id TEXT NOT NULL)")
+        db.execute("INSERT INTO replica_receipts VALUES ('replica-independent-000000000000')")
+    first = evaluate_federation_cycle_evidence(
+        ledger_path=ledger, replication_db_path=replicas,
+        connected_peer_ids=["peer-independent-000000000000"], cycle_timestamp=1000,
+    )
+    second = evaluate_federation_cycle_evidence(
+        ledger_path=ledger, replication_db_path=replicas,
+        connected_peer_ids=["peer-independent-000000000000"], cycle_timestamp=1100,
+    )
+    assert first["gates"]["persistent_connections"]["status"] == "BLOCKED"
+    assert second["gates"]["persistent_connections"]["status"] == "PASS"
+    assert second["gates"]["signed_bilateral_consent"]["status"] == "PASS"
+    assert second["gates"]["remote_replication"]["status"] == "PASS"
+    assert second["gates"]["independent_recovery"]["status"] == "BLOCKED"
+    assert second["status"] == "BLOCKED"
+    assert second["production_gate"] is False
+
+
+def test_discovery_or_empty_ledgers_never_pass_any_sovereign_gate(tmp_path):
+    result = evaluate_federation_cycle_evidence(
+        ledger_path=tmp_path / "missing.sqlite3", replication_db_path=None,
+        connected_peer_ids=["discovered-only-peer"], cycle_timestamp=1000,
+    )
+    assert result["status"] == "BLOCKED"
+    assert result["bilaterally_admitted_peers"] == 0
+    assert result["active_transport_connections"] == 1
+    assert result["production_gate"] is False
