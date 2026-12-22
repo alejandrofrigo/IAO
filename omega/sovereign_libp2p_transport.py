@@ -17,6 +17,22 @@ SOVEREIGN_PROTOCOL_ID = "/iao/sovereign/1.0.0"
 MESSAGE_CAPABILITY = "federation.message"
 
 
+def authorize_consent_offer(offer: dict[str, Any], *,
+                            expected_recipient_peer_id: str,
+                            local_capabilities: list[str]) -> dict[str, Any]:
+    """Accept only an authenticated, unexpired offer within local policy."""
+    from omega.sovereign_peer_cycle import verify_consent_offer
+
+    verified = verify_consent_offer(
+        offer, expected_recipient_peer_id=expected_recipient_peer_id,
+    )
+    allowed = set(local_capabilities) | {MESSAGE_CAPABILITY}
+    requested = set(verified["capabilities"])
+    if not requested.issubset(allowed):
+        raise ValueError("SOVEREIGN_CAPABILITY_POLICY_REJECTED")
+    return verified
+
+
 def _public_hex(key: Ed25519PrivateKey) -> str:
     return key.public_key().public_bytes_raw().hex()
 
@@ -68,6 +84,10 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
         remote_offer = response.get("offer")
         remote_acceptance = response.get("acceptance")
         _assert_identity(offer, local_peer, _public_hex(key))
+        authorize_consent_offer(
+            remote_offer, expected_recipient_peer_id=local_peer,
+            local_capabilities=capabilities,
+        )
         _assert_identity(remote_offer, remote_peer, remote["public_key"])
         if remote_offer.get("recipient_peer_id") != local_peer:
             raise ValueError("SOVEREIGN_REMOTE_OFFER_RECIPIENT_INVALID")
@@ -103,6 +123,9 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
             bytes.fromhex(receipt["signature"]),
             b"IAOGPT_SOVEREIGN_ADMISSION_RECEIPT_V1\\x00"
             + __import__("json").dumps(body, sort_keys=True, separators=(",", ":")).encode(),
+        )
+        ledger.record_verified_receipt(
+            receipt, peer_id=remote_peer, local_peer_id=local_peer,
         )
         return stream, remote
     except Exception:
@@ -152,6 +175,10 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
             _assert_identity(offer, remote_peer, remote["public_key"])
             if offer.get("recipient_peer_id") != local_peer:
                 raise ValueError("SOVEREIGN_OFFER_RECIPIENT_INVALID")
+            authorize_consent_offer(
+                offer, expected_recipient_peer_id=local_peer,
+                local_capabilities=capabilities,
+            )
             acceptance = create_consent_acceptance(
                 key, offer, responder_peer_id=local_peer,
             )
