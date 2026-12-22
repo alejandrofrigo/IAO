@@ -264,17 +264,37 @@ class SovereignPeerLedger:
                                 peer_id: str, local_peer_id: str,
                                 now: int | None = None) -> None:
         """Persist a receipt only after the transport has verified its Ed25519 signature."""
+        if not isinstance(receipt, dict):
+            raise ValueError("SOVEREIGN_ADMISSION_RECEIPT_INVALID")
         body = {key: value for key, value in receipt.items() if key != "signature"}
-        if (not isinstance(receipt, dict) or not isinstance(receipt.get("signature"), str)
+        if (not isinstance(receipt.get("signature"), str)
                 or body.get("type") != "sovereign.admission.receipt"
                 or body.get("local_peer_id") != peer_id
                 or body.get("remote_peer_id") != local_peer_id
                 or body.get("status") != "ADMITTED_SCOPED"
+                or not isinstance(body.get("timestamp"), int)
                 or not isinstance(body.get("nonce"), str)
                 or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])):
             raise ValueError("SOVEREIGN_ADMISSION_RECEIPT_INVALID")
         current = int(time.time()) if now is None else int(now)
         with closing(self._connect()) as db, db:
+            admission = db.execute(
+                "SELECT public_key, status FROM admissions WHERE peer_id=?",
+                (peer_id,),
+            ).fetchone()
+            if admission is None or admission["status"] != "ADMITTED_SCOPED":
+                raise ValueError("SOVEREIGN_ADMISSION_RECEIPT_WITHOUT_ADMISSION")
+            try:
+                Ed25519PublicKey.from_public_bytes(
+                    bytes.fromhex(admission["public_key"])
+                ).verify(
+                    bytes.fromhex(receipt["signature"]),
+                    bytes.fromhex(
+                        "49414f4750545f534f5645524549474e5f41444d495353494f4e5f524543454950545f56315c783030"
+                    ) + canonical(body),
+                )
+            except (ValueError, InvalidSignature) as exc:
+                raise ValueError("SOVEREIGN_ADMISSION_RECEIPT_SIGNATURE_INVALID") from exc
             db.execute("""INSERT OR IGNORE INTO admission_receipts
                 (peer_id, local_peer_id, nonce, receipt_json, recorded_at)
                 VALUES (?, ?, ?, ?, ?)""",
