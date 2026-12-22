@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from omega.edge_replication import fetch_shard_from_peer, store_shard_on_peer
+from omega.libp2p_federation import fetch_shard_from_peer, store_shard_on_peer
 from omega.sovereign_peer_cycle import (
     SovereignPeerLedger,
     create_consent_acceptance,
