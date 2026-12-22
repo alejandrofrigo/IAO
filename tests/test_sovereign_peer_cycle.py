@@ -156,7 +156,13 @@ def test_verified_admission_receipt_is_durably_recorded(tmp_path):
     }
     # This method is intentionally called only after transport-level Ed25519
     # verification; it persists the exact signed receipt for later audit.
-    receipt = {**body, "signature": "b" * 128}
+    domain = bytes.fromhex(
+        "49414f4750545f534f5645524549474e5f41444d495353494f4e5f524543454950545f56315c783030"
+    )
+    receipt = {**body, "signature": right.sign(domain + canonical(body)).hex()}
+    offer, acceptance = consent_pair(left, right, left_peer, right_peer, now=900)
+    ledger.admit(offer, acceptance, local_peer_id=left_peer,
+                 remote_peer_id=right_peer, now=901)
     ledger.record_verified_receipt(
         receipt, peer_id=right_peer, local_peer_id=left_peer, now=1001,
     )
