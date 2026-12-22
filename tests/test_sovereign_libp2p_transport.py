@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from omega.sovereign_libp2p_transport import (
     SOVEREIGN_PROTOCOL_ID,
     _assert_identity,
+    authorize_consent_offer,
     establish_bilateral_admission,
     register_sovereign_protocol,
 )
@@ -70,3 +71,33 @@ def test_sovereign_outbound_admission_requires_explicit_local_consent():
             None, None, Ed25519PrivateKey.generate(), None, [],
             consent=False,
         ))
+
+
+def test_local_capability_policy_rejects_unapproved_offer_scope():
+    from omega.sovereign_peer_cycle import create_consent_offer
+
+    key = Ed25519PrivateKey.generate()
+    offer = create_consent_offer(
+        key, sender_peer_id="remote-peer", recipient_peer_id="local-peer",
+        capabilities=["edge.shard.store", "release.install"],
+    )
+    with pytest.raises(ValueError, match="SOVEREIGN_CAPABILITY_POLICY_REJECTED"):
+        authorize_consent_offer(
+            offer, expected_recipient_peer_id="local-peer",
+            local_capabilities=["edge.shard.store"],
+        )
+
+
+def test_local_capability_policy_accepts_only_configured_scope():
+    from omega.sovereign_peer_cycle import create_consent_offer
+
+    key = Ed25519PrivateKey.generate()
+    offer = create_consent_offer(
+        key, sender_peer_id="remote-peer", recipient_peer_id="local-peer",
+        capabilities=["edge.shard.store"],
+    )
+    verified = authorize_consent_offer(
+        offer, expected_recipient_peer_id="local-peer",
+        local_capabilities=["edge.shard.store", "edge.shard.fetch"],
+    )
+    assert verified["capabilities"] == ["edge.shard.store"]
