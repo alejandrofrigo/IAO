@@ -37,6 +37,10 @@ def test_bilateral_ledger_gates_store_and_fetch_capabilities(tmp_path):
     ledger, peer = _admitted_ledger(tmp_path / "ledger.sqlite3")
     assert ledger.require_admitted(peer, "edge.shard.store")["peer_id"] == peer
     assert ledger.require_admitted(peer, "edge.shard.fetch")["peer_id"] == peer
+    with pytest.raises(ValueError, match="SOVEREIGN_PEER_IDENTITY_MISMATCH"):
+        ledger.require_admitted(
+            peer, "edge.shard.store", expected_public_key="00" * 32,
+        )
     with pytest.raises(ValueError, match="SOVEREIGN_PEER_CAPABILITY_NOT_ADMITTED"):
         ledger.require_admitted(peer, "edge.shard.delete")
 
