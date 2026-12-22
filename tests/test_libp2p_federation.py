@@ -362,11 +362,11 @@ def test_authenticated_libp2p_stream_stores_and_fetches_opaque_shard(tmp_path, m
     )
     sovereign_ledger = SovereignPeerLedger(tmp_path / "sovereign-peer-ledger.sqlite3")
     offer = create_consent_offer(
-        remote_key, sender_peer_id=remote_peer, recipient_peer_id=local_peer,
+        local_key, sender_peer_id=local_peer, recipient_peer_id=remote_peer,
         capabilities=["edge.shard.store", "edge.shard.fetch"],
     )
     acceptance = create_consent_acceptance(
-        local_key, offer, responder_peer_id=local_peer,
+        remote_key, offer, responder_peer_id=remote_peer,
     )
     sovereign_ledger.admit(
         offer, acceptance, local_peer_id=local_peer, remote_peer_id=remote_peer,
