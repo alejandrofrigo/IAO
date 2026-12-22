@@ -262,7 +262,8 @@ class SovereignPeerLedger:
             return result.rowcount == 1
 
     def require_admitted(self, peer_id: str, capability: str, *,
-                         now: int | None = None) -> dict[str, Any]:
+                         now: int | None = None,
+                         expected_public_key: str | None = None) -> dict[str, Any]:
         """Fail closed unless this exact peer has a live bilateral capability lease."""
         current = int(time.time()) if now is None else int(now)
         if not isinstance(peer_id, str) or not _ID.fullmatch(peer_id):
@@ -275,6 +276,9 @@ class SovereignPeerLedger:
         if (row is None or row["status"] != "ADMITTED_SCOPED"
                 or row["expires_at"] <= current):
             raise ValueError("SOVEREIGN_PEER_NOT_ADMITTED")
+        if (expected_public_key is not None
+                and row["public_key"] != expected_public_key):
+            raise ValueError("SOVEREIGN_PEER_IDENTITY_MISMATCH")
         capabilities = json.loads(row["capabilities_json"])
         if capability not in capabilities:
             raise ValueError("SOVEREIGN_PEER_CAPABILITY_NOT_ADMITTED")
