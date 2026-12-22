@@ -1,0 +1,305 @@
+"""Local, decentralized peer admission and signed application-message ledger.
+
+This module is deliberately independent of GitHub, hosted services, and any
+central membership registry. Each peer verifies and persists its own view.
+Discovery and transport authentication alone never create an admission.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
+
+CONSENT_DOMAIN = b"IAOGPT_BILATERAL_CONSENT_V1\\x00"
+MESSAGE_DOMAIN = b"IAOGPT_SIGNED_APPLICATION_MESSAGE_V1\\x00"
+MAX_LEASE_SECONDS = 30 * 24 * 60 * 60
+MAX_MESSAGE_BYTES = 256 * 1024
+_ID = re.compile(r"^[A-Za-z0-9:_-]{1,256}$")
+_CAP = re.compile(r"^[a-z][a-z0-9_.-]{1,95}$")
+
+
+def canonical(value: dict[str, Any]) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False).encode("utf-8")
+
+
+def identity(key: Ed25519PrivateKey) -> tuple[str, str]:
+    public = key.public_key().public_bytes_raw()
+    return hashlib.sha256(public).hexdigest(), public.hex()
+
+
+def _verify_signature(document: dict[str, Any], public_hex: str,
+                      signature_domain: bytes) -> dict[str, Any]:
+    if not isinstance(document, dict) or not isinstance(public_hex, str):
+        raise ValueError("SOVEREIGN_DOCUMENT_INVALID")
+    try:
+        public = bytes.fromhex(public_hex)
+        signature = bytes.fromhex(document["signature"])
+        if len(public) != 32:
+            raise ValueError("SOVEREIGN_PUBLIC_KEY_INVALID")
+        body = {k: v for k, v in document.items() if k != "signature"}
+        Ed25519PublicKey.from_public_bytes(public).verify(
+            signature, signature_domain + canonical(body))
+        return body
+    except (ValueError, KeyError, TypeError, InvalidSignature) as exc:
+        raise ValueError("SOVEREIGN_SIGNATURE_INVALID") from exc
+
+
+def create_consent_offer(
+    key: Ed25519PrivateKey, *, sender_peer_id: str, recipient_peer_id: str,
+    capabilities: list[str], storage_bytes: int = 0,
+    lease_seconds: int = 3600, now: int | None = None,
+) -> dict[str, Any]:
+    """Create an explicit, scoped and expiring offer; this is not admission."""
+    if not _ID.fullmatch(sender_peer_id) or not _ID.fullmatch(recipient_peer_id):
+        raise ValueError("SOVEREIGN_PEER_ID_INVALID")
+    if sender_peer_id == recipient_peer_id:
+        raise ValueError("SOVEREIGN_SELF_ADMISSION_FORBIDDEN")
+    if (not isinstance(capabilities, list) or len(capabilities) > 32
+            or any(not isinstance(x, str) or not _CAP.fullmatch(x) for x in capabilities)):
+        raise ValueError("SOVEREIGN_CAPABILITY_SCOPE_INVALID")
+    if (isinstance(storage_bytes, bool) or not isinstance(storage_bytes, int)
+            or not 0 <= storage_bytes <= 1_000_000_000_000):
+        raise ValueError("SOVEREIGN_STORAGE_QUOTA_INVALID")
+    if (isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int)
+            or not 60 <= lease_seconds <= MAX_LEASE_SECONDS):
+        raise ValueError("SOVEREIGN_LEASE_INVALID")
+    node_id, public_hex = identity(key)
+    body = {
+        "schema": "IAOGPT_BILATERAL_CONSENT_V1", "version": 1,
+        "offer_id": secrets.token_hex(16), "nonce": secrets.token_hex(32),
+        "sender_node_id": node_id, "sender_public_key": public_hex,
+        "sender_peer_id": sender_peer_id, "recipient_peer_id": recipient_peer_id,
+        "capabilities": sorted(set(capabilities)), "storage_bytes": storage_bytes,
+        "issued_at": int(time.time()) if now is None else int(now),
+        "expires_at": (int(time.time()) if now is None else int(now)) + lease_seconds,
+    }
+    return {**body, "signature": key.sign(CONSENT_DOMAIN + canonical(body)).hex()}
+
+
+def create_consent_acceptance(
+    key: Ed25519PrivateKey, offer: dict[str, Any], *,
+    responder_peer_id: str, now: int | None = None,
+) -> dict[str, Any]:
+    """Accept exactly one offer; the responder signs its digest and own identity."""
+    verified = verify_consent_offer(offer, expected_recipient_peer_id=responder_peer_id,
+                                    now=now)
+    node_id, public_hex = identity(key)
+    body = {
+        "schema": "IAOGPT_BILATERAL_CONSENT_ACCEPT_V1", "version": 1,
+        "offer_id": verified["offer_id"],
+        "offer_digest": hashlib.sha256(canonical(offer)).hexdigest(),
+        "responder_node_id": node_id, "responder_public_key": public_hex,
+        "responder_peer_id": responder_peer_id,
+        "initiator_peer_id": verified["sender_peer_id"],
+        "accepted_capabilities": verified["capabilities"],
+        "accepted_storage_bytes": verified["storage_bytes"],
+        "accepted_at": int(time.time()) if now is None else int(now),
+        "expires_at": verified["expires_at"],
+        "accept": True,
+    }
+    return {**body, "signature": key.sign(CONSENT_DOMAIN + canonical(body)).hex()}
+
+
+def verify_consent_offer(offer: Any, *, expected_recipient_peer_id: str,
+                         now: int | None = None) -> dict[str, Any]:
+    if not isinstance(offer, dict):
+        raise ValueError("SOVEREIGN_CONSENT_OFFER_INVALID")
+    body = _verify_signature(offer, offer.get("sender_public_key"), CONSENT_DOMAIN)
+    current = int(time.time()) if now is None else int(now)
+    required = {"schema", "version", "offer_id", "nonce", "sender_node_id",
+                "sender_public_key", "sender_peer_id", "recipient_peer_id",
+                "capabilities", "storage_bytes", "issued_at", "expires_at"}
+    if (set(body) != required or body["schema"] != "IAOGPT_BILATERAL_CONSENT_V1"
+            or body["version"] != 1
+            or body["recipient_peer_id"] != expected_recipient_peer_id
+            or not _ID.fullmatch(body["sender_peer_id"])
+            or body["sender_peer_id"] == expected_recipient_peer_id
+            or hashlib.sha256(bytes.fromhex(body["sender_public_key"])).hexdigest() != body["sender_node_id"]
+            or not isinstance(body["offer_id"], str) or not re.fullmatch(r"[0-9a-f]{32}", body["offer_id"])
+            or not isinstance(body["nonce"], str) or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])
+            or not isinstance(body["issued_at"], int) or isinstance(body["issued_at"], bool)
+            or not isinstance(body["expires_at"], int) or isinstance(body["expires_at"], bool)
+            or body["issued_at"] > current + 180 or body["expires_at"] <= current
+            or body["expires_at"] - body["issued_at"] > MAX_LEASE_SECONDS
+            or not isinstance(body["capabilities"], list)
+            or body["capabilities"] != sorted(set(body["capabilities"]))
+            or len(body["capabilities"]) > 32
+            or any(not isinstance(x, str) or not _CAP.fullmatch(x) for x in body["capabilities"])
+            or isinstance(body["storage_bytes"], bool)
+            or not isinstance(body["storage_bytes"], int) or body["storage_bytes"] < 0):
+        raise ValueError("SOVEREIGN_CONSENT_OFFER_BINDING_INVALID")
+    return body
+
+
+def verify_bilateral_consent(
+    offer: Any, acceptance: Any, *, initiator_peer_id: str,
+    responder_peer_id: str, now: int | None = None,
+) -> dict[str, Any]:
+    offered = verify_consent_offer(offer, expected_recipient_peer_id=responder_peer_id, now=now)
+    if not isinstance(acceptance, dict):
+        raise ValueError("SOVEREIGN_CONSENT_ACCEPTANCE_INVALID")
+    body = _verify_signature(acceptance, acceptance.get("responder_public_key"), CONSENT_DOMAIN)
+    expected_digest = hashlib.sha256(canonical(offer)).hexdigest()
+    current = int(time.time()) if now is None else int(now)
+    if (body.get("schema") != "IAOGPT_BILATERAL_CONSENT_ACCEPT_V1"
+            or body.get("version") != 1 or body.get("accept") is not True
+            or body.get("offer_id") != offered["offer_id"]
+            or body.get("offer_digest") != expected_digest
+            or body.get("responder_peer_id") != responder_peer_id
+            or body.get("initiator_peer_id") != initiator_peer_id
+            or body.get("accepted_capabilities") != offered["capabilities"]
+            or body.get("accepted_storage_bytes") != offered["storage_bytes"]
+            or body.get("expires_at") != offered["expires_at"]
+            or not isinstance(body.get("accepted_at"), int)
+            or body["accepted_at"] > current + 180
+            or body["expires_at"] <= current
+            or hashlib.sha256(bytes.fromhex(body["responder_public_key"])).hexdigest() != body["responder_node_id"]):
+        raise ValueError("SOVEREIGN_CONSENT_ACCEPTANCE_BINDING_INVALID")
+    return {"offer": offered, "acceptance": body,
+            "capabilities": offered["capabilities"],
+            "storage_bytes": offered["storage_bytes"],
+            "expires_at": offered["expires_at"]}
+
+
+def sign_application_message(
+    key: Ed25519PrivateKey, *, sender_peer_id: str, recipient_peer_id: str,
+    sequence: int, capability: str, payload: dict[str, Any],
+    now: int | None = None, lease_seconds: int = 120,
+) -> dict[str, Any]:
+    """Sign one bounded application message, bound to both peer IDs and sequence."""
+    if (not _ID.fullmatch(sender_peer_id) or not _ID.fullmatch(recipient_peer_id)
+            or sender_peer_id == recipient_peer_id):
+        raise ValueError("SOVEREIGN_MESSAGE_PEER_BINDING_INVALID")
+    if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
+        raise ValueError("SOVEREIGN_MESSAGE_SEQUENCE_INVALID")
+    if not isinstance(capability, str) or not _CAP.fullmatch(capability):
+        raise ValueError("SOVEREIGN_MESSAGE_CAPABILITY_INVALID")
+    if not isinstance(payload, dict):
+        raise ValueError("SOVEREIGN_MESSAGE_PAYLOAD_INVALID")
+    encoded = canonical(payload)
+    if len(encoded) > MAX_MESSAGE_BYTES:
+        raise ValueError("SOVEREIGN_MESSAGE_TOO_LARGE")
+    current = int(time.time()) if now is None else int(now)
+    if not 1 <= lease_seconds <= 600:
+        raise ValueError("SOVEREIGN_MESSAGE_LEASE_INVALID")
+    node_id, public_hex = identity(key)
+    body = {"schema": "IAOGPT_SIGNED_APPLICATION_MESSAGE_V1", "version": 1,
+            "message_id": secrets.token_hex(16), "nonce": secrets.token_hex(32),
+            "sender_node_id": node_id, "sender_public_key": public_hex,
+            "sender_peer_id": sender_peer_id, "recipient_peer_id": recipient_peer_id,
+            "sequence": sequence, "capability": capability,
+            "payload": payload, "payload_sha256": hashlib.sha256(encoded).hexdigest(),
+            "issued_at": current, "expires_at": current + lease_seconds}
+    return {**body, "signature": key.sign(MESSAGE_DOMAIN + canonical(body)).hex()}
+
+
+class SovereignPeerLedger:
+    """Per-peer local admission and replay ledger; no shared authority exists."""
+
+    def __init__(self, database: str | Path):
+        self.path = Path(database)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(self._connect()) as db, db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("""CREATE TABLE IF NOT EXISTS admissions (
+                peer_id TEXT PRIMARY KEY, node_id TEXT NOT NULL,
+                public_key TEXT NOT NULL, offer_digest TEXT NOT NULL,
+                capabilities_json TEXT NOT NULL, storage_bytes INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL, status TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS received_messages (
+                sender_peer_id TEXT NOT NULL, message_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL, nonce TEXT NOT NULL,
+                received_at INTEGER NOT NULL,
+                PRIMARY KEY(sender_peer_id, message_id),
+                UNIQUE(sender_peer_id, sequence), UNIQUE(sender_peer_id, nonce))""")
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        return db
+
+    def admit(self, offer: dict[str, Any], acceptance: dict[str, Any], *,
+              local_peer_id: str, remote_peer_id: str,
+              now: int | None = None) -> dict[str, Any]:
+        verified = verify_bilateral_consent(
+            offer, acceptance, initiator_peer_id=offer.get("sender_peer_id", ""),
+            responder_peer_id=remote_peer_id, now=now)
+        if offer["sender_peer_id"] != local_peer_id:
+            raise ValueError("SOVEREIGN_LOCAL_PEER_BINDING_INVALID")
+        remote = verified["acceptance"]
+        digest = hashlib.sha256(canonical(offer)).hexdigest()
+        with closing(self._connect()) as db, db:
+            db.execute("""INSERT INTO admissions VALUES (?, ?, ?, ?, ?, ?, ?, 'ADMITTED_SCOPED')
+                ON CONFLICT(peer_id) DO UPDATE SET node_id=excluded.node_id,
+                public_key=excluded.public_key, offer_digest=excluded.offer_digest,
+                capabilities_json=excluded.capabilities_json,
+                storage_bytes=excluded.storage_bytes, expires_at=excluded.expires_at,
+                status='ADMITTED_SCOPED'""",
+                (remote_peer_id, remote["responder_node_id"], remote["responder_public_key"],
+                 digest, json.dumps(verified["capabilities"]), verified["storage_bytes"],
+                 verified["expires_at"]))
+        return {"peer_id": remote_peer_id, "node_id": remote["responder_node_id"],
+                "status": "ADMITTED_SCOPED", "capabilities": verified["capabilities"],
+                "storage_bytes": verified["storage_bytes"], "expires_at": verified["expires_at"]}
+
+    def revoke(self, peer_id: str) -> bool:
+        with closing(self._connect()) as db, db:
+            result = db.execute("UPDATE admissions SET status='REVOKED' WHERE peer_id=?",
+                                (peer_id,))
+            return result.rowcount == 1
+
+    def verify_message(self, message: Any, *, local_peer_id: str,
+                       now: int | None = None) -> dict[str, Any]:
+        if not isinstance(message, dict):
+            raise ValueError("SOVEREIGN_MESSAGE_INVALID")
+        body = _verify_signature(message, message.get("sender_public_key"), MESSAGE_DOMAIN)
+        current = int(time.time()) if now is None else int(now)
+        public_hex = body.get("sender_public_key")
+        try:
+            public = bytes.fromhex(public_hex)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("SOVEREIGN_MESSAGE_IDENTITY_INVALID") from exc
+        if (body.get("schema") != "IAOGPT_SIGNED_APPLICATION_MESSAGE_V1"
+                or body.get("version") != 1
+                or hashlib.sha256(public).hexdigest() != body.get("sender_node_id")
+                or body.get("recipient_peer_id") != local_peer_id
+                or not _ID.fullmatch(body.get("sender_peer_id", ""))
+                or not isinstance(body.get("sequence"), int) or isinstance(body.get("sequence"), bool)
+                or body["sequence"] < 1
+                or not isinstance(body.get("message_id"), str) or not re.fullmatch(r"[0-9a-f]{32}", body["message_id"])
+                or not isinstance(body.get("nonce"), str) or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])
+                or not isinstance(body.get("issued_at"), int) or body["issued_at"] > current + 180
+                or not isinstance(body.get("expires_at"), int) or body["expires_at"] <= current
+                or body["expires_at"] - body["issued_at"] > 600
+                or not isinstance(body.get("payload"), dict)
+                or hashlib.sha256(canonical(body["payload"])).hexdigest() != body.get("payload_sha256")):
+            raise ValueError("SOVEREIGN_MESSAGE_BINDING_INVALID")
+        with closing(self._connect()) as db, db:
+            admission = db.execute("SELECT * FROM admissions WHERE peer_id=?",
+                                   (body["sender_peer_id"],)).fetchone()
+            if (admission is None or admission["status"] != "ADMITTED_SCOPED"
+                    or admission["expires_at"] <= current
+                    or admission["node_id"] != body["sender_node_id"]
+                    or admission["public_key"] != public_hex
+                    or body["capability"] not in json.loads(admission["capabilities_json"])):
+                raise ValueError("SOVEREIGN_MESSAGE_PEER_NOT_ADMITTED")
+            try:
+                db.execute("""INSERT INTO received_messages VALUES (?, ?, ?, ?, ?)""",
+                           (body["sender_peer_id"], body["message_id"], body["sequence"],
+                            body["nonce"], current))
+            except sqlite3.IntegrityError as exc:
+                raise ValueError("SOVEREIGN_MESSAGE_REPLAY_OR_SEQUENCE_REUSE") from exc
+        return body
