@@ -28,6 +28,7 @@ from omega.independent_recovery_cycle import run_independent_recovery_cycle  # n
 from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
 from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
+from omega.persistent_independent_peers import PersistentIndependentPeerRegistry  # noqa: E402
 from omega.libp2p_discovery import (  # noqa: E402
     DEFAULT_BOOTSTRAP,
     MAX_BOOTSTRAP,
@@ -310,6 +311,17 @@ async def _run():
         record for record in load_persisted_peers(state_dir=p2p_state)
         if not is_default_bootstrap_peer(record["peer_id"])
     ]
+    persistent_peer_registry = PersistentIndependentPeerRegistry(
+        p2p_state / "independent-peers.json",
+    )
+    persistent_peer_registry_error = None
+    try:
+        persisted_independent_peers = persistent_peer_registry.load_verified()
+    except Exception as registry_error:
+        # A damaged local peer cache must not terminate the federation cycle.
+        persisted_independent_peers = []
+        persistent_peer_registry_error = f"{type(registry_error).__name__}:{registry_error}"[:160]
+    persistent_independent_peer_connected = 0
     persisted_peer_connected = 0
     bootstrap_attempted = False
     verified = {}
@@ -317,9 +329,31 @@ async def _run():
     handshake_cursor = 0
     listen = Multiaddr(f"/ip4/0.0.0.0/tcp/{PORT}")
     async with host.run(listen_addrs=[listen]):
-        # Reconnect to previously learned independent peers before trying
-        # public bootstrap nodes; the persisted peer set is local and bounded.
+        # Reconnect first to peers whose signed identity and bilateral consent
+        # were verified in a prior cycle. This local registry is not a relay,
+        # coordinator, or shared authority; each node owns its own copy.
+        connected_peer_ids = set()
+        for record in persisted_independent_peers:
+            for address in record["multiaddrs"]:
+                if not is_public_dialable_multiaddr(
+                    address, expected_peer_id=record["peer_id"],
+                ):
+                    continue
+                try:
+                    info = info_from_p2p_addr(Multiaddr(address))
+                    host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
+                    with trio.fail_after(8):
+                        await host.connect(info)
+                    persistent_independent_peer_connected += 1
+                    connected_peer_ids.add(record["peer_id"])
+                    break
+                except Exception:
+                    continue
+        # Unverified DHT observations remain useful discovery candidates, but
+        # they never suppress first-contact discovery or count as independent.
         for record in persisted_peers:
+            if record["peer_id"] in connected_peer_ids:
+                continue
             for address in record["multiaddrs"]:
                 if not is_public_dialable_multiaddr(
                     address, expected_peer_id=record["peer_id"],
@@ -338,7 +372,7 @@ async def _run():
         # bootstrap nodes are contacted only on first contact or when every
         # persisted independent peer is unreachable.
         fallback_addresses = bootstrap_fallback_addresses(
-            persisted_peer_connected, _bootstrap_addresses_from_env()
+            persistent_independent_peer_connected, _bootstrap_addresses_from_env()
         )
         bootstrap_attempted = bool(fallback_addresses)
         if fallback_addresses:
@@ -515,6 +549,19 @@ async def _run():
                             "enrollment_performed": False,
                             "reasoning_verified": False,
                         }
+                        try:
+                            persistent_peer_registry.remember_verified(
+                                peer_id=peer_text,
+                                multiaddrs=record.get("multiaddrs", []),
+                                application_node_id=attestation["node_id"],
+                                application_public_key=attestation["public_key"],
+                                capabilities=attestation.get("negotiated_capabilities", []),
+                                lease_expires_at=verified[peer_text]["lease_expires_at"],
+                            )
+                        except Exception as registry_error:
+                            persistent_peer_registry_error = (
+                                f"{type(registry_error).__name__}:{registry_error}"[:160]
+                            )
                         evidence_inbox.complete(
                             peer_text, verified=True, attestation=attestation,
                         )
@@ -524,6 +571,12 @@ async def _run():
                         # A failed refresh immediately withdraws the old route;
                         # a stale successful handshake must not mask revocation.
                         verified.pop(peer_text, None)
+                        try:
+                            persistent_peer_registry.forget(peer_text)
+                        except Exception as registry_error:
+                            persistent_peer_registry_error = (
+                                f"{type(registry_error).__name__}:{registry_error}"[:160]
+                            )
                         evidence_inbox.complete(
                             peer_text, verified=False,
                             reason=f"{type(exc).__name__}:{exc}",
@@ -850,12 +903,26 @@ async def _run():
                     "bootstrap_connected": bootstrap_connected,
                     "bootstrap_attempted": bootstrap_attempted,
                     "bootstrap_mode": (
-                        "PEER_RECOVERY" if persisted_peer_connected
+                        "PEER_RECOVERY" if persistent_independent_peer_connected
                         else "FIRST_CONTACT" if bootstrap_connected
                         else "NO_PEER_PATH"
                     ),
                     "persisted_peer_records": len(persisted_peers),
                     "persisted_peer_connections": persisted_peer_connected,
+                    "persistent_independent_peer_records": len(persisted_independent_peers),
+                    "persistent_independent_peer_connections": persistent_independent_peer_connected,
+                    "persistent_independent_peer_registry": {
+                        **(
+                            persistent_peer_registry.status()
+                            if persistent_peer_registry_error is None
+                            else {
+                                "records": len(persisted_independent_peers),
+                                "active_verified": 0,
+                                "expired_or_invalid": len(persisted_independent_peers),
+                            }
+                        ),
+                        "last_error": persistent_peer_registry_error,
+                    },
                     "dht_protocol": IAOGPT_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "discovery_dht_protocol": PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "dht_peers_discovered": len(discovered),
