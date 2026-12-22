@@ -75,7 +75,7 @@ async def recover_shard_from_independent_peer(
     host: Any, peer_id: Any, key: Ed25519PrivateKey, ledger: Any, *,
     requester_peer_id: str, source_peer_id: str, manifest: dict[str, Any],
     shard_index: int, proof_store: IndependentRecoveryProofStore,
-    consent: bool,
+    source_unreachable_observed: bool, consent: bool,
 ) -> dict[str, Any]:
     """Fetch one shard from an admitted peer other than the unavailable source."""
     import hashlib
@@ -85,6 +85,10 @@ async def recover_shard_from_independent_peer(
     if consent is not True:
         raise ValueError("IAO_RECOVERY_LOCAL_CONSENT_REQUIRED")
     remote_peer = _peer_text(peer_id)
+    if _peer_text(host.get_id()) != requester_peer_id:
+        raise ValueError("IAO_RECOVERY_REQUESTER_TRANSPORT_BINDING_INVALID")
+    if source_unreachable_observed is not True:
+        raise ValueError("IAO_RECOVERY_SOURCE_UNREACHABILITY_NOT_OBSERVED")
     if remote_peer == source_peer_id or remote_peer == requester_peer_id:
         raise ValueError("IAO_RECOVERY_RESPONDER_NOT_INDEPENDENT")
     checked = ledger.require_admitted(remote_peer, RECOVERY_CAPABILITY)
@@ -95,7 +99,7 @@ async def recover_shard_from_independent_peer(
         key, requester_peer_id=requester_peer_id, source_peer_id=source_peer_id,
         manifest_id=EdgeShardReplicationRegistry.manifest_id(manifest),
         shard_index=shard_index, shard_sha256=shard["sha256"],
-        source_unreachable_observed=True,
+        source_unreachable_observed=source_unreachable_observed,
     )
     stream = await host.new_stream(peer_id, [RECOVERY_PROTOCOL_ID])
     try:
