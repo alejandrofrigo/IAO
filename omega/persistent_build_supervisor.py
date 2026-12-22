@@ -143,9 +143,14 @@ class PersistentBuildQueue:
             raise ValueError("BUILD_TASK_KIND_NOT_ALLOWLISTED")
         if not authorization_digest or len(authorization_digest) > 128:
             raise ValueError("BUILD_AUTHORIZATION_DIGEST_REQUIRED")
-        if not self.authorization_verifier(authorization_digest, kind, payload):
+        # Never persist raw task metadata: redact secret-bearing fields before
+        # authorization, deduplication, storage, or later worker execution.
+        safe_payload = _sanitize_metadata(payload)
+        if not isinstance(safe_payload, dict):
+            raise ValueError("BUILD_TASK_PAYLOAD_INVALID")
+        if not self.authorization_verifier(authorization_digest, kind, safe_payload):
             raise ValueError("BUILD_AUTHORIZATION_NOT_AUTHORIZED")
-        dedupe = dedupe_key or _digest({"kind": kind, "payload": payload})
+        dedupe = dedupe_key or _digest({"kind": kind, "payload": safe_payload})
         task_id = "build-" + uuid.uuid4().hex
         now = time.time()
         with self._lock:
@@ -163,7 +168,7 @@ class PersistentBuildQueue:
                     task_id,
                     dedupe,
                     kind,
-                    json.dumps(payload, sort_keys=True),
+                    json.dumps(safe_payload, sort_keys=True),
                     authorization_digest,
                     now,
                     now,
