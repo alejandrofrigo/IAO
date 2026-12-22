@@ -109,11 +109,11 @@ def test_persistent_node_signed_stream_stores_and_recovers_remote_shards(tmp_pat
         tmp_path / "persistent-storage-peer" / "sovereign-peer-ledger.sqlite3",
     )
     consent_offer = create_consent_offer(
-        sender_key, sender_peer_id=sender_peer_id,
-        recipient_peer_id=storage_peer_id, capabilities=capabilities,
+        storage_key, sender_peer_id=storage_peer_id,
+        recipient_peer_id=sender_peer_id, capabilities=capabilities,
     )
     consent_acceptance = create_consent_acceptance(
-        storage_key, consent_offer, responder_peer_id=storage_peer_id,
+        sender_key, consent_offer, responder_peer_id=sender_peer_id,
     )
     sovereign_ledger.admit(
         consent_offer, consent_acceptance,
