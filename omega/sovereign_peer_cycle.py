@@ -261,6 +261,27 @@ class SovereignPeerLedger:
                                 (peer_id,))
             return result.rowcount == 1
 
+    def require_admitted(self, peer_id: str, capability: str, *,
+                         now: int | None = None) -> dict[str, Any]:
+        """Fail closed unless this exact peer has a live bilateral capability lease."""
+        current = int(time.time()) if now is None else int(now)
+        if not isinstance(peer_id, str) or not _ID.fullmatch(peer_id):
+            raise ValueError("SOVEREIGN_PEER_ID_INVALID")
+        if not isinstance(capability, str) or not _CAP.fullmatch(capability):
+            raise ValueError("SOVEREIGN_CAPABILITY_SCOPE_INVALID")
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT * FROM admissions WHERE peer_id=?",
+                             (peer_id,)).fetchone()
+        if (row is None or row["status"] != "ADMITTED_SCOPED"
+                or row["expires_at"] <= current):
+            raise ValueError("SOVEREIGN_PEER_NOT_ADMITTED")
+        capabilities = json.loads(row["capabilities_json"])
+        if capability not in capabilities:
+            raise ValueError("SOVEREIGN_PEER_CAPABILITY_NOT_ADMITTED")
+        return {"peer_id": peer_id, "node_id": row["node_id"],
+                "public_key": row["public_key"], "capabilities": capabilities,
+                "storage_bytes": row["storage_bytes"], "expires_at": row["expires_at"]}
+
     def verify_message(self, message: Any, *, local_peer_id: str,
                        now: int | None = None) -> dict[str, Any]:
         if not isinstance(message, dict):
