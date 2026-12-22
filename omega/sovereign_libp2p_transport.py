@@ -71,6 +71,9 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
         _assert_identity(remote_offer, remote_peer, remote["public_key"])
         if remote_offer.get("recipient_peer_id") != local_peer:
             raise ValueError("SOVEREIGN_REMOTE_OFFER_RECIPIENT_INVALID")
+        if (not isinstance(remote_acceptance, dict)
+                or remote_acceptance.get("responder_public_key") != remote["public_key"]):
+            raise ValueError("SOVEREIGN_ACCEPTANCE_TRANSPORT_KEY_MISMATCH")
         acceptance = create_consent_acceptance(
             key, remote_offer, responder_peer_id=local_peer,
         )
@@ -91,7 +94,10 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
                 or body.get("local_peer_id") != remote_peer
                 or body.get("remote_peer_id") != local_peer
                 or body.get("status") != "ADMITTED_SCOPED"
-                or body.get("timestamp", 0) + 180 < time.time()):
+                or not isinstance(body.get("timestamp"), int)
+                or abs(time.time() - body["timestamp"]) > 180
+                or not isinstance(body.get("nonce"), str)
+                or len(body["nonce"]) != 64):
             raise ValueError("SOVEREIGN_ADMISSION_RECEIPT_INVALID")
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(remote["public_key"])).verify(
             bytes.fromhex(receipt["signature"]),
@@ -162,6 +168,9 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
                 raise ValueError("SOVEREIGN_REMOTE_ACCEPTANCE_REQUIRED")
             remote_acceptance = final.get("acceptance")
             _assert_identity(own_offer, local_peer, local_public)
+            if (not isinstance(remote_acceptance, dict)
+                    or remote_acceptance.get("responder_public_key") != remote["public_key"]):
+                raise ValueError("SOVEREIGN_ACCEPTANCE_TRANSPORT_KEY_MISMATCH")
             verify_bilateral_consent(
                 own_offer, remote_acceptance, initiator_peer_id=local_peer,
                 responder_peer_id=remote_peer,
