@@ -17,7 +17,11 @@ def test_observations_are_idempotent_and_do_not_grant_membership(tmp_path):
     inbox.complete(claimed[0]["peer_id"], verified=True,
                    attestation={"consent": True, "verified": True}, now=103)
     assert inbox.status() == {"PROTOCOL_VERIFIED": 1, "total": 1}
-    assert inbox.claim(now=1000) == []
+    # Verified peers are periodically re-claimed to refresh their signed lease.
+    renewal = inbox.claim(now=1000)
+    assert len(renewal) == 1
+    assert renewal[0]["peer_id"] == claimed[0]["peer_id"]
+    assert renewal[0]["attempts"] == 2
 
 
 def test_failed_attempt_uses_backoff_and_can_be_retried(tmp_path):
