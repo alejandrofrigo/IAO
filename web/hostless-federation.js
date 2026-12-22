@@ -37,6 +37,9 @@
       this.identity = null;
       this.peerId = null;
       this.closed = false;
+      this.autoDiscover = true;
+      this.reconnectAttempts = new Map();
+      this.reconnectTimers = new Map();
     }
 
     async start() {
@@ -89,7 +92,7 @@
       });
       socket.onmessage = event => this.onSignal(event.data).catch(() => {});
       socket.onclose = () => this.onStatus({ state: "SIGNALING_RELAY_LOST", url });
-      socket.send(JSON.stringify({ type: "join", room: this.room, peerId: this.peerId }));
+      socket.send(JSON.stringify({ type: "join", room: this.room, peerId: this.peerId, protocol: "iaogpt-federation-v1" }));
     }
 
     broadcastSignal(to, payload) {
@@ -104,6 +107,14 @@
     async onSignal(raw) {
       if (typeof raw !== "string" || raw.length > 256 * 1024) return;
       const msg = JSON.parse(raw);
+      if (msg.type === "peer_join") {
+        if (msg.room !== this.room || typeof msg.peerId !== "string" || msg.peerId === this.peerId) return;
+        // Deterministic dialer prevents both peers racing to create offers.
+        if (this.autoDiscover && this.peerId.localeCompare(msg.peerId) < 0 && !this.peers.has(msg.peerId)) {
+          this.connectPeer(msg.peerId).catch(error => this.onStatus({ state: "PEER_DIAL_FAILED", peerId: msg.peerId, reason: error.message }));
+        }
+        return;
+      }
       if (msg.type !== "signal" || msg.room !== this.room || msg.from === this.peerId ||
           (msg.to && msg.to !== this.peerId) || typeof msg.from !== "string" ||
           typeof msg.signalId !== "string" || this.seenSignals.has(msg.signalId)) return;
@@ -148,6 +159,7 @@
         if (pc.connectionState === "closed" || pc.connectionState === "failed") {
           this.authenticatedPeers.delete(peerId);
           if (this.peers.get(peerId) === pc) this.peers.delete(peerId);
+          this.scheduleReconnect(peerId);
         }
         this.onStatus({ state: pc.connectionState, peerId });
       };
@@ -156,8 +168,40 @@
       return pc;
     }
 
+    scheduleReconnect(peerId) {
+      // Only the lexicographically smaller identity dials, avoiding offer glare.
+      if (this.closed || this.peerId.localeCompare(peerId) >= 0 || this.reconnectTimers.has(peerId)) return;
+      const attempt = this.reconnectAttempts.get(peerId) || 0;
+      if (attempt >= 8) {
+        this.onStatus({ state: "PEER_RECONNECT_EXHAUSTED", peerId, attempts: attempt });
+        return;
+      }
+      this.reconnectAttempts.set(peerId, attempt + 1);
+      const delay = Math.min(30000, 500 * (2 ** attempt));
+      const timer = setTimeout(() => {
+        this.reconnectTimers.delete(peerId);
+        if (this.closed) return;
+        const existing = this.peers.get(peerId);
+        if (existing) {
+          const channel = existing._iaoChannel;
+          if (channel && channel.readyState === "open" &&
+              ["connected", "connecting", "new"].includes(existing.connectionState)) return;
+          try { existing.close(); } catch (_) {}
+          if (this.peers.get(peerId) === existing) this.peers.delete(peerId);
+          this.authenticatedPeers.delete(peerId);
+          this.pendingIce.delete(peerId);
+        }
+        this.connectPeer(peerId).catch(error => {
+          this.onStatus({ state: "PEER_RECONNECT_FAILED", peerId, attempt: attempt + 1, reason: error.message });
+          this.scheduleReconnect(peerId);
+        });
+      }, delay);
+      this.reconnectTimers.set(peerId, timer);
+    }
+
     async connectPeer(peerId) {
       if (!peerId || peerId === this.peerId) throw new Error("INVALID_REMOTE_PEER");
+      if (this.peers.has(peerId)) return;
       const pc = this.createPeer(peerId, true);
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
@@ -174,7 +218,10 @@
         await this.retransmit(channel);
       };
       channel.onmessage = event => this.receive(peerId, channel, event.data).catch(() => {});
-      channel.onclose = () => this.onStatus({ state: "PEER_DISCONNECTED", peerId, queued: true });
+      channel.onclose = () => {
+        this.onStatus({ state: "PEER_DISCONNECTED", peerId, queued: true });
+        this.scheduleReconnect(peerId);
+      };
     }
 
     async sign(body) {
@@ -195,6 +242,10 @@
           channel.close(); throw new Error("SIGNED_HANDSHAKE_INVALID");
         }
         this.authenticatedPeers.add(peerId);
+        this.reconnectAttempts.delete(peerId);
+        const reconnectTimer = this.reconnectTimers.get(peerId);
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        this.reconnectTimers.delete(peerId);
         this.onStatus({ state: "PEER_AUTHENTICATED", peerId });
         return;
       }
@@ -283,6 +334,8 @@
     }
     close() {
       this.closed = true;
+      for (const timer of this.reconnectTimers.values()) clearTimeout(timer);
+      this.reconnectTimers.clear();
       for (const socket of this.sockets) socket.close();
       for (const pc of this.peers.values()) pc.close();
       this.onStatus({ state: "STOPPED" });
