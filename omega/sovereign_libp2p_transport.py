@@ -286,3 +286,12 @@ async def send_signed_application_message(host: Any, peer_id: Any,
             await stream.close()
         except Exception:
             pass
+
+
+def register_sovereign_protocol(host: Any, key: Ed25519PrivateKey, ledger: Any,
+                               capabilities: list[str], *, consent: bool = False) -> None:
+    """Attach the sovereign admission/message protocol to an already-running host."""
+    host.set_stream_handler(
+        SOVEREIGN_PROTOCOL_ID,
+        make_sovereign_stream_handler(host, key, ledger, capabilities, consent=consent),
+    )
