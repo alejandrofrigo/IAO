@@ -220,3 +220,51 @@ class IndependentRecoveryProofStore:
     def verified_count(self) -> int:
         with closing(sqlite3.connect(self.path)) as db:
             return int(db.execute("SELECT COUNT(*) FROM independent_recovery_proofs").fetchone()[0])
+
+
+def count_verified_recovery_proofs(path: str | Path, *, now: int | None = None) -> int:
+    """Revalidate stored signatures and current bilateral fetch admission at gate time."""
+    current = int(time.time()) if now is None else int(now)
+    with closing(sqlite3.connect(path)) as db:
+        db.row_factory = sqlite3.Row
+        try:
+            rows = db.execute(
+                "SELECT proof_json FROM independent_recovery_proofs"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return 0
+        verified = 0
+        for row in rows:
+            try:
+                proof = json.loads(row["proof_json"])
+                challenge = proof["challenge"]
+                response = proof["response"]
+                requester_public = bytes.fromhex(challenge["requester_public_key"])
+                responder_public = bytes.fromhex(response["responder_public_key"])
+                challenge_body = verify_challenge(
+                    challenge, expected_requester_public_key=requester_public, now=current,
+                )
+                admission = db.execute(
+                    "SELECT public_key, capabilities_json, expires_at, status FROM admissions WHERE peer_id=?",
+                    (proof["responder_peer_id"],),
+                ).fetchone()
+                if (admission is None or admission["status"] != "ADMITTED_SCOPED"
+                        or admission["expires_at"] <= current
+                        or admission["public_key"] != responder_public.hex()
+                        or RECOVERY_CAPABILITY not in json.loads(admission["capabilities_json"])
+                        or challenge_body["source_peer_id"] != proof["source_peer_id"]
+                        or challenge_body["requester_peer_id"] != proof["requester_peer_id"]
+                        or response.get("responder_peer_id") != proof["responder_peer_id"]):
+                    continue
+                ciphertext = verify_recovery_response(
+                    challenge, response, expected_requester_public_key=requester_public,
+                    expected_responder_public_key=responder_public,
+                    expected_requester_peer_id=proof["requester_peer_id"],
+                    expected_responder_peer_id=proof["responder_peer_id"], now=current,
+                )
+                if hashlib.sha256(ciphertext).hexdigest() != proof["ciphertext_sha256"]:
+                    continue
+                verified += 1
+            except (KeyError, TypeError, ValueError, sqlite3.Error):
+                continue
+        return verified
