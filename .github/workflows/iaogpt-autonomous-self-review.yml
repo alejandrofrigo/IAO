@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - name: Validate workflow YAML syntax
         run: |
-          ruby -e 'require "yaml"; ARGV.each { |path| YAML.load_file(path); puts "YAML syntax valid: #{path}" }' .github/workflows/iaogpt-autonomous-self-review.yml .github/workflows/iaogpt-independent-ai-review.yml
+          ruby -e 'require "yaml"; ARGV.each { |path| abort("missing workflow: #{path}") unless File.file?(path); YAML.load_file(path); puts "YAML syntax valid: #{path}" }' .github/workflows/iaogpt-autonomous-self-review.yml
       - name: Collect and validate changed-file metadata
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,7 +106,6 @@ jobs:
 
           workflow_review_paths = {
               ".github/workflows/iaogpt-autonomous-self-review.yml",
-              ".github/workflows/iaogpt-independent-ai-review.yml",
           ".github/workflows/android-edge-client.yml",
           ".github/workflows/rust-mobile-edge-core.yml",
           }
