@@ -758,7 +758,10 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                 if sovereign_ledger is None:
                     await _write_frame(stream, {"type": "error", "code": "SOVEREIGN_SHARD_LEDGER_REQUIRED"})
                     return
-                sovereign_ledger.require_admitted(remote_transport_id, required_capability)
+                sovereign_ledger.require_admitted(
+                    remote_transport_id, required_capability,
+                    expected_public_key=remote["public_key"],
+                )
                 if operation == "edge.shard.store":
                     manifest = request.get("manifest")
                     index = request.get("shard_index")
@@ -1160,6 +1163,10 @@ async def store_shard_on_peer(
         host, peer_id, key, capabilities, consent=consent,
     )
     try:
+        sovereign_ledger.require_admitted(
+            _peer_text(peer_id), "edge.shard.store",
+            expected_public_key=attestation["public_key"],
+        )
         if "edge.shard.store" not in attestation["negotiated_capabilities"]:
             raise ValueError("P2P_EDGE_SHARD_STORE_NOT_NEGOTIATED")
         admission = require_active_storage_peer(attestation, admission_registry)
@@ -1195,6 +1202,10 @@ async def fetch_shard_from_peer(
         host, peer_id, key, capabilities, consent=consent,
     )
     try:
+        sovereign_ledger.require_admitted(
+            _peer_text(peer_id), "edge.shard.fetch",
+            expected_public_key=attestation["public_key"],
+        )
         if "edge.shard.fetch" not in attestation["negotiated_capabilities"]:
             raise ValueError("P2P_EDGE_SHARD_FETCH_NOT_NEGOTIATED")
         await _write_frame(stream, {
