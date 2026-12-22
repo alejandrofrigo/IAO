@@ -21,12 +21,19 @@ function attachRelay() {
     try { msg = JSON.parse(String(raw)); } catch { return; }
     if (msg.type === "join") {
       room = msg.room; peer = msg.peerId;
-      if (!rooms.has(room)) rooms.set(room, new Set());
-      rooms.get(room).add(socket);
+      if (!rooms.has(room)) rooms.set(room, new Map());
+      const members = rooms.get(room);
+      for (const [other, otherPeerId] of members) {
+        if (other.readyState === 1) {
+          other.send(JSON.stringify({ type: "peer_join", room, peerId: peer }));
+          socket.send(JSON.stringify({ type: "peer_join", room, peerId: otherPeerId }));
+        }
+      }
+      members.set(socket, peer);
       return;
     }
     if (msg.type === "signal" && room && msg.room === room) {
-      for (const other of rooms.get(room) || []) {
+      for (const [other] of rooms.get(room) || []) {
         if (other !== socket && other.readyState === 1) other.send(JSON.stringify(msg));
       }
     }
@@ -70,7 +77,7 @@ try {
     peers.push({ page, peerId: peer.peerId });
     logs[i].push({ kind: "peer", peerId: peer.peerId });
   }
-  await peers[0].page.evaluate(id => window.__node.connectPeer(id), peers[1].peerId);
+  // Discovery and dialing must originate from relay membership, without out-of-band PeerID transfer.
   const waitFor = async (predicate, label, timeout = 25000) => {
     const start = Date.now();
     while (Date.now() - start < timeout) {
@@ -81,6 +88,10 @@ try {
     throw new Error("TIMEOUT_" + label + ":" + JSON.stringify(await Promise.all(peers.map(p => p.page.evaluate(() => window.__events)))));
   };
   await waitFor(events => events.every(list => list.some(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED")), "MUTUAL_HANDSHAKE");
+  if (peers[0].peerId === peers[1].peerId) throw new Error("PEER_IDENTITIES_NOT_INDEPENDENT");
+  const mutualAuth = await Promise.all(peers.map((peer, index) => peer.page.evaluate(remoteId =>
+    window.__node.authenticatedPeers.has(remoteId), peers[1 - index].peerId)));
+  if (!mutualAuth.every(Boolean)) throw new Error("MUTUAL_SIGNED_PEER_AUTHENTICATION_MISSING");
   await peers[0].page.evaluate(id => {
     const channel = window.__node.peers.get(id)._iaoChannel;
     const originalSend = channel.send.bind(channel);
@@ -103,7 +114,7 @@ try {
   if (duplicateCount !== 1) throw new Error("REPLAY_DUPLICATED_DELIVERY:" + duplicateCount);
   await peers[0].page.evaluate(id => window.__node.peers.get(id).close(), peers[1].peerId);
   await waitFor(events => events[0].some(e => e.type === "status" && e.status.state === "PEER_DISCONNECTED"), "DISCONNECT");
-  await peers[0].page.evaluate(id => window.__node.connectPeer(id), peers[1].peerId);
+  // Reconnection is initiated autonomously by deterministic peer identity ordering.
   await waitFor(events => events[0].filter(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED").length >= 2 &&
     events[1].filter(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED").length >= 2, "RECONNECT");
   const second = await peers[0].page.evaluate(() => window.__node.send({ test: "second", nonce: "after-reconnect" }));
