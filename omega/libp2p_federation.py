@@ -553,7 +553,8 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         install_grant_store: Any | None = None,
                         install_state_dir: str | Path | None = None,
                         transition_ledger: Any | None = None,
-                        evidence_inbox: Any | None = None):
+                        evidence_inbox: Any | None = None,
+                        sovereign_ledger: Any | None = None):
     """Build the inbound handler; callers register it with host.set_stream_handler."""
     local_capabilities = _validated_capabilities(capabilities)
 
@@ -754,6 +755,13 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                         or replication_registry is None):
                     await _write_frame(stream, {"type": "error", "code": "EDGE_REPLICATION_UNAVAILABLE"})
                     return
+                if sovereign_ledger is None:
+                    await _write_frame(stream, {"type": "error", "code": "SOVEREIGN_SHARD_LEDGER_REQUIRED"})
+                    return
+                sovereign_ledger.require_admitted(
+                    remote_transport_id, required_capability,
+                    expected_public_key=remote["public_key"],
+                )
                 if operation == "edge.shard.store":
                     manifest = request.get("manifest")
                     index = request.get("shard_index")
@@ -922,7 +930,8 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
                       install_grant_store: Any | None = None,
                       install_state_dir: str | Path | None = None,
                       transition_ledger: Any | None = None,
-                      evidence_inbox: Any | None = None) -> None:
+                      evidence_inbox: Any | None = None,
+                      sovereign_ledger: Any | None = None) -> None:
     """Register /iao/federation/1.0.0 on a running libp2p host."""
     host.set_stream_handler(
         PROTOCOL_ID,
@@ -936,6 +945,7 @@ def register_protocol(host: Any, key: Ed25519PrivateKey,
             install_state_dir=install_state_dir,
             transition_ledger=transition_ledger,
             evidence_inbox=evidence_inbox,
+            sovereign_ledger=sovereign_ledger,
         ),
     )
 
@@ -1141,14 +1151,22 @@ async def store_shard_on_peer(
     capabilities: list[str], manifest: dict[str, Any],
     shard_index: int, ciphertext: bytes, *, consent: bool = False,
     admission_registry: Any | None = None,
+    sovereign_ledger: Any | None = None,
 ) -> dict[str, Any]:
-    """Send ciphertext only to a peer with a current, locally recorded storage lease."""
+    """Send ciphertext only to a peer with active resource and bilateral ledger leases."""
+    if sovereign_ledger is None:
+        raise ValueError("SOVEREIGN_SHARD_LEDGER_REQUIRED")
+    sovereign_ledger.require_admitted(_peer_text(peer_id), "edge.shard.store")
     if not isinstance(ciphertext, bytes) or len(ciphertext) > MAX_FRAME:
         raise ValueError("P2P_EDGE_SHARD_SIZE_INVALID")
     stream, attestation = await open_verified_stream(
         host, peer_id, key, capabilities, consent=consent,
     )
     try:
+        sovereign_ledger.require_admitted(
+            _peer_text(peer_id), "edge.shard.store",
+            expected_public_key=attestation["public_key"],
+        )
         if "edge.shard.store" not in attestation["negotiated_capabilities"]:
             raise ValueError("P2P_EDGE_SHARD_STORE_NOT_NEGOTIATED")
         admission = require_active_storage_peer(attestation, admission_registry)
@@ -1174,12 +1192,20 @@ async def fetch_shard_from_peer(
     host: Any, peer_id: Any, key: Ed25519PrivateKey,
     capabilities: list[str], manifest_id: str, shard_index: int, *,
     consent: bool = False,
+    sovereign_ledger: Any | None = None,
 ) -> dict[str, Any]:
-    """Fetch one ciphertext replica; this operation never decrypts the shard."""
+    """Fetch ciphertext only from a peer with a live bilateral fetch capability."""
+    if sovereign_ledger is None:
+        raise ValueError("SOVEREIGN_SHARD_LEDGER_REQUIRED")
+    sovereign_ledger.require_admitted(_peer_text(peer_id), "edge.shard.fetch")
     stream, attestation = await open_verified_stream(
         host, peer_id, key, capabilities, consent=consent,
     )
     try:
+        sovereign_ledger.require_admitted(
+            _peer_text(peer_id), "edge.shard.fetch",
+            expected_public_key=attestation["public_key"],
+        )
         if "edge.shard.fetch" not in attestation["negotiated_capabilities"]:
             raise ValueError("P2P_EDGE_SHARD_FETCH_NOT_NEGOTIATED")
         await _write_frame(stream, {

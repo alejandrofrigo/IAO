@@ -22,6 +22,11 @@ from omega.libp2p_federation import (
     _verify_document,
     make_stream_handler,
 )
+from omega.sovereign_peer_cycle import (
+    SovereignPeerLedger,
+    create_consent_acceptance,
+    create_consent_offer,
+)
 
 
 class _Stream:
@@ -100,12 +105,27 @@ def test_persistent_node_signed_stream_stores_and_recovers_remote_shards(tmp_pat
         max_shards=100,
         signer_trust={author_public},
     )
+    sovereign_ledger = SovereignPeerLedger(
+        tmp_path / "persistent-storage-peer" / "sovereign-peer-ledger.sqlite3",
+    )
+    consent_offer = create_consent_offer(
+        storage_key, sender_peer_id=storage_peer_id,
+        recipient_peer_id=sender_peer_id, capabilities=capabilities,
+    )
+    consent_acceptance = create_consent_acceptance(
+        sender_key, consent_offer, responder_peer_id=sender_peer_id,
+    )
+    sovereign_ledger.admit(
+        consent_offer, consent_acceptance,
+        local_peer_id=storage_peer_id, remote_peer_id=sender_peer_id,
+    )
     handler = make_stream_handler(
         _Host(storage_peer_id),
         storage_key,
         capabilities,
         consent=True,
         replication_registry=storage_registry,
+        sovereign_ledger=sovereign_ledger,
     )
 
     source_registry = EdgeShardReplicationRegistry(
