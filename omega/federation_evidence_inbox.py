@@ -102,7 +102,7 @@ class FederationEvidenceInbox:
                 (current, current - max(30, min(int(lease_seconds), 900))))
             rows = db.execute("""SELECT peer_id, addresses_json, source, attempts
                 FROM peer_evidence
-                WHERE status IN ('DISCOVERED_UNVERIFIED', 'RETRYABLE_FAILURE')
+                WHERE status IN ('DISCOVERED_UNVERIFIED', 'RETRYABLE_FAILURE', 'PROTOCOL_VERIFIED')
                   AND next_attempt_at <= ?
                 ORDER BY attempts ASC, first_seen ASC, peer_id ASC LIMIT ?""",
                 (current, limit)).fetchall()
@@ -110,7 +110,7 @@ class FederationEvidenceInbox:
             for row in rows:
                 changed = db.execute("""UPDATE peer_evidence SET status='ATTEMPTING',
                     attempts=attempts+1, claimed_at=?, last_attempt_at=?
-                    WHERE peer_id=? AND status IN ('DISCOVERED_UNVERIFIED', 'RETRYABLE_FAILURE')""",
+                    WHERE peer_id=? AND status IN ('DISCOVERED_UNVERIFIED', 'RETRYABLE_FAILURE', 'PROTOCOL_VERIFIED')""",
                     (current, current, row["peer_id"])).rowcount
                 if changed:
                     claimed.append({
