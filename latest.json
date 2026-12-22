@@ -1,25 +1,46 @@
 {
   "admission_boundary": "Candidates only. Persistent peers must independently verify signed consent and the IAOGPT libp2p protocol.",
-  "created_at": 1797896118.234835,
+  "created_at": 1797916835.276476,
   "evidence": {
     "authenticated_transport_peers": [
       {
-        "multiaddr": "/ip4/67.22.44.67/tcp/4001/p2p/12D3KooWE6116J1W3aMvMrDihRb2nAMRrXbdnTLJv2R7493boCza",
-        "peer_id": "12D3KooWE6116J1W3aMvMrDihRb2nAMRrXbdnTLJv2R7493boCza",
+        "multiaddr": "/ip4/3.71.42.170/tcp/4001/p2p/12D3KooWAUnNqnnZrGRvQwSffBDZTHx6yyj5ZmtsEn3Y6rznPFV3",
+        "peer_id": "12D3KooWAUnNqnnZrGRvQwSffBDZTHx6yyj5ZmtsEn3Y6rznPFV3",
         "source": "public_libp2p_dht",
         "transport_status": "AUTHENTICATED_TRANSPORT_OBSERVED",
         "verification": "LIBP2P_AUTHENTICATED_CONNECTION"
       },
       {
-        "multiaddr": "/ip4/51.75.243.209/tcp/4100/p2p/12D3KooWKFRL8EXcCd88qhypviL2hbJNBaLNQ2xHoAk528GjDzdd",
-        "peer_id": "12D3KooWKFRL8EXcCd88qhypviL2hbJNBaLNQ2xHoAk528GjDzdd",
+        "multiaddr": "/ip4/142.93.144.46/tcp/4001/p2p/12D3KooWBs7QQWYyYgZnfXCwkGeJmpfMuA3eUHQmC4qM7R3EMHkZ",
+        "peer_id": "12D3KooWBs7QQWYyYgZnfXCwkGeJmpfMuA3eUHQmC4qM7R3EMHkZ",
         "source": "public_libp2p_dht",
         "transport_status": "AUTHENTICATED_TRANSPORT_OBSERVED",
         "verification": "LIBP2P_AUTHENTICATED_CONNECTION"
       },
       {
-        "multiaddr": "/ip4/45.76.76.213/tcp/4001/p2p/12D3KooWPoJSrsvTxk6KHAj3juQbJwhR9Df8HKFoF1T9LP62yE2P",
-        "peer_id": "12D3KooWPoJSrsvTxk6KHAj3juQbJwhR9Df8HKFoF1T9LP62yE2P",
+        "multiaddr": "/ip4/185.207.250.30/tcp/4001/p2p/12D3KooWDvGaJcdjaU4JAiFVU7k7Cpx8UjZ1F3RTjQ2sbwwceRWe",
+        "peer_id": "12D3KooWDvGaJcdjaU4JAiFVU7k7Cpx8UjZ1F3RTjQ2sbwwceRWe",
+        "source": "public_libp2p_dht",
+        "transport_status": "AUTHENTICATED_TRANSPORT_OBSERVED",
+        "verification": "LIBP2P_AUTHENTICATED_CONNECTION"
+      },
+      {
+        "multiaddr": "/ip4/139.162.205.15/tcp/4001/p2p/12D3KooWM9KWCuEG8YJ5RvofraYsKazvNZKw34B5QmQaKs8XWzCA",
+        "peer_id": "12D3KooWM9KWCuEG8YJ5RvofraYsKazvNZKw34B5QmQaKs8XWzCA",
+        "source": "public_libp2p_dht",
+        "transport_status": "AUTHENTICATED_TRANSPORT_OBSERVED",
+        "verification": "LIBP2P_AUTHENTICATED_CONNECTION"
+      },
+      {
+        "multiaddr": "/ip4/164.138.254.32/tcp/4001/p2p/12D3KooWSXwxjHK4WJcHVGwL2FpRS8RxuGJisD7YudpVsV9GrApM",
+        "peer_id": "12D3KooWSXwxjHK4WJcHVGwL2FpRS8RxuGJisD7YudpVsV9GrApM",
+        "source": "public_libp2p_dht",
+        "transport_status": "AUTHENTICATED_TRANSPORT_OBSERVED",
+        "verification": "LIBP2P_AUTHENTICATED_CONNECTION"
+      },
+      {
+        "multiaddr": "/ip4/161.97.136.186/tcp/4001/p2p/12D3KooWSnY9Bj42GFENqJBugsEvzpRmw8DTzwQD7QwMZR4p5FFK",
+        "peer_id": "12D3KooWSnY9Bj42GFENqJBugsEvzpRmw8DTzwQD7QwMZR4p5FFK",
         "source": "public_libp2p_dht",
         "transport_status": "AUTHENTICATED_TRANSPORT_OBSERVED",
         "verification": "LIBP2P_AUTHENTICATED_CONNECTION"
@@ -43,86 +64,255 @@
       },
       {
         "multiaddrs": [
-          "/dns4/40-160-23-52.k51qzi5uqu5dlqz1bzd8z8ujolneklr2ek8yfn2zo02fb2707qv7b71m19t4yq.libp2p.direct/tcp/4001/tls/ws",
-          "/ip4/40.160.23.52/tcp/4001",
-          "/ip4/40.160.23.52/udp/4001/quic-v1",
-          "/ip4/40.160.23.52/udp/4001/quic-v1/webtransport/certhash/uEiAREu4nqoKQmLy1peIGIu3KVdg5jORHDCCmInMuJQJ3rA/certhash/uEiAm3h3WPqqDMPBU6BDOSDoSERZ2h7paEGqz6lBO1wunqg",
-          "/ip4/40.160.23.52/udp/4001/webrtc-direct/certhash/uEiBRl-C45kdzIGnI5dIHHGkVMPL4DonUkKv_bUB7UewK6w",
-          "/ip4/40.160.23.52/udp/9088/webrtc-direct/certhash/uEiBRl-C45kdzIGnI5dIHHGkVMPL4DonUkKv_bUB7UewK6w"
+          "/dns4/144-126-132-100.k51qzi5uqu5dgtr59g9yy8il2e3zfjw1vmq5lxpnzh4c99qcyy0x7pzrxr2ufc.libp2p.direct/tcp/4001/tls/ws",
+          "/dns6/2605-a140-2333-168--1.k51qzi5uqu5dgtr59g9yy8il2e3zfjw1vmq5lxpnzh4c99qcyy0x7pzrxr2ufc.libp2p.direct/tcp/4001/tls/ws",
+          "/ip4/144.126.132.100/tcp/4001",
+          "/ip4/144.126.132.100/udp/4001/quic-v1",
+          "/ip4/144.126.132.100/udp/4001/quic-v1/webtransport/certhash/uEiBW22d--ZzbsTGnLISh4aAi5TX09ECtkm1_-grV7d0hkQ/certhash/uEiAa8yIIm_SiabyG11EsGH3EwyyWggh5uX9mku8m5Djb-A",
+          "/ip4/144.126.132.100/udp/4001/webrtc-direct/certhash/uEiB4_-EU5YzpyZlQxVVyT4eZMaoYnrlpiN2HJOC-bDBKNw",
+          "/ip6/2605:a140:2333:168::1/tcp/4001",
+          "/ip6/2605:a140:2333:168::1/udp/4001/quic-v1",
+          "/ip6/2605:a140:2333:168::1/udp/4001/quic-v1/webtransport/certhash/uEiBW22d--ZzbsTGnLISh4aAi5TX09ECtkm1_-grV7d0hkQ/certhash/uEiAa8yIIm_SiabyG11EsGH3EwyyWggh5uX9mku8m5Djb-A",
+          "/ip6/2605:a140:2333:168::1/udp/4001/webrtc-direct/certhash/uEiB4_-EU5YzpyZlQxVVyT4eZMaoYnrlpiN2HJOC-bDBKNw"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWQr9SKExTP1FpcyKqr9ehx4z2HY56kKTx8NMbef6EXMTF",
+        "peer_id": "12D3KooWBZ9NGvrSnpJ3tWLxTbHPmT1HmjUra8icJPqn1VmGxn1m",
         "source": "public_libp2p_dht"
       },
       {
         "multiaddrs": [
-          "/dns4/42-98-184-15.k51qzi5uqu5djwvap7raqvsrgrxj1nue54ezmslqczfsi9szr3ep4n6kakadud.libp2p.direct/tcp/4001/tls/ws",
+          "/ip4/65.109.60.20/tcp/4001",
+          "/ip4/65.109.60.20/udp/4001/quic",
+          "/ip4/65.109.60.20/udp/4001/quic-v1"
+        ],
+        "observation_status": "DISCOVERED_UNVERIFIED",
+        "peer_id": "12D3KooWFiCfziyJBwikfs81J3xXeK21kLd8Wq48vrhBV5GScGYF",
+        "source": "public_libp2p_dht"
+      },
+      {
+        "multiaddrs": [
+          "/dns4/82-180-139-32.k51qzi5uqu5dgm78snaxwvns61y2ues2ij6jv67kwl60iyj67dfodhst2y888v.libp2p.direct/tcp/4001/tls/ws",
+          "/dns6/2a02-4780-10-3cc5--1.k51qzi5uqu5dgm78snaxwvns61y2ues2ij6jv67kwl60iyj67dfodhst2y888v.libp2p.direct/tcp/4001/tls/ws",
+          "/ip4/82.180.139.32/tcp/4001",
+          "/ip4/82.180.139.32/udp/4001/quic-v1",
+          "/ip4/82.180.139.32/udp/4001/quic-v1/webtransport/certhash/uEiD7T5TKDbGJkbKvr2-FDg44FN6vYM_E8P5ccNUMbCK0ag/certhash/uEiAeJTqyQcLhMzk7cexmK2WeMftAYHDgGIEdxIj2zq3BWA",
+          "/ip4/82.180.139.32/udp/4001/webrtc-direct/certhash/uEiB0nP6nWF__2T3UtzftbMz6o9IbbP8zoa-zOTCoBhNUqA",
+          "/ip6/2a02:4780:10:3cc5::1/tcp/4001",
+          "/ip6/2a02:4780:10:3cc5::1/udp/4001/quic-v1",
+          "/ip6/2a02:4780:10:3cc5::1/udp/4001/quic-v1/webtransport/certhash/uEiD7T5TKDbGJkbKvr2-FDg44FN6vYM_E8P5ccNUMbCK0ag/certhash/uEiAeJTqyQcLhMzk7cexmK2WeMftAYHDgGIEdxIj2zq3BWA",
+          "/ip6/2a02:4780:10:3cc5::1/udp/4001/webrtc-direct/certhash/uEiB0nP6nWF__2T3UtzftbMz6o9IbbP8zoa-zOTCoBhNUqA"
+        ],
+        "observation_status": "DISCOVERED_UNVERIFIED",
+        "peer_id": "12D3KooWAzHYh6x6D5enP61yFPeAgCxAJRbc6Rn8nHRog3EJFVLa",
+        "source": "public_libp2p_dht"
+      },
+      {
+        "multiaddrs": [
+          "/ip4/195.201.247.61/tcp/4001",
+          "/ip4/195.201.247.61/udp/4001/quic-v1",
+          "/ip4/195.201.247.61/udp/4001/quic-v1/webtransport/certhash/uEiDFM6XZHsOrDd0snFTF5Z_t9EO0wFgZhz-d9WzQ0l0phQ/certhash/uEiAvHele2L0FKWrMY8ajUgaplWLGtqybaUlZNNwVgy5K5g",
+          "/ip6/2a01:4f8:231:766::2/tcp/4001",
+          "/ip6/2a01:4f8:231:766::2/udp/4001/quic-v1",
+          "/ip6/2a01:4f8:231:766::2/udp/4001/quic-v1/webtransport/certhash/uEiDFM6XZHsOrDd0snFTF5Z_t9EO0wFgZhz-d9WzQ0l0phQ/certhash/uEiAvHele2L0FKWrMY8ajUgaplWLGtqybaUlZNNwVgy5K5g"
+        ],
+        "observation_status": "DISCOVERED_UNVERIFIED",
+        "peer_id": "12D3KooWDS3coNKXzbAMEUUBPgM2v2QkBxGT5pVQTSZFhrhaBxA3",
+        "source": "public_libp2p_dht"
+      },
+      {
+        "multiaddrs": [
+          "/dns4/107-161-8-233.k51qzi5uqu5dk12jo0mo88ve52q773mix66yqf3s458f7nfuu9pktfr1jce89f.libp2p.direct/tcp/4001/tls/ws",
+          "/ip4/107.161.8.233/tcp/4001",
+          "/ip4/107.161.8.233/udp/4001/quic-v1",
+          "/ip4/107.161.8.233/udp/4001/quic-v1/webtransport/certhash/uEiDztr3BragV_eN4Zohd4USVQNkV1qTkMADeAkuY_hU5Jw/certhash/uEiDP3BcXXm_tM3OWOLTsPJ8EjTDfIgDnbxpm8B24F5D7Rg",
+          "/ip4/107.161.8.233/udp/4001/webrtc-direct/certhash/uEiBxKQJFB3koqJ9vQkFzpaslgg8eaaFINeQADSlG8MUMMA",
           "/ip4/127.0.0.1/tcp/4001",
           "/ip4/127.0.0.1/udp/4001/quic-v1",
-          "/ip4/127.0.0.1/udp/4001/quic-v1/webtransport/certhash/uEiBr-5C2gJ3NcLU3UXIAu4WAVGovxJ0QLDhwlj39kuuxZQ/certhash/uEiAydsslkiDWWqcE6EFuEs-01N-I81kVtL5QcP6RpDH2-g",
-          "/ip4/127.0.0.1/udp/4001/webrtc-direct/certhash/uEiASZvoBl_eocZiwLj5vUe5OZe3-2ohtDCQqjtnCTPincA",
-          "/ip4/42.98.184.15/tcp/4001",
-          "/ip6/::1/tcp/4001",
-          "/ip6/::1/udp/4001/quic-v1",
-          "/ip6/::1/udp/4001/quic-v1/webtransport/certhash/uEiBr-5C2gJ3NcLU3UXIAu4WAVGovxJ0QLDhwlj39kuuxZQ/certhash/uEiAydsslkiDWWqcE6EFuEs-01N-I81kVtL5QcP6RpDH2-g",
-          "/ip6/::1/udp/4001/webrtc-direct/certhash/uEiASZvoBl_eocZiwLj5vUe5OZe3-2ohtDCQqjtnCTPincA"
+          "/ip4/127.0.0.1/udp/4001/quic-v1/webtransport/certhash/uEiDztr3BragV_eN4Zohd4USVQNkV1qTkMADeAkuY_hU5Jw/certhash/uEiDP3BcXXm_tM3OWOLTsPJ8EjTDfIgDnbxpm8B24F5D7Rg",
+          "/ip4/127.0.0.1/udp/4001/webrtc-direct/certhash/uEiBxKQJFB3koqJ9vQkFzpaslgg8eaaFINeQADSlG8MUMMA"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWKtZK8U2kX5Hq3YGm49ctaREjAjXNgEvUnZ388iRyB5Yp",
+        "peer_id": "12D3KooWLCqT9k5RtDmq5Ku2uXQW5YruARWqJy5BgDGEamEfjeVx",
         "source": "public_libp2p_dht"
       },
       {
         "multiaddrs": [
-          "/dns4/162-55-92-96.k51qzi5uqu5dh1i0827mykusnhx2rjwix37r6tiv8gykrqa0jgoiu6vhxvfnxv.libp2p.direct/tcp/4001/tls/ws",
-          "/ip4/10.22.0.3/tcp/4001",
-          "/ip4/10.22.0.3/udp/4001/quic-v1/webtransport/certhash/uEiB0H8n_Sw0i79wpjRy3YtPrce7Ng313n0B3KBLsoBugqw/certhash/uEiDICwacKi87jDojL6Mb-h-9LO0EHK3vNOlzt77Yz2p13A",
-          "/ip4/10.22.0.3/udp/4001/webrtc-direct/certhash/uEiAFy0QFDWNmlX2kNrH4qgL718KSfaHNuIFwK0aT2OEMyA",
+          "/dns4/43-200-255-8.k51qzi5uqu5dmcqoopk0bda532x7hulo1du7xe7nq30yqdxuoovjj07y7pu35f.libp2p.direct/tcp/4001/tls/ws",
+          "/ip4/43.200.255.8/tcp/4001"
+        ],
+        "observation_status": "DISCOVERED_UNVERIFIED",
+        "peer_id": "12D3KooWSUrCqNt39KSL6Bp1Zwk3waN7hLkHz2PTcFmzxKAfafc6",
+        "source": "public_libp2p_dht"
+      },
+      {
+        "multiaddrs": [
+          "/ip4/207.180.228.107/tcp/4001"
+        ],
+        "observation_status": "DISCOVERED_UNVERIFIED",
+        "peer_id": "QmQHwa2LDRomnAj8kz8KkduB7UH8zMEmWDj3g9e3RpX9EQ",
+        "source": "public_libp2p_dht"
+      },
+      {
+        "multiaddrs": [
+          "/ip4/127.0.0.1/tcp/4002",
+          "/ip4/127.0.0.1/udp/4002/quic",
+          "/ip4/127.0.0.1/udp/4002/quic-v1",
+          "/ip4/127.0.0.1/udp/4002/quic-v1/webtransport/certhash/uEiBn2KE1QVbfYBBDl-FlwIrKG_MIYoLZ_aduMv7fXygCkA/certhash/uEiBPFx3WbQ9tgAmwuNagVl7oVaoFbzHIW27O181SDPIQ8g",
+          "/ip4/152.53.65.116/tcp/4002",
+          "/ip4/152.53.65.116/udp/4002/quic",
+          "/ip4/152.53.65.116/udp/4002/quic-v1",
+          "/ip4/152.53.65.116/udp/4002/quic-v1/webtransport/certhash/uEiBn2KE1QVbfYBBDl-FlwIrKG_MIYoLZ_aduMv7fXygCkA/certhash/uEiBPFx3WbQ9tgAmwuNagVl7oVaoFbzHIW27O181SDPIQ8g",
+          "/ip6/::1/tcp/4002",
+          "/ip6/::1/udp/4002/quic",
+          "/ip6/::1/udp/4002/quic-v1",
+          "/ip6/::1/udp/4002/quic-v1/webtransport/certhash/uEiBn2KE1QVbfYBBDl-FlwIrKG_MIYoLZ_aduMv7fXygCkA/certhash/uEiBPFx3WbQ9tgAmwuNagVl7oVaoFbzHIW27O181SDPIQ8g"
+        ],
+        "observation_status": "DISCOVERED_UNVERIFIED",
+        "peer_id": "12D3KooWMHHx5D7SnLwiZREviDP84pAc1jFESqgp1uwmoWvU8UVu",
+        "source": "public_libp2p_dht"
+      },
+      {
+        "multiaddrs": [
+          "/ip4/64.182.71.30/tcp/4001"
+        ],
+        "observation_status": "DISCOVERED_UNVERIFIED",
+        "peer_id": "12D3KooWQ5wFb1PLNb3i6BET6RWBpdrT8oLdQTyW1Lq984NLJeYc",
+        "source": "public_libp2p_dht"
+      },
+      {
+        "multiaddrs": [
+          "/ip4/45.77.17.109/tcp/4001"
+        ],
+        "observation_status": "DISCOVERED_UNVERIFIED",
+        "peer_id": "12D3KooWHcnNw4yFcnMXk3JQedP5N1a3cJ1oRnx4ibGDN3KKLCwd",
+        "source": "public_libp2p_dht"
+      },
+      {
+        "multiaddrs": [
+          "/dns4/173-249-9-120.k51qzi5uqu5dlqdz5wbw3g1fs8jz3dc5o0w87x895g3lvs33tbqzmx7qkxfijc.libp2p.direct/tcp/4001/tls/ws",
+          "/dns6/2a02-c207-2309-3682--1.k51qzi5uqu5dlqdz5wbw3g1fs8jz3dc5o0w87x895g3lvs33tbqzmx7qkxfijc.libp2p.direct/tcp/4001/tls/ws",
+          "/ip4/173.249.9.120/tcp/4001",
+          "/ip4/173.249.9.120/udp/4001/quic-v1",
+          "/ip4/173.249.9.120/udp/4001/quic-v1/webtransport/certhash/uEiCTTqJjkzLclGukv5Ca68YL0BW3xOmpELLO_3kMXt5Nvw/certhash/uEiDrHB6G0f1Z1f3Mwwfgshu8YLGc2pS5dtT3ct6OLSd5sA",
+          "/ip4/173.249.9.120/udp/4001/webrtc-direct/certhash/uEiB5FQkD2QiSuLCAmCdYcf3OC4qV5lmRwYLGf8Ufv_oNCQ",
+          "/ip6/2a02:c207:2309:3682::1/tcp/4001",
+          "/ip6/2a02:c207:2309:3682::1/udp/4001/quic-v1",
+          "/ip6/2a02:c207:2309:3682::1/udp/4001/quic-v1/webtransport/certhash/uEiCTTqJjkzLclGukv5Ca68YL0BW3xOmpELLO_3kMXt5Nvw/certhash/uEiDrHB6G0f1Z1f3Mwwfgshu8YLGc2pS5dtT3ct6OLSd5sA",
+          "/ip6/2a02:c207:2309:3682::1/udp/4001/webrtc-direct/certhash/uEiB5FQkD2QiSuLCAmCdYcf3OC4qV5lmRwYLGf8Ufv_oNCQ"
+        ],
+        "observation_status": "DISCOVERED_UNVERIFIED",
+        "peer_id": "12D3KooWQobpb8uLhubM6cndgHut1Pk6gCZKjpgs4QQtyVVkn3AF",
+        "source": "public_libp2p_dht"
+      },
+      {
+        "multiaddrs": [
+          "/ip4/127.0.0.1/tcp/4001",
+          "/ip4/127.0.0.1/udp/4001/quic",
+          "/ip4/164.138.254.32/tcp/4001",
+          "/ip4/164.138.254.32/tcp/4001/p2p/12D3KooWSXwxjHK4WJcHVGwL2FpRS8RxuGJisD7YudpVsV9GrApM",
+          "/ip4/164.138.254.32/udp/4001/quic",
+          "/ip6/2a0a:ed80:20:f::190/tcp/4001",
+          "/ip6/2a0a:ed80:20:f::190/udp/4001/quic",
+          "/ip6/::1/tcp/4001",
+          "/ip6/::1/udp/4001/quic"
+        ],
+        "observation_status": "DISCOVERED_UNVERIFIED",
+        "peer_id": "12D3KooWSXwxjHK4WJcHVGwL2FpRS8RxuGJisD7YudpVsV9GrApM",
+        "source": "public_libp2p_dht"
+      },
+      {
+        "multiaddrs": [
+          "/dns4/169-58-15-105.k51qzi5uqu5dgekuhn2oh3qsipujcdmycgyxoiy5mfc0jeiy144iuhg7lu2dub.libp2p.direct/tcp/4001/tls/ws",
+          "/ip4/169.58.15.105/tcp/4001",
+          "/ip4/169.58.15.105/udp/4001/quic-v1",
+          "/ip4/169.58.15.105/udp/4001/quic-v1/webtransport/certhash/uEiCqtu0M7hCQl95VDGiM1Qe9awHILcwx-xqriIbWv5-bvA/certhash/uEiBd3LKYrawFCxYnUFiFAAlh8jZjr8EK02UaAPi_jeu4pw",
+          "/ip4/169.58.15.105/udp/4001/webrtc-direct/certhash/uEiD2XbBXtSmwmCRRbHAnzaD_yKGORyQ29DvYL-OzLp5u4g"
+        ],
+        "observation_status": "DISCOVERED_UNVERIFIED",
+        "peer_id": "12D3KooWAR8EbDZfVmd9XpKgjEP98XeiyRzVVFFHcSeE3ecwZzPL",
+        "source": "public_libp2p_dht"
+      },
+      {
+        "multiaddrs": [
+          "/dns4/98-110-114-76.k51qzi5uqu5dgroi1qidhjmajud9f1jjm0r7mvnt84a8d1jsmddpzwxq56g1xo.libp2p.direct/tcp/4001/tls/ws",
           "/ip4/127.0.0.1/tcp/4001",
           "/ip4/127.0.0.1/udp/4001/quic-v1",
-          "/ip4/127.0.0.1/udp/4001/quic-v1/webtransport/certhash/uEiB0H8n_Sw0i79wpjRy3YtPrce7Ng313n0B3KBLsoBugqw/certhash/uEiDICwacKi87jDojL6Mb-h-9LO0EHK3vNOlzt77Yz2p13A",
-          "/ip4/127.0.0.1/udp/4001/webrtc-direct/certhash/uEiAFy0QFDWNmlX2kNrH4qgL718KSfaHNuIFwK0aT2OEMyA",
-          "/ip4/162.55.92.96/tcp/4001",
-          "/ip4/162.55.92.96/udp/4001/quic-v1",
-          "/ip4/162.55.92.96/udp/4001/quic-v1/webtransport/certhash/uEiB0H8n_Sw0i79wpjRy3YtPrce7Ng313n0B3KBLsoBugqw/certhash/uEiDICwacKi87jDojL6Mb-h-9LO0EHK3vNOlzt77Yz2p13A",
-          "/ip4/162.55.92.96/udp/4001/webrtc-direct/certhash/uEiAFy0QFDWNmlX2kNrH4qgL718KSfaHNuIFwK0aT2OEMyA",
+          "/ip4/127.0.0.1/udp/4001/quic-v1/webtransport/certhash/uEiDrB1Drih5hN1vaDeH5Kf05HpikIZ4L56sjT-7EUnwnGQ/certhash/uEiCCVsKL60PAmlLixEOgjERP3dJSdaaviE8yb1XQBYjoMA",
+          "/ip4/127.0.0.1/udp/4001/webrtc-direct/certhash/uEiDl2w1anweKmjphM0nEDLxVzFq0nZZsqqhu_gaIzwzpTQ",
+          "/ip4/98.110.114.76/tcp/4001",
           "/ip6/::1/tcp/4001",
           "/ip6/::1/udp/4001/quic-v1",
-          "/ip6/::1/udp/4001/quic-v1/webtransport/certhash/uEiB0H8n_Sw0i79wpjRy3YtPrce7Ng313n0B3KBLsoBugqw/certhash/uEiDICwacKi87jDojL6Mb-h-9LO0EHK3vNOlzt77Yz2p13A",
-          "/ip6/::1/udp/4001/webrtc-direct/certhash/uEiAFy0QFDWNmlX2kNrH4qgL718KSfaHNuIFwK0aT2OEMyA"
+          "/ip6/::1/udp/4001/quic-v1/webtransport/certhash/uEiDrB1Drih5hN1vaDeH5Kf05HpikIZ4L56sjT-7EUnwnGQ/certhash/uEiCCVsKL60PAmlLixEOgjERP3dJSdaaviE8yb1XQBYjoMA",
+          "/ip6/::1/udp/4001/webrtc-direct/certhash/uEiDl2w1anweKmjphM0nEDLxVzFq0nZZsqqhu_gaIzwzpTQ"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWC8qxbtkDxXpgttCozdxJSHJGScyFXKfhGJB5B4YtvVZk",
+        "peer_id": "12D3KooWBQ8AYYtdu3FNfJyJ2x4hgh39scoyoudUcAKcC1PEg9Vm",
         "source": "public_libp2p_dht"
       },
       {
         "multiaddrs": [
-          "/ip4/161.97.136.186/tcp/4001",
-          "/ip4/161.97.136.186/udp/4001/quic",
-          "/ip4/161.97.136.186/udp/4001/quic-v1"
+          "/ip4/217.160.234.218/tcp/4001",
+          "/ip4/217.160.234.218/udp/4001/quic-v1",
+          "/ip4/217.160.234.218/udp/4001/quic-v1/webtransport/certhash/uEiAtoH2jmGSuiIOrrnzmnBslk6hKcDsB7pmlF47KxEV8hg/certhash/uEiBkb_PaUhbOpWJ7bhO7cQ7uc13xDMQdjmYeaqMOB1rsVA",
+          "/ip4/217.160.234.218/udp/4001/webrtc-direct/certhash/uEiB2q4hWYaOCYLV4qZROznL97uNz89HaSgqkeoNhmOWp8A"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWSnY9Bj42GFENqJBugsEvzpRmw8DTzwQD7QwMZR4p5FFK",
+        "peer_id": "12D3KooWPkUzVoRcFXJjK1SpvQs9oe3xFAGz4ZConWm6mSFVatpV",
         "source": "public_libp2p_dht"
       },
       {
         "multiaddrs": [
-          "/ip4/152.53.50.235/tcp/4001",
-          "/ip4/152.53.50.235/udp/4001/quic-v1",
-          "/ip4/152.53.50.235/udp/4001/quic-v1/webtransport/certhash/uEiAPFrY0ZB9VwW4eI-5Oz8vGuBxugkZwXp6KBu2wx8TVuA/certhash/uEiAKSsK3C5KKBN6en3xlB0ZKRTZtU4Fh9z3t41JDyATwow",
-          "/ip6/2a0a:4cc0:80:1379:74eb:50ff:fe1e:f4ca/tcp/4001",
-          "/ip6/2a0a:4cc0:80:1379:74eb:50ff:fe1e:f4ca/udp/4001/quic-v1",
-          "/ip6/2a0a:4cc0:80:1379:74eb:50ff:fe1e:f4ca/udp/4001/quic-v1/webtransport/certhash/uEiAPFrY0ZB9VwW4eI-5Oz8vGuBxugkZwXp6KBu2wx8TVuA/certhash/uEiAKSsK3C5KKBN6en3xlB0ZKRTZtU4Fh9z3t41JDyATwow"
+          "/ip4/127.0.0.1/tcp/4001",
+          "/ip4/127.0.0.1/udp/4001/quic",
+          "/ip4/127.0.0.1/udp/4001/quic-v1",
+          "/ip4/127.0.0.1/udp/4001/quic-v1/webtransport/certhash/uEiCdvDVYMw3Ey-pa5iCtxVv4Vq_0X3nNnpNNyNJ9y07fNQ/certhash/uEiBH_t4Kdwz8C6gRccL815rqmaaedZUbsbvj-SuxpeHUkg",
+          "/ip4/140.235.158.66/tcp/4001",
+          "/ip4/140.235.158.66/udp/4001/quic",
+          "/ip4/140.235.158.66/udp/4001/quic-v1",
+          "/ip4/140.235.158.66/udp/4001/quic-v1/webtransport/certhash/uEiCdvDVYMw3Ey-pa5iCtxVv4Vq_0X3nNnpNNyNJ9y07fNQ/certhash/uEiBH_t4Kdwz8C6gRccL815rqmaaedZUbsbvj-SuxpeHUkg",
+          "/ip6/2602:2a0::66/tcp/4001",
+          "/ip6/2602:2a0::66/udp/4001/quic",
+          "/ip6/2602:2a0::66/udp/4001/quic-v1",
+          "/ip6/2602:2a0::66/udp/4001/quic-v1/webtransport/certhash/uEiCdvDVYMw3Ey-pa5iCtxVv4Vq_0X3nNnpNNyNJ9y07fNQ/certhash/uEiBH_t4Kdwz8C6gRccL815rqmaaedZUbsbvj-SuxpeHUkg",
+          "/ip6/::1/tcp/4001",
+          "/ip6/::1/udp/4001/quic",
+          "/ip6/::1/udp/4001/quic-v1",
+          "/ip6/::1/udp/4001/quic-v1/webtransport/certhash/uEiCdvDVYMw3Ey-pa5iCtxVv4Vq_0X3nNnpNNyNJ9y07fNQ/certhash/uEiBH_t4Kdwz8C6gRccL815rqmaaedZUbsbvj-SuxpeHUkg"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWSLRWPH2WKRTcTrh7DS5jVxAwGYVQLjfdYvN44XA1cTAD",
+        "peer_id": "12D3KooWEja9effvbfwyuf4xVuLLpRL9fFYXG7cTyWnkgtgoGQm3",
         "source": "public_libp2p_dht"
       },
       {
         "multiaddrs": [
-          "/ip4/35.225.195.57/tcp/13632"
+          "/ip4/185.51.184.90/tcp/4001",
+          "/ip4/185.51.184.90/udp/4001/quic-v1"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "QmTuzHZA9fodHxdzihk5HbyMdPyUUNcagZu2DAfSKvryKu",
+        "peer_id": "12D3KooWKUXhzJdNxLRFqtxhaFrew6PMrDkWKXK1cxy3SuDXpiT3",
+        "source": "public_libp2p_dht"
+      },
+      {
+        "multiaddrs": [
+          "/ip4/185.236.108.204/tcp/4001",
+          "/ip4/185.236.108.204/udp/4001/quic-v1",
+          "/ip4/185.236.108.204/udp/4001/quic-v1/webtransport/certhash/uEiDeu4yJnH8ahB0JUV3G-IXNzirvGsxmW9x1bAJRtE600A/certhash/uEiAZJjwi0jwywT2vZRCHsQ2xopEfnqGJ4GwzpUWLwgZimA",
+          "/ip4/185.236.108.204/udp/4001/webrtc-direct/certhash/uEiABLOG36o0Lfy_4Cq78tWWzIQP5giUJiLVnd7THAO2sFg"
+        ],
+        "observation_status": "DISCOVERED_UNVERIFIED",
+        "peer_id": "12D3KooWMB9trMK6nwymDYZiTh2niKncoZydSf5A9AkKyeDcdws9",
+        "source": "public_libp2p_dht"
+      },
+      {
+        "multiaddrs": [
+          "/dns4/178-104-79-94.k51qzi5uqu5dm4b0cfum2smd8fcng09f6k9wd5wxt7csqn025tubn303x58fv3.libp2p.direct/tcp/4001/tls/ws",
+          "/ip4/178.104.79.94/tcp/4001",
+          "/ip4/178.104.79.94/udp/4001/quic-v1",
+          "/ip4/178.104.79.94/udp/4001/quic-v1/webtransport/certhash/uEiCqvLHfeiFVvZJe5jtPXNUHXRO3-BH_xjCMEnSmMAXqww/certhash/uEiCbsbT21ANDQz3lRQRwoAHdamRFdPISju7QNfO3O8r7Eg",
+          "/ip4/178.104.79.94/udp/4001/webrtc-direct/certhash/uEiASpGOwvY2nU_dsisifqqqFgR9hOt3T-1HUpJPu78GEJQ"
+        ],
+        "observation_status": "DISCOVERED_UNVERIFIED",
+        "peer_id": "12D3KooWRr9fu9JeRpwUh4pEUJM8H2NHADMiV261kih7XL5Ke6wx",
         "source": "public_libp2p_dht"
       },
       {
@@ -141,372 +331,177 @@
       },
       {
         "multiaddrs": [
-          "/dns4/135-148-148-132.k51qzi5uqu5dh0qhkz0g5vzbwkhwfjhvl974pqxtprmte5wc1nlmleareaqkky.libp2p.direct/tcp/4001/tls/ws",
-          "/ip4/127.0.0.1/udp/4001/quic-v1",
-          "/ip4/127.0.0.1/udp/4001/quic-v1/webtransport/certhash/uEiBmXz3CJhjEzPqToJIaFT6mr-XvbPBmaPdI-PNM5zpmqw/certhash/uEiAPJFCBDGscscQaS9M-pThgOASfTSodFNWTQbDC6eKOrA",
-          "/ip4/127.0.0.1/udp/4001/webrtc-direct/certhash/uEiDc55srmLtVi9jNrSby8lahHutMacOaR-uAA6sN0uArig",
-          "/ip4/135.148.148.132/tcp/4001",
-          "/ip4/135.148.148.132/udp/4001/quic-v1",
-          "/ip4/135.148.148.132/udp/4001/quic-v1/webtransport/certhash/uEiBmXz3CJhjEzPqToJIaFT6mr-XvbPBmaPdI-PNM5zpmqw/certhash/uEiAPJFCBDGscscQaS9M-pThgOASfTSodFNWTQbDC6eKOrA",
-          "/ip4/135.148.148.132/udp/4001/webrtc-direct/certhash/uEiDc55srmLtVi9jNrSby8lahHutMacOaR-uAA6sN0uArig",
-          "/ip4/172.19.0.2/tcp/4001",
-          "/ip4/172.19.0.2/udp/4001/quic-v1",
-          "/ip4/172.19.0.2/udp/4001/quic-v1/webtransport/certhash/uEiBmXz3CJhjEzPqToJIaFT6mr-XvbPBmaPdI-PNM5zpmqw/certhash/uEiAPJFCBDGscscQaS9M-pThgOASfTSodFNWTQbDC6eKOrA",
-          "/ip4/172.19.0.2/udp/4001/webrtc-direct/certhash/uEiDc55srmLtVi9jNrSby8lahHutMacOaR-uAA6sN0uArig",
-          "/ip6/::1/tcp/4001",
-          "/ip6/::1/udp/4001/quic-v1",
-          "/ip6/::1/udp/4001/quic-v1/webtransport/certhash/uEiBmXz3CJhjEzPqToJIaFT6mr-XvbPBmaPdI-PNM5zpmqw/certhash/uEiAPJFCBDGscscQaS9M-pThgOASfTSodFNWTQbDC6eKOrA",
-          "/ip6/::1/udp/4001/webrtc-direct/certhash/uEiDc55srmLtVi9jNrSby8lahHutMacOaR-uAA6sN0uArig"
-        ],
-        "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWC5X5eiXqQ4hai8oj3xqwZRPjLvqsVwf9rYeMZYNHWU3B",
-        "source": "public_libp2p_dht"
-      },
-      {
-        "multiaddrs": [
-          "/dns4/103-6-150-240.k51qzi5uqu5dhkdva97z93rgwyjpduf1ndrdaxo56xzugen99u115pep4c5nkd.libp2p.direct/tcp/35707/tls/ws",
-          "/ip4/103.6.150.240/tcp/35707",
-          "/ip4/127.0.0.1/tcp/4001",
-          "/ip4/127.0.0.1/udp/4001/quic-v1",
-          "/ip4/127.0.0.1/udp/4001/quic-v1/webtransport/certhash/uEiCqRjJtlmNtnJeTFdAFBezbso5gqGruNyYT-9KSBYPHrQ/certhash/uEiALYybO35OXp1VxOqk8Hwl-YMJViaHdV4u3uKO1Qhc8ug",
-          "/ip4/127.0.0.1/udp/4001/webrtc-direct/certhash/uEiCT6jogjEG6jiY2d2vsgI6zVaob3DVus-Zb-lvUyRq_zA",
-          "/ip6/::1/tcp/4001",
-          "/ip6/::1/udp/4001/quic-v1",
-          "/ip6/::1/udp/4001/quic-v1/webtransport/certhash/uEiCqRjJtlmNtnJeTFdAFBezbso5gqGruNyYT-9KSBYPHrQ/certhash/uEiALYybO35OXp1VxOqk8Hwl-YMJViaHdV4u3uKO1Qhc8ug",
-          "/ip6/::1/udp/4001/webrtc-direct/certhash/uEiCT6jogjEG6jiY2d2vsgI6zVaob3DVus-Zb-lvUyRq_zA"
-        ],
-        "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWDZ1GXu3gh136m33phj2syJcbEBNTLBzup8RhQtDurp2G",
-        "source": "public_libp2p_dht"
-      },
-      {
-        "multiaddrs": [
           "/ip4/127.0.0.1/tcp/4001",
           "/ip4/127.0.0.1/udp/4001/quic",
           "/ip4/127.0.0.1/udp/4001/quic-v1",
-          "/ip4/127.0.0.1/udp/4001/quic-v1/webtransport/certhash/uEiC_0X8ZU2HmH-1pZHKQub8VqrcQH5RDNrsvsn8MDsAeCA/certhash/uEiALo6UvG9LIsZj0YLtK832emZQi0G_gf_FTg18h3lyvBg",
-          "/ip4/144.76.114.34/tcp/4001",
-          "/ip4/144.76.114.34/udp/4001/quic",
-          "/ip4/144.76.114.34/udp/4001/quic-v1",
-          "/ip4/144.76.114.34/udp/4001/quic-v1/webtransport/certhash/uEiC_0X8ZU2HmH-1pZHKQub8VqrcQH5RDNrsvsn8MDsAeCA/certhash/uEiALo6UvG9LIsZj0YLtK832emZQi0G_gf_FTg18h3lyvBg",
+          "/ip4/127.0.0.1/udp/4001/quic-v1/webtransport/certhash/uEiDeHz0GmlzrIPLYh2RIMKrl6zTMakN7-4nv-xbRuSSM7Q/certhash/uEiBr7TM5daLGn4mF9DX2nPMuTwIve5K6JXAI9kEwX7UwWA",
+          "/ip4/161.97.136.186/tcp/4001",
+          "/ip4/161.97.136.186/tcp/4001/p2p/12D3KooWSnY9Bj42GFENqJBugsEvzpRmw8DTzwQD7QwMZR4p5FFK",
+          "/ip4/161.97.136.186/udp/4001/quic",
+          "/ip4/161.97.136.186/udp/4001/quic-v1",
           "/ip6/::1/tcp/4001",
           "/ip6/::1/udp/4001/quic",
           "/ip6/::1/udp/4001/quic-v1",
-          "/ip6/::1/udp/4001/quic-v1/webtransport/certhash/uEiC_0X8ZU2HmH-1pZHKQub8VqrcQH5RDNrsvsn8MDsAeCA/certhash/uEiALo6UvG9LIsZj0YLtK832emZQi0G_gf_FTg18h3lyvBg"
+          "/ip6/::1/udp/4001/quic-v1/webtransport/certhash/uEiDeHz0GmlzrIPLYh2RIMKrl6zTMakN7-4nv-xbRuSSM7Q/certhash/uEiBr7TM5daLGn4mF9DX2nPMuTwIve5K6JXAI9kEwX7UwWA"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWSeAij5Q7YCLQY2VqUbSq3Rayh64572iXbpXEddteXJ4c",
+        "peer_id": "12D3KooWSnY9Bj42GFENqJBugsEvzpRmw8DTzwQD7QwMZR4p5FFK",
         "source": "public_libp2p_dht"
       },
       {
         "multiaddrs": [
-          "/ip4/3.12.211.62/tcp/4001",
-          "/ip4/3.12.211.62/udp/4001/quic-v1",
-          "/ip4/3.12.211.62/udp/4001/quic-v1/webtransport"
-        ],
-        "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWEuNLAqYExV87cHttVkfizaZdGk8tTarS7mCd1uiiLZg8",
-        "source": "public_libp2p_dht"
-      },
-      {
-        "multiaddrs": [
-          "/dns4/160-30-53-204.k51qzi5uqu5dmdv8sixi67zxjfotio8t2minwxhyx5t8dap3e4zgys8p1arztg.libp2p.direct/tcp/4001/tls/ws",
           "/ip4/127.0.0.1/tcp/4001",
           "/ip4/127.0.0.1/udp/4001/quic-v1",
-          "/ip4/127.0.0.1/udp/4001/webrtc-direct/certhash/uEiA9COFaIF8KNhi5fbkXwVZnsYTiyzWNhaR0mATgh0Cp2w",
-          "/ip4/160.30.53.204/tcp/4001",
-          "/ip4/160.30.53.204/udp/4001/quic-v1",
-          "/ip4/160.30.53.204/udp/4001/quic-v1/webtransport/certhash/uEiDWQVqIOgyXrRnGUMCKoJZPAXobpKah9771aH8bvSRTcg/certhash/uEiCmvw43zMzCXTgvz1NX4GzOUA7DqzOjPCKzVC7vTJapKA",
-          "/ip4/160.30.53.204/udp/4001/webrtc-direct/certhash/uEiA9COFaIF8KNhi5fbkXwVZnsYTiyzWNhaR0mATgh0Cp2w",
-          "/ip4/172.18.0.9/tcp/4001",
-          "/ip4/172.18.0.9/udp/4001/quic-v1",
-          "/ip4/172.18.0.9/udp/4001/quic-v1/webtransport/certhash/uEiDWQVqIOgyXrRnGUMCKoJZPAXobpKah9771aH8bvSRTcg/certhash/uEiCmvw43zMzCXTgvz1NX4GzOUA7DqzOjPCKzVC7vTJapKA",
-          "/ip4/172.18.0.9/udp/4001/webrtc-direct/certhash/uEiA9COFaIF8KNhi5fbkXwVZnsYTiyzWNhaR0mATgh0Cp2w",
+          "/ip4/127.0.0.1/udp/4001/quic-v1/webtransport/certhash/uEiAPFrY0ZB9VwW4eI-5Oz8vGuBxugkZwXp6KBu2wx8TVuA/certhash/uEiAKSsK3C5KKBN6en3xlB0ZKRTZtU4Fh9z3t41JDyATwow",
+          "/ip4/152.53.50.235/tcp/4001",
+          "/ip4/152.53.50.235/udp/4001/quic-v1",
+          "/ip4/152.53.50.235/udp/4001/quic-v1/webtransport/certhash/uEiAPFrY0ZB9VwW4eI-5Oz8vGuBxugkZwXp6KBu2wx8TVuA/certhash/uEiAKSsK3C5KKBN6en3xlB0ZKRTZtU4Fh9z3t41JDyATwow",
+          "/ip6/2a0a:4cc0:80:1379:74eb:50ff:fe1e:f4ca/tcp/4001",
+          "/ip6/2a0a:4cc0:80:1379:74eb:50ff:fe1e:f4ca/udp/4001/quic-v1",
+          "/ip6/2a0a:4cc0:80:1379:74eb:50ff:fe1e:f4ca/udp/4001/quic-v1/webtransport/certhash/uEiAPFrY0ZB9VwW4eI-5Oz8vGuBxugkZwXp6KBu2wx8TVuA/certhash/uEiAKSsK3C5KKBN6en3xlB0ZKRTZtU4Fh9z3t41JDyATwow",
           "/ip6/::1/tcp/4001",
           "/ip6/::1/udp/4001/quic-v1",
-          "/ip6/::1/udp/4001/quic-v1/webtransport/certhash/uEiDWQVqIOgyXrRnGUMCKoJZPAXobpKah9771aH8bvSRTcg/certhash/uEiCmvw43zMzCXTgvz1NX4GzOUA7DqzOjPCKzVC7vTJapKA",
-          "/ip6/::1/udp/4001/webrtc-direct/certhash/uEiA9COFaIF8KNhi5fbkXwVZnsYTiyzWNhaR0mATgh0Cp2w"
+          "/ip6/::1/udp/4001/quic-v1/webtransport/certhash/uEiAPFrY0ZB9VwW4eI-5Oz8vGuBxugkZwXp6KBu2wx8TVuA/certhash/uEiAKSsK3C5KKBN6en3xlB0ZKRTZtU4Fh9z3t41JDyATwow"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWSZkVH95RK7CkmEc21YMyxu8ksGVC1SHdXq8e21otQDBR",
+        "peer_id": "12D3KooWSLRWPH2WKRTcTrh7DS5jVxAwGYVQLjfdYvN44XA1cTAD",
         "source": "public_libp2p_dht"
       },
       {
         "multiaddrs": [
-          "/dns4/65-108-227-154.k51qzi5uqu5dkziyu2aujpgvifg8x4k7pfwbkdi5jobib8884yilz233jqfdr5.libp2p.direct/tcp/4001/tls/ws",
-          "/dns6/2a01-4f9-1a-a7b0--2.k51qzi5uqu5dkziyu2aujpgvifg8x4k7pfwbkdi5jobib8884yilz233jqfdr5.libp2p.direct/tcp/4001/tls/ws",
-          "/ip4/65.108.227.154/tcp/4001",
-          "/ip4/65.108.227.154/udp/4001/quic-v1",
-          "/ip4/65.108.227.154/udp/4001/quic-v1/webtransport/certhash/uEiCS5PdFwr-0Sw51Ds7Ve-zJwneCs6XFbqfgtLBAR_-srA/certhash/uEiAfp12GsAiULNsYBgmpNAPcZSVxJjChDcePl2VUe2m3tg",
-          "/ip4/65.108.227.154/udp/4001/webrtc-direct/certhash/uEiBluiHmvvGY94wlkxAWMV52_Gd0POgQwXw7RcCHp6B_nA",
-          "/ip6/2a01:4f9:1a:a7b0::2/tcp/4001",
-          "/ip6/2a01:4f9:1a:a7b0::2/udp/4001/quic-v1",
-          "/ip6/2a01:4f9:1a:a7b0::2/udp/4001/quic-v1/webtransport/certhash/uEiCS5PdFwr-0Sw51Ds7Ve-zJwneCs6XFbqfgtLBAR_-srA/certhash/uEiAfp12GsAiULNsYBgmpNAPcZSVxJjChDcePl2VUe2m3tg",
-          "/ip6/2a01:4f9:1a:a7b0::2/udp/4001/webrtc-direct/certhash/uEiBluiHmvvGY94wlkxAWMV52_Gd0POgQwXw7RcCHp6B_nA"
+          "/dns4/51-81-245-117.k51qzi5uqu5dlpec8vcv42vnirp857146tymm9s9ki58c20i7q389yupx5njls.libp2p.direct/tcp/4001/tls/ws",
+          "/dns6/2604-2dc0-200-1375--0.k51qzi5uqu5dlpec8vcv42vnirp857146tymm9s9ki58c20i7q389yupx5njls.libp2p.direct/tcp/4001/tls/ws",
+          "/ip4/51.81.245.117/tcp/4001",
+          "/ip4/51.81.245.117/udp/4001/quic-v1",
+          "/ip4/51.81.245.117/udp/4001/quic-v1/webtransport/certhash/uEiCCSdCRl-3XHFFLHk3752vdYvh38FXnFrU5kw9LSUgceQ/certhash/uEiAkrZAQbSSG0NhYjzOAmXTbFZRHQwF52Cgh49JGseZNhw",
+          "/ip4/51.81.245.117/udp/4001/webrtc-direct/certhash/uEiDdKZsuMVtvIhgWAdppuNf6lFI147SPG_kMyehtIVXmpw",
+          "/ip6/2604:2dc0:200:1375::/tcp/4001",
+          "/ip6/2604:2dc0:200:1375::/udp/4001/quic-v1",
+          "/ip6/2604:2dc0:200:1375::/udp/4001/quic-v1/webtransport/certhash/uEiCCSdCRl-3XHFFLHk3752vdYvh38FXnFrU5kw9LSUgceQ/certhash/uEiAkrZAQbSSG0NhYjzOAmXTbFZRHQwF52Cgh49JGseZNhw",
+          "/ip6/2604:2dc0:200:1375::/udp/4001/webrtc-direct/certhash/uEiDdKZsuMVtvIhgWAdppuNf6lFI147SPG_kMyehtIVXmpw"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWNnjqfav4CveYLt4pgKQHnDB4xVyCWyU2hv2FentePK7W",
+        "peer_id": "12D3KooWQjJ355jAYqcDA97JqQvMRKgFiYQd2yJZcaxammpNwF51",
         "source": "public_libp2p_dht"
       },
       {
         "multiaddrs": [
-          "/dns4/72-62-174-164.k51qzi5uqu5dk4xjr9z7i6w2t0yrto7jvrl7r27roiwa7fmgz9u69alxf6o995.libp2p.direct/tcp/4001/tls/ws",
-          "/dns6/2a02-4780-2d-dd5a--1.k51qzi5uqu5dk4xjr9z7i6w2t0yrto7jvrl7r27roiwa7fmgz9u69alxf6o995.libp2p.direct/tcp/4001/tls/ws",
-          "/ip4/72.62.174.164/tcp/4001",
-          "/ip4/72.62.174.164/udp/4001/quic-v1",
-          "/ip4/72.62.174.164/udp/4001/quic-v1/webtransport/certhash/uEiDBX6zH8T72rWkS82WvB9cjIEISo158qQCQxxbjE9093A/certhash/uEiD-VaHI9O3f4jfgMh5O4vdeuSzCP9u3jgZG636u48fyDA",
-          "/ip4/72.62.174.164/udp/4001/webrtc-direct/certhash/uEiCaYVb_DRrBmnT11IdEbrRbFV6Hob6VlEF3vAQ9-8hdQg",
-          "/ip6/2a02:4780:2d:dd5a::1/tcp/4001",
-          "/ip6/2a02:4780:2d:dd5a::1/udp/4001/quic-v1",
-          "/ip6/2a02:4780:2d:dd5a::1/udp/4001/quic-v1/webtransport/certhash/uEiDBX6zH8T72rWkS82WvB9cjIEISo158qQCQxxbjE9093A/certhash/uEiD-VaHI9O3f4jfgMh5O4vdeuSzCP9u3jgZG636u48fyDA",
-          "/ip6/2a02:4780:2d:dd5a::1/udp/4001/webrtc-direct/certhash/uEiCaYVb_DRrBmnT11IdEbrRbFV6Hob6VlEF3vAQ9-8hdQg"
+          "/ip4/65.109.91.146/tcp/4001",
+          "/ip4/65.109.91.146/udp/4001/quic",
+          "/ip4/65.109.91.146/udp/4001/quic-v1"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWLVdkX6v47fxyrfLeYJrKNZsD6PjMTtUJMLbeajhFZihe",
+        "peer_id": "12D3KooWRwtWTZcMsns2WMvLRZ5CCi3S2JHNchZKhr2DR8tVzyX7",
         "source": "public_libp2p_dht"
       },
       {
         "multiaddrs": [
-          "/ip4/127.0.0.1/tcp/4001",
-          "/ip4/127.0.0.1/udp/4001/quic-v1",
-          "/ip4/127.0.0.1/udp/4001/quic-v1/webtransport/certhash/uEiAGjLstfgPlsYh2SDkpvp6phYo8PHVqSgeMkvKSy8qVOw/certhash/uEiA1BcuDBWYBPwDfghtUvDNu0FkP_IKWil0XAwzF4_D3Pg",
-          "/ip4/88.198.56.230/tcp/4001",
-          "/ip4/88.198.56.230/udp/4001/quic-v1",
-          "/ip4/88.198.56.230/udp/4001/quic-v1/webtransport/certhash/uEiAGjLstfgPlsYh2SDkpvp6phYo8PHVqSgeMkvKSy8qVOw/certhash/uEiA1BcuDBWYBPwDfghtUvDNu0FkP_IKWil0XAwzF4_D3Pg",
-          "/ip6/2a01:4f8:222:40e::2/tcp/4001",
-          "/ip6/2a01:4f8:222:40e::2/udp/4001/quic-v1",
-          "/ip6/2a01:4f8:222:40e::2/udp/4001/quic-v1/webtransport/certhash/uEiAGjLstfgPlsYh2SDkpvp6phYo8PHVqSgeMkvKSy8qVOw/certhash/uEiA1BcuDBWYBPwDfghtUvDNu0FkP_IKWil0XAwzF4_D3Pg",
-          "/ip6/::1/tcp/4001",
-          "/ip6/::1/udp/4001/quic-v1",
-          "/ip6/::1/udp/4001/quic-v1/webtransport/certhash/uEiAGjLstfgPlsYh2SDkpvp6phYo8PHVqSgeMkvKSy8qVOw/certhash/uEiA1BcuDBWYBPwDfghtUvDNu0FkP_IKWil0XAwzF4_D3Pg"
+          "/dns4/88-184-103-170.k51qzi5uqu5dhms7gsh4f5qmbi5jfauoi0bto9uky2blc3sijpsxvoxldq2jbx.libp2p.direct/tcp/12411/tls/ws",
+          "/ip4/192.168.1.42/tcp/4001",
+          "/ip4/192.168.1.42/udp/4001/quic-v1",
+          "/ip4/192.168.1.42/udp/4001/quic-v1/webtransport/certhash/uEiDEQ2K7hzBm2GcWFHhAFCkJDDnUS4CPCPXL1lgkt98Rhg/certhash/uEiAo2nBJwtdxzi1O9okLdtSZuWSrOIMecEMnhfQL6kFYxQ",
+          "/ip4/192.168.1.42/udp/4001/webrtc-direct/certhash/uEiCrBgdcav2Cl0RYvuokKC15mm3xcHReWCnz_slXHULndA",
+          "/ip4/88.184.103.170/tcp/12411",
+          "/ip4/88.184.103.170/udp/12411/quic-v1",
+          "/ip4/88.184.103.170/udp/12411/quic-v1/webtransport/certhash/uEiDEQ2K7hzBm2GcWFHhAFCkJDDnUS4CPCPXL1lgkt98Rhg/certhash/uEiAo2nBJwtdxzi1O9okLdtSZuWSrOIMecEMnhfQL6kFYxQ",
+          "/ip4/88.184.103.170/udp/12411/webrtc-direct/certhash/uEiCrBgdcav2Cl0RYvuokKC15mm3xcHReWCnz_slXHULndA",
+          "/ip4/88.184.103.170/udp/4001/webrtc-direct/certhash/uEiCrBgdcav2Cl0RYvuokKC15mm3xcHReWCnz_slXHULndA",
+          "/ip6/2a01:e0a:e19:ea80:3048:1a17:6c12:aaee/tcp/4001",
+          "/ip6/2a01:e0a:e19:ea80:3048:1a17:6c12:aaee/udp/4001/quic-v1",
+          "/ip6/2a01:e0a:e19:ea80:3048:1a17:6c12:aaee/udp/4001/quic-v1/webtransport/certhash/uEiDEQ2K7hzBm2GcWFHhAFCkJDDnUS4CPCPXL1lgkt98Rhg/certhash/uEiAo2nBJwtdxzi1O9okLdtSZuWSrOIMecEMnhfQL6kFYxQ",
+          "/ip6/2a01:e0a:e19:ea80:3048:1a17:6c12:aaee/udp/4001/webrtc-direct/certhash/uEiCrBgdcav2Cl0RYvuokKC15mm3xcHReWCnz_slXHULndA"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWFqv7QAu2uwuVJNLGBgfmbSFW7fuvXJbHNHFBSPRDtjCy",
+        "peer_id": "12D3KooWDjSS6MW5wiwRBmVCj44zJk9E2V7GjP3GUgJGcwM98cBN",
         "source": "public_libp2p_dht"
       },
       {
         "multiaddrs": [
-          "/ip4/90.168.192.113/tcp/36313",
-          "/ip4/90.168.192.113/udp/36313/quic-v1",
-          "/ip4/90.168.192.113/udp/36313/quic-v1/webtransport/certhash/uEiCKpaX6eocmQ7cCBXvQvUKQb5JHqJjqbTbLjacRW362vw/certhash/uEiBwAAfvBmbWbnPHTlw1Fwf48k_Rvqklqsyndgvo7WTkBQ"
+          "/dns4/174-136-97-179.k51qzi5uqu5dma5mfop2mnplu9sanz0w5r60ih06cqi3v9djvo6ms1yydylr8o.libp2p.direct/tcp/4001/tls/ws",
+          "/dns6/2607-f2f8-a880--50.k51qzi5uqu5dma5mfop2mnplu9sanz0w5r60ih06cqi3v9djvo6ms1yydylr8o.libp2p.direct/tcp/4001/tls/ws",
+          "/ip4/174.136.97.179/tcp/4001",
+          "/ip6/2607:f2f8:a880::50/tcp/4001"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWMu2WPTfaKrfbzfbvY3FiqDQTfpkDQHuYtAKAvRDdLUkZ",
+        "peer_id": "12D3KooWSHbugDEQeWm2LjtRRMpNgLu6oZ8zkX8XcTwYMAewVekP",
         "source": "public_libp2p_dht"
       },
       {
         "multiaddrs": [
-          "/ip4/192.81.213.80/tcp/4001",
-          "/ip4/192.81.213.80/udp/4001/quic-v1",
-          "/ip4/192.81.213.80/udp/4001/quic-v1/webtransport/certhash/uEiBRKQl8VkqVO3-cLi5Jv-cZfmrmK6P_gZjNFC3RoaIwPA/certhash/uEiBmZYawcuc7PgriA4P9bED7UPtDAQrCmZ_crKhfDOUFJQ",
-          "/ip4/192.81.213.80/udp/4001/webrtc-direct/certhash/uEiB7obiBc9X8m1JY6U4_v7rp4RULpCE9q1y_qwQGz16Ovw"
+          "/ip4/65.108.65.82/tcp/4001",
+          "/ip4/65.108.65.82/udp/4001/quic",
+          "/ip4/65.108.65.82/udp/4001/quic-v1"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWPSKXimwVZEhN13h8DB8nj4iDs39r1wprLr1EnjwAdBCm",
+        "peer_id": "12D3KooWM8Nb64RzU3RdAEzTfXMxcEU8cukiazx6hzhEEBNDiSGw",
         "source": "public_libp2p_dht"
       },
       {
         "multiaddrs": [
-          "/ip4/72.60.71.131/tcp/4001",
-          "/ip4/72.60.71.131/udp/4001/quic-v1"
+          "/dns4/185-216-26-65.k51qzi5uqu5dlo5yzlsgcgpavbtew7dd0j51s1ow3vbt8vw6hzblls923tvvzn.libp2p.direct/tcp/4441/tls/ws",
+          "/dns6/2a09-6382-4000-13-185-216-26-65.k51qzi5uqu5dlo5yzlsgcgpavbtew7dd0j51s1ow3vbt8vw6hzblls923tvvzn.libp2p.direct/tcp/4441/tls/ws",
+          "/ip4/185.216.26.65/tcp/4441",
+          "/ip6/2a09:6382:4000:13:185:216:26:65/tcp/4441"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWPYggBzPT94agrdSEy9DQ9cePCMGzTDSHpqBSWv7Q5UwD",
+        "peer_id": "12D3KooWQdw3ptcSk1exiBTBDGbFzLEhoVT3zyeoU1zrpswb3qyL",
         "source": "public_libp2p_dht"
       },
       {
         "multiaddrs": [
-          "/ip4/51.75.243.209/tcp/4100/p2p/12D3KooWKFRL8EXcCd88qhypviL2hbJNBaLNQ2xHoAk528GjDzdd"
+          "/ip4/65.108.205.116/tcp/4001",
+          "/ip4/65.108.205.116/udp/4001/quic-v1",
+          "/ip4/65.108.205.116/udp/4001/quic-v1/webtransport/certhash/uEiAWQ3eReFcluc5vuygmiu8SbHpFOPKI91zn23Vm2vgsDQ/certhash/uEiDEooXkl6PtREPmQpc7TU67wFDAKf6DcF_6LjhnJTgbIA",
+          "/ip6/2a01:4f9:1a:a16e::2/tcp/4001",
+          "/ip6/2a01:4f9:1a:a16e::2/udp/4001/quic-v1",
+          "/ip6/2a01:4f9:1a:a16e::2/udp/4001/quic-v1/webtransport/certhash/uEiAWQ3eReFcluc5vuygmiu8SbHpFOPKI91zn23Vm2vgsDQ/certhash/uEiDEooXkl6PtREPmQpc7TU67wFDAKf6DcF_6LjhnJTgbIA"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWKFRL8EXcCd88qhypviL2hbJNBaLNQ2xHoAk528GjDzdd",
+        "peer_id": "12D3KooWLAvEnXrhwaLc1tuKHZjDUHBecLa77GWVtoBtoMsC94Cn",
         "source": "public_libp2p_dht"
       },
       {
         "multiaddrs": [
-          "/ip4/102.208.216.144/tcp/4001",
-          "/ip4/102.208.216.144/udp/4001/quic-v1",
-          "/ip4/102.208.216.144/udp/4001/quic-v1/webtransport/certhash/uEiBB1lsAmRDRylpCT1LVjKpFyaZkXlCvWGakQgJjOAeQ7w/certhash/uEiBc_NzcwK_gTUZpKJBYtpceU6auHXDACgoqcy2hWTHB_Q",
-          "/ip4/102.208.216.144/udp/4001/webrtc-direct/certhash/uEiCdz41Ml2rnu0FVAmfjO4D6qr-ALp5deGCuYSa2AZBVwg"
+          "/dns4/135-181-177-232.k51qzi5uqu5di2krrexn9rwa4zv54cpyk596uy6abgp5ngn7uk7lhww1vq8aor.libp2p.direct/tcp/4001/tls/ws",
+          "/ip4/135.181.177.232/tcp/4001",
+          "/ip4/135.181.177.232/udp/23455/quic-v1",
+          "/ip4/135.181.177.232/udp/23455/quic-v1/webtransport/certhash/uEiCuRUukIlSDT0DfYw1K0hVhIYcgM0bPeFNbM_2FMQMMIg/certhash/uEiDnIogT6ZzA_Kz4aTHIi5teIEtdTt_nUjQqfiG8hwtd2w",
+          "/ip4/135.181.177.232/udp/23455/webrtc-direct/certhash/uEiBshqPlWedRuoOsgtF2irSEJYyRL-WHUMVXpipcB6A8jg"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWC9e6tiDCJif3AoXUXT6CXysDBR2FSXgMZEvSwhzgDxDc",
+        "peer_id": "12D3KooWEv9d5aRUyTJquL69uKa3ZDexo5RtEV9L84xauwRVA2BC",
         "source": "public_libp2p_dht"
       },
       {
         "multiaddrs": [
-          "/dns4/138-124-67-13.k51qzi5uqu5dg7okkpij4sduojpxpiww22g8d4vokwrssvg3ef5gasmcih1eck.libp2p.direct/tcp/4001/tls/ws",
-          "/dns4/2-28-121-80.k51qzi5uqu5dg7okkpij4sduojpxpiww22g8d4vokwrssvg3ef5gasmcih1eck.libp2p.direct/tcp/4001/tls/ws",
-          "/dns6/2a01-4f8-1c16-2039--1.k51qzi5uqu5dg7okkpij4sduojpxpiww22g8d4vokwrssvg3ef5gasmcih1eck.libp2p.direct/tcp/4001/tls/ws",
-          "/ip4/10.10.18.2/tcp/4001",
-          "/ip4/10.10.18.2/udp/4001/quic-v1",
-          "/ip4/10.10.18.2/udp/4001/quic-v1/webtransport/certhash/uEiDQMr6NCOEzaFpfPNmAtIHiVIfHO5bYJcPOKLjvdVXfBQ/certhash/uEiD2GPdNcs8O5mYiB5yaIBRRehFG-LcUoHcAJBwjMEyuEw",
-          "/ip4/10.10.18.2/udp/4001/webrtc-direct/certhash/uEiDMpCGYY5_2DGwxLsC9p6XCzR7ZPS1lvVWCUA2IpFHbpw",
-          "/ip4/138.124.67.13/tcp/4001",
-          "/ip4/138.124.67.13/udp/4001/quic-v1",
-          "/ip4/138.124.67.13/udp/4001/quic-v1/webtransport/certhash/uEiDQMr6NCOEzaFpfPNmAtIHiVIfHO5bYJcPOKLjvdVXfBQ/certhash/uEiD2GPdNcs8O5mYiB5yaIBRRehFG-LcUoHcAJBwjMEyuEw",
-          "/ip4/138.124.67.13/udp/4001/webrtc-direct/certhash/uEiDMpCGYY5_2DGwxLsC9p6XCzR7ZPS1lvVWCUA2IpFHbpw",
-          "/ip4/2.28.121.80/tcp/4001",
-          "/ip6/2a01:4f8:1c16:2039::1/tcp/4001",
-          "/ip6/2a01:4f8:1c16:2039::1/udp/4001/quic-v1",
-          "/ip6/2a01:4f8:1c16:2039::1/udp/4001/quic-v1/webtransport/certhash/uEiDQMr6NCOEzaFpfPNmAtIHiVIfHO5bYJcPOKLjvdVXfBQ/certhash/uEiD2GPdNcs8O5mYiB5yaIBRRehFG-LcUoHcAJBwjMEyuEw",
-          "/ip6/2a01:4f8:1c16:2039::1/udp/4001/webrtc-direct/certhash/uEiDMpCGYY5_2DGwxLsC9p6XCzR7ZPS1lvVWCUA2IpFHbpw"
+          "/ip4/152.53.241.161/tcp/4001",
+          "/ip4/152.53.241.161/udp/4001/quic-v1",
+          "/ip6/2a0a:4cc0:2000:8445:b812:30ff:fe64:bfbc/tcp/4001",
+          "/ip6/2a0a:4cc0:2000:8445:b812:30ff:fe64:bfbc/udp/4001/quic-v1"
         ],
         "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooW9u81yrYEPuLY2NwbtcFfFCg712WibwJXxPRDXR6bsT6B",
-        "source": "public_libp2p_dht"
-      },
-      {
-        "multiaddrs": [
-          "/ip4/51.222.111.103/tcp/4001",
-          "/ip4/51.222.111.103/udp/4001/quic-v1",
-          "/ip4/51.222.111.103/udp/4001/quic-v1/webtransport/certhash/uEiApWn3dY7ImDgmrsrdaDvHlPnLleq4o5_Ycklts8iqwJA/certhash/uEiB1qDzbIlHCuubcLGHs-MsuOtpUuq7KfifP03WxDokF4Q",
-          "/ip4/51.222.111.103/udp/4001/webrtc-direct/certhash/uEiAl4QWjRMIPZn4GCtwAhb6Q_u-aOjgRoQ6h_oyjPeuEbA",
-          "/ip6/2607:5300:205:200::30f9/tcp/4001",
-          "/ip6/2607:5300:205:200::30f9/udp/4001/quic-v1",
-          "/ip6/2607:5300:205:200::30f9/udp/4001/quic-v1/webtransport/certhash/uEiApWn3dY7ImDgmrsrdaDvHlPnLleq4o5_Ycklts8iqwJA/certhash/uEiB1qDzbIlHCuubcLGHs-MsuOtpUuq7KfifP03WxDokF4Q",
-          "/ip6/2607:5300:205:200::30f9/udp/4001/webrtc-direct/certhash/uEiAl4QWjRMIPZn4GCtwAhb6Q_u-aOjgRoQ6h_oyjPeuEbA"
-        ],
-        "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWGud1vNeAs3Yha7wHvShnm3xDua3hTAZuAhti44uqAqc5",
-        "source": "public_libp2p_dht"
-      },
-      {
-        "multiaddrs": [
-          "/ip4/127.0.0.1/tcp/4001",
-          "/ip4/127.0.0.1/udp/4001/quic-v1",
-          "/ip4/127.0.0.1/udp/4001/quic-v1/webtransport/certhash/uEiC7yKlCGH6xkbqisF4cVh0TlkdHT3IDpIjhhysqkQ9LJA/certhash/uEiDiJfKOkqPyG82I-IMkYHJbg9Pf0j-mwjvWpBORovAVEg",
-          "/ip4/154.12.118.197/tcp/4001",
-          "/ip4/154.12.118.197/udp/4001/quic-v1",
-          "/ip4/154.12.118.197/udp/4001/quic-v1/webtransport/certhash/uEiC7yKlCGH6xkbqisF4cVh0TlkdHT3IDpIjhhysqkQ9LJA/certhash/uEiDiJfKOkqPyG82I-IMkYHJbg9Pf0j-mwjvWpBORovAVEg",
-          "/ip6/::1/tcp/4001",
-          "/ip6/::1/udp/4001/quic-v1",
-          "/ip6/::1/udp/4001/quic-v1/webtransport/certhash/uEiC7yKlCGH6xkbqisF4cVh0TlkdHT3IDpIjhhysqkQ9LJA/certhash/uEiDiJfKOkqPyG82I-IMkYHJbg9Pf0j-mwjvWpBORovAVEg"
-        ],
-        "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWDT5Hmdw6QHrhzNayYYy9oBHPdPZBMXecPQEFsxT9HhT7",
-        "source": "public_libp2p_dht"
-      },
-      {
-        "multiaddrs": [
-          "/dns4/37-27-233-221.k51qzi5uqu5dlw3qusggaph1ar5rmpeyr1udmfg0uipamd2pnov4awp6c8p7ch.libp2p.direct/tcp/4001/tls/ws",
-          "/ip4/37.27.233.221/tcp/4001",
-          "/ip4/37.27.233.221/udp/4001/quic-v1",
-          "/ip4/37.27.233.221/udp/4001/quic-v1/webtransport/certhash/uEiCn4SlqjCzSnTgdcDFRqtvSnhjQQ3WIoC_QX5T1R1i2LQ/certhash/uEiDICRWUBWyKQNDDEevWheqz4RIzSViH7gkhYkXQgyt1EQ",
-          "/ip4/37.27.233.221/udp/4001/webrtc-direct/certhash/uEiAyfKyifLmQAZfVHJ_k0TYGG1kx3jrA1jSEPOB0NPM8kg"
-        ],
-        "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWREU6wntxHd8xmbY4EBQK2DTRrne3g6nkmprFiXDggGi4",
-        "source": "public_libp2p_dht"
-      },
-      {
-        "multiaddrs": [
-          "/ip4/142.132.153.6/tcp/4001",
-          "/ip4/142.132.153.6/udp/4001/quic-v1"
-        ],
-        "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWK4UunuAR7LbGfVfCNrZV7sG57UApSQgbVfQ2DQRKaRL1",
-        "source": "public_libp2p_dht"
-      },
-      {
-        "multiaddrs": [
-          "/dns4/194-163-145-228.k51qzi5uqu5dikdqf9dmj63p4u1z5pgqdrn82km1gw61gyqg212wik9t6d0yoe.libp2p.direct/tcp/4001/tls/ws",
-          "/dns6/2a02-c207-2359-3868--1.k51qzi5uqu5dikdqf9dmj63p4u1z5pgqdrn82km1gw61gyqg212wik9t6d0yoe.libp2p.direct/tcp/4001/tls/ws",
-          "/ip4/194.163.145.228/tcp/4001",
-          "/ip4/194.163.145.228/udp/4001/quic-v1",
-          "/ip4/194.163.145.228/udp/4001/quic-v1/webtransport/certhash/uEiA3BIdBx2cbnnrueDwVlJLW1MG1rgnbbjNL750VySpPzw/certhash/uEiCxdFGehTObsz2AgMbMp5c-YSJ9R3nsEgNT3I0tT1vuqQ",
-          "/ip4/194.163.145.228/udp/4001/webrtc-direct/certhash/uEiDYI5tP644RvZ5KlAg7dW6rjQpJV8Tn0Jt6iBdPHRgsGg",
-          "/ip6/2a02:c207:2359:3868::1/tcp/4001",
-          "/ip6/2a02:c207:2359:3868::1/udp/4001/quic-v1",
-          "/ip6/2a02:c207:2359:3868::1/udp/4001/quic-v1/webtransport/certhash/uEiA3BIdBx2cbnnrueDwVlJLW1MG1rgnbbjNL750VySpPzw/certhash/uEiCxdFGehTObsz2AgMbMp5c-YSJ9R3nsEgNT3I0tT1vuqQ",
-          "/ip6/2a02:c207:2359:3868::1/udp/4001/webrtc-direct/certhash/uEiDYI5tP644RvZ5KlAg7dW6rjQpJV8Tn0Jt6iBdPHRgsGg"
-        ],
-        "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWGFcGpZ8DccYWNYQp9rCv9Gkgx243JKjyMB937DFSftr9",
-        "source": "public_libp2p_dht"
-      },
-      {
-        "multiaddrs": [
-          "/dns4/178-63-20-184.k51qzi5uqu5dj90wjbw539m069uthiuj0jxh5vvsj8f7d7i1u5xtxf5dw7ao7m.libp2p.direct/tcp/4001/tls/ws",
-          "/ip4/127.0.0.1/tcp/4001",
-          "/ip4/127.0.0.1/udp/4001/quic-v1",
-          "/ip4/127.0.0.1/udp/4001/quic-v1/webtransport/certhash/uEiAVDzyqRyy9dMJPlcBz586d7wBjBF_3E-ibUZgIXtf-Bg/certhash/uEiDnRGRDI1VDnCX6YKKhO4op0tiI4cO_evR2Kb8-paHl9A",
-          "/ip4/127.0.0.1/udp/4001/webrtc-direct/certhash/uEiBglbLDVavq_IFFgcSrFlR5ZrhjJh17ieUE2cjcNxcGcA",
-          "/ip4/178.63.20.184/tcp/4001",
-          "/ip4/178.63.20.184/udp/4001/quic-v1",
-          "/ip4/178.63.20.184/udp/4001/quic-v1/webtransport/certhash/uEiAVDzyqRyy9dMJPlcBz586d7wBjBF_3E-ibUZgIXtf-Bg/certhash/uEiDnRGRDI1VDnCX6YKKhO4op0tiI4cO_evR2Kb8-paHl9A",
-          "/ip4/178.63.20.184/udp/4001/webrtc-direct/certhash/uEiBglbLDVavq_IFFgcSrFlR5ZrhjJh17ieUE2cjcNxcGcA",
-          "/ip6/::1/tcp/4001",
-          "/ip6/::1/udp/4001/quic-v1",
-          "/ip6/::1/udp/4001/quic-v1/webtransport/certhash/uEiAVDzyqRyy9dMJPlcBz586d7wBjBF_3E-ibUZgIXtf-Bg/certhash/uEiDnRGRDI1VDnCX6YKKhO4op0tiI4cO_evR2Kb8-paHl9A",
-          "/ip6/::1/udp/4001/webrtc-direct/certhash/uEiBglbLDVavq_IFFgcSrFlR5ZrhjJh17ieUE2cjcNxcGcA"
-        ],
-        "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWJ6peGvZyMuCo1hqG6zJkqywsdcWtS6m1GqYCFNwyH673",
-        "source": "public_libp2p_dht"
-      },
-      {
-        "multiaddrs": [
-          "/ip4/127.0.0.1/tcp/4001",
-          "/ip4/127.0.0.1/udp/4001/quic-v1",
-          "/ip4/172.18.62.28/tcp/4001",
-          "/ip4/172.18.62.28/udp/4001/quic-v1",
-          "/ip4/47.251.82.130/tcp/4001",
-          "/ip4/47.251.82.130/udp/4001/quic-v1"
-        ],
-        "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWEGKBhQVXnz4Ugw4reB1uAZBCM7Z7ih67BUvLkCVEkwDa",
-        "source": "public_libp2p_dht"
-      },
-      {
-        "multiaddrs": [
-          "/ip4/155.254.27.247/tcp/4001",
-          "/ip4/155.254.27.247/udp/4001/quic-v1",
-          "/ip4/155.254.27.247/udp/4001/quic-v1/webtransport/certhash/uEiAsuV3c1npmdtpiG8jzqn2r3-5nwM6rHwg3UsRDdXpyNw/certhash/uEiCj1vvJ6-uQrLzMfO2BxGmUEEHYF3cQs7MUnq5Jpovjwg"
-        ],
-        "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWR5bbLWwocgwvo9oByvV4PhQD4fFjRsBLyNqmBzufrXPS",
-        "source": "public_libp2p_dht"
-      },
-      {
-        "multiaddrs": [
-          "/ip4/135.181.3.221/tcp/4001",
-          "/ip4/135.181.3.221/udp/4001/quic",
-          "/ip4/135.181.3.221/udp/4001/quic-v1"
-        ],
-        "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWMH4hRLwnNMu6JDZCFRFqYBXEyo8bfYYoT4sqi2Nx48NS",
-        "source": "public_libp2p_dht"
-      },
-      {
-        "multiaddrs": [
-          "/ip4/94.23.41.114/tcp/4001",
-          "/ip4/94.23.41.114/udp/4001/quic-v1",
-          "/ip4/94.23.41.114/udp/4001/quic-v1/webtransport/certhash/uEiCFZULjABFF4WcAhFQAwUOh23d2m9emBcyCXkzX6oGk4w/certhash/uEiAHNFK6CpmMWirnvo6J3IGTCHoiyIIu7E3NhmSDXBej-g"
-        ],
-        "observation_status": "DISCOVERED_UNVERIFIED",
-        "peer_id": "12D3KooWHBdnUXX2DoBnjhma9YLTJyw1iMkz91o5Nts6uP6C93zN",
+        "peer_id": "12D3KooWAUrkQQxX7KXCPjxPRMj82h5LQLNWMLDkPbFGTHqYMsdy",
         "source": "public_libp2p_dht"
       }
     ],
     "observation": {
-      "authenticated_connections": 3,
+      "authenticated_connections": 6,
       "connected_bootstrappers": 1,
-      "connection_probe_attempted": 3,
-      "connection_probe_failures": 0,
+      "connection_probe_attempted": 20,
+      "connection_probe_failures": 14,
       "discovery_only": true,
-      "persisted_new_peers": 161,
+      "persisted_new_peers": 166,
       "remote_code_executed": false,
-      "routing_peers_discovered": 161,
+      "routing_peers_discovered": 166,
       "status": "DISCOVERY_COMPLETED",
-      "unsupported_transport_addresses": 1143
+      "unsupported_transport_addresses": 1186
     }
   },
   "schema": "iaogpt.federation-evidence-feed.v1",
   "source": {
-    "commit_sha": "760dee312a824db0daba9181881efb0f868e23d8",
+    "commit_sha": "650e1e877ce35e1ceb888eccb77aed4f80bf89a8",
     "conclusion": "success",
-    "run_id": "50926293014"
+    "run_id": "50979795120"
   },
   "status": "READY_FOR_ADMISSION_ATTEMPT"
 }
