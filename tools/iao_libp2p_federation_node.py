@@ -21,6 +21,7 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
     establish_bilateral_admission, send_signed_application_message,
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
+from omega.federation_cycle_evidence import evaluate_federation_cycle_evidence  # noqa: E402
 from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
 from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
@@ -756,6 +757,23 @@ async def _run():
                         republished_this_cycle += 1
                     except Exception:
                         continue
+                # Strict evidence gate: never equate discovery or CI with federation.
+                try:
+                    live_connections = getattr(host.get_network(), "connections", {})
+                    connected_peer_ids = [
+                        str(peer_id) for peer_id, connections in live_connections.items()
+                        if connections
+                    ] if isinstance(live_connections, dict) else []
+                except Exception:
+                    connected_peer_ids = []
+                cycle_evidence = evaluate_federation_cycle_evidence(
+                    ledger_path=state_root / "federation" / "sovereign-peer-ledger.sqlite3",
+                    replication_db_path=(
+                        replication_registry.db_path if replication_registry is not None else None
+                    ),
+                    connected_peer_ids=connected_peer_ids,
+                    cycle_timestamp=int(time.time()),
+                )
                 report = {
                     "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
                     "updated_at": _now(),
@@ -832,6 +850,7 @@ async def _run():
                     "replication_jobs_pending": replication_pending,
                     "replication_jobs_completed_this_cycle": replication_completed,
                     "replication_jobs_degraded_this_cycle": replication_degraded,
+                    "cycle_evidence_gate": cycle_evidence,
                     "local_reasoning_available": local_reasoning_available,
                     "reasoning_exchange_verified": False,
                     "remote_code_execution": False,
