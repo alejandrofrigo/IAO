@@ -52,12 +52,8 @@ def evaluate_federation_cycle_evidence(
                 ).fetchall()
             }
             persistent = set(active) & admitted & receipt_peers & observed_repeatedly
-            try:
-                recovery_proofs = int(db.execute(
-                    "SELECT COUNT(*) FROM independent_recovery_proofs"
-                ).fetchone()[0])
-            except sqlite3.OperationalError:
-                recovery_proofs = 0
+            from omega.independent_peer_recovery import count_verified_recovery_proofs
+            recovery_proofs = count_verified_recovery_proofs(ledger, now=cycle_timestamp)
 
     remote_replicas: set[str] = set()
     if replication_db_path is not None and Path(replication_db_path).is_file():
