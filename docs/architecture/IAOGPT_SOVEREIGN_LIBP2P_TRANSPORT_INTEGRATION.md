@@ -42,6 +42,8 @@ These counters are runtime observations, not proof of global autonomy.
 
 This integration does not by itself prove independent operators, durable
 remote shard storage, remote restart, source-loss recovery, bootstrap-free
-operation, or worldwide reachability. Replication streams must be separately
-gated by the bilateral ledger and their receipts must be verified before any
-replication or production gate can be marked successful.
+operation, or worldwide reachability. Shard storage and retrieval streams are now gated by the bilateral ledger and
+operation-specific capability leases. Storage still requires the existing
+resource admission and signed receipt path. These code-level gates do not
+prove a live remote replica or source-loss recovery; those require real remote
+peer receipts, persistence/restart, and successful recovery evidence.
