@@ -1,0 +1,51 @@
+{
+  "decision": "PROPOSAL_ONLY_REQUIRES_CODE_REVIEW_AND_CI",
+  "fingerprint": "af95ab38eba88530cc8d2244b4c5d927d95000b038da9ca8e2436a76b4ed36fb",
+  "metrics": {
+    "attempted": 14,
+    "authenticated": 10,
+    "connected": 1,
+    "discovered": 155,
+    "failures": 4,
+    "persisted": 155,
+    "unsupported": 1099
+  },
+  "proposals": [
+    {
+      "evidence": "Observed 4 connection probe failures and 1099 unsupported addresses.",
+      "key": "transport-failure-classification",
+      "priority": "P1",
+      "recommended_change": "Classify failures by transport and network condition; retain bounded, privacy-safe diagnostic evidence.",
+      "title": "Improve transport failure classification"
+    },
+    {
+      "evidence": "10 authenticated transport observations were recorded; transport authentication is not participant consent.",
+      "key": "consent-gated-federation",
+      "priority": "P2",
+      "recommended_change": "Exercise bidirectional Ed25519 identity binding and explicit signed consent before membership or capability grants.",
+      "title": "Advance signed consent-gated federation"
+    },
+    {
+      "evidence": "The source evidence does not verify remote replication receipts or source-loss recovery.",
+      "key": "independent-replication-receipts",
+      "priority": "P2",
+      "recommended_change": "Add independent-peer storage receipt verification and a separate source-offline recovery qualification.",
+      "title": "Qualify persistent replication receipts"
+    }
+  ],
+  "safety_boundary": {
+    "capabilities_granted": false,
+    "peer_enrollment_performed": false,
+    "pull_request_created": false,
+    "remote_code_executed": false,
+    "source_code_modified": false,
+    "worldwide_autonomy_proven": false
+  },
+  "schema": "iaogpt.evidence-driven-improvement-proposal.v1",
+  "source": {
+    "commit_sha": "5e704cf5729652525831a401bc4f0a6f276349ca",
+    "conclusion": "success",
+    "run_id": "51088995120",
+    "workflow": "IAOGPT public P2P discovery evidence"
+  }
+}
