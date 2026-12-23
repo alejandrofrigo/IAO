@@ -3,7 +3,8 @@
 This component accepts model-proposed Python file replacements as DATA. It does
 not execute generated code, invoke a shell, install packages, deploy, or alter
 the active runtime. Changes are staged in a persistent workspace for CI and
-peer review. Every file is constrained by path, size, syntax and base digest.
+peer review. Every file is constrained by path, size, syntax, base digest and
+the deterministic sovereign change gate.
 """
 from __future__ import annotations
 
@@ -16,6 +17,8 @@ import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from omega.sovereign_change_gate import SovereignChangeRejected, validate_change_proposal
+
 MAX_FILES = 6
 MAX_FILE_BYTES = 16_000
 MAX_TOTAL_BYTES = 24_000
@@ -27,8 +30,10 @@ PROTECTED_PARTS = frozenset({
     "store.py", "config.py", "llm_router.py", "egress.py",
 })
 
+
 class RepairRejected(ValueError):
     """A proposed repair violates the staging policy."""
+
 
 def _safe_relative_path(raw: Any) -> str:
     if not isinstance(raw, str) or not raw or len(raw) > 180:
@@ -47,8 +52,10 @@ def _safe_relative_path(raw: Any) -> str:
         raise RepairRejected("PROTECTED_COMPONENT_REFUSED")
     return normalized
 
+
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
 
 def _target(root: Path, relative: str) -> Path:
     current = root
@@ -60,6 +67,7 @@ def _target(root: Path, relative: str) -> Path:
     if not resolved.is_relative_to(root):
         raise RepairRejected("PATH_ESCAPES_WORKSPACE")
     return current
+
 
 class CodeRepairStager:
     """Apply bounded source edits to a quarantine workspace with rollback."""
@@ -73,6 +81,10 @@ class CodeRepairStager:
             raise RepairRejected("BACKUP_DIRECTORY_SYMLINK")
 
     def stage(self, payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            gate = validate_change_proposal(payload)
+        except SovereignChangeRejected as exc:
+            raise RepairRejected(str(exc)) from exc
         files = payload.get("files")
         if not isinstance(files, dict) or not files or len(files) > MAX_FILES:
             raise RepairRejected("REPAIR_FILES_REQUIRED_OR_LIMIT_EXCEEDED")
@@ -134,6 +146,7 @@ class CodeRepairStager:
             manifest_data = {
                 "repair_id": repair_id,
                 "status": "STAGED_NOT_DEPLOYED",
+                "change_gate": gate,
                 "files": manifest,
             }
             manifest_path = backup_dir / "manifest.json"
@@ -151,7 +164,6 @@ class CodeRepairStager:
             raise
         return manifest_data
 
-
     def rollback(self, repair_id: str) -> dict[str, Any]:
         """Restore the exact pre-repair bytes if no later writer changed the patch."""
         if not isinstance(repair_id, str) or not re.fullmatch(r"[0-9a-f]{32}", repair_id):
@@ -166,7 +178,6 @@ class CodeRepairStager:
             raise RepairRejected("REPAIR_MANIFEST_INVALID") from exc
         if manifest.get("repair_id") != repair_id or not isinstance(manifest.get("files"), list):
             raise RepairRejected("REPAIR_MANIFEST_INVALID")
-
         prepared = []
         for item in manifest["files"]:
             if not isinstance(item, dict):
@@ -189,7 +200,6 @@ class CodeRepairStager:
                 if _digest(previous) != before_digest:
                     raise RepairRejected("ROLLBACK_BACKUP_DIGEST_MISMATCH")
             prepared.append((target, previous))
-
         restored = []
         for target, previous in reversed(prepared):
             if previous is None:
@@ -203,7 +213,6 @@ class CodeRepairStager:
                 os.replace(temp, target)
             restored.append(str(target.relative_to(self.workspace)))
         return {"repair_id": repair_id, "status": "ROLLED_BACK", "restored": restored}
-
 
     def validate(self, repair_id: str) -> dict[str, Any]:
         """Verify staged file digests and syntax without importing or executing code."""
@@ -236,4 +245,5 @@ class CodeRepairStager:
                 raise RepairRejected("STAGED_FILE_SYNTAX_INVALID") from exc
             validated.append(relative)
         return {"repair_id": repair_id, "status": "STATIC_VALIDATION_PASSED",
-                "validated_files": validated}
+                "validated_files": validated,
+                "proposal_digest": manifest.get("change_gate", {}).get("proposal_digest")}
