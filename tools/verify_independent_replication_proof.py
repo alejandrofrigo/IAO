@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Verify two-operator evidence for durable replica recovery after source loss.
 
-The verifier is deliberately offline: it performs no network calls and never
-promotes a candidate peer. Both operators must sign the same challenge and
-content binding with distinct Ed25519 keys.
+This verifier is offline. Both Ed25519 attestations must bind their signing
+key to the canonical libp2p Ed25519 PeerID claimed by that operator.
 """
 from __future__ import annotations
 
@@ -17,12 +16,13 @@ from typing import Any
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-DOMAIN = b"IAOGPT_INDEPENDENT_REPLICATION_ATTESTATION_V1\0"
+DOMAIN = b"IAOGPT_INDEPENDENT_REPLICATION_ATTESTATION_V1\\0"
 HEX_64 = re.compile(r"^[0-9a-f]{64}$")
 REQUIRED_EVENTS = {
     "source": "source_unavailable",
     "replica": "replica_restarted_and_served",
 }
+_BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
 def _fail(code: str) -> None:
@@ -31,6 +31,21 @@ def _fail(code: str) -> None:
 
 def _canonical(value: dict[str, Any]) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def _libp2p_peer_id_from_ed25519_public_key(public_key: bytes) -> str:
+    """Derive the identity-multihash PeerID used by libp2p Ed25519 keys."""
+    if not isinstance(public_key, bytes) or len(public_key) != 32:
+        _fail("ATTESTATION_PUBLIC_KEY_INVALID")
+    protobuf_key = b"\\x08\\x01\\x12\\x20" + public_key
+    multihash = b"\\x00" + bytes([len(protobuf_key)]) + protobuf_key
+    leading_zeroes = len(multihash) - len(multihash.lstrip(b"\\x00"))
+    number = int.from_bytes(multihash, "big")
+    encoded = ""
+    while number:
+        number, remainder = divmod(number, 58)
+        encoded = _BASE58[remainder] + encoded
+    return "1" * leading_zeroes + encoded
 
 
 def _verify_attestation(att: Any, *, role: str, binding: dict[str, Any]) -> str:
@@ -67,9 +82,12 @@ def _verify_attestation(att: Any, *, role: str, binding: dict[str, Any]) -> str:
         signature = bytes.fromhex(att["signature"])
         if len(public) != 32 or len(signature) != 64:
             _fail(f"{role.upper()}_SIGNATURE_ENCODING_INVALID")
+        derived_peer_id = _libp2p_peer_id_from_ed25519_public_key(public)
+        if derived_peer_id != att["peer_id"]:
+            _fail(f"{role.upper()}_PUBLIC_KEY_PEER_ID_MISMATCH")
         unsigned = {k: v for k, v in att.items() if k != "signature"}
         Ed25519PublicKey.from_public_bytes(public).verify(signature, DOMAIN + _canonical(unsigned))
-    except (ValueError, InvalidSignature):
+    except (TypeError, ValueError, InvalidSignature):
         _fail(f"{role.upper()}_SIGNATURE_INVALID")
     return att["operator_id"]
 
@@ -93,15 +111,18 @@ def verify_document(document: Any) -> dict[str, Any]:
     replica_operator = _verify_attestation(document.get("replica_attestation"), role="replica", binding=binding)
     if source_operator == replica_operator:
         _fail("INDEPENDENT_OPERATORS_REQUIRED")
-    if document.get("source_loss_recovery", {}).get("source_was_unavailable") is not True:
+    recovery = document.get("source_loss_recovery")
+    if not isinstance(recovery, dict):
+        _fail("SOURCE_LOSS_RECOVERY_MISSING")
+    if recovery.get("source_was_unavailable") is not True:
         _fail("SOURCE_UNAVAILABILITY_NOT_ATTESTED")
-    if document.get("source_loss_recovery", {}).get("replica_restarted") is not True:
+    if recovery.get("replica_restarted") is not True:
         _fail("REPLICA_RESTART_NOT_ATTESTED")
-    if document.get("source_loss_recovery", {}).get("manifest_and_ciphertext_fetched_from_replica") is not True:
+    if recovery.get("manifest_and_ciphertext_fetched_from_replica") is not True:
         _fail("POST_RESTART_REMOTE_FETCH_NOT_ATTESTED")
-    if document.get("source_loss_recovery", {}).get("recovered_plaintext_sha256") != document.get("expected_plaintext_sha256"):
+    if recovery.get("recovered_plaintext_sha256") != document.get("expected_plaintext_sha256"):
         _fail("RECOVERED_CONTENT_HASH_MISMATCH")
-    if document.get("source_loss_recovery", {}).get("recovered_plaintext_sha256") is None:
+    if recovery.get("recovered_plaintext_sha256") is None:
         _fail("RECOVERED_CONTENT_HASH_MISSING")
     return {
         "result": "INDEPENDENT_SOURCE_LOSS_PROOF_VALID",
