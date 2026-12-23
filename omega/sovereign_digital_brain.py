@@ -21,6 +21,8 @@ POLICY_VERSION = "IAOGPT_SOVEREIGN_DIGITAL_BRAIN_V1"
 MAX_OBJECTIVE = 2_000
 MAX_PROPOSAL = 8_000
 MAX_CAPABILITIES = 16
+MAX_STORED_PROPOSALS = 5_000
+MAX_BRAIN_EVENTS = 100_000
 READ_ONLY_CAPABILITIES = frozenset({
     "knowledge.search", "evidence.read", "peer.status", "replica.audit",
 })
@@ -105,9 +107,10 @@ class SovereignDigitalBrain:
         """Create a reviewable plan; never dispatch or execute it."""
         objective = _clean_text(objective, MAX_OBJECTIVE, "BRAIN_OBJECTIVE_INVALID")
         action = _clean_text(action, MAX_PROPOSAL, "BRAIN_ACTION_INVALID")
-        capabilities = required_capabilities or []
+        capabilities = [] if required_capabilities is None else required_capabilities
         if (not isinstance(capabilities, list) or len(capabilities) > MAX_CAPABILITIES
-                or any(item not in READ_ONLY_CAPABILITIES for item in capabilities)):
+                or any(not isinstance(item, str) or item not in READ_ONLY_CAPABILITIES
+                       for item in capabilities)):
             raise BrainInputRejected("BRAIN_CAPABILITY_OUTSIDE_READ_ONLY_SCOPE")
         assessment = self.assess(claim_id)
         proposal_id = uuid.uuid4().hex
@@ -121,6 +124,9 @@ class SovereignDigitalBrain:
         # Even corroborated evidence only permits review, never activation.
         status = "QUARANTINED_AWAITING_FEDERATED_QUORUM"
         with closing(self._connect()) as db, db:
+            count = int(db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0])
+            if count >= MAX_STORED_PROPOSALS:
+                raise BrainInputRejected("BRAIN_PROPOSAL_STORE_LIMIT_REACHED")
             db.execute("""INSERT INTO proposals
                 (proposal_id, claim_id, objective, proposal_json,
                  evidence_status, status, created_at)
@@ -146,6 +152,12 @@ class SovereignDigitalBrain:
             "payload": payload, "created_at": current,
         })).hexdigest()
         with closing(self._connect()) as db, db:
+            exists = db.execute(
+                "SELECT 1 FROM brain_events WHERE event_id=?", (event_id,)
+            ).fetchone()
+            count = int(db.execute("SELECT COUNT(*) FROM brain_events").fetchone()[0])
+            if exists is None and count >= MAX_BRAIN_EVENTS:
+                raise BrainInputRejected("BRAIN_EVENT_STORE_LIMIT_REACHED")
             db.execute("""INSERT OR IGNORE INTO brain_events
                 (event_id, event_type, subject_id, payload_json, created_at)
                 VALUES (?, ?, ?, ?, ?)""",
