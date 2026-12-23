@@ -23,6 +23,7 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
 from omega.sovereign_epistemic_engine import SovereignEpistemicEngine  # noqa: E402
 from omega.sovereign_digital_brain import SovereignDigitalBrain  # noqa: E402
+from omega.sovereign_network_readiness import build_network_capability_contract  # noqa: E402
 
 
 def _safe_epistemic_status(engine):
@@ -1055,6 +1056,17 @@ async def _run():
                     "replication_jobs_completed_this_cycle": replication_completed,
                     "replication_jobs_degraded_this_cycle": replication_degraded,
                     "cycle_evidence_gate": cycle_evidence,
+                    "open_p2p_capability_contract": build_network_capability_contract({
+                        "dht_peers_discovered": len(discovered),
+                        "protocol_verified_peers": len(verified),
+                        "bilateral_admissions_completed_this_cycle": sovereign_admissions_completed,
+                        "signed_application_receipts_verified_this_cycle": sovereign_messages_sent,
+                        "replication_jobs_completed_this_cycle": replication_completed,
+                        "edge_replication_enabled": bool(replication_registry is not None),
+                        "local_consent_enabled": bool(CONSENT),
+                        "recovered_shards_persisted_this_cycle": recovery_cycle.get("recovered_shards_persisted", 0),
+                        "verified_source_loss_proofs": source_loss_proof_gate.get("verified", 0),
+                    }),
                     "local_reasoning_available": local_reasoning_available,
                     "reasoning_exchange_verified": False,
                     "remote_code_execution": False,
