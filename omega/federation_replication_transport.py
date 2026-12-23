@@ -60,6 +60,8 @@ def enqueue_encrypted_event(
         raise ValueError("REPLICATION_EVENT_ID_INVALID")
     if not isinstance(payload, dict):
         raise ValueError("REPLICATION_PAYLOAD_INVALID")
+    if identity(sender_signing_key)[0] != sender_node_id:
+        raise ValueError("REPLICATION_SENDER_IDENTITY_MISMATCH")
     plaintext = canonical({"event_id": event_id, "payload": payload})
     envelope = seal_message(
         plaintext, sender_id=sender_node_id, recipient_id=recipient_node_id,
@@ -231,6 +233,10 @@ async def run_replication_transport_cycle(
     }
     if consent is not True:
         result["status"] = "DISABLED_LOCAL_CONSENT_REQUIRED"
+        return result
+    if identity(signing_key)[0] != local_node_id:
+        result["status"] = "LOCAL_IDENTITY_MISMATCH"
+        result["rejected"] = 1
         return result
     for peer_text, peer_id in list(peers.items())[:max_peers]:
         try:
