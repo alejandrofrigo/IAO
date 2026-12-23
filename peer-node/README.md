@@ -1,5 +1,9 @@
 # IAOGPT independent persistent peer
 
+## Permanent sovereignty invariant
+
+IAOGPT must never depend on centralized infrastructure, authority, provider, hosted service, single point of control, or any particular operating system. Linux, macOS, Windows, and other compatible environments are optional execution targets; Linux and systemd are not requirements. GitHub and CI runners are temporary development/build conveniences only, never IAOGPT runtime or network authority. Every PR and release must comply with [`docs/SOVEREIGN_DECENTRALIZATION_INVARIANT.md`](../docs/SOVEREIGN_DECENTRALIZATION_INVARIANT.md). A platform-specific service file below is an optional convenience, not a required deployment path.
+
 This is an operator-run libp2p storage peer. It is not a hosted service, GitHub runner, central coordinator, or Cloudflare tunnel. Each operator runs the daemon on a computer they control and keeps its state directory on durable local disk.
 
 ## Supported operator platforms
@@ -27,9 +31,9 @@ Set the variables from `peer-node/peer.env.example` in the operator's local envi
 - `IAO_EDGE_TRUSTED_MANIFEST_KEY_HEX`: exact 32-byte publisher key the operator chooses to trust for shard writes. It is not supplied by a central authority.
 - `IAO_BOOTSTRAP_PEERS`: optional comma-separated multiaddresses of peers obtained directly from other operators. These are replaceable entry hints, not trusted authorities.
 
-### Linux
+### Linux (optional)
 
-Install the binary at `/usr/local/bin/iaogpt-edge-node`, create the `iaogpt` service account, copy `peer-node/peer.env.example` to `/etc/iaogpt/peer.env`, set the operator's values, and install `peer-node/iaogpt-edge-node.service` as a systemd unit. Then enable and start that unit using the host's normal system administration process.
+This is one optional operating environment, not a prerequisite. Install the binary at `/usr/local/bin/iaogpt-edge-node`, create the `iaogpt` service account, copy `peer-node/peer.env.example` to `/etc/iaogpt/peer.env`, set the operator's values, and install `peer-node/iaogpt-edge-node.service` as a systemd unit. Then enable and start that unit using the host's normal system administration process.
 
 ### macOS
 
