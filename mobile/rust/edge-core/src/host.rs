@@ -987,7 +987,7 @@ fn is_persistable_bootstrap_address(address: &str) -> bool {
 }
 
 /// Read optional multi-source bootstrap hints from
-/// IAOGPT_BOOTSTRAP_PEERS (comma-separated complete /p2p multiaddresses).
+/// IAO_BOOTSTRAP_PEERS (legacy alias: IAOGPT_BOOTSTRAP_PEERS), comma-separated complete /p2p multiaddresses.
 /// Invalid entries, loopback/private addresses and duplicates are rejected
 /// by the same canonical validator used by explicit owner-supplied peers.
 fn configured_bootstrap_addresses() -> Vec<String> {
