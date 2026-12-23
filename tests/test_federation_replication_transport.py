@@ -210,3 +210,31 @@ def test_disconnected_peer_retry_keeps_event_pending_and_reclaimable(tmp_path):
     assert deferred["state"] == "PENDING"
     now[0] += deferred["retry_after"] + 1
     assert journal.lease_batch(PEER_B)[0]["event_id"] == event_id
+
+def test_libp2p_connection_value_error_keeps_outbox_event_pending(tmp_path):
+    key_a, key_b = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    box_b = X25519PrivateKey.generate()
+    ledger_a, _ = admit_both_sides(tmp_path, key_a, key_b)
+    journal = ReplicationJournal(tmp_path / "offline.sqlite3")
+    event_id = "5" * 32
+    enqueue_encrypted_event(
+        journal, transport_peer_id=PEER_B,
+        sender_node_id=identity(key_a)[0], recipient_node_id=identity(key_b)[0],
+        recipient_encryption_public_key=public_encryption_key(box_b),
+        sender_signing_key=key_a, payload={"kind": "offline"}, event_id=event_id,
+    )
+
+    class Host:
+        def get_id(self):
+            return PEER_A
+
+        async def new_stream(self, peer_id, protocols):
+            raise ValueError("remote peer is offline")
+
+    result = trio.run(run_replication_transport_cycle(
+        Host(), local_node_id=identity(key_a)[0], signing_key=key_a,
+        journal=journal, peer_ledger=ledger_a, peers={PEER_B: PEER_B},
+        consent=True, max_peers=1, max_events_per_peer=1,
+    ))
+    assert result["retry_scheduled"] == 1
+    assert journal.pending_count(PEER_B) == 1
