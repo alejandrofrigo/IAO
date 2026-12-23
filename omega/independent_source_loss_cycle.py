@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from tools.verify_independent_replication_proof import verify_document
+from omega.independent_source_loss_proof import verify_document
 
 MAX_PROOFS_PER_CYCLE = 16
 MAX_PROOF_BYTES = 1_000_000
