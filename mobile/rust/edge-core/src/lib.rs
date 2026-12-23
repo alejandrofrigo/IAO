@@ -330,3 +330,20 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod peer_storage_quota_tests {
+    #[cfg(feature = "server-node")]
+    #[test]
+    fn standalone_server_peer_supports_operator_selected_durable_storage() {
+        assert!(super::MAX_DEVICE_STORAGE_BYTES >= 1_073_741_824);
+        assert!(super::reserve_storage_bytes(0, 1_073_741_824, 1_073_741_824).is_ok());
+    }
+
+    #[cfg(not(feature = "server-node"))]
+    #[test]
+    fn mobile_device_quota_remains_conservative() {
+        assert_eq!(super::MAX_DEVICE_STORAGE_BYTES, 500_000);
+        assert!(super::reserve_storage_bytes(0, 500_001, 500_001).is_err());
+    }
+}
