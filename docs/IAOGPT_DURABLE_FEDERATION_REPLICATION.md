@@ -102,7 +102,10 @@ not eligible.
 The daemon's existing cycle interval, workflow schedules, triggers, concurrency
 groups, and cancellation settings are not changed. The worker is bounded to two
 peers and one event per peer per cycle so it cannot monopolize the existing
-federation loop.
+federation loop. When an admitted peer has no pending event, the daemon queues
+one small encrypted cycle heartbeat for that peer; it does not enqueue another
+heartbeat while any work remains pending, preventing an offline peer from
+creating an unbounded heartbeat backlog.
 
 ### Scope and evidence boundary
 
