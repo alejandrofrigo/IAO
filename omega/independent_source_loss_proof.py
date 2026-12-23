@@ -1,11 +1,8 @@
 """Packaged v2 verifier for two-operator source-loss recovery evidence."""
 from __future__ import annotations
 
-import argparse
 import json
 import re
-import sys
-from pathlib import Path
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
