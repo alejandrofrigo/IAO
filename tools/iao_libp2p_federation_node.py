@@ -754,7 +754,7 @@ async def _run():
                         except Exception:
                             replication_heartbeat_failures += 1
                     try:
-                        with trio.fail_after(45):
+                        with trio.fail_after(75):
                             replication_transport_cycle = await run_replication_transport_cycle(
                                 host, local_node_id=public_identity(app_key)[0],
                                 signing_key=app_key, journal=replication_journal,
