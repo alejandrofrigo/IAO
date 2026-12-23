@@ -1,6 +1,11 @@
 name: IAOGPT independent peer binaries
 
 on:
+  pull_request:
+    paths:
+      - "mobile/rust/edge-core/**"
+      - "peer-node/**"
+      - ".github/workflows/peer-node-build.yml"
   workflow_dispatch:
   push:
     branches: [main]
