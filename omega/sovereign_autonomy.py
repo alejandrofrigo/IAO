@@ -223,10 +223,25 @@ class SovereignAutonomy:
             if len(content) > MAX_REPLICA_FILE_BYTES or total > MAX_REPLICA_TOTAL_BYTES:
                 raise SovereignAutonomyError("REPLICA_SIZE_LIMIT_EXCEEDED")
             prepared.append((relative, content))
-        destination = Path(quarantine_root).resolve() / peer / digest
-        destination.mkdir(parents=True, exist_ok=True, mode=0o700)
+        quarantine = Path(quarantine_root).expanduser()
+        quarantine.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if quarantine.is_symlink():
+            raise SovereignAutonomyError("QUARANTINE_ROOT_SYMLINK_REFUSED")
+        quarantine = quarantine.resolve(strict=True)
+        destination = quarantine / peer / digest
+        for directory in (quarantine / peer, destination):
+            if directory.exists() and directory.is_symlink():
+                raise SovereignAutonomyError("QUARANTINE_DIRECTORY_SYMLINK_REFUSED")
+            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if quarantine not in destination.resolve(strict=True).parents:
+            raise SovereignAutonomyError("QUARANTINE_PATH_ESCAPE")
         for relative, content in prepared:
             target = destination.joinpath(*PurePosixPath(relative).parts)
+            current = destination
+            for part in PurePosixPath(relative).parts[:-1]:
+                current = current / part
+                if current.exists() and current.is_symlink():
+                    raise SovereignAutonomyError("QUARANTINE_DIRECTORY_SYMLINK_REFUSED")
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             if target.exists() or target.is_symlink():
                 if target.is_symlink() or target.read_bytes() != content:
