@@ -118,6 +118,61 @@ def _state_dir() -> Path:
     return Path(configured).expanduser() / "federation" / "libp2p" if configured else ROOT / ".state" / "federation" / "libp2p"
 
 
+def resolve_dnsaddr_bootstrap_addresses(values: Any, *, resolver=None, max_depth: int = 4) -> list[str]:
+    """Expand public DNSADDR first-contact records into dialable TCP multiaddrs.
+
+    DNS is used only to obtain replaceable routes. The expected PeerID remains
+    embedded in each returned multiaddr and libp2p authenticates it on connect.
+    """
+    if not isinstance(values, (list, tuple)):
+        return []
+    if resolver is None:
+        import dns.resolver
+        resolver = dns.resolver.resolve
+
+    expanded: list[str] = []
+    queue: list[tuple[str, int]] = [(value, 0) for value in values if isinstance(value, str)]
+    seen: set[str] = set()
+    while queue and len(expanded) < MAX_BOOTSTRAP * 8:
+        address, depth = queue.pop(0)
+        if address in seen:
+            continue
+        seen.add(address)
+        if not address.startswith("/dnsaddr/"):
+            if "/tcp/" in address and "/p2p/" in address and address not in expanded:
+                expanded.append(address)
+            continue
+        if depth >= max_depth:
+            continue
+        parts = address.strip("/").split("/")
+        try:
+            host_index = parts.index("dnsaddr") + 1
+            host = parts[host_index]
+            peer_id = parts[parts.index("p2p") + 1]
+        except (ValueError, IndexError):
+            continue
+        try:
+            records = resolver(host, "TXT", lifetime=5.0)
+        except Exception:
+            continue
+        for record in records:
+            raw = str(record).strip('"').replace('" "', "")
+            if not raw.startswith("dnsaddr="):
+                continue
+            candidate = raw[len("dnsaddr="):]
+            if not candidate.startswith("/") or len(candidate) > 512:
+                continue
+            if "/p2p/" not in candidate:
+                candidate = candidate.rstrip("/") + "/p2p/" + peer_id
+            elif candidate.rsplit("/p2p/", 1)[1] != peer_id:
+                continue
+            if candidate.startswith("/dnsaddr/"):
+                queue.append((candidate, depth + 1))
+            elif "/tcp/" in candidate and candidate not in expanded:
+                expanded.append(candidate)
+    return expanded
+
+
 def _validate_bootstrap(values: Any) -> list[str]:
     if not isinstance(values, (list, tuple)):
         return list(DEFAULT_BOOTSTRAP)
@@ -264,6 +319,7 @@ async def discover_peers(
 
 
     addresses = _validate_bootstrap(bootstrap_addrs)
+    dialable_bootstrap_addresses = resolve_dnsaddr_bootstrap_addresses(addresses)
     persisted_peers = [
         record for record in load_persisted_peers(state_dir=state)
         if not is_default_bootstrap_peer(record["peer_id"])
@@ -291,7 +347,7 @@ async def discover_peers(
                     continue
 
         # Bootstrap is a fallback, not a permanent dependency.
-        fallback_addresses = bootstrap_fallback_addresses(persisted_connected, addresses)
+        fallback_addresses = bootstrap_fallback_addresses(persisted_connected, dialable_bootstrap_addresses)
         if fallback_addresses:
             for address in fallback_addresses:
                 try:

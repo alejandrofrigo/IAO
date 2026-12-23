@@ -62,3 +62,42 @@ def test_transport_summary_counts_unique_addresses_without_claiming_reachability
         "tcp": 1,
         "tor_onion": 1,
     }
+
+
+
+def test_dnsaddr_bootstrap_routes_expand_to_expected_tcp_peer_ids():
+    from omega.libp2p_discovery import resolve_dnsaddr_bootstrap_addresses
+
+    peer_id = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
+
+    def fake_resolver(host, record_type, lifetime):
+        assert host == "sg1.bootstrap.libp2p.io"
+        assert record_type == "TXT"
+        return [
+            f'"dnsaddr=/ip4/104.131.131.82/tcp/4001/p2p/{peer_id}"',
+            '"dnsaddr=/ip4/1.2.3.4/udp/4001/quic-v1/p2p/{peer_id}"',
+        ]
+
+    result = resolve_dnsaddr_bootstrap_addresses(
+        [f"/dnsaddr/sg1.bootstrap.libp2p.io/p2p/{peer_id}"],
+        resolver=fake_resolver,
+    )
+    assert result == [f"/ip4/104.131.131.82/tcp/4001/p2p/{peer_id}"]
+
+
+def test_dnsaddr_bootstrap_rejects_wrong_peer_id_and_unresolved_records():
+    from omega.libp2p_discovery import resolve_dnsaddr_bootstrap_addresses
+
+    expected = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
+
+    def wrong_peer_resolver(host, record_type, lifetime):
+        return ['"dnsaddr=/ip4/1.2.3.4/tcp/4001/p2p/QmWrongPeerId"']
+
+    assert resolve_dnsaddr_bootstrap_addresses(
+        [f"/dnsaddr/sg1.bootstrap.libp2p.io/p2p/{expected}"],
+        resolver=wrong_peer_resolver,
+    ) == []
+    assert resolve_dnsaddr_bootstrap_addresses(
+        [f"/dnsaddr/sg1.bootstrap.libp2p.io/p2p/{expected}"],
+        resolver=lambda *args, **kwargs: (_ for _ in ()).throw(OSError("DNS unavailable")),
+    ) == []
