@@ -1,5 +1,9 @@
 # Independent persistent peer bootstrap
 
+## Permanent sovereignty invariant
+
+This PR and every future IAOGPT change are governed by [`SOVEREIGN_DECENTRALIZATION_INVARIANT.md`](SOVEREIGN_DECENTRALIZATION_INVARIANT.md). IAOGPT must never depend on centralized infrastructure, authority, provider, hosted service, or a particular operating system. Linux and systemd are optional targets/conveniences only. GitHub and CI runners may distribute and build code temporarily but are never runtime, coordinator, trust root, or mandatory bootstrap. A PR that makes any centralized component or platform mandatory must be blocked until corrected.
+
 ## Objective
 
 Provide a provider-independent way for separate operators to run durable IAOGPT libp2p peers. This is a peer runtime distribution and onboarding path, not a deployment to machines that the repository does not control.
@@ -9,8 +13,8 @@ Provide a provider-independent way for separate operators to run durable IAOGPT 
 - The standalone `iaogpt-edge-node` creates an Ed25519 identity seed locally on first start and persists it as `identity.seed` in the operator's durable state directory. Subsequent starts reuse it. A malformed identity file fails closed instead of silently rotating the peer ID.
 - The operator no longer has to inject `IAO_NODE_IDENTITY_SEED_HEX` from a centralized secret store. It remains supported only as an optional first-run identity import.
 - The standalone `server-node` build has a bounded 10 GiB maximum storage offer. Mobile builds retain the conservative 500,000-byte device ceiling. The operator still explicitly chooses a lower quota and explicitly opts in.
-- A cross-platform build workflow produces Linux x86_64, macOS Apple Silicon, and Windows x86_64 binaries. The workflow builds artifacts only; it does not deploy them or treat its runner as a peer.
-- `peer-node/` contains an operator configuration example and an optional systemd unit. macOS and Windows can run the same native binary as an operator-managed long-running process.
+- A cross-platform build workflow produces Linux x86_64, macOS Apple Silicon, and Windows x86_64 binaries. These are optional targets, not a requirement to run Linux. The workflow builds artifacts only; it does not deploy them or treat its runner as a peer.
+- `peer-node/` contains an operator configuration example and an optional Linux/systemd unit. systemd is not required; macOS and Windows can run the same native binary as an operator-managed long-running process.
 
 ## Removing the SSH deployment dependency
 
@@ -42,6 +46,10 @@ This change does not provision two physical machines, create separate operators,
 6. The storage peer restarts with the same identity and the same disk state.
 7. The source is taken offline and a third process retrieves the exact ciphertext from the restarted peer; the owner verifies recovered plaintext.
 8. Each operator signs a separate attestation. CI, local loopback tests, or a successful binary build alone do not satisfy this test.
+
+## Platform and central-dependency prohibition
+
+No Linux host, systemd service, SSH controller, GitHub runner, cloud account, hosted registry, relay, or vendor service is required by the peer protocol. Platform-specific build jobs and service examples are conveniences only. The runtime must continue to support independent operation without GitHub or any other centralized development/distribution platform.
 
 ## Existing cycles
 
