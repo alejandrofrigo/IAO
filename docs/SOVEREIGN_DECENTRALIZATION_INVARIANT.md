@@ -7,7 +7,7 @@ IAOGPT MUST NEVER depend on centralized infrastructure, authority, provider, pla
 ## Non-negotiable requirements
 
 1. **No mandatory centralized dependency.** No central server, cloud account, hosted database, relay, registry, coordinator, secret store, vendor API, or company-controlled service may be required to start, discover peers, authenticate participants, exchange data, replicate state, recover, or continue operating.
-2. **No mandatory operating system or host.** Linux, Windows, macOS, and other compatible digital environments are optional execution targets. Linux, systemd, SSH, a particular machine, and any named hosting provider must never be prerequisites.
+2. **No mandatory operating system or host.** Linux, Windows, and other compatible digital environments are optional execution targets. Linux, systemd, SSH, a particular machine, and any named hosting provider must never be prerequisites.
 3. **No central authority.** No operator, peer, organization, signing service, repository, or platform has unilateral sovereign control over the network. Trust and admission are explicit, cryptographically verifiable, and governed by distributed protocol rules.
 4. **Open, interoperable protocols.** Peer discovery, identity, transport, messaging, replication, and recovery must use documented open protocols and independently implementable interfaces. Bootstrap hints are replaceable, untrusted discovery information, never trust roots.
 5. **Independent persistence and recovery.** Identity and replica state belong to independently operated peers and their chosen durable storage. A peer or provider disappearing must not invalidate the network's identities or make a central service necessary for recovery.
