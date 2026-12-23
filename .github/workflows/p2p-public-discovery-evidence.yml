@@ -22,6 +22,9 @@ on:
       - "tests/test_libp2p_discovery_candidates.py"
       - "tests/test_edge_replication.py"
       - "tests/test_persistent_federation_replication_stream.py"
+      - "tools/iao_libp2p_federation_node.py"
+      - "omega/independent_source_loss_cycle.py"
+      - "tests/test_independent_source_loss_cycle.py"
       - "tools/iao_sovereign_cycle.py"
       - "omega/sovereign_cycle_network.py"
       - "docs/CONTINUOUS_SOVEREIGN_P2P_EXECUTION.md"
@@ -48,6 +51,9 @@ on:
       - "tests/test_libp2p_discovery_candidates.py"
       - "tests/test_edge_replication.py"
       - "tests/test_persistent_federation_replication_stream.py"
+      - "tools/iao_libp2p_federation_node.py"
+      - "omega/independent_source_loss_cycle.py"
+      - "tests/test_independent_source_loss_cycle.py"
       - "tools/iao_sovereign_cycle.py"
       - "omega/sovereign_cycle_network.py"
       - "docs/CONTINUOUS_SOVEREIGN_P2P_EXECUTION.md"
@@ -93,6 +99,8 @@ jobs:
         run: python -m pytest -q tests/test_sovereign_cycle_network.py
       - name: Verify independent two-operator source-loss proof contract
         run: python -m pytest -q tests/test_independent_replication_proof.py
+      - name: Test source-loss proof ingestion in persistent P2P cycle
+        run: python -m pytest -q tests/test_independent_source_loss_cycle.py
       - name: Run signed federation replication and origin-loss recovery contract
         run: |
           mkdir -p artifacts
