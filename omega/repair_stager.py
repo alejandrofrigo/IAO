@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from omega.sovereign_change_gate import validate_change_proposal
+from omega.sovereign_change_gate import SovereignChangeRejected, validate_change_proposal
 
 MAX_FILES = 6
 MAX_FILE_BYTES = 16_000
@@ -81,7 +81,10 @@ class CodeRepairStager:
             raise RepairRejected("BACKUP_DIRECTORY_SYMLINK")
 
     def stage(self, payload: dict[str, Any]) -> dict[str, Any]:
-        gate = validate_change_proposal(payload)
+        try:
+            gate = validate_change_proposal(payload)
+        except SovereignChangeRejected as exc:
+            raise RepairRejected(str(exc)) from exc
         files = payload.get("files")
         if not isinstance(files, dict) or not files or len(files) > MAX_FILES:
             raise RepairRejected("REPAIR_FILES_REQUIRED_OR_LIMIT_EXCEEDED")
