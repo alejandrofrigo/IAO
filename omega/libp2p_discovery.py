@@ -152,7 +152,7 @@ def resolve_dnsaddr_bootstrap_addresses(values: Any, *, resolver=None, max_depth
         except (ValueError, IndexError):
             continue
         try:
-            records = resolver(host, "TXT", lifetime=5.0)
+            records = resolver(f"_dnsaddr.{host}", "TXT", lifetime=5.0)
         except Exception:
             continue
         for record in records:
