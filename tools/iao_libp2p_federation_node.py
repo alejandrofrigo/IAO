@@ -23,6 +23,12 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
 from omega.sovereign_epistemic_engine import SovereignEpistemicEngine  # noqa: E402
 from omega.sovereign_digital_brain import SovereignDigitalBrain  # noqa: E402
+from omega.federation_crypto import load_or_create_encryption_key  # noqa: E402
+from omega.federation_replication import ReplicationJournal  # noqa: E402
+from omega.federation_replication_transport import (  # noqa: E402
+    REPLICATION_CAPABILITY, register_replication_protocol,
+    run_replication_transport_cycle,
+)
 from omega.sovereign_network_readiness import build_network_capability_contract  # noqa: E402
 
 
@@ -243,9 +249,17 @@ async def _run():
         identity_path, create_identity_from_seed, load_identity, save_identity,
     )
     app_key = load_or_create_key(state_root / "federation-node-ed25519.key")
+    encryption_key = load_or_create_encryption_key(
+        state_root / "federation-node-x25519.key",
+    )
+    replication_journal = ReplicationJournal(
+        state_root / "federation" / "replication.sqlite3",
+    )
     # Advertise reasoning only when a local, configured model provider exists.
     # Federated peers are excluded here to prevent recursive relay loops.
     capabilities = ["federation.identity", "federation.capabilities", PROMOTION_CAPABILITY, DISCOVERY_EVIDENCE_CAPABILITY]
+    if CONSENT:
+        capabilities.append(REPLICATION_CAPABILITY)
     install_grant_store = None
     if CONSENT and PEER_INSTALL_OPT_IN:
         install_grant_store = PeerInstallGrantStore(
@@ -332,6 +346,10 @@ async def _run():
     # discovery candidate is admitted by this registration alone.
     register_sovereign_protocol(
         host, app_key, sovereign_ledger, capabilities, consent=CONSENT,
+    )
+    register_replication_protocol(
+        host, app_key, encryption_key, replication_journal, sovereign_ledger,
+        consent=CONSENT,
     )
     # Independent recovery is a peer-to-peer extension of the live host. It is
     # exposed only when this node has explicitly enabled consent and shard
@@ -674,6 +692,36 @@ async def _run():
                         except Exception:
                             sovereign_admission_failures += 1
 
+                # Drain the durable E2E outbox over the same live libp2p host.
+                # Only current bilateral replication grants are eligible; a failed
+                # peer leaves its event pending for bounded retry or lease expiry.
+                replication_transport_cycle = {
+                    "enabled": False, "status": "DISABLED_LOCAL_CONSENT_REQUIRED",
+                    "leased": 0, "delivered": 0, "retry_scheduled": 0,
+                    "rejected": 0, "peers_attempted": 0,
+                }
+                if CONSENT:
+                    eligible_replication_peers = {
+                        peer_text: discovered[peer_text][0]
+                        for peer_text, peer_report in verified.items()
+                        if peer_text in discovered
+                        and REPLICATION_CAPABILITY in peer_report.get("negotiated_capabilities", [])
+                    }
+                    try:
+                        with trio.fail_after(45):
+                            replication_transport_cycle = await run_replication_transport_cycle(
+                                host, local_node_id=public_identity(app_key)[0],
+                                signing_key=app_key, journal=replication_journal,
+                                peer_ledger=sovereign_ledger,
+                                peers=eligible_replication_peers, consent=CONSENT,
+                                max_peers=2, max_events_per_peer=1,
+                            )
+                    except Exception as transport_error:
+                        replication_transport_cycle["status"] = "TRANSPORT_CYCLE_FAILED"
+                        replication_transport_cycle["last_error"] = (
+                            f"{type(transport_error).__name__}:{transport_error}"[:160]
+                        )
+                replication_transport_status = replication_journal.status()
                 # Exchange bounded DHT observations over authenticated libp2p.
                 # Receivers store them as unverified; local consent and signed
                 # handshake remain mandatory before federation membership.
@@ -952,6 +1000,15 @@ async def _run():
                     "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
                     "updated_at": _now(),
                     "protocol": PROTOCOL_ID,
+                    "durable_e2e_replication": {
+                        "protocol": "/iao/federation/replication/1.0.0",
+                        "capability": REPLICATION_CAPABILITY,
+                        "database": str(state_root / "federation" / "replication.sqlite3"),
+                        "journal": replication_transport_status,
+                        "transport_cycle": replication_transport_cycle,
+                        "acknowledgement_policy": "REMOTE_ED25519_SIGNATURE_REQUIRED",
+                        "requires_live_bilateral_consent": True,
+                    },
                     "sovereign_transport": {
                         "protocol": SOVEREIGN_PROTOCOL_ID,
                         "ledger_database": str(state_root / "federation" / "sovereign-peer-ledger.sqlite3"),
