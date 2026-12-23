@@ -20,10 +20,6 @@ use zeroize::Zeroizing;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
-fn required(name: &str) -> Result<String, String> {
-    env::var(name).map_err(|_| format!("MISSING_REQUIRED_CONFIG:{name}"))
-}
-
 fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
     if value.len() % 2 != 0 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("IDENTITY_SEED_HEX_INVALID".into());
@@ -57,7 +53,7 @@ fn load_or_create_identity_seed(state_dir: &Path) -> Result<Zeroizing<Vec<u8>>, 
     if path.exists() {
         return read_identity_seed(&path);
     }
-    let mut seed = match env::var("IAO_NODE_IDENTITY_SEED_HEX") {
+    let mut seed = Zeroizing::new(match env::var("IAO_NODE_IDENTITY_SEED_HEX") {
         Ok(value) => decode_hex(&value)?,
         Err(env::VarError::NotPresent) => {
             let mut generated = vec![0u8; 32];
@@ -65,7 +61,7 @@ fn load_or_create_identity_seed(state_dir: &Path) -> Result<Zeroizing<Vec<u8>>, 
             generated
         }
         Err(_) => return Err("IDENTITY_SEED_ENV_INVALID".into()),
-    };
+    });
     if seed.len() != 32 {
         seed.fill(0);
         return Err("IDENTITY_SEED_MUST_BE_32_BYTES".into());
@@ -78,7 +74,7 @@ fn load_or_create_identity_seed(state_dir: &Path) -> Result<Zeroizing<Vec<u8>>, 
         Ok(mut file) => {
             file.write_all(&seed).map_err(|_| "IDENTITY_SEED_PERSIST_FAILED")?;
             file.sync_all().map_err(|_| "IDENTITY_SEED_SYNC_FAILED")?;
-            Ok(Zeroizing::new(seed))
+            Ok(seed)
         }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             seed.fill(0);
@@ -203,6 +199,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         PathBuf::from(env::var("IAO_STATE_DIR").unwrap_or_else(|_| "./iao-peer-state".into()));
     fs::create_dir_all(&configured_state_dir)?;
     let state_dir = fs::canonicalize(&configured_state_dir)?;
+    #[cfg(unix)]
+    fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o700))?;
     let seed = load_or_create_identity_seed(&state_dir)?;
 
     // Opening a public P2P listener is a separate operator permission from
