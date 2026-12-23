@@ -167,7 +167,9 @@ fn serve_health(
             &json!({"status":if status.running {"live"} else {"stopped"}}).to_string(),
         ),
         "/health/ready" => {
-            let ready = status.running && storage_enabled && !status.peer_id.is_empty();
+            // Network readiness and storage opt-in are separate dimensions.
+            // A healthy network-only peer must not be reported as unavailable.
+            let ready = status.running && !status.peer_id.is_empty();
             response(
                 &mut stream,
                 if ready {
