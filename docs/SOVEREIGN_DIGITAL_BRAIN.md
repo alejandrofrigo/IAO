@@ -21,6 +21,77 @@ brain, coordinator, model vendor, or GitHub service to own their state.
    independent peer identities, signatures, policy compatibility, revocation,
    and a fault-tolerant quorum before any narrowly scoped capability is granted.
 
+## Mandatory sovereign evolution: replication, self-improvement, expansion
+
+These are core product requirements for the brain's evolution, not optional
+features. V1 does **not** claim they are implemented.
+
+### 1. Autonomous self-replication
+
+- A node must be able to package and reproduce its own approved software and
+  configuration state on independently operated compatible nodes.
+- Every replica must verify signed manifests, content hashes, software
+  provenance, policy version, and state-integrity proofs before joining.
+- Replication must be peer-to-peer and resumable; no master node, central
+  registry, single hosting provider, or GitHub service may be required.
+- A replica starts in a restricted state, establishes its own cryptographic
+  identity, and must complete bilateral admission before exchanging protected
+  state or receiving scoped tasks.
+- Replication must never copy private keys or silently duplicate node identity.
+  Each replica generates and controls its own identity and secrets.
+- Recovery and replication must preserve append-only evidence, detect
+  conflicting histories, and verify restored shards against independent proofs.
+
+### 2. Autonomous self-improvement
+
+- Nodes continuously identify capability gaps from local telemetry and
+  corroborated peer evidence, then generate bounded, auditable proposals.
+- Proposed changes must be reproducibly built and tested in isolation, checked
+  against signed policy and security invariants, and evaluated by independent
+  peers before activation.
+- Improvement history is append-only: proposal, evidence, tests, approvals,
+  activation, rollback, and outcome are independently verifiable.
+- No node may unilaterally rewrite its trust policy, identity, authorization
+  rules, or safeguards. Failed, disputed, or unverified changes remain
+  quarantined; rollback must be possible without a central operator.
+- Model or code updates must be optional inputs, never a mandatory external
+  model-provider dependency. Generated code is data until independently
+  validated and explicitly authorized by the distributed policy.
+
+### 3. Autonomous self-expansion
+
+- Nodes discover compatible peers and useful public resources through open,
+  interoperable Internet protocols, including libp2p transports where available.
+- Discovery is not admission: peer identity, signed bilateral consent, policy
+  compatibility, rate limits, abuse controls, and revocation are required.
+- Expansion may add independently owned compute, storage, knowledge sources,
+  and network paths, with provenance and health evidence for each resource.
+- The network must tolerate partitions, churn, malicious peers, and provider
+  outages; no single peer or service may be required for coordination.
+- Public Internet access must be bounded by local policy, robots/terms,
+  privacy, legal restrictions, resource budgets, and safe protocol handling.
+  “Use the open Internet” does not mean unrestricted scanning, access, or
+  execution on third-party systems.
+
+### Distributed activation and acceptance gates
+
+- Replication, improvement, and expansion are separate state machines with
+  explicit proposal, verification, quorum, activation, and rollback states.
+- Any state-changing action requires cryptographic provenance, independent
+  peer validation, policy compatibility, and a fault-tolerant authorization
+  protocol; quorum must not be simulated by multiple identities controlled by
+  one runtime.
+- Read-only discovery and evidence gathering may proceed without activation
+  authority. No code execution, capability grant, or remote task dispatch is
+  enabled merely by discovering a peer or generating a proposal.
+- Acceptance requires reproducible tests across at least two independently
+  operated persistent nodes, with signed transcripts, distinct identities,
+  real peer-to-peer exchanges, restart/recovery evidence, and verified state
+  integrity. CI-only or loopback tests are not proof of a live decentralized
+  network.
+- These capabilities must be failure-isolated and must not cancel, pause,
+  reschedule, or alter existing IAOGPT cycles.
+
 ## Sovereignty invariants
 
 - Every node owns its own brain and epistemic state.
@@ -41,10 +112,11 @@ brain, coordinator, model vendor, or GitHub service to own their state.
 This is a local cognitive kernel, not a completed global intelligence mesh.
 V1 does not provide automatic world-wide Internet crawling, cross-node memory
 consensus, distributed model inference, Byzantine quorum implementation,
-automatic self-modifying code, or persistent global availability. It does not
-claim that independent public peers are currently connected. These capabilities
-require separate protocols, real independent runtimes, and reproducible
-multi-node evidence.
+automatic self-modifying code, autonomous self-replication, autonomous
+self-improvement activation, autonomous self-expansion, or persistent global
+availability. It does not claim that independent public peers are currently
+connected. These capabilities require separate protocols, real independent
+persistent runtimes, and reproducible multi-node evidence.
 
 ## Acceptance checks
 
