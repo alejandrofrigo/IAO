@@ -184,7 +184,10 @@ def execute_network_stage(
                     outcomes.append({
                         "peer_id": peer_id,
                         "status": "REJECTED_OR_UNAVAILABLE",
-                        "reason": str(exc)[:120] if isinstance(exc, ValueError) else type(exc).__name__,
+                        "reason": (
+                            str(exc)[:120]
+                            if isinstance(exc, ValueError) else type(exc).__name__
+                        ),
                     })
         return {"admitted": admitted, "receipts": receipts, "peers": outcomes}
 
