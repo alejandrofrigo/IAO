@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.sovereign_autonomy import SovereignAutonomy, SovereignAutonomyError
@@ -17,8 +18,8 @@ class SovereignAutonomyTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.key_a = Ed25519PrivateKey.generate()
         self.key_b = Ed25519PrivateKey.generate()
-        self.public_a = self.key_a.public_key().public_bytes_raw().hex()
-        self.public_b = self.key_b.public_key().public_bytes_raw().hex()
+        self.public_a = self.key_a.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
+        self.public_b = self.key_b.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
         self.epistemic_a = SovereignEpistemicEngine(self.root / "a-evidence.sqlite3")
         self.epistemic_b = SovereignEpistemicEngine(self.root / "b-evidence.sqlite3")
         self.brain_a = SovereignDigitalBrain(self.root / "a-brain.sqlite3", self.epistemic_a)
@@ -91,14 +92,15 @@ class SovereignAutonomyTests(unittest.TestCase):
 
     def test_expansion_is_explicit_and_does_not_start_background_worker(self):
         class FakeNetwork:
-            state_dir = self.root / "network"
-            registry_path = self.root / "registry.json"
+            def __init__(inner, root):
+                inner.state_dir = root
+                inner.registry_path = root / "registry.json"
             def run_cycle(inner):
                 return {"status": "COMPLETED", "discovered": 2}
         import omega.external_network
         original = omega.external_network.build_network
         try:
-            omega.external_network.build_network = lambda state_dir: FakeNetwork()
+            omega.external_network.build_network = lambda state_dir: FakeNetwork(self.root / "network")
             result = self.auto_a.discover_and_expand(state_dir=self.root / "network")
         finally:
             omega.external_network.build_network = original
