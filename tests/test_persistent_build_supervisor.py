@@ -261,3 +261,25 @@ def test_enqueue_redacts_secret_fields_before_durable_storage(tmp_path) -> None:
     assert "never-store-this" not in status["payload_json"]
     assert '"api_token": "[REDACTED]"' in status["payload_json"]
     queue.close()
+
+
+def test_enqueue_hashes_caller_dedupe_key_before_persistence(tmp_path) -> None:
+    queue = PersistentBuildQueue(
+        tmp_path / "build.sqlite3",
+        authorization_verifier=lambda digest, kind, payload: True,
+    )
+    raw_key = "bearer-token=never-persist-this"
+    first = queue.enqueue(
+        kind="self_check", payload={"target": "repo"},
+        authorization_digest="approved", dedupe_key=raw_key,
+    )
+    second = queue.enqueue(
+        kind="self_check", payload={"target": "repo"},
+        authorization_digest="approved", dedupe_key=raw_key,
+    )
+    assert first == second
+    assert all(raw_key not in line for line in queue._conn.iterdump())
+    stored_key = queue.status(first)["dedupe_key"]
+    assert stored_key != raw_key
+    assert len(stored_key) == 64
+    queue.close()
