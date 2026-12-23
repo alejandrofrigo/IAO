@@ -224,7 +224,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(0);
     let trusted_key = env::var("IAO_EDGE_TRUSTED_MANIFEST_KEY_HEX").unwrap_or_default();
 
-    // Stable ports are for server/VPS/container nodes. Mobile apps retain the
+    // Stable ports are for independently operated server/container nodes. Mobile apps retain the
     // ephemeral defaults unless these process variables are explicitly set.
     env::set_var(
         "IAO_P2P_TCP_LISTEN",
@@ -244,7 +244,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let status = node.start_node()?;
     if storage_enabled {
-        if quota == 0 || quota > iaogpt_mobile_edge_core::MAX_DEVICE_STORAGE_BYTES {
+        if quota == 0 {
             return Err("EDGE_STORAGE_QUOTA_OUT_OF_RANGE".into());
         }
         if trusted_key.len() != 64 {

@@ -9,7 +9,7 @@ use std::{
 };
 
 #[cfg(feature = "server-node")]
-pub const MAX_DEVICE_STORAGE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+pub const MAX_DEVICE_STORAGE_BYTES: u64 = u64::MAX;
 #[cfg(not(feature = "server-node"))]
 pub const MAX_DEVICE_STORAGE_BYTES: u64 = 500_000;
 
@@ -432,10 +432,12 @@ mod tests {
             store.put(&manifest, 1, &"b".repeat(64), 100, data),
             Err(StoreError::Invalid)
         ));
-        assert!(matches!(
-            ShardStore::open(&dir, MAX_DEVICE_STORAGE_BYTES + 1),
-            Err(StoreError::Quota)
-        ));
+        if let Some(over_limit) = MAX_DEVICE_STORAGE_BYTES.checked_add(1) {
+            assert!(matches!(
+                ShardStore::open(&dir, over_limit),
+                Err(StoreError::Quota)
+            ));
+        }
         let _ = fs::remove_dir_all(dir);
     }
 }

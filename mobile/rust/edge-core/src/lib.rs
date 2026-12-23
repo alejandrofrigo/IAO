@@ -20,7 +20,7 @@ pub use self_certifying::{
 // Mobile clients retain the conservative device quota. Independently
 // operated server peers may offer a larger, explicit durable-storage quota.
 #[cfg(feature = "server-node")]
-pub const MAX_DEVICE_STORAGE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+pub const MAX_DEVICE_STORAGE_BYTES: u64 = u64::MAX;
 #[cfg(not(feature = "server-node"))]
 pub const MAX_DEVICE_STORAGE_BYTES: u64 = 500_000;
 pub const MAX_FRAME_BYTES: usize = 1_048_576;
