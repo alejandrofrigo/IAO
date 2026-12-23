@@ -15,6 +15,7 @@ from omega.federation_crypto import open_message, public_encryption_key, seal_me
 from omega.federation_replication import ReplicationJournal
 from omega.federation_replication_transport import (
     ACK_DOMAIN,
+    IDENTITY_DOMAIN,
     REPLICATION_CAPABILITY,
     enqueue_encrypted_event,
     make_replication_stream_handler,
@@ -121,7 +122,21 @@ def test_transport_worker_acknowledges_only_a_valid_remote_signature(tmp_path, m
         captured["request"] = value
 
     async def read_frame(stream):
-        envelope = captured["request"]["envelope"]
+        request = captured["request"]
+        if request["type"] == "replication.identity.request":
+            now = int(time.time())
+            identity_body = {
+                "type": "replication.identity", "peer_id": PEER_B,
+                "node_id": identity(key_b)[0], "public_key": raw_public(key_b).hex(),
+                "encryption_public_key": public_encryption_key(box_b),
+                "challenge": request["challenge"], "issued_at": now,
+                "expires_at": now + 120,
+            }
+            return {
+                **identity_body,
+                "signature": key_b.sign(IDENTITY_DOMAIN + canonical(identity_body)).hex(),
+            }
+        envelope = request["envelope"]
         encoded = json.dumps(envelope, sort_keys=True, separators=(",", ":")).encode()
         body = {
             "type": "replication.ack", "event_id": event_id,
