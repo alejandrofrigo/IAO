@@ -3,7 +3,12 @@ from omega.sovereign_cycle_network import execute_network_stage
 
 def test_ephemeral_runner_never_attempts_peer_admission():
     result = execute_network_stage(
-        {"verified_connections": [{"peer_id": "peer-1", "multiaddr": "/ip4/8.8.8.8/tcp/4001/p2p/peer-1"}]},
+        {
+            "verified_connections": [{
+                "peer_id": "peer-1",
+                "multiaddr": "/ip4/8.8.8.8/tcp/4001/p2p/peer-1",
+            }]
+        },
         environ={"IAO_LIBP2P_CONSENT": "true"},
     )
     assert result["status"] == "SKIPPED_EPHEMERAL_RUNTIME"
