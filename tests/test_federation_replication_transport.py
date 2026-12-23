@@ -5,6 +5,8 @@ import json
 import secrets
 import time
 
+import trio
+
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
@@ -131,7 +133,7 @@ def test_transport_worker_acknowledges_only_a_valid_remote_signature(tmp_path, m
 
     monkeypatch.setattr(wire, "_write_frame", write_frame)
     monkeypatch.setattr(wire, "_read_frame", read_frame)
-    result = __import__("asyncio").run(run_replication_transport_cycle(
+    result = trio.run(run_replication_transport_cycle(
         Host(), local_node_id=identity(key_a)[0], signing_key=key_a,
         journal=journal, peer_ledger=ledger_a, peers={PEER_B: PEER_B},
         consent=True, max_peers=1, max_events_per_peer=1,
@@ -175,7 +177,7 @@ def test_inbound_handler_decrypts_persists_and_signs_receipt(tmp_path, monkeypat
     handler = make_replication_stream_handler(
         host, key_b, box_b, journal, ledger_b, consent=True,
     )
-    __import__("asyncio").run(handler(stream))
+    trio.run(handler, stream)
     receipt = captured["receipt"]
     body = {k: v for k, v in receipt.items() if k != "signature"}
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
