@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from omega.libp2p_discovery import DEFAULT_BOOTSTRAP_PEER_IDS
+
 
 def _enabled(value: str | None) -> bool:
     return isinstance(value, str) and value.strip().lower() in {"1", "true", "yes", "on"}
@@ -83,7 +85,8 @@ def execute_network_stage(
         peer_id, address = item.get("peer_id"), item.get("multiaddr")
         if (not isinstance(peer_id, str) or not peer_id
                 or not isinstance(address, str) or not address.startswith("/")
-                or peer_id in seen):
+                or item.get("verification") != "LIBP2P_AUTHENTICATED_CONNECTION"
+                or peer_id in DEFAULT_BOOTSTRAP_PEER_IDS or peer_id in seen):
             continue
         seen.add(peer_id)
         candidates.append({"peer_id": peer_id, "multiaddr": address})
@@ -132,7 +135,7 @@ def execute_network_stage(
     key_pair = _load_or_create_identity(
         identity_path, create_identity_from_seed, load_identity, save_identity,
     )
-    app_key = load_or_create_key(app_state / "node-ed25519.key")
+    app_key = load_or_create_key(state / "federation-node-ed25519.key")
     ledger = SovereignPeerLedger(app_state / "sovereign-peer-ledger.sqlite3")
     encryption_key = secrets.token_bytes(32)
     challenge = (
