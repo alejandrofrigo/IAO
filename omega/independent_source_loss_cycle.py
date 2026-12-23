@@ -63,7 +63,7 @@ def verify_source_loss_proof_inbox(
                 "manifest_id": result["manifest_id"],
                 "recovered_plaintext_sha256": result["recovered_plaintext_sha256"],
             })
-        except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+        except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
             rejected += 1
             entry.update({
                 "status": "REJECTED",
