@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""One-command first-contact launcher for the autonomous IAOGPT P2P mesh.
+
+This launcher starts the persistent libp2p federation daemon on the machine
+where it is invoked. It does not turn CI runners, GitHub, or a bootstrap peer
+into a coordinator. Public bootstrap peers are replaceable first-contact
+routes only; identity, trust, admission, and capabilities remain bilateral.
+"""
+from __future__ import annotations
+
+import importlib
+import os
+import sys
+from pathlib import Path
+from typing import MutableMapping
+
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = ROOT / "tools"
+
+
+def configure_first_contact_environment(
+    environ: MutableMapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Enable this node's outbound federation consent unless explicitly denied.
+
+    This is consent for the local process only. It cannot grant consent for
+    remote peers, enable remote storage, or bypass signed bilateral admission.
+    An explicit IAO_LIBP2P_CONSENT=false remains authoritative.
+    """
+    target = os.environ if environ is None else environ
+    target.setdefault("IAO_LIBP2P_CONSENT", "1")
+    return {
+        "local_federation_consent": target.get("IAO_LIBP2P_CONSENT", "").strip().lower()
+        in {"1", "true", "yes", "on"},
+        "remote_consent_assumed": False,
+        "remote_code_execution": False,
+        "central_coordinator": False,
+    }
+
+
+def main() -> int:
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    if str(TOOLS) not in sys.path:
+        sys.path.insert(0, str(TOOLS))
+
+    policy = configure_first_contact_environment()
+    if not policy["local_federation_consent"]:
+        print(
+            "IAOGPT mesh startup disabled: local federation consent was explicitly denied.",
+            file=sys.stderr,
+        )
+        return 2
+
+    # Import only after the local first-contact policy is established because
+    # the daemon reads its environment-backed policy at module import time.
+    daemon = importlib.import_module("iao_libp2p_federation_node")
+    return int(daemon.main())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
