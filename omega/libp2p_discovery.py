@@ -173,6 +173,44 @@ def resolve_dnsaddr_bootstrap_addresses(values: Any, *, resolver=None, max_depth
     return expanded
 
 
+def resolve_tcp_dns_multiaddr(address: Any, *, resolver=None) -> list[str]:
+    """Resolve DNS TCP multiaddrs to IP literals before entering libp2p's Trio dialer.
+
+    The current py-libp2p TCP-only host cannot dial WSS addresses. Resolving DNS
+    here also avoids relying on the optional Trio DNS backend inside the dialer.
+    """
+    import socket
+
+    if not isinstance(address, str) or not address.startswith("/") or len(address) > 512:
+        return []
+    parts = address.strip("/").split("/")
+    if "ws" in parts or "wss" in parts or "tcp" not in parts or "p2p" not in parts:
+        return []
+    try:
+        tcp_index = parts.index("tcp")
+        port = int(parts[tcp_index + 1])
+        dns_index = next(i for i, part in enumerate(parts) if part in {"dns4", "dns6"})
+        host = parts[dns_index + 1]
+        family = socket.AF_INET if parts[dns_index] == "dns4" else socket.AF_INET6
+    except (ValueError, IndexError, StopIteration):
+        return [address] if "ip4" in parts or "ip6" in parts else []
+    lookup = resolver or socket.getaddrinfo
+    try:
+        answers = lookup(host, port, family, socket.SOCK_STREAM)
+    except OSError:
+        return []
+    results = []
+    for answer in answers:
+        ip = answer[4][0]
+        protocol = "ip4" if family == socket.AF_INET else "ip6"
+        resolved = list(parts)
+        resolved[dns_index:dns_index + 2] = [protocol, ip]
+        candidate = "/" + "/".join(resolved)
+        if candidate not in results:
+            results.append(candidate)
+    return results[:4]
+
+
 def _validate_bootstrap(values: Any) -> list[str]:
     if not isinstance(values, (list, tuple)):
         return list(DEFAULT_BOOTSTRAP)
@@ -319,7 +357,13 @@ async def discover_peers(
 
 
     addresses = _validate_bootstrap(bootstrap_addrs)
-    dialable_bootstrap_addresses = resolve_dnsaddr_bootstrap_addresses(addresses)
+    resolved_routes = resolve_dnsaddr_bootstrap_addresses(addresses)
+    dialable_bootstrap_addresses = []
+    for route in resolved_routes:
+        for dialable in resolve_tcp_dns_multiaddr(route):
+            if dialable not in dialable_bootstrap_addresses:
+                dialable_bootstrap_addresses.append(dialable)
+    dialable_bootstrap_addresses = dialable_bootstrap_addresses[:MAX_BOOTSTRAP * 8]
     persisted_peers = [
         record for record in load_persisted_peers(state_dir=state)
         if not is_default_bootstrap_peer(record["peer_id"])
