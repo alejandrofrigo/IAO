@@ -13,8 +13,8 @@ Provide a provider-independent way for separate operators to run durable IAOGPT 
 - The standalone `iaogpt-edge-node` creates an Ed25519 identity seed locally on first start and persists it as `identity.seed` in the operator's durable state directory. Subsequent starts reuse it. A malformed identity file fails closed instead of silently rotating the peer ID.
 - The operator no longer has to inject `IAO_NODE_IDENTITY_SEED_HEX` from a centralized secret store. It remains supported only as an optional first-run identity import.
 - The standalone `server-node` build has a bounded 10 GiB maximum storage offer. Other constrained client builds retain their conservative local quota. The operator still explicitly chooses a lower quota and explicitly opts in.
-- A cross-platform build workflow produces Linux x86_64, macOS Apple Silicon, and Windows x86_64 binaries. These are optional targets, not a requirement to run Linux. The workflow builds artifacts only; it does not deploy them or treat its runner as a peer.
-- `peer-node/` contains an operator configuration example and an optional Linux/systemd unit. systemd is not required; macOS and Windows can run the same native binary as an operator-managed long-running process.
+- Native peer binaries are built for Linux x86_64 and Windows x86_64. These are optional targets, not a requirement to run either operating system. The workflow builds artifacts only; it does not deploy them or treat its runner as a peer.
+- `peer-node/` contains an operator configuration example and an optional Linux/systemd unit. systemd is not required; Windows can run the same native binary as an operator-managed long-running process.
 
 ## Removing the SSH deployment dependency
 
