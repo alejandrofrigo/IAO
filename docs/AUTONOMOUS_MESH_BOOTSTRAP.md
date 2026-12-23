@@ -28,10 +28,13 @@ existing signed identity handshake and bilateral capability admission.
 Storage replication remains separately opt-in; this launcher does not enable
 remote storage or software installation.
 
+## First-run persistence
+
+When no state directory is configured, the launcher uses `~/.iao` so an ordinary user can create a durable identity and peer cache without root privileges or a Linux-specific `/var/lib` path. An explicit `IAO_STATE_DIR` takes precedence. The launcher creates the directory with owner-only permissions where supported.
+
 ## First-contact and decentralization boundary
 
-The existing public libp2p bootstrap peers are first-contact routes, not
-authorities. They do not issue IAOGPT identities, decide membership, authorize
+The default first-contact list uses multiple regionally distinct public libp2p Amino DHT bootstrap peers (sg1, sv15, am6, ny5, and va1) published by the IPFS project. These are first-contact routes, not authorities. Their addresses are replaceable and are not an IAOGPT dependency once independent peers have been learned and persisted. They do not issue IAOGPT identities, decide membership, authorize
 capabilities, coordinate consensus, or store sovereign state. The DHT's
 random walk and discovered peers expand the candidate set; the persistent
 peer registry and bilateral signatures establish trust. Persisted independent
