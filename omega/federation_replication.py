@@ -1,8 +1,9 @@
 """Durable, bounded replication journal for explicitly enrolled federation peers.
 
-The journal stores opaque E2E envelopes only. It never discovers peers, grants
-trust, or sends data by itself; a transport worker may lease envelopes only
-for peers with an active, locally approved replication grant.
+The journal stores opaque E2E envelopes in the outbox and authenticated
+plaintext payloads in the inbound store. It never discovers peers or grants
+trust; a transport worker may lease envelopes only for peers with a live,
+locally approved replication grant.
 """
 from __future__ import annotations
 
@@ -67,7 +68,8 @@ class ReplicationJournal:
                     event_id TEXT PRIMARY KEY,
                     peer_id TEXT NOT NULL,
                     digest TEXT NOT NULL,
-                    received_at REAL NOT NULL
+                    received_at REAL NOT NULL,
+                    payload BLOB
                 );
                 CREATE TABLE IF NOT EXISTS replication_cursor (
                     peer_id TEXT PRIMARY KEY,
@@ -75,6 +77,11 @@ class ReplicationJournal:
                     updated_at REAL NOT NULL
                 );
             """)
+            columns = {row["name"] for row in db.execute(
+                "PRAGMA table_info(replication_inbox)"
+            )}
+            if "payload" not in columns:
+                db.execute("ALTER TABLE replication_inbox ADD COLUMN payload BLOB")
 
     @staticmethod
     def _validate_peer(peer_id: str):
@@ -91,7 +98,7 @@ class ReplicationJournal:
             raise ReplicationError("ENVELOPE_MUST_BE_JSON") from exc
         if not isinstance(decoded, dict) or decoded.get("protocol") != "iao-federation-e2e":
             raise ReplicationError("E2E_ENVELOPE_REQUIRED")
-        event_id = event_id or uuid.uuid4().hex
+        event_id = event_id or decoded.get("message_id") or uuid.uuid4().hex
         if not isinstance(event_id, str) or not 1 <= len(event_id) <= 128:
             raise ReplicationError("INVALID_EVENT_ID")
         digest = hashlib.sha256(envelope).hexdigest()
@@ -131,6 +138,7 @@ class ReplicationJournal:
         token = uuid.uuid4().hex
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            # Expired leases are reclaimable after a crash or lost connection.
             rows = db.execute(
                 """SELECT event_id,envelope,digest,attempts FROM replication_outbox
                    WHERE peer_id=? AND state='PENDING' AND next_attempt_at<=?
@@ -168,7 +176,8 @@ class ReplicationJournal:
             db.commit()
         return {"event_id": event_id, "state": "ACKED"}
 
-    def defer(self, peer_id: str, event_id: str, lease_token: str):
+    def defer(self, peer_id: str, event_id: str, lease_token: str, *,
+              retryable: bool = False):
         self._validate_peer(peer_id)
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -181,7 +190,7 @@ class ReplicationJournal:
                 db.rollback()
                 raise ReplicationError("LEASE_NOT_OWNED")
             attempts = int(row["attempts"])
-            state = "DEAD" if attempts >= MAX_ATTEMPTS else "PENDING"
+            state = "PENDING" if retryable or attempts < MAX_ATTEMPTS else "DEAD"
             delay = min(3600, 2 ** min(attempts, 10))
             db.execute(
                 """UPDATE replication_outbox SET state=?,next_attempt_at=?,
@@ -191,13 +200,18 @@ class ReplicationJournal:
             db.commit()
         return {"event_id": event_id, "state": state, "retry_after": delay}
 
-    def record_inbound(self, peer_id: str, event_id: str, envelope: bytes):
-        """Record only after the caller has authenticated/decrypted the E2E envelope."""
+    def record_inbound(self, peer_id: str, event_id: str, envelope: bytes, *,
+                       plaintext_payload: bytes | None = None):
+        """Persist only after the caller authenticated and decrypted the E2E envelope."""
         self._validate_peer(peer_id)
         if not isinstance(event_id, str) or not 1 <= len(event_id) <= 128:
             raise ReplicationError("INVALID_EVENT_ID")
         if not isinstance(envelope, bytes) or not 1 <= len(envelope) <= MAX_ENVELOPE_BYTES:
             raise ReplicationError("ENVELOPE_SIZE_INVALID")
+        if plaintext_payload is not None and (
+            not isinstance(plaintext_payload, bytes) or len(plaintext_payload) > MAX_ENVELOPE_BYTES
+        ):
+            raise ReplicationError("INBOUND_PAYLOAD_SIZE_INVALID")
         digest = hashlib.sha256(envelope).hexdigest()
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -211,8 +225,9 @@ class ReplicationJournal:
                 db.commit()
                 return {"event_id": event_id, "duplicate": True, "digest": digest}
             db.execute(
-                "INSERT INTO replication_inbox(event_id,peer_id,digest,received_at) VALUES(?,?,?,?)",
-                (event_id, peer_id, digest, float(self.clock())),
+                """INSERT INTO replication_inbox
+                   (event_id,peer_id,digest,received_at,payload) VALUES(?,?,?,?,?)""",
+                (event_id, peer_id, digest, float(self.clock()), plaintext_payload),
             )
             db.commit()
         return {"event_id": event_id, "duplicate": False, "digest": digest}
@@ -230,6 +245,15 @@ class ReplicationJournal:
             )
         return {"peer_id": peer_id, "cursor": cursor}
 
+    def pending_count(self, peer_id: str) -> int:
+        self._validate_peer(peer_id)
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT count(*) FROM replication_outbox WHERE peer_id=? AND state='PENDING'",
+                (peer_id,),
+            ).fetchone()
+        return int(row[0])
+
     def status(self):
         with closing(self._connect()) as db:
             out = {row["state"]: row["n"] for row in db.execute(
@@ -237,5 +261,9 @@ class ReplicationJournal:
             )}
             inbox = db.execute("SELECT count(*) FROM replication_inbox").fetchone()[0]
             peers = db.execute("SELECT count(DISTINCT peer_id) FROM replication_outbox").fetchone()[0]
-        return {"outbox": out, "inbox_events": inbox, "outbound_peers": peers,
-                "transport_active": False, "peer_enrollment_required": True}
+            payload_bytes = db.execute(
+                "SELECT coalesce(sum(length(payload)),0) FROM replication_inbox"
+            ).fetchone()[0]
+        return {"outbox": out, "inbox_events": inbox, "inbox_payload_bytes": payload_bytes,
+                "outbound_peers": peers, "transport_active": False,
+                "peer_enrollment_required": True}
