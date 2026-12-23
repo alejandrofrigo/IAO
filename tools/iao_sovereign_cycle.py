@@ -97,7 +97,19 @@ def run_cycle(discovery_report: Path, output_dir: Path, *,
         return _write_report(report, output_dir)
 
     summary = _discovery_summary(discovery)
-    network_execution = execute_network_stage(discovery)
+    try:
+        network_execution = execute_network_stage(discovery)
+    except Exception as exc:
+        # The optional network stage must never interrupt the existing evidence cycle.
+        network_execution = {
+            "status": "BLOCKED_OPTIONAL_STAGE_ERROR",
+            "reason": type(exc).__name__,
+            "attempted": 0,
+            "admitted": 0,
+            "encrypted_probe_receipts": 0,
+            "durable_replication_verified": False,
+            "source_loss_recovery_verified": False,
+        }
     report["network_execution"] = network_execution
     report["source_evidence"] = {
         "status": "OBSERVED_NOT_ATTESTED",
@@ -164,7 +176,11 @@ def run_cycle(discovery_report: Path, output_dir: Path, *,
             "execution": "DENIED",
         },
         "self_expansion": {
-            "status": "BILATERAL_CONSENT_EXCHANGE_ONLY",
+            "status": (
+                "BILATERAL_CONSENT_EXCHANGE_ONLY"
+                if network_execution.get("admitted", 0) > 0
+                else network_execution["status"]
+            ),
             "new_peers_admitted": network_execution.get("admitted", 0),
         },
         "recovery": {
