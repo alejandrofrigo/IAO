@@ -1,29 +1,29 @@
 {
   "decision": "PROPOSAL_ONLY_REQUIRES_CODE_REVIEW_AND_CI",
-  "fingerprint": "68ed1caa987103586fa5b522db140b63b591cb0181f2e211ec2e8f59dd1b3fea",
+  "fingerprint": "c0e1c10342663c6d2d7696f64377b5722ab2a20c1fd5bd4d54616478a12ac61a",
   "metrics": {
-    "attempted": 7,
-    "authenticated": 0,
+    "attempted": 6,
+    "authenticated": 3,
     "connected": 1,
-    "discovered": 71,
-    "failures": 7,
-    "persisted": 71,
-    "unsupported": 543
+    "discovered": 141,
+    "failures": 3,
+    "persisted": 141,
+    "unsupported": 1145
   },
   "proposals": [
     {
-      "evidence": "71 routing candidates were observed but no authenticated connection was recorded.",
-      "key": "discovered-peer-authentication",
-      "priority": "P1",
-      "recommended_change": "Add per-address dial outcomes, protocol negotiation diagnostics, and signed identity binding tests.",
-      "title": "Improve authenticated connection qualification"
-    },
-    {
-      "evidence": "Observed 7 connection probe failures and 543 unsupported addresses.",
+      "evidence": "Observed 3 connection probe failures and 1145 unsupported addresses.",
       "key": "transport-failure-classification",
       "priority": "P1",
       "recommended_change": "Classify failures by transport and network condition; retain bounded, privacy-safe diagnostic evidence.",
       "title": "Improve transport failure classification"
+    },
+    {
+      "evidence": "3 authenticated transport observations were recorded; transport authentication is not participant consent.",
+      "key": "consent-gated-federation",
+      "priority": "P2",
+      "recommended_change": "Exercise bidirectional Ed25519 identity binding and explicit signed consent before membership or capability grants.",
+      "title": "Advance signed consent-gated federation"
     },
     {
       "evidence": "The source evidence does not verify remote replication receipts or source-loss recovery.",
@@ -43,9 +43,9 @@
   },
   "schema": "iaogpt.evidence-driven-improvement-proposal.v1",
   "source": {
-    "commit_sha": "47c8ce74b536deb591fb8bb38ebb509f77cbde57",
+    "commit_sha": "6624ee724a7953d774c44c0b9bd897c592d77434",
     "conclusion": "success",
-    "run_id": "51428031173",
+    "run_id": "51430186076",
     "workflow": "IAOGPT public P2P discovery evidence"
   }
 }
