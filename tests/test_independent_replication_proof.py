@@ -2,7 +2,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization
 
-from tools.verify_independent_replication_proof import (
+from omega.independent_source_loss_proof import (
     DOMAIN, _canonical, verify_document,
 )
 
