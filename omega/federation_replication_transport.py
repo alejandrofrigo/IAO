@@ -88,14 +88,15 @@ async def fetch_peer_encryption_key(
     peer_text = str(peer_id)
     admission = peer_ledger.require_admitted(peer_text, REPLICATION_CAPABILITY)
     challenge = secrets.token_hex(32)
-    stream = await host.new_stream(peer_id, [REPLICATION_PROTOCOL_ID])
+    stream = None
     try:
-        if str(stream.muxed_conn.peer_id) != peer_text:
-            raise ValueError("REPLICATION_TRANSPORT_PEER_MISMATCH")
-        await _write_frame(stream, {
-            "type": "replication.identity.request", "challenge": challenge,
-        })
-        with trio.fail_after(12):
+        with trio.fail_after(18):
+            stream = await host.new_stream(peer_id, [REPLICATION_PROTOCOL_ID])
+            if str(stream.muxed_conn.peer_id) != peer_text:
+                raise ValueError("REPLICATION_TRANSPORT_PEER_MISMATCH")
+            await _write_frame(stream, {
+                "type": "replication.identity.request", "challenge": challenge,
+            })
             response = await _read_frame(stream)
         body = _verify_document(response, admission["public_key"], IDENTITY_DOMAIN)
         now = int(time.time())
@@ -116,10 +117,11 @@ async def fetch_peer_encryption_key(
             raise ValueError("REPLICATION_IDENTITY_BINDING_INVALID")
         return body["encryption_public_key"]
     finally:
-        try:
-            await stream.close()
-        except Exception:
-            pass
+        if stream is not None:
+            try:
+                await stream.close()
+            except Exception:
+                pass
 
 
 def make_replication_stream_handler(
