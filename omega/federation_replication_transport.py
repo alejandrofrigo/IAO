@@ -252,6 +252,23 @@ async def run_replication_transport_cycle(
             continue
         result["peers_attempted"] += 1
         result["leased"] += len(leases)
+        # The remote endpoint must prove its current consent on this cycle too.
+        # A local cached admission alone is never sufficient to transmit.
+        try:
+            await fetch_peer_encryption_key(
+                host, peer_id, peer_ledger, consent=consent,
+            )
+        except Exception:
+            for pending in leases:
+                try:
+                    journal.defer(
+                        peer_text, pending["event_id"], pending["lease_token"],
+                        retryable=True,
+                    )
+                    result["retry_scheduled"] += 1
+                except Exception:
+                    result["rejected"] += 1
+            continue
         for item in leases:
             stream = None
             try:
