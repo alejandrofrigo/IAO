@@ -21,6 +21,20 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
     establish_bilateral_admission, send_signed_application_message,
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
+from omega.sovereign_epistemic_engine import SovereignEpistemicEngine  # noqa: E402
+
+
+def _safe_epistemic_status(engine):
+    """Keep local epistemic telemetry failures isolated from federation cycles."""
+    try:
+        return engine.status()
+    except Exception as error:
+        return {
+            "policy": "IAOGPT_SOVEREIGN_EPISTEMIC_ENGINE_V1",
+            "status": "UNAVAILABLE",
+            "error": f"{type(error).__name__}:{error}"[:160],
+            "network_authority": "NONE",
+        }
 from omega.federation_cycle_evidence import evaluate_federation_cycle_evidence  # noqa: E402
 from omega.independent_peer_recovery import IndependentRecoveryProofStore  # noqa: E402
 from omega.independent_peer_recovery_transport import register_recovery_protocol  # noqa: E402
@@ -193,6 +207,9 @@ async def _run():
     p2p_state.mkdir(parents=True, exist_ok=True, mode=0o700)
     record_store = DurableDHTRecordStore(p2p_state / "dht-app-records.sqlite3")
     evidence_inbox = FederationEvidenceInbox(state_root / "federation" / "evidence-inbox.sqlite3")
+    epistemic_engine = SovereignEpistemicEngine(
+        state_root / "federation" / "epistemic-ledger.sqlite3",
+    )
     sovereign_ledger = SovereignPeerLedger(
         state_root / "federation" / "sovereign-peer-ledger.sqlite3",
     )
@@ -562,6 +579,28 @@ async def _run():
                             persistent_peer_registry_error = (
                                 f"{type(registry_error).__name__}:{registry_error}"[:160]
                             )
+                        # Record the authenticated bilateral admission as a local
+                        # epistemic observation. This does not grant new capabilities.
+                        try:
+                            epistemic_engine.observe(
+                                f"Peer {peer_text} completed bilateral signed admission",
+                                {
+                                    "source_id": peer_text,
+                                    "independence_group": attestation["public_key"],
+                                    "relation": "supports",
+                                    "kind": "observation",
+                                    "signature_valid": True,
+                                    "payload": {
+                                        "node_id": attestation["node_id"],
+                                        "public_key": attestation["public_key"],
+                                        "negotiated_capabilities": attestation["negotiated_capabilities"],
+                                        "lease_seconds": attestation["lease_seconds"],
+                                    },
+                                },
+                            )
+                        except Exception:
+                            # Epistemic bookkeeping must never interrupt federation cycles.
+                            pass
                         evidence_inbox.complete(
                             peer_text, verified=True, attestation=attestation,
                         )
@@ -938,6 +977,7 @@ async def _run():
                         "attempts_claimed_this_cycle": len(claimed_evidence),
                         "local_consent_gate": bool(CONSENT),
                     },
+                    "epistemic_engine": _safe_epistemic_status(epistemic_engine),
                     "protocol_verified_peers": len(verified),
                     "iaogpt_dht_members": sum(
                         1 for peer in verified.values() if peer.get("iaogpt_dht_member")
