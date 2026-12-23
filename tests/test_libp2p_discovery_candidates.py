@@ -71,7 +71,7 @@ def test_dnsaddr_bootstrap_routes_expand_to_expected_tcp_peer_ids():
     peer_id = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
 
     def fake_resolver(host, record_type, lifetime):
-        assert host == "sg1.bootstrap.libp2p.io"
+        assert host == "_dnsaddr.sg1.bootstrap.libp2p.io"
         assert record_type == "TXT"
         return [
             f'"dnsaddr=/ip4/104.131.131.82/tcp/4001/p2p/{peer_id}"',
