@@ -62,3 +62,51 @@ transport, encrypted replication, LLM request/response orchestration, and
 continuous worker scheduling still need end-to-end integration and live
 external-peer evidence. No global federation or 24/7 operation is claimed
 until those workflows are deployed and verified.
+
+
+## Live E2E libp2p transport integration
+
+The persistent daemon now registers `/iao/federation/replication/1.0.0`
+and invokes its bounded outbox worker inside each existing federation cycle.
+The worker is enabled only when local `IAO_LIBP2P_CONSENT` is true and the
+remote peer has a current bilateral admission containing
+`federation.replication`. Discovery candidates and expired/revoked peers are
+not eligible.
+
+- Producers call `fetch_peer_encryption_key()` to obtain a fresh, challenge-bound
+  X25519 public key signed by the peer's admitted Ed25519 application identity,
+  then `enqueue_encrypted_event()` seals the payload with X25519 + HKDF-SHA256
+  + ChaCha20-Poly1305 and the sender's Ed25519 signature.
+- The worker leases one bounded batch per eligible peer and sends only the
+  recipient-bound E2E envelope over a libp2p application stream. The envelope
+  binds sender and recipient application identities and a unique event ID.
+- The receiver rechecks the live admission and capability, verifies the sender
+  signature, decrypts and authenticates the ciphertext, then durably records
+  the inbound payload before issuing a signed receipt.
+- The sender verifies the remote Ed25519 receipt, event ID, recipient/sender
+  identities, timestamp, nonce, and exact envelope digest before acknowledging
+  the SQLite lease. An unsigned, stale, mismatched, or altered receipt cannot
+  mark an event delivered.
+- Duplicate deliveries are idempotent; conflicting event IDs are rejected.
+  Expired leases are reclaimable after restart. Transient transport failures
+  keep events PENDING with bounded exponential backoff rather than dead-lettering
+  them merely because a peer is offline. Permanent protocol/cryptographic
+  failures can enter the existing dead-letter state.
+- Inbound payload bytes are persisted in the local SQLite inbox only after
+  successful E2E authentication/decryption. The database remains local to each
+  independently operated peer.
+
+The daemon's existing cycle interval, workflow schedules, triggers, concurrency
+groups, and cancellation settings are not changed. The worker is bounded to two
+peers and one event per peer per cycle so it cannot monopolize the existing
+federation loop.
+
+### Scope and evidence boundary
+
+This implements the transport path and its testable protocol contract; it does
+not create remote operators, enable consent on their devices, or provision
+persistent public nodes. Real delivery requires both endpoints to run a
+compatible daemon with local consent enabled and an active bilateral grant.
+A successful unit/CI test is not evidence of a live independent-node exchange.
+The runtime report exposes leased, delivered, retried, and rejected counts so
+real deployments can be evaluated without treating queued work as delivered.
