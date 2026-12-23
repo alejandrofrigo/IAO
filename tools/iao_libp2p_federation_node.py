@@ -218,6 +218,11 @@ async def _run():
     import trio
     from multiaddr import Multiaddr
     from libp2p import new_host
+    from libp2p.crypto.x25519 import create_new_key_pair as create_new_x25519_key_pair
+    from libp2p.security.noise.transport import (
+        PROTOCOL_ID as NOISE_PROTOCOL_ID,
+        Transport as NoiseTransport,
+    )
     from libp2p.identity_utils import (
         create_identity_from_seed, load_identity, save_identity,
     )
@@ -329,7 +334,18 @@ async def _run():
     except Exception:
         reasoning_handler = None
     local_reasoning_available = reasoning_handler is not None
-    host = new_host(key_pair=key_pair)
+    # Require the authenticated Noise secure channel explicitly. Do not
+    # negotiate an insecure fallback for federation or replication streams.
+    noise_key_pair = create_new_x25519_key_pair()
+    noise_transport = NoiseTransport(
+        libp2p_keypair=key_pair,
+        noise_privkey=noise_key_pair.private_key,
+        early_data=None,
+    )
+    host = new_host(
+        key_pair=key_pair,
+        sec_opt={NOISE_PROTOCOL_ID: noise_transport},
+    )
     register_protocol(
         host, app_key, capabilities, consent=CONSENT,
         reasoning_handler=reasoning_handler,
