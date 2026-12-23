@@ -4,6 +4,7 @@
 //! Storage remains disabled unless the operator explicitly sets
 //! IAO_EDGE_STORAGE_CONSENT=true and pins a trusted manifest publisher key.
 use iaogpt_mobile_edge_core::EdgeNode;
+use rand::{rngs::OsRng, RngCore};
 use serde_json::json;
 use std::{
     env, fs,
@@ -14,7 +15,6 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use rand::{rngs::OsRng, RngCore};
 use zeroize::Zeroizing;
 
 #[cfg(unix)]
@@ -72,7 +72,8 @@ fn load_or_create_identity_seed(state_dir: &Path) -> Result<Zeroizing<Vec<u8>>, 
     options.mode(0o600);
     match options.open(&path) {
         Ok(mut file) => {
-            file.write_all(&seed).map_err(|_| "IDENTITY_SEED_PERSIST_FAILED")?;
+            file.write_all(&seed)
+                .map_err(|_| "IDENTITY_SEED_PERSIST_FAILED")?;
             file.sync_all().map_err(|_| "IDENTITY_SEED_SYNC_FAILED")?;
             Ok(seed)
         }
@@ -310,11 +311,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod identity_seed_tests {
     use super::load_or_create_identity_seed;
-    use std::{fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
     fn temp_state() -> PathBuf {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let path = std::env::temp_dir().join(format!("iao-peer-identity-{}-{nonce}", std::process::id()));
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("iao-peer-identity-{}-{nonce}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         path
     }
@@ -333,7 +342,10 @@ mod identity_seed_tests {
     fn malformed_persisted_identity_fails_closed() {
         let root = temp_state();
         fs::write(root.join("identity.seed"), b"bad").unwrap();
-        assert_eq!(load_or_create_identity_seed(&root).unwrap_err(), "IDENTITY_SEED_FILE_MUST_BE_32_BYTES");
+        assert_eq!(
+            load_or_create_identity_seed(&root).unwrap_err(),
+            "IDENTITY_SEED_FILE_MUST_BE_32_BYTES"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }
