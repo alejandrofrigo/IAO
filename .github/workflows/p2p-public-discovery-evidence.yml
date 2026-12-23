@@ -23,7 +23,9 @@ on:
       - "tests/test_edge_replication.py"
       - "tests/test_persistent_federation_replication_stream.py"
       - "tools/iao_sovereign_cycle.py"
+      - "omega/sovereign_cycle_network.py"
       - "tests/test_iao_sovereign_cycle.py"
+      - "tests/test_sovereign_cycle_network.py"
       - "tools/verify_independent_replication_proof.py"
       - "tests/test_independent_replication_proof.py"
   pull_request:
@@ -83,6 +85,8 @@ jobs:
           --commit-sha "${{ github.sha }}"
       - name: Test sovereign continuous-cycle evidence gates
         run: python -m pytest -q tests/test_iao_sovereign_cycle.py tests/test_sovereign_autonomy.py
+      - name: Test opt-in live sovereign P2P cycle execution gates
+        run: python -m pytest -q tests/test_sovereign_cycle_network.py
       - name: Verify independent two-operator source-loss proof contract
         run: python -m pytest -q tests/test_independent_replication_proof.py
       - name: Run signed federation replication and origin-loss recovery contract
