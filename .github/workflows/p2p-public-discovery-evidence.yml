@@ -28,6 +28,7 @@ on:
       - "tools/iao_sovereign_cycle.py"
       - "omega/sovereign_cycle_network.py"
       - "docs/CONTINUOUS_SOVEREIGN_P2P_EXECUTION.md"
+      - "docs/INDEPENDENT_SOURCE_LOSS_PROOF.md"
       - "tests/test_iao_sovereign_cycle.py"
       - "tests/test_sovereign_cycle_network.py"
       - "tools/verify_independent_replication_proof.py"
