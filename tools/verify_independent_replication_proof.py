@@ -73,7 +73,11 @@ def _verify_attestation(
         _fail(f"{role.upper()}_OPERATOR_ID_INVALID")
     if att["peer_id"] != binding[f"{role}_peer_id"]:
         _fail(f"{role.upper()}_PEER_ID_MISMATCH")
-    if not isinstance(att["observed_at"], int) or att["observed_at"] <= 0:
+    if (
+        not isinstance(att["observed_at"], int)
+        or isinstance(att["observed_at"], bool)
+        or att["observed_at"] <= 0
+    ):
         _fail(f"{role.upper()}_OBSERVED_AT_INVALID")
     for key in (
         "challenge_nonce", "manifest_id", "shard_sha256",
@@ -90,7 +94,7 @@ def _verify_attestation(
         Ed25519PublicKey.from_public_bytes(public).verify(
             signature, DOMAIN + _canonical(unsigned),
         )
-    except (ValueError, InvalidSignature):
+    except (TypeError, ValueError, InvalidSignature):
         _fail(f"{role.upper()}_SIGNATURE_INVALID")
     return att["operator_id"]
 
@@ -164,7 +168,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         result = verify_document(json.loads(args.proof.read_text(encoding="utf-8")))
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
         code = str(exc) or "PROOF_INVALID"
         print(json.dumps({"result": "BLOCKED", "reason": code}, sort_keys=True))
         return 2
