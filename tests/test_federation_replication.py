@@ -65,3 +65,32 @@ def test_retry_is_bounded_and_eventually_dead(tmp_path):
         result = journal.defer("peer-00000001", "evt", lease["lease_token"])
         now[0] += result["retry_after"] + 1
     assert journal.status()["outbox"]["DEAD"] == 1
+
+def test_retryable_disconnects_never_dead_letter_pending_replication(tmp_path):
+    now = [1000]
+    journal = ReplicationJournal(tmp_path / "retryable.sqlite", clock=lambda: now[0])
+    journal.enqueue("peer-00000001", envelope(), event_id="offline")
+    for _ in range(20):
+        lease = journal.lease_batch("peer-00000001")[0]
+        result = journal.defer(
+            "peer-00000001", "offline", lease["lease_token"], retryable=True,
+        )
+        assert result["state"] == "PENDING"
+        now[0] += result["retry_after"] + 1
+    assert journal.status()["outbox"]["PENDING"] == 1
+
+
+def test_inbound_payload_is_durable_after_database_reopen(tmp_path):
+    path = tmp_path / "inbound.sqlite"
+    journal = ReplicationJournal(path)
+    journal.record_inbound(
+        "peer-00000001", "event-1", envelope(),
+        plaintext_payload=b'{"kind":"durable"}',
+    )
+    restarted = ReplicationJournal(path)
+    with restarted._connect() as db:
+        row = db.execute(
+            "SELECT payload FROM replication_inbox WHERE event_id=?",
+            ("event-1",),
+        ).fetchone()
+    assert bytes(row["payload"]) == b'{"kind":"durable"}'
