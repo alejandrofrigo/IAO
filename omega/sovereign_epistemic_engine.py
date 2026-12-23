@@ -42,7 +42,7 @@ def _text(value: Any, limit: int, code: str) -> str:
     if not isinstance(value, str):
         raise EpistemicInputRejected(code)
     value = value.strip()
-    if not value or len(value) > limit or "\\x00" in value:
+    if not value or len(value) > limit or chr(0) in value:
         raise EpistemicInputRejected(code)
     return value
 
