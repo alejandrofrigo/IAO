@@ -31,6 +31,10 @@ ACK_DOMAIN = b"IAOGPT_REPLICATION_E2E_ACK_V1\x00"
 _EVENT_ID = re.compile(r"^[0-9a-f]{32}$")
 
 
+class ReplicationTransportError(RuntimeError):
+    """Transient libp2p stream failure; the leased event must remain pending."""
+
+
 def _sign_document(key: Any, body: dict[str, Any], domain: bytes) -> dict[str, Any]:
     return {**body, "signature": key.sign(domain + canonical(body)).hex()}
 
@@ -261,13 +265,19 @@ async def run_replication_transport_cycle(
                 ):
                     raise ValueError("REPLICATION_OUTBOX_ENVELOPE_BINDING_INVALID")
                 with trio.fail_after(18):
-                    stream = await host.new_stream(peer_id, [REPLICATION_PROTOCOL_ID])
+                    try:
+                        stream = await host.new_stream(peer_id, [REPLICATION_PROTOCOL_ID])
+                    except Exception as exc:
+                        raise ReplicationTransportError("REPLICATION_STREAM_OPEN_FAILED") from exc
                     if str(stream.muxed_conn.peer_id) != peer_text:
                         raise ValueError("REPLICATION_TRANSPORT_PEER_MISMATCH")
-                    await _write_frame(stream, {
-                        "type": "replication.envelope", "envelope": envelope,
-                    })
-                    receipt = await _read_frame(stream)
+                    try:
+                        await _write_frame(stream, {
+                            "type": "replication.envelope", "envelope": envelope,
+                        })
+                        receipt = await _read_frame(stream)
+                    except Exception as exc:
+                        raise ReplicationTransportError("REPLICATION_STREAM_EXCHANGE_FAILED") from exc
                 body = _verify_document(receipt, admission["public_key"], ACK_DOMAIN)
                 now = int(time.time())
                 if (
@@ -287,7 +297,9 @@ async def run_replication_transport_cycle(
                 )
                 result["delivered"] += 1
             except Exception as exc:
-                retryable = not isinstance(exc, (ValueError, EncryptedEnvelopeError))
+                retryable = isinstance(exc, ReplicationTransportError) or not isinstance(
+                    exc, (ValueError, EncryptedEnvelopeError),
+                )
                 try:
                     deferred = journal.defer(
                         peer_text, item["event_id"], item["lease_token"],
