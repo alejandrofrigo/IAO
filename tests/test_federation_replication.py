@@ -94,3 +94,10 @@ def test_inbound_payload_is_durable_after_database_reopen(tmp_path):
             ("event-1",),
         ).fetchone()
     assert bytes(row["payload"]) == b'{"kind":"durable"}'
+
+def test_pending_count_is_peer_scoped(tmp_path):
+    journal = ReplicationJournal(tmp_path / "pending.sqlite")
+    journal.enqueue("peer-00000001", envelope(), event_id="one")
+    journal.enqueue("peer-00000002", envelope(), event_id="two")
+    assert journal.pending_count("peer-00000001") == 1
+    assert journal.pending_count("peer-00000002") == 1
