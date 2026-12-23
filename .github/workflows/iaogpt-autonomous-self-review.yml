@@ -106,6 +106,7 @@ jobs:
 
           workflow_review_paths = {
               ".github/workflows/iaogpt-autonomous-self-review.yml",
+              ".github/workflows/p2p-public-discovery-evidence.yml",
           ".github/workflows/android-edge-client.yml",
           ".github/workflows/rust-mobile-edge-core.yml",
           }
