@@ -49,7 +49,10 @@ on:
       - "tests/test_edge_replication.py"
       - "tests/test_persistent_federation_replication_stream.py"
       - "tools/iao_sovereign_cycle.py"
+      - "omega/sovereign_cycle_network.py"
+      - "docs/CONTINUOUS_SOVEREIGN_P2P_EXECUTION.md"
       - "tests/test_iao_sovereign_cycle.py"
+      - "tests/test_sovereign_cycle_network.py"
       - "tools/verify_independent_replication_proof.py"
       - "tests/test_independent_replication_proof.py"
   workflow_dispatch:
