@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
 
 from omega.sovereign_digital_brain import SovereignDigitalBrain
 from omega.sovereign_epistemic_engine import SovereignEpistemicEngine
+from omega.sovereign_cycle_network import execute_network_stage
 
 SCHEMA = "IAOGPT_SOVEREIGN_CONTINUOUS_CYCLE_V1"
 
@@ -96,6 +97,8 @@ def run_cycle(discovery_report: Path, output_dir: Path, *,
         return _write_report(report, output_dir)
 
     summary = _discovery_summary(discovery)
+    network_execution = execute_network_stage(discovery)
+    report["network_execution"] = network_execution
     report["source_evidence"] = {
         "status": "OBSERVED_NOT_ATTESTED",
         "sha256": hashlib.sha256(raw).hexdigest(),
@@ -165,6 +168,20 @@ def run_cycle(discovery_report: Path, output_dir: Path, *,
         },
         "recovery": {
             "status": "NOT_ATTEMPTED_INDEPENDENT_PERSISTENT_REPLICAS_UNPROVEN",
+            "independent_recovery_verified": False,
+        },
+        "bilateral_peer_exchange": {
+            "status": network_execution["status"],
+            "admitted_peers": network_execution.get("admitted", 0),
+            "encrypted_probe_receipts": network_execution.get("encrypted_probe_receipts", 0),
+            "synthetic_probe_only": True,
+        },
+        "autonomous_replication": {
+            "status": "NOT_VERIFIED_REMOTE_DURABLE_SHARD_STORE",
+            "durable_replication_verified": False,
+        },
+        "recovery": {
+            "status": "SOURCE_LOSS_RECOVERY_NOT_VERIFIED",
             "independent_recovery_verified": False,
         },
         "independent_mesh": {
