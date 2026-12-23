@@ -991,26 +991,10 @@ fn is_persistable_bootstrap_address(address: &str) -> bool {
 /// Invalid entries, loopback/private addresses and duplicates are rejected
 /// by the same canonical validator used by explicit owner-supplied peers.
 fn configured_bootstrap_addresses() -> Vec<String> {
-    std::env::var("IAOGPT_BOOTSTRAP_PEERS")
-        .map(|raw| parse_bootstrap_addresses(&raw))
-        .unwrap_or_default()
-}
-
-/// Public, independently operated libp2p/IPFS bootstrap peers used only as
-/// first-contact discovery/transport hints. They are NOT IAOGPT members and
-/// receive no federation capabilities or authority. Noise authenticates
-/// their PeerIDs; the IAOGPT challenge protocol remains mandatory for membership.
-fn public_external_bootstrap_addresses() -> Vec<String> {
-    [
-        "/dnsaddr/sg1.bootstrap.libp2p.io/p2p/QmcZf59bWwK5XFi76CZX8cbJ4BhTzzA3gU1ZjYZcYW3dwt",
-        "/dnsaddr/sv15.bootstrap.libp2p.io/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN",
-        "/dnsaddr/am6.bootstrap.libp2p.io/p2p/QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb",
-        "/dnsaddr/ny5.bootstrap.libp2p.io/p2p/QmQCU2EcMqAqQPR2i9bChDtGNJchTbq5TbXJJ16u19uLTa",
-        "/dnsaddr/va1.bootstrap.libp2p.io/p2p/12D3KooWKnDdG3iXw9eTFijk3EWSunZcFi54Zka4wmtqtt6rPxc8",
-    ]
-    .into_iter()
-    .filter_map(canonical_bootstrap_address)
-    .collect()
+    let raw = std::env::var("IAO_BOOTSTRAP_PEERS")
+        .or_else(|_| std::env::var("IAOGPT_BOOTSTRAP_PEERS"))
+        .unwrap_or_default();
+    parse_bootstrap_addresses(&raw)
 }
 
 fn parse_bootstrap_addresses(raw: &str) -> Vec<String> {
@@ -1359,20 +1343,10 @@ async fn run_swarm(
 
     let local_peer_id = PeerId::from_str(&peer_id).expect("local swarm peer id must be valid");
     let mut bootstrap_addresses = cached_bootstrap;
-    // Seed from public third-party libp2p bootstrap infrastructure so a fresh
-    // IAOGPT installation can make first contact without pre-existing IAOGPT
-    // peers. These are untrusted discovery hints, never federation members.
-    for external in public_external_bootstrap_addresses() {
-        if !bootstrap_addresses.contains(&external)
-            && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS
-        {
-            bootstrap_addresses.push(external.clone());
-            if let Some(path) = peer_cache_path.as_ref() {
-                let _ = persist_bootstrap_address(path, &external);
-            }
-        }
-    }
-    // Optional, operator-independent rendezvous hints are supplied as a
+    // No third-party bootstrap endpoint is hard-coded or required.
+    // First contact comes from an operator-supplied multiaddress, local mDNS,
+    // or a previously authenticated peer cached by this node.
+    // Optional independent peer hints are supplied as a
     // comma-separated environment variable. Every entry is still an
     // untrusted transport hint: libp2p authenticates the PeerID and the
     // IAOGPT challenge protocol verifies network membership afterwards.
@@ -1697,16 +1671,8 @@ mod tests {
     }
 
     #[test]
-    fn public_external_bootstrap_seeds_are_valid_and_distinct() {
-        let peers = public_external_bootstrap_addresses();
-        assert_eq!(peers.len(), 5);
-        let mut unique = peers.clone();
-        unique.sort();
-        unique.dedup();
-        assert_eq!(unique.len(), peers.len());
-        assert!(peers
-            .iter()
-            .all(|peer| canonical_bootstrap_address(peer).is_some()));
+    fn fresh_peer_can_start_without_any_third_party_bootstrap_provider() {
+        assert!(parse_bootstrap_addresses("").is_empty());
     }
 
     #[test]
