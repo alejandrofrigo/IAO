@@ -1,8 +1,0 @@
-FROM python:3.13-slim
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 IAO_QUEUE_PATH=/var/lib/iao/queue.db
-WORKDIR /app
-COPY iao_build /app/iao_build
-RUN mkdir -p /var/lib/iao && chmod 700 /var/lib/iao
-VOLUME ["/var/lib/iao"]
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["python", "-m", "iao_build.healthcheck"]
-ENTRYPOINT ["python", "-m", "iao_build"]

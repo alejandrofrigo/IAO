@@ -1,8 +1,0 @@
-{
-  "tor_onion_feeds": [],
-  "tor_https_feeds": [],
-  "libp2p": {
-    "enabled": false,
-    "bootstrap_addrs": []
-  }
-}
