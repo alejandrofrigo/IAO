@@ -2,13 +2,13 @@
 
 ## Permanent sovereignty invariant
 
-IAOGPT must never depend on centralized infrastructure, authority, provider, hosted service, single point of control, or any particular operating system. Linux, macOS, Windows, and other compatible environments are optional execution targets; Linux and systemd are not requirements. GitHub and CI runners are temporary development/build conveniences only, never IAOGPT runtime or network authority. Every PR and release must comply with [`docs/SOVEREIGN_DECENTRALIZATION_INVARIANT.md`](../docs/SOVEREIGN_DECENTRALIZATION_INVARIANT.md). A platform-specific service file below is an optional convenience, not a required deployment path.
+IAOGPT must never depend on centralized infrastructure, authority, provider, hosted service, single point of control, or any particular operating system. Linux, Windows, and other compatible environments are optional execution targets; Linux and systemd are not requirements. GitHub and CI runners are temporary development/build conveniences only, never IAOGPT runtime or network authority. Every PR and release must comply with [`docs/SOVEREIGN_DECENTRALIZATION_INVARIANT.md`](../docs/SOVEREIGN_DECENTRALIZATION_INVARIANT.md). A platform-specific service file below is an optional convenience, not a required deployment path.
 
 This is an operator-run libp2p storage peer. It is not a hosted service, GitHub runner, central coordinator, or Cloudflare tunnel. Each operator runs the daemon on a computer they control and keeps its state directory on durable local disk.
 
 ## Supported operator platforms
 
-The standalone Rust peer binary is built for Linux x86_64, macOS Apple Silicon (aarch64), and Windows x86_64.
+The standalone Rust peer binary is built for Linux x86_64 and Windows x86_64.
 
 Build from the repository root on the target machine:
 
@@ -35,13 +35,9 @@ Set the variables from `peer-node/peer.env.example` in the operator's local envi
 
 This is one optional operating environment, not a prerequisite. Install the binary at `/usr/local/bin/iaogpt-edge-node`, create the `iaogpt` service account, copy `peer-node/peer.env.example` to `/etc/iaogpt/peer.env`, set the operator's values, and install `peer-node/iaogpt-edge-node.service` as a systemd unit. Then enable and start that unit using the host's normal system administration process.
 
-### macOS
-
-Build natively or use the macOS artifact. In Terminal, export the same environment variables with `IAO_STATE_DIR` set to a durable path such as `$HOME/Library/Application Support/IAOGPT/peer-state`, then run the binary. For unattended operation, the operator may register the same command as a user LaunchAgent. No cloud account or SSH deployment controller is required.
-
 ### Windows
 
-Build natively or use the Windows artifact. In PowerShell, set the same environment variables, using a durable path such as `$env:LOCALAPPDATA\IAOGPT\peer-state`, then run `iaogpt-edge-node.exe`. For unattended operation, the operator may register the command in Windows Task Scheduler under their own account.
+Build natively or use the Windows artifact. In PowerShell, set the same environment variables, using a durable path such as `$env:LOCALAPPDATA\\IAOGPT\\peer-state`, then run `iaogpt-edge-node.exe`. For unattended operation, the operator may register the command in Windows Task Scheduler under their own account.
 
 ## Public reachability
 
