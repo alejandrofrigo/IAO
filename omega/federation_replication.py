@@ -245,6 +245,15 @@ class ReplicationJournal:
             )
         return {"peer_id": peer_id, "cursor": cursor}
 
+    def pending_count(self, peer_id: str) -> int:
+        self._validate_peer(peer_id)
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT count(*) FROM replication_outbox WHERE peer_id=? AND state='PENDING'",
+                (peer_id,),
+            ).fetchone()
+        return int(row[0])
+
     def status(self):
         with closing(self._connect()) as db:
             out = {row["state"]: row["n"] for row in db.execute(
