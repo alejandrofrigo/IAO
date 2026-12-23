@@ -433,7 +433,7 @@ mod tests {
             Err(StoreError::Invalid)
         ));
         assert!(matches!(
-            ShardStore::open(&dir, 500_001),
+            ShardStore::open(&dir, MAX_DEVICE_STORAGE_BYTES + 1),
             Err(StoreError::Quota)
         ));
         let _ = fs::remove_dir_all(dir);
