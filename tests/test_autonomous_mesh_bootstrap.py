@@ -1,0 +1,40 @@
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE_PATH = ROOT / "tools" / "start_iaogpt_mesh.py"
+SPEC = importlib.util.spec_from_file_location("iao_mesh_bootstrap", MODULE_PATH)
+assert SPEC is not None and SPEC.loader is not None
+bootstrap = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(bootstrap)
+
+
+def test_first_contact_enables_only_local_federation_consent():
+    env = {}
+    policy = bootstrap.configure_first_contact_environment(env)
+
+    assert env["IAO_LIBP2P_CONSENT"] == "1"
+    assert policy["local_federation_consent"] is True
+    assert policy["remote_consent_assumed"] is False
+    assert policy["remote_code_execution"] is False
+    assert policy["central_coordinator"] is False
+
+
+def test_explicit_local_opt_out_is_preserved():
+    env = {"IAO_LIBP2P_CONSENT": "false"}
+    policy = bootstrap.configure_first_contact_environment(env)
+
+    assert env["IAO_LIBP2P_CONSENT"] == "false"
+    assert policy["local_federation_consent"] is False
+    assert policy["remote_consent_assumed"] is False
+
+
+def test_explicit_local_opt_in_spellings_are_accepted():
+    for value in ("1", "true", "yes", "on", "TRUE"):
+        policy = bootstrap.configure_first_contact_environment(
+            {"IAO_LIBP2P_CONSENT": value}
+        )
+        assert policy["local_federation_consent"] is True
