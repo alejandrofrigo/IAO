@@ -126,6 +126,49 @@ try {
   fs.mkdirSync(evidenceDir, { recursive: true });
   for (let i = 0; i < 2; i++) fs.writeFileSync(`${evidenceDir}/peer-${i === 0 ? "A" : "B"}.json`, JSON.stringify(logs[i], null, 2));
   fs.writeFileSync(`${evidenceDir}/summary.json`, JSON.stringify({ result: "PASS", peerA: peers[0].peerId, peerB: peers[1].peerId, handshake: "mutual", reconnect: true, duplicateReplayCount: 2, duplicateCallbackCount: duplicateCount, deliveries: { first: countFirst, second: countSecond } }, null, 2));
+  // Relay-free first contact: peers exchange public cards and SDP out of band.
+  const offlinePeers = [];
+  for (let i = 0; i < 2; i++) {
+    const page = await contexts[i].newPage();
+    await page.goto("https://127.0.0.1:" + servers[0].address().port);
+    await page.evaluate(() => { window.__offlineEvents = []; });
+    await page.addScriptTag({ path: "web/hostless-federation.js" });
+    const started = await page.evaluate(async () => {
+      const node = new window.IAOGPTHostlessFederation({
+        onMessage: message => window.__offlineEvents.push({ type: "message", message }),
+        onStatus: status => window.__offlineEvents.push({ type: "status", status })
+      });
+      const result = await node.start();
+      window.__offlineNode = node;
+      return result;
+    });
+    if (started.relayCount !== 0 || started.manualFirstContactAvailable !== true) {
+      throw new Error("RELAY_FREE_START_FAILED");
+    }
+    offlinePeers.push({ page, peerId: started.peerId });
+  }
+  const cards = await Promise.all(offlinePeers.map(peer => peer.page.evaluate(() => window.__offlineNode.createPeerCard())));
+  const offer = await offlinePeers[0].page.evaluate(card => window.__offlineNode.createOfflineOffer(card), cards[1]);
+  const answer = await offlinePeers[1].page.evaluate(value => window.__offlineNode.acceptOfflineOffer(value), offer);
+  await offlinePeers[0].page.evaluate(value => window.__offlineNode.acceptOfflineAnswer(value), answer);
+  const waitOffline = async (predicate, label, timeout = 20000) => {
+    const start = Date.now();
+    while (Date.now() - start < timeout) {
+      const events = await Promise.all(offlinePeers.map(peer => peer.page.evaluate(() => window.__offlineEvents)));
+      if (predicate(events)) return events;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error("TIMEOUT_OFFLINE_" + label);
+  };
+  await waitOffline(events => events.every(list => list.some(event => event.type === "status" && event.status.state === "PEER_AUTHENTICATED")), "SIGNED_HANDSHAKE");
+  const offlineMessage = await offlinePeers[0].page.evaluate(() => window.__offlineNode.send({ test: "relay-free-first-contact" }));
+  await waitOffline(events => events[1].some(event => event.type === "message" && event.message.id === offlineMessage.id), "SIGNED_MESSAGE");
+  fs.writeFileSync(`${evidenceDir}/relay-free-summary.json`, JSON.stringify({
+    result: "PASS", relayCount: 0, peerA: offlinePeers[0].peerId, peerB: offlinePeers[1].peerId,
+    outOfBandPeerCardExchange: true, outOfBandOfferAnswerExchange: true,
+    mutualSignedHandshake: true, signedMessageDelivered: true
+  }, null, 2));
+  await Promise.all(offlinePeers.map(peer => peer.page.close()));
   console.log("IAOGPT_BROWSER_AB_E2E_PASS");
 } catch (error) {
   fs.mkdirSync(evidenceDir, { recursive: true });
