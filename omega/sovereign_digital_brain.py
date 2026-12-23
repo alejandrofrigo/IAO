@@ -1,4 +1,4 @@
-"""Local-first sovereign digital brain kernel for IAOGPT.
+""""Local-first sovereign digital brain kernel for IAOGPT.
 
 The brain composes node-local epistemic memory with a bounded proposal ledger.
 It never executes proposals, grants capabilities, enrolls peers, or requires a
@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from omega.sovereign_epistemic_engine import SovereignEpistemicEngine
+from omega.sovereign_nuclei import inventory as nuclei_inventory
 
 POLICY_VERSION = "IAOGPT_SOVEREIGN_DIGITAL_BRAIN_V1"
 MAX_OBJECTIVE = 2_000
@@ -176,6 +177,7 @@ class SovereignDigitalBrain:
             "memory": "NODE_LOCAL_APPEND_ONLY_EVENTS",
             "events": events,
             "proposals": {row["status"]: int(row["count"]) for row in proposals},
+            "sovereign_nuclei": nuclei_inventory(),
             "execution": "DISABLED",
             "capability_grants": "NONE",
             "network_authority": "NONE",
