@@ -133,11 +133,14 @@ def test_transport_worker_acknowledges_only_a_valid_remote_signature(tmp_path, m
 
     monkeypatch.setattr(wire, "_write_frame", write_frame)
     monkeypatch.setattr(wire, "_read_frame", read_frame)
-    result = trio.run(run_replication_transport_cycle(
-        Host(), local_node_id=identity(key_a)[0], signing_key=key_a,
-        journal=journal, peer_ledger=ledger_a, peers={PEER_B: PEER_B},
-        consent=True, max_peers=1, max_events_per_peer=1,
-    ))
+    async def run_cycle():
+        return await run_replication_transport_cycle(
+            Host(), local_node_id=identity(key_a)[0], signing_key=key_a,
+            journal=journal, peer_ledger=ledger_a, peers={PEER_B: PEER_B},
+            consent=True, max_peers=1, max_events_per_peer=1,
+        )
+
+    result = trio.run(run_cycle)
     assert result["delivered"] == 1
     assert journal.status()["outbox"]["ACKED"] == 1
 
@@ -231,10 +234,13 @@ def test_libp2p_connection_value_error_keeps_outbox_event_pending(tmp_path):
         async def new_stream(self, peer_id, protocols):
             raise ValueError("remote peer is offline")
 
-    result = trio.run(run_replication_transport_cycle(
-        Host(), local_node_id=identity(key_a)[0], signing_key=key_a,
-        journal=journal, peer_ledger=ledger_a, peers={PEER_B: PEER_B},
-        consent=True, max_peers=1, max_events_per_peer=1,
-    ))
+    async def run_cycle():
+        return await run_replication_transport_cycle(
+            Host(), local_node_id=identity(key_a)[0], signing_key=key_a,
+            journal=journal, peer_ledger=ledger_a, peers={PEER_B: PEER_B},
+            consent=True, max_peers=1, max_events_per_peer=1,
+        )
+
+    result = trio.run(run_cycle)
     assert result["retry_scheduled"] == 1
     assert journal.pending_count(PEER_B) == 1
