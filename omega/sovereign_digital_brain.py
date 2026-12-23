@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from omega.sovereign_epistemic_engine import SovereignEpistemicEngine
+from omega.sovereign_nuclei import inventory as nuclei_inventory
+from omega.sovereign_autonomy import SovereignAutonomy
 
 POLICY_VERSION = "IAOGPT_SOVEREIGN_DIGITAL_BRAIN_V1"
 MAX_OBJECTIVE = 2_000
@@ -59,6 +61,7 @@ class SovereignDigitalBrain:
         self.path = Path(state_path)
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.epistemic = epistemic
+        self.autonomy = SovereignAutonomy(self, self.path.parent / "autonomy")
         with closing(self._connect()) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""CREATE TABLE IF NOT EXISTS brain_events (
@@ -176,6 +179,8 @@ class SovereignDigitalBrain:
             "memory": "NODE_LOCAL_APPEND_ONLY_EVENTS",
             "events": events,
             "proposals": {row["status"]: int(row["count"]) for row in proposals},
+            "sovereign_nuclei": nuclei_inventory(),
+            "autonomy": self.autonomy.status(),
             "execution": "DISABLED",
             "capability_grants": "NONE",
             "network_authority": "NONE",
