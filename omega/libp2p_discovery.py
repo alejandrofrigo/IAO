@@ -11,6 +11,8 @@ import stat
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+
+from omega.elastic_capacity import peer_capacity
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -180,7 +182,7 @@ def summarize_transport_addresses(peers: Any) -> dict[str, int]:
     if not isinstance(peers, (list, tuple)):
         return counts
     seen: set[str] = set()
-    for peer in peers[:MAX_PEERS]:
+    for peer in peers[:peer_capacity()]:
         if not isinstance(peer, dict):
             continue
         addresses = peer.get("multiaddrs")
@@ -312,7 +314,7 @@ async def discover_peers(
                         pass
                     for bucket in dht.routing_table.buckets:
                         for peer_id in bucket.peer_ids():
-                            if len(discovered) >= MAX_PEERS:
+                            if len(discovered) >= peer_capacity():
                                 break
                             record = _peer_record(
                                 peer_id, host.get_peerstore().addrs(peer_id)
@@ -420,7 +422,7 @@ def persist_discovered_peers(peers: Any, *, state_dir: str | Path | None = None)
             loaded = json.loads(path.read_text(encoding="utf-8"))
             if (not isinstance(loaded, dict) or loaded.get("schema") != 1
                     or not isinstance(loaded.get("peers"), dict)
-                    or len(loaded["peers"]) > MAX_PEERS * 4):
+                    or len(loaded["peers"]) > peer_capacity() * 4):
                 raise ValueError("INVALID_SCHEMA")
             data = loaded
         except Exception as exc:
@@ -430,7 +432,7 @@ def persist_discovered_peers(peers: Any, *, state_dir: str | Path | None = None)
     now = datetime.now(timezone.utc).isoformat()
     if not isinstance(peers, (list, tuple)):
         return 0
-    for item in peers[:MAX_PEERS]:
+    for item in peers[:peer_capacity()]:
         if not isinstance(item, dict):
             continue
         peer_id, addrs = item.get("peer_id"), item.get("multiaddrs")
@@ -449,7 +451,7 @@ def persist_discovered_peers(peers: Any, *, state_dir: str | Path | None = None)
         }
         if not previous:
             added += 1
-    ordered = sorted(records.values(), key=lambda x: x.get("last_seen", ""), reverse=True)[:MAX_PEERS]
+    ordered = sorted(records.values(), key=lambda x: x.get("last_seen", ""), reverse=True)[:peer_capacity()]
     payload = {"schema": 1, "peers": {x["peer_id"]: x for x in ordered}}
     fd, temporary = tempfile.mkstemp(prefix=".peers-", dir=str(state))
     try:
@@ -495,7 +497,7 @@ def load_persisted_peers(*, state_dir: str | Path | None = None) -> list[dict[st
             or not isinstance(document.get("peers"), dict)):
         return []
     result = []
-    for peer_id, item in list(document["peers"].items())[:MAX_PEERS]:
+    for peer_id, item in list(document["peers"].items())[:peer_capacity()]:
         if (not isinstance(peer_id, str) or not 20 <= len(peer_id) <= 120
                 or not isinstance(item, dict) or item.get("peer_id") != peer_id):
             continue

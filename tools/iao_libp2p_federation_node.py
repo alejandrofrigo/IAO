@@ -98,11 +98,11 @@ from omega.libp2p_federation import (  # noqa: E402
     publish_discovery_evidence,
 )
 
+from omega.elastic_capacity import peer_capacity, handshake_capacity  # noqa: E402
+
 STOP = False
 INTERVAL = max(60, min(int(os.environ.get("IAO_LIBP2P_INTERVAL_SECONDS", "300")), 3600))
 PORT = max(1024, min(int(os.environ.get("IAO_LIBP2P_PORT", "4001")), 65535))
-MAX_PEERS = 100
-MAX_HANDSHAKES_PER_CYCLE = 12
 # Rust/mobile and Python nodes share this application DHT namespace. The
 # separate /ipfs DHT is discovery-only and never stores IAOGPT application data.
 IAOGPT_DHT_PROTOCOL_PREFIX = "/iaogpt"
@@ -166,8 +166,10 @@ def _write_report(state: Path, report: dict) -> None:
     os.chmod(path, 0o600)
 
 
-def _rotating_handshake_batch(items, cursor: int, limit: int = MAX_HANDSHAKES_PER_CYCLE):
-    """Select a bounded cyclic batch so later peers cannot starve."""
+def _rotating_handshake_batch(items, cursor: int, limit: int | None = None):
+    """Select a fair batch sized to the local node's current resources."""
+    if limit is None:
+        limit = handshake_capacity()
     if not items or limit <= 0:
         return [], 0
     start = cursor % len(items)
@@ -490,6 +492,10 @@ async def _run():
                 except Exception:
                     continue
             while not STOP:
+                # Recompute budgets every cycle so peer growth follows the
+                # resources available to this independently operated node.
+                peer_budget = peer_capacity()
+                handshake_budget = handshake_capacity()
                 try:
                     with trio.fail_after(30):
                         await discovery_dht.refresh_routing_table()
@@ -501,7 +507,7 @@ async def _run():
                 discovered = {}
                 for bucket in discovery_dht.routing_table.buckets:
                     for peer_id in bucket.peer_ids():
-                        if len(discovered) >= MAX_PEERS:
+                        if len(discovered) >= peer_budget:
                             break
                         record = _peer_record(peer_id, host.get_peerstore().addrs(peer_id))
                         if record:
@@ -539,7 +545,7 @@ async def _run():
                 sovereign_messages_sent = 0
                 sovereign_admission_failures = 0
                 claimed_evidence = (
-                    evidence_inbox.claim(limit=MAX_HANDSHAKES_PER_CYCLE)
+                    evidence_inbox.claim(limit=handshake_budget)
                     if CONSENT else []
                 )
                 for evidence in claimed_evidence:
@@ -1124,6 +1130,12 @@ async def _run():
                     "epistemic_engine": _safe_epistemic_status(epistemic_engine),
                     "sovereign_digital_brain": _safe_brain_status(digital_brain),
                     "protocol_verified_peers": len(verified),
+                    "elastic_local_capacity": {
+                        "peer_inventory_budget": peer_budget,
+                        "handshake_budget_per_cycle": handshake_budget,
+                        "source": "LOCAL_RAM_CPU_WITH_OPERATOR_LOWER_OVERRIDE",
+                        "global_peer_ceiling": None,
+                    },
                     "iaogpt_dht_members": sum(
                         1 for peer in verified.values() if peer.get("iaogpt_dht_member")
                     ),
@@ -1133,7 +1145,7 @@ async def _run():
                     "outbound_release_installations_this_cycle": outbound_installations,
                     "verified_remote_activation_receipts_this_cycle": verified_activation_receipts,
                     "verified_this_cycle": cycle_verified,
-                    "peers": list(verified.values())[-MAX_PEERS:],
+                    "peers": list(verified.values())[-peer_budget:],
                     "unverified": failed,
                     "local_consent_enabled": CONSENT,
                     "automatic_enrollment": bool(admission_registry is not None),
