@@ -255,6 +255,15 @@ async def run_replication_transport_cycle(
         for item in leases:
             stream = None
             try:
+                current_admission = peer_ledger.require_admitted(
+                    peer_text, REPLICATION_CAPABILITY,
+                )
+                if (
+                    current_admission["node_id"] != admission["node_id"]
+                    or current_admission["public_key"] != admission["public_key"]
+                ):
+                    raise ValueError("REPLICATION_PEER_ADMISSION_CHANGED")
+                admission = current_admission
                 envelope = json.loads(item["envelope"].decode("utf-8"))
                 if (
                     not isinstance(envelope, dict)
