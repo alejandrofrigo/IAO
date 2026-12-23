@@ -103,6 +103,8 @@ class SovereignAutonomy:
         self.brain = brain
         self.state_dir = Path(state_dir)
         self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if (node_id is None) != (private_key is None):
+            raise SovereignAutonomyError("LOCAL_SIGNING_IDENTITY_INCOMPLETE")
         self.node_id = _peer_id(node_id) if node_id is not None else None
         self.private_key = private_key
         self.trusted_peer_keys = {}
@@ -160,11 +162,16 @@ class SovereignAutonomy:
         peer = _peer_id(node_id)
         if not isinstance(private_key, Ed25519PrivateKey):
             raise SovereignAutonomyError("LOCAL_SIGNING_KEY_INVALID")
-        if peer in trusted_peer_keys:
+        if not isinstance(trusted_peer_keys, dict) or peer in trusted_peer_keys:
             raise SovereignAutonomyError("SELF_TRUST_ENTRY_REFUSED")
+        previous_id = self.node_id
         self.node_id = peer
+        try:
+            trust = self.set_trusted_peer_keys(trusted_peer_keys)
+        except Exception:
+            self.node_id = previous_id
+            raise
         self.private_key = private_key
-        trust = self.set_trusted_peer_keys(trusted_peer_keys)
         return {"node_id": peer, **trust, "identity_created": False}
 
     def _signing_identity(self) -> tuple[str, Ed25519PrivateKey]:
@@ -179,7 +186,10 @@ class SovereignAutonomy:
         if (not isinstance(relative_paths, list) or not 1 <= len(relative_paths) <= MAX_REPLICA_FILES
                 or any(not isinstance(item, str) for item in relative_paths)):
             raise SovereignAutonomyError("REPLICA_FILE_LIST_INVALID")
-        root = Path(source_root).resolve(strict=True)
+        source = Path(source_root).expanduser()
+        if source.is_symlink():
+            raise SovereignAutonomyError("REPLICA_SOURCE_ROOT_SYMLINK_REFUSED")
+        root = source.resolve(strict=True)
         files: dict[str, dict[str, str]] = {}
         total = 0
         for raw in sorted(set(relative_paths)):
