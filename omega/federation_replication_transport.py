@@ -244,6 +244,7 @@ async def run_replication_transport_cycle(
         result["peers_attempted"] += 1
         result["leased"] += len(leases)
         for item in leases:
+            stream = None
             try:
                 envelope = json.loads(item["envelope"].decode("utf-8"))
                 if (
@@ -294,12 +295,11 @@ async def run_replication_transport_cycle(
                 except Exception:
                     result["rejected"] += 1
             finally:
-                try:
-                    if "stream" in locals():
+                if stream is not None:
+                    try:
                         await stream.close()
-                        del stream
-                except Exception:
-                    pass
+                    except Exception:
+                        pass
     result["status"] = "ACTIVE" if result["delivered"] else (
         "PENDING_OR_NO_REACHABLE_ADMITTED_PEER" if result["leased"] else "IDLE_NO_PENDING_EVENTS"
     )
