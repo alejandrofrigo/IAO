@@ -5,7 +5,6 @@ import json
 import secrets
 import time
 
-import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
@@ -145,7 +144,7 @@ def test_inbound_handler_decrypts_persists_and_signs_receipt(tmp_path, monkeypat
     import omega.libp2p_federation as wire
 
     key_a, key_b = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
-    box_a, box_b = X25519PrivateKey.generate(), X25519PrivateKey.generate()
+    box_b = X25519PrivateKey.generate()
     _, ledger_b = admit_both_sides(tmp_path, key_a, key_b)
     journal = ReplicationJournal(tmp_path / "inbox.sqlite3")
     event_id = "3" * 32
