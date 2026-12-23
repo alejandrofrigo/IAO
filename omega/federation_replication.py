@@ -98,8 +98,6 @@ class ReplicationJournal:
             raise ReplicationError("ENVELOPE_MUST_BE_JSON") from exc
         if not isinstance(decoded, dict) or decoded.get("protocol") != "iao-federation-e2e":
             raise ReplicationError("E2E_ENVELOPE_REQUIRED")
-        if decoded.get("to") != peer_id:
-            raise ReplicationError("ENVELOPE_RECIPIENT_MISMATCH")
         event_id = event_id or decoded.get("message_id") or uuid.uuid4().hex
         if not isinstance(event_id, str) or not 1 <= len(event_id) <= 128:
             raise ReplicationError("INVALID_EVENT_ID")
