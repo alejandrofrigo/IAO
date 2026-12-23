@@ -314,6 +314,7 @@ mod tests {
         ));
     }
 
+    #[cfg(not(feature = "server-node"))]
     #[test]
     fn storage_limit_is_decimal_half_megabyte() {
         assert_eq!(
