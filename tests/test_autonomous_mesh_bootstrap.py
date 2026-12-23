@@ -32,6 +32,18 @@ def test_explicit_local_opt_out_is_preserved():
     assert policy["remote_consent_assumed"] is False
 
 
+def test_first_contact_uses_user_owned_state_directory_by_default():
+    env = {}
+    bootstrap.configure_first_contact_environment(env)
+    assert Path(env["IAO_STATE_DIR"]) == Path.home() / ".iao"
+
+
+def test_explicit_state_directory_is_preserved():
+    env = {"IAO_STATE_DIR": "/custom/iao-state"}
+    bootstrap.configure_first_contact_environment(env)
+    assert env["IAO_STATE_DIR"] == "/custom/iao-state"
+
+
 def test_explicit_local_opt_in_spellings_are_accepted():
     for value in ("1", "true", "yes", "on", "TRUE"):
         policy = bootstrap.configure_first_contact_environment(

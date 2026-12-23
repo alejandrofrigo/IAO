@@ -30,6 +30,7 @@ def configure_first_contact_environment(
     """
     target = os.environ if environ is None else environ
     target.setdefault("IAO_LIBP2P_CONSENT", "1")
+    target.setdefault("IAO_STATE_DIR", str(Path.home() / ".iao"))
     return {
         "local_federation_consent": target.get("IAO_LIBP2P_CONSENT", "").strip().lower()
         in {"1", "true", "yes", "on"},
@@ -46,6 +47,15 @@ def main() -> int:
         sys.path.insert(0, str(TOOLS))
 
     policy = configure_first_contact_environment()
+    state_dir = Path(os.environ["IAO_STATE_DIR"]).expanduser()
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if os.name != "nt":
+            os.chmod(state_dir, 0o700)
+    except OSError as error:
+        print(f"IAOGPT mesh startup blocked: state directory is not writable: {error}", file=sys.stderr)
+        return 3
+
     if not policy["local_federation_consent"]:
         print(
             "IAOGPT mesh startup disabled: local federation consent was explicitly denied.",
