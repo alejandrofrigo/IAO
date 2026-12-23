@@ -26,8 +26,8 @@ from omega.sovereign_digital_brain import SovereignDigitalBrain  # noqa: E402
 from omega.federation_crypto import load_or_create_encryption_key  # noqa: E402
 from omega.federation_replication import ReplicationJournal  # noqa: E402
 from omega.federation_replication_transport import (  # noqa: E402
-    REPLICATION_CAPABILITY, register_replication_protocol,
-    run_replication_transport_cycle,
+    REPLICATION_CAPABILITY, enqueue_encrypted_event, fetch_peer_encryption_key,
+    register_replication_protocol, run_replication_transport_cycle,
 )
 from omega.sovereign_network_readiness import build_network_capability_contract  # noqa: E402
 
@@ -716,6 +716,8 @@ async def _run():
                     "leased": 0, "delivered": 0, "retry_scheduled": 0,
                     "rejected": 0, "peers_attempted": 0,
                 }
+                replication_heartbeats_enqueued = 0
+                replication_heartbeat_failures = 0
                 if CONSENT:
                     eligible_replication_peers = {
                         peer_text: discovered[peer_text][0]
@@ -723,6 +725,34 @@ async def _run():
                         if peer_text in discovered
                         and REPLICATION_CAPABILITY in peer_report.get("negotiated_capabilities", [])
                     }
+                    # Emit at most one encrypted heartbeat when that peer has
+                    # no pending work. This exercises the real queue/transport
+                    # path without growing an offline peer's backlog each cycle.
+                    for peer_text, peer_id in list(eligible_replication_peers.items())[:2]:
+                        if replication_journal.pending_count(peer_text):
+                            continue
+                        try:
+                            admission = sovereign_ledger.require_admitted(
+                                peer_text, REPLICATION_CAPABILITY,
+                            )
+                            recipient_key = await fetch_peer_encryption_key(
+                                host, peer_id, sovereign_ledger, consent=CONSENT,
+                            )
+                            queued = enqueue_encrypted_event(
+                                replication_journal, transport_peer_id=peer_text,
+                                sender_node_id=public_identity(app_key)[0],
+                                recipient_node_id=admission["node_id"],
+                                recipient_encryption_public_key=recipient_key,
+                                sender_signing_key=app_key,
+                                payload={
+                                    "kind": "federation.replication.heartbeat",
+                                    "protocol": "IAOGPT_E2E_REPLICATION_V1",
+                                    "issued_at": int(time.time()),
+                                },
+                            )
+                            replication_heartbeats_enqueued += int(queued.get("inserted", False))
+                        except Exception:
+                            replication_heartbeat_failures += 1
                     try:
                         with trio.fail_after(45):
                             replication_transport_cycle = await run_replication_transport_cycle(
@@ -1022,6 +1052,8 @@ async def _run():
                         "database": str(state_root / "federation" / "replication.sqlite3"),
                         "journal": replication_transport_status,
                         "transport_cycle": replication_transport_cycle,
+                        "heartbeats_enqueued_this_cycle": replication_heartbeats_enqueued,
+                        "heartbeat_key_exchange_failures_this_cycle": replication_heartbeat_failures,
                         "acknowledgement_policy": "REMOTE_ED25519_SIGNATURE_REQUIRED",
                         "requires_live_bilateral_consent": True,
                     },
