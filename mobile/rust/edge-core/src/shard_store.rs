@@ -432,12 +432,13 @@ mod tests {
             store.put(&manifest, 1, &"b".repeat(64), 100, data),
             Err(StoreError::Invalid)
         ));
-        if let Some(over_limit) = MAX_DEVICE_STORAGE_BYTES.checked_add(1) {
-            assert!(matches!(
-                ShardStore::open(&dir, over_limit),
-                Err(StoreError::Quota)
-            ));
-        }
+        #[cfg(not(feature = "server-node"))]
+        assert!(matches!(
+            ShardStore::open(&dir, MAX_DEVICE_STORAGE_BYTES.saturating_add(1)),
+            Err(StoreError::Quota)
+        ));
+        #[cfg(feature = "server-node")]
+        assert!(ShardStore::open(&dir, MAX_DEVICE_STORAGE_BYTES).is_ok());
         let _ = fs::remove_dir_all(dir);
     }
 }
