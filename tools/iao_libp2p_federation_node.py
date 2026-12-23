@@ -36,6 +36,20 @@ def _safe_epistemic_status(engine):
             "error": f"{type(error).__name__}:{error}"[:160],
             "network_authority": "NONE",
         }
+
+
+def _safe_brain_status(brain):
+    """Keep local brain telemetry failures isolated from federation cycles."""
+    try:
+        return brain.status()
+    except Exception as error:
+        return {
+            "policy": "IAOGPT_SOVEREIGN_DIGITAL_BRAIN_V1",
+            "status": "UNAVAILABLE",
+            "error": f"{type(error).__name__}:{error}"[:160],
+            "network_authority": "NONE",
+            "execution": "DISABLED",
+        }
 from omega.federation_cycle_evidence import evaluate_federation_cycle_evidence  # noqa: E402
 from omega.independent_peer_recovery import IndependentRecoveryProofStore  # noqa: E402
 from omega.independent_peer_recovery_transport import register_recovery_protocol  # noqa: E402
@@ -983,7 +997,7 @@ async def _run():
                         "local_consent_gate": bool(CONSENT),
                     },
                     "epistemic_engine": _safe_epistemic_status(epistemic_engine),
-                    "sovereign_digital_brain": _safe_epistemic_status(digital_brain),
+                    "sovereign_digital_brain": _safe_brain_status(digital_brain),
                     "protocol_verified_peers": len(verified),
                     "iaogpt_dht_members": sum(
                         1 for peer in verified.values() if peer.get("iaogpt_dht_member")
