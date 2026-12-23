@@ -1,6 +1,6 @@
-/* Browser federation transport. Requires two independent peers and configured,
- * consented WebSocket signaling relays. Signaling relays forward opaque envelopes;
- * they are not trusted with peer identity or application-message authenticity.
+/* Browser federation transport. WebSocket relays are optional signaling helpers.
+ * First contact also supports user-transferred WebRTC offer/answer, so no relay,
+ * registry, or coordinator is mandatory. Manual exchange is not automatic discovery.
  */
 (() => {
   "use strict";
@@ -17,13 +17,12 @@
   const digest = async value => bytesToB64(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
 
   class HostlessFederation {
-    constructor({ signalingUrls, roomId, onMessage = () => {}, onStatus = () => {} }) {
-      if (!Array.isArray(signalingUrls) || signalingUrls.length < 2 ||
-          signalingUrls.some(url => !/^wss:\/\//.test(url))) {
-        throw new Error("TWO_SECURE_SIGNALING_RELAYS_REQUIRED");
-      }
-      if (!roomId || typeof roomId !== "string") throw new Error("ROOM_ID_REQUIRED");
+    constructor({ signalingUrls = [], roomId, iceServers = [], onMessage = () => {}, onStatus = () => {} }) {
+      if (!Array.isArray(signalingUrls) || signalingUrls.some(url => !/^wss:\/\//.test(url))) throw new Error("INVALID_SIGNALING_URLS");
+      if (signalingUrls.length && (!roomId || typeof roomId !== "string")) throw new Error("ROOM_ID_REQUIRED");
+      if (!Array.isArray(iceServers)) throw new Error("INVALID_ICE_SERVERS");
       this.urls = [...new Set(signalingUrls)];
+      this.iceServers = iceServers;
       this.room = roomId;
       this.onMessage = onMessage;
       this.onStatus = onStatus;
@@ -46,9 +45,10 @@
       this.db = await this.openDb();
       this.identity = await this.loadIdentity();
       this.peerId = await digest(bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey)));
-      await Promise.all(this.urls.map(url => this.connectRelay(url)));
-      this.onStatus({ state: "SIGNALING_CONNECTED", peerId: this.peerId, relayCount: this.sockets.filter(s => s.readyState === WebSocket.OPEN).length });
-      return { peerId: this.peerId, relayCount: this.sockets.filter(s => s.readyState === WebSocket.OPEN).length };
+      const relayResults = await Promise.allSettled(this.urls.map(url => this.connectRelay(url)));
+      const relayCount = this.sockets.filter(s => s.readyState === WebSocket.OPEN).length;
+      this.onStatus({ state: relayCount ? "SIGNALING_CONNECTED" : "AWAITING_PEER_INVITATION", peerId: this.peerId, relayCount, relayFailures: relayResults.filter(r => r.status === "rejected").length });
+      return { peerId: this.peerId, relayCount, manualFirstContactAvailable: true };
     }
 
     openDb() {
@@ -150,10 +150,10 @@
     }
 
     createPeer(peerId, initiator) {
-      const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+      const pc = new RTCPeerConnection({ iceServers: this.iceServers });
       this.peers.set(peerId, pc);
       pc.onicecandidate = event => {
-        if (event.candidate) this.broadcastSignal(peerId, { kind: "ice", candidate: event.candidate });
+        if (event.candidate && this.sockets.some(socket => socket.readyState === WebSocket.OPEN)) this.broadcastSignal(peerId, { kind: "ice", candidate: event.candidate });
       };
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === "closed" || pc.connectionState === "failed") {
@@ -206,6 +206,69 @@
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       this.broadcastSignal(peerId, { kind: "offer", description: pc.localDescription });
+    }
+
+    async createPeerCard() {
+      if (!this.identity) throw new Error("FEDERATION_NOT_STARTED");
+      const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
+      return { protocol: "iaogpt-federation-v1", peerId: this.peerId, publicKey };
+    }
+
+    async waitForIceGathering(pc, timeoutMs = 12000) {
+      if (pc.iceGatheringState === "complete") return;
+      await new Promise(resolve => {
+        let finished = false;
+        const finish = () => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(timer);
+          pc.removeEventListener("icegatheringstatechange", check);
+          resolve();
+        };
+        const check = () => { if (pc.iceGatheringState === "complete") finish(); };
+        const timer = setTimeout(finish, timeoutMs);
+        pc.addEventListener("icegatheringstatechange", check);
+        check();
+      });
+    }
+
+    async validatePeerCard(card) {
+      if (!card || card.protocol !== "iaogpt-federation-v1" || typeof card.peerId !== "string" || typeof card.publicKey !== "string") throw new Error("INVALID_PEER_CARD");
+      if (await digest(card.publicKey) !== card.peerId || card.peerId === this.peerId) throw new Error("PEER_CARD_IDENTITY_MISMATCH");
+      return card.peerId;
+    }
+
+    async createOfflineOffer(peerCard) {
+      const peerId = await this.validatePeerCard(peerCard);
+      if (this.peers.has(peerId)) throw new Error("PEER_ALREADY_EXISTS");
+      const pc = this.createPeer(peerId, true);
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await this.waitForIceGathering(pc);
+      return { version: 1, from: await this.createPeerCard(), to: peerId, description: pc.localDescription };
+    }
+
+    async acceptOfflineOffer(invitation) {
+      if (!invitation || invitation.version !== 1 || !invitation.from || invitation.to !== this.peerId ||
+          !invitation.description || invitation.description.type !== "offer") throw new Error("INVALID_OFFLINE_OFFER");
+      const peerId = await this.validatePeerCard(invitation.from);
+      if (this.peers.has(peerId)) throw new Error("PEER_ALREADY_EXISTS");
+      const pc = this.createPeer(peerId, false);
+      await pc.setRemoteDescription(invitation.description);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await this.waitForIceGathering(pc);
+      return { version: 1, from: await this.createPeerCard(), to: peerId, description: pc.localDescription };
+    }
+
+    async acceptOfflineAnswer(answer) {
+      if (!answer || answer.version !== 1 || !answer.from || answer.to !== this.peerId ||
+          !answer.description || answer.description.type !== "answer") throw new Error("INVALID_OFFLINE_ANSWER");
+      const peerId = await this.validatePeerCard(answer.from);
+      const pc = this.peers.get(peerId);
+      if (!pc || pc.signalingState !== "have-local-offer") throw new Error("OFFLINE_OFFER_NOT_PENDING");
+      await pc.setRemoteDescription(answer.description);
+      return { peerId, state: "OFFLINE_ANSWER_APPLIED" };
     }
 
     bindChannel(peerId, channel) {
