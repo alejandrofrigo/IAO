@@ -24,6 +24,7 @@ on:
       - "tests/test_persistent_federation_replication_stream.py"
       - "tools/iao_libp2p_federation_node.py"
       - "omega/independent_source_loss_cycle.py"
+      - "omega/independent_source_loss_proof.py"
       - "tests/test_independent_source_loss_cycle.py"
       - "tools/iao_sovereign_cycle.py"
       - "omega/sovereign_cycle_network.py"
