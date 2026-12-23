@@ -101,3 +101,27 @@ def test_dnsaddr_bootstrap_rejects_wrong_peer_id_and_unresolved_records():
         [f"/dnsaddr/sg1.bootstrap.libp2p.io/p2p/{expected}"],
         resolver=lambda *args, **kwargs: (_ for _ in ()).throw(OSError("DNS unavailable")),
     ) == []
+
+
+def test_resolve_tcp_dns_multiaddr_converts_dns4_to_ip_literal():
+    from omega.libp2p_discovery import resolve_tcp_dns_multiaddr
+
+    peer = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
+    address = f"/dns4/bootstrap.example/tcp/4001/p2p/{peer}"
+
+    def fake_getaddrinfo(host, port, family, socktype):
+        assert (host, port, family, socktype) == ("bootstrap.example", 4001, 2, 1)
+        return [(2, 1, 6, "", ("203.0.113.7", 4001))]
+
+    assert resolve_tcp_dns_multiaddr(address, resolver=fake_getaddrinfo) == [
+        f"/ip4/203.0.113.7/tcp/4001/p2p/{peer}"
+    ]
+
+
+def test_resolve_tcp_dns_multiaddr_rejects_wss_without_registered_transport():
+    from omega.libp2p_discovery import resolve_tcp_dns_multiaddr
+
+    assert resolve_tcp_dns_multiaddr(
+        "/dns4/bootstrap.example/tcp/443/wss/p2p/peer",
+        resolver=lambda *args: (_ for _ in ()).throw(AssertionError("must not resolve")),
+    ) == []
