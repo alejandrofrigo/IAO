@@ -31,9 +31,9 @@ def _libp2p_peer_id_from_ed25519_public_key(public_key: bytes) -> str:
     """Derive the canonical identity-multihash PeerID for a libp2p Ed25519 key."""
     if not isinstance(public_key, bytes) or len(public_key) != 32:
         _fail("ATTESTATION_PUBLIC_KEY_INVALID")
-    protobuf_key = b"\\x08\\x01\\x12\\x20" + public_key
-    multihash = b"\\x00" + bytes([len(protobuf_key)]) + protobuf_key
-    leading_zeroes = len(multihash) - len(multihash.lstrip(b"\\x00"))
+    protobuf_key = b"\x08\x01\x12\x20" + public_key
+    multihash = b"\x00" + bytes([len(protobuf_key)]) + protobuf_key
+    leading_zeroes = len(multihash) - len(multihash.lstrip(b"\x00"))
     number = int.from_bytes(multihash, "big")
     encoded = ""
     while number:
