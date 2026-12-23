@@ -152,9 +152,10 @@ def run_cycle(discovery_report: Path, output_dir: Path, *,
             "snapshot_imported": False,
         },
         "autonomous_replication": {
-            "status": "BLOCKED_TRUSTED_PEER_AND_NODE_IDENTITY_REQUIRED",
+            "status": "NOT_VERIFIED_REMOTE_DURABLE_SHARD_STORE",
             "bundle_transferred": False,
             "bundle_installed": False,
+            "durable_replication_verified": False,
         },
         "self_improvement": {
             "status": proposal["status"],
@@ -163,11 +164,11 @@ def run_cycle(discovery_report: Path, output_dir: Path, *,
             "execution": "DENIED",
         },
         "self_expansion": {
-            "status": "CANDIDATES_ONLY_NO_BILATERAL_CONSENT",
-            "new_peers_admitted": 0,
+            "status": "BILATERAL_CONSENT_EXCHANGE_ONLY",
+            "new_peers_admitted": network_execution.get("admitted", 0),
         },
         "recovery": {
-            "status": "NOT_ATTEMPTED_INDEPENDENT_PERSISTENT_REPLICAS_UNPROVEN",
+            "status": "SOURCE_LOSS_RECOVERY_NOT_VERIFIED",
             "independent_recovery_verified": False,
         },
         "bilateral_peer_exchange": {
@@ -175,14 +176,6 @@ def run_cycle(discovery_report: Path, output_dir: Path, *,
             "admitted_peers": network_execution.get("admitted", 0),
             "encrypted_probe_receipts": network_execution.get("encrypted_probe_receipts", 0),
             "synthetic_probe_only": True,
-        },
-        "autonomous_replication": {
-            "status": "NOT_VERIFIED_REMOTE_DURABLE_SHARD_STORE",
-            "durable_replication_verified": False,
-        },
-        "recovery": {
-            "status": "SOURCE_LOSS_RECOVERY_NOT_VERIFIED",
-            "independent_recovery_verified": False,
         },
         "independent_mesh": {
             "status": "NOT_ATTESTED",
