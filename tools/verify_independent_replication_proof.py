@@ -80,14 +80,17 @@ def _verify_attestation(att: Any, *, role: str, binding: dict[str, Any]) -> str:
     try:
         public = bytes.fromhex(att["public_key"])
         signature = bytes.fromhex(att["signature"])
-        if len(public) != 32 or len(signature) != 64:
-            _fail(f"{role.upper()}_SIGNATURE_ENCODING_INVALID")
-        derived_peer_id = _libp2p_peer_id_from_ed25519_public_key(public)
-        if derived_peer_id != att["peer_id"]:
-            _fail(f"{role.upper()}_PUBLIC_KEY_PEER_ID_MISMATCH")
-        unsigned = {k: v for k, v in att.items() if k != "signature"}
+    except (TypeError, ValueError):
+        _fail(f"{role.upper()}_SIGNATURE_ENCODING_INVALID")
+    if len(public) != 32 or len(signature) != 64:
+        _fail(f"{role.upper()}_SIGNATURE_ENCODING_INVALID")
+    derived_peer_id = _libp2p_peer_id_from_ed25519_public_key(public)
+    if derived_peer_id != att["peer_id"]:
+        _fail(f"{role.upper()}_PUBLIC_KEY_PEER_ID_MISMATCH")
+    unsigned = {k: v for k, v in att.items() if k != "signature"}
+    try:
         Ed25519PublicKey.from_public_bytes(public).verify(signature, DOMAIN + _canonical(unsigned))
-    except (TypeError, ValueError, InvalidSignature):
+    except InvalidSignature:
         _fail(f"{role.upper()}_SIGNATURE_INVALID")
     return att["operator_id"]
 
