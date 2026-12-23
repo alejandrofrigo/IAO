@@ -7,13 +7,18 @@ use iaogpt_mobile_edge_core::EdgeNode;
 use serde_json::json;
 use std::{
     env, fs,
+    fs::OpenOptions,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
+use rand::{rngs::OsRng, RngCore};
 use zeroize::Zeroizing;
+
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 fn required(name: &str) -> Result<String, String> {
     env::var(name).map_err(|_| format!("MISSING_REQUIRED_CONFIG:{name}"))
@@ -29,6 +34,61 @@ fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
             u8::from_str_radix(&value[i..i + 2], 16).map_err(|_| "IDENTITY_SEED_HEX_INVALID".into())
         })
         .collect()
+}
+
+fn read_identity_seed(path: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
+    let metadata = fs::symlink_metadata(path).map_err(|_| "IDENTITY_SEED_FILE_UNAVAILABLE")?;
+    if !metadata.file_type().is_file() {
+        return Err("IDENTITY_SEED_FILE_MUST_BE_REGULAR".into());
+    }
+    let bytes = fs::read(path).map_err(|_| "IDENTITY_SEED_FILE_UNREADABLE")?;
+    if bytes.len() != 32 {
+        return Err("IDENTITY_SEED_FILE_MUST_BE_32_BYTES".into());
+    }
+    #[cfg(unix)]
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+        .map_err(|_| "IDENTITY_SEED_PERMISSIONS_FAILED")?;
+    Ok(Zeroizing::new(bytes))
+}
+
+/// Create a stable node identity on first start and keep it in durable local state.
+fn load_or_create_identity_seed(state_dir: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
+    let path = state_dir.join("identity.seed");
+    if path.exists() {
+        return read_identity_seed(&path);
+    }
+    let mut seed = match env::var("IAO_NODE_IDENTITY_SEED_HEX") {
+        Ok(value) => decode_hex(&value)?,
+        Err(env::VarError::NotPresent) => {
+            let mut generated = vec![0u8; 32];
+            OsRng.fill_bytes(&mut generated);
+            generated
+        }
+        Err(_) => return Err("IDENTITY_SEED_ENV_INVALID".into()),
+    };
+    if seed.len() != 32 {
+        seed.fill(0);
+        return Err("IDENTITY_SEED_MUST_BE_32_BYTES".into());
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    match options.open(&path) {
+        Ok(mut file) => {
+            file.write_all(&seed).map_err(|_| "IDENTITY_SEED_PERSIST_FAILED")?;
+            file.sync_all().map_err(|_| "IDENTITY_SEED_SYNC_FAILED")?;
+            Ok(Zeroizing::new(seed))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            seed.fill(0);
+            read_identity_seed(&path)
+        }
+        Err(_) => {
+            seed.fill(0);
+            Err("IDENTITY_SEED_PERSIST_FAILED".into())
+        }
+    }
 }
 
 fn truthy(value: &str) -> bool {
@@ -137,10 +197,13 @@ fn serve_health(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let seed = Zeroizing::new(decode_hex(&required("IAO_NODE_IDENTITY_SEED_HEX")?)?);
-    if seed.len() != 32 {
-        return Err("IDENTITY_SEED_MUST_BE_32_BYTES".into());
-    }
+    // Generate the peer identity once and persist it locally. A seed may be
+    // imported on first start, but no central secret store is required.
+    let configured_state_dir =
+        PathBuf::from(env::var("IAO_STATE_DIR").unwrap_or_else(|_| "./iao-peer-state".into()));
+    fs::create_dir_all(&configured_state_dir)?;
+    let state_dir = fs::canonicalize(&configured_state_dir)?;
+    let seed = load_or_create_identity_seed(&state_dir)?;
 
     // Opening a public P2P listener is a separate operator permission from
     // allowing this node to store encrypted shards.
@@ -151,9 +214,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("EDGE_NETWORK_CONSENT_REQUIRED".into());
     }
 
-    let state_dir =
-        PathBuf::from(env::var("IAO_STATE_DIR").unwrap_or_else(|_| "/var/lib/iao-edge".into()));
-    fs::create_dir_all(&state_dir)?;
     let storage_enabled = env::var("IAO_EDGE_STORAGE_CONSENT")
         .map(|value| truthy(&value))
         .unwrap_or(false);
@@ -183,8 +243,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let status = node.start_node()?;
     if storage_enabled {
-        if quota == 0 || quota > 500_000 {
-            return Err("EDGE_STORAGE_QUOTA_MUST_BE_1_TO_500000".into());
+        if quota == 0 || quota > iaogpt_mobile_edge_core::MAX_DEVICE_STORAGE_BYTES {
+            return Err("EDGE_STORAGE_QUOTA_OUT_OF_RANGE".into());
         }
         if trusted_key.len() != 64 {
             return Err("EDGE_TRUSTED_MANIFEST_KEY_REQUIRED".into());
@@ -245,6 +305,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod identity_seed_tests {
+    use super::load_or_create_identity_seed;
+    use std::{fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+
+    fn temp_state() -> PathBuf {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("iao-peer-identity-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn identity_is_created_once_and_survives_restart() {
+        let root = temp_state();
+        let first = load_or_create_identity_seed(&root).unwrap();
+        let second = load_or_create_identity_seed(&root).unwrap();
+        assert_eq!(first.as_slice(), second.as_slice());
+        assert_eq!(fs::read(root.join("identity.seed")).unwrap().len(), 32);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn malformed_persisted_identity_fails_closed() {
+        let root = temp_state();
+        fs::write(root.join("identity.seed"), b"bad").unwrap();
+        assert_eq!(load_or_create_identity_seed(&root).unwrap_err(), "IDENTITY_SEED_FILE_MUST_BE_32_BYTES");
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[cfg(test)]
