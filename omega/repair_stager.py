@@ -244,4 +244,3 @@ class CodeRepairStager:
         return {"repair_id": repair_id, "status": "STATIC_VALIDATION_PASSED",
                 "validated_files": validated,
                 "proposal_digest": manifest.get("change_gate", {}).get("proposal_digest")}
-}
