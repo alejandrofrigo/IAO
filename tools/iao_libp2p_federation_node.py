@@ -54,6 +54,7 @@ from omega.federation_cycle_evidence import evaluate_federation_cycle_evidence  
 from omega.independent_peer_recovery import IndependentRecoveryProofStore  # noqa: E402
 from omega.independent_peer_recovery_transport import register_recovery_protocol  # noqa: E402
 from omega.independent_recovery_cycle import run_independent_recovery_cycle  # noqa: E402
+from omega.independent_source_loss_cycle import verify_source_loss_proof_inbox  # noqa: E402
 from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
 from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
@@ -865,6 +866,24 @@ async def _run():
                         recovery_cycle["last_error"] = (
                             f"{type(recovery_error).__name__}:{recovery_error}"[:160]
                         )
+                # PR #264's two-operator proof contract is consumed inside every
+                # existing persistent federation cycle. This audit is isolated
+                # from discovery, replication, and recovery execution.
+                source_loss_proof_gate = {
+                    "status": "PROOF_INBOX_VERIFICATION_NOT_RUN",
+                    "discovered": 0,
+                    "verified": 0,
+                    "rejected": 0,
+                    "proofs": [],
+                }
+                try:
+                    source_loss_proof_gate = verify_source_loss_proof_inbox(
+                        state_root / "federation" / "source-loss-proof-inbox",
+                        max_documents=16,
+                    )
+                except Exception as proof_error:
+                    source_loss_proof_gate["status"] = "PROOF_INBOX_VERIFICATION_FAILED"
+                    source_loss_proof_gate["error"] = type(proof_error).__name__
                 onion_file = Path(os.environ.get(
                     "IAO_TOR_ONION_HOSTNAME_FILE",
                     str(p2p_state / "tor-onion-hostname"),
@@ -1019,6 +1038,7 @@ async def _run():
                     "edge_replication_signer_trust_count": len(replication_registry.signer_trust) if replication_registry is not None else 0,
                     "independent_recovery": {
                         "cycle": recovery_cycle,
+                        "two_operator_source_loss_proof_gate": source_loss_proof_gate,
                         "protocol": "/iao/sovereign/recovery/1.0.0",
                         "transport_registered": bool(CONSENT and replication_registry is not None),
                         "requires_local_consent": True,

@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
 
 from omega.sovereign_digital_brain import SovereignDigitalBrain
 from omega.sovereign_epistemic_engine import SovereignEpistemicEngine
+from omega.sovereign_cycle_network import execute_network_stage
 
 SCHEMA = "IAOGPT_SOVEREIGN_CONTINUOUS_CYCLE_V1"
 
@@ -96,6 +97,20 @@ def run_cycle(discovery_report: Path, output_dir: Path, *,
         return _write_report(report, output_dir)
 
     summary = _discovery_summary(discovery)
+    try:
+        network_execution = execute_network_stage(discovery)
+    except Exception as exc:
+        # The optional network stage must never interrupt the existing evidence cycle.
+        network_execution = {
+            "status": "BLOCKED_OPTIONAL_STAGE_ERROR",
+            "reason": type(exc).__name__,
+            "attempted": 0,
+            "admitted": 0,
+            "encrypted_probe_receipts": 0,
+            "durable_replication_verified": False,
+            "source_loss_recovery_verified": False,
+        }
+    report["network_execution"] = network_execution
     report["source_evidence"] = {
         "status": "OBSERVED_NOT_ATTESTED",
         "sha256": hashlib.sha256(raw).hexdigest(),
@@ -149,9 +164,10 @@ def run_cycle(discovery_report: Path, output_dir: Path, *,
             "snapshot_imported": False,
         },
         "autonomous_replication": {
-            "status": "BLOCKED_TRUSTED_PEER_AND_NODE_IDENTITY_REQUIRED",
+            "status": "NOT_VERIFIED_REMOTE_DURABLE_SHARD_STORE",
             "bundle_transferred": False,
             "bundle_installed": False,
+            "durable_replication_verified": False,
         },
         "self_improvement": {
             "status": proposal["status"],
@@ -160,12 +176,22 @@ def run_cycle(discovery_report: Path, output_dir: Path, *,
             "execution": "DENIED",
         },
         "self_expansion": {
-            "status": "CANDIDATES_ONLY_NO_BILATERAL_CONSENT",
-            "new_peers_admitted": 0,
+            "status": (
+                "BILATERAL_CONSENT_EXCHANGE_ONLY"
+                if network_execution.get("admitted", 0) > 0
+                else network_execution["status"]
+            ),
+            "new_peers_admitted": network_execution.get("admitted", 0),
         },
         "recovery": {
-            "status": "NOT_ATTEMPTED_INDEPENDENT_PERSISTENT_REPLICAS_UNPROVEN",
+            "status": "SOURCE_LOSS_RECOVERY_NOT_VERIFIED",
             "independent_recovery_verified": False,
+        },
+        "bilateral_peer_exchange": {
+            "status": network_execution["status"],
+            "admitted_peers": network_execution.get("admitted", 0),
+            "encrypted_probe_receipts": network_execution.get("encrypted_probe_receipts", 0),
+            "synthetic_probe_only": True,
         },
         "independent_mesh": {
             "status": "NOT_ATTESTED",

@@ -54,6 +54,22 @@ class SovereignContinuousCycleTests(unittest.TestCase):
                          "DISCOVERY_EVIDENCE_UNAVAILABLE")
         self.assertFalse(report["sovereignty"]["global_mesh_claim"])
 
+    def test_optional_network_stage_failure_does_not_interrupt_cycle(self):
+        from unittest.mock import patch
+
+        self._write_discovery()
+        with patch(
+            "tools.iao_sovereign_cycle.execute_network_stage",
+            side_effect=OSError("temporary peer runtime failure"),
+        ):
+            report = run_cycle(self.discovery, self.output, run_id="123", commit_sha="abc")
+        self.assertEqual(
+            report["network_execution"]["status"],
+            "BLOCKED_OPTIONAL_STAGE_ERROR",
+        )
+        self.assertEqual(report["source_evidence"]["status"], "OBSERVED_NOT_ATTESTED")
+        self.assertTrue((self.output / "sovereign-cycle-report.json").is_file())
+
     def test_invalid_discovery_schema_is_rejected(self):
         self.discovery.write_text('{"schema":"wrong"}', encoding="utf-8")
         report = run_cycle(self.discovery, self.output)

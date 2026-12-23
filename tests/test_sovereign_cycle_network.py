@@ -1,0 +1,53 @@
+from omega.sovereign_cycle_network import execute_network_stage
+
+
+def test_ephemeral_runner_never_attempts_peer_admission():
+    result = execute_network_stage(
+        {
+            "verified_connections": [{
+                "peer_id": "peer-1",
+                "multiaddr": "/ip4/8.8.8.8/tcp/4001/p2p/peer-1",
+            }]
+        },
+        environ={"IAO_LIBP2P_CONSENT": "true"},
+    )
+    assert result["status"] == "SKIPPED_EPHEMERAL_RUNTIME"
+    assert result["attempted"] == 0
+    assert result["durable_replication_verified"] is False
+
+
+def test_persistent_runtime_still_requires_explicit_local_consent(tmp_path):
+    result = execute_network_stage(
+        {"verified_connections": []},
+        environ={
+            "IAO_P2P_PERSISTENT_RUNTIME": "true",
+            "IAO_STATE_DIR": str(tmp_path),
+        },
+    )
+    assert result["status"] == "BLOCKED_LOCAL_CONSENT_REQUIRED"
+    assert result["attempted"] == 0
+
+
+def test_live_exchange_requires_explicit_persistent_state_path():
+    result = execute_network_stage(
+        {"verified_connections": []},
+        environ={
+            "IAO_P2P_PERSISTENT_RUNTIME": "true",
+            "IAO_LIBP2P_CONSENT": "true",
+        },
+    )
+    assert result["status"] == "BLOCKED_PERSISTENT_STATE_REQUIRED"
+
+
+def test_no_authenticated_connections_never_admits_dht_candidates(tmp_path):
+    result = execute_network_stage(
+        {"peers": [{"peer_id": "candidate", "multiaddrs": ["/ip4/8.8.8.8/tcp/4001"]}]},
+        environ={
+            "IAO_P2P_PERSISTENT_RUNTIME": "true",
+            "IAO_LIBP2P_CONSENT": "true",
+            "IAO_STATE_DIR": str(tmp_path),
+        },
+    )
+    assert result["status"] == "NO_AUTHENTICATED_DISCOVERY_CANDIDATES"
+    assert result["admitted"] == 0
+    assert result["source_loss_recovery_verified"] is False
