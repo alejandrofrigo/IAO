@@ -439,3 +439,18 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 }
+
+#[cfg(all(test, feature = "server-node"))]
+mod standalone_server_quota_tests {
+    use super::ShardStore;
+    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+
+    #[test]
+    fn server_node_accepts_a_gigabyte_operator_quota_without_allocating_it() {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("iao-server-quota-{nonce}"));
+        let store = ShardStore::open(&path, 1_073_741_824);
+        assert!(store.is_ok());
+        fs::remove_dir_all(path).unwrap();
+    }
+}
