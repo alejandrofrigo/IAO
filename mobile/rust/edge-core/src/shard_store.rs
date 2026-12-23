@@ -8,6 +8,9 @@ use std::{
     sync::Mutex,
 };
 
+#[cfg(feature = "server-node")]
+pub const MAX_DEVICE_STORAGE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+#[cfg(not(feature = "server-node"))]
 pub const MAX_DEVICE_STORAGE_BYTES: u64 = 500_000;
 
 // The node is a single process, but each request opens its own ShardStore.
