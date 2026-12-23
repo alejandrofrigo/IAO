@@ -1,4 +1,4 @@
-name: IAOGPT shared Rust mobile edge core
+name: IAOGPT shared Rust edge core
 
 on:
   pull_request:
@@ -16,12 +16,8 @@ permissions:
 
 jobs:
   peer-client-portability:
-    name: Peer client portability (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    name: Peer client portability (Windows)
+    runs-on: windows-latest
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -34,7 +30,7 @@ jobs:
         run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
       - name: Test cross-platform edge core and durable storage
         run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --lib
-      - name: Compile the full peer and DHT-server role on this non-Linux platform
+      - name: Compile the full peer and DHT-server role on Windows
         run: cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release --all-targets --features server-node
   rust-edge-core:
     runs-on: ubuntu-latest

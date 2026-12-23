@@ -1,0 +1,24 @@
+[Unit]
+Description=IAOGPT independent persistent libp2p peer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=iaogpt
+Group=iaogpt
+EnvironmentFile=/etc/iaogpt/peer.env
+ExecStart=/usr/local/bin/iaogpt-edge-node
+Restart=on-failure
+RestartSec=5
+StateDirectory=iaogpt-edge
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/iaogpt-edge
+ReadOnlyPaths=/etc/iaogpt
+
+[Install]
+WantedBy=multi-user.target

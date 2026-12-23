@@ -8,6 +8,9 @@ use std::{
     sync::Mutex,
 };
 
+#[cfg(feature = "server-node")]
+pub const MAX_DEVICE_STORAGE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+#[cfg(not(feature = "server-node"))]
 pub const MAX_DEVICE_STORAGE_BYTES: u64 = 500_000;
 
 // The node is a single process, but each request opens its own ShardStore.
@@ -430,9 +433,30 @@ mod tests {
             Err(StoreError::Invalid)
         ));
         assert!(matches!(
-            ShardStore::open(&dir, 500_001),
+            ShardStore::open(&dir, MAX_DEVICE_STORAGE_BYTES + 1),
             Err(StoreError::Quota)
         ));
         let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(all(test, feature = "server-node"))]
+mod standalone_server_quota_tests {
+    use super::ShardStore;
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    #[test]
+    fn server_node_accepts_a_gigabyte_operator_quota_without_allocating_it() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("iao-server-quota-{nonce}"));
+        let store = ShardStore::open(&path, 1_073_741_824);
+        assert!(store.is_ok());
+        fs::remove_dir_all(path).unwrap();
     }
 }

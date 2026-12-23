@@ -17,6 +17,11 @@ pub use self_certifying::{
 };
 
 /// Hard protocol limits shared by digital edge clients and federation peers.
+// Mobile clients retain the conservative device quota. Independently
+// operated server peers may offer a larger, explicit durable-storage quota.
+#[cfg(feature = "server-node")]
+pub const MAX_DEVICE_STORAGE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+#[cfg(not(feature = "server-node"))]
 pub const MAX_DEVICE_STORAGE_BYTES: u64 = 500_000;
 pub const MAX_FRAME_BYTES: usize = 1_048_576;
 
@@ -309,6 +314,7 @@ mod tests {
         ));
     }
 
+    #[cfg(not(feature = "server-node"))]
     #[test]
     fn storage_limit_is_decimal_half_megabyte() {
         assert_eq!(
@@ -323,5 +329,22 @@ mod tests {
             reserve_storage_bytes(0, 500_001, 600_000),
             Err(EdgeCoreError::StorageOfferExceeded)
         ));
+    }
+}
+
+#[cfg(test)]
+mod peer_storage_quota_tests {
+    #[cfg(feature = "server-node")]
+    #[test]
+    fn standalone_server_peer_supports_operator_selected_durable_storage() {
+        assert!(super::MAX_DEVICE_STORAGE_BYTES >= 1_073_741_824);
+        assert!(super::reserve_storage_bytes(0, 1_073_741_824, 1_073_741_824).is_ok());
+    }
+
+    #[cfg(not(feature = "server-node"))]
+    #[test]
+    fn mobile_device_quota_remains_conservative() {
+        assert_eq!(super::MAX_DEVICE_STORAGE_BYTES, 500_000);
+        assert!(super::reserve_storage_bytes(0, 500_001, 500_001).is_err());
     }
 }
