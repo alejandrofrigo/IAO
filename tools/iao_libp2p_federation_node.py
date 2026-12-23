@@ -22,6 +22,7 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
 from omega.sovereign_epistemic_engine import SovereignEpistemicEngine  # noqa: E402
+from omega.sovereign_digital_brain import SovereignDigitalBrain  # noqa: E402
 
 
 def _safe_epistemic_status(engine):
@@ -209,6 +210,10 @@ async def _run():
     evidence_inbox = FederationEvidenceInbox(state_root / "federation" / "evidence-inbox.sqlite3")
     epistemic_engine = SovereignEpistemicEngine(
         state_root / "federation" / "epistemic-ledger.sqlite3",
+    )
+    digital_brain = SovereignDigitalBrain(
+        state_root / "federation" / "digital-brain.sqlite3",
+        epistemic=epistemic_engine,
     )
     sovereign_ledger = SovereignPeerLedger(
         state_root / "federation" / "sovereign-peer-ledger.sqlite3",
@@ -582,7 +587,7 @@ async def _run():
                         # Record the authenticated bilateral admission as a local
                         # epistemic observation. This does not grant new capabilities.
                         try:
-                            epistemic_engine.observe(
+                            digital_brain.perceive(
                                 f"Peer {peer_text} completed bilateral signed admission",
                                 {
                                     "source_id": peer_text,
@@ -978,6 +983,7 @@ async def _run():
                         "local_consent_gate": bool(CONSENT),
                     },
                     "epistemic_engine": _safe_epistemic_status(epistemic_engine),
+                    "sovereign_digital_brain": _safe_epistemic_status(digital_brain),
                     "protocol_verified_peers": len(verified),
                     "iaogpt_dht_members": sum(
                         1 for peer in verified.values() if peer.get("iaogpt_dht_member")
