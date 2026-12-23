@@ -3,12 +3,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_federation_transport_is_opt_in_and_requires_redundant_secure_relays():
+def test_federation_transport_allows_relay_free_first_contact():
     source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
-    assert 'TWO_SECURE_SIGNALING_RELAYS_REQUIRED' in source
-    assert '/^wss:\\/\\//' in source
-    assert 'new RTCPeerConnection' in source
-    assert 'createDataChannel("iaogpt-v1"' in source
+    assert "WebSocket relays are optional signaling helpers" in source
+    assert 'if (signalingUrls.length && (!roomId || typeof roomId !== "string"))' in source
+    assert "manualFirstContactAvailable: true" in source
+    assert "createDataChannel(\"iaogpt-v1\"" in source
     assert "seenSignals.has(msg.signalId)" in source
     assert "msg.body.origin !== peerId" in source
 
@@ -29,7 +29,6 @@ def test_federation_state_contract_keeps_host_requirement_explicit():
     assert 'at-least-once' in doc
 
 
-
 def test_federation_rejects_data_and_ack_before_signed_peer_handshake():
     source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     assert source.count("bindChannel(peerId, channel) {") == 1
@@ -38,6 +37,7 @@ def test_federation_rejects_data_and_ack_before_signed_peer_handshake():
     assert 'msg.body.protocol !== "iaogpt-federation-v1"' in source
     assert 'typeof msg.body.challenge !== "string"' in source
     assert "this.authenticatedPeers.add(peerId)" in source
+
 
 def test_duplicate_delivery_uses_atomic_persistent_claim():
     source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
