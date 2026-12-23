@@ -1342,6 +1342,20 @@ async fn run_swarm(
     };
 
     let local_peer_id = PeerId::from_str(&peer_id).expect("local swarm peer id must be valid");
+    // An operator may pin the externally reachable TCP or QUIC address after
+    // the first start reveals this peer ID. Add it as an advertised candidate;
+    // reachability is still established by real inbound probes, never assumed.
+    if let Ok(configured) = std::env::var("IAO_P2P_PUBLIC_MULTIADDR") {
+        if let Ok(address) = Multiaddr::from_str(&configured) {
+            if let Some(canonical) = authenticated_peer_address(&address, &local_peer_id) {
+                if is_persistable_bootstrap_address(&canonical) {
+                    if let Ok(external) = Multiaddr::from_str(&canonical) {
+                        swarm.add_external_address(external);
+                    }
+                }
+            }
+        }
+    }
     let mut bootstrap_addresses = cached_bootstrap;
     // No third-party bootstrap endpoint is hard-coded or required.
     // First contact comes from an operator-supplied multiaddress, local mDNS,
