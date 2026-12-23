@@ -121,7 +121,6 @@ def make_replication_stream_handler(
     peer_ledger: Any, *, consent: bool = False,
 ):
     """Create the inbound handler; no data is stored before E2E verification."""
-    from omega.federation_crypto import open_message
     from omega.libp2p_federation import _read_frame, _write_frame
 
     local_peer_id = str(host.get_id())
