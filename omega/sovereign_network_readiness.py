@@ -37,6 +37,15 @@ def build_network_capability_contract(observation: dict[str, Any]) -> dict[str, 
     consent = observation.get("local_consent_enabled") is True
     storage = observation.get("edge_replication_enabled") is True
 
+    interop_manifest = observation.get("interop_manifest")
+    interop_negotiations = _count(observation.get("interop_negotiations_verified_this_cycle"))
+    interop_ready = (
+        isinstance(interop_manifest, dict)
+        and interop_manifest.get("schema") == "IAOGPT_INTEROP_CAPABILITIES_V1"
+        and bool(interop_manifest.get("protocols"))
+        and bool(interop_manifest.get("media_types"))
+    )
+
     capabilities = {
         "open_network_discovery": _capability(
             "OBSERVED" if discovered else "NOT_OBSERVED",
@@ -71,6 +80,15 @@ def build_network_capability_contract(observation: dict[str, Any]) -> dict[str, 
              "recovered_shards_persisted_this_cycle": recovered},
             None if source_loss_proofs and recovered
             else "REQUIRES_INDEPENDENT_OPERATOR_PROOF_AND_RECOVERED_PERSISTED_SHARD",
+        ),
+        "cross_platform_protocol_interoperability": _capability(
+            "NEGOTIATION_OBSERVED" if interop_negotiations else "LOCAL_ADAPTERS_AVAILABLE" if interop_ready else "NOT_CONFIGURED",
+            {"local_adapter_manifest": interop_ready,
+             "verified_remote_negotiations_this_cycle": interop_negotiations,
+             "protocols": interop_manifest.get("protocols", []) if interop_ready else [],
+             "transports": interop_manifest.get("transports", []) if interop_ready else [],
+             "media_types": interop_manifest.get("media_types", []) if interop_ready else []},
+            None if interop_negotiations else "REMOTE_PROTOCOL_NEGOTIATION_NOT_OBSERVED",
         ),
         "worldwide_decentralized_mesh": _capability(
             "NOT_PROVEN",

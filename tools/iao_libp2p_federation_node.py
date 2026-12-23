@@ -30,6 +30,10 @@ from omega.federation_replication_transport import (  # noqa: E402
     register_replication_protocol, run_replication_transport_cycle,
 )
 from omega.sovereign_network_readiness import build_network_capability_contract  # noqa: E402
+from omega.interoperability import (  # noqa: E402
+    DEFAULT_REGISTRY as INTEROP_REGISTRY, build_capability_manifest,
+    register_interoperability_protocol,
+)
 
 
 def _safe_epistemic_status(engine):
@@ -364,6 +368,9 @@ async def _run():
     # discovery candidate is admitted by this registration alone.
     register_sovereign_protocol(
         host, app_key, sovereign_ledger, capabilities, consent=CONSENT,
+    )
+    register_interoperability_protocol(
+        host, app_key, INTEROP_REGISTRY, consent=CONSENT,
     )
     register_replication_protocol(
         host, app_key, encryption_key, replication_journal, sovereign_ledger,
@@ -1063,6 +1070,11 @@ async def _run():
                         "acknowledgement_policy": "REMOTE_ED25519_SIGNATURE_REQUIRED",
                         "requires_live_bilateral_consent": True,
                     },
+                    "interoperability": {
+                        "capability_manifest": build_capability_manifest(INTEROP_REGISTRY),
+                        "network_negotiation_verified_this_cycle": 0,
+                        "status": "LOCAL_ADAPTERS_AVAILABLE_REMOTE_NEGOTIATION_NOT_YET_PROVEN",
+                    },
                     "sovereign_transport": {
                         "protocol": SOVEREIGN_PROTOCOL_ID,
                         "ledger_database": str(state_root / "federation" / "sovereign-peer-ledger.sqlite3"),
@@ -1183,6 +1195,8 @@ async def _run():
                         "local_consent_enabled": bool(CONSENT),
                         "recovered_shards_persisted_this_cycle": recovery_cycle.get("recovered_shards_persisted", 0),
                         "verified_source_loss_proofs": source_loss_proof_gate.get("verified", 0),
+                        "interop_manifest": build_capability_manifest(INTEROP_REGISTRY),
+                        "interop_negotiations_verified_this_cycle": 0,
                     }),
                     "local_reasoning_available": local_reasoning_available,
                     "reasoning_exchange_verified": False,
