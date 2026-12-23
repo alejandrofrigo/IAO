@@ -1,4 +1,4 @@
-""""Local-first sovereign digital brain kernel for IAOGPT.
+"""Local-first sovereign digital brain kernel for IAOGPT.
 
 The brain composes node-local epistemic memory with a bounded proposal ledger.
 It never executes proposals, grants capabilities, enrolls peers, or requires a
