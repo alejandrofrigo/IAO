@@ -1,0 +1,51 @@
+{
+  "decision": "PROPOSAL_ONLY_REQUIRES_CODE_REVIEW_AND_CI",
+  "fingerprint": "68ed1caa987103586fa5b522db140b63b591cb0181f2e211ec2e8f59dd1b3fea",
+  "metrics": {
+    "attempted": 7,
+    "authenticated": 0,
+    "connected": 1,
+    "discovered": 71,
+    "failures": 7,
+    "persisted": 71,
+    "unsupported": 543
+  },
+  "proposals": [
+    {
+      "evidence": "71 routing candidates were observed but no authenticated connection was recorded.",
+      "key": "discovered-peer-authentication",
+      "priority": "P1",
+      "recommended_change": "Add per-address dial outcomes, protocol negotiation diagnostics, and signed identity binding tests.",
+      "title": "Improve authenticated connection qualification"
+    },
+    {
+      "evidence": "Observed 7 connection probe failures and 543 unsupported addresses.",
+      "key": "transport-failure-classification",
+      "priority": "P1",
+      "recommended_change": "Classify failures by transport and network condition; retain bounded, privacy-safe diagnostic evidence.",
+      "title": "Improve transport failure classification"
+    },
+    {
+      "evidence": "The source evidence does not verify remote replication receipts or source-loss recovery.",
+      "key": "independent-replication-receipts",
+      "priority": "P2",
+      "recommended_change": "Add independent-peer storage receipt verification and a separate source-offline recovery qualification.",
+      "title": "Qualify persistent replication receipts"
+    }
+  ],
+  "safety_boundary": {
+    "capabilities_granted": false,
+    "peer_enrollment_performed": false,
+    "pull_request_created": false,
+    "remote_code_executed": false,
+    "source_code_modified": false,
+    "worldwide_autonomy_proven": false
+  },
+  "schema": "iaogpt.evidence-driven-improvement-proposal.v1",
+  "source": {
+    "commit_sha": "47c8ce74b536deb591fb8bb38ebb509f77cbde57",
+    "conclusion": "success",
+    "run_id": "51428031173",
+    "workflow": "IAOGPT public P2P discovery evidence"
+  }
+}
