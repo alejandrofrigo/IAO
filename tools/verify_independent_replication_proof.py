@@ -16,7 +16,7 @@ from typing import Any
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-DOMAIN = b"IAOGPT_INDEPENDENT_REPLICATION_ATTESTATION_V1\\0"
+DOMAIN = b"IAOGPT_INDEPENDENT_REPLICATION_ATTESTATION_V1\0"
 HEX_64 = re.compile(r"^[0-9a-f]{64}$")
 REQUIRED_EVENTS = {
     "source": "source_unavailable",
@@ -37,7 +37,7 @@ def _libp2p_peer_id_from_ed25519_public_key(public_key: bytes) -> str:
     """Derive the identity-multihash PeerID used by libp2p Ed25519 keys."""
     if not isinstance(public_key, bytes) or len(public_key) != 32:
         _fail("ATTESTATION_PUBLIC_KEY_INVALID")
-    protobuf_key = b"\\x08\\x01\\x12\\x20" + public_key
+    protobuf_key = b"\x08\x01\x12\x20" + public_key
     multihash = b"\\x00" + bytes([len(protobuf_key)]) + protobuf_key
     leading_zeroes = len(multihash) - len(multihash.lstrip(b"\\x00"))
     number = int.from_bytes(multihash, "big")
