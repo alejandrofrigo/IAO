@@ -371,6 +371,39 @@ class SovereignAutonomy:
         return {**proposal, "validation_suites": validation_suites,
                 "source_changes": "NOT_APPLIED", "execution": "DENIED"}
 
+    def stage_improvement(self, stager: Any, change_payload: dict[str, Any]) -> dict[str, Any]:
+        """Stage a gated code change in a quarantine workspace; never deploy it."""
+        stage = getattr(stager, "stage", None)
+        if not callable(stage):
+            raise SovereignAutonomyError("REPAIR_STAGER_REQUIRED")
+        result = stage(change_payload)
+        if not isinstance(result, dict) or result.get("status") != "STAGED_NOT_DEPLOYED":
+            raise SovereignAutonomyError("IMPROVEMENT_STAGE_CONTRACT_INVALID")
+        self._audit("self_improvement", "STAGED_NOT_DEPLOYED", {
+            "repair_id": result.get("repair_id"),
+            "files": len(result.get("files", [])),
+        })
+        return {**result, "execution": "DENIED", "deployment": "DISABLED"}
+
+    def validate_improvement(self, *, source_root: str | Path,
+                             repair_workspace: str | Path, repair_id: str,
+                             state_dir: str | Path, image: str,
+                             suite: str = "tests", timeout: int = 900) -> dict[str, Any]:
+        """Run the existing no-network isolated repair suite and preserve its signed receipt."""
+        from tools.isolated_repair_executor import run_isolated_suite
+        result = run_isolated_suite(
+            source_root=source_root, repair_workspace=repair_workspace,
+            repair_id=repair_id, state_dir=state_dir, image=image,
+            suite=suite, timeout=timeout,
+        )
+        self._audit("self_improvement", "ISOLATED_TESTS_PASSED", {
+            "manifest_digest": result.get("manifest_digest"),
+            "result_digest": result.get("result_digest"),
+            "signed_receipt": result.get("signed_receipt"),
+        })
+        return {**result, "deployment": "DISABLED",
+                "federated_promotion": "REQUIRES_INDEPENDENT_PEER_ATTESTATIONS"}
+
     def discover_and_expand(self, *, state_dir: str | Path,
                             federation_node: Any | None = None) -> dict[str, Any]:
         """Run one explicit discovery cycle and, if supplied, bilateral admission.
