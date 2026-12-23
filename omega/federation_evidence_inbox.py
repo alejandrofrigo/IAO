@@ -14,6 +14,7 @@ from typing import Any
 
 MAX_PEERS_PER_BATCH = 32
 MAX_ADDRESSES = 16
+MAX_SOURCES = 8
 RETRY_BASE_SECONDS = 60
 RETRY_MAX_SECONDS = 6 * 60 * 60
 
@@ -41,6 +42,13 @@ class FederationEvidenceInbox:
                 verified_at REAL,
                 attestation_json TEXT
             )""")
+            columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(peer_evidence)")
+            }
+            if "sources_json" not in columns:
+                db.execute(
+                    "ALTER TABLE peer_evidence ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'"
+                )
             db.execute("CREATE INDEX IF NOT EXISTS peer_evidence_queue "
                        "ON peer_evidence(status, next_attempt_at, last_seen)")
 
@@ -68,7 +76,12 @@ class FederationEvidenceInbox:
         return peer_id, clean, source
 
     def observe(self, records: list[dict[str, Any]], *, now: float | None = None) -> int:
-        """Persist new/updated observations without downgrading verified peers."""
+        """Merge bounded address and source evidence without downgrading peers.
+
+        Independent discovery paths may observe the same PeerID. Preserve their
+        distinct addresses and provenance instead of letting the newest source
+        erase earlier routes. This remains candidate evidence, never admission.
+        """
         if not isinstance(records, list):
             raise ValueError("FEDERATION_EVIDENCE_BATCH_INVALID")
         current = time.time() if now is None else float(now)
@@ -79,13 +92,47 @@ class FederationEvidenceInbox:
                     peer_id, addresses, source = self._validate_record(record)
                 except ValueError:
                     continue
+                existing = db.execute(
+                    "SELECT addresses_json, source, sources_json FROM peer_evidence WHERE peer_id=?",
+                    (peer_id,),
+                ).fetchone()
+                merged_addresses = set(addresses)
+                merged_sources = {source}
+                if existing is not None:
+                    try:
+                        previous_addresses = json.loads(existing["addresses_json"])
+                        if isinstance(previous_addresses, list):
+                            merged_addresses.update(
+                                item for item in previous_addresses
+                                if isinstance(item, str) and item.startswith("/")
+                                and len(item) <= 512
+                            )
+                    except (TypeError, ValueError):
+                        pass
+                    try:
+                        previous_sources = json.loads(existing["sources_json"] or "[]")
+                        if isinstance(previous_sources, list):
+                            merged_sources.update(
+                                item for item in previous_sources
+                                if isinstance(item, str) and 1 <= len(item) <= 80
+                            )
+                    except (TypeError, ValueError):
+                        pass
+                    legacy_source = existing["source"]
+                    if isinstance(legacy_source, str) and 1 <= len(legacy_source) <= 80:
+                        merged_sources.add(legacy_source)
+                bounded_addresses = sorted(merged_addresses)[:MAX_ADDRESSES]
+                bounded_sources = sorted(merged_sources)[:MAX_SOURCES]
                 db.execute("""INSERT INTO peer_evidence
-                    (peer_id, addresses_json, source, first_seen, last_seen, status)
-                    VALUES (?, ?, ?, ?, ?, 'DISCOVERED_UNVERIFIED')
+                    (peer_id, addresses_json, source, sources_json, first_seen, last_seen, status)
+                    VALUES (?, ?, ?, ?, ?, ?, 'DISCOVERED_UNVERIFIED')
                     ON CONFLICT(peer_id) DO UPDATE SET
                     addresses_json=excluded.addresses_json,
-                    source=excluded.source, last_seen=excluded.last_seen""",
-                    (peer_id, json.dumps(addresses), source, current, current))
+                    source=excluded.source,
+                    sources_json=excluded.sources_json,
+                    last_seen=excluded.last_seen""",
+                    (peer_id, json.dumps(bounded_addresses),
+                     source, json.dumps(bounded_sources), current, current))
                 observed += 1
         return observed
 
@@ -100,7 +147,7 @@ class FederationEvidenceInbox:
                 next_attempt_at=?, claimed_at=NULL, last_error='ATTEMPT_LEASE_EXPIRED'
                 WHERE status='ATTEMPTING' AND claimed_at < ?""",
                 (current, current - max(30, min(int(lease_seconds), 900))))
-            rows = db.execute("""SELECT peer_id, addresses_json, source, attempts
+            rows = db.execute("""SELECT peer_id, addresses_json, source, sources_json, attempts
                 FROM peer_evidence
                 WHERE status IN ('DISCOVERED_UNVERIFIED', 'RETRYABLE_FAILURE', 'PROTOCOL_VERIFIED')
                   AND next_attempt_at <= ?
@@ -113,10 +160,22 @@ class FederationEvidenceInbox:
                     WHERE peer_id=? AND status IN ('DISCOVERED_UNVERIFIED', 'RETRYABLE_FAILURE', 'PROTOCOL_VERIFIED')""",
                     (current, current, row["peer_id"])).rowcount
                 if changed:
+                    try:
+                        sources = json.loads(row["sources_json"] or "[]")
+                    except (TypeError, ValueError):
+                        sources = []
+                    if not isinstance(sources, list):
+                        sources = []
+                    if row["source"] not in sources:
+                        sources.append(row["source"])
                     claimed.append({
                         "peer_id": row["peer_id"],
                         "multiaddrs": json.loads(row["addresses_json"]),
                         "source": row["source"],
+                        "sources": sorted({
+                            item for item in sources
+                            if isinstance(item, str) and 1 <= len(item) <= 80
+                        })[:MAX_SOURCES],
                         "attempts": row["attempts"] + 1,
                     })
             return claimed
