@@ -115,7 +115,7 @@ def _load_or_create_identity(path, create_identity_from_seed, load_identity, sav
 
 def _state_dir() -> Path:
     configured = os.environ.get("IAO_STATE_DIR")
-    return Path(configured).expanduser() / "federation" / "libp2p" if configured else ROOT / ".state" / "federation" / "libp2p"
+    return Path(configured).expanduser() / "federation" / "libp2p" if configured else Path.home() / ".iao" / "federation" / "libp2p"
 
 
 def resolve_dnsaddr_bootstrap_addresses(values: Any, *, resolver=None, max_depth: int = 4) -> list[str]:
