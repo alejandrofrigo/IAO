@@ -105,7 +105,10 @@ class SovereignAutonomy:
         self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.node_id = _peer_id(node_id) if node_id is not None else None
         self.private_key = private_key
-        self.trusted_peer_keys = dict(trusted_peer_keys or {})
+        self.trusted_peer_keys = {}
+        if private_key is not None and not isinstance(private_key, Ed25519PrivateKey):
+            raise SovereignAutonomyError("LOCAL_SIGNING_KEY_INVALID")
+        self.set_trusted_peer_keys(trusted_peer_keys or {})
         with closing(self._connect()) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS replicated_memory_events (
                 origin_peer TEXT NOT NULL,
@@ -133,6 +136,37 @@ class SovereignAutonomy:
         db.execute("PRAGMA synchronous=FULL")
         return db
 
+    def set_trusted_peer_keys(self, trusted_peer_keys: dict[str, str]) -> dict[str, Any]:
+        """Install this node's locally administered peer-key pins; no remote lookup."""
+        if not isinstance(trusted_peer_keys, dict) or len(trusted_peer_keys) > 500:
+            raise SovereignAutonomyError("TRUSTED_PEER_KEY_SET_INVALID")
+        validated: dict[str, str] = {}
+        for peer, public_hex in trusted_peer_keys.items():
+            peer = _peer_id(peer)
+            if peer == self.node_id or not isinstance(public_hex, str) or len(public_hex) != 64:
+                raise SovereignAutonomyError("TRUSTED_PEER_KEY_INVALID")
+            try:
+                if len(bytes.fromhex(public_hex)) != 32:
+                    raise ValueError
+            except ValueError as exc:
+                raise SovereignAutonomyError("TRUSTED_PEER_KEY_INVALID") from exc
+            validated[peer] = public_hex.lower()
+        self.trusted_peer_keys = validated
+        return {"trusted_peer_count": len(validated), "trust_source": "NODE_LOCAL_CONFIGURATION"}
+
+    def configure_identity(self, node_id: str, private_key: Ed25519PrivateKey,
+                           trusted_peer_keys: dict[str, str]) -> dict[str, Any]:
+        """Attach an existing node key and local trust pins without generating keys."""
+        peer = _peer_id(node_id)
+        if not isinstance(private_key, Ed25519PrivateKey):
+            raise SovereignAutonomyError("LOCAL_SIGNING_KEY_INVALID")
+        if peer in trusted_peer_keys:
+            raise SovereignAutonomyError("SELF_TRUST_ENTRY_REFUSED")
+        self.node_id = peer
+        self.private_key = private_key
+        trust = self.set_trusted_peer_keys(trusted_peer_keys)
+        return {"node_id": peer, **trust, "identity_created": False}
+
     def _signing_identity(self) -> tuple[str, Ed25519PrivateKey]:
         if self.private_key is None or self.node_id is None:
             raise SovereignAutonomyError("LOCAL_SIGNING_IDENTITY_NOT_CONFIGURED")
@@ -142,7 +176,8 @@ class SovereignAutonomy:
                              relative_paths: list[str]) -> dict[str, Any]:
         """Create a signed, hash-verified software bundle; never install it."""
         peer_id, key = self._signing_identity()
-        if not isinstance(relative_paths, list) or not 1 <= len(relative_paths) <= MAX_REPLICA_FILES:
+        if (not isinstance(relative_paths, list) or not 1 <= len(relative_paths) <= MAX_REPLICA_FILES
+                or any(not isinstance(item, str) for item in relative_paths)):
             raise SovereignAutonomyError("REPLICA_FILE_LIST_INVALID")
         root = Path(source_root).resolve(strict=True)
         files: dict[str, dict[str, str]] = {}
