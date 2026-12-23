@@ -1,0 +1,41 @@
+{
+  "timestamp": "2026-10-23T22:13:59.855731+00:00",
+  "origin": "omega.net.probe_https",
+  "state": "DIRECT_INTERNET_CONNECTED",
+  "probes": [
+    {
+      "host": "pypi.org",
+      "port": 443,
+      "timestamp": "2026-10-23T22:13:56.214912+00:00",
+      "dns": "OK",
+      "address": "151.101.128.223",
+      "scope": "external",
+      "tls": {
+        "version": "TLSv1.3",
+        "verified": true
+      },
+      "http_status": 200,
+      "latency_ms": 1730.23,
+      "error_class": null,
+      "error": null,
+      "verdict": "DIRECT_INTERNET_CONNECTED"
+    },
+    {
+      "host": "example.com",
+      "port": 443,
+      "timestamp": "2026-10-23T22:13:57.949602+00:00",
+      "dns": "OK",
+      "address": "104.20.23.154",
+      "scope": "external",
+      "tls": {
+        "version": "TLSv1.3",
+        "verified": true
+      },
+      "http_status": 200,
+      "latency_ms": 1898.96,
+      "error_class": null,
+      "error": null,
+      "verdict": "DIRECT_INTERNET_CONNECTED"
+    }
+  ]
+}

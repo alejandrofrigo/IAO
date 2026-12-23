@@ -1,0 +1,72 @@
+name: IAOGPT shared Rust mobile edge core
+
+on:
+  pull_request:
+    paths:
+      - "mobile/rust/edge-core/**"
+      - ".github/workflows/rust-mobile-edge-core.yml"
+  push:
+    branches: [main, 'feat/**']
+    paths:
+      - "mobile/rust/edge-core/**"
+      - ".github/workflows/rust-mobile-edge-core.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  peer-client-portability:
+    name: Peer client portability (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@4305c38b25d97ef35a8ad1f985ccf2d2242004f2
+      - name: Verify committed Rust formatting
+        run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
+      - name: Test cross-platform edge core and durable storage
+        run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --lib
+      - name: Compile the full peer and DHT-server role on this non-Linux platform
+        run: cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release --all-targets --features server-node
+  rust-edge-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@4305c38b25d97ef35a8ad1f985ccf2d2242004f2
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+        with:
+          workspaces: mobile/rust/edge-core
+      - name: Verify committed Rust formatting
+        run: cargo fmt --manifest-path mobile/rust/edge-core/Cargo.toml -- --check
+      - name: Test durable DHT expiry, bounds, corruption rejection and crash recovery
+        run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets dht_record_store
+      - name: Qualify two independent libp2p Swarms, signed shard receipt, peer restart and origin-loss recovery
+        run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --test two_peer_replica_recovery -- --nocapture
+      - name: Compile independent public-peer qualification client
+        run: cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release --bin iaogpt-peer-qualification
+      - name: Test shared FFI protocol, quota, authenticated receipt identity and Swarm lifecycle
+        run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets
+      - name: Check release library
+        run: cargo check --manifest-path mobile/rust/edge-core/Cargo.toml --release
+      - name: Build standalone server node daemon
+        run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --release --features server-node --bin iaogpt-edge-node
+      - name: Test standalone DHT server and Circuit Relay v2 role
+        run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --all-targets --features server-node
+      - name: Gate CI on provider recovery and DHT rediscovery after peer restart
+        run: cargo test --manifest-path mobile/rust/edge-core/Cargo.toml --features server-node three_swarms_recover_from_a_surviving_replica_after_peer_loss_over_loopback -- --nocapture
+      - name: Build UniFFI host library
+        run: cargo build --manifest-path mobile/rust/edge-core/Cargo.toml --lib

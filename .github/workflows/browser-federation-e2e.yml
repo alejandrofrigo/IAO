@@ -1,0 +1,40 @@
+name: IAOGPT browser federation A-B E2E
+
+on:
+  push:
+    branches:
+      - feat/browser-federation-e2e-recovery
+  pull_request:
+    paths:
+      - "web/hostless-federation.js"
+      - "tests/browser-federation-e2e.mjs"
+      - ".github/workflows/browser-federation-e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chromium-ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install browser test dependencies
+        run: npm install --no-save playwright ws
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Create ephemeral test TLS certificate
+        run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/iao-test-key.pem -out /tmp/iao-test-cert.pem -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" -days 1
+      - name: Run isolated browser A-B federation test
+        run: node tests/browser-federation-e2e.mjs
+      - name: Upload independent peer logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-browser-ab-evidence
+          path: artifacts/browser-ab/
+          if-no-files-found: warn

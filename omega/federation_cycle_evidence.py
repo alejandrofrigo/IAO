@@ -1,0 +1,109 @@
+"""Strict per-cycle evidence gates for sovereign federation claims."""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+
+def evaluate_federation_cycle_evidence(
+    *,
+    ledger_path: str | Path,
+    replication_db_path: str | Path | None,
+    connected_peer_ids: list[str],
+    cycle_timestamp: int,
+) -> dict[str, Any]:
+    """Persist live-connection observations and return fail-closed gate states."""
+    ledger = Path(ledger_path)
+    active = sorted({item for item in connected_peer_ids if isinstance(item, str) and item})
+    admitted: set[str] = set()
+    receipt_peers: set[str] = set()
+    persistent: set[str] = set()
+    recovery_proofs = 0
+    if ledger.is_file():
+        with sqlite3.connect(ledger) as db:
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS connection_observations (
+                    peer_id TEXT NOT NULL, observed_at INTEGER NOT NULL,
+                    PRIMARY KEY(peer_id, observed_at)
+                )"""
+            )
+            db.executemany(
+                "INSERT OR IGNORE INTO connection_observations(peer_id, observed_at) VALUES (?, ?)",
+                [(peer, cycle_timestamp) for peer in active],
+            )
+            admitted = {
+                str(row[0]) for row in db.execute(
+                    "SELECT peer_id FROM admissions WHERE status='ADMITTED_SCOPED' AND expires_at>?",
+                    (cycle_timestamp,),
+                ).fetchall()
+            }
+            receipt_peers = {
+                str(row[0]) for row in db.execute(
+                    "SELECT DISTINCT peer_id FROM admission_receipts"
+                ).fetchall()
+            }
+            observed_repeatedly = {
+                str(row[0]) for row in db.execute(
+                    """SELECT peer_id FROM connection_observations
+                       WHERE observed_at<=? GROUP BY peer_id
+                       HAVING COUNT(*)>=2 AND MAX(observed_at)-MIN(observed_at)>=60""",
+                    (cycle_timestamp,),
+                ).fetchall()
+            }
+            persistent = set(active) & admitted & receipt_peers & observed_repeatedly
+            from omega.independent_peer_recovery import count_verified_recovery_proofs
+            recovery_proofs = count_verified_recovery_proofs(ledger, now=cycle_timestamp)
+
+    remote_replicas: set[str] = set()
+    if replication_db_path is not None and Path(replication_db_path).is_file():
+        with sqlite3.connect(replication_db_path) as db:
+            remote_replicas = {
+                str(row[0]) for row in db.execute(
+                    "SELECT DISTINCT peer_id FROM replica_receipts"
+                ).fetchall() if row[0]
+            }
+
+    gates = {
+        "persistent_connections": {
+            "status": "PASS" if persistent else "BLOCKED",
+            "verified_peers": len(persistent),
+            "required_observation": "same admitted peer active in two cycles at least 60 seconds apart",
+        },
+        "signed_bilateral_consent": {
+            "status": "PASS" if admitted & receipt_peers else "BLOCKED",
+            "admitted_peers": len(admitted),
+            "peers_with_verified_remote_receipts": len(admitted & receipt_peers),
+        },
+        "remote_replication": {
+            "status": "PASS" if remote_replicas else "BLOCKED",
+            "independent_replica_peers": len(remote_replicas),
+            "evidence": "durable signature-verified remote replica receipts",
+        },
+        "independent_recovery": {
+            "status": "PASS" if recovery_proofs else "BLOCKED",
+            "verified_source_loss_recoveries": recovery_proofs,
+            "reason": (
+                "SIGNED_INDEPENDENT_RECOVERY_PROOF_RECORDED"
+                if recovery_proofs else "SIGNED_INDEPENDENT_SOURCE_LOSS_PROOF_NOT_OBSERVED"
+            ),
+        },
+    }
+    passed = all(item["status"] == "PASS" for item in gates.values())
+    return {
+        "schema": "IAOGPT_FEDERATION_CYCLE_EVIDENCE_V2",
+        "cycle_timestamp": cycle_timestamp,
+        "status": "PASS" if passed else "BLOCKED",
+        "production_gate": passed,
+        "discovery_is_membership": False,
+        "active_transport_connections": len(active),
+        "bilaterally_admitted_peers": len(admitted),
+        "gates": gates,
+        "missing_evidence": [name for name, item in gates.items() if item["status"] != "PASS"],
+        "evidence_boundary": (
+            "Only live connections, unexpired local admissions, persisted verified consent "
+            "receipts, remote replica receipts, and requester-verified signed recovery proofs "
+            "count. A recovery proof binds an independently admitted responder, source peer, "
+            "manifest, shard digest, nonce, signature, and returned bytes."
+        ),
+    }

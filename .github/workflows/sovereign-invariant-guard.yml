@@ -1,0 +1,41 @@
+name: IAOGPT sovereign invariant guard
+
+on:
+  pull_request:
+    paths:
+      - "docs/ADR-024-sovereign-digital-only-invariant.md"
+      - "scripts/replica_recurring_audit.py"
+      - "tools/check_sovereign_invariant.py"
+      - ".github/workflows/sovereign-invariant-guard.yml"
+  push:
+    branches: [main]
+    paths:
+      - "docs/ADR-024-sovereign-digital-only-invariant.md"
+      - "scripts/replica_recurring_audit.py"
+      - "tools/check_sovereign_invariant.py"
+      - ".github/workflows/sovereign-invariant-guard.yml"
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iaogpt-sovereign-invariant-guard-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  invariant:
+    name: Check sovereign digital-only baseline
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout source for static validation
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify architecture invariant baseline
+        run: python tools/check_sovereign_invariant.py

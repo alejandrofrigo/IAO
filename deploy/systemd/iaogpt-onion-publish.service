@@ -1,0 +1,15 @@
+[Unit]
+Description=Publish the Tor v3 onion hostname to IAOGPT node identity metadata
+After=tor@default.service
+Requires=tor@default.service
+Before=iaogpt-edge-node.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/install -o root -g iao -m 0640 /var/lib/tor/iaogpt/hostname /etc/iaogpt/onion-hostname
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

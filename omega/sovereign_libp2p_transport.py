@@ -1,0 +1,333 @@
+"""Bilateral consent and signed application messages on the live libp2p host.
+
+Each endpoint keeps its own SQLite admission ledger. Transport authentication
+never grants membership. Both peers issue scoped offers and sign acceptance
+before either side records the other as ADMITTED_SCOPED.
+"""
+from __future__ import annotations
+
+import hashlib
+import secrets
+import time
+from typing import Any
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+SOVEREIGN_PROTOCOL_ID = "/iao/sovereign/1.0.0"
+MESSAGE_CAPABILITY = "federation.message"
+
+
+def authorize_consent_offer(offer: dict[str, Any], *,
+                            expected_recipient_peer_id: str,
+                            local_capabilities: list[str]) -> dict[str, Any]:
+    """Accept only an authenticated, unexpired offer within local policy."""
+    from omega.sovereign_peer_cycle import verify_consent_offer
+
+    verified = verify_consent_offer(
+        offer, expected_recipient_peer_id=expected_recipient_peer_id,
+    )
+    allowed = set(local_capabilities) | {MESSAGE_CAPABILITY}
+    requested = set(verified["capabilities"])
+    if not requested.issubset(allowed):
+        raise ValueError("SOVEREIGN_CAPABILITY_POLICY_REJECTED")
+    return verified
+
+
+def _public_hex(key: Ed25519PrivateKey) -> str:
+    return key.public_key().public_bytes_raw().hex()
+
+
+def _assert_identity(document: dict[str, Any], expected_peer_id: str,
+                     expected_public_key: str) -> None:
+    if document.get("sender_peer_id") != expected_peer_id:
+        raise ValueError("SOVEREIGN_TRANSPORT_PEER_BINDING_INVALID")
+    if document.get("sender_public_key") != expected_public_key:
+        raise ValueError("SOVEREIGN_TRANSPORT_KEY_BINDING_INVALID")
+
+
+async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
+                               ledger: Any, capabilities: list[str],
+                               *, consent: bool):
+    from omega.libp2p_federation import (
+        _hello, _peer_text, _read_frame, _verify_document, _write_frame,
+    )
+    from omega.sovereign_peer_cycle import (
+        create_consent_acceptance, create_consent_offer, verify_bilateral_consent,
+    )
+
+    if consent is not True:
+        raise ValueError("SOVEREIGN_LOCAL_CONSENT_REQUIRED")
+    stream = await host.new_stream(peer_id, [SOVEREIGN_PROTOCOL_ID])
+    try:
+        local_peer = _peer_text(host.get_id())
+        remote_peer = _peer_text(peer_id)
+        nonce = secrets.token_hex(32)
+        await _write_frame(stream, _hello(
+            key, local_peer, [MESSAGE_CAPABILITY, *capabilities], nonce, consent=True,
+        ))
+        hello = await _read_frame(stream)
+        remote_transport = _peer_text(stream.muxed_conn.peer_id)
+        remote = _verify_document(
+            hello, expected_peer_id=remote_transport, expected_challenge=nonce,
+        )
+        if remote_transport != remote_peer:
+            raise ValueError("SOVEREIGN_DIALED_PEER_ID_MISMATCH")
+
+        offer = create_consent_offer(
+            key, sender_peer_id=local_peer, recipient_peer_id=remote_peer,
+            capabilities=sorted(set([MESSAGE_CAPABILITY, *capabilities])),
+        )
+        await _write_frame(stream, {"type": "sovereign.admission.offer", "offer": offer})
+        response = await _read_frame(stream)
+        if response.get("type") != "sovereign.admission.response":
+            raise ValueError(str(response.get("code", "SOVEREIGN_ADMISSION_REJECTED")))
+        remote_offer = response.get("offer")
+        remote_acceptance = response.get("acceptance")
+        _assert_identity(offer, local_peer, _public_hex(key))
+        authorize_consent_offer(
+            remote_offer, expected_recipient_peer_id=local_peer,
+            local_capabilities=capabilities,
+        )
+        _assert_identity(remote_offer, remote_peer, remote["public_key"])
+        if remote_offer.get("recipient_peer_id") != local_peer:
+            raise ValueError("SOVEREIGN_REMOTE_OFFER_RECIPIENT_INVALID")
+        if (not isinstance(remote_acceptance, dict)
+                or remote_acceptance.get("responder_public_key") != remote["public_key"]):
+            raise ValueError("SOVEREIGN_ACCEPTANCE_TRANSPORT_KEY_MISMATCH")
+        acceptance = create_consent_acceptance(
+            key, remote_offer, responder_peer_id=local_peer,
+        )
+        verify_bilateral_consent(
+            offer, remote_acceptance, initiator_peer_id=local_peer,
+            responder_peer_id=remote_peer,
+        )
+        ledger.admit(
+            offer, remote_acceptance, local_peer_id=local_peer,
+            remote_peer_id=remote_peer,
+        )
+        await _write_frame(stream, {
+            "type": "sovereign.admission.acceptance", "acceptance": acceptance,
+        })
+        receipt = await _read_frame(stream)
+        body = {k: v for k, v in receipt.items() if k != "signature"}
+        if (receipt.get("type") != "sovereign.admission.receipt"
+                or body.get("local_peer_id") != remote_peer
+                or body.get("remote_peer_id") != local_peer
+                or body.get("status") != "ADMITTED_SCOPED"
+                or not isinstance(body.get("timestamp"), int)
+                or abs(time.time() - body["timestamp"]) > 180
+                or not isinstance(body.get("nonce"), str)
+                or len(body["nonce"]) != 64):
+            raise ValueError("SOVEREIGN_ADMISSION_RECEIPT_INVALID")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(remote["public_key"])).verify(
+            bytes.fromhex(receipt["signature"]),
+            b"IAOGPT_SOVEREIGN_ADMISSION_RECEIPT_V1\\x00"
+            + __import__("json").dumps(body, sort_keys=True, separators=(",", ":")).encode(),
+        )
+        ledger.record_verified_receipt(
+            receipt, peer_id=remote_peer, local_peer_id=local_peer,
+        )
+        return stream, remote
+    except Exception:
+        try:
+            await stream.reset()
+        except Exception:
+            pass
+        raise
+
+
+def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
+                                  ledger: Any, capabilities: list[str],
+                                  *, consent: bool = False):
+    """Registerable inbound handler for bilateral admission and signed messages."""
+    from omega.libp2p_federation import (
+        _canonical, _hello, _node_identity, _peer_text, _read_frame,
+        _verify_document, _write_frame,
+    )
+    from omega.sovereign_peer_cycle import (
+        create_consent_acceptance, create_consent_offer, verify_bilateral_consent,
+    )
+
+    local_peer = _peer_text(host.get_id())
+    local_public = _public_hex(key)
+    local_capabilities = sorted(set([MESSAGE_CAPABILITY, *capabilities]))
+
+    async def handle(stream: Any) -> None:
+        import trio
+        try:
+            with trio.fail_after(12):
+                remote_peer = _peer_text(stream.muxed_conn.peer_id)
+                hello = await _read_frame(stream)
+                remote = _verify_document(hello, expected_peer_id=remote_peer)
+            if consent is not True:
+                await _write_frame(stream, {"type": "error", "code": "SOVEREIGN_LOCAL_CONSENT_DISABLED"})
+                return
+            nonce = secrets.token_hex(32)
+            await _write_frame(stream, _hello(
+                key, local_peer, local_capabilities, nonce,
+                challenge=hello["nonce"], consent=True,
+            ))
+            request = await _read_frame(stream)
+            if request.get("type") != "sovereign.admission.offer":
+                await _write_frame(stream, {"type": "error", "code": "SOVEREIGN_ADMISSION_OFFER_REQUIRED"})
+                return
+            offer = request.get("offer")
+            _assert_identity(offer, remote_peer, remote["public_key"])
+            if offer.get("recipient_peer_id") != local_peer:
+                raise ValueError("SOVEREIGN_OFFER_RECIPIENT_INVALID")
+            authorize_consent_offer(
+                offer, expected_recipient_peer_id=local_peer,
+                local_capabilities=capabilities,
+            )
+            acceptance = create_consent_acceptance(
+                key, offer, responder_peer_id=local_peer,
+            )
+            own_offer = create_consent_offer(
+                key, sender_peer_id=local_peer, recipient_peer_id=remote_peer,
+                capabilities=local_capabilities,
+            )
+            await _write_frame(stream, {
+                "type": "sovereign.admission.response",
+                "acceptance": acceptance, "offer": own_offer,
+            })
+            final = await _read_frame(stream)
+            if final.get("type") != "sovereign.admission.acceptance":
+                raise ValueError("SOVEREIGN_REMOTE_ACCEPTANCE_REQUIRED")
+            remote_acceptance = final.get("acceptance")
+            _assert_identity(own_offer, local_peer, local_public)
+            if (not isinstance(remote_acceptance, dict)
+                    or remote_acceptance.get("responder_public_key") != remote["public_key"]):
+                raise ValueError("SOVEREIGN_ACCEPTANCE_TRANSPORT_KEY_MISMATCH")
+            verify_bilateral_consent(
+                own_offer, remote_acceptance, initiator_peer_id=local_peer,
+                responder_peer_id=remote_peer,
+            )
+            ledger.admit(
+                own_offer, remote_acceptance, local_peer_id=local_peer,
+                remote_peer_id=remote_peer,
+            )
+            body = {
+                "type": "sovereign.admission.receipt",
+                "local_peer_id": local_peer, "remote_peer_id": remote_peer,
+                "status": "ADMITTED_SCOPED", "timestamp": int(time.time()),
+                "nonce": secrets.token_hex(32),
+            }
+            await _write_frame(stream, {
+                **body, "signature": key.sign(
+                    b"IAOGPT_SOVEREIGN_ADMISSION_RECEIPT_V1\\x00" + _canonical(body)
+                ).hex(),
+            })
+            with trio.fail_after(12):
+                message = await _read_frame(stream)
+            if message.get("type") == "sovereign.close":
+                return
+            if message.get("type") != "sovereign.application.message":
+                raise ValueError("SOVEREIGN_MESSAGE_TYPE_UNSUPPORTED")
+            verified = ledger.verify_message(
+                message.get("message"), local_peer_id=local_peer,
+            )
+            ack_body = {
+                "type": "sovereign.application.receipt",
+                "message_id": verified["message_id"],
+                "sender_peer_id": verified["sender_peer_id"],
+                "recipient_peer_id": local_peer,
+                "payload_sha256": verified["payload_sha256"],
+                "received_at": int(time.time()),
+                "nonce": secrets.token_hex(32),
+            }
+            await _write_frame(stream, {
+                **ack_body, "signature": key.sign(
+                    b"IAOGPT_SOVEREIGN_MESSAGE_RECEIPT_V1\\x00" + _canonical(ack_body)
+                ).hex(),
+            })
+        except Exception as exc:
+            code = str(exc) if isinstance(exc, ValueError) else "SOVEREIGN_PEER_PROTOCOL_REJECTED"
+            try:
+                await _write_frame(stream, {"type": "error", "code": code[:96]})
+            except Exception:
+                pass
+        finally:
+            try:
+                await stream.close()
+            except Exception:
+                pass
+
+    return handle
+
+
+async def establish_bilateral_admission(host: Any, peer_id: Any,
+                                        key: Ed25519PrivateKey, ledger: Any,
+                                        capabilities: list[str], *,
+                                        consent: bool = False) -> dict[str, Any]:
+    """Perform a bilateral signed admission exchange over the live libp2p host."""
+    from omega.libp2p_federation import _peer_text, _write_frame
+
+    stream, remote = await _handshake_initiator(
+        host, peer_id, key, ledger, capabilities, consent=consent,
+    )
+    try:
+        await _write_frame(stream, {"type": "sovereign.close"})
+        return {
+            "peer_id": _peer_text(peer_id), "node_id": remote["node_id"],
+            "status": "ADMITTED_SCOPED",
+            "capabilities": sorted(set(capabilities) | {MESSAGE_CAPABILITY}),
+        }
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
+
+
+async def send_signed_application_message(host: Any, peer_id: Any,
+                                          key: Ed25519PrivateKey, ledger: Any,
+                                          capabilities: list[str], *,
+                                          sequence: int, capability: str,
+                                          payload: dict[str, Any],
+                                          consent: bool = False) -> dict[str, Any]:
+    """Admit/refresh the peer, send a signed envelope, and verify its signed receipt."""
+    from omega.libp2p_federation import _canonical, _peer_text, _write_frame
+    from omega.sovereign_peer_cycle import sign_application_message
+
+    stream, remote = await _handshake_initiator(
+        host, peer_id, key, ledger, capabilities, consent=consent,
+    )
+    try:
+        local_peer = _peer_text(host.get_id())
+        message = sign_application_message(
+            key, sender_peer_id=local_peer, recipient_peer_id=_peer_text(peer_id),
+            sequence=sequence, capability=capability, payload=payload,
+        )
+        await _write_frame(stream, {
+            "type": "sovereign.application.message", "message": message,
+        })
+        receipt = await __import__("omega.libp2p_federation", fromlist=["_read_frame"])._read_frame(stream)
+        body = {k: v for k, v in receipt.items() if k != "signature"}
+        if (receipt.get("type") != "sovereign.application.receipt"
+                or body.get("message_id") != message["message_id"]
+                or body.get("sender_peer_id") != local_peer
+                or body.get("recipient_peer_id") != _peer_text(peer_id)
+                or body.get("payload_sha256") != message["payload_sha256"]
+                or not isinstance(body.get("received_at"), int)
+                or abs(time.time() - body["received_at"]) > 180):
+            raise ValueError("SOVEREIGN_MESSAGE_RECEIPT_INVALID")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(remote["public_key"])).verify(
+            bytes.fromhex(receipt["signature"]),
+            b"IAOGPT_SOVEREIGN_MESSAGE_RECEIPT_V1\\x00" + _canonical(body),
+        )
+        return {"peer_id": _peer_text(peer_id), "message_id": message["message_id"],
+                "status": "SIGNED_RECEIPT_VERIFIED", "receipt": body}
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
+
+
+def register_sovereign_protocol(host: Any, key: Ed25519PrivateKey, ledger: Any,
+                               capabilities: list[str], *, consent: bool = False) -> None:
+    """Attach the sovereign admission/message protocol to an already-running host."""
+    host.set_stream_handler(
+        SOVEREIGN_PROTOCOL_ID,
+        make_sovereign_stream_handler(host, key, ledger, capabilities, consent=consent),
+    )

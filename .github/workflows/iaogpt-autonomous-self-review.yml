@@ -1,0 +1,215 @@
+name: IAOGPT autonomous self-review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: iaogpt-self-review-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  autonomous-policy-review:
+    name: IAOGPT self-review evidence (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout reviewed source without persistent credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Validate workflow YAML syntax
+        run: |
+          ruby -e 'require "yaml"; ARGV.each { |path| abort("missing workflow: #{path}") unless File.file?(path); YAML.load_file(path); puts "YAML syntax valid: #{path}" }' .github/workflows/iaogpt-autonomous-self-review.yml
+      - name: Collect and validate changed-file metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          mkdir -p artifacts/iaogpt-self-review
+          BASE_REF_ENCODED=$(python -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["BASE_REF"], safe=""))')
+          gh api "repos/$GH_REPO/compare/$BASE_REF_ENCODED...$EXPECTED_SHA" > artifacts/iaogpt-self-review/comparison.json
+          python - <<'PY'
+          import json
+          import os
+          import pathlib
+          import re
+
+          event = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+          comparison = json.loads(pathlib.Path("artifacts/iaogpt-self-review/comparison.json").read_text())
+          files = comparison.get("files")
+          metadata_errors = []
+          if not isinstance(files, list):
+              metadata_errors.append("compare API response has no valid changed-file list")
+              files = []
+          reasons = []
+
+          pr = event.get("pull_request", {})
+          event_head = pr.get("head", {}).get("sha")
+          event_number = pr.get("number")
+          event_repo = event.get("repository", {}).get("full_name")
+          event_base_ref = pr.get("base", {}).get("ref")
+          comparison_commits = comparison.get("commits")
+          comparison_head = comparison_commits[-1].get("sha") if isinstance(comparison_commits, list) and comparison_commits else None
+          comparison_base = comparison.get("base_commit", {}).get("sha")
+          merge_base = comparison.get("merge_base_commit", {}).get("sha")
+
+          if not files:
+              metadata_errors.append("changed-file metadata unavailable or empty")
+          if event_head != os.environ["EXPECTED_SHA"]:
+              metadata_errors.append("event head SHA does not match the reviewed SHA")
+          if str(event_number) != os.environ["PR_NUMBER"]:
+              metadata_errors.append("event PR number does not match the requested PR")
+          if event_repo != os.environ["GH_REPO"]:
+              metadata_errors.append("event repository does not match the requested repository")
+          if event_base_ref != os.environ["BASE_REF"]:
+              metadata_errors.append("event base branch does not match the requested base branch")
+          if comparison_head != os.environ["EXPECTED_SHA"]:
+              metadata_errors.append("compare API head SHA does not match the reviewed SHA")
+          if not comparison_base or not merge_base:
+              metadata_errors.append("compare API did not identify both base and merge-base commits")
+          if comparison.get("status") not in {"ahead", "identical"}:
+              metadata_errors.append("compare API returned an unexpected comparison status")
+          if len(files) >= 300:
+              metadata_errors.append("changed-file count reached the GitHub compare API limit; complete enumeration cannot be guaranteed")
+          
+          paths = [item.get("filename", "") for item in files]
+          if any(not path or path.startswith("/") or ".." in pathlib.PurePosixPath(path).parts for path in paths):
+              metadata_errors.append("invalid or unsafe repository path")
+          if any(item.get("status") not in {"added", "modified", "removed", "renamed"} for item in files):
+              metadata_errors.append("unknown changed-file status")
+
+          protected = (
+              ".github/workflows/",
+              "omega/auth", "omega/identity", "omega/authority",
+              "omega/security", "omega/secrets", "omega/permissions", "omega/capabilities",
+              "deploy/", "infra/", "Dockerfile", "pyproject.toml", "Cargo.toml",
+              "Cargo.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+          )
+          elevated = [path for path in paths if any(path == item or path.startswith(item) for item in protected)]
+          deleted = [item.get("filename", "") for item in files if item.get("status") == "removed"]
+          renamed = [
+              item.get("filename", "")
+              for item in files
+              if item.get("status") == "renamed" or item.get("previous_filename")
+          ]
+
+          workflow_review_paths = {
+              ".github/workflows/iaogpt-autonomous-self-review.yml",
+          ".github/workflows/android-edge-client.yml",
+          ".github/workflows/rust-mobile-edge-core.yml",
+          }
+          workflow_findings = []
+          for path in sorted(set(paths) & workflow_review_paths):
+              source = pathlib.Path(path)
+              if not source.is_file():
+                  workflow_findings.append(f"{path}: reviewed workflow file is missing")
+                  continue
+              content = source.read_text(encoding="utf-8")
+              if "pull_request_" + "target:" in content:
+                  workflow_findings.append(f"{path}: privileged PR target trigger is forbidden")
+              if re.search(r"(?m)^\s*(?:contents|pull-requests|actions|checks|id-token):\s*write\b", content):
+                  workflow_findings.append(f"{path}: write permissions are forbidden")
+              if re.search(r"(?m)^\s*uses:\s*[^#\s]+@(?![0-9a-f]{40}(?:\s|$))", content):
+                  workflow_findings.append(f"{path}: actions must be pinned to full commit SHAs")
+              if "timeout-minutes:" not in content:
+                  workflow_findings.append(f"{path}: job timeout is required")
+              if "actions/checkout@" in content and "persist-credentials: false" not in content:
+                  workflow_findings.append(f"{path}: checkout must disable persistent credentials")
+              if path.endswith("iaogpt-autonomous-self-review.yml"):
+                  if "pull_request:" not in content or "pull-requests: read" not in content:
+                      workflow_findings.append(f"{path}: PR trigger and read-only PR permission are required")
+              if path.endswith("iaogpt-independent-ai-review.yml"):
+                  for required in ("schedule:", "workflow_dispatch:", "contents: read"):
+                      if required not in content:
+                          workflow_findings.append(f"{path}: missing trigger or read-only permission {required!r}")
+
+          elevated = [
+              path for path in paths
+              if any(path == item or path.startswith(item) for item in protected)
+              and path not in workflow_review_paths
+          ]
+          unknown_workflows = [
+              path for path in paths
+              if path.startswith(".github/workflows/") and path not in workflow_review_paths
+          ]
+          elevated.extend(unknown_workflows)
+          reasons.extend(workflow_findings)
+
+          if elevated:
+              reasons.append(
+                  "sensitive workflow, infrastructure, identity, authorization, dependency or deployment paths require expanded review: "
+                  + ", ".join(elevated[:20])
+              )
+          if deleted:
+              reasons.append("deletions require expanded review: " + ", ".join(deleted[:20]))
+          if renamed:
+              reasons.append("renames require expanded review: " + ", ".join(renamed[:20]))
+
+          if metadata_errors:
+              decision = "IAOGPT_SELF_REVIEW_BLOCKED"
+              reasons.extend(metadata_errors)
+              evaluation = "ERROR"
+          else:
+              decision = "IAOGPT_SELF_REVIEW_BLOCKED" if reasons else "IAOGPT_SELF_REVIEW_APPROVED"
+              evaluation = "COMPLETED"
+
+          report = {
+              "protocol": "iaogpt-autonomous-self-review-v1.1",
+              "evaluation": evaluation,
+              "decision": decision,
+              "decision_semantics": "A BLOCKED decision is not approval. A successful workflow means only that the read-only policy evaluation completed and evidence was retained.",
+              "reviewer_authorization": "AUTORIZADO CONCEDIDA",
+              "reviewer_authorization_status": "AUTHORIZED_TO_REVIEW_NOT_TO_BYPASS_POLICY",
+              "repository": os.environ["GH_REPO"],
+              "pull_request": int(os.environ["PR_NUMBER"]),
+              "head_sha": os.environ["EXPECTED_SHA"],
+              "base_ref": os.environ["BASE_REF"],
+              "base_sha": comparison_base,
+              "merge_base_sha": merge_base,
+              "comparison_status": comparison.get("status"),
+              "changed_files": len(files),
+              "paths": paths,
+              "reasons": reasons,
+              "review_boundary": "Read-only review of GitHub changed-file metadata plus static security checks of the two allowlisted workflow files. It does not execute PR code, invoke an AI model, submit a GitHub APPROVE review, or attest semantic correctness; the separate PR technical-gate workflow runs dependency, lint, compile, YAML, and full test checks. Repository merge protections remain mandatory.",
+          }
+
+          pathlib.Path("artifacts/iaogpt-self-review/review.json").write_text(
+              json.dumps(report, indent=2) + "\n"
+          )
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("# IAOGPT autonomous self-review\n\n")
+              summary.write(f"**Evaluation:** {evaluation}\n\n")
+              summary.write(f"**Decision:** {decision}\n\n")
+              summary.write("**Reviewer authorization:** AUTORIZADO CONCEDIDA (review only; no policy bypass)\n\n")
+              summary.write(f"**Reviewed SHA:** {os.environ['EXPECTED_SHA']}\n\n")
+              summary.write(f"**Changed files:** {len(files)}\n\n")
+              summary.write("**Meaning:** A green workflow confirms successful evaluation and artifact retention; it does not convert BLOCKED into APPROVED or authorize a merge.\n\n")
+              summary.write("**Boundary:** " + report["review_boundary"] + "\n\n")
+              if reasons:
+                  summary.write("## Findings requiring expanded review\n")
+                  summary.write("\n".join(f"- {reason}" for reason in reasons) + "\n")
+
+          print(json.dumps(report, indent=2))
+          if evaluation != "COMPLETED":
+              raise SystemExit(2)
+          PY
+
+      - name: Retain review evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iaogpt-self-review-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
+          path: artifacts/iaogpt-self-review/
+          if-no-files-found: error
+          retention-days: 90

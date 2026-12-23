@@ -1,0 +1,28 @@
+name: IAO quality gate
+# Keep one validation run per workflow and source branch across push/PR events.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Compile project
+        run: python -m compileall -q omega tools
+      - name: Install declared runtime dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Run standard-library tests
+        run: python -m unittest discover -v

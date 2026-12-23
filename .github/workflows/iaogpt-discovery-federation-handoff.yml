@@ -1,0 +1,119 @@
+name: IAOGPT discovery-to-federation evidence handoff
+
+on:
+  workflow_run:
+    workflows:
+      - IAOGPT public P2P discovery evidence
+    types:
+      - completed
+    branches:
+      - main
+
+concurrency:
+  group: iaogpt-discovery-federation-evidence-feed
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  normalize-discovery-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout the source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Download the completed discovery observation
+        uses: actions/download-artifact@v4
+        with:
+          name: iaogpt-public-p2p-discovery
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts/source
+      - name: Normalize observations for the federation evidence inbox
+        run: |
+          mkdir -p artifacts
+          python scripts/ingest_p2p_discovery_evidence.py \
+            --input artifacts/source/p2p-public-discovery.json \
+            --output artifacts/federation-evidence-inbox.json \
+            --source-run-id "${{ github.event.workflow_run.id }}" \
+            --source-sha "${{ github.event.workflow_run.head_sha }}" \
+            --source-conclusion "${{ github.event.workflow_run.conclusion }}"
+      - name: Build a deterministic improvement proposal from observed metrics
+        if: success() && github.event.workflow_run.conclusion == 'success'
+        run: |
+          python scripts/build_federation_improvement_proposal.py \
+            --input artifacts/federation-evidence-inbox.json \
+            --json-output artifacts/improvement-proposal/proposal.json \
+            --markdown-output artifacts/improvement-proposal/proposal.md
+      - name: Publish successful discovery evidence to the persistent peer feed
+        if: success() && github.event.workflow_run.conclusion == 'success'
+        uses: actions/checkout@v4
+        with:
+          ref: iaogpt-federation-evidence-feed
+          path: evidence-feed
+          persist-credentials: true
+      - name: Update public candidate feed (never grants membership)
+        if: success() && github.event.workflow_run.conclusion == 'success'
+        env:
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          python - <<'PY'
+          import json
+          from datetime import datetime, timezone
+          from pathlib import Path
+          source = json.loads(Path("artifacts/federation-evidence-inbox.json").read_text())
+          if source.get("handoff_status") != "READY_FOR_REVIEW":
+              raise SystemExit("SOURCE_EVIDENCE_NOT_READY")
+          feed = {
+              "schema": "iaogpt.federation-evidence-feed.v1",
+              "status": "READY_FOR_ADMISSION_ATTEMPT",
+              "created_at": datetime.now(timezone.utc).timestamp(),
+              "source": {
+                  "run_id": str(__import__("os").environ["SOURCE_RUN_ID"]),
+                  "commit_sha": __import__("os").environ["SOURCE_SHA"],
+                  "conclusion": __import__("os").environ["SOURCE_CONCLUSION"],
+              },
+              "evidence": {
+                  "discovered_peers": source.get("discovered_peers", [])[:32],
+                  "authenticated_transport_peers": source.get("authenticated_transport_peers", [])[:32],
+                  "observation": source.get("observation", {}),
+              },
+              "admission_boundary": "Candidates only. Persistent peers must independently verify signed consent and the IAOGPT libp2p protocol."
+          }
+          path = Path("evidence-feed/latest.json")
+          path.write_text(json.dumps(feed, sort_keys=True, indent=2) + "\n")
+          PY
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          proposal = json.loads(Path("artifacts/improvement-proposal/proposal.json").read_text())
+          proposal_dir = Path("evidence-feed/proposals")
+          proposal_dir.mkdir(parents=True, exist_ok=True)
+          run_id = os.environ["SOURCE_RUN_ID"]
+          (proposal_dir / (run_id + ".json")).write_text(json.dumps(proposal, sort_keys=True, indent=2) + "\n")
+          (proposal_dir / (run_id + ".md")).write_text(Path("artifacts/improvement-proposal/proposal.md").read_text())
+          Path("evidence-feed/latest-proposal.json").write_text(json.dumps(proposal, sort_keys=True, indent=2) + "\n")
+          PY
+          cd evidence-feed
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add latest.json latest-proposal.json proposals/
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish evidence-driven improvement proposal from run ${SOURCE_RUN_ID}"
+            git push origin iaogpt-federation-evidence-feed
+          fi
+      - name: Publish normalized evidence for downstream federation cycles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-federation-improvement-${{ github.event.workflow_run.id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 90
