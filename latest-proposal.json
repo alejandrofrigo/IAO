@@ -1,25 +1,25 @@
 {
   "decision": "PROPOSAL_ONLY_REQUIRES_CODE_REVIEW_AND_CI",
-  "fingerprint": "926ed7473f4f0cedc7f7574466dfd2018caf7009f31ab2754a5f6b2bfd570e5b",
+  "fingerprint": "d6482dadede55f8974f6644e91e756e521c9234f758e14f09f83274918f026c6",
   "metrics": {
-    "attempted": 1,
+    "attempted": 5,
     "authenticated": 0,
     "connected": 1,
-    "discovered": 168,
-    "failures": 1,
-    "persisted": 168,
-    "unsupported": 1119
+    "discovered": 42,
+    "failures": 5,
+    "persisted": 42,
+    "unsupported": 485
   },
   "proposals": [
     {
-      "evidence": "168 routing candidates were observed but no authenticated connection was recorded.",
+      "evidence": "42 routing candidates were observed but no authenticated connection was recorded.",
       "key": "discovered-peer-authentication",
       "priority": "P1",
       "recommended_change": "Add per-address dial outcomes, protocol negotiation diagnostics, and signed identity binding tests.",
       "title": "Improve authenticated connection qualification"
     },
     {
-      "evidence": "Observed 1 connection probe failures and 1119 unsupported addresses.",
+      "evidence": "Observed 5 connection probe failures and 485 unsupported addresses.",
       "key": "transport-failure-classification",
       "priority": "P1",
       "recommended_change": "Classify failures by transport and network condition; retain bounded, privacy-safe diagnostic evidence.",
@@ -45,7 +45,7 @@
   "source": {
     "commit_sha": "a330292e19e4c53cbd2c7fcb83c1b79753050497",
     "conclusion": "success",
-    "run_id": "51253018423",
+    "run_id": "51289685538",
     "workflow": "IAOGPT public P2P discovery evidence"
   }
 }
