@@ -1,18 +1,18 @@
 {
   "decision": "PROPOSAL_ONLY_REQUIRES_CODE_REVIEW_AND_CI",
-  "fingerprint": "c0e1c10342663c6d2d7696f64377b5722ab2a20c1fd5bd4d54616478a12ac61a",
+  "fingerprint": "48d87d65ed2dfc58ab52298d15b2559e2a2abeeefde62d3cfd70f3f1b70533e5",
   "metrics": {
-    "attempted": 6,
+    "attempted": 3,
     "authenticated": 3,
-    "connected": 1,
-    "discovered": 141,
-    "failures": 3,
-    "persisted": 141,
-    "unsupported": 1145
+    "connected": 4,
+    "discovered": 140,
+    "failures": 0,
+    "persisted": 140,
+    "unsupported": 970
   },
   "proposals": [
     {
-      "evidence": "Observed 3 connection probe failures and 1145 unsupported addresses.",
+      "evidence": "Observed 0 connection probe failures and 970 unsupported addresses.",
       "key": "transport-failure-classification",
       "priority": "P1",
       "recommended_change": "Classify failures by transport and network condition; retain bounded, privacy-safe diagnostic evidence.",
@@ -43,9 +43,9 @@
   },
   "schema": "iaogpt.evidence-driven-improvement-proposal.v1",
   "source": {
-    "commit_sha": "6624ee724a7953d774c44c0b9bd897c592d77434",
+    "commit_sha": "69a5262116e35636b5df3149d8d878b78192813a",
     "conclusion": "success",
-    "run_id": "51430186076",
+    "run_id": "51440493266",
     "workflow": "IAOGPT public P2P discovery evidence"
   }
 }
