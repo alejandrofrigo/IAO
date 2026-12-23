@@ -68,6 +68,9 @@ until those workflows are deployed and verified.
 
 The persistent daemon now registers `/iao/federation/replication/1.0.0`
 and invokes its bounded outbox worker inside each existing federation cycle.
+The host is configured with the libp2p Noise security transport explicitly;
+there is no insecure transport fallback for federation streams. The application
+E2E envelope remains an additional recipient-specific security layer.
 The worker is enabled only when local `IAO_LIBP2P_CONSENT` is true and the
 remote peer has a current bilateral admission containing
 `federation.replication`. Discovery candidates and expired/revoked peers are
