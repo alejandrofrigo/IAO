@@ -70,9 +70,8 @@ def test_invalid_signature_is_rejected(tmp_path, monkeypatch):
 
     class Response:
         status_code = 200
-        content = b"{}"
-        def json(self):
-            return json.dumps({"schema": "IAOGPT_ONION_PEER_DIRECTORY_V1", "records": [record]}).encode()
+        def iter_content(self, chunk_size):
+            yield json.dumps({"schema": "IAOGPT_ONION_PEER_DIRECTORY_V1", "records": [record]}).encode()
 
     class Session:
         trust_env = False
@@ -81,8 +80,7 @@ def test_invalid_signature_is_rejected(tmp_path, monkeypatch):
         def close(self):
             pass
 
-    import requests
-    monkeypatch.setattr(requests, "Session", Session)
+    monkeypatch.setitem(sys.modules, "requests", SimpleNamespace(Session=Session))
     result = fetch_onion_peer_feed(config)
     assert result["records_verified"] == 0
     assert result["records_rejected"] == 1
