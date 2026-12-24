@@ -163,7 +163,9 @@ def verify_announcement(
 class ReleaseRecordValidator:
     """Kademlia validator for signed, expiring package announcements."""
 
-    def validate(self, key: str, value: bytes) -> None:
+    def validate(
+        self, key: str, value: bytes, *, now: int | None = None,
+    ) -> None:
         if not isinstance(key, str) or not re.fullmatch(
             r"/iaogpt-release/[0-9a-f]{64}", key,
         ):
@@ -172,7 +174,7 @@ class ReleaseRecordValidator:
             document = json.loads(value.decode("utf-8"))
         except Exception as exc:
             raise ValueError("RELEASE_DHT_VALUE_INVALID") from exc
-        body = verify_announcement(document)
+        body = verify_announcement(document, now=now)
         if key != "/iaogpt-release/" + body["sha256"]:
             raise ValueError("RELEASE_DHT_KEY_BINDING_INVALID")
         if len(value) > MAX_MESSAGE_BYTES:
