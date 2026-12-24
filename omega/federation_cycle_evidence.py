@@ -10,6 +10,7 @@ def evaluate_federation_cycle_evidence(
     *,
     ledger_path: str | Path,
     replication_db_path: str | Path | None,
+    replication_journal_db_path: str | Path | None = None,
     connected_peer_ids: list[str],
     cycle_timestamp: int,
 ) -> dict[str, Any]:
@@ -88,18 +89,26 @@ def evaluate_federation_cycle_evidence(
                         "SELECT DISTINCT peer_id FROM replica_receipts"
                     ).fetchall() if row[0]
                 }
-            if "replication_signed_receipts" in tables:
+    if replication_journal_db_path is not None and Path(replication_journal_db_path).is_file():
+        with sqlite3.connect(replication_journal_db_path) as db:
+            journal_tables = {
+                str(row[0]) for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            if "replication_signed_receipts" in journal_tables:
                 receipt_rows = db.execute(
                     """SELECT peer_id,COUNT(*) FROM replication_signed_receipts
                        WHERE received_at<=? AND received_at>=?
                        GROUP BY peer_id""",
                     (cycle_timestamp, cycle_timestamp - 24 * 60 * 60),
                 ).fetchall()
-                signed_receipt_peers = {str(row[0]) for row in receipt_rows if row[0]}
-                signed_receipt_count = sum(
-                    int(row[1]) for row in receipt_rows
-                    if row[0] in active and row[0] in admitted
-                )
+                # Only receipts inside the evidence window may satisfy reciprocity.
+                signed_receipt_peers = {
+                    str(row[0]) for row in receipt_rows
+                    if row[0] and row[0] in active and row[0] in admitted
+                }
+                signed_receipt_count = sum(int(row[1]) for row in receipt_rows)
 
     reciprocal_peers = signed_receipt_peers & signed_message_peers & set(active) & admitted
 
