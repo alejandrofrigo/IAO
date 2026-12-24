@@ -12,7 +12,7 @@ on:
       - "omega/libp2p_discovery.py"
       - "omega/edge_replication.py"
       - "omega/edge_admission.py"
-      - "compose.peer.yaml"
+      - "compose.peer-runtime.yaml"
       - "compose.production.yaml"
       - "docs/operations/independent-peer-runtime.md"
       - "tests/test_edge_admission.py"
