@@ -150,7 +150,14 @@ class PersistentBuildQueue:
             raise ValueError("BUILD_TASK_PAYLOAD_INVALID")
         if not self.authorization_verifier(authorization_digest, kind, safe_payload):
             raise ValueError("BUILD_AUTHORIZATION_NOT_AUTHORIZED")
-        dedupe = dedupe_key or _digest({"kind": kind, "payload": safe_payload})
+        if dedupe_key is not None:
+            if not isinstance(dedupe_key, str) or not dedupe_key or len(dedupe_key) > 512:
+                raise ValueError("BUILD_DEDUPE_KEY_INVALID")
+            # Caller-provided idempotency keys can accidentally contain tokens or
+            # user data. Persist and audit only a one-way, kind-scoped digest.
+            dedupe = _digest({"kind": kind, "caller_dedupe_key": dedupe_key})
+        else:
+            dedupe = _digest({"kind": kind, "payload": safe_payload})
         task_id = "build-" + uuid.uuid4().hex
         now = time.time()
         with self._lock:
