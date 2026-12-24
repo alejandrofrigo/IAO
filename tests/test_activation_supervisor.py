@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.activation_supervisor import (
@@ -17,6 +18,11 @@ from omega.activation_supervisor import (
     _canonical,
     create_activation_request,
 )
+
+
+def _node_id(key: Ed25519PrivateKey) -> str:
+    public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    return hashlib.sha256(public).hexdigest()[:16]
 
 
 def _supervisor(tmp_path: Path, key: Ed25519PrivateKey) -> ActivationSupervisor:
@@ -40,10 +46,10 @@ def _write_release(tmp_path: Path, key: Ed25519PrivateKey) -> tuple[str, Path]:
     envelope = {
         "schema": "IAOGPT_PEER_PROMOTED_RELEASE_V1",
         "manifest": manifest,
-        "attesting_peers": ["peer-a", "peer-b"],
-        "promoted_by": "local-node",
+        "attesting_peers": ["a" * 16, "b" * 16],
+        "promoted_by": _node_id(key),
         "promoted_at": 1.0,
-        "attestations": [],
+        "attestations": [{"node_id": "a" * 16}, {"node_id": "b" * 16}],
     }
     envelope["signature"] = base64.b64encode(
         key.sign(PROMOTION_DOMAIN + _canonical(envelope))
@@ -102,8 +108,8 @@ def test_release_rejects_path_outside_runtime_allowlist(tmp_path):
     digest = hashlib.sha256(_canonical(manifest_body)).hexdigest()
     manifest = {**manifest_body, "manifest_digest": digest}
     envelope = {"schema": "IAOGPT_PEER_PROMOTED_RELEASE_V1", "manifest": manifest,
-                "attesting_peers": ["peer-a", "peer-b"], "promoted_by": "local-node",
-                "promoted_at": 1.0, "attestations": []}
+                "attesting_peers": ["a" * 16, "b" * 16], "promoted_by": _node_id(key),
+                "promoted_at": 1.0, "attestations": [{"node_id": "a" * 16}, {"node_id": "b" * 16}]}
     envelope["signature"] = base64.b64encode(
         key.sign(PROMOTION_DOMAIN + _canonical(envelope))
     ).decode("ascii")
