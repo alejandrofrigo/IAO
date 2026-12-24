@@ -340,6 +340,12 @@ def multi_transport_candidate_addresses(
                 ("/ws/" in candidate or candidate.endswith("/ws") or
                  "/wss/" in candidate or candidate.endswith("/wss"))):
             continue
+        # DHT addresses are untrusted input. Never probe private, loopback,
+        # link-local, malformed, or peer-ID-conflicting destinations.
+        from omega.libp2p_federation import is_public_dialable_multiaddr
+
+        if not is_public_dialable_multiaddr(candidate, expected_peer_id=peer_id):
+            continue
         if candidate not in [value for _, value in candidates]:
             candidates.append((priority, candidate))
     return [value for _, value in sorted(candidates, key=lambda item: (item[0], item[1]))][:8]
