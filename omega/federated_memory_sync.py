@@ -249,6 +249,11 @@ def memory_sync_status(brain_path: str | Path) -> dict[str, int]:
                 "SELECT COUNT(*) FROM federated_memory_events").fetchone()[0]),
             "events_rejected": int(db.execute(
                 "SELECT COUNT(*) FROM federated_memory_rejections").fetchone()[0]),
+            "bidirectional_peers": int(db.execute(
+                """SELECT COUNT(DISTINCT e.peer_id)
+                   FROM federated_memory_exports e
+                   JOIN federated_memory_events r ON r.origin_peer_id=e.peer_id"""
+            ).fetchone()[0]),
         }
 
 
@@ -276,8 +281,7 @@ def build_federation_mesh_cycle(report: dict[str, Any]) -> dict[str, Any]:
             "signed_messages_this_cycle": int(transport.get("signed_application_receipts_verified_this_cycle", 0)),
         },
         "federated_memory_sync": {
-            "status": "PASS" if int(memory.get("totals", {}).get("events_exported", 0)) > 0
-                and int(memory.get("totals", {}).get("events_received", 0)) > 0
+            "status": "PASS" if int(memory.get("totals", {}).get("bidirectional_peers", 0)) > 0
                 else "WAITING_FOR_BIDIRECTIONAL_MEMORY_EVENTS",
             "queued_this_cycle": int(memory.get("queued_this_cycle", 0)),
             "received_this_cycle": int(memory.get("received_this_cycle", 0)),

@@ -96,6 +96,26 @@ class FederatedMemorySyncTests(unittest.IsolatedAsyncioTestCase):
                 count = db.execute("SELECT COUNT(*) FROM federated_memory_events").fetchone()[0]
             self.assertEqual(count, 1)
 
+    def test_memory_sync_requires_same_peer_in_both_directions(self):
+        from omega.federated_memory_sync import _ensure_memory_tables, memory_sync_status
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            brain_path = root / "brain.sqlite"
+            _ensure_memory_tables(brain_path)
+            with sqlite3.connect(brain_path) as db:
+                db.execute(
+                    "INSERT INTO federated_memory_exports VALUES(?,?,?,?)",
+                    ("peer-a", "local-event", "envelope-a", 1.0),
+                )
+                db.execute(
+                    """INSERT INTO federated_memory_events
+                       VALUES(?,?,?,?,?,?,?,?,?)""",
+                    ("remote-node", "peer-a", "remote-event", "OBSERVATION_RECORDED",
+                     "claim", "{}", 1.0, 2.0, "a" * 64),
+                )
+            status = memory_sync_status(brain_path)
+            self.assertEqual(status["bidirectional_peers"], 1)
+
     def test_mesh_gate_never_claims_worldwide_permanence(self):
         result = build_federation_mesh_cycle({})
         self.assertFalse(result["production_gate"])
