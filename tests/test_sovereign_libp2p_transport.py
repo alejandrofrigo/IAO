@@ -101,3 +101,32 @@ def test_local_capability_policy_accepts_only_configured_scope():
         local_capabilities=["edge.shard.store", "edge.shard.fetch"],
     )
     assert verified["capabilities"] == ["edge.shard.store"]
+
+
+
+def test_remote_offer_capabilities_are_persisted_for_the_remote_peer(tmp_path):
+    from omega.sovereign_peer_cycle import (
+        create_consent_acceptance, create_consent_offer,
+    )
+
+    remote_key = Ed25519PrivateKey.generate()
+    local_key = Ed25519PrivateKey.generate()
+    offer = create_consent_offer(
+        remote_key, sender_peer_id="remote-peer", recipient_peer_id="local-peer",
+        capabilities=["math.add"], now=1000,
+    )
+    acceptance = create_consent_acceptance(
+        local_key, offer, responder_peer_id="local-peer", now=1001,
+    )
+    ledger = SovereignPeerLedger(tmp_path / "remote-capabilities.sqlite3")
+    ledger.admit_remote_offer(
+        offer, acceptance, local_peer_id="local-peer",
+        remote_peer_id="remote-peer", now=1001,
+    )
+    admitted = ledger.require_admitted(
+        "remote-peer", "math.add", now=1002,
+        expected_public_key=remote_key.public_key().public_bytes_raw().hex(),
+    )
+    assert admitted["capabilities"] == ["math.add"]
+    with pytest.raises(ValueError, match="CAPABILITY_NOT_ADMITTED"):
+        ledger.require_admitted("remote-peer", "shell.exec", now=1002)

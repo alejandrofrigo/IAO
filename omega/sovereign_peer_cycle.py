@@ -260,6 +260,31 @@ class SovereignPeerLedger:
                 "status": "ADMITTED_SCOPED", "capabilities": verified["capabilities"],
                 "storage_bytes": verified["storage_bytes"], "expires_at": verified["expires_at"]}
 
+    def admit_remote_offer(self, offer: dict[str, Any], acceptance: dict[str, Any], *,
+                           local_peer_id: str, remote_peer_id: str,
+                           now: int | None = None) -> dict[str, Any]:
+        """Persist the remote peer's offered capabilities after local signed acceptance."""
+        verified = verify_bilateral_consent(
+            offer, acceptance, initiator_peer_id=remote_peer_id,
+            responder_peer_id=local_peer_id, now=now)
+        if offer.get("sender_peer_id") != remote_peer_id:
+            raise ValueError("SOVEREIGN_REMOTE_PEER_BINDING_INVALID")
+        offered = verified["offer"]
+        digest = hashlib.sha256(canonical(offer)).hexdigest()
+        with closing(self._connect()) as db, db:
+            db.execute("""INSERT INTO admissions VALUES (?, ?, ?, ?, ?, ?, ?, 'ADMITTED_SCOPED')
+                ON CONFLICT(peer_id) DO UPDATE SET node_id=excluded.node_id,
+                public_key=excluded.public_key, offer_digest=excluded.offer_digest,
+                capabilities_json=excluded.capabilities_json,
+                storage_bytes=excluded.storage_bytes, expires_at=excluded.expires_at,
+                status='ADMITTED_SCOPED'""",
+                (remote_peer_id, offered["sender_node_id"], offered["sender_public_key"],
+                 digest, json.dumps(verified["capabilities"]), verified["storage_bytes"],
+                 verified["expires_at"]))
+        return {"peer_id": remote_peer_id, "node_id": offered["sender_node_id"],
+                "status": "ADMITTED_SCOPED", "capabilities": verified["capabilities"],
+                "storage_bytes": verified["storage_bytes"], "expires_at": verified["expires_at"]}
+
     def record_verified_receipt(self, receipt: dict[str, Any], *,
                                 peer_id: str, local_peer_id: str,
                                 now: int | None = None) -> None:
