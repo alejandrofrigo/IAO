@@ -62,7 +62,7 @@ class NATTraversalRuntime:
                 break
         if len(unique) < MAX_AUTONAT_SERVERS_PER_CYCLE:
             self.last_checked = 0
-            self.last_check_error = "AUTONAT_NEEDS_FOUR_INDEPENDENT_CONNECTED_PEERS"
+            self.last_check_error = "AUTONAT_NEEDS_FOUR_DISTINCT_CONNECTED_PEERS"
             return self.autonat.get_status()
         try:
             with trio.fail_after(AUTONAT_CHECK_TIMEOUT_SECONDS):
@@ -146,6 +146,11 @@ def configure_nat_traversal(host: Any, *, allow_hop: bool = False) -> NATTravers
     autonat = AutoNATService(cast(BasicHost, host))
     dcutr = DCUtRProtocol(host)
     relay_transport = CircuitV2Transport(host, relay_protocol, config)
+    network = host.get_network()
+    transport_manager = getattr(network, "transport_manager", None)
+    if transport_manager is None or not callable(getattr(transport_manager, "add_transport", None)):
+        raise RuntimeError("P2P_RELAY_TRANSPORT_REGISTRATION_UNAVAILABLE")
+    transport_manager.add_transport(relay_transport)
     return NATTraversalRuntime(
         autonat=autonat,
         relay_protocol=relay_protocol,
