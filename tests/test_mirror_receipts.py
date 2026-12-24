@@ -1,10 +1,11 @@
+import asyncio
 import json
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.mirror_receipts import (
-    MirrorReceiptValidator, canonical, create_receipt, verify_receipt,
+    MirrorReceiptGossipBus, MirrorReceiptValidator, canonical, create_receipt, verify_receipt,
 )
 
 
@@ -54,3 +55,42 @@ def test_mirror_receipt_rejects_non_v3_or_pathful_onion_address():
             key, onion_url="http://example.com", sha256="b" * 64,
             size_bytes=123, now=1000,
         )
+
+
+
+class FakePubsub:
+    def __init__(self):
+        self.published = []
+        self.validators = {}
+
+    def set_topic_validator(self, topic, validator, is_async_validator=False):
+        self.validators[topic] = validator
+
+    async def publish(self, topic, payload):
+        self.published.append((topic, payload))
+
+
+class FakeDHT:
+    def __init__(self):
+        self.values = {}
+
+    async def put_value(self, key, payload):
+        self.values[key] = payload
+
+
+def test_cycle_outbox_publishes_to_dht_and_gossip_once(tmp_path):
+    key, receipt = sample()
+    outbox = tmp_path / "outbox"
+    outbox.mkdir()
+    (outbox / (receipt["receipt_id"] + ".json")).write_bytes(canonical(receipt))
+    pubsub = FakePubsub()
+    bus = MirrorReceiptGossipBus(tmp_path / "inbox.sqlite3", pubsub)
+    dht = FakeDHT()
+
+    first = asyncio.run(bus.publish_outbox(dht, outbox))
+    second = asyncio.run(bus.publish_outbox(dht, outbox))
+
+    assert first == {"published": 1, "rejected": 0}
+    assert second == {"published": 0, "rejected": 0}
+    assert "/iaogpt-mirror/" + receipt["receipt_id"] in dht.values
+    assert len(pubsub.published) == 1
