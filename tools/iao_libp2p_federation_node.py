@@ -771,6 +771,10 @@ async def _run():
                         verified.pop(peer_text, None)
                         try:
                             persistent_peer_registry.forget(peer_text)
+                            persisted_independent_peers = [
+                                item for item in persisted_independent_peers
+                                if item.get("peer_id") != peer_text
+                            ]
                         except Exception as registry_error:
                             persistent_peer_registry_error = (
                                 f"{type(registry_error).__name__}:{registry_error}"[:160]
