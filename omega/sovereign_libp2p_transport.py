@@ -382,6 +382,59 @@ async def send_signed_application_message(host: Any, peer_id: Any,
             pass
 
 
+async def send_bridged_peer_message(host: Any, peer_id: Any,
+                                     key: Ed25519PrivateKey, ledger: Any,
+                                     capabilities: list[str], *,
+                                     plan: dict[str, Any],
+                                     message: dict[str, Any],
+                                     consent: bool = False) -> dict[str, Any]:
+    """Send a mapped foreign-protocol message and verify the durable signed receipt."""
+    import hashlib
+    from omega.libp2p_federation import _canonical, _peer_text, _read_frame, _write_frame
+    from omega.peer_protocol_bridge import translate_peer_message
+
+    translated = translate_peer_message(plan, message)
+    stream, remote = await _handshake_initiator(
+        host, peer_id, key, ledger, capabilities, consent=consent,
+    )
+    try:
+        remote_peer = _peer_text(peer_id)
+        ledger.require_admitted(
+            remote_peer, translated["capability"],
+            expected_public_key=remote["public_key"],
+        )
+        payload_hash = hashlib.sha256(_canonical(translated["payload"])).hexdigest()
+        await _write_frame(stream, {
+            "type": "sovereign.bridged.application.message", "message": message,
+        })
+        receipt = await _read_frame(stream)
+        body = {name: value for name, value in receipt.items() if name != "signature"}
+        if (receipt.get("type") != "sovereign.bridged.application.receipt"
+                or body.get("plan_digest") != translated["bridge_plan_digest"]
+                or body.get("payload_sha256") != payload_hash
+                or body.get("sender_peer_id") != remote_peer
+                or body.get("recipient_peer_id") != _peer_text(host.get_id())
+                or not isinstance(body.get("message_id"), str)
+                or not isinstance(body.get("received_at"), int)
+                or abs(time.time() - body["received_at"]) > 180):
+            raise ValueError("SOVEREIGN_BRIDGED_MESSAGE_RECEIPT_INVALID")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(remote["public_key"])).verify(
+            bytes.fromhex(receipt["signature"]),
+            b"IAOGPT_BRIDGED_MESSAGE_RECEIPT_V1\\x00" + _canonical(body),
+        )
+        return {
+            "peer_id": remote_peer, "message_id": body["message_id"],
+            "status": "BRIDGED_MESSAGE_RECEIPT_VERIFIED",
+            "payload_sha256": payload_hash, "plan_digest": translated["bridge_plan_digest"],
+            "receipt": body,
+        }
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
+
+
 async def send_remote_task(host: Any, peer_id: Any, key: Ed25519PrivateKey,
                           ledger: Any, capabilities: list[str], *,
                           task_id: str, capability: str,
