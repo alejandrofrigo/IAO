@@ -33,6 +33,10 @@ from omega.sovereign_epistemic_engine import SovereignEpistemicEngine  # noqa: E
 from omega.sovereign_digital_brain import SovereignDigitalBrain  # noqa: E402
 from omega.federation_crypto import load_or_create_encryption_key  # noqa: E402
 from omega.federation_replication import ReplicationJournal  # noqa: E402
+from omega.federated_memory_sync import (
+    MEMORY_CAPABILITY, build_federation_mesh_cycle, consume_memory_events,
+    memory_sync_status, queue_memory_events,
+)  # noqa: E402
 from omega.federation_replication_transport import (  # noqa: E402
     REPLICATION_CAPABILITY, enqueue_encrypted_event, fetch_peer_encryption_key,
     register_replication_protocol, run_replication_transport_cycle,
@@ -288,6 +292,12 @@ async def _run():
     # Advertise reasoning only when a local, configured model provider exists.
     # Federated peers are excluded here to prevent recursive relay loops.
     capabilities = ["federation.identity", "federation.capabilities", PROMOTION_CAPABILITY, DISCOVERY_EVIDENCE_CAPABILITY]
+    MEMORY_SYNC_OPT_IN = (
+        CONSENT and os.environ.get("IAO_FEDERATED_MEMORY_SYNC", "").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
+    if MEMORY_SYNC_OPT_IN:
+        capabilities.append(MEMORY_CAPABILITY)
     remote_task_executor = None
     if CONSENT and REMOTE_TASK_EXECUTION_OPT_IN:
         capabilities.append(REMOTE_TASK_STATUS_CAPABILITY)
@@ -879,6 +889,27 @@ async def _run():
                         if peer_text in discovered
                         and REPLICATION_CAPABILITY in peer_report.get("negotiated_capabilities", [])
                     }
+                    # Federated brain-event metadata is shared only when both
+                    # local operators explicitly enable the memory-sync capability.
+                    memory_queue_cycle = {"enabled": False, "events_queued": 0,
+                                          "peers_attempted": 0, "status": "DISABLED"}
+                    if MEMORY_SYNC_OPT_IN:
+                        try:
+                            memory_queue_cycle = await queue_memory_events(
+                                state_root / "federation" / "digital-brain.sqlite3",
+                                host=host, local_peer_id=str(host.get_id()),
+                                local_node_id=public_identity(app_key)[0],
+                                signing_key=app_key, journal=replication_journal,
+                                peer_ledger=sovereign_ledger,
+                                peers=eligible_replication_peers, consent=CONSENT,
+                                enabled=MEMORY_SYNC_OPT_IN,
+                            )
+                        except Exception as memory_error:
+                            memory_queue_cycle = {
+                                "enabled": True, "events_queued": 0,
+                                "peers_attempted": 0, "status": "MEMORY_QUEUE_FAILED",
+                                "reason": type(memory_error).__name__,
+                            }
                     # Emit at most one encrypted heartbeat when that peer has
                     # no pending work. This exercises the real queue/transport
                     # path without growing an offline peer's backlog each cycle.
@@ -922,6 +953,24 @@ async def _run():
                             f"{type(transport_error).__name__}:{transport_error}"[:160]
                         )
                 replication_transport_status = replication_journal.status()
+                memory_consume_cycle = {"received": 0, "rejected": 0, "ignored": 0}
+                if MEMORY_SYNC_OPT_IN:
+                    try:
+                        memory_consume_cycle = consume_memory_events(
+                            replication_journal.path,
+                            state_root / "federation" / "digital-brain.sqlite3",
+                            peer_ledger=sovereign_ledger,
+                            local_peer_id=str(host.get_id()),
+                            limit=32,
+                        )
+                    except Exception as memory_error:
+                        memory_consume_cycle = {
+                            "received": 0, "rejected": 0, "ignored": 0,
+                            "error": type(memory_error).__name__,
+                        }
+                memory_status = memory_sync_status(
+                    state_root / "federation" / "digital-brain.sqlite3",
+                )
                 # Exchange bounded DHT observations over authenticated libp2p.
                 # Receivers store them as unverified; local consent and signed
                 # handshake remain mandatory before federation membership.
@@ -1201,6 +1250,16 @@ async def _run():
                     "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
                     "updated_at": _now(),
                     "protocol": PROTOCOL_ID,
+                    "federated_memory_sync": {
+                        "enabled": bool(MEMORY_SYNC_OPT_IN),
+                        "capability": MEMORY_CAPABILITY,
+                        "local_opt_in_required": True,
+                        "transport": "/iao/federation/replication/1.0.0",
+                        "queue": memory_queue_cycle,
+                        "consume": memory_consume_cycle,
+                        "totals": memory_status,
+                        "merge_policy": "REMOTE_EVENTS_STORED_SEPARATELY_NOT_AUTO_MERGED_OR_EXECUTED",
+                    },
                     "durable_e2e_replication": {
                         "protocol": "/iao/federation/replication/1.0.0",
                         "capability": REPLICATION_CAPABILITY,
@@ -1379,6 +1438,7 @@ async def _run():
                     "reasoning_exchange_verified": False,
                     "remote_code_execution": False,
                 }
+                report["federation_mesh_cycle"] = build_federation_mesh_cycle(report)
                 _write_report(state_root, report)
                 for _ in range(INTERVAL):
                     if STOP:
