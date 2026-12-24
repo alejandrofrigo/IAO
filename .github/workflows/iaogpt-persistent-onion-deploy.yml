@@ -14,6 +14,7 @@ on:
       - "omega/edge_admission.py"
       - "omega/libp2p_federation.py"
       - "omega/edge_replication.py"
+      - "omega/independent_recovery_cycle.py"
       - "docs/operations/independent-peer-runtime.md"
       - "tests/test_peer_runtime_contract.py"
       - "Dockerfile"
