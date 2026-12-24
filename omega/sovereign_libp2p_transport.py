@@ -412,8 +412,8 @@ async def send_bridged_peer_message(host: Any, peer_id: Any,
         if (receipt.get("type") != "sovereign.bridged.application.receipt"
                 or body.get("plan_digest") != translated["bridge_plan_digest"]
                 or body.get("payload_sha256") != payload_hash
-                or body.get("sender_peer_id") != remote_peer
-                or body.get("recipient_peer_id") != _peer_text(host.get_id())
+                or body.get("sender_peer_id") != _peer_text(host.get_id())
+                or body.get("recipient_peer_id") != remote_peer
                 or not isinstance(body.get("message_id"), str)
                 or not isinstance(body.get("received_at"), int)
                 or abs(time.time() - body["received_at"]) > 180):
