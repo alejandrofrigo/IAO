@@ -104,6 +104,19 @@ class PeerProtocolBridgeRuntime:
         return {"status": "STAGED_DISABLED", "peer_id": peer_id,
                 "plan_digest": digest, "enabled": False}
 
+    def accept_remote_plan(self, peer_id: str, peer_public_key: str,
+                           plan: dict[str, Any], *, auto_accept: bool = False) -> dict[str, Any]:
+        """Stage a peer-bound declarative plan; activate only under local opt-in."""
+        if plan.get("iaogpt_capability") != "federation.message":
+            raise ValueError("PEER_BRIDGE_CAPABILITY_NOT_SUPPORTED")
+        staged = self.stage_plan(peer_id, peer_public_key, plan)
+        if not auto_accept:
+            return staged
+        activated = self.activate_plan(
+            peer_id, staged["plan_digest"], expected_public_key=peer_public_key,
+        )
+        return {**activated, "status": "AUTO_ACCEPTED_LOCAL_POLICY"}
+
     def activate_plan(self, peer_id: str, plan_digest: str, *,
                       expected_public_key: str) -> dict[str, Any]:
         """Enable one staged plan only for its pinned authenticated peer key."""
