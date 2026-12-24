@@ -203,7 +203,7 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
             if (not isinstance(remote_acceptance, dict)
                     or remote_acceptance.get("responder_public_key") != remote["public_key"]):
                 raise ValueError("SOVEREIGN_ACCEPTANCE_TRANSPORT_KEY_MISMATCH")
-            verify_bilateral_consent(
+            remote_accepted_our_offer = verify_bilateral_consent(
                 own_offer, remote_acceptance, initiator_peer_id=local_peer,
                 responder_peer_id=remote_peer,
             )
