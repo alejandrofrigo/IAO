@@ -1,0 +1,167 @@
+"""Optional libp2p NAT traversal services for independently operated IAOGPT peers.
+
+AutoNAT, Circuit Relay v2 and DCUtR are connectivity aids only. They never
+authenticate IAOGPT application identity, grant membership, or grant storage,
+compute, or execution capabilities.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, cast
+
+RELAY_DURATION_SECONDS = 3600
+RELAY_DATA_BYTES = 64 * 1024 * 1024
+RELAY_MAX_CIRCUIT_CONNECTIONS = 8
+RELAY_MAX_RESERVATIONS = 4
+MAX_AUTONAT_SERVERS_PER_CYCLE = 4
+AUTONAT_CHECK_TIMEOUT_SECONDS = 20.0
+
+
+def relay_policy(*, allow_hop: bool = False) -> dict[str, Any]:
+    """Return bounded relay policy; serving as a relay requires separate opt-in."""
+    return {
+        "allow_hop": bool(allow_hop),
+        "duration_seconds": RELAY_DURATION_SECONDS,
+        "data_bytes": RELAY_DATA_BYTES,
+        "max_circuit_connections": RELAY_MAX_CIRCUIT_CONNECTIONS,
+        "max_reservations": RELAY_MAX_RESERVATIONS,
+        "local_operator_opt_in_required": True,
+        "local_operator_opt_in_required_for_hop": True,
+    }
+
+
+@dataclass
+class NATTraversalRuntime:
+    """Live libp2p NAT services attached to one persistent host."""
+
+    autonat: Any
+    relay_protocol: Any
+    relay_transport: Any
+    dcutr: Any
+    allow_hop: bool
+    last_checked: int = 0
+    last_check_error: str | None = None
+
+    @property
+    def services(self) -> tuple[Any, Any, Any]:
+        """Services that must run for the lifetime of the libp2p host."""
+        return (self.relay_protocol, self.relay_transport.discovery, self.dcutr)
+
+    async def check_reachability(self, peer_ids: list[Any]) -> int:
+        """Ask up to four connected peers for independent AutoNAT dial-back verdicts."""
+        import trio
+
+        unique: list[Any] = []
+        seen: set[str] = set()
+        for peer_id in peer_ids:
+            key = str(peer_id)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            unique.append(peer_id)
+            if len(unique) >= MAX_AUTONAT_SERVERS_PER_CYCLE:
+                break
+        if len(unique) < MAX_AUTONAT_SERVERS_PER_CYCLE:
+            self.last_checked = 0
+            self.last_check_error = "AUTONAT_NEEDS_FOUR_DISTINCT_CONNECTED_PEERS"
+            return self.autonat.get_status()
+        try:
+            with trio.fail_after(AUTONAT_CHECK_TIMEOUT_SECONDS):
+                status = await self.autonat.check_reachability(unique)
+            self.last_checked = len(unique)
+            self.last_check_error = None
+            return status
+        except Exception as exc:
+            self.last_check_error = f"{type(exc).__name__}:{exc}"[:160]
+            return self.autonat.get_status()
+
+    def report(self) -> dict[str, Any]:
+        """Return measured status without inferring reachability from a local bind."""
+        # AutoNAT v1 status values are stable wire-level integers:
+        # UNKNOWN=0, PUBLIC=1, PRIVATE=2. Avoid importing the optional P2P
+        # dependency in read-only report consumers and standard-library tests.
+        status_value = self.autonat.get_status()
+        status_name = {
+            1: "PUBLIC_VERIFIED_BY_AUTONAT",
+            2: "PRIVATE_OR_FIREWALLED",
+            0: "UNKNOWN",
+        }.get(status_value, "UNKNOWN")
+        try:
+            relays = self.relay_transport.discovery.get_relays()
+            relay_count = len(relays)
+            reservations = sum(
+                1
+                for peer_id in relays
+                if bool(
+                    getattr(
+                        self.relay_transport.discovery.get_relay_info(peer_id),
+                        "has_reservation",
+                        False,
+                    )
+                )
+            )
+        except Exception:
+            relay_count = 0
+            reservations = 0
+        return {
+            "enabled": True,
+            "autonat_status": status_name,
+            "autonat_servers_queried_this_cycle": self.last_checked,
+            "autonat_error": self.last_check_error,
+            "relay_discovery_enabled": True,
+            "relay_candidates_known": relay_count,
+            "active_relay_reservations": reservations,
+            "circuit_relay_client_enabled": True,
+            "circuit_relay_stop_enabled": True,
+            "circuit_relay_hop_enabled": self.allow_hop,
+            "dcutr_hole_punching_enabled": True,
+            "relay_policy": relay_policy(allow_hop=self.allow_hop),
+            "membership_granted_by_connectivity": False,
+            "public_reachability_inferred_from_bind": False,
+        }
+
+
+def configure_nat_traversal(host: Any, *, allow_hop: bool = False) -> NATTraversalRuntime:
+    """Attach AutoNAT, Circuit Relay v2 and DCUtR to an existing py-libp2p host.
+
+    Relay HOP is disabled unless the local operator separately opts in. Every
+    peer remains responsible for its own resource contribution and consent.
+    """
+    from libp2p.host.autonat import AutoNATService
+    from libp2p.host.basic_host import BasicHost
+    from libp2p.relay.circuit_v2.config import RelayConfig, RelayRole
+    from libp2p.relay.circuit_v2.dcutr import DCUtRProtocol
+    from libp2p.relay.circuit_v2.protocol import (
+        CircuitV2Protocol,
+    )
+    from libp2p.relay.circuit_v2.resources import RelayLimits
+    from libp2p.relay.circuit_v2.transport import CircuitV2Transport
+
+    limits = RelayLimits(
+        duration=RELAY_DURATION_SECONDS,
+        data=RELAY_DATA_BYTES,
+        max_circuit_conns=RELAY_MAX_CIRCUIT_CONNECTIONS,
+        max_reservations=RELAY_MAX_RESERVATIONS,
+    )
+    roles = RelayRole.STOP | RelayRole.CLIENT
+    if allow_hop:
+        roles |= RelayRole.HOP
+    config = RelayConfig(roles=roles, limits=limits)
+    # CircuitV2Protocol.run() owns handler registration. In particular it
+    # must not expose the HOP handler when allow_hop is false.
+    relay_protocol = CircuitV2Protocol(host, limits=limits, allow_hop=allow_hop)
+    autonat = AutoNATService(cast(BasicHost, host))
+    dcutr = DCUtRProtocol(host)
+    relay_transport = CircuitV2Transport(host, relay_protocol, config)
+    network = host.get_network()
+    transport_manager = getattr(network, "transport_manager", None)
+    if transport_manager is None or not callable(getattr(transport_manager, "add_transport", None)):
+        raise RuntimeError("P2P_RELAY_TRANSPORT_REGISTRATION_UNAVAILABLE")
+    transport_manager.add_transport(relay_transport)
+    return NATTraversalRuntime(
+        autonat=autonat,
+        relay_protocol=relay_protocol,
+        relay_transport=relay_transport,
+        dcutr=dcutr,
+        allow_hop=allow_hop,
+    )
