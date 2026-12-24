@@ -15,6 +15,8 @@ from pathlib import Path
 from omega.elastic_capacity import peer_capacity
 from typing import Any
 
+from omega.libp2p_dial_diagnostics import classify_dial_failure
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BOOTSTRAP = (
     "/dnsaddr/sg1.bootstrap.libp2p.io/p2p/QmcZf59bWwK5XFi76CZX8cbJ4BhTzzA3gU1ZjYZcYW3dwt",
@@ -82,7 +84,6 @@ def _load_or_create_identity(path, create_identity_from_seed, load_identity, sav
 
     import secrets
 
-from omega.libp2p_dial_diagnostics import classify_dial_failure
 
     key_pair = create_identity_from_seed(secrets.token_bytes(32))
     fd, temp_name = tempfile.mkstemp(
