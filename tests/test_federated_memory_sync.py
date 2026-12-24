@@ -17,7 +17,7 @@ from omega.sovereign_peer_cycle import identity
 
 
 class _Ledger:
-    def __init__(self, node_id="remote-node"):
+    def __init__(self, node_id="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"):
         self.node_id = node_id
 
     def require_admitted(self, peer_id, capability):
@@ -70,7 +70,7 @@ class FederatedMemorySyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(second["events_queued"], 0)
             event_payload = {
                 "schema": "IAOGPT_FEDERATED_MEMORY_EVENT_V1",
-                "kind": MEMORY_EVENT_KIND, "origin_node_id": "remote-node",
+                "kind": MEMORY_EVENT_KIND, "origin_node_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
                 "origin_peer_id": "remote-peer",
                 "event": {"event_id": "source-event-remote",
                           "event_type": "OBSERVATION_RECORDED",
@@ -88,7 +88,7 @@ class FederatedMemorySyncTests(unittest.IsolatedAsyncioTestCase):
                                    b'{"protocol":"iao-federation-e2e"}',
                                    plaintext_payload=plaintext)
             consumed = consume_memory_events(
-                journal.path, brain_path, peer_ledger=_Ledger("remote-node"),
+                journal.path, brain_path, peer_ledger=_Ledger("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
                 local_peer_id="local-peer", now=200.0,
             )
             self.assertEqual(consumed["received"], 1)
