@@ -8,7 +8,7 @@ The Compose file is a convenience, not a Linux requirement. Docker Desktop / Com
 
 The runtime defaults to **no federation membership** and **no storage sharing**. Each operator controls their own local consent and resource offer. A peer is admitted only after the two endpoints complete the signed Ed25519 bilateral offer/acceptance exchange. Discovery or a successful TCP dial never grants membership.
 
-Create a local `.env` beside `compose.peer.yaml` (do not commit it):
+Create a local `.env` beside `compose.peer-runtime.yaml` (do not commit it):
 
 ```dotenv
 IAO_LIBP2P_CONSENT=true
@@ -31,19 +31,19 @@ The offered byte count must not exceed the local storage quota. The daemon refre
 ## Start the independent peer
 
 ```sh
-docker compose -f compose.peer.yaml up -d --build
-docker compose -f compose.peer.yaml ps
-docker compose -f compose.peer.yaml logs --tail=100 p2p-node
+docker compose -f compose.peer-runtime.yaml up -d --build
+docker compose -f compose.peer-runtime.yaml ps
+docker compose -f compose.peer-runtime.yaml logs --tail=100 p2p-node
 ```
 
 The node listens on TCP port 4001. For direct public reachability, the operator's network must permit inbound TCP 4001 and forward it to this runtime when behind NAT. A host that cannot accept inbound connections may still make outbound discovery attempts, but it is not counted as a reliably reachable public peer until another operator can connect to it.
 
-The named volume `iaogpt-peer-state` stores the libp2p identity, application Ed25519 identity, encryption key, admission ledger, durable replication journal, shard database, recovery proofs, and DHT state. Do not copy one operator's volume or private keys to another machine: each independent operator must generate and retain a distinct identity.
+The named volume `iaogpt-peer-runtime-state` stores the libp2p identity, application Ed25519 identity, encryption key, admission ledger, durable replication journal, shard database, recovery proofs, and DHT state. Do not copy one operator's volume or private keys to another machine: each independent operator must generate and retain a distinct identity.
 
 To stop the process while preserving identity and data:
 
 ```sh
-docker compose -f compose.peer.yaml down
+docker compose -f compose.peer-runtime.yaml down
 ```
 
 Do not remove the named volume if the operator intends to resume the same peer identity.
