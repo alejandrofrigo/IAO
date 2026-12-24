@@ -572,6 +572,7 @@ async def _run():
                 except Exception:
                     continue
             while not STOP:
+                cycle_id = secrets.token_hex(16)
                 # Recompute budgets every cycle so peer growth follows the
                 # resources available to this independently operated node.
                 peer_budget = peer_capacity()
@@ -636,6 +637,10 @@ async def _run():
                 }
                 _prune_expired_verifications(verified)
                 expired_sovereign_leases = sovereign_ledger.expire_leases()
+                admitted_at_cycle_start = sovereign_ledger.admitted_peer_ids()
+                new_members_admitted_this_cycle = 0
+                existing_members_refreshed_this_cycle = 0
+                new_member_peer_ids_this_cycle = []
                 sovereign_admissions_completed = 0
                 bilateral_admission_failures_this_cycle = 0
                 remote_capabilities_accepted_this_cycle: dict[str, int] = {}
@@ -751,6 +756,12 @@ async def _run():
                         if admission.get("status") != "ADMITTED_SCOPED":
                             raise ValueError("SOVEREIGN_BILATERAL_ADMISSION_INCOMPLETE")
                         sovereign_admissions_completed += 1
+                        if peer_text in admitted_at_cycle_start:
+                            existing_members_refreshed_this_cycle += 1
+                        else:
+                            new_members_admitted_this_cycle += 1
+                            new_member_peer_ids_this_cycle.append(peer_text)
+                            admitted_at_cycle_start.add(peer_text)
                         for capability in admission.get("remote_capabilities_accepted", []):
                             remote_capabilities_accepted_this_cycle[capability] = (
                                 remote_capabilities_accepted_this_cycle.get(capability, 0) + 1
@@ -1388,6 +1399,18 @@ async def _run():
                 )
                 report = {
                     "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
+                    "cycle": {
+                        "cycle_id": cycle_id,
+                        "success_metric": "NEW_FEDERATION_MEMBERS_ADMITTED",
+                        "new_members_admitted": new_members_admitted_this_cycle,
+                        "existing_members_refreshed": existing_members_refreshed_this_cycle,
+                        "successful": new_members_admitted_this_cycle > 0,
+                        "status": (
+                            "NEW_MEMBERS_ADMITTED" if new_members_admitted_this_cycle > 0
+                            else "NO_NEW_MEMBERS_ADMITTED"
+                        ),
+                        "new_member_peer_ids": sorted(set(new_member_peer_ids_this_cycle)),
+                    },
                     "updated_at": _now(),
                     "protocol": PROTOCOL_ID,
                     "federated_memory_sync": {
@@ -1541,6 +1564,13 @@ async def _run():
                     "automatic_bilateral_admission": {
                         "enabled": bool(CONSENT),
                         "policy": "SIGNED_BILATERAL_CONSENT_AND_SHARED_CAPABILITY_SCOPE",
+                        "success_metric": "NEW_FEDERATION_MEMBERS_ADMITTED",
+                        "cycle_id": cycle_id,
+                        "admission_attempted_this_cycle": len(claimed_evidence),
+                        "new_members_admitted_this_cycle": new_members_admitted_this_cycle,
+                        "existing_members_refreshed_this_cycle": existing_members_refreshed_this_cycle,
+                        "new_member_peer_ids_this_cycle": sorted(set(new_member_peer_ids_this_cycle)),
+                        "cycle_success": new_members_admitted_this_cycle > 0,
                         "queue_items_claimed_this_cycle": len(claimed_evidence),
                         "admissions_completed_this_cycle": sovereign_admissions_completed,
                         "admission_failures_this_cycle": bilateral_admission_failures_this_cycle,
