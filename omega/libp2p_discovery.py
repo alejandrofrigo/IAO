@@ -31,6 +31,28 @@ MAX_PEERS = 250
 CONNECT_TIMEOUT = 8.0
 DISCOVERY_TIMEOUT = 30.0
 
+def build_multi_transport_listen_multiaddrs(
+    port: int, *, websocket_port: int | None = None,
+) -> list[str]:
+    """Build portable TCP, QUIC and WebSocket listeners for py-libp2p.
+
+    TCP and QUIC share the numeric port on separate transports. WebSocket
+    uses a distinct TCP port. Experimental WebRTC/WebTransport and relay
+    transports are deliberately not advertised by this stable profile.
+    """
+    if isinstance(port, bool) or not isinstance(port, int) or not 1024 <= port <= 65535:
+        raise ValueError("P2P_LISTEN_PORT_INVALID")
+    ws_port = port + 1 if websocket_port is None else websocket_port
+    if (isinstance(ws_port, bool) or not isinstance(ws_port, int)
+            or not 1024 <= ws_port <= 65535 or ws_port == port):
+        raise ValueError("P2P_WEBSOCKET_PORT_INVALID")
+    return [
+        f"/ip4/0.0.0.0/tcp/{port}",
+        f"/ip4/0.0.0.0/udp/{port}/quic-v1",
+        f"/ip4/0.0.0.0/tcp/{ws_port}/ws",
+    ]
+
+
 DEFAULT_BOOTSTRAP_PEER_IDS = {
     address.rsplit("/p2p/", 1)[1]
     for address in DEFAULT_BOOTSTRAP
@@ -281,6 +303,81 @@ def tcp_candidate_addresses(
     return sorted(result, key=_tcp_candidate_priority)[:4]
 
 
+def multi_transport_candidate_addresses(
+    multiaddrs: Any, *, peer_id: str | None = None,
+) -> list[str]:
+    """Return bounded, peer-bound routes supported by the stable Python host."""
+    if not isinstance(multiaddrs, (list, tuple)):
+        return []
+    valid_peer = (isinstance(peer_id, str) and 20 <= len(peer_id) <= 120
+                  and all(32 < ord(char) < 127 and char != "/" for char in peer_id))
+    candidates: list[tuple[int, str]] = []
+    for address in multiaddrs[:16]:
+        if (not isinstance(address, str) or not address.startswith("/")
+                or address.endswith("/") or len(address) > 512
+                or not all(32 < ord(char) < 127 for char in address)):
+            continue
+        family = classify_multiaddr_transport(address)
+        priority = {"quic": 0, "tcp": 1, "websocket": 2}.get(family)
+        if priority is None:
+            continue
+        parts = address.strip("/").split("/")
+        if "p2p" in parts:
+            if len(parts) < 2 or parts.count("p2p") != 1 or parts[-2] != "p2p" or not parts[-1]:
+                continue
+            if valid_peer and parts[-1] != peer_id:
+                continue
+            candidate = address
+        elif valid_peer:
+            candidate = address.rstrip("/") + "/p2p/" + peer_id
+        else:
+            continue
+        if family == "tcp" and ("/tcp/" not in candidate or "/udp/" in candidate):
+            continue
+        if family == "quic" and not ("/udp/" in candidate and "/quic-v1" in candidate):
+            continue
+        if family == "websocket" and not ("/tcp/" in candidate and
+                ("/ws/" in candidate or candidate.endswith("/ws") or
+                 "/wss/" in candidate or candidate.endswith("/wss"))):
+            continue
+        # DHT addresses are untrusted input. Never probe private, loopback,
+        # link-local, malformed, or peer-ID-conflicting destinations.
+        from omega.libp2p_federation import is_public_dialable_multiaddr
+
+        if not is_public_dialable_multiaddr(candidate, expected_peer_id=peer_id):
+            continue
+        if candidate not in [value for _, value in candidates]:
+            candidates.append((priority, candidate))
+    return [value for _, value in sorted(candidates, key=lambda item: (item[0], item[1]))][:8]
+
+
+def select_multi_transport_probe_candidates(
+    peers: Any, *, limit: int = 32,
+) -> list[tuple[str, list[str]]]:
+    """Select a bounded sample with per-peer fallback across enabled transports."""
+    if (not isinstance(peers, (list, tuple)) or isinstance(limit, bool)
+            or not isinstance(limit, int)):
+        return []
+    budget = min(max(limit, 0), 32)
+    if budget == 0:
+        return []
+    selected: list[tuple[str, list[str]]] = []
+    seen: set[str] = set()
+    for record in peers[:peer_capacity()]:
+        if not isinstance(record, dict):
+            continue
+        peer_id = record.get("peer_id")
+        if not isinstance(peer_id, str) or peer_id in seen:
+            continue
+        seen.add(peer_id)
+        routes = multi_transport_candidate_addresses(record.get("multiaddrs"), peer_id=peer_id)
+        if routes:
+            selected.append((peer_id, routes))
+            if len(selected) >= budget:
+                break
+    return selected
+
+
 def _tcp_candidate_priority(address: str) -> int:
     """Prefer globally routable IPs, then DNS routes, over local-only addresses."""
     parts = address.strip("/").split("/")
@@ -460,7 +557,7 @@ async def discover_peers(
         if not is_default_bootstrap_peer(record["peer_id"])
     ]
 
-    host = new_host(key_pair=key_pair)
+    host = new_host(key_pair=key_pair, enable_tcp=True, enable_quic=True, enable_websocket=True)
     discovered: dict[str, dict[str, Any]] = {}
     persisted_connected = 0
     bootstrap_connected = 0
@@ -539,10 +636,9 @@ async def discover_peers(
                     # grant capabilities or exchange application data.
                     for peer_id, record in discovered.items():
                         advertised_addrs = record.get("multiaddrs", [])
-                        tcp_addrs = tcp_candidate_addresses(
-                            advertised_addrs, peer_id=peer_id
-                        )
-                        supported = set(tcp_addrs)
+                        supported = set(multi_transport_candidate_addresses(
+                            advertised_addrs, peer_id=peer_id,
+                        ))
                         for advertised in advertised_addrs:
                             family = classify_multiaddr_transport(advertised)
                             normalized = (
@@ -553,49 +649,54 @@ async def discover_peers(
                                 continue
                             if len(dial_outcomes) < 256:
                                 failure_class = (
-                                    "invalid_multiaddr" if family == "tcp"
+                                    "invalid_multiaddr" if family in {"tcp", "quic", "websocket"}
                                     else "unsupported_transport"
                                 )
                                 dial_outcomes.append({"peer_id": peer_id, "multiaddr": advertised,
                                                       "phase": "transport_filter", "status": "not_attempted",
                                                       "failure_class": failure_class,
                                                       "transport": family})
-                            if family != "tcp":
+                            if family not in {"tcp", "quic", "websocket"}:
                                 unsupported_transports += 1
 
-                    # Spread the bounded probe budget across distinct identities
-                    # before trying additional routes for peers already sampled.
-                    candidates = select_tcp_probe_candidates(
+                    # Probe distinct identities first. For each selected peer,
+                    # fall back across enabled transports before declaring failure.
+                    candidates = select_multi_transport_probe_candidates(
                         list(discovered.values()), limit=32
                     )
                     semaphore = trio.Semaphore(8)
+                    connection_probe_attempted = 0
 
-                    async def probe_peer(peer_id: str, candidate: str) -> None:
-                        nonlocal connection_failures
+                    async def probe_peer(peer_id: str, routes: list[str]) -> None:
+                        nonlocal connection_failures, connection_probe_attempted
                         async with semaphore:
-                            try:
-                                info = info_from_p2p_addr(Multiaddr(candidate))
-                                if info.peer_id.pretty() != peer_id:
-                                    raise ValueError("MULTIADDR_PEER_ID_MISMATCH")
-                                host.get_peerstore().add_addrs(info.peer_id, info.addrs, 300)
-                                with trio.fail_after(min(5.0, CONNECT_TIMEOUT)):
-                                    await host.connect(info)
-                                verified_connections.append({
-                                    "peer_id": peer_id,
-                                    "multiaddr": candidate,
-                                    "verification": "LIBP2P_AUTHENTICATED_CONNECTION",
-                                })
-                                dial_outcomes.append({"peer_id": peer_id, "multiaddr": candidate,
-                                                      "phase": "candidate_dial", "status": "connected",
-                                                      "failure_class": None})
-                            except Exception as exc:
-                                connection_failures += 1
-                                dial_outcomes.append({"peer_id": peer_id, "multiaddr": candidate,
-                                                      **classify_dial_failure(exc, phase="candidate_dial")})
-
+                            for candidate in routes:
+                                connection_probe_attempted += 1
+                                try:
+                                    info = info_from_p2p_addr(Multiaddr(candidate))
+                                    if info.peer_id.pretty() != peer_id:
+                                        raise ValueError("MULTIADDR_PEER_ID_MISMATCH")
+                                    host.get_peerstore().add_addrs(info.peer_id, info.addrs, 300)
+                                    with trio.fail_after(min(5.0, CONNECT_TIMEOUT)):
+                                        await host.connect(info)
+                                    verified_connections.append({
+                                        "peer_id": peer_id,
+                                        "multiaddr": candidate,
+                                        "verification": "LIBP2P_AUTHENTICATED_CONNECTION",
+                                    })
+                                    dial_outcomes.append({"peer_id": peer_id, "multiaddr": candidate,
+                                                          "phase": "candidate_dial", "status": "connected",
+                                                          "failure_class": None,
+                                                          "transport": classify_multiaddr_transport(candidate)})
+                                    break
+                                except Exception as exc:
+                                    connection_failures += 1
+                                    dial_outcomes.append({"peer_id": peer_id, "multiaddr": candidate,
+                                                          **classify_dial_failure(exc, phase="candidate_dial"),
+                                                          "transport": classify_multiaddr_transport(candidate)})
                     async with trio.open_nursery() as nursery:
-                        for peer_id, candidate in candidates:
-                            nursery.start_soon(probe_peer, peer_id, candidate)
+                        for peer_id, routes in candidates:
+                            nursery.start_soon(probe_peer, peer_id, routes)
 
     transport_address_counts = summarize_transport_addresses(list(discovered.values()))
     non_tcp_transport_addresses = sum(
@@ -613,7 +714,7 @@ async def discover_peers(
             else "NO_PEER_PATH"
         ),
         "routing_peers_discovered": len(discovered),
-        "connection_probe_attempted": len(candidates) if connected else 0,
+        "connection_probe_attempted": connection_probe_attempted if connected else 0,
         "authenticated_connections": len(verified_connections) if connected else 0,
         "authenticated_unique_peers": len({
             item["peer_id"] for item in verified_connections
@@ -622,7 +723,7 @@ async def discover_peers(
         "unsupported_transport_addresses": unsupported_transports if connected else 0,
         "transport_address_counts": transport_address_counts,
         "non_tcp_transport_addresses": non_tcp_transport_addresses,
-        "probe_transport_scope": "TCP_ONLY",
+        "probe_transport_scope": "TCP_QUIC_WEBSOCKET",
         "verified_connections": sorted(
             verified_connections, key=lambda item: (item["peer_id"], item["multiaddr"])
         ) if connected else [],

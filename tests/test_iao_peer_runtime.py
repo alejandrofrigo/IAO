@@ -7,7 +7,7 @@ import tools.iao_peer_runtime as peer_runtime
 
 def test_preflight_reports_ready_only_after_local_prerequisites(monkeypatch, tmp_path):
     monkeypatch.setattr(peer_runtime, "_module_available", lambda _name: True)
-    monkeypatch.setattr(peer_runtime, "_port_available", lambda _port: True)
+    monkeypatch.setattr(peer_runtime, "_port_available", lambda *_args: True)
     monkeypatch.setattr(peer_runtime.sys, "version_info", (3, 12, 0))
     report = peer_runtime.preflight(tmp_path / "peer-state", 4001)
     assert report["status"] == "READY_TO_START"
@@ -19,7 +19,7 @@ def test_preflight_reports_ready_only_after_local_prerequisites(monkeypatch, tmp
 
 def test_preflight_blocks_missing_dependencies_and_busy_port(monkeypatch, tmp_path):
     monkeypatch.setattr(peer_runtime, "_module_available", lambda name: name != "libp2p")
-    monkeypatch.setattr(peer_runtime, "_port_available", lambda _port: False)
+    monkeypatch.setattr(peer_runtime, "_port_available", lambda *_args: False)
     monkeypatch.setattr(peer_runtime.sys, "version_info", (3, 12, 0))
     report = peer_runtime.preflight(tmp_path / "peer-state", 4001)
     assert report["status"] == "BLOCKED_LOCAL_PREREQUISITES"
@@ -44,3 +44,22 @@ def test_invalid_port_never_reports_ready(monkeypatch, tmp_path):
     report = peer_runtime.preflight(tmp_path / "peer-state", 70000)
     assert report["status"] == "BLOCKED_LOCAL_PREREQUISITES"
     assert report["checks"]["port_error"] == "LISTEN_PORT_INVALID"
+
+def test_preflight_requires_tcp_quic_and_websocket_listeners(monkeypatch, tmp_path):
+    monkeypatch.setattr(peer_runtime, "_module_available", lambda _name: True)
+    monkeypatch.setattr(peer_runtime, "_port_available", lambda port, *_args: port != 4002)
+    monkeypatch.setattr(peer_runtime.sys, "version_info", (3, 12, 0))
+    report = peer_runtime.preflight(tmp_path / "peer-state", 4001, 4002)
+    assert report["status"] == "BLOCKED_LOCAL_PREREQUISITES"
+    assert report["checks"]["listen_port_available"] is True
+    assert report["checks"]["quic_udp_port_available"] is True
+    assert report["checks"]["websocket_port_available"] is False
+
+
+def test_preflight_rejects_conflicting_websocket_port(monkeypatch, tmp_path):
+    monkeypatch.setattr(peer_runtime, "_module_available", lambda _name: True)
+    monkeypatch.setattr(peer_runtime, "_port_available", lambda *_args: True)
+    monkeypatch.setattr(peer_runtime.sys, "version_info", (3, 12, 0))
+    report = peer_runtime.preflight(tmp_path / "peer-state", 4001, 4001)
+    assert report["status"] == "BLOCKED_LOCAL_PREREQUISITES"
+    assert report["checks"]["websocket_port_error"] == "WEBSOCKET_LISTEN_PORT_INVALID"

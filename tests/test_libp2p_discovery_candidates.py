@@ -231,3 +231,57 @@ def test_tcp_probe_candidate_selection_is_bounded_and_ignores_duplicate_peer_rec
         (peer, "/ip4/203.0.113.1/tcp/4001/p2p/" + peer),
         (peer, "/ip4/203.0.113.2/tcp/4001/p2p/" + peer),
     ]
+
+def test_multi_transport_candidate_addresses_selects_quic_tcp_and_websocket():
+    from omega.libp2p_discovery import multi_transport_candidate_addresses
+
+    peer = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
+    values = [
+        f"/ip4/1.2.3.4/tcp/4001/p2p/{peer}",
+        f"/ip4/1.2.3.5/udp/4001/quic-v1/p2p/{peer}",
+        f"/dns4/node.example/tcp/4002/ws/p2p/{peer}",
+        f"/ip4/1.2.3.6/udp/4001/webrtc-direct/p2p/{peer}",
+        f"/ip4/1.2.3.7/tcp/4001/p2p/QmWrongPeer",
+    ]
+    assert multi_transport_candidate_addresses(values, peer_id=peer) == [
+        values[1], values[0], values[2],
+    ]
+
+
+def test_multi_transport_candidate_addresses_binds_peer_id_and_rejects_malformed_routes():
+    from omega.libp2p_discovery import multi_transport_candidate_addresses
+
+    peer = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
+    assert multi_transport_candidate_addresses([
+        "/ip4/1.2.3.4/udp/4001/quic-v1",
+        "/ip4/1.2.3.5/tcp/4001/ws",
+        "/ip4/1.2.3.6/tcp/4001/p2p/QmWrongPeer",
+        "/ip4/1.2.3.7/udp/4001/quic-v1/p2p/" + peer + "/extra",
+        "/ip4/10.0.0.8/udp/4001/quic-v1/p2p/" + peer,
+        "/dns4/node.local/tcp/4002/ws/p2p/" + peer,
+    ], peer_id=peer) == [
+        "/ip4/1.2.3.4/udp/4001/quic-v1/p2p/" + peer,
+        "/ip4/1.2.3.5/tcp/4001/ws/p2p/" + peer,
+    ]
+
+
+def test_multi_transport_probe_selection_keeps_peer_diversity_and_bounded_fallbacks():
+    from omega.libp2p_discovery import select_multi_transport_probe_candidates
+
+    peer_a = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
+    peer_b = "QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb"
+    peers = [
+        {"peer_id": peer_a, "multiaddrs": [
+            "/ip4/1.2.3.4/tcp/4001",
+            "/ip4/1.2.3.5/udp/4001/quic-v1",
+        ]},
+        {"peer_id": peer_b, "multiaddrs": [
+            "/dns4/node.example/tcp/4002/ws",
+        ]},
+    ]
+    assert select_multi_transport_probe_candidates(peers, limit=1) == [
+        (peer_a, [
+            "/ip4/1.2.3.5/udp/4001/quic-v1/p2p/" + peer_a,
+            "/ip4/1.2.3.4/tcp/4001/p2p/" + peer_a,
+        ]),
+    ]

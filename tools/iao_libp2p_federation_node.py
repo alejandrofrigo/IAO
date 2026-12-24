@@ -99,6 +99,7 @@ from omega.libp2p_discovery import (  # noqa: E402
     connect_discovered_peers,
     is_default_bootstrap_peer,
     bootstrap_fallback_addresses,
+    build_multi_transport_listen_multiaddrs,
 )
 from omega.dht_record_store import (  # noqa: E402
     DurableDHTRecordStore,
@@ -126,6 +127,7 @@ from omega.elastic_capacity import peer_capacity, handshake_capacity  # noqa: E4
 STOP = False
 INTERVAL = max(60, min(int(os.environ.get("IAO_LIBP2P_INTERVAL_SECONDS", "300")), 3600))
 PORT = max(1024, min(int(os.environ.get("IAO_LIBP2P_PORT", "4001")), 65535))
+WEBSOCKET_PORT = int(os.environ.get("IAO_LIBP2P_WEBSOCKET_PORT", str(PORT + 1)))
 # Rust/mobile and Python nodes share this application DHT namespace. The
 # separate /ipfs DHT is discovery-only and never stores IAOGPT application data.
 IAOGPT_DHT_PROTOCOL_PREFIX = "/iaogpt"
@@ -416,6 +418,9 @@ async def _run():
     host = new_host(
         key_pair=key_pair,
         sec_opt={NOISE_PROTOCOL_ID: noise_transport},
+        enable_tcp=True,
+        enable_quic=True,
+        enable_websocket=True,
     )
     register_protocol(
         host, app_key, capabilities, consent=CONSENT,
@@ -485,8 +490,12 @@ async def _run():
     gossip_cursor = 0
     replication_cursor = 0
     resource_offer_cursor = 0
-    listen = Multiaddr(f"/ip4/0.0.0.0/tcp/{PORT}")
-    async with host.run(listen_addrs=[listen]):
+    listen_addrs = [
+        Multiaddr(value) for value in build_multi_transport_listen_multiaddrs(
+            PORT, websocket_port=WEBSOCKET_PORT,
+        )
+    ]
+    async with host.run(listen_addrs=listen_addrs):
         # Reconnect first to peers whose signed identity and bilateral consent
         # were verified in a prior cycle. This local registry is not a relay,
         # coordinator, or shared authority; each node owns its own copy.

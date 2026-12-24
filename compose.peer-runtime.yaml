@@ -15,6 +15,7 @@ services:
       IAO_STATE_DIR: /var/lib/iao
       OMEGA_STATE_DIR: /var/lib/iao
       IAO_LIBP2P_PORT: "4001"
+      IAO_LIBP2P_WEBSOCKET_PORT: "4002"
       IAO_LIBP2P_INTERVAL_SECONDS: "${IAO_LIBP2P_INTERVAL_SECONDS:-300}"
       IAO_LIBP2P_CONSENT: "${IAO_LIBP2P_CONSENT:-true}"
       IAO_EDGE_ADMISSION_ENABLED: "${IAO_EDGE_ADMISSION_ENABLED:-true}"
@@ -26,6 +27,8 @@ services:
       IAO_LIBP2P_BOOTSTRAP_PEERS: "${IAO_LIBP2P_BOOTSTRAP_PEERS:-}"
     ports:
       - "${IAO_LIBP2P_BIND:-0.0.0.0}:4001:4001/tcp"
+      - "${IAO_LIBP2P_BIND:-0.0.0.0}:4001:4001/udp"
+      - "${IAO_LIBP2P_BIND:-0.0.0.0}:4002:4002/tcp"
     volumes:
       - peer-state:/var/lib/iao
     healthcheck:
