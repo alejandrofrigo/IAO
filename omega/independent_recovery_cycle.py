@@ -164,9 +164,21 @@ async def run_independent_recovery_cycle(
                                 source_unreachable_observed=True,
                                 consent=consent,
                             )
+                        # The recovered manifest author may be different
+                        # from both the requester and the storage peer. Verify
+                        # its own Ed25519 signature while relying on the already
+                        # admitted responder for the scoped fetch authorization.
+                        manifest_signer = manifest.get("signing_public_key")
+                        if not isinstance(manifest_signer, str):
+                            raise ValueError("EDGE_MANIFEST_SIGNER_MISSING")
+                        try:
+                            expected_manifest_signer = bytes.fromhex(manifest_signer)
+                        except ValueError as exc:
+                            raise ValueError("EDGE_MANIFEST_SIGNER_INVALID") from exc
                         registry.store_local_replica(
                             manifest, shard_index, recovered["ciphertext"],
                             local_peer_id=requester_peer_id,
+                            expected_signer=expected_manifest_signer,
                         )
                         result["recovered_shards_persisted"] += 1
                         break
