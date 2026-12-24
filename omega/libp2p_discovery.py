@@ -240,16 +240,43 @@ def _dial_failure_counts(outcomes: list[dict[str, Any]]) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
-def tcp_candidate_addresses(multiaddrs: Any) -> list[str]:
-    """Return bounded direct TCP addresses; unsupported transports remain unverified."""
+def tcp_candidate_addresses(
+    multiaddrs: Any, *, peer_id: str | None = None
+) -> list[str]:
+    """Return bounded direct TCP addresses bound to the discovered PeerID.
+
+    Some DHT peerstore entries contain a transport address without the trailing
+    /p2p component. Bind those addresses to the routing-table PeerID before
+    dialing; reject an address that already names a different PeerID.
+    """
     if not isinstance(multiaddrs, (list, tuple)):
         return []
+    valid_peer_id = (
+        isinstance(peer_id, str)
+        and 20 <= len(peer_id) <= 120
+        and all(32 < ord(char) < 127 and char != "/" for char in peer_id)
+    )
     result = []
     for address in multiaddrs:
-        if (isinstance(address, str) and address.startswith("/") and "/tcp/" in address
-                and "/p2p/" in address and len(address) <= 512
-                and all(32 < ord(char) < 127 for char in address) and address not in result):
-            result.append(address)
+        if (not isinstance(address, str) or not address.startswith("/")
+                or "/tcp/" not in address or "/udp/" in address
+                or "/quic" in address or "/ws/" in address or "/wss/" in address
+                or len(address) > 512
+                or not all(32 < ord(char) < 127 for char in address)):
+            continue
+        if "/p2p/" in address:
+            if address.count("/p2p/") != 1:
+                continue
+            advertised_peer_id = address.rsplit("/p2p/", 1)[1]
+            if valid_peer_id and advertised_peer_id != peer_id:
+                continue
+            candidate = address
+        elif valid_peer_id:
+            candidate = address.rstrip("/") + "/p2p/" + peer_id
+        else:
+            continue
+        if candidate not in result:
+            result.append(candidate)
         if len(result) >= 4:
             break
     return result
@@ -459,15 +486,29 @@ async def discover_peers(
                     # Host.connect authenticates the remote PeerID; it does not
                     # grant capabilities or exchange application data.
                     for peer_id, record in discovered.items():
-                        tcp_addrs = tcp_candidate_addresses(record.get("multiaddrs"))
+                        advertised_addrs = record.get("multiaddrs", [])
+                        tcp_addrs = tcp_candidate_addresses(
+                            advertised_addrs, peer_id=peer_id
+                        )
                         supported = set(tcp_addrs)
-                        for advertised in record.get("multiaddrs", []):
-                            if advertised not in supported and len(dial_outcomes) < 256:
-                                family = classify_multiaddr_transport(advertised)
+                        for advertised in advertised_addrs:
+                            family = classify_multiaddr_transport(advertised)
+                            normalized = (
+                                advertised if "/p2p/" in advertised
+                                else advertised.rstrip("/") + "/p2p/" + peer_id
+                            ) if isinstance(advertised, str) else ""
+                            if normalized in supported:
+                                continue
+                            if len(dial_outcomes) < 256:
+                                failure_class = (
+                                    "invalid_multiaddr" if family == "tcp"
+                                    else "unsupported_transport"
+                                )
                                 dial_outcomes.append({"peer_id": peer_id, "multiaddr": advertised,
                                                       "phase": "transport_filter", "status": "not_attempted",
-                                                      "failure_class": "unsupported_transport",
+                                                      "failure_class": failure_class,
                                                       "transport": family})
+                            if family != "tcp":
                                 unsupported_transports += 1
                         for candidate in tcp_addrs:
                             candidates.append((peer_id, candidate))
