@@ -69,7 +69,8 @@ class ReplicationJournal:
                     peer_id TEXT NOT NULL,
                     digest TEXT NOT NULL,
                     received_at REAL NOT NULL,
-                    payload BLOB
+                    payload BLOB,
+                    consumed_at REAL
                 );
                 CREATE TABLE IF NOT EXISTS replication_cursor (
                     peer_id TEXT PRIMARY KEY,
@@ -91,6 +92,8 @@ class ReplicationJournal:
             )}
             if "payload" not in columns:
                 db.execute("ALTER TABLE replication_inbox ADD COLUMN payload BLOB")
+            if "consumed_at" not in columns:
+                db.execute("ALTER TABLE replication_inbox ADD COLUMN consumed_at REAL")
 
     @staticmethod
     def _validate_peer(peer_id: str):

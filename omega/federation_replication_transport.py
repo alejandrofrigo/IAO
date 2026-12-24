@@ -186,6 +186,11 @@ def make_replication_stream_handler(
             ):
                 raise ValueError("REPLICATION_PLAINTEXT_SCHEMA_INVALID")
             event_id = decoded["event_id"]
+            payload = decoded["payload"]
+            if payload.get("kind") == "iaogpt.federated-memory.event.v1":
+                from omega.federated_memory_sync import MEMORY_CAPABILITY
+                peer_ledger.require_admitted(remote_peer_id, MEMORY_CAPABILITY,
+                                             expected_public_key=admission["public_key"])
             journal.record_inbound(
                 remote_peer_id, event_id, encoded, plaintext_payload=plaintext,
             )
