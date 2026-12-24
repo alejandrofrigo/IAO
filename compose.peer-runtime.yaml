@@ -2,6 +2,21 @@
 # This is an additional option; it does not replace compose.peer.yaml or stop
 # the existing Tor/self-evolution deployment. It needs no API or CI runner.
 services:
+  peer-tor:
+    build:
+      context: .
+      dockerfile: Dockerfile.peer-tor
+    image: iao-peer-tor:local
+    restart: unless-stopped
+    volumes:
+      - peer-tor-state:/var/lib/tor
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import pathlib,socket,sys; p=pathlib.Path('/var/lib/tor/iao-p2p/hostname'); s=socket.socket(); s.settimeout(3); ok=s.connect_ex(('127.0.0.1',9050))==0; s.close(); sys.exit(0 if ok and p.is_file() and len(p.read_text().strip())==62 and p.read_text().strip().endswith('.onion') else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
+
   p2p-node:
     build:
       context: .
@@ -17,6 +32,10 @@ services:
       IAO_LIBP2P_PORT: "4001"
       IAO_LIBP2P_WEBSOCKET_PORT: "4002"
       IAO_LIBP2P_INTERVAL_SECONDS: "${IAO_LIBP2P_INTERVAL_SECONDS:-300}"
+      IAO_NETWORK_DISCOVERY_CONFIG: /app/config/network-discovery.json
+      IAO_TOR_SOCKS_HOST: peer-tor
+      IAO_TOR_SOCKS_PORT: "9050"
+      IAO_TOR_ONION_HOSTNAME_FILE: /var/lib/tor/iao-p2p/hostname
       IAO_LIBP2P_CONSENT: "${IAO_LIBP2P_CONSENT:-true}"
       IAO_EDGE_ADMISSION_ENABLED: "${IAO_EDGE_ADMISSION_ENABLED:-true}"
       IAO_EDGE_REPLICATION_ENABLED: "${IAO_EDGE_REPLICATION_ENABLED:-true}"
@@ -31,6 +50,10 @@ services:
       - "${IAO_LIBP2P_BIND:-0.0.0.0}:4002:4002/tcp"
     volumes:
       - peer-state:/var/lib/iao
+      - peer-tor-state:/var/lib/tor:ro
+    depends_on:
+      peer-tor:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import json,pathlib,sys,time; p=pathlib.Path('/var/lib/iao/federation/libp2p/federation-report.json'); d=json.loads(p.read_text()) if p.is_file() else {}; sys.exit(0 if d.get('schema')=='IAOGPT_LIBP2P_FEDERATION_V1' and time.time()-p.stat().st_mtime<900 else 1)"]
       interval: 60s
@@ -81,3 +104,5 @@ services:
 volumes:
   peer-state:
     name: ${IAOGPT_PEER_RUNTIME_VOLUME:-iaogpt-peer-runtime-state}
+  peer-tor-state:
+    name: ${IAOGPT_PEER_TOR_VOLUME:-iaogpt-peer-tor-state}

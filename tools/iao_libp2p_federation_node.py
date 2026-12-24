@@ -57,6 +57,8 @@ from omega.interoperability import (  # noqa: E402
     run_interoperability_negotiation_cycle,
 )
 from omega.libp2p_nat_traversal import configure_nat_traversal  # noqa: E402
+from omega.onion_discovery import fetch_onion_peer_feed  # noqa: E402
+from omega.onion_peer_tunnel import OnionPeerTunnelManager  # noqa: E402
 
 
 def _safe_epistemic_status(engine):
@@ -666,6 +668,17 @@ async def _run():
                     startup_republished += 1
                 except Exception:
                     continue
+            onion_tunnel_manager = None
+            onion_tunnel_start_error = None
+            try:
+                onion_tunnel_manager = OnionPeerTunnelManager(
+                    os.environ.get("IAO_TOR_SOCKS_HOST", "peer-tor"),
+                    int(os.environ.get("IAO_TOR_SOCKS_PORT", "9050")),
+                )
+            except Exception as tunnel_error:
+                onion_tunnel_start_error = (
+                    type(tunnel_error).__name__ + ":" + str(tunnel_error)
+                )[:160]
             while not STOP:
                 cycle_id = secrets.token_hex(16)
                 release_distribution = {
@@ -766,18 +779,101 @@ async def _run():
                         ]
                         if record["multiaddrs"]:
                             discovered[record["peer_id"]] = (peer_id, record)
+                # Onion directories are a bounded, Tor-routed discovery channel.
+                # Their self-signed peer records are verified before becoming
+                # candidates; they never grant federation admission.
+                try:
+                    onion_feed_result = await trio.to_thread.run_sync(
+                        lambda: fetch_onion_peer_feed(
+                            Path(os.environ.get(
+                                "IAO_NETWORK_DISCOVERY_CONFIG",
+                                str(ROOT / "config" / "network-discovery.json"),
+                            )),
+                            socks_host=os.environ.get("IAO_TOR_SOCKS_HOST", "peer-tor"),
+                            socks_port=int(os.environ.get("IAO_TOR_SOCKS_PORT", "9050")),
+                        )
+                    )
+                except Exception as onion_error:
+                    onion_feed_result = {
+                        "enabled": True,
+                        "status": "ONION_DISCOVERY_CYCLE_FAILED",
+                        "feeds_configured": 0,
+                        "feeds_fetched": 0,
+                        "records_seen": 0,
+                        "records_verified": 0,
+                        "records_rejected": 0,
+                        "candidates": [],
+                        "errors": [type(onion_error).__name__ + ":" + str(onion_error)[:120]],
+                    }
+                onion_dial_candidates = 0
+                onion_tunnel_multiaddrs: set[str] = set()
+                onion_tunnel_by_peer: dict[str, str] = {}
+                onion_tunnel_errors = []
+                for candidate in onion_feed_result.get("candidates", []):
+                    peer_text = candidate.get("peer_id")
+                    for address in candidate.get("multiaddrs", []):
+                        if not is_public_dialable_multiaddr(address, expected_peer_id=peer_text):
+                            continue
+                        try:
+                            if onion_tunnel_manager is None:
+                                raise RuntimeError("ONION_TUNNEL_MANAGER_UNAVAILABLE")
+                            address_parts = address.split("/")
+                            onion_host_port = address_parts[2]
+                            onion_host, separator, remote_port_text = onion_host_port.partition(":")
+                            if not separator or not remote_port_text.isdigit():
+                                raise ValueError("ONION_PEER_ADDRESS_PORT_INVALID")
+                            local_port = onion_tunnel_manager.add(
+                                peer_text, onion_host + ".onion", int(remote_port_text),
+                            )
+                            local_address = (
+                                f"/ip4/127.0.0.1/tcp/{local_port}/p2p/{peer_text}"
+                            )
+                            info = info_from_p2p_addr(Multiaddr(local_address))
+                            if str(info.peer_id) != peer_text:
+                                raise ValueError("ONION_TUNNEL_PEER_ID_MISMATCH")
+                            discovered[peer_text] = (info.peer_id, {
+                                "peer_id": peer_text,
+                                "multiaddrs": [address],
+                                "source": "tor_onion_signed_directory",
+                            })
+                            onion_tunnel_multiaddrs.add(local_address)
+                            onion_tunnel_by_peer[peer_text] = local_address
+                            onion_dial_candidates += 1
+                            break
+                        except Exception as tunnel_error:
+                            if len(onion_tunnel_errors) < 16:
+                                onion_tunnel_errors.append(
+                                    type(tunnel_error).__name__ + ":" + str(tunnel_error)[:120]
+                                )
+                            continue
+                onion_feed_result["dial_candidates"] = onion_dial_candidates
+                onion_feed_result["tunnel_errors"] = onion_tunnel_errors
+                if onion_tunnel_start_error:
+                    onion_feed_result["tunnel_start_error"] = onion_tunnel_start_error
                 discovery_records = [item[1] for item in discovered.values()]
                 persist_discovered_peers(discovery_records, state_dir=p2p_state)
+                dial_records = [
+                    {
+                        **record,
+                        "multiaddrs": [onion_tunnel_by_peer[record["peer_id"]]],
+                    } if record.get("peer_id") in onion_tunnel_by_peer else record
+                    for record in discovery_records
+                ]
                 # Keep transport connectivity active for a rotating, resource-
                 # bounded slice of public peers on every cycle, even when this
                 # node has not enabled federation admission. A successful dial
                 # is never treated as identity verification or membership.
                 transport_connection_cycle = await connect_discovered_peers(
                     host,
-                    discovery_records,
+                    dial_records,
                     info_from_p2p_addr=info_from_p2p_addr,
                     multiaddr_factory=Multiaddr,
-                    address_validator=is_public_dialable_multiaddr,
+                    address_validator=lambda address, expected_peer_id=None: (
+                        address in onion_tunnel_multiaddrs
+                        and address.endswith("/p2p/" + str(expected_peer_id))
+                    ) or is_public_dialable_multiaddr(
+                        address, expected_peer_id=expected_peer_id,
+                    ),
                     limit=handshake_budget,
                     cursor=discovery_connect_cursor,
                     timeout=8,
@@ -813,12 +909,10 @@ async def _run():
                         gossip_publish_error = (
                             f"{type(gossip_error).__name__}:{gossip_error}"
                         )[:160]
-                # Native peer discovery and signed peer-to-peer gossip are the
-                # sole runtime observation path. GitHub Actions artifacts and
-                # feeds are deliberately not consulted by this federation node.
+                # Kept for report compatibility; onion discovery is reported separately.
                 feed_result = {
-                    "status": "DISABLED_NO_CENTRAL_FEED",
-                    "observed": 0,
+                    "status": "ONION_DISCOVERY_RECORDED",
+                    "observed": onion_feed_result.get("records_verified", 0),
                 }
                 _prune_expired_verifications(verified)
                 expired_sovereign_leases = sovereign_ledger.expire_leases()
@@ -1745,6 +1839,7 @@ async def _run():
                         "observations_accepted_by_peers": evidence_gossip_accepted,
                     },
                     "federation_evidence_feed": feed_result,
+                    "onion_peer_discovery": onion_feed_result,
                     "federation_evidence_inbox": {
                         "database": str(state_root / "federation" / "evidence-inbox.sqlite3"),
                         "queue": evidence_inbox.status(),
@@ -1884,6 +1979,11 @@ async def _run():
                     if STOP:
                         break
                     await trio.sleep(1)
+            if onion_tunnel_manager is not None:
+                try:
+                    onion_tunnel_manager.close()
+                except Exception:
+                    pass
             if gossip_nursery is not None:
                 gossip_nursery.cancel_scope.cancel()
 
