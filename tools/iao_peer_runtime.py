@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Portable preflight and explicit launcher for an operator-owned IAOGPT peer.
+
+This helper does not install dependencies, create remote infrastructure, or
+claim public reachability. Running the peer requires an explicit local
+--consent flag and a persistent state directory controlled by the operator.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import socket
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+REQUIRED_MODULES = ("trio", "libp2p", "cryptography", "multiaddr")
+
+
+def _module_available(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError, ModuleNotFoundError):
+        return False
+
+
+def _port_available(port: int) -> bool:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(("0.0.0.0", port))
+        return True
+    except OSError:
+        return False
+
+
+def preflight(state_dir: str | Path, port: int) -> dict[str, Any]:
+    """Check local runtime prerequisites without claiming external reachability."""
+    checks: dict[str, Any] = {
+        "python": sys.version_info >= (3, 12),
+        "dependencies": {name: _module_available(name) for name in REQUIRED_MODULES},
+        "state_directory": False,
+        "state_write_read": False,
+        "listen_port_available": False,
+    }
+    state = Path(state_dir).expanduser()
+    if state.is_symlink():
+        checks["state_error"] = "STATE_DIRECTORY_MUST_NOT_BE_SYMLINK"
+    else:
+        try:
+            state.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.chmod(state, 0o700)
+            checks["state_directory"] = state.is_dir()
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=state, prefix=".iao-preflight-",
+                delete=False,
+            ) as handle:
+                probe = Path(handle.name)
+                handle.write("IAOGPT_PERSISTENCE_PREFLIGHT_V1")
+                handle.flush()
+                os.fsync(handle.fileno())
+            try:
+                checks["state_write_read"] = (
+                    probe.read_text(encoding="utf-8")
+                    == "IAOGPT_PERSISTENCE_PREFLIGHT_V1"
+                )
+            finally:
+                probe.unlink(missing_ok=True)
+        except OSError as error:
+            checks["state_error"] = type(error).__name__
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        checks["port_error"] = "LISTEN_PORT_INVALID"
+    else:
+        checks["listen_port_available"] = _port_available(port)
+    dependencies_ok = all(checks["dependencies"].values())
+    checks["ready"] = bool(
+        checks["python"] and dependencies_ok and checks["state_directory"]
+        and checks["state_write_read"] and checks["listen_port_available"]
+    )
+    return {
+        "schema": "IAOGPT_INDEPENDENT_PEER_PREFLIGHT_V1",
+        "status": "READY_TO_START" if checks["ready"] else "BLOCKED_LOCAL_PREREQUISITES",
+        "state_directory": str(state.resolve()),
+        "listen_port": port,
+        "checks": checks,
+        "public_reachability": "NOT_VERIFIED",
+        "federation_membership": "NOT_ESTABLISHED",
+        "central_coordinator_required": False,
+        "github_runner_is_permanent_runtime": False,
+        "consent_policy": "EXPLICIT_LOCAL_OPERATOR_OPT_IN_REQUIRED",
+        "remote_code_execution": False,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--state-dir",
+        default=os.environ.get(
+            "IAO_STATE_DIR",
+            str(Path.home() / ".local" / "share" / "iaogpt"),
+        ),
+    )
+    parser.add_argument("--port", type=int, default=int(os.environ.get("IAO_LIBP2P_PORT", "4001")))
+    parser.add_argument(
+        "--run", action="store_true",
+        help="start the persistent peer after a successful local preflight",
+    )
+    parser.add_argument(
+        "--consent", action="store_true",
+        help="explicitly opt this local operator into base bilateral federation admission",
+    )
+    args = parser.parse_args()
+    if args.run and not args.consent:
+        parser.error("--run requires --consent; no remote peer is enrolled unilaterally")
+    report = preflight(args.state_dir, args.port)
+    print(json.dumps(report, sort_keys=True, indent=2))
+    if not report["checks"]["ready"]:
+        return 2
+    if not args.run:
+        return 0
+    os.environ["IAO_STATE_DIR"] = str(Path(args.state_dir).expanduser().resolve())
+    os.environ["OMEGA_STATE_DIR"] = os.environ["IAO_STATE_DIR"]
+    os.environ["IAO_LIBP2P_PORT"] = str(args.port)
+    os.environ["IAO_LIBP2P_CONSENT"] = "true"
+    sys.path.insert(0, str(ROOT / "tools"))
+    from iao_libp2p_federation_node import main as run_peer
+    return run_peer()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
