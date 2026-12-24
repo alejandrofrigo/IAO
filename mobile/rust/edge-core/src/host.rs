@@ -2544,7 +2544,6 @@ mod peer_admission_tests {
     }
 }
 
-
 #[cfg(test)]
 mod quic_mesh_transport_tests {
     use crate::EdgeNode;
