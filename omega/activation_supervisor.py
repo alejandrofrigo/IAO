@@ -99,7 +99,7 @@ class ActivationSupervisor:
         *,
         source_root: str | Path = "/app",
         state_dir: str | Path = "/var/lib/iao",
-        startup_timeout: int = 120,
+        startup_timeout: int = 600,
         poll_seconds: float = 2.0,
     ) -> None:
         self.source_root = Path(source_root).resolve(strict=True)
@@ -115,6 +115,8 @@ class ActivationSupervisor:
         self.poll_seconds = max(0.5, min(float(poll_seconds), 30.0))
         self.key = load_or_create_key(self.state_dir / "federation-node-ed25519.key")
         self.child: subprocess.Popen[bytes] | None = None
+        self.child_log = None
+        self.log_path = self.activation_dir / "p2p-child.log"
         self.active_digest = "base"
         self.active_root = self.source_root
         self.stop_requested = False
@@ -265,9 +267,11 @@ class ActivationSupervisor:
         environment["OMEGA_STATE_DIR"] = str(self.state_dir)
         environment["IAO_STATE_DIR"] = str(self.state_dir)
         started_at = time.time()
+        self.child_log = self.log_path.open("ab", buffering=0)
+        os.chmod(self.log_path, 0o600)
         self.child = subprocess.Popen(
             list(CHILD_COMMAND), cwd=str(root), env=environment,
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, stdout=self.child_log, stderr=subprocess.STDOUT,
             start_new_session=True,
         )
         deadline = time.monotonic() + self.startup_timeout
@@ -289,6 +293,10 @@ class ActivationSupervisor:
         except subprocess.TimeoutExpired:
             child.kill()
             child.wait(timeout=5)
+        finally:
+            if self.child_log is not None:
+                self.child_log.close()
+                self.child_log = None
 
     def _load_active(self) -> None:
         if not self.active_path.exists():
