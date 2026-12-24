@@ -590,6 +590,7 @@ async def _run():
         # peers that also speak /iaogpt/kad/1.0.0 enter the application routing
         # table. This avoids mixing arbitrary IPFS values with IAOGPT records.
         discovery_dht = _build_public_discovery_dht(host, DHTMode.CLIENT, KadDHT)
+        gossip_nursery = None
         async with AsyncExitStack() as service_stack:
             if nat_traversal is not None:
                 for nat_service in nat_traversal.services:
@@ -1763,6 +1764,8 @@ async def _run():
                     if STOP:
                         break
                     await trio.sleep(1)
+            if gossip_nursery is not None:
+                gossip_nursery.cancel_scope.cancel()
 
 
 def main() -> int:
