@@ -102,3 +102,32 @@ La función no se considera completa hasta demostrar, en un runtime persistente:
 
 Un ciclo verde que solo observó, planificó, almacenó o promovió un paquete sin
 activarlo no cuenta como autoevolución efectiva.
+
+
+## Supervisor de activación incorporado en esta PR
+
+El servicio `p2p-node` se inicia ahora a través de
+`omega.activation_supervisor`, que es el propietario del proceso libp2p.
+Cuando `peer_promotion_check` termina con una promoción local válida, el
+sidecar escribe una solicitud Ed25519 firmada en el volumen compartido. El
+supervisor solo acepta solicitudes recientes firmadas por la identidad local
+y releases cuyo manifiesto, firma de promoción y hashes de archivos coinciden.
+Los archivos se copian a un slot versionado; nunca se modifica `/app` ni el
+árbol activo.
+
+El handoff actual es **stop/start controlado**, porque dos instancias del mismo
+peer no pueden enlazar simultáneamente los mismos puertos ni compartir sin
+riesgo el mismo estado. El supervisor detiene el hijo anterior, inicia el
+candidato y exige un informe libp2p fresco con esquema e identidad antes de
+marcarlo activo. Si no alcanza salud dentro del timeout, detiene el candidato,
+reinicia el slot anterior y registra `ROLLED_BACK`. Si tampoco recupera la
+versión anterior, registra `RECOVERY_DEGRADED` y continúa reintentando el
+runtime activo.
+
+La activación conserva la interrupción del handoff como limitación conocida:
+esta implementación aporta activación real y rollback, pero **todavía no
+demuestra canary blue/green sin interrupción ni health-check del candidato
+mientras el proceso anterior sigue atendiendo tráfico**. La prueba de
+aceptación en un runtime persistente debe medir esa ventana y el rollback real.
+El supervisor no se activa en GitHub Actions ni en runners efímeros como
+sustituto de un peer persistente.
