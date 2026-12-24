@@ -362,7 +362,6 @@ async def send_remote_task(host: Any, peer_id: Any, key: Ed25519PrivateKey,
     )
     try:
         remote_peer = _peer_text(peer_id)
-        local_peer = _peer_text(host.get_id())
         ledger.require_admitted(
             remote_peer, capability, expected_public_key=remote["public_key"],
         )
