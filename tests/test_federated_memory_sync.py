@@ -13,6 +13,7 @@ from omega.federated_memory_sync import (
     consume_memory_events, queue_memory_events,
 )
 from omega.federation_replication import ReplicationJournal
+from omega.sovereign_peer_cycle import identity
 
 
 class _Ledger:
@@ -30,7 +31,7 @@ class FederatedMemorySyncTests(unittest.IsolatedAsyncioTestCase):
             root = Path(temp)
             result = await queue_memory_events(
                 root / "brain.sqlite", host=None, local_peer_id="local-peer",
-                local_node_id="local-node", signing_key=Ed25519PrivateKey.generate(),
+                local_node_id=identity(key)[0], signing_key=Ed25519PrivateKey.generate(),
                 journal=None, peer_ledger=_Ledger(), peers={}, consent=True, enabled=False,
             )
             self.assertEqual(result["status"], "DISABLED")

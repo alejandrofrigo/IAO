@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from omega.federation_identity import load_or_create_key, public_identity  # noqa: E402
-from omega.sovereign_peer_cycle import SovereignPeerLedger  # noqa: E402
+from omega.sovereign_peer_cycle import SovereignPeerLedger, identity as sovereign_identity  # noqa: E402
 from omega.sovereign_libp2p_transport import (  # noqa: E402
     SOVEREIGN_PROTOCOL_ID, register_sovereign_protocol,
     establish_bilateral_admission, send_signed_application_message,
@@ -307,7 +307,7 @@ async def _run():
         remote_task_executor.register(
             REMOTE_TASK_STATUS_CAPABILITY,
             lambda payload: build_status_task_result(
-                payload, node_id=public_identity(app_key)[0],
+                payload, node_id=sovereign_identity(app_key)[0],
                 capabilities=capabilities,
             ),
         )
@@ -898,7 +898,7 @@ async def _run():
                             memory_queue_cycle = await queue_memory_events(
                                 state_root / "federation" / "digital-brain.sqlite3",
                                 host=host, local_peer_id=str(host.get_id()),
-                                local_node_id=public_identity(app_key)[0],
+                                local_node_id=sovereign_identity(app_key)[0],
                                 signing_key=app_key, journal=replication_journal,
                                 peer_ledger=sovereign_ledger,
                                 peers=eligible_replication_peers, consent=CONSENT,
@@ -925,7 +925,7 @@ async def _run():
                             )
                             queued = enqueue_encrypted_event(
                                 replication_journal, transport_peer_id=peer_text,
-                                sender_node_id=public_identity(app_key)[0],
+                                sender_node_id=sovereign_identity(app_key)[0],
                                 recipient_node_id=admission["node_id"],
                                 recipient_encryption_public_key=recipient_key,
                                 sender_signing_key=app_key,
@@ -941,7 +941,7 @@ async def _run():
                     try:
                         with trio.fail_after(75):
                             replication_transport_cycle = await run_replication_transport_cycle(
-                                host, local_node_id=public_identity(app_key)[0],
+                                host, local_node_id=sovereign_identity(app_key)[0],
                                 signing_key=app_key, journal=replication_journal,
                                 peer_ledger=sovereign_ledger,
                                 peers=eligible_replication_peers, consent=CONSENT,
@@ -1004,7 +1004,7 @@ async def _run():
                         continue
                     try:
                         attestation = json.loads(attestation_path.read_text(encoding="utf-8"))
-                        local_node_id = public_identity(app_key)[0]
+                        local_node_id = sovereign_identity(app_key)[0]
                         if attestation.get("node_id") != local_node_id:
                             continue
                     except Exception:
@@ -1195,7 +1195,7 @@ async def _run():
                 # Refresh the node's own signed application record before expiry,
                 # then republish locally persisted records on a bounded schedule.
                 from omega.federation_identity import public_identity
-                record_key = "/iao/peer/" + public_identity(app_key)[0]
+                record_key = "/iao/peer/" + sovereign_identity(app_key)[0]
                 existing_record = record_store.get(record_key)
                 refresh_record = True
                 if existing_record is not None:
