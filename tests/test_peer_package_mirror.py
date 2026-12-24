@@ -1,4 +1,3 @@
-from omega import release_distribution
 from tools.iao_peer_package_mirror import _allowed_url
 def test_mirror_accepts_only_github_https_and_v3_onion():
     assert _allowed_url("https://github.com/owner/repo/releases/file.zip")
