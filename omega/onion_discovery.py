@@ -17,7 +17,7 @@ from omega.dht_record_store import validate_iao_peer_record
 MAX_FEEDS = 8
 MAX_RECORDS_PER_FEED = 64
 MAX_RESPONSE_BYTES = 1_048_576
-ONION_HOST_RE = re.compile(r"^[a-z2-7]{56}\\.onion$", re.ASCII)
+ONION_HOST_RE = re.compile(r"^[a-z2-7]{56}\.onion$", re.ASCII)
 
 
 def _valid_feed_url(value: Any) -> bool:
