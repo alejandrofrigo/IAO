@@ -97,7 +97,7 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
             key, remote_offer, responder_peer_id=local_peer,
             accepted_capabilities=negotiated_remote["accepted_capabilities"],
         )
-        verify_bilateral_consent(
+        verified = verify_bilateral_consent(
             offer, remote_acceptance, initiator_peer_id=local_peer,
             responder_peer_id=remote_peer,
         )
