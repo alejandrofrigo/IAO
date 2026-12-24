@@ -1,9 +1,64 @@
 """Strict per-cycle evidence gates for sovereign federation claims."""
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+ACK_DOMAIN = b"IAOGPT_REPLICATION_E2E_ACK_V1\x00"
+
+
+def _verify_persisted_ack(
+    row: sqlite3.Row,
+    *,
+    peer_id: str,
+    public_key_hex: str,
+    local_peer_ids: set[str],
+) -> bool:
+    """Re-verify persisted ACK bytes against the currently admitted peer key."""
+    try:
+        receipt = json.loads(row["receipt_json"])
+        if not isinstance(receipt, dict):
+            return False
+        encoded = json.dumps(
+            receipt, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        )
+        if hashlib.sha256(encoded.encode("utf-8")).hexdigest() != row["receipt_sha256"]:
+            return False
+        signature = receipt.get("signature")
+        body = {key: value for key, value in receipt.items() if key != "signature"}
+        received_at = float(row["received_at"])
+        timestamp = body.get("received_at")
+        if (
+            not isinstance(signature, str)
+            or body.get("type") != "replication.ack"
+            or body.get("event_id") != row["event_id"]
+            or body.get("sender_peer_id") != peer_id
+            or body.get("recipient_peer_id") not in local_peer_ids
+            or not isinstance(body.get("envelope_sha256"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", body["envelope_sha256"])
+            or not isinstance(timestamp, int)
+            or abs(timestamp - received_at) > 180
+            or not isinstance(body.get("nonce"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])
+        ):
+            return False
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(public_key_hex)).verify(
+            bytes.fromhex(signature), ACK_DOMAIN + json.dumps(
+                body, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False, allow_nan=False,
+            ).encode("utf-8"),
+        )
+        return True
+    except (KeyError, TypeError, ValueError, InvalidSignature, json.JSONDecodeError):
+        return False
 
 
 def evaluate_federation_cycle_evidence(
@@ -18,6 +73,8 @@ def evaluate_federation_cycle_evidence(
     ledger = Path(ledger_path)
     active = sorted({item for item in connected_peer_ids if isinstance(item, str) and item})
     admitted: set[str] = set()
+    admitted_public_keys: dict[str, str] = {}
+    admission_local_peer_ids: dict[str, set[str]] = {}
     receipt_peers: set[str] = set()
     persistent: set[str] = set()
     recovery_proofs = 0
@@ -35,17 +92,22 @@ def evaluate_federation_cycle_evidence(
                 "INSERT OR IGNORE INTO connection_observations(peer_id, observed_at) VALUES (?, ?)",
                 [(peer, cycle_timestamp) for peer in active],
             )
-            admitted = {
-                str(row[0]) for row in db.execute(
-                    "SELECT peer_id FROM admissions WHERE status='ADMITTED_SCOPED' AND expires_at>?",
-                    (cycle_timestamp,),
-                ).fetchall()
+            admission_rows = db.execute(
+                "SELECT peer_id,public_key FROM admissions "
+                "WHERE status='ADMITTED_SCOPED' AND expires_at>?",
+                (cycle_timestamp,),
+            ).fetchall()
+            admitted = {str(row[0]) for row in admission_rows}
+            admitted_public_keys = {
+                str(row[0]): str(row[1]) for row in admission_rows if row[0] and row[1]
             }
-            receipt_peers = {
-                str(row[0]) for row in db.execute(
-                    "SELECT DISTINCT peer_id FROM admission_receipts"
-                ).fetchall()
-            }
+            admission_receipt_rows = db.execute(
+                "SELECT DISTINCT peer_id,local_peer_id FROM admission_receipts"
+            ).fetchall()
+            receipt_peers = {str(row[0]) for row in admission_receipt_rows if row[0]}
+            for row in admission_receipt_rows:
+                if row[0] and row[1]:
+                    admission_local_peer_ids.setdefault(str(row[0]), set()).add(str(row[1]))
             observed_repeatedly = {
                 str(row[0]) for row in db.execute(
                     """SELECT peer_id FROM connection_observations
@@ -91,6 +153,7 @@ def evaluate_federation_cycle_evidence(
                 }
     if replication_journal_db_path is not None and Path(replication_journal_db_path).is_file():
         with sqlite3.connect(replication_journal_db_path) as db:
+            db.row_factory = sqlite3.Row
             journal_tables = {
                 str(row[0]) for row in db.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
@@ -98,20 +161,27 @@ def evaluate_federation_cycle_evidence(
             }
             if "replication_signed_receipts" in journal_tables:
                 receipt_rows = db.execute(
-                    """SELECT peer_id,COUNT(*) FROM replication_signed_receipts
-                       WHERE received_at<=? AND received_at>=?
-                       GROUP BY peer_id""",
+                    """SELECT event_id,peer_id,receipt_json,receipt_sha256,received_at
+                       FROM replication_signed_receipts
+                       WHERE received_at<=? AND received_at>=?""",
                     (cycle_timestamp, cycle_timestamp - 24 * 60 * 60),
                 ).fetchall()
-                # Only receipts inside the evidence window may satisfy reciprocity.
-                signed_receipt_peers = {
-                    str(row[0]) for row in receipt_rows
-                    if row[0] and row[0] in active and row[0] in admitted
-                }
-                signed_receipt_count = sum(
-                    int(row[1]) for row in receipt_rows
-                    if row[0] in active and row[0] in admitted
-                )
+                # Re-verify each persisted signature; a database row alone is not proof.
+                for row in receipt_rows:
+                    peer = str(row["peer_id"])
+                    if (
+                        peer not in active or peer not in admitted
+                        or peer not in admitted_public_keys
+                    ):
+                        continue
+                    if _verify_persisted_ack(
+                        row,
+                        peer_id=peer,
+                        public_key_hex=admitted_public_keys[peer],
+                        local_peer_ids=admission_local_peer_ids.get(peer, set()),
+                    ):
+                        signed_receipt_peers.add(peer)
+                        signed_receipt_count += 1
 
     reciprocal_peers = signed_receipt_peers & signed_message_peers & set(active) & admitted
 
