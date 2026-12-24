@@ -1,0 +1,43 @@
+name: Publish verifiable IAOGPT peer distribution
+on:
+  push:
+    branches: [main]
+    paths: ["tools/iao_peer_runtime.py","tools/iao_libp2p_federation_node.py","tools/install_peer.*","omega/**","pyproject.toml","docs/INDEPENDENT_PEER_INSTALL.md",".github/workflows/peer-package.yml",".github/workflows/peer-release-distribution.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+concurrency:
+  group: peer-release-distribution
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Build source package and manifest
+        id: package
+        run: |
+          mkdir -p dist
+          git archive --format=zip --output=dist/iaogpt-peer-portable.zip HEAD
+          cd dist
+          sha256sum iaogpt-peer-portable.zip > iaogpt-peer-portable.zip.sha256
+          DIGEST="$(cut -d ' ' -f1 iaogpt-peer-portable.zip.sha256)"
+          COMMIT="${GITHUB_SHA}"
+          VERSION="peer-${GITHUB_SHA}"
+          printf '{"schema":"IAOGPT_PEER_PACKAGE_MANIFEST_V1","version":"%s","commit":"%s","sha256":"%s","asset":"iaogpt-peer-portable.zip","repository":"%s"}\n' "$VERSION" "$COMMIT" "$DIGEST" "$GITHUB_REPOSITORY" > iaogpt-peer-manifest.json
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          cp iaogpt-peer-manifest.json ../dist/
+      - name: Attest package provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/iaogpt-peer-portable.zip
+      - name: Publish immutable release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          gh release create "$VERSION" dist/iaogpt-peer-portable.zip dist/iaogpt-peer-portable.zip.sha256 dist/iaogpt-peer-manifest.json --target "$GITHUB_SHA" --title "IAOGPT independent peer $VERSION" --notes "Verify SHA-256 and GitHub build provenance before installation. Publication is not federation admission."
