@@ -4,6 +4,9 @@ on:
     branches: [main]
     paths: ["tools/iao_peer_runtime.py","tools/iao_libp2p_federation_node.py","tools/install_peer.*","omega/**","pyproject.toml","docs/INDEPENDENT_PEER_INSTALL.md",".github/workflows/peer-package.yml",".github/workflows/peer-release-distribution.yml"]
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ["tools/iao_peer_package_mirror.py","tools/iao_libp2p_federation_node.py","omega/**","tests/test_release_distribution.py","tests/test_peer_package_mirror.py","pyproject.toml","docs/PEER_PACKAGE_DISTRIBUTION.md"]
 permissions:
   contents: write
   id-token: write
@@ -12,7 +15,17 @@ concurrency:
   group: peer-release-distribution
   cancel-in-progress: false
 jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install focused test dependencies
+        run: python -m pip install pytest==8.3.4 cryptography==48.0.0 "requests[socks]==2.32.3"
+      - name: Validate signed release and Tor mirror policy
+        run: pytest -q tests/test_release_distribution.py tests/test_peer_package_mirror.py
   publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
