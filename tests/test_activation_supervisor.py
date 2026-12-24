@@ -114,3 +114,33 @@ def test_release_rejects_path_outside_runtime_allowlist(tmp_path):
 
     with pytest.raises(ActivationRejected, match="RELEASE_PATH_OUTSIDE_ALLOWLIST"):
         supervisor._verify_release(digest)
+
+
+def test_failed_candidate_activation_rolls_back_to_previous_healthy_slot(tmp_path, monkeypatch):
+    key = Ed25519PrivateKey.generate()
+    digest, _release = _write_release(tmp_path, key)
+    supervisor = _supervisor(tmp_path, key)
+    supervisor.activation_dir = tmp_path / "activation"
+    supervisor.slots_dir = supervisor.activation_dir / "slots"
+    supervisor.activation_dir.mkdir()
+    supervisor.slots_dir.mkdir()
+    supervisor.active_path = supervisor.activation_dir / "active.json"
+    supervisor.status_path = supervisor.activation_dir / "supervisor-status.json"
+    supervisor.active_digest = "base"
+    supervisor.active_root = tmp_path / "base"
+    supervisor.child = None
+    supervisor._stop_child = lambda: None
+    attempts = []
+
+    def start(root):
+        attempts.append(root)
+        return len(attempts) == 2
+
+    monkeypatch.setattr(supervisor, "_start_child", start)
+    result = supervisor.activate(digest)
+
+    assert result == {"status": "ROLLED_BACK", "failed_digest": digest,
+                      "active_digest": "base"}
+    assert supervisor.active_digest == "base"
+    assert len(attempts) == 2
+    assert json.loads(supervisor.active_path.read_text())["digest"] == "base"
