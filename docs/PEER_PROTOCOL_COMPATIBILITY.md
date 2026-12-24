@@ -53,6 +53,24 @@ exercised successfully and produces a verifiable result. Keep discovery,
 compatibility staging, admission and active capability execution as separate
 states.
 
+## Live declarative bridge-plan negotiation
+
+After the signed bilateral libp2p admission handshake, an admitted peer may send
+a bounded declarative bridge plan over the authenticated stream. The receiving
+node binds that plan to the transport-authenticated PeerID and Ed25519 public key,
+validates its digest and field policy, and returns a signed plan receipt.
+Only the locally implemented `federation.message` inbox capability is accepted
+by this runtime; a plan cannot introduce a new local handler or executable code.
+
+By default, received plans are persisted as `STAGED_DISABLED`. A node operator
+may explicitly enable continuous automatic plan acceptance with
+`IAO_LIBP2P_CONSENT=true` and `IAO_PEER_BRIDGE_AUTO_ACCEPT=true`. Both settings
+are local policy; the latter has no effect without the former. With both enabled,
+a valid peer-bound plan for the supported inbox capability is staged and
+activated automatically. Revocation remains local and plans stay bound to the
+same peer key. This is automatic acceptance of a restricted declarative mapping,
+not automatic installation or execution of software.
+
 ## Wire-format conformance
 
 The `jsonrpc2` profile consumes actual JSON-RPC 2.0 requests:
