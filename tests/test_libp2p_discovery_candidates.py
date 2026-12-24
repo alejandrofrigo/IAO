@@ -257,6 +257,8 @@ def test_multi_transport_candidate_addresses_binds_peer_id_and_rejects_malformed
         "/ip4/1.2.3.5/tcp/4001/ws",
         "/ip4/1.2.3.6/tcp/4001/p2p/QmWrongPeer",
         "/ip4/1.2.3.7/udp/4001/quic-v1/p2p/" + peer + "/extra",
+        "/ip4/10.0.0.8/udp/4001/quic-v1/p2p/" + peer,
+        "/dns4/node.local/tcp/4002/ws/p2p/" + peer,
     ], peer_id=peer) == [
         "/ip4/1.2.3.4/udp/4001/quic-v1/p2p/" + peer,
         "/ip4/1.2.3.5/tcp/4001/ws/p2p/" + peer,
