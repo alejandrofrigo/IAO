@@ -77,13 +77,14 @@ class NATTraversalRuntime:
 
     def report(self) -> dict[str, Any]:
         """Return measured status without inferring reachability from a local bind."""
-        from libp2p.host.autonat import AutoNATStatus
-
+        # AutoNAT v1 status values are stable wire-level integers:
+        # UNKNOWN=0, PUBLIC=1, PRIVATE=2. Avoid importing the optional P2P
+        # dependency in read-only report consumers and standard-library tests.
         status_value = self.autonat.get_status()
         status_name = {
-            AutoNATStatus.PUBLIC: "PUBLIC_VERIFIED_BY_AUTONAT",
-            AutoNATStatus.PRIVATE: "PRIVATE_OR_FIREWALLED",
-            AutoNATStatus.UNKNOWN: "UNKNOWN",
+            1: "PUBLIC_VERIFIED_BY_AUTONAT",
+            2: "PRIVATE_OR_FIREWALLED",
+            0: "UNKNOWN",
         }.get(status_value, "UNKNOWN")
         try:
             relays = self.relay_transport.discovery.get_relays()
