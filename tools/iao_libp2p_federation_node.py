@@ -24,6 +24,7 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
 from omega.remote_task_executor import RemoteTaskExecutor  # noqa: E402
+from omega.peer_protocol_bridge_runtime import PeerProtocolBridgeRuntime  # noqa: E402
 from omega.remote_task_runtime import (  # noqa: E402
     REMOTE_TASK_STATUS_CAPABILITY, build_status_task_result,
     record_verified_remote_task_receipt,
@@ -259,6 +260,9 @@ async def _run():
     sovereign_ledger = SovereignPeerLedger(
         state_root / "federation" / "sovereign-peer-ledger.sqlite3",
     )
+    peer_bridge_runtime = PeerProtocolBridgeRuntime(
+        state_root / "federation" / "peer-bridge.sqlite3",
+    )
     attestation_outbox = state_root / "federation" / "promotions" / "attestation-outbox"
     attestation_outbox.mkdir(parents=True, exist_ok=True, mode=0o700)
     sent_attestations = attestation_outbox / "sent"
@@ -390,6 +394,7 @@ async def _run():
     register_sovereign_protocol(
         host, app_key, sovereign_ledger, capabilities, consent=CONSENT,
         task_executor=remote_task_executor,
+        bridge_runtime=peer_bridge_runtime,
     )
     register_interoperability_protocol(
         host, app_key, INTEROP_REGISTRY, consent=CONSENT,
