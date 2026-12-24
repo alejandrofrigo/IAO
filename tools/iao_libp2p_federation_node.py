@@ -24,6 +24,7 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
     send_remote_task,
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
+from omega.federation_gossipsub import FederationGossipBus  # noqa: E402
 from omega.federation_autoprogrammer import build_admission_autoprogramming_plan  # noqa: E402
 from omega.federation_growth_controller import FederationGrowthController  # noqa: E402
 from omega.remote_task_executor import RemoteTaskExecutor  # noqa: E402
@@ -438,6 +439,12 @@ async def _run():
         )
     except Exception as nat_error:
         nat_traversal_error = f"{type(nat_error).__name__}:{nat_error}"[:160]
+    gossip_bus = None
+    gossip_bus_error = None
+    try:
+        gossip_bus = FederationGossipBus(host, evidence_inbox)
+    except Exception as gossip_error:
+        gossip_bus_error = f"{type(gossip_error).__name__}:{gossip_error}"[:160]
     register_protocol(
         host, app_key, capabilities, consent=CONSENT,
         reasoning_handler=reasoning_handler,
@@ -590,6 +597,18 @@ async def _run():
                         background_trio_service(nat_service)
                     )
             await service_stack.enter_async_context(background_trio_service(discovery_dht))
+            if gossip_bus is not None:
+                await service_stack.enter_async_context(
+                    background_trio_service(gossip_bus.pubsub)
+                )
+                await service_stack.enter_async_context(
+                    background_trio_service(gossip_bus.router)
+                )
+                gossip_subscription = await gossip_bus.subscribe()
+                gossip_nursery = await service_stack.enter_async_context(trio.open_nursery())
+                gossip_nursery.start_soon(
+                    gossip_bus.consume_forever, gossip_subscription,
+                )
             await service_stack.enter_async_context(background_trio_service(dht))
             # Seed each overlay only with peers that actually speak its protocol.
             for peer_id in host.get_peerstore().peer_ids():
@@ -685,6 +704,17 @@ async def _run():
                     discovery_records, persisted_independent_peers,
                 )
                 evidence_inbox.observe(admission_refresh_records)
+                gossip_published_this_cycle = 0
+                gossip_publish_error = None
+                if gossip_bus is not None and CONSENT and discovery_records:
+                    try:
+                        gossip_published_this_cycle = await gossip_bus.publish_candidates(
+                            discovery_records[:16],
+                        )
+                    except Exception as gossip_error:
+                        gossip_publish_error = (
+                            f"{type(gossip_error).__name__}:{gossip_error}"
+                        )[:160]
                 # Native peer discovery and signed peer-to-peer gossip are the
                 # sole runtime observation path. GitHub Actions artifacts and
                 # feeds are deliberately not consulted by this federation node.
@@ -1574,6 +1604,20 @@ async def _run():
                     "dht_protocol": IAOGPT_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "discovery_dht_protocol": PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "dht_peers_discovered": len(discovered),
+                    "federation_gossipsub": {
+                        **(
+                            gossip_bus.status()
+                            if gossip_bus is not None
+                            else {
+                                "enabled": False,
+                                "membership_granted_by_gossip": False,
+                                "remote_code_executed": False,
+                            }
+                        ),
+                        "runtime_error": gossip_bus_error,
+                        "published_candidates_this_cycle": gossip_published_this_cycle,
+                        "publish_error_this_cycle": gossip_publish_error,
+                    },
                     "federation_evidence_gossip": {
                         "capability": DISCOVERY_EVIDENCE_CAPABILITY,
                         "peer_streams_completed": evidence_gossip_sent,
