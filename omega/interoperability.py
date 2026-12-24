@@ -355,6 +355,60 @@ def register_interoperability_protocol(host: Any, key: Ed25519PrivateKey,
     )
 
 
+async def run_interoperability_negotiation_cycle(
+    peers: Any,
+    *,
+    negotiate: Callable[[Any], Any],
+    consent: bool = False,
+    limit: int = 4,
+) -> dict[str, Any]:
+    """Run a bounded, failure-isolated batch of signed peer negotiations."""
+    if consent is not True:
+        return {
+            "status": "DISABLED_LOCAL_CONSENT_REQUIRED",
+            "attempted": 0, "verified": 0, "failed": 0, "results": [],
+        }
+    if not callable(negotiate):
+        raise ValueError("INTEROP_NEGOTIATION_CALLBACK_REQUIRED")
+    if (not isinstance(limit, int) or isinstance(limit, bool)
+            or not 1 <= limit <= 16):
+        raise ValueError("INTEROP_NEGOTIATION_LIMIT_INVALID")
+    candidates = list(peers)[:limit]
+    results = []
+    for peer in candidates:
+        peer_id = str(peer)
+        try:
+            outcome = await negotiate(peer)
+            if (not isinstance(outcome, dict)
+                    or outcome.get("status") != "SIGNED_INTEROPERABILITY_NEGOTIATION_VERIFIED"):
+                raise ValueError("INTEROP_NEGOTIATION_RESULT_UNVERIFIED")
+            results.append({
+                "peer_id": peer_id,
+                "status": "SIGNED_INTEROPERABILITY_NEGOTIATION_VERIFIED",
+                "agreed": outcome.get("agreed", {}),
+            })
+        except Exception as exc:
+            results.append({
+                "peer_id": peer_id,
+                "status": "FAILED",
+                "reason": (str(exc) or type(exc).__name__)[:160],
+            })
+    verified = sum(
+        item["status"] == "SIGNED_INTEROPERABILITY_NEGOTIATION_VERIFIED"
+        for item in results
+    )
+    failed = len(results) - verified
+    status = (
+        "VERIFIED" if results and failed == 0
+        else "PARTIAL" if verified
+        else "NO_VERIFIED_NEGOTIATIONS"
+    )
+    return {
+        "status": status, "attempted": len(results),
+        "verified": verified, "failed": failed, "results": results,
+    }
+
+
 async def negotiate_interoperability(host: Any, peer_id: Any, key: Ed25519PrivateKey,
                                      registry: InteroperabilityRegistry = DEFAULT_REGISTRY,
                                      *, consent: bool = False) -> dict[str, Any]:
