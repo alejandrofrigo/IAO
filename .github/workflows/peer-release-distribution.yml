@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [main]
-    paths: ["tools/iao_peer_package_mirror.py","tools/iao_libp2p_federation_node.py","omega/**","tests/test_release_distribution.py","tests/test_peer_package_mirror.py","tests/test_mirror_receipts.py","pyproject.toml","docs/PEER_PACKAGE_DISTRIBUTION.md"]
+    paths: ["tools/iao_peer_package_mirror.py","tools/iao_libp2p_federation_node.py","omega/**","tests/test_release_distribution.py","tests/test_peer_package_mirror.py","tests/test_mirror_receipts.py","pyproject.toml","docs/PEER_PACKAGE_DISTRIBUTION.md",".github/workflows/peer-release-distribution.yml"]
 permissions:
   contents: write
   id-token: write
