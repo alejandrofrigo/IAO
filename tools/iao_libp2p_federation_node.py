@@ -834,18 +834,18 @@ async def _run():
                         if peer_tuple is None or peer_text == str(host.get_id()):
                             continue
                         now = int(time.time())
-                        if not admission_registry.resource_offer_due(
-                            peer_text, now=now, refresh_before=3600, retry_after=900,
-                        ):
-                            continue
-                        offer = create_resource_offer(
-                            app_key, role="storage",
-                            storage_bytes=EDGE_STORAGE_OFFER_BYTES,
-                            consent=True,
-                            lease_seconds=EDGE_STORAGE_OFFER_LEASE_SECONDS,
-                            now=now,
-                        )
                         try:
+                            if not admission_registry.resource_offer_due(
+                                peer_text, now=now, refresh_before=3600, retry_after=900,
+                            ):
+                                continue
+                            offer = create_resource_offer(
+                                app_key, role="storage",
+                                storage_bytes=EDGE_STORAGE_OFFER_BYTES,
+                                consent=True,
+                                lease_seconds=EDGE_STORAGE_OFFER_LEASE_SECONDS,
+                                now=now,
+                            )
                             result = await submit_resource_offer(
                                 host, peer_tuple[0], app_key, capabilities,
                                 offer, consent=CONSENT,
@@ -859,10 +859,15 @@ async def _run():
                             )
                             resource_offers_sent += 1
                         except Exception:
-                            admission_registry.record_resource_offer_attempt(
-                                peer_text, status="RETRYABLE_FAILURE",
-                                expires_at=0, now=now,
-                            )
+                            try:
+                                admission_registry.record_resource_offer_attempt(
+                                    peer_text, status="RETRYABLE_FAILURE",
+                                    expires_at=0, now=now,
+                                )
+                            except Exception:
+                                # Local offer-state bookkeeping must not stop
+                                # discovery, admission, messaging or recovery.
+                                pass
                             resource_offer_failures += 1
 
                 # Exercise PR #247 on the active libp2p transport. Only peers
