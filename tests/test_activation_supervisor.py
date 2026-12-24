@@ -14,7 +14,6 @@ from omega.activation_supervisor import (
     ActivationRejected,
     ActivationSupervisor,
     PROMOTION_DOMAIN,
-    REQUEST_DOMAIN,
     _canonical,
     create_activation_request,
 )
