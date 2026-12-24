@@ -789,11 +789,16 @@ async def _run():
                         if peer_text != str(host.get_id())
                         and (peer_tuple := discovered.get(peer_text)) is not None
                     ]
+                    async def negotiate_interop_candidate(candidate):
+                        with trio.fail_after(15):
+                            return await negotiate_interoperability(
+                                host, candidate, app_key, INTEROP_REGISTRY,
+                                consent=CONSENT,
+                            )
+
                     interoperability_cycle = await run_interoperability_negotiation_cycle(
                         interop_candidates,
-                        negotiate=lambda candidate: negotiate_interoperability(
-                            host, candidate, app_key, INTEROP_REGISTRY, consent=CONSENT,
-                        ),
+                        negotiate=negotiate_interop_candidate,
                         consent=CONSENT,
                         limit=4,
                     )
