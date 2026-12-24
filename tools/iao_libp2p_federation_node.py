@@ -452,8 +452,11 @@ async def _run():
     except Exception as gossip_error:
         gossip_bus_error = f"{type(gossip_error).__name__}:{gossip_error}"[:160]
     try:
-        release_bus = ReleaseGossipBus(
-            host, str(state_root / "federation" / "releases" / "inbox.sqlite3"),
+        release_bus = (
+            ReleaseGossipBus(
+                host, str(state_root / "federation" / "releases" / "inbox.sqlite3"),
+                pubsub=gossip_bus.pubsub,
+            ) if gossip_bus is not None else None
         )
     except Exception as release_error:
         release_bus_error = f"{type(release_error).__name__}:{release_error}"[:160]
@@ -624,15 +627,7 @@ async def _run():
                     gossip_bus.consume_forever, gossip_subscription,
                 )
             if release_bus is not None:
-                await service_stack.enter_async_context(
-                    background_trio_service(release_bus.pubsub)
-                )
-                await service_stack.enter_async_context(
-                    background_trio_service(release_bus.router)
-                )
                 release_subscription = await release_bus.subscribe()
-                if gossip_nursery is None:
-                    gossip_nursery = await service_stack.enter_async_context(trio.open_nursery())
                 gossip_nursery.start_soon(
                     release_bus.consume_forever, release_subscription,
                 )
@@ -1679,6 +1674,15 @@ async def _run():
                         "runtime_error": gossip_bus_error,
                         "published_candidates_this_cycle": gossip_published_this_cycle,
                         "publish_error_this_cycle": gossip_publish_error,
+                    },
+                    "federation_release_distribution": {
+                        **({"enabled": True, "received": release_bus.received,
+                            "rejected": release_bus.rejected, "published": release_bus.published}
+                           if release_bus is not None else {"enabled": False}),
+                        **release_distribution,
+                        "protocol": "/iaogpt/distribution/peer-package/1.0.0",
+                        "dht_namespace": "/iaogpt-release/<sha256>",
+                        "remote_installation": False,
                     },
                     "federation_evidence_gossip": {
                         "capability": DISCOVERY_EVIDENCE_CAPABILITY,
