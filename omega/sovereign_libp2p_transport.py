@@ -101,8 +101,8 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
             offer, remote_acceptance, initiator_peer_id=local_peer,
             responder_peer_id=remote_peer,
         )
-        ledger.admit(
-            offer, remote_acceptance, local_peer_id=local_peer,
+        ledger.admit_remote_offer(
+            remote_offer, acceptance, local_peer_id=local_peer,
             remote_peer_id=remote_peer,
         )
         await _write_frame(stream, {
@@ -138,7 +138,8 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 
 def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
                                   ledger: Any, capabilities: list[str],
-                                  *, consent: bool = False):
+                                  *, consent: bool = False,
+                                  task_executor: Any | None = None):
     """Registerable inbound handler for bilateral admission and signed messages."""
     from omega.libp2p_federation import (
         _canonical, _hello, _node_identity, _peer_text, _read_frame,
@@ -202,8 +203,8 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
                 own_offer, remote_acceptance, initiator_peer_id=local_peer,
                 responder_peer_id=remote_peer,
             )
-            ledger.admit(
-                own_offer, remote_acceptance, local_peer_id=local_peer,
+            ledger.admit_remote_offer(
+                offer, acceptance, local_peer_id=local_peer,
                 remote_peer_id=remote_peer,
             )
             body = {
@@ -220,6 +221,26 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
             with trio.fail_after(12):
                 message = await _read_frame(stream)
             if message.get("type") == "sovereign.close":
+                return
+            if message.get("type") == "sovereign.remote.task":
+                if task_executor is None:
+                    raise ValueError("SOVEREIGN_REMOTE_TASK_EXECUTOR_DISABLED")
+                from omega.remote_task_executor import _b64decode, _fingerprint
+                envelope = message.get("envelope")
+                if not isinstance(envelope, dict):
+                    raise ValueError("SOVEREIGN_REMOTE_TASK_ENVELOPE_INVALID")
+                requester_key = _b64decode(envelope.get("requester_key", ""), "requester_key")
+                if (requester_key.hex() != remote["public_key"]
+                        or _fingerprint(requester_key) != envelope.get("requester_fingerprint")):
+                    raise ValueError("SOVEREIGN_REMOTE_TASK_TRANSPORT_IDENTITY_MISMATCH")
+                capability = envelope.get("capability")
+                ledger.require_admitted(
+                    remote_peer, capability, expected_public_key=remote["public_key"],
+                )
+                receipt = task_executor.execute(envelope)
+                await _write_frame(stream, {
+                    "type": "sovereign.remote.task.receipt", "receipt": receipt,
+                })
                 return
             if message.get("type") != "sovereign.application.message":
                 raise ValueError("SOVEREIGN_MESSAGE_TYPE_UNSUPPORTED")
@@ -324,10 +345,69 @@ async def send_signed_application_message(host: Any, peer_id: Any,
             pass
 
 
+async def send_remote_task(host: Any, peer_id: Any, key: Ed25519PrivateKey,
+                          ledger: Any, capabilities: list[str], *,
+                          task_id: str, capability: str,
+                          payload: dict[str, Any], consent: bool = False,
+                          ttl_seconds: int = 300) -> dict[str, Any]:
+    """Send an allowlisted task to a bilaterally admitted peer and verify its receipt."""
+    import hashlib
+    from omega.libp2p_federation import _peer_text, _read_frame, _write_frame
+    from omega.remote_task_executor import (
+        create_task_envelope, verify_execution_receipt,
+    )
+
+    stream, remote = await _handshake_initiator(
+        host, peer_id, key, ledger, capabilities, consent=consent,
+    )
+    try:
+        remote_peer = _peer_text(peer_id)
+        local_peer = _peer_text(host.get_id())
+        ledger.require_admitted(
+            remote_peer, capability, expected_public_key=remote["public_key"],
+        )
+        envelope = create_task_envelope(
+            key, task_id=task_id, capability=capability, payload=payload,
+            ttl_seconds=ttl_seconds,
+        )
+        await _write_frame(stream, {
+            "type": "sovereign.remote.task", "envelope": envelope,
+        })
+        response = await _read_frame(stream)
+        if response.get("type") != "sovereign.remote.task.receipt":
+            raise ValueError(str(response.get("code", "SOVEREIGN_REMOTE_TASK_REJECTED")))
+        receipt = response.get("receipt")
+        remote_public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(remote["public_key"]))
+        if not isinstance(receipt, dict) or not verify_execution_receipt(receipt, remote_public):
+            raise ValueError("SOVEREIGN_REMOTE_TASK_RECEIPT_SIGNATURE_INVALID")
+        local_public = key.public_key().public_bytes_raw()
+        expected_requester = hashlib.sha256(local_public).hexdigest()
+        expected_worker = hashlib.sha256(bytes.fromhex(remote["public_key"])).hexdigest()
+        if (receipt.get("task_id") != task_id
+                or receipt.get("capability") != capability
+                or receipt.get("requester_fingerprint") != expected_requester
+                or receipt.get("worker_fingerprint") != expected_worker):
+            raise ValueError("SOVEREIGN_REMOTE_TASK_RECEIPT_BINDING_INVALID")
+        return {
+            "peer_id": remote_peer, "task_id": task_id,
+            "status": "REMOTE_TASK_RECEIPT_VERIFIED",
+            "result": receipt.get("result"), "receipt": receipt,
+        }
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
+
+
 def register_sovereign_protocol(host: Any, key: Ed25519PrivateKey, ledger: Any,
-                               capabilities: list[str], *, consent: bool = False) -> None:
-    """Attach the sovereign admission/message protocol to an already-running host."""
+                               capabilities: list[str], *, consent: bool = False,
+                               task_executor: Any | None = None) -> None:
+    """Attach admission, signed messaging, and optional opted-in task execution."""
     host.set_stream_handler(
         SOVEREIGN_PROTOCOL_ID,
-        make_sovereign_stream_handler(host, key, ledger, capabilities, consent=consent),
+        make_sovereign_stream_handler(
+            host, key, ledger, capabilities, consent=consent,
+            task_executor=task_executor,
+        ),
     )
