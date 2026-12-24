@@ -769,16 +769,10 @@ async def _run():
                         # A failed refresh immediately withdraws the old route;
                         # a stale successful handshake must not mask revocation.
                         verified.pop(peer_text, None)
-                        try:
-                            persistent_peer_registry.forget(peer_text)
-                            persisted_independent_peers = [
-                                item for item in persisted_independent_peers
-                                if item.get("peer_id") != peer_text
-                            ]
-                        except Exception as registry_error:
-                            persistent_peer_registry_error = (
-                                f"{type(registry_error).__name__}:{registry_error}"[:160]
-                            )
+                        # Keep the durable reconnect hint after a failed refresh.
+                        # A timeout or transient network failure is not a signed
+                        # revocation; the inbox applies bounded backoff and retries.
+                        # Expired leases are excluded on the next process start.
                         evidence_inbox.complete(
                             peer_text, verified=False,
                             reason=f"{type(exc).__name__}:{exc}",
