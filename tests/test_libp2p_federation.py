@@ -468,3 +468,140 @@ def test_authenticated_peer_release_install_requires_local_grant(tmp_path, monke
     assert response["status"] == "STAGED_FOR_LOCAL_SUPERVISOR"
     assert response["remote_node_id"] == _node_identity(remote_key)[0]
     assert response["public_key"] == local_public.hex()
+
+
+def test_public_peer_connection_cycle_rotates_a_bounded_batch(monkeypatch):
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from omega.libp2p_discovery import connect_discovered_peers
+
+    monkeypatch.setitem(
+        sys.modules, "trio",
+        SimpleNamespace(fail_after=lambda _seconds: nullcontext()),
+    )
+
+    class Peerstore:
+        def add_addrs(self, _peer_id, _addresses, _ttl):
+            return None
+
+    class Host:
+        def __init__(self):
+            self.connected = []
+
+        def get_peerstore(self):
+            return Peerstore()
+
+        async def connect(self, info):
+            self.connected.append(str(info.peer_id))
+
+    host = Host()
+    peers = [
+        {"peer_id": peer, "multiaddrs": [peer]}
+        for peer in ("peer-a", "peer-b", "peer-c")
+    ]
+    result = asyncio.run(connect_discovered_peers(
+        host, peers,
+        info_from_p2p_addr=lambda address: SimpleNamespace(
+            peer_id=address, addrs=[address],
+        ),
+        multiaddr_factory=lambda address: address,
+        address_validator=lambda _address, expected_peer_id: True,
+        limit=2, cursor=1,
+    ))
+
+    assert result == {
+        "attempted": 2, "connected": 2, "failed": 0,
+        "peer_ids": ["peer-b", "peer-c"], "next_cursor": 0,
+    }
+    assert host.connected == ["peer-b", "peer-c"]
+
+
+def test_public_peer_connection_cycle_rejects_peer_id_mismatch(monkeypatch):
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from omega.libp2p_discovery import connect_discovered_peers
+
+    monkeypatch.setitem(
+        sys.modules, "trio",
+        SimpleNamespace(fail_after=lambda _seconds: nullcontext()),
+    )
+
+    class Peerstore:
+        def add_addrs(self, _peer_id, _addresses, _ttl):
+            return None
+
+    class Host:
+        def __init__(self):
+            self.connected = []
+
+        def get_peerstore(self):
+            return Peerstore()
+
+        async def connect(self, info):
+            self.connected.append(str(info.peer_id))
+
+    host = Host()
+    result = asyncio.run(connect_discovered_peers(
+        host, [{"peer_id": "peer-a", "multiaddrs": ["spoof", "peer-a"]}],
+        info_from_p2p_addr=lambda address: SimpleNamespace(
+            peer_id=address, addrs=[address],
+        ),
+        multiaddr_factory=lambda address: address,
+        address_validator=lambda _address, expected_peer_id: True,
+        limit=1,
+    ))
+
+    assert result["attempted"] == 2
+    assert result["connected"] == 1
+    assert result["failed"] == 1
+    assert result["peer_ids"] == ["peer-a"]
+    assert host.connected == ["peer-a"]
+
+
+def test_public_peer_connection_cycle_skips_local_peer_and_bounds_batch(monkeypatch):
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from omega.libp2p_discovery import connect_discovered_peers
+
+    monkeypatch.setitem(
+        sys.modules, "trio",
+        SimpleNamespace(fail_after=lambda _seconds: nullcontext()),
+    )
+
+    class Peerstore:
+        def add_addrs(self, _peer_id, _addresses, _ttl):
+            return None
+
+    class Host:
+        def __init__(self):
+            self.connected = []
+
+        def get_peerstore(self):
+            return Peerstore()
+
+        async def connect(self, info):
+            self.connected.append(str(info.peer_id))
+
+    host = Host()
+    peers = [
+        {"peer_id": "self", "multiaddrs": ["self"]},
+        {"peer_id": "peer-a", "multiaddrs": ["peer-a"]},
+        {"peer_id": "peer-b", "multiaddrs": ["peer-b"]},
+    ]
+    result = asyncio.run(connect_discovered_peers(
+        host, peers,
+        info_from_p2p_addr=lambda address: SimpleNamespace(
+            peer_id=address, addrs=[address],
+        ),
+        multiaddr_factory=lambda address: address,
+        address_validator=lambda _address, expected_peer_id: True,
+        limit=2, local_peer_id="self",
+    ))
+
+    assert result["attempted"] == 1
+    assert result["connected"] == 1
+    assert result["peer_ids"] == ["peer-a"]
+    assert host.connected == ["peer-a"]
