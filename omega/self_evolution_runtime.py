@@ -9,6 +9,7 @@ from omega.config import load_settings
 from omega.server import build_service
 from omega.repair_stager import CodeRepairStager
 from omega.peer_promotion import PeerPromotionCoordinator
+from omega.activation_supervisor import write_activation_request
 from omega.autonomous_authorization import AutonomousAuthorizationPolicy
 from tools.isolated_repair_executor import run_isolated_suite
 
@@ -218,8 +219,12 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
         decision=autoauth.authorize("peer_promotion_check",payload)
         if not decision.allowed: raise PermissionError(decision.reason)
         result=promotion.promote(str(payload.get("repair_id","")))
+        request_path=None
+        if result.get("status") in {"PROMOTED_TO_IMMUTABLE_LOCAL_RELEASE","ALREADY_PROMOTED"}:
+            request_path=str(write_activation_request(state_dir,result["manifest_digest"],promotion.key))
         return {**result,"authorization":{"mode":decision.mode,"reason":decision.reason},
-          "live_activation":"DENIED_UNTIL_ACTIVATION_SUPERVISOR_QUALIFIED"}
+          "activation_request":request_path,
+          "live_activation":"SIGNED_REQUEST_QUEUED_FOR_LOCAL_ACTIVATION_SUPERVISOR" if request_path else "NOT_QUEUED"}
     def peer_recovery_check(_payload):
         state=observe()
         return {"local_release_recovery":promotion.recovery_status(),

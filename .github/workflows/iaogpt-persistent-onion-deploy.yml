@@ -77,7 +77,7 @@ jobs:
               config = json.load(stream)
           service = config["services"]["p2p-node"]
           assert service["restart"] == "unless-stopped"
-          assert service["command"] == ["python", "tools/iao_libp2p_federation_node.py"]
+          assert service["command"] == ["python", "-m", "omega.activation_supervisor"]
           assert any(
               item.get("target") == "/var/lib/iao" if isinstance(item, dict)
               else "/var/lib/iao" in item
