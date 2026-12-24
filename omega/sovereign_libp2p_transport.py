@@ -145,7 +145,8 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
                                   ledger: Any, capabilities: list[str],
                                   *, consent: bool = False,
-                                  task_executor: Any | None = None):
+                                  task_executor: Any | None = None,
+                                  bridge_runtime: Any | None = None):
     """Registerable inbound handler for bilateral admission and signed messages."""
     from omega.libp2p_federation import (
         _canonical, _hello, _node_identity, _peer_text, _read_frame,
@@ -228,6 +229,30 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
             with trio.fail_after(12):
                 message = await _read_frame(stream)
             if message.get("type") == "sovereign.close":
+                return
+            if message.get("type") == "sovereign.bridged.application.message":
+                if bridge_runtime is None:
+                    raise ValueError("SOVEREIGN_PEER_BRIDGE_RUNTIME_DISABLED")
+                bridged = bridge_runtime.dispatch(
+                    remote_peer, bytes.fromhex(remote["public_key"]),
+                    message.get("message"), ledger=ledger,
+                )
+                result = bridged.get("result", {})
+                receipt_body = {
+                    "type": "sovereign.bridged.application.receipt",
+                    "message_id": result.get("message_id"),
+                    "payload_sha256": result.get("payload_sha256"),
+                    "plan_digest": bridged.get("bridge_plan_digest"),
+                    "sender_peer_id": remote_peer,
+                    "recipient_peer_id": local_peer,
+                    "received_at": int(time.time()),
+                    "nonce": secrets.token_hex(32),
+                }
+                await _write_frame(stream, {
+                    **receipt_body, "signature": key.sign(
+                        b"IAOGPT_BRIDGED_MESSAGE_RECEIPT_V1\\x00" + _canonical(receipt_body)
+                    ).hex(),
+                })
                 return
             if message.get("type") == "sovereign.remote.task":
                 if task_executor is None:
@@ -357,6 +382,59 @@ async def send_signed_application_message(host: Any, peer_id: Any,
             pass
 
 
+async def send_bridged_peer_message(host: Any, peer_id: Any,
+                                     key: Ed25519PrivateKey, ledger: Any,
+                                     capabilities: list[str], *,
+                                     plan: dict[str, Any],
+                                     message: dict[str, Any],
+                                     consent: bool = False) -> dict[str, Any]:
+    """Send a mapped foreign-protocol message and verify the durable signed receipt."""
+    import hashlib
+    from omega.libp2p_federation import _canonical, _peer_text, _read_frame, _write_frame
+    from omega.peer_protocol_bridge import translate_peer_message
+
+    translated = translate_peer_message(plan, message)
+    stream, remote = await _handshake_initiator(
+        host, peer_id, key, ledger, capabilities, consent=consent,
+    )
+    try:
+        remote_peer = _peer_text(peer_id)
+        ledger.require_admitted(
+            remote_peer, translated["capability"],
+            expected_public_key=remote["public_key"],
+        )
+        payload_hash = hashlib.sha256(_canonical(translated["payload"])).hexdigest()
+        await _write_frame(stream, {
+            "type": "sovereign.bridged.application.message", "message": message,
+        })
+        receipt = await _read_frame(stream)
+        body = {name: value for name, value in receipt.items() if name != "signature"}
+        if (receipt.get("type") != "sovereign.bridged.application.receipt"
+                or body.get("plan_digest") != translated["bridge_plan_digest"]
+                or body.get("payload_sha256") != payload_hash
+                or body.get("sender_peer_id") != _peer_text(host.get_id())
+                or body.get("recipient_peer_id") != remote_peer
+                or not isinstance(body.get("message_id"), str)
+                or not isinstance(body.get("received_at"), int)
+                or abs(time.time() - body["received_at"]) > 180):
+            raise ValueError("SOVEREIGN_BRIDGED_MESSAGE_RECEIPT_INVALID")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(remote["public_key"])).verify(
+            bytes.fromhex(receipt["signature"]),
+            b"IAOGPT_BRIDGED_MESSAGE_RECEIPT_V1\\x00" + _canonical(body),
+        )
+        return {
+            "peer_id": remote_peer, "message_id": body["message_id"],
+            "status": "BRIDGED_MESSAGE_RECEIPT_VERIFIED",
+            "payload_sha256": payload_hash, "plan_digest": translated["bridge_plan_digest"],
+            "receipt": body,
+        }
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
+
+
 async def send_remote_task(host: Any, peer_id: Any, key: Ed25519PrivateKey,
                           ledger: Any, capabilities: list[str], *,
                           task_id: str, capability: str,
@@ -413,12 +491,13 @@ async def send_remote_task(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 
 def register_sovereign_protocol(host: Any, key: Ed25519PrivateKey, ledger: Any,
                                capabilities: list[str], *, consent: bool = False,
-                               task_executor: Any | None = None) -> None:
-    """Attach admission, signed messaging, and optional opted-in task execution."""
+                               task_executor: Any | None = None,
+                               bridge_runtime: Any | None = None) -> None:
+    """Attach admission, signed messaging, and optional local bridge dispatch."""
     host.set_stream_handler(
         SOVEREIGN_PROTOCOL_ID,
         make_sovereign_stream_handler(
             host, key, ledger, capabilities, consent=consent,
-            task_executor=task_executor,
+            task_executor=task_executor, bridge_runtime=bridge_runtime,
         ),
     )
