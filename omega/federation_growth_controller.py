@@ -32,12 +32,22 @@ class FederationGrowthController:
                 )
                 """
             )
+            columns = {
+                row["name"] for row in connection.execute(
+                    "PRAGMA table_info(growth_controller)"
+                ).fetchall()
+            }
+            if "discovery_cursor" not in columns:
+                connection.execute(
+                    "ALTER TABLE growth_controller ADD COLUMN "
+                    "discovery_cursor INTEGER NOT NULL DEFAULT 0"
+                )
             connection.execute(
                 """
                 INSERT OR IGNORE INTO growth_controller
                 (singleton, zero_growth_streak, discovery_multiplier,
-                 cycles_completed, last_new_members, last_cycle_id)
-                VALUES (1, 0, 1, 0, 0, NULL)
+                 cycles_completed, last_new_members, last_cycle_id, discovery_cursor)
+                VALUES (1, 0, 1, 0, 0, NULL, 0)
                 """
             )
 
@@ -59,6 +69,7 @@ class FederationGrowthController:
             "cycles_completed": int(row["cycles_completed"]),
             "last_new_members": int(row["last_new_members"]),
             "last_cycle_id": row["last_cycle_id"],
+            "discovery_cursor": int(row["discovery_cursor"]),
             "max_discovery_multiplier": MAX_DISCOVERY_MULTIPLIER,
             "max_discovery_scan": MAX_DISCOVERY_SCAN,
         }
@@ -78,6 +89,50 @@ class FederationGrowthController:
             "connection_and_handshake_budget_unchanged": True,
             "membership_requires_bilateral_consent": True,
             "remote_code_execution": False,
+        }
+
+    def select_peer_ids(self, peer_ids: list[str], limit: int) -> dict[str, Any]:
+        """Select a fair, restart-safe rotating slice of the current DHT table."""
+        if isinstance(limit, bool):
+            raise ValueError("DISCOVERY_SCAN_LIMIT_INVALID")
+        bounded_limit = max(0, min(MAX_DISCOVERY_SCAN, int(limit)))
+        candidates = list(dict.fromkeys(
+            peer_id for peer_id in peer_ids
+            if isinstance(peer_id, str) and peer_id
+        ))
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT discovery_cursor FROM growth_controller WHERE singleton = 1"
+            ).fetchone()
+            cursor = int(row["discovery_cursor"])
+            if not candidates or bounded_limit == 0:
+                connection.commit()
+                return {
+                    "candidate_count_available": len(candidates),
+                    "candidate_scan_limit": bounded_limit,
+                    "cursor_before": cursor,
+                    "cursor_after": cursor,
+                    "peer_ids": [],
+                    "selected": 0,
+                }
+            start = cursor % len(candidates)
+            selected_count = min(bounded_limit, len(candidates))
+            ordered = candidates[start:] + candidates[:start]
+            selected = ordered[:selected_count]
+            next_cursor = (start + selected_count) % len(candidates)
+            connection.execute(
+                "UPDATE growth_controller SET discovery_cursor = ? WHERE singleton = 1",
+                (next_cursor,),
+            )
+            connection.commit()
+        return {
+            "candidate_count_available": len(candidates),
+            "candidate_scan_limit": bounded_limit,
+            "cursor_before": start,
+            "cursor_after": next_cursor,
+            "peer_ids": selected,
+            "selected": len(selected),
         }
 
     def record_cycle(
