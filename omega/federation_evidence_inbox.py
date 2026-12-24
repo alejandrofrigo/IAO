@@ -202,8 +202,35 @@ class FederationEvidenceInbox:
                  peer_id))
 
     def status(self) -> dict[str, int]:
+        """Return queue pressure and bounded failure-class telemetry for planning."""
         with closing(self._connect()) as db:
-            rows = db.execute("SELECT status, COUNT(*) AS count FROM peer_evidence GROUP BY status").fetchall()
+            rows = db.execute(
+                "SELECT status, COUNT(*) AS count FROM peer_evidence GROUP BY status"
+            ).fetchall()
+            errors = db.execute(
+                "SELECT last_error FROM peer_evidence WHERE status='RETRYABLE_FAILURE' "
+                "AND last_error IS NOT NULL"
+            ).fetchall()
         result = {row["status"]: int(row["count"]) for row in rows}
         result["total"] = sum(result.values())
+        classes = {"TRANSPORT": 0, "PROTOCOL": 0, "IDENTITY": 0, "CONSENT": 0, "OTHER": 0}
+        for row in errors:
+            error = str(row["last_error"] or "").upper()
+            if any(token in error for token in ("CONSENT", "DECLINED", "REJECTED_BY_REMOTE")):
+                category = "CONSENT"
+            elif any(token in error for token in ("SIGNATURE", "IDENTITY", "PUBLIC_KEY", "PEER_ID")):
+                category = "IDENTITY"
+            elif any(token in error for token in ("PROTOCOL", "CAPABILITY", "VERSION", "HANDSHAKE")):
+                category = "PROTOCOL"
+            elif any(token in error for token in ("TIMEOUT", "CONNECTION", "UNREACHABLE",
+                                                   "NO_VALID_DIALABLE", "MULTIADDR")):
+                category = "TRANSPORT"
+            else:
+                category = "OTHER"
+            classes[category] += 1
+        # Keep the legacy queue-status shape when a class has no failures.
+        # The planner treats omitted classes as zero via dict.get(..., 0).
+        for category, count in classes.items():
+            if count:
+                result[f"FAILURE_{category}"] = count
         return result

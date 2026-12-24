@@ -23,6 +23,8 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
     send_remote_task,
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
+from omega.federation_autoprogrammer import build_admission_autoprogramming_plan  # noqa: E402
+from omega.federation_growth_controller import FederationGrowthController  # noqa: E402
 from omega.remote_task_executor import RemoteTaskExecutor  # noqa: E402
 from omega.peer_protocol_bridge_runtime import PeerProtocolBridgeRuntime  # noqa: E402
 from omega.remote_task_runtime import (  # noqa: E402
@@ -279,6 +281,9 @@ async def _run():
     p2p_state.mkdir(parents=True, exist_ok=True, mode=0o700)
     record_store = DurableDHTRecordStore(p2p_state / "dht-app-records.sqlite3")
     evidence_inbox = FederationEvidenceInbox(state_root / "federation" / "evidence-inbox.sqlite3")
+    growth_controller = FederationGrowthController(
+        state_root / "federation" / "growth-controller.sqlite3",
+    )
     epistemic_engine = SovereignEpistemicEngine(
         state_root / "federation" / "epistemic-ledger.sqlite3",
     )
@@ -571,10 +576,13 @@ async def _run():
                 except Exception:
                     continue
             while not STOP:
+                cycle_id = secrets.token_hex(16)
                 # Recompute budgets every cycle so peer growth follows the
                 # resources available to this independently operated node.
                 peer_budget = peer_capacity()
                 handshake_budget = handshake_capacity()
+                growth_discovery_plan = growth_controller.plan(peer_budget)
+                discovery_scan_budget = growth_discovery_plan["candidate_scan_limit"]
                 try:
                     with trio.fail_after(30):
                         await discovery_dht.refresh_routing_table()
@@ -584,24 +592,31 @@ async def _run():
                 # All application trust and capability exchange still happens
                 # over the signed IAOGPT protocol below.
                 discovered = {}
+                routing_peer_map = {}
                 for bucket in discovery_dht.routing_table.buckets:
                     for peer_id in bucket.peer_ids():
-                        if len(discovered) >= peer_budget:
-                            break
-                        record = _peer_record(peer_id, host.get_peerstore().addrs(peer_id))
-                        if record:
-                            # Retain all syntactically valid peer-bound
-                            # multiaddrs. The dialer selects available transports;
-                            # the signed IAOGPT handshake, not address type, is
-                            # the trust boundary.
-                            record["multiaddrs"] = [
-                                address for address in record["multiaddrs"]
-                                if is_public_dialable_multiaddr(
-                                    address, expected_peer_id=record["peer_id"],
-                                )
-                            ]
-                            if record["multiaddrs"]:
-                                discovered[record["peer_id"]] = (peer_id, record)
+                        routing_peer_map[str(peer_id)] = peer_id
+                routing_peer_ids = sorted(routing_peer_map)
+                discovery_scan_result = growth_controller.select_peer_ids(
+                    routing_peer_ids, discovery_scan_budget,
+                )
+                for peer_key in discovery_scan_result["peer_ids"]:
+                    peer_id = routing_peer_map[peer_key]
+                    record = _peer_record(
+                        peer_id, host.get_peerstore().addrs(peer_id),
+                    )
+                    if record:
+                        # Retain all syntactically valid peer-bound multiaddrs.
+                        # The dialer selects available transports; the signed
+                        # IAOGPT handshake, not address type, is the trust boundary.
+                        record["multiaddrs"] = [
+                            address for address in record["multiaddrs"]
+                            if is_public_dialable_multiaddr(
+                                address, expected_peer_id=record["peer_id"],
+                            )
+                        ]
+                        if record["multiaddrs"]:
+                            discovered[record["peer_id"]] = (peer_id, record)
                 discovery_records = [item[1] for item in discovered.values()]
                 persist_discovered_peers(discovery_records, state_dir=p2p_state)
                 # Keep transport connectivity active for a rotating, resource-
@@ -635,6 +650,10 @@ async def _run():
                 }
                 _prune_expired_verifications(verified)
                 expired_sovereign_leases = sovereign_ledger.expire_leases()
+                admitted_at_cycle_start = sovereign_ledger.admitted_peer_ids()
+                new_members_admitted_this_cycle = 0
+                existing_members_refreshed_this_cycle = 0
+                new_member_peer_ids_this_cycle = []
                 sovereign_admissions_completed = 0
                 bilateral_admission_failures_this_cycle = 0
                 remote_capabilities_accepted_this_cycle: dict[str, int] = {}
@@ -644,15 +663,24 @@ async def _run():
                 outbound_attestations_sent = 0
                 sovereign_messages_sent = 0
                 sovereign_admission_failures = 0
+                pre_admission_compatibility_attempted = 0
+                pre_admission_compatibility_verified = 0
+                pre_admission_compatibility_failed = 0
+                pre_admission_compatibility_results = []
                 interoperability_cycle = {
                     "status": "DISABLED_LOCAL_CONSENT_REQUIRED",
                     "attempted": 0, "verified": 0, "failed": 0, "results": [],
                 }
                 remote_tasks_sent = 0
                 remote_task_failures = 0
+                admission_autoprogramming_plan = build_admission_autoprogramming_plan(
+                    evidence_inbox.status(),
+                    local_consent=CONSENT,
+                    handshake_capacity=handshake_budget,
+                )
                 claimed_evidence = (
-                    evidence_inbox.claim(limit=handshake_budget)
-                    if CONSENT else []
+                    evidence_inbox.claim(limit=admission_autoprogramming_plan["batch_limit"])
+                    if admission_autoprogramming_plan["batch_limit"] > 0 else []
                 )
                 for evidence in claimed_evidence:
                     peer_text = evidence["peer_id"]
@@ -691,6 +719,38 @@ async def _run():
                         break
                     if peer_text == str(host.get_id()):
                         continue
+                    compatibility_preflight = {
+                        "status": "SKIPPED_LOCAL_CONSENT_REQUIRED",
+                        "agreed": {},
+                    }
+                    if CONSENT:
+                        pre_admission_compatibility_attempted += 1
+                        try:
+                            with trio.fail_after(15):
+                                compatibility_preflight = await negotiate_interoperability(
+                                    host, peer_id, app_key, INTEROP_REGISTRY,
+                                    consent=CONSENT,
+                                )
+                            if compatibility_preflight.get("status") != (
+                                "SIGNED_INTEROPERABILITY_NEGOTIATION_VERIFIED"
+                            ):
+                                raise ValueError("PRE_ADMISSION_COMPATIBILITY_UNVERIFIED")
+                            pre_admission_compatibility_verified += 1
+                        except Exception as compatibility_error:
+                            pre_admission_compatibility_failed += 1
+                            compatibility_preflight = {
+                                "status": "OPTIONAL_PREFLIGHT_FAILED_DIRECT_PROTOCOL_FALLBACK",
+                                "reason": (
+                                    str(compatibility_error) or type(compatibility_error).__name__
+                                )[:160],
+                                "agreed": {},
+                            }
+                        pre_admission_compatibility_results.append({
+                            "peer_id": peer_text,
+                            "status": compatibility_preflight["status"],
+                            "agreed": compatibility_preflight.get("agreed", {}),
+                            "reason": compatibility_preflight.get("reason"),
+                        })
                     try:
                         with trio.fail_after(15):
                             stream, attestation = await open_verified_stream(
@@ -709,6 +769,12 @@ async def _run():
                         if admission.get("status") != "ADMITTED_SCOPED":
                             raise ValueError("SOVEREIGN_BILATERAL_ADMISSION_INCOMPLETE")
                         sovereign_admissions_completed += 1
+                        if peer_text in admitted_at_cycle_start:
+                            existing_members_refreshed_this_cycle += 1
+                        else:
+                            new_members_admitted_this_cycle += 1
+                            new_member_peer_ids_this_cycle.append(peer_text)
+                            admitted_at_cycle_start.add(peer_text)
                         for capability in admission.get("remote_capabilities_accepted", []):
                             remote_capabilities_accepted_this_cycle[capability] = (
                                 remote_capabilities_accepted_this_cycle.get(capability, 0) + 1
@@ -736,6 +802,7 @@ async def _run():
                             "negotiated_capabilities": attestation["negotiated_capabilities"],
                             "consent": True,
                             "sovereign_admission": admission,
+                            "pre_admission_compatibility": compatibility_preflight,
                             "membership_status": "ADMITTED_SCOPED",
                             "federation_member": True,
                             "node_role": "IAOGPT_FEDERATION_PEER",
@@ -1343,8 +1410,31 @@ async def _run():
                     connected_peer_ids=connected_peer_ids,
                     cycle_timestamp=int(time.time()),
                 )
+                growth_control_result = growth_controller.record_cycle(
+                    cycle_id,
+                    new_members_admitted=new_members_admitted_this_cycle,
+                    peer_capacity=peer_budget,
+                )
                 report = {
                     "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
+                    "growth_control": {
+                        **growth_discovery_plan,
+                        "candidate_scan": discovery_scan_result,
+                        "candidate_records_observed_this_cycle": len(discovery_records),
+                        "cycle_result": growth_control_result,
+                    },
+                    "cycle": {
+                        "cycle_id": cycle_id,
+                        "success_metric": "NEW_FEDERATION_MEMBERS_ADMITTED",
+                        "new_members_admitted": new_members_admitted_this_cycle,
+                        "existing_members_refreshed": existing_members_refreshed_this_cycle,
+                        "successful": new_members_admitted_this_cycle > 0,
+                        "status": (
+                            "NEW_MEMBERS_ADMITTED" if new_members_admitted_this_cycle > 0
+                            else "NO_NEW_MEMBERS_ADMITTED"
+                        ),
+                        "new_member_peer_ids": sorted(set(new_member_peer_ids_this_cycle)),
+                    },
                     "updated_at": _now(),
                     "protocol": PROTOCOL_ID,
                     "federated_memory_sync": {
@@ -1484,9 +1574,27 @@ async def _run():
                         "next_discovery_cursor": discovery_connect_cursor,
                         "transport_connection_is_not_federation_admission": True,
                     },
+                    "admission_autoprogramming": admission_autoprogramming_plan,
+                    "pre_admission_compatibility": {
+                        "policy": "SIGNED_PEER_MANIFEST_NEGOTIATION_BEFORE_BILATERAL_ADMISSION",
+                        "attempted_this_cycle": pre_admission_compatibility_attempted,
+                        "verified_this_cycle": pre_admission_compatibility_verified,
+                        "failed_this_cycle": pre_admission_compatibility_failed,
+                        "results": pre_admission_compatibility_results,
+                        "failure_policy": "OPTIONAL_PREFLIGHT_FAILURE_FALLS_BACK_TO_NATIVE_SIGNED_PROTOCOL",
+                        "remote_code_executed": False,
+                        "membership_granted": False,
+                    },
                     "automatic_bilateral_admission": {
                         "enabled": bool(CONSENT),
                         "policy": "SIGNED_BILATERAL_CONSENT_AND_SHARED_CAPABILITY_SCOPE",
+                        "success_metric": "NEW_FEDERATION_MEMBERS_ADMITTED",
+                        "cycle_id": cycle_id,
+                        "admission_attempted_this_cycle": len(claimed_evidence),
+                        "new_members_admitted_this_cycle": new_members_admitted_this_cycle,
+                        "existing_members_refreshed_this_cycle": existing_members_refreshed_this_cycle,
+                        "new_member_peer_ids_this_cycle": sorted(set(new_member_peer_ids_this_cycle)),
+                        "cycle_success": new_members_admitted_this_cycle > 0,
                         "queue_items_claimed_this_cycle": len(claimed_evidence),
                         "admissions_completed_this_cycle": sovereign_admissions_completed,
                         "admission_failures_this_cycle": bilateral_admission_failures_this_cycle,

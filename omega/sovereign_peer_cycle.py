@@ -382,6 +382,17 @@ class SovereignPeerLedger:
                 (peer_id, local_peer_id, body["nonce"],
                  json.dumps(receipt, sort_keys=True), current))
 
+    def admitted_peer_ids(self, *, now: int | None = None) -> set[str]:
+        """Return locally recorded bilateral members with a currently live lease."""
+        current = int(time.time()) if now is None else int(now)
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT peer_id FROM admissions "
+                "WHERE status='ADMITTED_SCOPED' AND expires_at>?",
+                (current,),
+            ).fetchall()
+        return {str(row["peer_id"]) for row in rows if row["peer_id"]}
+
     def expire_leases(self, *, now: int | None = None) -> int:
         """Persist lease expiry as a terminal admission state until renewed."""
         current = int(time.time()) if now is None else int(now)
