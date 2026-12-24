@@ -339,6 +339,12 @@ async def send_signed_application_message(host: Any, peer_id: Any,
     )
     try:
         local_peer = _peer_text(host.get_id())
+        # Do not send a capability-bearing message unless the remote peer's
+        # signed acceptance explicitly granted this local capability.
+        ledger.require_peer_granted(
+            _peer_text(peer_id), capability,
+            expected_public_key=remote["public_key"],
+        )
         message = sign_application_message(
             key, sender_peer_id=local_peer, recipient_peer_id=_peer_text(peer_id),
             sequence=sequence, capability=capability, payload=payload,
