@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_standalone_peer_runtime_has_its_own_durable_lifecycle():
+    compose = (ROOT / "compose.peer.yaml").read_text(encoding="utf-8")
+    assert "command: [\"python\", \"tools/iao_libp2p_federation_node.py\"]" in compose
+    assert "restart: unless-stopped" in compose
+    assert "peer-state:/var/lib/iao" in compose
+    assert "4001:4001/tcp" in compose
+    assert "IAO_LIBP2P_CONSENT:-false" in compose
+    assert "IAO_EDGE_STORAGE_OFFER_BYTES:-0" in compose
+    assert "federation-report.json" in compose
+    assert "/etc/iao" not in compose
+    assert "DOCKER_HOST" not in compose
+    assert "cloudflare" not in compose.lower()
+
+
+def test_production_peer_enables_replication_without_auto_offering_storage():
+    compose = (ROOT / "compose.production.yaml").read_text(encoding="utf-8")
+    assert 'IAO_EDGE_REPLICATION_ENABLED: "${IAO_EDGE_REPLICATION_ENABLED:-true}"' in compose
+    assert 'IAO_EDGE_STORAGE_OFFER_BYTES: "${IAO_EDGE_STORAGE_OFFER_BYTES:-0}"' in compose
+
+
+def test_operator_contract_preserves_bilateral_consent_and_independent_identity():
+    document = (ROOT / "docs/operations/independent-peer-runtime.md").read_text(encoding="utf-8")
+    for marker in (
+        "bilateral offer/acceptance",
+        "distinct identity",
+        "signed receipt",
+        "source-loss",
+        "Zero means no outbound storage offer",
+        "worldwide/permanent federation claim remains false",
+    ):
+        assert marker in document
