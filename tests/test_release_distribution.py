@@ -59,6 +59,6 @@ def test_dht_validator_binds_key_to_digest():
     _, document = sample()
     validator = ReleaseRecordValidator()
     payload = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
-    validator.validate("/iaogpt-release/" + "b" * 64, payload)
+    validator.validate("/iaogpt-release/" + "b" * 64, payload, now=1001)
     with pytest.raises(ValueError, match="RELEASE_DHT_KEY_BINDING_INVALID"):
-        validator.validate("/iaogpt-release/" + "c" * 64, payload)
+        validator.validate("/iaogpt-release/" + "c" * 64, payload, now=1001)
