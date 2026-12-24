@@ -287,8 +287,6 @@ def test_enqueue_hashes_caller_dedupe_key_before_persistence(tmp_path) -> None:
 def test_worker_stops_handler_progress_after_heartbeat_detects_lost_lease(tmp_path) -> None:
     import threading
 
-    from omega.persistent_build_supervisor import BuildLeaseLost
-
     queue = PersistentBuildQueue(
         tmp_path / "build.sqlite3",
         authorization_verifier=lambda digest, kind, payload: True,
