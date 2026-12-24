@@ -23,6 +23,7 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
     send_remote_task,
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
+from omega.federation_autoprogrammer import build_admission_autoprogramming_plan  # noqa: E402
 from omega.remote_task_executor import RemoteTaskExecutor  # noqa: E402
 from omega.peer_protocol_bridge_runtime import PeerProtocolBridgeRuntime  # noqa: E402
 from omega.remote_task_runtime import (  # noqa: E402
@@ -650,9 +651,14 @@ async def _run():
                 }
                 remote_tasks_sent = 0
                 remote_task_failures = 0
+                admission_autoprogramming_plan = build_admission_autoprogramming_plan(
+                    evidence_inbox.status(),
+                    local_consent=CONSENT,
+                    handshake_capacity=handshake_budget,
+                )
                 claimed_evidence = (
-                    evidence_inbox.claim(limit=handshake_budget)
-                    if CONSENT else []
+                    evidence_inbox.claim(limit=admission_autoprogramming_plan["batch_limit"])
+                    if admission_autoprogramming_plan["batch_limit"] > 0 else []
                 )
                 for evidence in claimed_evidence:
                     peer_text = evidence["peer_id"]
@@ -1484,6 +1490,7 @@ async def _run():
                         "next_discovery_cursor": discovery_connect_cursor,
                         "transport_connection_is_not_federation_admission": True,
                     },
+                    "admission_autoprogramming": admission_autoprogramming_plan,
                     "automatic_bilateral_admission": {
                         "enabled": bool(CONSENT),
                         "policy": "SIGNED_BILATERAL_CONSENT_AND_SHARED_CAPABILITY_SCOPE",
