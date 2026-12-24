@@ -165,11 +165,25 @@ class ActivationSupervisor:
         except (ValueError, InvalidSignature) as exc:
             raise ActivationRejected("PROMOTION_SIGNATURE_INVALID") from exc
         manifest = envelope.get("manifest")
-        if not isinstance(manifest, dict) or manifest.get("manifest_digest") != digest:
+        if (not isinstance(manifest, dict)
+                or manifest.get("schema") != "IAOGPT_PEER_RELEASE_MANIFEST_V1"
+                or manifest.get("manifest_digest") != digest):
             raise ActivationRejected("PROMOTION_MANIFEST_BINDING_INVALID")
         manifest_body = {k: v for k, v in manifest.items() if k != "manifest_digest"}
         if _sha(_canonical(manifest_body)) != digest:
             raise ActivationRejected("PROMOTION_MANIFEST_DIGEST_INVALID")
+        public_raw = self.key.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw
+        )
+        expected_node_id = _sha(public_raw)[:16]
+        peer_ids = envelope.get("attesting_peers")
+        attestations = envelope.get("attestations")
+        if (envelope.get("promoted_by") != expected_node_id
+                or not isinstance(peer_ids, list) or len(peer_ids) < 2
+                or len(set(peer_ids)) != len(peer_ids)
+                or not isinstance(attestations, list) or len(attestations) < 2
+                or {item.get("node_id") for item in attestations if isinstance(item, dict)} != set(peer_ids)):
+            raise ActivationRejected("PROMOTION_PEER_QUORUM_BINDING_INVALID")
         files = manifest.get("files")
         if not isinstance(files, list) or not 1 <= len(files) <= MAX_RELEASE_FILES:
             raise ActivationRejected("PROMOTION_FILE_LIST_INVALID")
@@ -183,7 +197,8 @@ class ActivationSupervisor:
                 raise ActivationRejected("PROMOTION_FILE_MISSING_OR_UNSAFE")
             content = target.read_bytes()
             total += len(content)
-            if total > MAX_RELEASE_BYTES or _sha(content) != item.get("sha256"):
+            if (total > MAX_RELEASE_BYTES or item.get("bytes") != len(content)
+                    or _sha(content) != item.get("sha256")):
                 raise ActivationRejected("PROMOTION_FILE_DIGEST_INVALID")
         return release, envelope
 
@@ -366,11 +381,19 @@ class ActivationSupervisor:
             self._write_status("STARTUP_FAILED")
             raise ActivationRejected("INITIAL_P2P_RUNTIME_FAILED_HEALTH_CHECK")
         self._write_status("RUNNING")
+        restart_delay = 5
         while not self.stop_requested:
             if self.child is None or self.child.poll() is not None:
-                self._write_status("CHILD_EXITED_RESTARTING")
-                if not self._start_child(self.active_root):
-                    self._write_status("CHILD_RESTART_FAILED")
+                self._write_status("CHILD_EXITED_RESTARTING",
+                                   next_retry_seconds=restart_delay)
+                if self._start_child(self.active_root):
+                    restart_delay = 5
+                else:
+                    self._write_status("CHILD_RESTART_FAILED",
+                                       next_retry_seconds=restart_delay)
+                    time.sleep(restart_delay)
+                    restart_delay = min(restart_delay * 2, 300)
+                    continue
             self._process_request()
             time.sleep(self.poll_seconds)
         self._stop_child()
