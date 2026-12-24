@@ -10,9 +10,9 @@ def evaluate_federation_cycle_evidence(
     *,
     ledger_path: str | Path,
     replication_db_path: str | Path | None,
-    replication_journal_db_path: str | Path | None = None,
     connected_peer_ids: list[str],
     cycle_timestamp: int,
+    replication_journal_db_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Persist live-connection observations and return fail-closed gate states."""
     ledger = Path(ledger_path)
@@ -108,7 +108,10 @@ def evaluate_federation_cycle_evidence(
                     str(row[0]) for row in receipt_rows
                     if row[0] and row[0] in active and row[0] in admitted
                 }
-                signed_receipt_count = sum(int(row[1]) for row in receipt_rows)
+                signed_receipt_count = sum(
+                    int(row[1]) for row in receipt_rows
+                    if row[0] in active and row[0] in admitted
+                )
 
     reciprocal_peers = signed_receipt_peers & signed_message_peers & set(active) & admitted
 
