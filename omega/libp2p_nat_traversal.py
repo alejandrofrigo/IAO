@@ -88,9 +88,16 @@ class NATTraversalRuntime:
         try:
             relays = self.relay_transport.discovery.get_relays()
             relay_count = len(relays)
-            values = relays.values() if isinstance(relays, dict) else relays
             reservations = sum(
-                1 for item in values if bool(getattr(item, "has_reservation", False))
+                1
+                for peer_id in relays
+                if bool(
+                    getattr(
+                        self.relay_transport.discovery.get_relay_info(peer_id),
+                        "has_reservation",
+                        False,
+                    )
+                )
             )
         except Exception:
             relay_count = 0
