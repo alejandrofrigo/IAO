@@ -82,6 +82,8 @@ def _load_or_create_identity(path, create_identity_from_seed, load_identity, sav
 
     import secrets
 
+from omega.libp2p_dial_diagnostics import classify_dial_failure
+
     key_pair = create_identity_from_seed(secrets.token_bytes(32))
     fd, temp_name = tempfile.mkstemp(
         prefix=".peer-identity-", suffix=".tmp", dir=str(target.parent)
@@ -226,6 +228,15 @@ def _validate_bootstrap(values: Any) -> list[str]:
         ):
             result.append(value)
     return result
+
+
+def _dial_failure_counts(outcomes: list[dict[str, Any]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for outcome in outcomes:
+        failure = outcome.get("failure_class")
+        if isinstance(failure, str):
+            counts[failure] = counts.get(failure, 0) + 1
+    return dict(sorted(counts.items()))
 
 
 def tcp_candidate_addresses(multiaddrs: Any) -> list[str]:
@@ -373,6 +384,11 @@ async def discover_peers(
     discovered: dict[str, dict[str, Any]] = {}
     persisted_connected = 0
     bootstrap_connected = 0
+    dial_outcomes: list[dict[str, Any]] = []
+    candidates: list[tuple[str, str]] = []
+    verified_connections: list[dict[str, Any]] = []
+    connection_failures = 0
+    unsupported_transports = 0
     async with host.run(listen_addrs=[]):
         # Recover from locally persisted non-bootstrap peers before any
         # first-contact infrastructure is considered.
@@ -381,13 +397,21 @@ async def discover_peers(
                 try:
                     peer_info = info_from_p2p_addr(Multiaddr(address))
                     if peer_info.peer_id.pretty() != record["peer_id"]:
+                        dial_outcomes.append({"peer_id": record["peer_id"], "multiaddr": address,
+                                              "phase": "peer_id_binding", "status": "failed",
+                                              "failure_class": "peer_id_mismatch"})
                         continue
                     host.get_peerstore().add_addrs(peer_info.peer_id, peer_info.addrs, 3600)
                     with trio.fail_after(CONNECT_TIMEOUT):
                         await host.connect(peer_info)
                     persisted_connected += 1
+                    dial_outcomes.append({"peer_id": record["peer_id"], "multiaddr": address,
+                                          "phase": "persisted_peer_dial", "status": "connected",
+                                          "failure_class": None})
                     break
-                except Exception:
+                except Exception as exc:
+                    dial_outcomes.append({"peer_id": record["peer_id"], "multiaddr": address,
+                                          **classify_dial_failure(exc, phase="persisted_peer_dial")})
                     continue
 
         # Bootstrap is a fallback, not a permanent dependency.
@@ -400,7 +424,12 @@ async def discover_peers(
                     with trio.fail_after(CONNECT_TIMEOUT):
                         await host.connect(peer_info)
                     bootstrap_connected += 1
-                except Exception:
+                    dial_outcomes.append({"peer_id": peer_info.peer_id.pretty(), "multiaddr": address,
+                                          "phase": "bootstrap_dial", "status": "connected",
+                                          "failure_class": None})
+                except Exception as exc:
+                    dial_outcomes.append({"multiaddr": address,
+                                          **classify_dial_failure(exc, phase="bootstrap_dial")})
                     continue
 
         connected = persisted_connected + bootstrap_connected
@@ -410,8 +439,10 @@ async def discover_peers(
                 async with background_trio_service(dht):
                     try:
                         await dht.refresh_routing_table()
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        dial_outcomes.append({
+                            **classify_dial_failure(exc, phase="dht_routing_refresh"),
+                        })
                     for bucket in dht.routing_table.buckets:
                         for peer_id in bucket.peer_ids():
                             if len(discovered) >= peer_capacity():
@@ -426,13 +457,17 @@ async def discover_peers(
                     # Dial a bounded sample while the host is still running.
                     # Host.connect authenticates the remote PeerID; it does not
                     # grant capabilities or exchange application data.
-                    candidates = []
-                    unsupported_transports = 0
                     for peer_id, record in discovered.items():
                         tcp_addrs = tcp_candidate_addresses(record.get("multiaddrs"))
-                        unsupported_transports += max(
-                            0, len(record.get("multiaddrs", [])) - len(tcp_addrs)
-                        )
+                        supported = set(tcp_addrs)
+                        for advertised in record.get("multiaddrs", []):
+                            if advertised not in supported and len(dial_outcomes) < 256:
+                                family = classify_multiaddr_transport(advertised)
+                                dial_outcomes.append({"peer_id": peer_id, "multiaddr": advertised,
+                                                      "phase": "transport_filter", "status": "not_attempted",
+                                                      "failure_class": "unsupported_transport",
+                                                      "transport": family})
+                                unsupported_transports += 1
                         for candidate in tcp_addrs:
                             candidates.append((peer_id, candidate))
                             if len(candidates) >= 32:
@@ -440,8 +475,6 @@ async def discover_peers(
                         if len(candidates) >= 32:
                             break
 
-                    verified_connections = []
-                    connection_failures = 0
                     semaphore = trio.Semaphore(8)
 
                     async def probe_peer(peer_id: str, candidate: str) -> None:
@@ -459,8 +492,13 @@ async def discover_peers(
                                     "multiaddr": candidate,
                                     "verification": "LIBP2P_AUTHENTICATED_CONNECTION",
                                 })
-                            except Exception:
+                                dial_outcomes.append({"peer_id": peer_id, "multiaddr": candidate,
+                                                      "phase": "candidate_dial", "status": "connected",
+                                                      "failure_class": None})
+                            except Exception as exc:
                                 connection_failures += 1
+                                dial_outcomes.append({"peer_id": peer_id, "multiaddr": candidate,
+                                                      **classify_dial_failure(exc, phase="candidate_dial")})
 
                     async with trio.open_nursery() as nursery:
                         for peer_id, candidate in candidates:
@@ -492,6 +530,8 @@ async def discover_peers(
         "verified_connections": sorted(
             verified_connections, key=lambda item: (item["peer_id"], item["multiaddr"])
         ) if connected else [],
+        "dial_outcomes": dial_outcomes[:256],
+        "dial_failure_classes": _dial_failure_counts(dial_outcomes),
         "peers": list(discovered.values()),
         "enrollment_performed": False,
         "capabilities_granted": [],
