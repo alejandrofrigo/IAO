@@ -1052,6 +1052,7 @@ async def _run():
                     replication_db_path=(
                         replication_registry.db_path if replication_registry is not None else None
                     ),
+                    replication_journal_db_path=replication_journal.path,
                     connected_peer_ids=connected_peer_ids,
                     cycle_timestamp=int(time.time()),
                 )

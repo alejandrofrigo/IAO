@@ -12,6 +12,7 @@ def evaluate_federation_cycle_evidence(
     replication_db_path: str | Path | None,
     connected_peer_ids: list[str],
     cycle_timestamp: int,
+    replication_journal_db_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Persist live-connection observations and return fail-closed gate states."""
     ledger = Path(ledger_path)
@@ -73,13 +74,46 @@ def evaluate_federation_cycle_evidence(
             recovery_proofs = count_verified_recovery_proofs(ledger, now=cycle_timestamp)
 
     remote_replicas: set[str] = set()
+    signed_receipt_peers: set[str] = set()
+    signed_receipt_count = 0
     if replication_db_path is not None and Path(replication_db_path).is_file():
         with sqlite3.connect(replication_db_path) as db:
-            remote_replicas = {
+            tables = {
                 str(row[0]) for row in db.execute(
-                    "SELECT DISTINCT peer_id FROM replica_receipts"
-                ).fetchall() if row[0]
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
             }
+            if "replica_receipts" in tables:
+                remote_replicas = {
+                    str(row[0]) for row in db.execute(
+                        "SELECT DISTINCT peer_id FROM replica_receipts"
+                    ).fetchall() if row[0]
+                }
+    if replication_journal_db_path is not None and Path(replication_journal_db_path).is_file():
+        with sqlite3.connect(replication_journal_db_path) as db:
+            journal_tables = {
+                str(row[0]) for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            if "replication_signed_receipts" in journal_tables:
+                receipt_rows = db.execute(
+                    """SELECT peer_id,COUNT(*) FROM replication_signed_receipts
+                       WHERE received_at<=? AND received_at>=?
+                       GROUP BY peer_id""",
+                    (cycle_timestamp, cycle_timestamp - 24 * 60 * 60),
+                ).fetchall()
+                # Only receipts inside the evidence window may satisfy reciprocity.
+                signed_receipt_peers = {
+                    str(row[0]) for row in receipt_rows
+                    if row[0] and row[0] in active and row[0] in admitted
+                }
+                signed_receipt_count = sum(
+                    int(row[1]) for row in receipt_rows
+                    if row[0] in active and row[0] in admitted
+                )
+
+    reciprocal_peers = signed_receipt_peers & signed_message_peers & set(active) & admitted
 
     gates = {
         "persistent_connections": {
@@ -104,6 +138,17 @@ def evaluate_federation_cycle_evidence(
             "status": "PASS" if remote_replicas else "BLOCKED",
             "independent_replica_peers": len(remote_replicas),
             "evidence": "durable signature-verified remote replica receipts",
+        },
+        "reciprocal_signed_replication": {
+            "status": "PASS" if reciprocal_peers else "BLOCKED",
+            "peers_with_remote_signed_receipt_and_inbound_message": len(reciprocal_peers),
+            "verified_remote_signed_receipts_in_window": signed_receipt_count,
+            "window_seconds": 24 * 60 * 60,
+            "evidence": (
+                "exact remote Ed25519-signed replication ACK persisted after signature, "
+                "peer, event, recipient, digest, timestamp and nonce binding checks, "
+                "paired with an independently accepted inbound signed application message"
+            ),
         },
         "independent_recovery": {
             "status": "PASS" if recovery_proofs else "BLOCKED",

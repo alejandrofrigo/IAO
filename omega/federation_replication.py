@@ -76,6 +76,15 @@ class ReplicationJournal:
                     cursor TEXT NOT NULL,
                     updated_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS replication_signed_receipts (
+                    event_id TEXT PRIMARY KEY,
+                    peer_id TEXT NOT NULL,
+                    receipt_json TEXT NOT NULL,
+                    receipt_sha256 TEXT NOT NULL,
+                    received_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS replication_receipts_peer_time
+                    ON replication_signed_receipts(peer_id,received_at);
             """)
             columns = {row["name"] for row in db.execute(
                 "PRAGMA table_info(replication_inbox)"
@@ -176,6 +185,42 @@ class ReplicationJournal:
             db.commit()
         return {"event_id": event_id, "state": "ACKED"}
 
+    def record_signed_receipt(self, peer_id: str, event_id: str,
+                              receipt_document: dict[str, Any]) -> dict[str, Any]:
+        """Persist the exact remote-signed ACK after transport signature and binding checks."""
+        self._validate_peer(peer_id)
+        if not isinstance(event_id, str) or not 1 <= len(event_id) <= 128:
+            raise ReplicationError("INVALID_EVENT_ID")
+        if (not isinstance(receipt_document, dict)
+                or not isinstance(receipt_document.get("signature"), str)):
+            raise ReplicationError("SIGNED_REMOTE_RECEIPT_REQUIRED")
+        encoded = json.dumps(
+            receipt_document, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        )
+        digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        now = float(self.clock())
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT peer_id,receipt_sha256 FROM replication_signed_receipts WHERE event_id=?",
+                (event_id,),
+            ).fetchone()
+            if existing:
+                if existing["peer_id"] != peer_id or existing["receipt_sha256"] != digest:
+                    db.rollback()
+                    raise ReplicationError("SIGNED_RECEIPT_EVENT_CONFLICT")
+                db.commit()
+                return {"event_id": event_id, "peer_id": peer_id, "inserted": False}
+            db.execute(
+                """INSERT INTO replication_signed_receipts
+                   (event_id,peer_id,receipt_json,receipt_sha256,received_at)
+                   VALUES(?,?,?,?,?)""",
+                (event_id, peer_id, encoded, digest, now),
+            )
+            db.commit()
+        return {"event_id": event_id, "peer_id": peer_id, "inserted": True}
+
     def defer(self, peer_id: str, event_id: str, lease_token: str, *,
               retryable: bool = False):
         self._validate_peer(peer_id)
@@ -264,6 +309,10 @@ class ReplicationJournal:
             payload_bytes = db.execute(
                 "SELECT coalesce(sum(length(payload)),0) FROM replication_inbox"
             ).fetchone()[0]
+            signed_receipts = db.execute(
+                "SELECT count(*) FROM replication_signed_receipts"
+            ).fetchone()[0]
         return {"outbox": out, "inbox_events": inbox, "inbox_payload_bytes": payload_bytes,
+                "verified_remote_signed_receipts": signed_receipts,
                 "outbound_peers": peers, "transport_active": False,
                 "peer_enrollment_required": True}
