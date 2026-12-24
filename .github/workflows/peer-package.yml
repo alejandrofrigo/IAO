@@ -1,0 +1,53 @@
+name: Build portable peer package
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tools/iao_peer_runtime.py"
+      - "tools/iao_libp2p_federation_node.py"
+      - "tools/install_peer.*"
+      - "omega/**"
+      - "pyproject.toml"
+      - "docs/INDEPENDENT_PEER_INSTALL.md"
+      - ".github/workflows/peer-package.yml"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: peer-package-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Validate portable installer and runtime syntax
+        run: |
+          python -m py_compile tools/iao_peer_runtime.py tools/iao_libp2p_federation_node.py
+          test -s tools/install_peer.sh
+          test -s tools/install_peer.ps1
+          test -s docs/INDEPENDENT_PEER_INSTALL.md
+          sh -n tools/install_peer.sh
+      - name: Build source package
+        run: |
+          mkdir -p dist
+          git archive --format=zip --output=dist/iaogpt-peer-portable.zip HEAD
+          cd dist
+          sha256sum iaogpt-peer-portable.zip > iaogpt-peer-portable.zip.sha256
+      - name: Upload portable package
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-peer-portable
+          path: |
+            dist/iaogpt-peer-portable.zip
+            dist/iaogpt-peer-portable.zip.sha256
+          if-no-files-found: error
+          retention-days: 90
