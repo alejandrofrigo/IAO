@@ -125,3 +125,34 @@ def test_resolve_tcp_dns_multiaddr_rejects_wss_without_registered_transport():
         "/dns4/bootstrap.example/tcp/443/wss/p2p/peer",
         resolver=lambda *args: (_ for _ in ()).throw(AssertionError("must not resolve")),
     ) == []
+
+
+
+def test_dial_failure_classification_is_stable_and_does_not_expose_error_text():
+    from omega.libp2p_dial_diagnostics import classify_dial_failure
+
+    cases = [
+        (TimeoutError("dial timed out"), "timeout"),
+        (OSError("[Errno 111] Connection refused"), "connection_refused"),
+        (OSError("[Errno -2] Name or service not known"), "dns_resolution"),
+        (RuntimeError("multistream protocol negotiation failed"), "protocol_negotiation"),
+        (ValueError("MULTIADDR_PEER_ID_MISMATCH"), "peer_id_mismatch"),
+        (RuntimeError("opaque internal failure at secret.example"), "other_dial_failure"),
+    ]
+    for error, expected in cases:
+        result = classify_dial_failure(error, phase="candidate_dial")
+        assert result["failure_class"] == expected
+        assert result["phase"] == "candidate_dial"
+        assert "secret.example" not in str(result)
+        assert "timed out" not in str(result)
+
+
+def test_dial_failure_classification_bounds_exception_chain():
+    from omega.libp2p_dial_diagnostics import classify_dial_failure
+
+    error = OSError("network is unreachable")
+    result = classify_dial_failure(error, phase="bootstrap_dial")
+    assert result == {
+        "phase": "bootstrap_dial", "status": "failed",
+        "failure_class": "network_unreachable", "exception_type": "OSError",
+    }
