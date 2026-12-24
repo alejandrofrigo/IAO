@@ -25,6 +25,7 @@ def relay_policy(*, allow_hop: bool = False) -> dict[str, Any]:
         "data_bytes": RELAY_DATA_BYTES,
         "max_circuit_connections": RELAY_MAX_CIRCUIT_CONNECTIONS,
         "max_reservations": RELAY_MAX_RESERVATIONS,
+        "local_operator_opt_in_required": True,
         "local_operator_opt_in_required_for_hop": True,
     }
 
