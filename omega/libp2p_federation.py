@@ -37,7 +37,7 @@ PROMOTION_CAPABILITY = "federation.release.attest"
 DISCOVERY_EVIDENCE_CAPABILITY = "federation.discovery.evidence"
 DISCOVERY_EVIDENCE_DOMAIN = b"IAOGPT_DISCOVERY_EVIDENCE_GOSSIP_V1\x00"
 MAX_DISCOVERY_EVIDENCE = 16
-MAX_CAPABILITIES = 32
+MAX_CAPABILITIES = 128
 CAPABILITY_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,95}$")
 REASONING_CAPABILITIES = frozenset({
     "llm.reasoning",
@@ -132,13 +132,11 @@ def _peer_text(peer: Any) -> str:
 
 
 def _validated_capabilities(values: Any) -> list[str]:
-    if not isinstance(values, (list, tuple)) or len(values) > MAX_CAPABILITIES:
+    if (not isinstance(values, (list, tuple)) or len(values) > MAX_CAPABILITIES
+            or any(not isinstance(item, str) or not CAPABILITY_RE.fullmatch(item)
+                   for item in values)):
         raise ValueError("P2P_CAPABILITY_MANIFEST_INVALID")
-    clean = sorted(set(values))
-    if any(not isinstance(item, str) or not CAPABILITY_RE.fullmatch(item)
-           for item in clean):
-        raise ValueError("P2P_CAPABILITY_MANIFEST_INVALID")
-    return clean
+    return sorted(set(values))
 
 
 def _sign_document(key: Ed25519PrivateKey, document: dict[str, Any]) -> dict[str, Any]:
