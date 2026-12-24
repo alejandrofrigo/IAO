@@ -22,7 +22,7 @@ SCHEMA = "iaogpt-edge-resource-offer"
 VERSION = 1
 DOMAIN = b"IAOGPT_EDGE_RESOURCE_OFFER_V1\x00"
 MAX_LEASE_SECONDS = 7 * 24 * 60 * 60
-MAX_STORAGE_BYTES = 500_000
+MAX_STORAGE_BYTES = 1 << 40
 MAX_MEMORY_BYTES = 1 << 40
 MAX_BANDWIDTH_BPS = 10_000_000_000
 MAX_CPU_PERCENT = 100
@@ -179,6 +179,10 @@ class EdgeAdmissionRegistry:
                 node_id TEXT NOT NULL, nonce TEXT NOT NULL, seen_at INTEGER NOT NULL,
                 PRIMARY KEY(node_id, nonce)
             )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS local_resource_offer_state (
+                peer_id TEXT PRIMARY KEY, last_attempt_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL, status TEXT NOT NULL
+            )""")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.database, timeout=15, isolation_level="IMMEDIATE")
@@ -209,6 +213,50 @@ class EdgeAdmissionRegistry:
                  json.dumps(offer, sort_keys=True), current, offer["expires_at"], offer["nonce"]))
         return {"node_id": offer["node_id"], "status": "ACTIVE_LIMITED",
                 "lease_expires_at": offer["expires_at"], "role": offer["role"]}
+
+    def resource_offer_due(
+        self, peer_id: str, *, now: int | None = None,
+        refresh_before: int = 3600, retry_after: int = 900,
+    ) -> bool:
+        """Refresh a signed local storage offer without flooding peers each cycle."""
+        if (not isinstance(peer_id, str) or not 1 <= len(peer_id) <= 256
+                or any(not (char.isalnum() or char in ":_-." ) for char in peer_id)
+                or not isinstance(refresh_before, int) or isinstance(refresh_before, bool)
+                or refresh_before < 0 or not isinstance(retry_after, int)
+                or isinstance(retry_after, bool) or retry_after < 1):
+            raise ValueError("EDGE_LOCAL_OFFER_REFRESH_REQUEST_INVALID")
+        current = int(time.time()) if now is None else int(now)
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT last_attempt_at, expires_at, status FROM local_resource_offer_state WHERE peer_id=?",
+                (peer_id,),
+            ).fetchone()
+        if row is None:
+            return True
+        if row["status"] != "ACTIVE_LIMITED":
+            return current - int(row["last_attempt_at"]) >= retry_after
+        return int(row["expires_at"]) <= current + refresh_before
+
+    def record_resource_offer_attempt(
+        self, peer_id: str, *, status: str, expires_at: int,
+        now: int | None = None,
+    ) -> None:
+        """Persist success or bounded retry timing for an outbound resource offer."""
+        if (not isinstance(peer_id, str) or not 1 <= len(peer_id) <= 256
+                or any(not (char.isalnum() or char in ":_-." ) for char in peer_id)
+                or status not in {"ACTIVE_LIMITED", "RETRYABLE_FAILURE"}
+                or not isinstance(expires_at, int) or isinstance(expires_at, bool)
+                or expires_at < 0):
+            raise ValueError("EDGE_LOCAL_OFFER_STATE_INVALID")
+        current = int(time.time()) if now is None else int(now)
+        with closing(self._connect()) as db, db:
+            db.execute("""INSERT INTO local_resource_offer_state
+                (peer_id, last_attempt_at, expires_at, status)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(peer_id) DO UPDATE SET
+                last_attempt_at=excluded.last_attempt_at,
+                expires_at=excluded.expires_at, status=excluded.status""",
+                (peer_id, current, expires_at, status))
 
     def revoke(self, node_id: str) -> bool:
         if not isinstance(node_id, str) or not _ID.fullmatch(node_id):
