@@ -124,8 +124,6 @@ def configure_nat_traversal(host: Any, *, allow_hop: bool = False) -> NATTravers
     from libp2p.relay.circuit_v2.config import RelayConfig, RelayRole
     from libp2p.relay.circuit_v2.dcutr import DCUtRProtocol
     from libp2p.relay.circuit_v2.protocol import (
-        PROTOCOL_ID,
-        STOP_PROTOCOL_ID,
         CircuitV2Protocol,
     )
     from libp2p.relay.circuit_v2.resources import RelayLimits
@@ -141,9 +139,9 @@ def configure_nat_traversal(host: Any, *, allow_hop: bool = False) -> NATTravers
     if allow_hop:
         roles |= RelayRole.HOP
     config = RelayConfig(roles=roles, limits=limits)
+    # CircuitV2Protocol.run() owns handler registration. In particular it
+    # must not expose the HOP handler when allow_hop is false.
     relay_protocol = CircuitV2Protocol(host, limits=limits, allow_hop=allow_hop)
-    host.set_stream_handler(PROTOCOL_ID, relay_protocol._handle_hop_stream)
-    host.set_stream_handler(STOP_PROTOCOL_ID, relay_protocol._handle_stop_stream)
     autonat = AutoNATService(cast(BasicHost, host))
     dcutr = DCUtRProtocol(host)
     relay_transport = CircuitV2Transport(host, relay_protocol, config)
