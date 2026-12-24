@@ -22,12 +22,13 @@ peer P2P. El sidecar observa y planifica cada 60 segundos por defecto, registra
 evidencia SQLite WAL, y puede preparar reparaciones en cuarentena. El perfil
 Compose sigue siendo opt-in para no alterar ni detener peers existentes.
 
-**Esta PR todavía no acredita autopromoción efectiva al proceso en ejecución.**
-El coordinador actual puede promover un paquete inmutable local tras recibir
-atestaciones de peers independientes, pero informa
-NOT_ACTIVATED_RUNNING_PROCESS_UNCHANGED. El autorizador también deniega la
-activación en vivo hasta que exista un supervisor cualificado. No se debe
-describir el ciclo completo como operativo hasta cerrar y probar esa brecha.
+El coordinador de promoción sigue creando releases inmutables solo tras
+atestaciones independientes. Esta PR añade el supervisor que consume una
+solicitud local firmada y realiza el handoff del proceso con health check y
+rollback. El código y las pruebas de contrato están incorporados; la activación
+en un peer persistente y sus recibos operacionales siguen pendientes. El estado
+histórico NOT_ACTIVATED_RUNNING_PROCESS_UNCHANGED describe el comportamiento
+anterior al supervisor y no debe usarse como estado de la nueva ruta.
 
 ## Ciclo autónomo requerido
 
