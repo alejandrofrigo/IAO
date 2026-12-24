@@ -12,8 +12,8 @@ def test_federation_handoff_downloads_the_versioned_artifact_from_its_source_run
         encoding="utf-8"
     )
 
-    assert "pattern: iaogpt-public-p2p-discovery-*" in handoff
-    assert "merge-multiple: true" in handoff
+    assert "name: iaogpt-public-p2p-discovery-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}" in handoff
+    assert "pattern: iaogpt-public-p2p-discovery-*" not in handoff
     assert "run-id: ${{ github.event.workflow_run.id }}" in handoff
     assert "github-token: ${{ secrets.GITHUB_TOKEN }}" in handoff
     assert "path: artifacts/source" in handoff
