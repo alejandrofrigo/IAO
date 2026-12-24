@@ -94,10 +94,10 @@ jobs:
       - name: Validate and fingerprint read-only discovery evidence
         if: always() && hashFiles('artifacts/p2p-public-discovery.json') != ''
         env:
-          GITHUB_RUN_ID: \${{ github.run_id }}
-          GITHUB_RUN_ATTEMPT: \${{ github.run_attempt }}
-          GITHUB_SHA: \${{ github.sha }}
-          GITHUB_WORKFLOW_REF: \${{ github.workflow_ref }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
         run: python scripts/p2p_evidence_manifest.py --report artifacts/p2p-public-discovery.json --output artifacts/p2p-public-discovery-manifest.json
       - name: Test P2P discovery evidence manifest
         run: python -m pytest -q tests/test_p2p_evidence_manifest.py
@@ -107,8 +107,8 @@ jobs:
           python tools/iao_sovereign_cycle.py
           --discovery-report artifacts/p2p-public-discovery.json
           --output-dir artifacts/sovereign-cycle
-          --run-id "\${{ github.run_id }}"
-          --commit-sha "\${{ github.sha }}"
+          --run-id "${{ github.run_id }}"
+          --commit-sha "${{ github.sha }}"
       - name: Test sovereign continuous-cycle evidence gates
         run: python -m pytest -q tests/test_iao_sovereign_cycle.py tests/test_sovereign_autonomy.py
       - name: Test opt-in live sovereign P2P cycle execution gates
@@ -130,7 +130,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: iaogpt-public-p2p-discovery-\${{ github.run_id }}-\${{ github.run_attempt }}
+          name: iaogpt-public-p2p-discovery-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             artifacts/p2p-public-discovery.json
             artifacts/p2p-public-discovery-manifest.json
@@ -140,7 +140,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: iaogpt-sovereign-continuous-cycle-\${{ github.run_id }}
+          name: iaogpt-sovereign-continuous-cycle-${{ github.run_id }}
           path: artifacts/sovereign-cycle/sovereign-cycle-report.json
           if-no-files-found: warn
           retention-days: 90
