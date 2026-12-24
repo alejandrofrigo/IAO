@@ -97,3 +97,25 @@ def test_scout_refuses_symlink_registry(tmp_path):
     (tmp_path / "resources.json").symlink_to(target)
     with pytest.raises(RuntimeError, match="RESOURCE_REGISTRY_SYMLINK_REFUSED"):
         ResourceScout(tmp_path, []).run_cycle()
+
+def test_extended_public_catalog_adapters_normalize_metadata(monkeypatch):
+    from omega import resource_scout
+    responses = [
+        {"objects": [{"package": {"name": "pkg", "links": {"npm": "https://www.npmjs.com/package/pkg"},
+                                  "license": "MIT", "date": "2026-12-23",
+                                  "keywords": ["p2p"]}}]},
+        {"crates": [{"id": "crate", "license": "Apache-2.0",
+                     "updated_at": "2026-12-23", "downloads": 12,
+                     "keywords": ["network"]}]},
+        [{"modelId": "org/model", "lastModified": "2026-12-23",
+          "likes": 5, "tags": ["license:apache-2.0", "text-generation"]}],
+    ]
+    monkeypatch.setattr(resource_scout, "_fetch_json", lambda _url: responses.pop(0))
+    npm = resource_scout.NpmRegistry().search("p2p")[0]
+    crate = resource_scout.CratesIoRegistry().search("network")[0]
+    model = resource_scout.HuggingFaceRegistry().search("language model")[0]
+    assert npm["project"] == "pkg" and npm["license"] == "MIT"
+    assert crate["url"] == "https://crates.io/crates/crate"
+    assert model["url"] == "https://huggingface.co/org/model"
+    assert model["license"] == "apache-2.0"
+
