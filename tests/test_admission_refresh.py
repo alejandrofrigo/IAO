@@ -44,7 +44,7 @@ def test_persisted_peer_is_requeued_for_signed_lease_refresh(tmp_path):
     persisted = [{"peer_id": peer, "multiaddrs": [address]}]
 
     first_batch = build_admission_refresh_batch([], persisted)
-    assert inbox.observe(first_batch) == 1
+    assert inbox.observe(first_batch, now=1000) == 1
     first_claim = inbox.claim(limit=1, now=1000)
     assert first_claim[0]["peer_id"] == peer
     inbox.complete(peer, verified=True, attestation={"status": "signed"}, now=1000)
