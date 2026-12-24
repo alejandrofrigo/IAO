@@ -707,6 +707,78 @@ def persist_discovered_peers(peers: Any, *, state_dir: str | Path | None = None)
         raise
     return added
 
+
+async def connect_discovered_peers(
+    host: Any,
+    peers: Any,
+    *,
+    info_from_p2p_addr,
+    multiaddr_factory,
+    address_validator,
+    limit: int,
+    cursor: int = 0,
+    timeout: float = CONNECT_TIMEOUT,
+    local_peer_id: str | None = None,
+) -> dict[str, Any]:
+    """Maintain bounded outbound transport connections to rotating public DHT peers.
+
+    A successful transport dial is connectivity only: it never authenticates an
+    IAOGPT application identity, admits a federation member, or grants a capability.
+    Those transitions remain in the signed bilateral admission protocol.
+    """
+    import trio
+
+    if (isinstance(limit, bool) or not isinstance(limit, int) or limit < 0
+            or isinstance(cursor, bool) or not isinstance(cursor, int)
+            or not isinstance(timeout, (int, float)) or timeout <= 0):
+        raise ValueError("P2P_CONNECTION_CYCLE_BOUNDS_INVALID")
+    if not isinstance(peers, (list, tuple)) or not peers or limit == 0:
+        return {
+            "attempted": 0, "connected": 0, "failed": 0,
+            "peer_ids": [], "next_cursor": 0,
+        }
+
+    start = cursor % len(peers)
+    count = min(limit, len(peers))
+    batch = list(peers[start:]) + list(peers[:start])
+    batch = batch[:count]
+    attempted = 0
+    failed = 0
+    connected: list[str] = []
+    for record in batch:
+        if not isinstance(record, dict):
+            continue
+        peer_id = record.get("peer_id")
+        addresses = record.get("multiaddrs")
+        if (not isinstance(peer_id, str) or not peer_id
+                or peer_id == local_peer_id
+                or not isinstance(addresses, list)):
+            continue
+        for address in addresses[:16]:
+            if not address_validator(address, expected_peer_id=peer_id):
+                continue
+            attempted += 1
+            try:
+                info = info_from_p2p_addr(multiaddr_factory(address))
+                if str(info.peer_id) != peer_id:
+                    failed += 1
+                    continue
+                host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
+                with trio.fail_after(float(timeout)):
+                    await host.connect(info)
+                connected.append(peer_id)
+                break
+            except Exception:
+                failed += 1
+    return {
+        "attempted": attempted,
+        "connected": len(connected),
+        "failed": failed,
+        "peer_ids": connected,
+        "next_cursor": (start + count) % len(peers),
+    }
+
+
 def discover_sync(bootstrap_addrs: Any = None, *, timeout: float = DISCOVERY_TIMEOUT) -> dict[str, Any]:
     """Synchronous entry point for the autonomous coordinator."""
     import trio

@@ -87,6 +87,7 @@ from omega.libp2p_discovery import (  # noqa: E402
     _peer_record,
     persist_discovered_peers,
     load_persisted_peers,
+    connect_discovered_peers,
     is_default_bootstrap_peer,
     bootstrap_fallback_addresses,
 )
@@ -441,6 +442,7 @@ async def _run():
     verified = {}
     failed = {}
     handshake_cursor = 0
+    discovery_connect_cursor = 0
     listen = Multiaddr(f"/ip4/0.0.0.0/tcp/{PORT}")
     async with host.run(listen_addrs=[listen]):
         # Reconnect first to peers whose signed identity and bilateral consent
@@ -565,9 +567,24 @@ async def _run():
                                 discovered[record["peer_id"]] = (peer_id, record)
                 discovery_records = [item[1] for item in discovered.values()]
                 persist_discovered_peers(discovery_records, state_dir=p2p_state)
-                # Discovery observations enter a durable local inbox. This
-                # queues bounded signed-handshake attempts but never enrolls
-                # peers or grants capabilities.
+                # Keep transport connectivity active for a rotating, resource-
+                # bounded slice of public peers on every cycle, even when this
+                # node has not enabled federation admission. A successful dial
+                # is never treated as identity verification or membership.
+                transport_connection_cycle = await connect_discovered_peers(
+                    host,
+                    discovery_records,
+                    info_from_p2p_addr=info_from_p2p_addr,
+                    multiaddr_factory=Multiaddr,
+                    address_validator=is_public_dialable_multiaddr,
+                    limit=handshake_budget,
+                    cursor=discovery_connect_cursor,
+                    timeout=8,
+                    local_peer_id=str(host.get_id()),
+                )
+                discovery_connect_cursor = transport_connection_cycle["next_cursor"]
+                # Discovery observations enter a durable local inbox. Signed
+                # bilateral admission remains a separate opt-in transition.
                 evidence_inbox.observe(discovery_records)
                 # Native peer discovery and signed peer-to-peer gossip are the
                 # sole runtime observation path. GitHub Actions artifacts and
@@ -1285,6 +1302,16 @@ async def _run():
                     "unverified": failed,
                     "local_consent_enabled": CONSENT,
                     "automatic_enrollment": bool(CONSENT),
+                    "public_peer_connectivity": {
+                        "enabled": True,
+                        "scope": "BOUNDED_ROTATING_OUTBOUND_TRANSPORT_DIALS",
+                        "attempted_this_cycle": transport_connection_cycle["attempted"],
+                        "connected_this_cycle": transport_connection_cycle["connected"],
+                        "failed_this_cycle": transport_connection_cycle["failed"],
+                        "connected_peer_ids": transport_connection_cycle["peer_ids"],
+                        "next_discovery_cursor": discovery_connect_cursor,
+                        "transport_connection_is_not_federation_admission": True,
+                    },
                     "automatic_bilateral_admission": {
                         "enabled": bool(CONSENT),
                         "policy": "SIGNED_BILATERAL_CONSENT_AND_SHARED_CAPABILITY_SCOPE",
