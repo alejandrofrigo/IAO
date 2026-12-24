@@ -50,7 +50,7 @@ def test_autoprogrammer_selects_protocol_compatibility_recovery_without_code_exe
          "FAILURE_TRANSPORT": 2},
         local_consent=True, handshake_capacity=12,
     )
-    assert plan["recovery_focus"] == "RUN_SIGNED_DECLARATIVE_COMPATIBILITY_PROBE"
+    assert plan["recovery_focus"] == "RUN_SIGNED_INTEROPERABILITY_PREFLIGHT"
     assert plan["dominant_failure"] == "PROTOCOL"
     assert plan["remote_code_execution"] is False
 
