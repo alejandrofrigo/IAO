@@ -259,3 +259,36 @@ def test_legacy_admission_database_migrates_directional_grants_safely(tmp_path):
     with pytest.raises(ValueError, match="SOVEREIGN_LOCAL_CAPABILITY_NOT_GRANTED_TO_PEER"):
         ledger.require_peer_granted("legacy-peer", "federation.message", now=1500)
 
+def test_effective_lease_is_minimum_of_both_signed_offers_and_renews(tmp_path):
+    left, right, left_peer, right_peer = pair()
+    ledger = SovereignPeerLedger(tmp_path / "lease-directions.sqlite3")
+
+    def exchange(now, local_ttl, remote_ttl):
+        local_offer = create_consent_offer(
+            left, sender_peer_id=left_peer, recipient_peer_id=right_peer,
+            capabilities=["federation.message"], lease_seconds=local_ttl, now=now,
+        )
+        remote_acceptance = create_consent_acceptance(
+            right, local_offer, responder_peer_id=right_peer, now=now + 1,
+        )
+        remote_offer = create_consent_offer(
+            right, sender_peer_id=right_peer, recipient_peer_id=left_peer,
+            capabilities=["federation.message"], lease_seconds=remote_ttl, now=now,
+        )
+        local_acceptance = create_consent_acceptance(
+            left, remote_offer, responder_peer_id=left_peer, now=now + 1,
+        )
+        ledger.admit(local_offer, remote_acceptance, local_peer_id=left_peer,
+                     remote_peer_id=right_peer, now=now + 2)
+        ledger.admit_remote_offer(remote_offer, local_acceptance,
+                                  local_peer_id=left_peer, remote_peer_id=right_peer,
+                                  now=now + 2)
+
+    exchange(1000, 600, 300)
+    first = ledger.require_admitted(right_peer, "federation.message", now=1100)
+    assert first["expires_at"] == 1300
+
+    exchange(1200, 600, 500)
+    renewed = ledger.require_admitted(right_peer, "federation.message", now=1201)
+    assert renewed["expires_at"] == 1700
+
