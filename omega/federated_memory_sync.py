@@ -263,7 +263,7 @@ def build_federation_mesh_cycle(report: dict[str, Any]) -> dict[str, Any]:
     gates = evidence.get("gates", {}) if isinstance(evidence, dict) else {}
     memory = report.get("federated_memory_sync", {})
     admission = report.get("automatic_bilateral_admission", {})
-    transport = report.get("sovereign_transport", {})
+    transport = report.get("open_p2p_capability_contract", report.get("sovereign_transport", {}))
     replication = report.get("edge_replication", {})
     recovery = report.get("independent_recovery", {})
     def gate(name: str) -> str:
