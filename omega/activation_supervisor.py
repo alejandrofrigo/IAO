@@ -190,6 +190,13 @@ class ActivationSupervisor:
         if slot.exists():
             if slot.is_symlink() or not slot.is_dir():
                 raise ActivationRejected("ACTIVATION_SLOT_UNSAFE")
+            manifest = self._read_object(release / "promotion.json")["manifest"]
+            for item in manifest["files"]:
+                relative = _safe_release_path(item["path"])
+                target = slot / relative
+                if (target.is_symlink() or not target.is_file()
+                        or _sha(target.read_bytes()) != item["sha256"]):
+                    raise ActivationRejected("ACTIVATION_SLOT_DIGEST_INVALID")
             return slot
         temporary = self.slots_dir / (".stage-" + digest)
         if temporary.exists():
