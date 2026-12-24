@@ -116,6 +116,23 @@ class FederatedMemorySyncTests(unittest.IsolatedAsyncioTestCase):
             status = memory_sync_status(brain_path)
             self.assertEqual(status["bidirectional_peers"], 1)
 
+    def test_all_six_stages_can_pass_without_false_worldwide_claim(self):
+        names = (
+            "persistent_connections", "signed_bilateral_consent",
+            "signed_inbound_application_messages", "remote_replication",
+            "reciprocal_signed_replication", "independent_recovery",
+        )
+        report = {
+            "cycle_evidence_gate": {
+                "gates": {name: {"status": "PASS", "verified_peers": 2} for name in names}
+            },
+            "federated_memory_sync": {"totals": {"bidirectional_peers": 1}},
+        }
+        result = build_federation_mesh_cycle(report)
+        self.assertTrue(result["production_gate"])
+        self.assertEqual(result["status"], "VERIFIED_LOCAL_MESH")
+        self.assertFalse(result["worldwide_permanent_federation_verified"])
+
     def test_mesh_gate_never_claims_worldwide_permanence(self):
         result = build_federation_mesh_cycle({})
         self.assertFalse(result["production_gate"])

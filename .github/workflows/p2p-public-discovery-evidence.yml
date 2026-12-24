@@ -131,7 +131,7 @@ jobs:
         run: python -m pytest -q tests/test_independent_replication_proof.py
       - name: Test source-loss proof ingestion in persistent P2P cycle
         run: python -m pytest -q tests/test_independent_source_loss_cycle.py
-      - name: Test consent-gated federated memory event exchange, hex-bound peer identity, same-peer reciprocity, and mesh-cycle evidence
+      - name: Test consent-gated federated memory event exchange, live cycle-evidence mapping, hex-bound identities, and same-peer memory reciprocity
         run: python -m pytest -q tests/test_federated_memory_sync.py
       - name: Run signed federation replication and origin-loss recovery contract
         run: |

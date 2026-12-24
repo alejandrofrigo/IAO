@@ -259,7 +259,7 @@ def memory_sync_status(brain_path: str | Path) -> dict[str, int]:
 
 def build_federation_mesh_cycle(report: dict[str, Any]) -> dict[str, Any]:
     """Summarize six live stages; never infer a worldwide mesh from CI."""
-    evidence = report.get("cycle_evidence", {})
+    evidence = report.get("cycle_evidence_gate", report.get("cycle_evidence", {}))
     gates = evidence.get("gates", {}) if isinstance(evidence, dict) else {}
     memory = report.get("federated_memory_sync", {})
     admission = report.get("automatic_bilateral_admission", {})
