@@ -146,7 +146,8 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
                                   ledger: Any, capabilities: list[str],
                                   *, consent: bool = False,
                                   task_executor: Any | None = None,
-                                  bridge_runtime: Any | None = None):
+                                  bridge_runtime: Any | None = None,
+                                  bridge_auto_accept: bool = False):
     """Registerable inbound handler for bilateral admission and signed messages."""
     from omega.libp2p_federation import (
         _canonical, _hello, _node_identity, _peer_text, _read_frame,
@@ -229,6 +230,34 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
             with trio.fail_after(12):
                 message = await _read_frame(stream)
             if message.get("type") == "sovereign.close":
+                return
+            if message.get("type") == "sovereign.peer.bridge.plan":
+                if bridge_runtime is None:
+                    raise ValueError("SOVEREIGN_PEER_BRIDGE_RUNTIME_DISABLED")
+                ledger.require_admitted(
+                    remote_peer, "federation.message",
+                    expected_public_key=remote["public_key"],
+                )
+                plan = message.get("plan")
+                if not isinstance(plan, dict):
+                    raise ValueError("PEER_BRIDGE_PLAN_INVALID")
+                plan_result = bridge_runtime.accept_remote_plan(
+                    remote_peer, remote["public_key"], plan,
+                    auto_accept=(consent is True and bridge_auto_accept is True),
+                )
+                plan_receipt = {
+                    "type": "sovereign.peer.bridge.plan.receipt",
+                    "peer_id": remote_peer, "plan_digest": plan_result["plan_digest"],
+                    "status": plan_result["status"],
+                    "enabled": plan_result["enabled"],
+                    "accepted_at": int(time.time()),
+                    "nonce": secrets.token_hex(32),
+                }
+                await _write_frame(stream, {
+                    **plan_receipt, "signature": key.sign(
+                        b"IAOGPT_PEER_BRIDGE_PLAN_RECEIPT_V1\\x00" + _canonical(plan_receipt)
+                    ).hex(),
+                })
                 return
             if message.get("type") == "sovereign.bridged.application.message":
                 if bridge_runtime is None:
@@ -382,6 +411,68 @@ async def send_signed_application_message(host: Any, peer_id: Any,
             pass
 
 
+async def send_peer_bridge_plan(host: Any, peer_id: Any,
+                               key: Ed25519PrivateKey, ledger: Any,
+                               capabilities: list[str], *,
+                               plan: dict[str, Any],
+                               consent: bool = False) -> dict[str, Any]:
+    """Negotiate a declarative bridge plan with an admitted peer over libp2p."""
+    from omega.libp2p_federation import _canonical, _peer_text, _read_frame, _write_frame
+    from omega.peer_protocol_bridge import translate_peer_message
+
+    # Validate local plan integrity and bounds before sending it.
+    probe_fields = {field: None for field in plan.get("required_peer_fields", [])}
+    if plan.get("peer_protocol") == "jsonrpc2":
+        probe = {"jsonrpc": "2.0", "method": plan.get("peer_message_type"),
+                 "params": probe_fields}
+    else:
+        probe = {"protocol": plan.get("peer_protocol"),
+                 "type": plan.get("peer_message_type"), "payload": probe_fields}
+    try:
+        translate_peer_message(plan, probe)
+    except ValueError as exc:
+        if str(exc) != "PEER_BRIDGE_REQUIRED_FIELDS_MISSING":
+            raise
+    if plan.get("iaogpt_capability") != "federation.message":
+        raise ValueError("PEER_BRIDGE_CAPABILITY_NOT_SUPPORTED")
+    stream, remote = await _handshake_initiator(
+        host, peer_id, key, ledger, capabilities, consent=consent,
+    )
+    try:
+        remote_peer = _peer_text(peer_id)
+        ledger.require_admitted(
+            remote_peer, "federation.message",
+            expected_public_key=remote["public_key"],
+        )
+        await _write_frame(stream, {
+            "type": "sovereign.peer.bridge.plan", "plan": plan,
+        })
+        receipt = await _read_frame(stream)
+        body = {name: value for name, value in receipt.items() if name != "signature"}
+        if (receipt.get("type") != "sovereign.peer.bridge.plan.receipt"
+                or body.get("peer_id") != _peer_text(host.get_id())
+                or body.get("plan_digest") != plan.get("plan_digest")
+                or body.get("status") not in {"STAGED_DISABLED", "AUTO_ACCEPTED_LOCAL_POLICY"}
+                or body.get("enabled") is not (body.get("status") == "AUTO_ACCEPTED_LOCAL_POLICY")
+                or not isinstance(body.get("accepted_at"), int)
+                or abs(time.time() - body["accepted_at"]) > 180):
+            raise ValueError("SOVEREIGN_PEER_BRIDGE_PLAN_RECEIPT_INVALID")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(remote["public_key"])).verify(
+            bytes.fromhex(receipt["signature"]),
+            b"IAOGPT_PEER_BRIDGE_PLAN_RECEIPT_V1\\x00" + _canonical(body),
+        )
+        return {
+            "peer_id": remote_peer, "plan_digest": body["plan_digest"],
+            "status": body["status"], "enabled": body["enabled"],
+            "result": "PEER_BRIDGE_PLAN_RECEIPT_VERIFIED",
+        }
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
+
+
 async def send_bridged_peer_message(host: Any, peer_id: Any,
                                      key: Ed25519PrivateKey, ledger: Any,
                                      capabilities: list[str], *,
@@ -492,12 +583,14 @@ async def send_remote_task(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 def register_sovereign_protocol(host: Any, key: Ed25519PrivateKey, ledger: Any,
                                capabilities: list[str], *, consent: bool = False,
                                task_executor: Any | None = None,
-                               bridge_runtime: Any | None = None) -> None:
+                               bridge_runtime: Any | None = None,
+                               bridge_auto_accept: bool = False) -> None:
     """Attach admission, signed messaging, and optional local bridge dispatch."""
     host.set_stream_handler(
         SOVEREIGN_PROTOCOL_ID,
         make_sovereign_stream_handler(
             host, key, ledger, capabilities, consent=consent,
             task_executor=task_executor, bridge_runtime=bridge_runtime,
+            bridge_auto_accept=bridge_auto_accept,
         ),
     )
