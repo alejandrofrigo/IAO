@@ -28,6 +28,7 @@ DEFAULT_BOOTSTRAP = (
 )
 MAX_BOOTSTRAP = 8
 MAX_PEERS = 250
+MAX_TCP_PROBE_ATTEMPTS = 64
 CONNECT_TIMEOUT = 8.0
 DISCOVERY_TIMEOUT = 30.0
 
@@ -299,12 +300,12 @@ def _tcp_candidate_priority(address: str) -> int:
 
 
 def select_tcp_probe_candidates(
-    peers: Any, *, limit: int = 32
+    peers: Any, *, limit: int = MAX_TCP_PROBE_ATTEMPTS
 ) -> list[tuple[str, str]]:
     """Select one TCP route per PeerID before spending the budget on alternatives."""
     if not isinstance(peers, (list, tuple)) or not isinstance(limit, int) or isinstance(limit, bool):
         return []
-    budget = min(max(limit, 0), 32)
+    budget = min(max(limit, 0), MAX_TCP_PROBE_ATTEMPTS)
     if budget == 0:
         return []
     routes: list[tuple[str, list[str]]] = []
@@ -566,7 +567,7 @@ async def discover_peers(
                     # Spread the bounded probe budget across distinct identities
                     # before trying additional routes for peers already sampled.
                     candidates = select_tcp_probe_candidates(
-                        list(discovered.values()), limit=32
+                        list(discovered.values()), limit=MAX_TCP_PROBE_ATTEMPTS
                     )
                     semaphore = trio.Semaphore(8)
 
@@ -614,6 +615,7 @@ async def discover_peers(
         ),
         "routing_peers_discovered": len(discovered),
         "connection_probe_attempted": len(candidates) if connected else 0,
+        "connection_probe_budget": MAX_TCP_PROBE_ATTEMPTS,
         "authenticated_connections": len(verified_connections) if connected else 0,
         "authenticated_unique_peers": len({
             item["peer_id"] for item in verified_connections

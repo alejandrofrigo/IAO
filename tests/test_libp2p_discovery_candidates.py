@@ -231,3 +231,23 @@ def test_tcp_probe_candidate_selection_is_bounded_and_ignores_duplicate_peer_rec
         (peer, "/ip4/203.0.113.1/tcp/4001/p2p/" + peer),
         (peer, "/ip4/203.0.113.2/tcp/4001/p2p/" + peer),
     ]
+
+
+
+def test_tcp_probe_candidate_selection_expands_intake_to_64_unique_peers():
+    from omega.libp2p_discovery import MAX_TCP_PROBE_ATTEMPTS, select_tcp_probe_candidates
+
+    peers = [
+        {
+            "peer_id": f"peer-{index:020d}",
+            "multiaddrs": [f"/ip4/198.51.100.{(index % 250) + 1}/tcp/4001"],
+        }
+        for index in range(80)
+    ]
+
+    selected = select_tcp_probe_candidates(peers, limit=10_000)
+
+    assert MAX_TCP_PROBE_ATTEMPTS == 64
+    assert len(selected) == 64
+    assert len({peer_id for peer_id, _ in selected}) == 64
+    assert all(address.endswith("/p2p/" + peer_id) for peer_id, address in selected)
