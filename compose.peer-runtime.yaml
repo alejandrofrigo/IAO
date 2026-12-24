@@ -41,6 +41,40 @@ services:
       - no-new-privileges:true
     cap_drop: [ALL]
 
+  # Optional sidecar: activated only with --profile self-evolution.
+  # Shares the peer's durable state but never mounts the container engine socket.
+  self-evolution:
+    profiles: ["self-evolution"]
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    image: iao-peer-runtime:local
+    command: ["python", "-m", "omega.self_evolution_runtime"]
+    restart: unless-stopped
+    init: true
+    depends_on:
+      p2p-node:
+        condition: service_started
+    env_file:
+      - path: ${IAOGPT_RUNTIME_ENV_FILE:-.env}
+        required: false
+    environment:
+      APP_ENV: production
+      IAO_STATE_DIR: /var/lib/iao
+      OMEGA_STATE_DIR: /var/lib/iao
+      OMEGA_CORPUS_DIR: /app/knowledge
+      IAO_TOR_STATE_DIR: /var/lib/iao/tor
+      IAO_REPAIR_WORKSPACE: /var/lib/iao/repair-workspace
+      IAO_SELF_EVOLUTION_INTERVAL: "${IAO_SELF_EVOLUTION_INTERVAL:-60}"
+      OMEGA_TOKEN_KEY: "${OMEGA_TOKEN_KEY:?Set OMEGA_TOKEN_KEY in the local runtime environment}"
+      AUDIT_HMAC_KEY: "${AUDIT_HMAC_KEY:?Set AUDIT_HMAC_KEY in the local runtime environment}"
+    volumes:
+      - peer-state:/var/lib/iao
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    stop_grace_period: 30s
+
 volumes:
   peer-state:
     name: ${IAOGPT_PEER_RUNTIME_VOLUME:-iaogpt-peer-runtime-state}
