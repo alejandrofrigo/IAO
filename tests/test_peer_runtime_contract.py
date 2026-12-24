@@ -26,7 +26,7 @@ def test_standalone_runtime_automatically_joins_with_least_privilege():
     assert "IAO_LIBP2P_CONSENT:-true" in compose
     assert "IAO_EDGE_STORAGE_OFFER_BYTES:-0" in compose
     assert "IAO_REMOTE_TASK_EXECUTION_OPT_IN" in daemon
-    assert 'get("IAO_REMOTE_TASK_EXECUTION_OPT_IN", "false")' in daemon
+    assert 'os.environ.get("IAO_REMOTE_TASK_EXECUTION_OPT_IN", "")' in daemon
     assert "SOVEREIGN_PROTOCOL_ID" in daemon
     assert "EdgeAdmissionRegistry" in daemon
     assert "create_resource_offer" in daemon
