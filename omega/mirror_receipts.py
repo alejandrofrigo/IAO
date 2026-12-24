@@ -12,12 +12,12 @@ from typing import Any
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
-DOMAIN = b"IAOGPT_ONION_MIRROR_RECEIPT_V1\\x00"
+DOMAIN = b"IAOGPT_ONION_MIRROR_RECEIPT_V1\x00"
 SCHEMA = "IAOGPT_ONION_MIRROR_RECEIPT_V1"
 TOPIC = "/iaogpt/distribution/onion-mirror/1.0.0"
 MAX_TTL_SECONDS = 6 * 60 * 60
 MAX_MESSAGE_BYTES = 8192
-ONION_RE = re.compile(r"^http://[a-z2-7]{56}\\.onion(?::[0-9]{1,5})?$")
+ONION_RE = re.compile(r"^http://[a-z2-7]{56}\.onion(?::[0-9]{1,5})?$")
 
 
 def canonical(value: dict[str, Any]) -> bytes:
@@ -25,7 +25,7 @@ def canonical(value: dict[str, Any]) -> bytes:
 
 
 def receipt_key(onion_url: str, sha256: str, public_key: str) -> str:
-    material = (onion_url.rstrip("/") + "\\n" + sha256 + "\\n" + public_key).encode()
+    material = (onion_url.rstrip("/") + "\n" + sha256 + "\n" + public_key).encode()
     return hashlib.sha256(material).hexdigest()
 
 
