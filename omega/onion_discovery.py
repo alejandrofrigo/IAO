@@ -9,8 +9,8 @@ import json
 import os
 import re
 from pathlib import Path
-from urllib.parse import urlsplit
 from typing import Any
+from urllib.parse import urlsplit
 
 from omega.dht_record_store import validate_iao_peer_record
 
@@ -123,7 +123,9 @@ def fetch_onion_peer_feed(
                     value = item["value"]
                     if not isinstance(value, dict):
                         raise ValueError("ONION_FEED_RECORD_VALUE_INVALID")
-                    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+                    raw = json.dumps(
+                        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                    ).encode("utf-8")
                     record = validate_iao_peer_record(item["key"], raw)
                     peer_id = record.get("libp2p_peer_id")
                     if not isinstance(peer_id, str) or not 16 <= len(peer_id) <= 128:
