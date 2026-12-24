@@ -8,6 +8,7 @@ from omega.interoperability import (
     InteroperabilityRegistry, build_capability_manifest,
     _signed_manifest, _verify_signed_manifest, register_interoperability_protocol,
     create_signed_envelope, negotiate_capabilities, verify_signed_envelope,
+    run_interoperability_negotiation_cycle,
 )
 
 
@@ -118,3 +119,40 @@ def test_interoperability_protocol_registers_on_existing_libp2p_host():
     register_interoperability_protocol(host, Ed25519PrivateKey.generate(), consent=True)
     assert INTEROP_PROTOCOL_ID in host.handlers
     assert callable(host.handlers[INTEROP_PROTOCOL_ID])
+
+
+def test_interoperability_cycle_is_bounded_and_isolates_peer_failures():
+    import asyncio
+
+    async def negotiate(peer):
+        if peer == "peer-b":
+            raise ValueError("REMOTE_PROFILE_UNSUPPORTED")
+        return {
+            "status": "SIGNED_INTEROPERABILITY_NEGOTIATION_VERIFIED",
+            "agreed": {"media_types": ["application/json"]},
+        }
+
+    result = asyncio.run(run_interoperability_negotiation_cycle(
+        ["peer-a", "peer-b", "peer-c"],
+        negotiate=negotiate, consent=True, limit=2,
+    ))
+    assert result["status"] == "VERIFIED"
+    assert result["attempted"] == 2
+    assert result["verified"] == 1
+    assert result["failed"] == 1
+    assert result["results"][1]["reason"] == "REMOTE_PROFILE_UNSUPPORTED"
+
+
+def test_interoperability_cycle_never_contacts_peers_without_local_consent():
+    import asyncio
+
+    async def forbidden(_peer):
+        raise AssertionError("peer must not be contacted")
+
+    result = asyncio.run(run_interoperability_negotiation_cycle(
+        ["peer-a"], negotiate=forbidden, consent=False,
+    ))
+    assert result == {
+        "status": "DISABLED_LOCAL_CONSENT_REQUIRED",
+        "attempted": 0, "verified": 0, "failed": 0, "results": [],
+    }
