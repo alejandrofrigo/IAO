@@ -285,14 +285,14 @@ class ActivationSupervisor:
 
     def _stop_child(self) -> None:
         child, self.child = self.child, None
-        if child is None or child.poll() is not None:
-            return
-        child.terminate()
         try:
-            child.wait(timeout=20)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait(timeout=5)
+            if child is not None and child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait(timeout=5)
         finally:
             if self.child_log is not None:
                 self.child_log.close()
