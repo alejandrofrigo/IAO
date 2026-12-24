@@ -136,7 +136,7 @@ def test_interoperability_cycle_is_bounded_and_isolates_peer_failures():
         ["peer-a", "peer-b", "peer-c"],
         negotiate=negotiate, consent=True, limit=2,
     ))
-    assert result["status"] == "VERIFIED"
+    assert result["status"] == "PARTIAL"
     assert result["attempted"] == 2
     assert result["verified"] == 1
     assert result["failed"] == 1
