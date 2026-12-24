@@ -24,8 +24,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from omega.federation_identity import load_or_create_key
 
-REQUEST_DOMAIN = b"IAOGPT_ACTIVATION_REQUEST_V1\\x00"
-PROMOTION_DOMAIN = b"IAOGPT_PEER_RELEASE_ATTESTATION_V1\\x00"
+REQUEST_DOMAIN = b"IAOGPT_ACTIVATION_REQUEST_V1\x00"
+PROMOTION_DOMAIN = b"IAOGPT_PEER_RELEASE_ATTESTATION_V1\x00"
 REPORT_SCHEMA = "IAOGPT_LIBP2P_FEDERATION_V1"
 ALLOWED_PREFIXES = ("omega/tools/", "omega/adapters/", "omega/p2p/")
 MAX_RELEASE_FILES = 6
