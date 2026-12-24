@@ -40,7 +40,8 @@ from omega.federation_replication_transport import (  # noqa: E402
 from omega.sovereign_network_readiness import build_network_capability_contract  # noqa: E402
 from omega.interoperability import (  # noqa: E402
     DEFAULT_REGISTRY as INTEROP_REGISTRY, build_capability_manifest,
-    register_interoperability_protocol,
+    register_interoperability_protocol, negotiate_interoperability,
+    run_interoperability_negotiation_cycle,
 )
 
 
@@ -586,6 +587,10 @@ async def _run():
                 outbound_attestations_sent = 0
                 sovereign_messages_sent = 0
                 sovereign_admission_failures = 0
+                interoperability_cycle = {
+                    "status": "DISABLED_LOCAL_CONSENT_REQUIRED",
+                    "attempted": 0, "verified": 0, "failed": 0, "results": [],
+                }
                 remote_tasks_sent = 0
                 remote_task_failures = 0
                 claimed_evidence = (
@@ -773,6 +778,25 @@ async def _run():
                                 sovereign_messages_sent += 1
                         except Exception:
                             sovereign_admission_failures += 1
+
+                # Exercise signed protocol/format negotiation on the same live
+                # peer mesh. Each attempt is bounded and isolated; a peer that
+                # lacks this optional protocol cannot interrupt the next cycle.
+                if CONSENT:
+                    interop_candidates = [
+                        peer_tuple[0]
+                        for peer_text, _peer_report in list(verified.items())[:4]
+                        if peer_text != str(host.get_id())
+                        and (peer_tuple := discovered.get(peer_text)) is not None
+                    ]
+                    interoperability_cycle = await run_interoperability_negotiation_cycle(
+                        interop_candidates,
+                        negotiate=lambda candidate: negotiate_interoperability(
+                            host, candidate, app_key, INTEROP_REGISTRY, consent=CONSENT,
+                        ),
+                        consent=CONSENT,
+                        limit=4,
+                    )
 
                 # Execute only the fixed, read-only status capability on peers
                 # that explicitly advertised it in their signed admission offer.
@@ -1154,8 +1178,11 @@ async def _run():
                     },
                     "interoperability": {
                         "capability_manifest": build_capability_manifest(INTEROP_REGISTRY),
-                        "network_negotiation_verified_this_cycle": 0,
-                        "status": "LOCAL_ADAPTERS_AVAILABLE_REMOTE_NEGOTIATION_NOT_YET_PROVEN",
+                        "network_negotiation_attempted_this_cycle": interoperability_cycle["attempted"],
+                        "network_negotiation_verified_this_cycle": interoperability_cycle["verified"],
+                        "network_negotiation_failed_this_cycle": interoperability_cycle["failed"],
+                        "status": interoperability_cycle["status"],
+                        "results": interoperability_cycle["results"],
                     },
                     "sovereign_transport": {
                         "protocol": SOVEREIGN_PROTOCOL_ID,
@@ -1300,7 +1327,7 @@ async def _run():
                         "recovered_shards_persisted_this_cycle": recovery_cycle.get("recovered_shards_persisted", 0),
                         "verified_source_loss_proofs": source_loss_proof_gate.get("verified", 0),
                         "interop_manifest": build_capability_manifest(INTEROP_REGISTRY),
-                        "interop_negotiations_verified_this_cycle": 0,
+                        "interop_negotiations_verified_this_cycle": interoperability_cycle["verified"],
                     }),
                     "local_reasoning_available": local_reasoning_available,
                     "reasoning_exchange_verified": False,
