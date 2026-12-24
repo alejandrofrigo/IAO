@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -79,7 +80,11 @@ class FakeDHT:
 
 
 def test_cycle_outbox_publishes_to_dht_and_gossip_once(tmp_path):
-    key, receipt = sample()
+    key = Ed25519PrivateKey.generate()
+    receipt = create_receipt(
+        key, onion_url="http://" + "a" * 56 + ".onion",
+        sha256="b" * 64, size_bytes=12345, now=int(time.time()),
+    )
     outbox = tmp_path / "outbox"
     outbox.mkdir()
     (outbox / (receipt["receipt_id"] + ".json")).write_bytes(canonical(receipt))
