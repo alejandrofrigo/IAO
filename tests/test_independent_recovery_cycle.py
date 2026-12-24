@@ -59,7 +59,7 @@ def test_recovery_persists_independently_authored_manifest_without_global_signer
     import hashlib
     import sys
     from contextlib import nullcontext
-    from types import SimpleNamespace
+    from types import ModuleType, SimpleNamespace
 
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from omega.edge_replication import (
@@ -132,11 +132,18 @@ def test_recovery_persists_independently_authored_manifest_without_global_signer
             raise OSError("source intentionally unavailable")
 
     monkeypatch.setitem(sys.modules, "trio", SimpleNamespace(fail_after=lambda _seconds: nullcontext()))
-    monkeypatch.setitem(sys.modules, "multiaddr", SimpleNamespace(Multiaddr=lambda value: value))
-    monkeypatch.setitem(
-        sys.modules, "libp2p.tools.utils",
-        SimpleNamespace(info_from_p2p_addr=lambda value: value),
-    )
+    multiaddr_module = ModuleType("multiaddr")
+    multiaddr_module.Multiaddr = lambda value: value
+    monkeypatch.setitem(sys.modules, "multiaddr", multiaddr_module)
+    libp2p_module = ModuleType("libp2p")
+    libp2p_module.__path__ = []
+    libp2p_tools_module = ModuleType("libp2p.tools")
+    libp2p_tools_module.__path__ = []
+    libp2p_utils_module = ModuleType("libp2p.tools.utils")
+    libp2p_utils_module.info_from_p2p_addr = lambda value: value
+    monkeypatch.setitem(sys.modules, "libp2p", libp2p_module)
+    monkeypatch.setitem(sys.modules, "libp2p.tools", libp2p_tools_module)
+    monkeypatch.setitem(sys.modules, "libp2p.tools.utils", libp2p_utils_module)
 
     async def recover(*_args, **_kwargs):
         return {"ciphertext": shards[0]}
