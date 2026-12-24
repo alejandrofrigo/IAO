@@ -645,6 +645,10 @@ async def _run():
                 outbound_attestations_sent = 0
                 sovereign_messages_sent = 0
                 sovereign_admission_failures = 0
+                pre_admission_compatibility_attempted = 0
+                pre_admission_compatibility_verified = 0
+                pre_admission_compatibility_failed = 0
+                pre_admission_compatibility_results = []
                 interoperability_cycle = {
                     "status": "DISABLED_LOCAL_CONSENT_REQUIRED",
                     "attempted": 0, "verified": 0, "failed": 0, "results": [],
@@ -697,6 +701,38 @@ async def _run():
                         break
                     if peer_text == str(host.get_id()):
                         continue
+                    compatibility_preflight = {
+                        "status": "SKIPPED_LOCAL_CONSENT_REQUIRED",
+                        "agreed": {},
+                    }
+                    if CONSENT:
+                        pre_admission_compatibility_attempted += 1
+                        try:
+                            with trio.fail_after(15):
+                                compatibility_preflight = await negotiate_interoperability(
+                                    host, peer_id, app_key, INTEROP_REGISTRY,
+                                    consent=CONSENT,
+                                )
+                            if compatibility_preflight.get("status") != (
+                                "SIGNED_INTEROPERABILITY_NEGOTIATION_VERIFIED"
+                            ):
+                                raise ValueError("PRE_ADMISSION_COMPATIBILITY_UNVERIFIED")
+                            pre_admission_compatibility_verified += 1
+                        except Exception as compatibility_error:
+                            pre_admission_compatibility_failed += 1
+                            compatibility_preflight = {
+                                "status": "OPTIONAL_PREFLIGHT_FAILED_DIRECT_PROTOCOL_FALLBACK",
+                                "reason": (
+                                    str(compatibility_error) or type(compatibility_error).__name__
+                                )[:160],
+                                "agreed": {},
+                            }
+                        pre_admission_compatibility_results.append({
+                            "peer_id": peer_text,
+                            "status": compatibility_preflight["status"],
+                            "agreed": compatibility_preflight.get("agreed", {}),
+                            "reason": compatibility_preflight.get("reason"),
+                        })
                     try:
                         with trio.fail_after(15):
                             stream, attestation = await open_verified_stream(
@@ -742,6 +778,7 @@ async def _run():
                             "negotiated_capabilities": attestation["negotiated_capabilities"],
                             "consent": True,
                             "sovereign_admission": admission,
+                            "pre_admission_compatibility": compatibility_preflight,
                             "membership_status": "ADMITTED_SCOPED",
                             "federation_member": True,
                             "node_role": "IAOGPT_FEDERATION_PEER",
@@ -1491,6 +1528,16 @@ async def _run():
                         "transport_connection_is_not_federation_admission": True,
                     },
                     "admission_autoprogramming": admission_autoprogramming_plan,
+                    "pre_admission_compatibility": {
+                        "policy": "SIGNED_PEER_MANIFEST_NEGOTIATION_BEFORE_BILATERAL_ADMISSION",
+                        "attempted_this_cycle": pre_admission_compatibility_attempted,
+                        "verified_this_cycle": pre_admission_compatibility_verified,
+                        "failed_this_cycle": pre_admission_compatibility_failed,
+                        "results": pre_admission_compatibility_results,
+                        "failure_policy": "OPTIONAL_PREFLIGHT_FAILURE_FALLS_BACK_TO_NATIVE_SIGNED_PROTOCOL",
+                        "remote_code_executed": False,
+                        "membership_granted": False,
+                    },
                     "automatic_bilateral_admission": {
                         "enabled": bool(CONSENT),
                         "policy": "SIGNED_BILATERAL_CONSENT_AND_SHARED_CAPABILITY_SCOPE",
