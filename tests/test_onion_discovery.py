@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import base64
 import json
+import sys
 import time
+from types import SimpleNamespace
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -16,7 +18,7 @@ def _signed_record():
         key,
         libp2p_peer_id="12D3KooWIAOGPTTestPeerIdentity",
         listen_addresses=[
-            "/onion3/" + "a" * 56 + ":4001/tcp/p2p/12D3KooWIAOGPTTestPeerIdentity"
+            "/onion3/" + "a" * 56 + ":4001/p2p/12D3KooWIAOGPTTestPeerIdentity"
         ],
         onion_hostname="a" * 56 + ".onion",
         capabilities=["federation.discovery.evidence"],
@@ -40,21 +42,20 @@ def test_onion_feed_requires_valid_signed_peer_records(tmp_path, monkeypatch):
 
     class Response:
         status_code = 200
-        content = b"{}"
-        def json(self):
-            return {"schema": "IAOGPT_ONION_PEER_DIRECTORY_V1", "records": [record]}
+        def iter_content(self, chunk_size):
+            yield json.dumps({"schema": "IAOGPT_ONION_PEER_DIRECTORY_V1", "records": [record]}).encode()
 
     class Session:
         trust_env = True
         def get(self, url, **kwargs):
             assert kwargs["proxies"]["http"].startswith("socks5h://")
             assert kwargs["allow_redirects"] is False
+            assert kwargs["stream"] is True
             return Response()
         def close(self):
             pass
 
-    import requests
-    monkeypatch.setattr(requests, "Session", Session)
+    monkeypatch.setitem(sys.modules, "requests", SimpleNamespace(Session=Session))
     result = fetch_onion_peer_feed(config, socks_host="peer-tor", socks_port=9050)
     assert result["status"] == "SIGNED_ONION_PEERS_DISCOVERED"
     assert result["records_verified"] == 1
@@ -71,7 +72,7 @@ def test_invalid_signature_is_rejected(tmp_path, monkeypatch):
         status_code = 200
         content = b"{}"
         def json(self):
-            return {"schema": "IAOGPT_ONION_PEER_DIRECTORY_V1", "records": [record]}
+            return json.dumps({"schema": "IAOGPT_ONION_PEER_DIRECTORY_V1", "records": [record]}).encode()
 
     class Session:
         trust_env = False
