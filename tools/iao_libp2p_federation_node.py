@@ -568,6 +568,8 @@ async def _run():
                 _prune_expired_verifications(verified)
                 expired_sovereign_leases = sovereign_ledger.expire_leases()
                 sovereign_admissions_completed = 0
+                remote_capabilities_accepted_this_cycle: dict[str, int] = {}
+                local_capabilities_accepted_by_remote_this_cycle: dict[str, int] = {}
                 cycle_verified = 0
                 cycle_failed = 0
                 outbound_attestations_sent = 0
@@ -634,6 +636,14 @@ async def _run():
                         if admission.get("status") != "ADMITTED_SCOPED":
                             raise ValueError("SOVEREIGN_BILATERAL_ADMISSION_INCOMPLETE")
                         sovereign_admissions_completed += 1
+                        for capability in admission.get("remote_capabilities_accepted", []):
+                            remote_capabilities_accepted_this_cycle[capability] = (
+                                remote_capabilities_accepted_this_cycle.get(capability, 0) + 1
+                            )
+                        for capability in admission.get("local_capabilities_accepted_by_remote", []):
+                            local_capabilities_accepted_by_remote_this_cycle[capability] = (
+                                local_capabilities_accepted_by_remote_this_cycle.get(capability, 0) + 1
+                            )
                         # Promote only peers that additionally advertise and
                         # answer the shared IAOGPT DHT protocol. Android clients
                         # may remain DHT clients while still using this peer's
@@ -653,9 +663,15 @@ async def _run():
                             "negotiated_capabilities": attestation["negotiated_capabilities"],
                             "consent": True,
                             "sovereign_admission": admission,
+                            "membership_status": "ADMITTED_SCOPED",
+                            "federation_member": True,
+                            "node_role": "IAOGPT_FEDERATION_PEER",
+                            "remote_capabilities_accepted": admission.get("remote_capabilities_accepted", []),
+                            "local_capabilities_accepted_by_remote": admission.get("local_capabilities_accepted_by_remote", []),
+                            "remote_storage_quota_accepted": admission.get("remote_storage_quota_accepted", 0),
                             "lease_expires_at": time.time() + attestation["lease_seconds"],
                             "last_verified": _now(),
-                            "enrollment_performed": False,
+                            "enrollment_performed": True,
                             "reasoning_verified": False,
                         }
                         try:
@@ -1223,7 +1239,18 @@ async def _run():
                     "peers": list(verified.values())[-peer_budget:],
                     "unverified": failed,
                     "local_consent_enabled": CONSENT,
-                    "automatic_enrollment": bool(admission_registry is not None),
+                    "automatic_enrollment": bool(CONSENT),
+                    "automatic_bilateral_admission": {
+                        "enabled": bool(CONSENT),
+                        "policy": "SIGNED_BILATERAL_CONSENT_AND_SHARED_CAPABILITY_SCOPE",
+                        "candidates_attempted_this_cycle": len(claimed_evidence),
+                        "admissions_completed_this_cycle": sovereign_admissions_completed,
+                        "admission_failures_this_cycle": sovereign_admission_failures,
+                        "remote_capabilities_accepted_this_cycle": remote_capabilities_accepted_this_cycle,
+                        "local_capabilities_accepted_by_remote_this_cycle": local_capabilities_accepted_by_remote_this_cycle,
+                        "queue": evidence_inbox.status(),
+                        "leases_expired_this_cycle": expired_sovereign_leases,
+                    },
                     "edge_admission_enabled": bool(admission_registry is not None),
                     "edge_admission_database": str(state_root / "federation" / "edge-admission.sqlite3") if admission_registry is not None else None,
                     "edge_replication_enabled": bool(replication_registry is not None),
