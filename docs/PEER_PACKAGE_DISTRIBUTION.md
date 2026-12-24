@@ -8,6 +8,8 @@ The `Publish verifiable IAOGPT peer distribution` workflow creates an immutable 
 - `iaogpt-peer-manifest.json`
 - GitHub build provenance attestation for the ZIP
 
+The package metadata supports Python `>=3.12,<3.14`; distribution CI and publishing therefore run on Python 3.12 rather than the runner's changing system-default interpreter.
+
 Verify the SHA-256 and the GitHub provenance before running an installer. The release manifest identifies the exact source commit and archive digest. A release is not proof of a running peer or federation admission.
 
 ## Enable peer-to-peer announcement
@@ -32,7 +34,6 @@ Example (replace every placeholder with the matching immutable release data):
 The already-running peer reads this file on each normal federation cycle. When its local federation consent is enabled, it signs the announcement with its persistent Ed25519 federation identity, publishes the signed record to the `/iaogpt-release/<sha256>` DHT namespace, and publishes it on GossipSub topic `/iaogpt/distribution/peer-package/1.0.0`. Other participating peers validate the signature, digest syntax and expiry, then persist the announcement in their local release inbox. The announcement is metadata; the ZIP is fetched separately from one of the advertised URLs.
 
 For Tor distribution, set `onion_url` only after an operator has configured a Tor v3 HTTP hidden service that actually serves the exact same ZIP bytes at that URL. The peer's ordinary libp2p onion endpoint is not automatically an HTTP file server. Do not invent an onion address or advertise an endpoint before testing it from an independent Tor client.
-
 
 ### Automatic signed onion mirror receipts
 
