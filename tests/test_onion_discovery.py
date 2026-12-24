@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.dht_record_store import create_signed_peer_record
 from omega.onion_discovery import _valid_feed_url, fetch_onion_peer_feed
+from omega.onion_peer_tunnel import OnionPeerTunnelManager
 
 
 def _signed_record():
@@ -84,3 +85,14 @@ def test_invalid_signature_is_rejected(tmp_path, monkeypatch):
     result = fetch_onion_peer_feed(config)
     assert result["records_verified"] == 0
     assert result["records_rejected"] == 1
+
+
+def test_dynamic_onion_tunnel_allocates_loopback_peer_address():
+    manager = OnionPeerTunnelManager("127.0.0.1", 9050)
+    try:
+        peer_id = "12D3KooWIAOGPTTestPeerIdentity"
+        port = manager.add(peer_id, "a" * 56 + ".onion", 4001)
+        assert 1024 <= port <= 65535
+        assert manager.add(peer_id, "a" * 56 + ".onion", 4001) == port
+    finally:
+        manager.close()
