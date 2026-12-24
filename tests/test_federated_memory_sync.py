@@ -31,7 +31,7 @@ class FederatedMemorySyncTests(unittest.IsolatedAsyncioTestCase):
             root = Path(temp)
             result = await queue_memory_events(
                 root / "brain.sqlite", host=None, local_peer_id="local-peer",
-                local_node_id=identity(key)[0], signing_key=Ed25519PrivateKey.generate(),
+                local_node_id="local-node", signing_key=Ed25519PrivateKey.generate(),
                 journal=None, peer_ledger=_Ledger(), peers={}, consent=True, enabled=False,
             )
             self.assertEqual(result["status"], "DISABLED")
@@ -55,7 +55,7 @@ class FederatedMemorySyncTests(unittest.IsolatedAsyncioTestCase):
             fetch_key = AsyncMock(return_value=recipient_encryption_key.public_key().public_bytes_raw().hex())
             result = await queue_memory_events(
                 brain_path, host=object(), local_peer_id="local-peer",
-                local_node_id="local-node", signing_key=key, journal=journal,
+                local_node_id=identity(key)[0], signing_key=key, journal=journal,
                 peer_ledger=_Ledger(), peers={"remote-peer": object()},
                 consent=True, enabled=True, fetch_key=fetch_key,
             )
@@ -63,7 +63,7 @@ class FederatedMemorySyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(journal.pending_count("remote-peer"), 1)
             second = await queue_memory_events(
                 brain_path, host=object(), local_peer_id="local-peer",
-                local_node_id="local-node", signing_key=key, journal=journal,
+                local_node_id=identity(key)[0], signing_key=key, journal=journal,
                 peer_ledger=_Ledger(), peers={"remote-peer": object()},
                 consent=True, enabled=True, fetch_key=fetch_key,
             )
