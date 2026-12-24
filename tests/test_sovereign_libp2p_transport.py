@@ -130,3 +130,50 @@ def test_remote_offer_capabilities_are_persisted_for_the_remote_peer(tmp_path):
     assert admitted["capabilities"] == ["math.add"]
     with pytest.raises(ValueError, match="CAPABILITY_NOT_ADMITTED"):
         ledger.require_admitted("remote-peer", "shell.exec", now=1002)
+
+
+def test_admission_result_reports_both_signed_capability_directions(monkeypatch):
+    import omega.sovereign_libp2p_transport as transport
+    import omega.libp2p_federation as federation
+
+    class Host:
+        def get_id(self):
+            return "local-peer"
+
+    class Stream:
+        async def close(self):
+            return None
+
+    remote = {
+        "node_id": "remote-node",
+        "remote_capabilities_accepted": [
+            "federation.message", "federation.task.status",
+        ],
+        "local_capabilities_accepted_by_remote": [
+            "federation.identity", "federation.message",
+        ],
+        "remote_storage_quota_accepted": 0,
+    }
+
+    async def fake_handshake(*args, **kwargs):
+        return Stream(), remote
+
+    async def fake_write_frame(stream, frame):
+        assert frame == {"type": "sovereign.close"}
+
+    monkeypatch.setattr(transport, "_handshake_initiator", fake_handshake)
+    monkeypatch.setattr(federation, "_write_frame", fake_write_frame)
+
+    result = asyncio.run(transport.establish_bilateral_admission(
+        Host(), "remote-peer", Ed25519PrivateKey.generate(), object(),
+        ["federation.identity", "federation.message"], consent=True,
+    ))
+
+    assert result["status"] == "ADMITTED_SCOPED"
+    assert result["remote_capabilities_accepted"] == [
+        "federation.message", "federation.task.status",
+    ]
+    assert result["local_capabilities_accepted_by_remote"] == [
+        "federation.identity", "federation.message",
+    ]
+    assert result["remote_storage_quota_accepted"] == 0
