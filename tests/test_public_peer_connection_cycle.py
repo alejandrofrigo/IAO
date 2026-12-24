@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import trio
+import pytest
+
+trio = pytest.importorskip("trio")
 
 from omega.libp2p_discovery import connect_discovered_peers
 
