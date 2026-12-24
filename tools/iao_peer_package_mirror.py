@@ -90,7 +90,7 @@ def _download(url: str, destination: Path, socks_proxy: str, expected_digest: st
 
 
 def _probe_onion_mirror(onion_url: str, digest: str, size_bytes: int, socks_proxy: str) -> bool:
-    if not re.fullmatch(r"http://[a-z2-7]{56}\\.onion(?::[0-9]{1,5})?", onion_url):
+    if not re.fullmatch(r"http://[a-z2-7]{56}\.onion(?::[0-9]{1,5})?", onion_url):
         raise ValueError("MIRROR_ONION_URL_INVALID")
     session = requests.Session()
     session.trust_env = False
@@ -201,7 +201,7 @@ def serve(cache_dir: Path, bind: str, port: int) -> None:
                     self.wfile.write(chunk)
 
         def do_HEAD(self):
-            match = re.fullmatch(r"/([0-9a-f]{64})/iaogpt-peer-portable\\.zip", self.path)
+            match = re.fullmatch(r"/([0-9a-f]{64})/iaogpt-peer-portable\.zip", self.path)
             if not match:
                 self.send_error(404)
                 return
@@ -248,7 +248,7 @@ def main() -> int:
     if not inbox.is_file():
         parser.error("release inbox not found; start the persistent federation peer first")
     signer = load_or_create_key(args.state_dir / "federation-node-ed25519.key") if args.onion_url else None
-    if args.onion_url and not re.fullmatch(r"http://[a-z2-7]{56}\\.onion(?::[0-9]{1,5})?", args.onion_url):
+    if args.onion_url and not re.fullmatch(r"http://[a-z2-7]{56}\.onion(?::[0-9]{1,5})?", args.onion_url):
         parser.error("--onion-url must be an operator-owned Tor v3 onion base URL")
     receipt_outbox = args.state_dir / "federation" / "releases" / "mirror-receipts" / "outbox"
     server = threading.Thread(target=serve, args=(args.cache_dir, args.bind, args.port), daemon=True)
