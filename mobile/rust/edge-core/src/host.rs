@@ -2560,10 +2560,8 @@ mod quic_mesh_transport_tests {
             .duration_since(UNIX_EPOCH)
             .expect("system clock")
             .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "iaogpt-quic-mesh-{}-{nonce}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("iaogpt-quic-mesh-{}-{nonce}", std::process::id()));
         fs::create_dir_all(&path).expect("temporary state directory");
         path
     }
@@ -2574,17 +2572,26 @@ mod quic_mesh_transport_tests {
         let first = EdgeNode::new(vec![41; 32]).expect("first identity");
         let second = EdgeNode::new(vec![43; 32]).expect("second identity");
 
-        first.configure_peer_cache(
-            root.join("first-peer-cache.json").to_string_lossy().to_string()
-        ).expect("first peer cache");
-        second.configure_peer_cache(
-            root.join("second-peer-cache.json").to_string_lossy().to_string()
-        ).expect("second peer cache");
+        first
+            .configure_peer_cache(
+                root.join("first-peer-cache.json")
+                    .to_string_lossy()
+                    .to_string(),
+            )
+            .expect("first peer cache");
+        second
+            .configure_peer_cache(
+                root.join("second-peer-cache.json")
+                    .to_string_lossy()
+                    .to_string(),
+            )
+            .expect("second peer cache");
 
         let first_status = first.start_node().expect("first QUIC/TCP swarm");
         let second_status = second.start_node().expect("second QUIC/TCP swarm");
 
-        let second_quic = second_status.listen_address
+        let second_quic = second_status
+            .listen_address
             .split(" ; ")
             .find(|address| address.contains("/quic-v1"))
             .expect("QUIC listener address must be reported");
@@ -2594,7 +2601,9 @@ mod quic_mesh_transport_tests {
             second_status.peer_id
         );
 
-        first.bootstrap_peer(dial_address).expect("QUIC dial queued");
+        first
+            .bootstrap_peer(dial_address)
+            .expect("QUIC dial queued");
         let deadline = Instant::now() + Duration::from_secs(12);
         let mut authenticated = false;
         while Instant::now() < deadline {
