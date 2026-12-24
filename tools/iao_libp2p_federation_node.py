@@ -120,6 +120,10 @@ PORT = max(1024, min(int(os.environ.get("IAO_LIBP2P_PORT", "4001")), 65535))
 IAOGPT_DHT_PROTOCOL_PREFIX = "/iaogpt"
 PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX = "/ipfs"
 CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "true", "yes", "on"}
+PEER_BRIDGE_AUTO_ACCEPT = (
+    CONSENT and os.environ.get("IAO_PEER_BRIDGE_AUTO_ACCEPT", "").strip().lower()
+    in {"1", "true", "yes", "on"}
+)
 EDGE_ADMISSION_OPT_IN = os.environ.get("IAO_EDGE_ADMISSION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 EDGE_REPLICATION_OPT_IN = os.environ.get("IAO_EDGE_REPLICATION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 PEER_INSTALL_OPT_IN = os.environ.get("IAO_PEER_INSTALL_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
@@ -395,6 +399,7 @@ async def _run():
         host, app_key, sovereign_ledger, capabilities, consent=CONSENT,
         task_executor=remote_task_executor,
         bridge_runtime=peer_bridge_runtime,
+        bridge_auto_accept=PEER_BRIDGE_AUTO_ACCEPT,
     )
     register_interoperability_protocol(
         host, app_key, INTEROP_REGISTRY, consent=CONSENT,
