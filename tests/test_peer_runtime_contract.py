@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_standalone_peer_runtime_has_its_own_durable_lifecycle():
-    compose = (ROOT / "compose.peer.yaml").read_text(encoding="utf-8")
+    compose = (ROOT / "compose.peer-runtime.yaml").read_text(encoding="utf-8")
     assert "command: [\"python\", \"tools/iao_libp2p_federation_node.py\"]" in compose
     assert "restart: unless-stopped" in compose
     assert "peer-state:/var/lib/iao" in compose
