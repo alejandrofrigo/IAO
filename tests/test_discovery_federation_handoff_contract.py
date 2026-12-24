@@ -19,6 +19,8 @@ def test_federation_handoff_downloads_the_versioned_artifact_from_its_source_run
     assert "path: artifacts/source" in handoff
     assert "artifacts/source/p2p-public-discovery.json" in handoff
     assert "name: iaogpt-public-p2p-discovery-${{ github.run_id }}-${{ github.run_attempt }}" in producer
+    push_triggers = producer.split("  pull_request:", 1)[0]
+    assert ".github/workflows/iaogpt-discovery-federation-handoff.yml" in push_triggers
     assert "name: iaogpt-public-p2p-discovery\n" not in handoff
 
 
