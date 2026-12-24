@@ -4,13 +4,18 @@ This is the operator-owned runtime for joining the open libp2p network as an ind
 
 The Compose file is a convenience, not a Linux requirement. Docker Desktop / Compose can run it on compatible Windows, macOS, or Linux systems. The same daemon can also be run with Python 3.12+ and the repository's `p2p` extra on another compatible environment.
 
-## Operator-controlled opt-in
+## Autonomous permissionless admission
 
-The runtime defaults to **no federation membership** and **no storage sharing**. Each operator controls their own local consent and resource offer. A peer is admitted only after the two endpoints complete the signed Ed25519 bilateral offer/acceptance exchange. Discovery or a successful TCP dial never grants membership.
+Starting this standalone peer runtime is the operator's opt-in to **base IAOGPT federation membership**. The runtime defaults to autonomous admission attempts: it discovers compatible peers, authenticates their independent Ed25519 identities, exchanges signed bilateral offers and acceptances, persists the local membership lease, and refreshes it without a central registry or human approval for each peer.
 
-Create a local `.env` beside `compose.peer-runtime.yaml` (do not commit it):
+This is permissionless at the protocol level: no federation administrator, allowlist, hosted coordinator, or central database approves members. The protocol still requires a **bilateral offer/acceptance** signed by both independent Ed25519 identities; neither endpoint can enroll the other unilaterally. It is not unilateral assimilation. Both endpoints must run a compatible protocol and each endpoint must sign its own scoped offer/acceptance. A discovered peer that does not respond or does not consent remains a candidate, never a member.
+
+Automatic base membership grants only the least-privilege federation messaging and the capabilities each peer explicitly negotiates. It does **not** grant compute, remote code execution, private-data access, or a storage quota. Resource contribution remains separately controlled by the local operator. The standalone runtime ships with a zero-byte outbound storage offer.
+
+To disable federation participation explicitly, set `IAO_LIBP2P_CONSENT=false` in a local `.env` beside `compose.peer-runtime.yaml` (do not commit it). The default is now enabled because launching this dedicated peer runtime is itself the operator's opt-in:
 
 ```dotenv
+# Optional override; standalone peer runtime defaults to true.
 IAO_LIBP2P_CONSENT=true
 IAO_EDGE_ADMISSION_ENABLED=true
 IAO_EDGE_REPLICATION_ENABLED=true
@@ -19,7 +24,7 @@ IAO_EDGE_STORAGE_OFFER_BYTES=67108864
 IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS=86400
 ```
 
-- `IAO_LIBP2P_CONSENT=true` opts this operator into bilateral federation admission.
+- `IAO_LIBP2P_CONSENT=true` keeps autonomous base federation admission enabled; set false to leave the federation.
 - `IAO_EDGE_ADMISSION_ENABLED=true` enables signed, expiring resource offers.
 - `IAO_EDGE_REPLICATION_ENABLED=true` enables the local encrypted shard store and recovery protocol.
 - `IAO_EDGE_STORAGE_QUOTA_BYTES` is the maximum local ciphertext storage managed by this peer.
