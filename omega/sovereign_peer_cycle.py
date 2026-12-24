@@ -91,12 +91,18 @@ def create_consent_offer(
 
 def create_consent_acceptance(
     key: Ed25519PrivateKey, offer: dict[str, Any], *,
-    responder_peer_id: str, now: int | None = None,
+    responder_peer_id: str, accepted_capabilities: list[str] | None = None,
+    now: int | None = None,
 ) -> dict[str, Any]:
     """Accept exactly one offer; the responder signs its digest and own identity."""
     verified = verify_consent_offer(offer, expected_recipient_peer_id=responder_peer_id,
                                     now=now)
     node_id, public_hex = identity(key)
+    accepted = (verified["capabilities"] if accepted_capabilities is None
+                else sorted(set(accepted_capabilities)))
+    if (any(not isinstance(item, str) for item in accepted)
+            or not set(accepted).issubset(set(verified["capabilities"]))):
+        raise ValueError("SOVEREIGN_ACCEPTED_CAPABILITIES_OUTSIDE_OFFER")
     body = {
         "schema": "IAOGPT_BILATERAL_CONSENT_ACCEPT_V1", "version": 1,
         "offer_id": verified["offer_id"],
@@ -104,7 +110,7 @@ def create_consent_acceptance(
         "responder_node_id": node_id, "responder_public_key": public_hex,
         "responder_peer_id": responder_peer_id,
         "initiator_peer_id": verified["sender_peer_id"],
-        "accepted_capabilities": verified["capabilities"],
+        "accepted_capabilities": accepted,
         "accepted_storage_bytes": verified["storage_bytes"],
         "accepted_at": int(time.time()) if now is None else int(now),
         "expires_at": verified["expires_at"],
@@ -160,7 +166,9 @@ def verify_bilateral_consent(
             or body.get("offer_digest") != expected_digest
             or body.get("responder_peer_id") != responder_peer_id
             or body.get("initiator_peer_id") != initiator_peer_id
-            or body.get("accepted_capabilities") != offered["capabilities"]
+            or not isinstance(body.get("accepted_capabilities"), list)
+            or body.get("accepted_capabilities") != sorted(set(body["accepted_capabilities"]))
+            or not set(body["accepted_capabilities"]).issubset(set(offered["capabilities"]))
             or body.get("accepted_storage_bytes") != offered["storage_bytes"]
             or body.get("expires_at") != offered["expires_at"]
             or not isinstance(body.get("accepted_at"), int)
@@ -254,10 +262,10 @@ class SovereignPeerLedger:
                 storage_bytes=excluded.storage_bytes, expires_at=excluded.expires_at,
                 status='ADMITTED_SCOPED'""",
                 (remote_peer_id, remote["responder_node_id"], remote["responder_public_key"],
-                 digest, json.dumps(verified["capabilities"]), verified["storage_bytes"],
+                 digest, json.dumps(verified["acceptance"]["accepted_capabilities"]), verified["storage_bytes"],
                  verified["expires_at"]))
         return {"peer_id": remote_peer_id, "node_id": remote["responder_node_id"],
-                "status": "ADMITTED_SCOPED", "capabilities": verified["capabilities"],
+                "status": "ADMITTED_SCOPED", "capabilities": verified["acceptance"]["accepted_capabilities"],
                 "storage_bytes": verified["storage_bytes"], "expires_at": verified["expires_at"]}
 
     def admit_remote_offer(self, offer: dict[str, Any], acceptance: dict[str, Any], *,
