@@ -14,6 +14,7 @@ REQUIRED_EVENTS = {
     "source": "source_unavailable_and_plaintext_recovered",
     "replica": "replica_restarted_and_served",
 }
+_BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
 def _fail(code: str) -> None:
@@ -24,6 +25,21 @@ def _canonical(value: dict[str, Any]) -> bytes:
     return json.dumps(
         value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
     ).encode()
+
+
+def _libp2p_peer_id_from_ed25519_public_key(public_key: bytes) -> str:
+    """Derive the canonical identity-multihash PeerID for a libp2p Ed25519 key."""
+    if not isinstance(public_key, bytes) or len(public_key) != 32:
+        _fail("ATTESTATION_PUBLIC_KEY_INVALID")
+    protobuf_key = b"\x08\x01\x12\x20" + public_key
+    multihash = b"\x00" + bytes([len(protobuf_key)]) + protobuf_key
+    leading_zeroes = len(multihash) - len(multihash.lstrip(b"\x00"))
+    number = int.from_bytes(multihash, "big")
+    encoded = ""
+    while number:
+        number, remainder = divmod(number, 58)
+        encoded = _BASE58[remainder] + encoded
+    return "1" * leading_zeroes + encoded
 
 
 def _verify_attestation(
@@ -78,13 +94,18 @@ def _verify_attestation(
     try:
         public = bytes.fromhex(att["public_key"])
         signature = bytes.fromhex(att["signature"])
-        if len(public) != 32 or len(signature) != 64:
-            _fail(f"{role.upper()}_SIGNATURE_ENCODING_INVALID")
-        unsigned = {k: v for k, v in att.items() if k != "signature"}
+    except (TypeError, ValueError):
+        _fail(f"{role.upper()}_SIGNATURE_ENCODING_INVALID")
+    if len(public) != 32 or len(signature) != 64:
+        _fail(f"{role.upper()}_SIGNATURE_ENCODING_INVALID")
+    if _libp2p_peer_id_from_ed25519_public_key(public) != att["peer_id"]:
+        _fail(f"{role.upper()}_PUBLIC_KEY_PEER_ID_MISMATCH")
+    unsigned = {k: v for k, v in att.items() if k != "signature"}
+    try:
         Ed25519PublicKey.from_public_bytes(public).verify(
             signature, DOMAIN + _canonical(unsigned),
         )
-    except (TypeError, ValueError, InvalidSignature):
+    except InvalidSignature:
         _fail(f"{role.upper()}_SIGNATURE_INVALID")
     return att["operator_id"]
 
