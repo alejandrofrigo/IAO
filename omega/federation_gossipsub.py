@@ -179,6 +179,8 @@ class FederationGossipBus:
 
     async def consume_forever(self, subscription: Any) -> None:
         """Store received announcements as unverified candidate evidence."""
+        from libp2p.peer.id import ID
+
         while True:
             message = await subscription.get()
             candidates = decode_candidate_batch(message.data)
@@ -189,7 +191,7 @@ class FederationGossipBus:
                 {
                     "peer_id": item["peer_id"],
                     "multiaddrs": item["multiaddrs"],
-                    "source": "gossipsub-signed",
+                    "source": "gossipsub:" + ID(message.from_id).to_base58(),
                 }
                 for item in candidates
             ]
