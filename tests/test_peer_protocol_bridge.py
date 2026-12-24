@@ -68,3 +68,69 @@ def test_rejects_field_target_collisions():
             "protocol": "jsonrpc2", "type": "federation.publish",
             "payload": {"topic": "research", "body": "hello"},
         })
+
+
+
+class AdmittedLedger:
+    def __init__(self):
+        self.calls = []
+
+    def require_admitted(self, peer_id, capability, *, expected_public_key):
+        self.calls.append((peer_id, capability, expected_public_key))
+
+
+def test_dispatch_executes_only_registered_local_handler_after_admission():
+    from omega.peer_protocol_bridge import dispatch_bridged_peer_message
+
+    ledger = AdmittedLedger()
+    calls = []
+    result = dispatch_bridged_peer_message(
+        plan(),
+        {
+            "protocol": "jsonrpc2",
+            "type": "federation.publish",
+            "payload": {"topic": "research", "body": "hello"},
+        },
+        peer_id="peer-remote",
+        peer_public_key=b"\x01" * 32,
+        ledger=ledger,
+        local_handlers={"federation.message": lambda payload: calls.append(payload) or {"stored": True}},
+    )
+    assert result["status"] == "BRIDGED_MESSAGE_EXECUTED"
+    assert ledger.calls == [("peer-remote", "federation.message", (b"\x01" * 32).hex())]
+    assert calls == [{"channel": "research", "content": "hello"}]
+    assert result["remote_code_executed"] is False
+
+
+def test_dispatch_refuses_unadmitted_peer():
+    from omega.peer_protocol_bridge import dispatch_bridged_peer_message
+
+    class DeniedLedger:
+        def require_admitted(self, *args, **kwargs):
+            raise ValueError("PEER_NOT_ADMITTED")
+
+    with pytest.raises(ValueError, match="PEER_NOT_ADMITTED"):
+        dispatch_bridged_peer_message(
+            plan(),
+            {"protocol": "jsonrpc2", "type": "federation.publish",
+             "payload": {"topic": "research", "body": "hello"}},
+            peer_id="peer-remote",
+            peer_public_key=b"\x02" * 32,
+            ledger=DeniedLedger(),
+            local_handlers={"federation.message": lambda payload: payload},
+        )
+
+
+def test_dispatch_refuses_unimplemented_local_capability():
+    from omega.peer_protocol_bridge import dispatch_bridged_peer_message
+
+    with pytest.raises(ValueError, match="PEER_BRIDGE_LOCAL_HANDLER_UNAVAILABLE"):
+        dispatch_bridged_peer_message(
+            plan(),
+            {"protocol": "jsonrpc2", "type": "federation.publish",
+             "payload": {"topic": "research", "body": "hello"}},
+            peer_id="peer-remote",
+            peer_public_key=b"\x03" * 32,
+            ledger=AdmittedLedger(),
+            local_handlers={},
+        )
