@@ -158,6 +158,15 @@ def test_transport_worker_acknowledges_only_a_valid_remote_signature(tmp_path, m
     result = trio.run(run_cycle)
     assert result["delivered"] == 1
     assert journal.status()["outbox"]["ACKED"] == 1
+    assert journal.status()["verified_remote_signed_receipts"] == 1
+    with journal._connect() as db:
+        stored = db.execute(
+            "SELECT peer_id,receipt_json FROM replication_signed_receipts WHERE event_id=?",
+            (event_id,),
+        ).fetchone()
+    assert stored["peer_id"] == PEER_B
+    persisted_receipt = json.loads(stored["receipt_json"])
+    assert persisted_receipt["signature"]
 
 
 def test_inbound_handler_decrypts_persists_and_signs_receipt(tmp_path, monkeypatch):
