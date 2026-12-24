@@ -18,9 +18,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 BUNDLE_SCHEMA = "IAOGPT_PEER_PROTOCOL_BUNDLE_V1"
-BUNDLE_DOMAIN = b"IAOGPT_PEER_PROTOCOL_BUNDLE_V1\\x00"
+BUNDLE_DOMAIN = b"IAOGPT_PEER_PROTOCOL_BUNDLE_V1\x00"
 _PROTOCOL = re.compile(r"^/[a-z0-9._/-]{3,120}$")
-_VERSION = re.compile(r"^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
+_VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 _CAPABILITY = re.compile(r"^[a-z][a-z0-9_.-]{1,95}$")
 MAX_ADAPTERS = 128
 MAX_BUNDLE_BYTES = 64 * 1024
