@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -19,7 +20,7 @@ def _signed_record():
         ],
         onion_hostname="a" * 56 + ".onion",
         capabilities=["federation.discovery.evidence"],
-        now=1_800_000_000,
+        now=time.time(),
     )
     return {"key": record_key, "value": json.loads(raw)}
 
