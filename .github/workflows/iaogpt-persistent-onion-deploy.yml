@@ -10,6 +10,13 @@ on:
       - "tools/deploy_persistent_onion.py"
       - "tools/iao_worker_entrypoint.py"
       - "compose.production.yaml"
+      - "compose.peer-runtime.yaml"
+      - "omega/edge_admission.py"
+      - "omega/libp2p_federation.py"
+      - "omega/edge_replication.py"
+      - "omega/independent_recovery_cycle.py"
+      - "docs/operations/independent-peer-runtime.md"
+      - "tests/test_peer_runtime_contract.py"
       - "Dockerfile"
       - "Dockerfile.peer-tor"
       - "Dockerfile.tor"
@@ -60,6 +67,32 @@ jobs:
         env:
           IAOGPT_STATE_VOLUME: iaogpt-ci-placeholder
         run: docker compose -p iaogpt-ci -f compose.production.yaml config --no-env-resolution --quiet
+      - name: Validate standalone independent peer Compose topology
+        run: |
+          docker compose -p iaogpt-peer-ci -f compose.peer-runtime.yaml config --no-env-resolution --quiet
+          docker compose -p iaogpt-peer-ci -f compose.peer-runtime.yaml config --no-env-resolution --format json > /tmp/iaogpt-peer-compose.json
+          python - <<'PY'
+          import json
+          with open("/tmp/iaogpt-peer-compose.json", encoding="utf-8") as stream:
+              config = json.load(stream)
+          service = config["services"]["p2p-node"]
+          assert service["restart"] == "unless-stopped"
+          assert service["command"] == ["python", "tools/iao_libp2p_federation_node.py"]
+          assert any(
+              item.get("target") == "/var/lib/iao" if isinstance(item, dict)
+              else "/var/lib/iao" in item
+              for item in service["volumes"]
+          )
+          assert service["environment"]["IAO_LIBP2P_CONSENT"] == "false"
+          assert service["environment"]["IAO_EDGE_STORAGE_OFFER_BYTES"] == "0"
+          assert any(
+              item.get("target") == 4001 if isinstance(item, dict)
+              else "4001:4001/tcp" in item
+              for item in service["ports"]
+          )
+          assert "peer-state" in config["volumes"]
+          print("INDEPENDENT_PEER_RUNTIME_COMPOSE_VERIFIED")
+          PY
       - name: Assert P2P Tor bootstrap and health dependency graph
         env:
           IAOGPT_STATE_VOLUME: iaogpt-ci-placeholder

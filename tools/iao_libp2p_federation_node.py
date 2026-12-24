@@ -80,7 +80,9 @@ from omega.independent_peer_recovery_transport import register_recovery_protocol
 from omega.independent_recovery_cycle import run_independent_recovery_cycle  # noqa: E402
 from omega.independent_source_loss_cycle import verify_source_loss_proof_inbox  # noqa: E402
 from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
-from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
+from omega.edge_admission import (  # noqa: E402
+    EdgeAdmissionRegistry, create_resource_offer, MAX_STORAGE_BYTES,
+)
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
 from omega.persistent_independent_peers import PersistentIndependentPeerRegistry  # noqa: E402
 from omega.admission_refresh import build_admission_refresh_batch  # noqa: E402
@@ -114,7 +116,7 @@ from omega.libp2p_federation import (  # noqa: E402
     request_release_status,
     require_active_storage_peer,
     DISCOVERY_EVIDENCE_CAPABILITY,
-    publish_discovery_evidence,
+    publish_discovery_evidence, submit_resource_offer,
 )
 
 from omega.elastic_capacity import peer_capacity, handshake_capacity  # noqa: E402
@@ -133,6 +135,22 @@ PEER_BRIDGE_AUTO_ACCEPT = (
 )
 EDGE_ADMISSION_OPT_IN = os.environ.get("IAO_EDGE_ADMISSION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 EDGE_REPLICATION_OPT_IN = os.environ.get("IAO_EDGE_REPLICATION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+EDGE_STORAGE_QUOTA_BYTES = int(os.environ.get("IAO_EDGE_STORAGE_QUOTA_BYTES", str(512 * 1024 * 1024)))
+EDGE_STORAGE_QUOTA_SHARDS = int(os.environ.get("IAO_EDGE_STORAGE_QUOTA_SHARDS", "4096"))
+EDGE_STORAGE_OFFER_BYTES = int(os.environ.get("IAO_EDGE_STORAGE_OFFER_BYTES", "0"))
+EDGE_STORAGE_OFFER_LEASE_SECONDS = int(os.environ.get("IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS", "86400"))
+if not 1 <= EDGE_STORAGE_QUOTA_BYTES <= MAX_STORAGE_BYTES:
+    raise RuntimeError("EDGE_STORAGE_QUOTA_BYTES_INVALID")
+if not 1 <= EDGE_STORAGE_QUOTA_SHARDS <= 1_000_000:
+    raise RuntimeError("EDGE_STORAGE_QUOTA_SHARDS_INVALID")
+if (EDGE_STORAGE_OFFER_BYTES < 0
+        or EDGE_STORAGE_OFFER_BYTES > min(EDGE_STORAGE_QUOTA_BYTES, MAX_STORAGE_BYTES)):
+    raise RuntimeError("EDGE_STORAGE_OFFER_EXCEEDS_LOCAL_QUOTA")
+if EDGE_STORAGE_OFFER_BYTES and not (
+        CONSENT and EDGE_ADMISSION_OPT_IN and EDGE_REPLICATION_OPT_IN):
+    raise RuntimeError("EDGE_STORAGE_OFFER_REQUIRES_CONSENT_ADMISSION_AND_REPLICATION_OPT_IN")
+if EDGE_STORAGE_OFFER_BYTES and not 60 <= EDGE_STORAGE_OFFER_LEASE_SECONDS <= 7 * 24 * 60 * 60:
+    raise RuntimeError("EDGE_STORAGE_OFFER_LEASE_INVALID")
 PEER_INSTALL_OPT_IN = os.environ.get("IAO_PEER_INSTALL_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 REMOTE_TASK_EXECUTION_OPT_IN = os.environ.get("IAO_REMOTE_TASK_EXECUTION_OPT_IN", "").strip().lower() in {"1", "true", "yes", "on"}
 
@@ -347,8 +365,8 @@ async def _run():
             trusted_keys.add(public_key)
         replication_registry = EdgeShardReplicationRegistry(
             state_root / "federation" / "edge-replicas",
-            max_bytes=max(1, int(os.environ.get("IAO_EDGE_STORAGE_QUOTA_BYTES", str(512 * 1024 * 1024)))),
-            max_shards=max(1, int(os.environ.get("IAO_EDGE_STORAGE_QUOTA_SHARDS", "4096"))),
+            max_bytes=EDGE_STORAGE_QUOTA_BYTES,
+            max_shards=EDGE_STORAGE_QUOTA_SHARDS,
             signer_trust=trusted_keys,
         )
         capabilities.extend(["edge.shard.store", "edge.shard.fetch"])
@@ -461,6 +479,7 @@ async def _run():
     task_cursor = 0
     gossip_cursor = 0
     replication_cursor = 0
+    resource_offer_cursor = 0
     listen = Multiaddr(f"/ip4/0.0.0.0/tcp/{PORT}")
     async with host.run(listen_addrs=[listen]):
         # Reconnect first to peers whose signed identity and bilateral consent
@@ -800,6 +819,61 @@ async def _run():
                             "last_attempt": _now(),
                         }
                         cycle_failed += 1
+                # Publish a local storage offer only when the operator has
+                # explicitly assigned a positive byte quota. The signed offer
+                # grants storage only: no compute, private-data access, or code
+                # execution. Its refresh/retry state is persisted locally.
+                resource_offers_sent = 0
+                resource_offer_failures = 0
+                if (CONSENT and admission_registry is not None
+                        and replication_registry is not None
+                        and EDGE_STORAGE_OFFER_BYTES > 0):
+                    offer_batch, resource_offer_cursor = _rotating_handshake_batch(
+                        list(verified.items()), resource_offer_cursor, limit=4,
+                    )
+                    for peer_text, peer_report in offer_batch:
+                        if "edge.resource.offer" not in peer_report.get("negotiated_capabilities", []):
+                            continue
+                        peer_tuple = discovered.get(peer_text)
+                        if peer_tuple is None or peer_text == str(host.get_id()):
+                            continue
+                        now = int(time.time())
+                        try:
+                            if not admission_registry.resource_offer_due(
+                                peer_text, now=now, refresh_before=3600, retry_after=900,
+                            ):
+                                continue
+                            offer = create_resource_offer(
+                                app_key, role="storage",
+                                storage_bytes=EDGE_STORAGE_OFFER_BYTES,
+                                consent=True,
+                                lease_seconds=EDGE_STORAGE_OFFER_LEASE_SECONDS,
+                                now=now,
+                            )
+                            result = await submit_resource_offer(
+                                host, peer_tuple[0], app_key, capabilities,
+                                offer, consent=CONSENT,
+                            )
+                            status = result.get("admission", {}).get("status")
+                            if status != "ACTIVE_LIMITED":
+                                raise ValueError("EDGE_RESOURCE_OFFER_NOT_ADMITTED")
+                            admission_registry.record_resource_offer_attempt(
+                                peer_text, status="ACTIVE_LIMITED",
+                                expires_at=offer["expires_at"], now=now,
+                            )
+                            resource_offers_sent += 1
+                        except Exception:
+                            try:
+                                admission_registry.record_resource_offer_attempt(
+                                    peer_text, status="RETRYABLE_FAILURE",
+                                    expires_at=0, now=now,
+                                )
+                            except Exception:
+                                # Local offer-state bookkeeping must not stop
+                                # discovery, admission, messaging or recovery.
+                                pass
+                            resource_offer_failures += 1
+
                 # Exercise PR #247 on the active libp2p transport. Only peers
                 # that passed the existing signed identity handshake are
                 # contacted; each side must still sign its own scoped offer.
@@ -1424,6 +1498,17 @@ async def _run():
                     },
                     "edge_admission_enabled": bool(admission_registry is not None),
                     "edge_admission_database": str(state_root / "federation" / "edge-admission.sqlite3") if admission_registry is not None else None,
+                    "edge_storage_offer": {
+                        "enabled": bool(EDGE_STORAGE_OFFER_BYTES > 0 and admission_registry is not None),
+                        "bytes_per_peer": EDGE_STORAGE_OFFER_BYTES,
+                        "local_quota_bytes": EDGE_STORAGE_QUOTA_BYTES,
+                        "lease_seconds": EDGE_STORAGE_OFFER_LEASE_SECONDS,
+                        "offers_sent_this_cycle": resource_offers_sent,
+                        "offer_failures_this_cycle": resource_offer_failures,
+                        "compute_opt_in": False,
+                        "remote_code_execution": False,
+                        "private_data_access": False,
+                    },
                     "edge_replication_enabled": bool(replication_registry is not None),
                     "edge_replication_database": str(state_root / "federation" / "edge-replicas" / "replicas.sqlite3") if replication_registry is not None else None,
                     "edge_replication_signer_trust_count": len(replication_registry.signer_trust) if replication_registry is not None else 0,

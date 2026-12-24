@@ -277,6 +277,14 @@ services:
       # bounded, expiring consent document and completes the nonce-bound
       # libp2p identity handshake. Discovery alone never admits a peer.
       IAO_EDGE_ADMISSION_ENABLED: "true"
+      # Register durable encrypted shard storage/recovery handlers. Actual
+      # outbound storage sharing remains disabled until the operator sets a
+      # positive IAO_EDGE_STORAGE_OFFER_BYTES value.
+      IAO_EDGE_REPLICATION_ENABLED: "${IAO_EDGE_REPLICATION_ENABLED:-true}"
+      IAO_EDGE_STORAGE_QUOTA_BYTES: "${IAO_EDGE_STORAGE_QUOTA_BYTES:-536870912}"
+      IAO_EDGE_STORAGE_QUOTA_SHARDS: "${IAO_EDGE_STORAGE_QUOTA_SHARDS:-4096}"
+      IAO_EDGE_STORAGE_OFFER_BYTES: "${IAO_EDGE_STORAGE_OFFER_BYTES:-0}"
+      IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS: "${IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS:-86400}"
       IAO_LIBP2P_INTERVAL_SECONDS: "300"
       IAO_TOR_ONION_HOSTNAME_FILE: /var/lib/tor/iao-p2p/hostname
       IAO_LLM_PROVIDERS_CONFIG: /home/iao/.config/iao/llm-providers.json

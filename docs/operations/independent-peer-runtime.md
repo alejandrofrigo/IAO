@@ -1,0 +1,55 @@
+# Independent IAOGPT peer runtime
+
+This is the operator-owned runtime for joining the open libp2p network as an independent IAOGPT peer. It runs the peer daemon directly, keeps its own identity and SQLite/DHT state on a persistent volume, and does not depend on the IAOGPT API, GitHub Actions, Cloudflare, Render, or a shared database.
+
+The Compose file is a convenience, not a Linux requirement. Docker Desktop / Compose can run it on compatible Windows, macOS, or Linux systems. The same daemon can also be run with Python 3.12+ and the repository's `p2p` extra on another compatible environment.
+
+## Operator-controlled opt-in
+
+The runtime defaults to **no federation membership** and **no storage sharing**. Each operator controls their own local consent and resource offer. A peer is admitted only after the two endpoints complete the signed Ed25519 bilateral offer/acceptance exchange. Discovery or a successful TCP dial never grants membership.
+
+Create a local `.env` beside `compose.peer-runtime.yaml` (do not commit it):
+
+```dotenv
+IAO_LIBP2P_CONSENT=true
+IAO_EDGE_ADMISSION_ENABLED=true
+IAO_EDGE_REPLICATION_ENABLED=true
+IAO_EDGE_STORAGE_QUOTA_BYTES=536870912
+IAO_EDGE_STORAGE_OFFER_BYTES=67108864
+IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS=86400
+```
+
+- `IAO_LIBP2P_CONSENT=true` opts this operator into bilateral federation admission.
+- `IAO_EDGE_ADMISSION_ENABLED=true` enables signed, expiring resource offers.
+- `IAO_EDGE_REPLICATION_ENABLED=true` enables the local encrypted shard store and recovery protocol.
+- `IAO_EDGE_STORAGE_QUOTA_BYTES` is the maximum local ciphertext storage managed by this peer.
+- `IAO_EDGE_STORAGE_OFFER_BYTES` is the portion this operator explicitly offers to other admitted peers. Zero means no outbound storage offer.
+- Compute, remote code execution, and private-data access are not granted by a storage offer.
+
+The offered byte count must not exceed the local storage quota. The daemon refreshes signed offers on a bounded schedule and persists retry state locally. A shard-store request is accepted only from a peer with a live bilateral `edge.shard.store` lease. The manifest's own Ed25519 signature is then verified independently, so a peer can replicate data authored by another operator without a global manually maintained signer allowlist.
+
+## Start the independent peer
+
+```sh
+docker compose -f compose.peer-runtime.yaml up -d --build
+docker compose -f compose.peer-runtime.yaml ps
+docker compose -f compose.peer-runtime.yaml logs --tail=100 p2p-node
+```
+
+The node listens on TCP port 4001. For direct public reachability, the operator's network must permit inbound TCP 4001 and forward it to this runtime when behind NAT. A host that cannot accept inbound connections may still make outbound discovery attempts, but it is not counted as a reliably reachable public peer until another operator can connect to it.
+
+The named volume `iaogpt-peer-runtime-state` stores the libp2p identity, application Ed25519 identity, encryption key, admission ledger, durable replication journal, shard database, recovery proofs, and DHT state. Do not copy one operator's volume or private keys to another machine: each independent operator must generate and retain a distinct identity.
+
+To stop the process while preserving identity and data:
+
+```sh
+docker compose -f compose.peer-runtime.yaml down
+```
+
+Do not remove the named volume if the operator intends to resume the same peer identity.
+
+## Evidence and acceptance
+
+A peer runtime is locally healthy when its federation report is fresh and the container health check passes. Federation membership requires a live bilateral admission lease. A replicated shard counts only after the receiving peer has durably stored the ciphertext and returned a signed receipt. Recovery counts only after the source-loss condition was observed, another admitted peer returned the matching shard, and the requester persisted and verified the recovery proof.
+
+A CI run, a container build, a discovered PeerId, a transport connection, or a local test is not proof of two independent operators. The worldwide/permanent federation claim remains false until multiple independently operated runtimes have exchanged signed application messages, replicated data, and passed source-loss recovery over the live network.

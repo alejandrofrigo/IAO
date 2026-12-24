@@ -109,6 +109,31 @@ def test_replica_store_rejects_untrusted_signer_and_bad_ciphertext(tmp_path):
         trusted.store_local_replica(manifest, 0, b"X" * len(shards[0]), local_peer_id=libp2p_peer_id_from_public_key(public))
 
 
+def test_manifest_registry_can_pin_explicit_signer_without_global_trust(tmp_path):
+    _, public, manifest, shards = make_bundle()
+    registry = EdgeShardReplicationRegistry(
+        tmp_path / "admitted-peer", max_bytes=2_000_000, max_shards=100,
+        signer_trust=set(),
+    )
+    local_key = Ed25519PrivateKey.generate()
+    local_peer_id = libp2p_peer_id_from_public_key(
+        local_key.public_key().public_bytes_raw()
+    )
+    stored = registry.store_local_replica(
+        manifest, 0, shards[0], local_peer_id=local_peer_id,
+        expected_signer=public,
+    )
+    assert stored["status"] == "LOCAL_AVAILABLE"
+    assert registry.fetch_local(stored["manifest_id"], 0) == shards[0]
+
+    wrong_key = Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+    with pytest.raises(ValueError, match="SIGNER_NOT_TRUSTED"):
+        registry.store_local_replica(
+            manifest, 1, shards[1], local_peer_id=local_peer_id,
+            expected_signer=wrong_key,
+        )
+
+
 def test_replica_receipt_requires_pinned_node_key():
     node = Ed25519PrivateKey.generate()
     receipt = create_replica_receipt(

@@ -99,11 +99,13 @@ def test_persistent_node_signed_stream_stores_and_recovers_remote_shards(tmp_pat
     capabilities = ["edge.shard.store", "edge.shard.fetch"]
 
     storage_path = tmp_path / "persistent-storage-peer"
+    # No global author-key pin is needed: the admitted sender authorizes
+    # storage while the manifest's own signature authenticates its author.
     storage_registry = EdgeShardReplicationRegistry(
         storage_path,
         max_bytes=2_000_000,
         max_shards=100,
-        signer_trust={author_public},
+        signer_trust=set(),
     )
     sovereign_ledger = SovereignPeerLedger(
         tmp_path / "persistent-storage-peer" / "sovereign-peer-ledger.sqlite3",
