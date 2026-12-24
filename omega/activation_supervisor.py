@@ -7,6 +7,7 @@ quorum coordinator. It never evaluates model output or executes shell text.
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -232,6 +233,10 @@ class ActivationSupervisor:
             target.write_bytes(source.read_bytes())
             os.chmod(target, 0o400)
         os.replace(temporary, slot)
+        for directory, _subdirs, files in os.walk(slot, topdown=False):
+            for filename in files:
+                os.chmod(Path(directory) / filename, 0o400)
+            os.chmod(directory, 0o500)
         return slot
 
     def _write_status(self, state: str, **details: Any) -> None:
@@ -402,11 +407,18 @@ class ActivationSupervisor:
 
 def main() -> None:
     supervisor = ActivationSupervisor()
-    def stop(*_args: Any) -> None:
-        supervisor.stop_requested = True
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
-    supervisor.run_forever()
+    lock_path = supervisor.activation_dir / "supervisor.lock"
+    with lock_path.open("a+") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ActivationRejected("ACTIVATION_SUPERVISOR_ALREADY_RUNNING") from exc
+
+        def stop(*_args: Any) -> None:
+            supervisor.stop_requested = True
+        signal.signal(signal.SIGTERM, stop)
+        signal.signal(signal.SIGINT, stop)
+        supervisor.run_forever()
 
 
 if __name__ == "__main__":
