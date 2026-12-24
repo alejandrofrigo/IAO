@@ -327,8 +327,9 @@ def test_authenticated_libp2p_stream_stores_and_fetches_opaque_shard(tmp_path, m
         b"encrypted peer-to-peer shard" * 100,
         encryption_key=b"Z" * 32, signing_key=remote_key, chunk_bytes=1024,
     )
-    # No out-of-band signer pin is installed: the incoming manifest must
-    # be authenticated by the same Ed25519 key as the bilateral peer ledger.
+    # No out-of-band author-key pin is installed. The admitted sender is
+    # authenticated by the bilateral ledger; the manifest verifies its own
+    # independent author signature.
     registry = EdgeShardReplicationRegistry(
         tmp_path / "replicas", max_bytes=1_000_000, max_shards=100,
         signer_trust=set(),
