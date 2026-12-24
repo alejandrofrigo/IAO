@@ -288,11 +288,16 @@ class ActivationSupervisor:
         started_at = time.time()
         self.child_log = self.log_path.open("ab", buffering=0)
         os.chmod(self.log_path, 0o600)
-        self.child = subprocess.Popen(
-            list(CHILD_COMMAND), cwd=str(root), env=environment,
-            stdin=subprocess.DEVNULL, stdout=self.child_log, stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
+        try:
+            self.child = subprocess.Popen(
+                list(CHILD_COMMAND), cwd=str(root), env=environment,
+                stdin=subprocess.DEVNULL, stdout=self.child_log, stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except Exception:
+            self.child_log.close()
+            self.child_log = None
+            raise
         deadline = time.monotonic() + self.startup_timeout
         while time.monotonic() < deadline:
             if self._health(started_at):
