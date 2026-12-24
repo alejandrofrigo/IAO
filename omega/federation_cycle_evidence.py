@@ -11,7 +11,7 @@ from typing import Any
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-ACK_DOMAIN = b"IAOGPT_REPLICATION_E2E_ACK_V1\\x00"
+ACK_DOMAIN = b"IAOGPT_REPLICATION_E2E_ACK_V1\x00"
 
 
 def _verify_persisted_ack(
