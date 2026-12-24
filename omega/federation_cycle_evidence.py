@@ -20,6 +20,8 @@ def evaluate_federation_cycle_evidence(
     receipt_peers: set[str] = set()
     persistent: set[str] = set()
     recovery_proofs = 0
+    signed_message_peers: set[str] = set()
+    signed_message_count = 0
     if ledger.is_file():
         with sqlite3.connect(ledger) as db:
             db.execute(
@@ -52,6 +54,21 @@ def evaluate_federation_cycle_evidence(
                 ).fetchall()
             }
             persistent = set(active) & admitted & receipt_peers & observed_repeatedly
+            message_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='received_messages'"
+            ).fetchone()
+            if message_table:
+                message_rows = db.execute(
+                    """SELECT sender_peer_id, COUNT(*) FROM received_messages
+                       WHERE received_at<=? AND received_at>=?
+                       GROUP BY sender_peer_id""",
+                    (cycle_timestamp, cycle_timestamp - 24 * 60 * 60),
+                ).fetchall()
+                signed_message_peers = {str(row[0]) for row in message_rows if row[0]}
+                signed_message_count = sum(
+                    int(row[1]) for row in message_rows
+                    if row[0] in active and row[0] in admitted
+                )
             from omega.independent_peer_recovery import count_verified_recovery_proofs
             recovery_proofs = count_verified_recovery_proofs(ledger, now=cycle_timestamp)
 
@@ -74,6 +91,14 @@ def evaluate_federation_cycle_evidence(
             "status": "PASS" if admitted & receipt_peers else "BLOCKED",
             "admitted_peers": len(admitted),
             "peers_with_verified_remote_receipts": len(admitted & receipt_peers),
+        },
+        "signed_inbound_application_messages": {
+            "status": "PASS" if signed_message_peers & set(active) & admitted else "BLOCKED",
+            "verified_messages_in_window": signed_message_count,
+            "active_admitted_senders": len(signed_message_peers & set(active) & admitted),
+            "window_seconds": 24 * 60 * 60,
+            "evidence": "messages accepted by SovereignPeerLedger.verify_message and persisted after signature, admission, capability, expiry, and replay checks",
+            "direction": "inbound_to_this_peer; reciprocal evidence is required to claim bidirectional exchange",
         },
         "remote_replication": {
             "status": "PASS" if remote_replicas else "BLOCKED",
@@ -102,8 +127,10 @@ def evaluate_federation_cycle_evidence(
         "missing_evidence": [name for name, item in gates.items() if item["status"] != "PASS"],
         "evidence_boundary": (
             "Only live connections, unexpired local admissions, persisted verified consent "
-            "receipts, remote replica receipts, and requester-verified signed recovery proofs "
+            "receipts, persisted signed inbound application messages, remote replica receipts, and requester-verified signed recovery proofs "
             "count. A recovery proof binds an independently admitted responder, source peer, "
-            "manifest, shard digest, nonce, signature, and returned bytes."
+            "manifest, shard digest, nonce, signature, and returned bytes. An inbound message "
+            "alone is not a bidirectional exchange; the remote peer must independently attest "
+            "to the reciprocal direction."
         ),
     }
