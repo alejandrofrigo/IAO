@@ -236,7 +236,27 @@ class SovereignPeerLedger:
                 peer_id TEXT PRIMARY KEY, node_id TEXT NOT NULL,
                 public_key TEXT NOT NULL, offer_digest TEXT NOT NULL,
                 capabilities_json TEXT NOT NULL, storage_bytes INTEGER NOT NULL,
-                expires_at INTEGER NOT NULL, status TEXT NOT NULL)""")
+                expires_at INTEGER NOT NULL, status TEXT NOT NULL,
+                local_offer_expires_at INTEGER, remote_offer_expires_at INTEGER)""")
+            # Existing rows keep their previously accepted remote capability
+            # scope. Add the opposite direction without invalidating old ledgers.
+            admission_columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(admissions)")
+            }
+            if "granted_capabilities_json" not in admission_columns:
+                db.execute(
+                    "ALTER TABLE admissions ADD COLUMN granted_capabilities_json "
+                    "TEXT NOT NULL DEFAULT '[]'"
+                )
+            if "local_offer_expires_at" not in admission_columns:
+                db.execute("ALTER TABLE admissions ADD COLUMN local_offer_expires_at INTEGER")
+            if "remote_offer_expires_at" not in admission_columns:
+                db.execute("ALTER TABLE admissions ADD COLUMN remote_offer_expires_at INTEGER")
+            # Legacy single-direction leases remain bounded until both sides renew.
+            db.execute("UPDATE admissions SET local_offer_expires_at=expires_at "
+                       "WHERE local_offer_expires_at IS NULL")
+            db.execute("UPDATE admissions SET remote_offer_expires_at=expires_at "
+                       "WHERE remote_offer_expires_at IS NULL")
             db.execute("""CREATE TABLE IF NOT EXISTS received_messages (
                 sender_peer_id TEXT NOT NULL, message_id TEXT NOT NULL,
                 sequence INTEGER NOT NULL, nonce TEXT NOT NULL,
@@ -264,19 +284,28 @@ class SovereignPeerLedger:
             raise ValueError("SOVEREIGN_LOCAL_PEER_BINDING_INVALID")
         remote = verified["acceptance"]
         digest = hashlib.sha256(canonical(offer)).hexdigest()
+        accepted = verified["acceptance"]["accepted_capabilities"]
         with closing(self._connect()) as db, db:
-            db.execute("""INSERT INTO admissions VALUES (?, ?, ?, ?, ?, ?, ?, 'ADMITTED_SCOPED')
-                ON CONFLICT(peer_id) DO UPDATE SET node_id=excluded.node_id,
-                public_key=excluded.public_key, offer_digest=excluded.offer_digest,
-                capabilities_json=excluded.capabilities_json,
-                storage_bytes=excluded.storage_bytes, expires_at=excluded.expires_at,
+            db.execute("""INSERT INTO admissions
+                (peer_id, node_id, public_key, offer_digest, capabilities_json,
+                 storage_bytes, expires_at, status, granted_capabilities_json,
+                 local_offer_expires_at, remote_offer_expires_at)
+                VALUES (?, ?, ?, ?, '[]', 0, ?, 'ADMITTED_SCOPED', ?, ?, ?)
+                ON CONFLICT(peer_id) DO UPDATE SET
+                node_id=excluded.node_id, public_key=excluded.public_key,
+                offer_digest=excluded.offer_digest,
+                granted_capabilities_json=excluded.granted_capabilities_json,
+                local_offer_expires_at=excluded.local_offer_expires_at,
+                expires_at=MIN(excluded.local_offer_expires_at,
+                               admissions.remote_offer_expires_at),
                 status='ADMITTED_SCOPED'""",
                 (remote_peer_id, remote["responder_node_id"], remote["responder_public_key"],
-                 digest, json.dumps(verified["acceptance"]["accepted_capabilities"]), verified["storage_bytes"],
-                 verified["expires_at"]))
+                 digest, verified["expires_at"], json.dumps(accepted),
+                 verified["expires_at"], verified["expires_at"]))
         return {"peer_id": remote_peer_id, "node_id": remote["responder_node_id"],
-                "status": "ADMITTED_SCOPED", "capabilities": verified["acceptance"]["accepted_capabilities"],
-                "storage_bytes": verified["storage_bytes"], "expires_at": verified["expires_at"]}
+                "status": "ADMITTED_SCOPED", "capabilities": accepted,
+                "granted_capabilities": accepted, "storage_bytes": verified["storage_bytes"],
+                "expires_at": verified["expires_at"]}
 
     def admit_remote_offer(self, offer: dict[str, Any], acceptance: dict[str, Any], *,
                            local_peer_id: str, remote_peer_id: str,
@@ -289,18 +318,27 @@ class SovereignPeerLedger:
             raise ValueError("SOVEREIGN_REMOTE_PEER_BINDING_INVALID")
         offered = verified["offer"]
         digest = hashlib.sha256(canonical(offer)).hexdigest()
+        accepted = verified["acceptance"]["accepted_capabilities"]
         with closing(self._connect()) as db, db:
-            db.execute("""INSERT INTO admissions VALUES (?, ?, ?, ?, ?, ?, ?, 'ADMITTED_SCOPED')
-                ON CONFLICT(peer_id) DO UPDATE SET node_id=excluded.node_id,
-                public_key=excluded.public_key, offer_digest=excluded.offer_digest,
+            db.execute("""INSERT INTO admissions
+                (peer_id, node_id, public_key, offer_digest, capabilities_json,
+                 storage_bytes, expires_at, status, granted_capabilities_json,
+                 local_offer_expires_at, remote_offer_expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'ADMITTED_SCOPED', '[]', ?, ?)
+                ON CONFLICT(peer_id) DO UPDATE SET
+                node_id=excluded.node_id, public_key=excluded.public_key,
+                offer_digest=excluded.offer_digest,
                 capabilities_json=excluded.capabilities_json,
-                storage_bytes=excluded.storage_bytes, expires_at=excluded.expires_at,
+                storage_bytes=excluded.storage_bytes,
+                remote_offer_expires_at=excluded.remote_offer_expires_at,
+                expires_at=MIN(admissions.local_offer_expires_at,
+                               excluded.remote_offer_expires_at),
                 status='ADMITTED_SCOPED'""",
                 (remote_peer_id, offered["sender_node_id"], offered["sender_public_key"],
-                 digest, json.dumps(verified["acceptance"]["accepted_capabilities"]), verified["storage_bytes"],
-                 verified["expires_at"]))
+                 digest, json.dumps(accepted), verified["storage_bytes"],
+                 verified["expires_at"], verified["expires_at"], verified["expires_at"]))
         return {"peer_id": remote_peer_id, "node_id": offered["sender_node_id"],
-                "status": "ADMITTED_SCOPED", "capabilities": verified["acceptance"]["accepted_capabilities"],
+                "status": "ADMITTED_SCOPED", "capabilities": accepted,
                 "storage_bytes": verified["storage_bytes"], "expires_at": verified["expires_at"]}
 
     def record_verified_receipt(self, receipt: dict[str, Any], *,
@@ -383,7 +421,33 @@ class SovereignPeerLedger:
             raise ValueError("SOVEREIGN_PEER_CAPABILITY_NOT_ADMITTED")
         return {"peer_id": peer_id, "node_id": row["node_id"],
                 "public_key": row["public_key"], "capabilities": capabilities,
+                "granted_capabilities": json.loads(row["granted_capabilities_json"] or "[]"),
                 "storage_bytes": row["storage_bytes"], "expires_at": row["expires_at"]}
+
+    def require_peer_granted(self, peer_id: str, capability: str, *,
+                             now: int | None = None,
+                             expected_public_key: str | None = None) -> dict[str, Any]:
+        """Check a capability this node offered and the remote peer signed as accepted."""
+        current = int(time.time()) if now is None else int(now)
+        if not isinstance(peer_id, str) or not _ID.fullmatch(peer_id):
+            raise ValueError("SOVEREIGN_PEER_ID_INVALID")
+        if not isinstance(capability, str) or not _CAP.fullmatch(capability):
+            raise ValueError("SOVEREIGN_CAPABILITY_SCOPE_INVALID")
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT * FROM admissions WHERE peer_id=?",
+                             (peer_id,)).fetchone()
+        if (row is None or row["status"] != "ADMITTED_SCOPED"
+                or row["expires_at"] <= current):
+            raise ValueError("SOVEREIGN_PEER_NOT_ADMITTED")
+        if (expected_public_key is not None
+                and row["public_key"] != expected_public_key):
+            raise ValueError("SOVEREIGN_PEER_IDENTITY_MISMATCH")
+        granted = json.loads(row["granted_capabilities_json"] or "[]")
+        if capability not in granted:
+            raise ValueError("SOVEREIGN_LOCAL_CAPABILITY_NOT_GRANTED_TO_PEER")
+        return {"peer_id": peer_id, "node_id": row["node_id"],
+                "public_key": row["public_key"], "granted_capabilities": granted,
+                "expires_at": row["expires_at"]}
 
     def verify_message(self, message: Any, *, local_peer_id: str,
                        now: int | None = None) -> dict[str, Any]:
