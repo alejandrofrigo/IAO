@@ -592,26 +592,31 @@ async def _run():
                 # All application trust and capability exchange still happens
                 # over the signed IAOGPT protocol below.
                 discovered = {}
+                routing_peer_map = {}
                 for bucket in discovery_dht.routing_table.buckets:
                     for peer_id in bucket.peer_ids():
-                        if len(discovered) >= discovery_scan_budget:
-                            break
-                        record = _peer_record(peer_id, host.get_peerstore().addrs(peer_id))
-                        if record:
-                            # Retain all syntactically valid peer-bound
-                            # multiaddrs. The dialer selects available transports;
-                            # the signed IAOGPT handshake, not address type, is
-                            # the trust boundary.
-                            record["multiaddrs"] = [
-                                address for address in record["multiaddrs"]
-                                if is_public_dialable_multiaddr(
-                                    address, expected_peer_id=record["peer_id"],
-                                )
-                            ]
-                            if record["multiaddrs"]:
-                                discovered[record["peer_id"]] = (peer_id, record)
-                    if len(discovered) >= discovery_scan_budget:
-                        break
+                        routing_peer_map[str(peer_id)] = peer_id
+                routing_peer_ids = sorted(routing_peer_map)
+                discovery_scan_result = growth_controller.select_peer_ids(
+                    routing_peer_ids, discovery_scan_budget,
+                )
+                for peer_key in discovery_scan_result["peer_ids"]:
+                    peer_id = routing_peer_map[peer_key]
+                    record = _peer_record(
+                        peer_id, host.get_peerstore().addrs(peer_id),
+                    )
+                    if record:
+                        # Retain all syntactically valid peer-bound multiaddrs.
+                        # The dialer selects available transports; the signed
+                        # IAOGPT handshake, not address type, is the trust boundary.
+                        record["multiaddrs"] = [
+                            address for address in record["multiaddrs"]
+                            if is_public_dialable_multiaddr(
+                                address, expected_peer_id=record["peer_id"],
+                            )
+                        ]
+                        if record["multiaddrs"]:
+                            discovered[record["peer_id"]] = (peer_id, record)
                 discovery_records = [item[1] for item in discovered.values()]
                 persist_discovered_peers(discovery_records, state_dir=p2p_state)
                 # Keep transport connectivity active for a rotating, resource-
@@ -1414,6 +1419,7 @@ async def _run():
                     "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
                     "growth_control": {
                         **growth_discovery_plan,
+                        "candidate_scan": discovery_scan_result,
                         "candidate_records_observed_this_cycle": len(discovery_records),
                         "cycle_result": growth_control_result,
                     },
