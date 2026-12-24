@@ -882,6 +882,8 @@ async def _run():
                 }
                 replication_heartbeats_enqueued = 0
                 replication_heartbeat_failures = 0
+                memory_queue_cycle = {"enabled": False, "events_queued": 0,
+                                      "peers_attempted": 0, "status": "DISABLED"}
                 if CONSENT:
                     eligible_replication_peers = {
                         peer_text: discovered[peer_text][0]
@@ -891,8 +893,6 @@ async def _run():
                     }
                     # Federated brain-event metadata is shared only when both
                     # local operators explicitly enable the memory-sync capability.
-                    memory_queue_cycle = {"enabled": False, "events_queued": 0,
-                                          "peers_attempted": 0, "status": "DISABLED"}
                     if MEMORY_SYNC_OPT_IN:
                         try:
                             memory_queue_cycle = await queue_memory_events(
@@ -1257,6 +1257,8 @@ async def _run():
                         "transport": "/iao/federation/replication/1.0.0",
                         "queue": memory_queue_cycle,
                         "consume": memory_consume_cycle,
+                        "queued_this_cycle": memory_queue_cycle.get("events_queued", 0),
+                        "received_this_cycle": memory_consume_cycle.get("received", 0),
                         "totals": memory_status,
                         "merge_policy": "REMOTE_EVENTS_STORED_SEPARATELY_NOT_AUTO_MERGED_OR_EXECUTED",
                     },

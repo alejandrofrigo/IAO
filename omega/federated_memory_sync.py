@@ -183,6 +183,9 @@ def consume_memory_events(
             payload = decoded.get("payload") if isinstance(decoded, dict) else None
             if not isinstance(payload, dict) or payload.get("kind") != MEMORY_EVENT_KIND:
                 result["ignored"] += 1
+                with closing(_db(journal_path)) as db, db:
+                    db.execute("UPDATE replication_inbox SET consumed_at=? WHERE event_id=?",
+                               (current, row["event_id"]))
                 continue
             required = {"schema", "kind", "origin_node_id", "origin_peer_id",
                         "event", "event_digest"}
@@ -263,7 +266,7 @@ def build_federation_mesh_cycle(report: dict[str, Any]) -> dict[str, Any]:
         return "PASS" if isinstance(value, dict) and value.get("status") == "PASS" else "BLOCKED"
     stages = {
         "discovery_and_bilateral_admission": {
-            "status": "PASS" if int(admission.get("admissions_completed_this_cycle", 0)) > 0 else "WAITING_FOR_CONSENTED_PEERS",
+            "status": "PASS" if gate("signed_bilateral_consent") == "PASS" else "WAITING_FOR_CONSENTED_PEERS",
             "admissions_this_cycle": int(admission.get("admissions_completed_this_cycle", 0)),
             "discovery_is_membership": False,
         },
@@ -273,8 +276,9 @@ def build_federation_mesh_cycle(report: dict[str, Any]) -> dict[str, Any]:
             "signed_messages_this_cycle": int(transport.get("signed_application_receipts_verified_this_cycle", 0)),
         },
         "federated_memory_sync": {
-            "status": "PASS" if int(memory.get("received_this_cycle", 0)) > 0
-                and int(memory.get("queued_this_cycle", 0)) > 0 else "WAITING_FOR_BIDIRECTIONAL_MEMORY_EVENTS",
+            "status": "PASS" if int(memory.get("totals", {}).get("events_exported", 0)) > 0
+                and int(memory.get("totals", {}).get("events_received", 0)) > 0
+                else "WAITING_FOR_BIDIRECTIONAL_MEMORY_EVENTS",
             "queued_this_cycle": int(memory.get("queued_this_cycle", 0)),
             "received_this_cycle": int(memory.get("received_this_cycle", 0)),
         },
