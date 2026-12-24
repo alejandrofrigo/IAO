@@ -145,7 +145,8 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
                                   ledger: Any, capabilities: list[str],
                                   *, consent: bool = False,
-                                  task_executor: Any | None = None):
+                                  task_executor: Any | None = None,
+                                  bridge_runtime: Any | None = None):
     """Registerable inbound handler for bilateral admission and signed messages."""
     from omega.libp2p_federation import (
         _canonical, _hello, _node_identity, _peer_text, _read_frame,
@@ -228,6 +229,30 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
             with trio.fail_after(12):
                 message = await _read_frame(stream)
             if message.get("type") == "sovereign.close":
+                return
+            if message.get("type") == "sovereign.bridged.application.message":
+                if bridge_runtime is None:
+                    raise ValueError("SOVEREIGN_PEER_BRIDGE_RUNTIME_DISABLED")
+                bridged = bridge_runtime.dispatch(
+                    remote_peer, bytes.fromhex(remote["public_key"]),
+                    message.get("message"), ledger=ledger,
+                )
+                result = bridged.get("result", {})
+                receipt_body = {
+                    "type": "sovereign.bridged.application.receipt",
+                    "message_id": result.get("message_id"),
+                    "payload_sha256": result.get("payload_sha256"),
+                    "plan_digest": bridged.get("bridge_plan_digest"),
+                    "sender_peer_id": remote_peer,
+                    "recipient_peer_id": local_peer,
+                    "received_at": int(time.time()),
+                    "nonce": secrets.token_hex(32),
+                }
+                await _write_frame(stream, {
+                    **receipt_body, "signature": key.sign(
+                        b"IAOGPT_BRIDGED_MESSAGE_RECEIPT_V1\\x00" + _canonical(receipt_body)
+                    ).hex(),
+                })
                 return
             if message.get("type") == "sovereign.remote.task":
                 if task_executor is None:
@@ -413,12 +438,13 @@ async def send_remote_task(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 
 def register_sovereign_protocol(host: Any, key: Ed25519PrivateKey, ledger: Any,
                                capabilities: list[str], *, consent: bool = False,
-                               task_executor: Any | None = None) -> None:
-    """Attach admission, signed messaging, and optional opted-in task execution."""
+                               task_executor: Any | None = None,
+                               bridge_runtime: Any | None = None) -> None:
+    """Attach admission, signed messaging, and optional local bridge dispatch."""
     host.set_stream_handler(
         SOVEREIGN_PROTOCOL_ID,
         make_sovereign_stream_handler(
             host, key, ledger, capabilities, consent=consent,
-            task_executor=task_executor,
+            task_executor=task_executor, bridge_runtime=bridge_runtime,
         ),
     )
