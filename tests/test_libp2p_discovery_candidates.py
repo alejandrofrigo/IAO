@@ -24,6 +24,21 @@ def test_tcp_candidate_addresses_rejects_untrusted_shapes_and_duplicates():
     ]) == ["/ip4/1.2.3.4/tcp/4001/p2p/peer"]
 
 
+def test_tcp_candidate_addresses_binds_peerstore_tcp_address_to_routing_peer_id():
+    peer_id = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
+    address = "/ip4/203.0.113.7/tcp/4001"
+    assert tcp_candidate_addresses([address], peer_id=peer_id) == [
+        address + "/p2p/" + peer_id
+    ]
+
+
+def test_tcp_candidate_addresses_rejects_a_conflicting_embedded_peer_id():
+    peer_id = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
+    assert tcp_candidate_addresses([
+        "/ip4/203.0.113.7/tcp/4001/p2p/QmWrongPeerId"
+    ], peer_id=peer_id) == []
+
+
 def test_transport_classifier_distinguishes_advertised_transport_families():
     from omega.libp2p_discovery import classify_multiaddr_transport
 
