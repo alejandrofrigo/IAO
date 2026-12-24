@@ -8,7 +8,12 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $Launcher = Get-Command py -ErrorAction SilentlyContinue
-if ($Launcher) { $PythonCommand = "py"; $PythonArgs = @("-3.12") }
+if ($Launcher) {
+    $PythonCommand = "py"
+    $PythonArgs = @("-3.12")
+    & $PythonCommand @PythonArgs -c "import sys; raise SystemExit(0 if sys.version_info[:2] == (3,12) else 2)"
+    if ($LASTEXITCODE -ne 0) { $PythonArgs = @("-3.13") }
+}
 else {
     $Launcher = Get-Command python -ErrorAction SilentlyContinue
     if (-not $Launcher) { throw "Python 3.12+ is required. Install it from python.org." }
