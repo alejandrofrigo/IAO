@@ -287,6 +287,9 @@ services:
       IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS: "${IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS:-86400}"
       IAO_LIBP2P_INTERVAL_SECONDS: "300"
       IAO_TOR_ONION_HOSTNAME_FILE: /var/lib/tor/iao-p2p/hostname
+      IAO_NETWORK_DISCOVERY_CONFIG: /app/config/network-discovery.json
+      IAO_TOR_SOCKS_HOST: peer-tor
+      IAO_TOR_SOCKS_PORT: "9050"
       IAO_LLM_PROVIDERS_CONFIG: /home/iao/.config/iao/llm-providers.json
     ports:
       - "4001:4001"
