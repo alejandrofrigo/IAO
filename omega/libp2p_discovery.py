@@ -5,6 +5,7 @@ code, grants capabilities, or enrolls peers into the HTTP federation.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import stat
@@ -277,9 +278,60 @@ def tcp_candidate_addresses(
             continue
         if candidate not in result:
             result.append(candidate)
-        if len(result) >= 4:
-            break
-    return result
+    return sorted(result, key=_tcp_candidate_priority)[:4]
+
+
+def _tcp_candidate_priority(address: str) -> int:
+    """Prefer globally routable IPs, then DNS routes, over local-only addresses."""
+    parts = address.strip("/").split("/")
+    for protocol in ("ip4", "ip6", "dns4", "dns6", "dns"):
+        if protocol not in parts:
+            continue
+        host = parts[parts.index(protocol) + 1]
+        if protocol.startswith("dns"):
+            return 1
+        try:
+            parsed = ipaddress.ip_address(host)
+        except ValueError:
+            return 2
+        return 0 if parsed.is_global else 2
+    return 2
+
+
+def select_tcp_probe_candidates(
+    peers: Any, *, limit: int = 32
+) -> list[tuple[str, str]]:
+    """Select one TCP route per PeerID before spending the budget on alternatives."""
+    if not isinstance(peers, (list, tuple)) or not isinstance(limit, int) or isinstance(limit, bool):
+        return []
+    budget = min(max(limit, 0), 32)
+    if budget == 0:
+        return []
+    routes: list[tuple[str, list[str]]] = []
+    seen_peers: set[str] = set()
+    for record in peers[:peer_capacity()]:
+        if not isinstance(record, dict):
+            continue
+        peer_id = record.get("peer_id")
+        if not isinstance(peer_id, str) or peer_id in seen_peers:
+            continue
+        seen_peers.add(peer_id)
+        addresses = tcp_candidate_addresses(record.get("multiaddrs"), peer_id=peer_id)
+        if addresses:
+            routes.append((peer_id, addresses))
+    selected: list[tuple[str, str]] = [
+        (peer_id, addresses[0]) for peer_id, addresses in routes
+    ][:budget]
+    if len(selected) < budget:
+        for address_index in range(1, 4):
+            for peer_id, addresses in routes:
+                if len(selected) >= budget:
+                    break
+                if len(addresses) > address_index:
+                    selected.append((peer_id, addresses[address_index]))
+            if len(selected) >= budget:
+                break
+    return selected
 
 
 
@@ -510,13 +562,12 @@ async def discover_peers(
                                                       "transport": family})
                             if family != "tcp":
                                 unsupported_transports += 1
-                        for candidate in tcp_addrs:
-                            candidates.append((peer_id, candidate))
-                            if len(candidates) >= 32:
-                                break
-                        if len(candidates) >= 32:
-                            break
 
+                    # Spread the bounded probe budget across distinct identities
+                    # before trying additional routes for peers already sampled.
+                    candidates = select_tcp_probe_candidates(
+                        list(discovered.values()), limit=32
+                    )
                     semaphore = trio.Semaphore(8)
 
                     async def probe_peer(peer_id: str, candidate: str) -> None:
@@ -564,6 +615,9 @@ async def discover_peers(
         "routing_peers_discovered": len(discovered),
         "connection_probe_attempted": len(candidates) if connected else 0,
         "authenticated_connections": len(verified_connections) if connected else 0,
+        "authenticated_unique_peers": len({
+            item["peer_id"] for item in verified_connections
+        }) if connected else 0,
         "connection_probe_failures": connection_failures if connected else 0,
         "unsupported_transport_addresses": unsupported_transports if connected else 0,
         "transport_address_counts": transport_address_counts,
