@@ -1,0 +1,239 @@
+"""Capability-driven public resource discovery for sovereign IAO.
+
+This scout searches independent public software registries for resources relevant
+to declared IAO capability gaps. Search results are untrusted leads: this module
+never installs, imports, executes, deploys, enrolls, or grants permissions.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Protocol
+from urllib.parse import urlencode
+
+MAX_RESULTS_PER_QUERY = 10
+MAX_RESOURCES = 5000
+DEFAULT_NEEDS = (
+    {"capability": "p2p_transport", "query": "libp2p peer to peer networking"},
+    {"capability": "distributed_storage", "query": "IPFS content addressed distributed storage"},
+    {"capability": "volunteer_compute", "query": "BOINC volunteer distributed computing"},
+    {"capability": "browser_transport", "query": "WebRTC browser peer to peer data channels"},
+    {"capability": "open_model_runtime", "query": "open source local LLM inference runtime"},
+)
+_LOCK = threading.RLock()
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _fetch_json(url: str) -> Any:
+    # Reuse IAO's pinned-DNS, public-address, TLS and no-redirect transport.
+    from omega.federation_transport import fetch_public_json
+    return fetch_public_json(url, timeout=12, max_bytes=1_000_000)
+
+
+def _license(value: Any) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()[:80]
+    if isinstance(value, dict):
+        candidate = value.get("spdx_id") or value.get("key") or value.get("name")
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()[:80]
+    return None
+
+
+class Registry(Protocol):
+    name: str
+    def search(self, query: str) -> list[dict[str, Any]]: ...
+
+
+class GitHubRegistry:
+    name = "github"
+    def search(self, query: str) -> list[dict[str, Any]]:
+        url = "https://api.github.com/search/repositories?" + urlencode({
+            "q": query, "sort": "updated", "per_page": MAX_RESULTS_PER_QUERY,
+        })
+        payload = _fetch_json(url)
+        rows = payload.get("items", []) if isinstance(payload, dict) else []
+        return [self._normalize(row) for row in rows[:MAX_RESULTS_PER_QUERY]
+                if isinstance(row, dict)]
+
+    @staticmethod
+    def _normalize(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "project": row.get("full_name"), "url": row.get("html_url"),
+            "description": row.get("description"), "license": _license(row.get("license")),
+            "updated_at": row.get("updated_at"), "stars": row.get("stargazers_count"),
+            "topics": row.get("topics", []),
+        }
+
+
+class CodebergRegistry:
+    name = "codeberg"
+    def search(self, query: str) -> list[dict[str, Any]]:
+        url = "https://codeberg.org/api/v1/repos/search?" + urlencode({
+            "q": query, "limit": MAX_RESULTS_PER_QUERY,
+        })
+        payload = _fetch_json(url)
+        rows = payload.get("data", []) if isinstance(payload, dict) else []
+        return [self._normalize(row) for row in rows[:MAX_RESULTS_PER_QUERY]
+                if isinstance(row, dict)]
+
+    @staticmethod
+    def _normalize(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "project": row.get("full_name"), "url": row.get("html_url"),
+            "description": row.get("description"), "license": _license(row.get("license")),
+            "updated_at": row.get("updated_at"), "stars": row.get("stars_count"),
+            "topics": row.get("topics", []),
+        }
+
+
+class GitLabRegistry:
+    name = "gitlab"
+    def search(self, query: str) -> list[dict[str, Any]]:
+        url = "https://gitlab.com/api/v4/projects?" + urlencode({
+            "search": query, "simple": "true", "order_by": "last_activity_at",
+            "per_page": MAX_RESULTS_PER_QUERY,
+        })
+        payload = _fetch_json(url)
+        rows = payload if isinstance(payload, list) else []
+        return [self._normalize(row) for row in rows[:MAX_RESULTS_PER_QUERY]
+                if isinstance(row, dict)]
+
+    @staticmethod
+    def _normalize(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "project": row.get("path_with_namespace"), "url": row.get("web_url"),
+            "description": row.get("description"), "license": _license(row.get("license")),
+            "updated_at": row.get("last_activity_at"), "stars": row.get("star_count"),
+            "topics": row.get("topics", []),
+        }
+
+
+class ResourceScout:
+    """Persist bounded, provenance-bearing discovery records without activating them."""
+    def __init__(self, state_dir: str | Path, registries: list[Registry] | None = None):
+        self.state_dir = Path(state_dir)
+        self.registry_path = self.state_dir / "resources.json"
+        self.events_path = self.state_dir / "resource-events.jsonl"
+        self.registries = registries or [
+            GitHubRegistry(), CodebergRegistry(), GitLabRegistry(),
+        ]
+
+    def _load(self) -> dict[str, Any]:
+        if self.registry_path.is_symlink():
+            raise RuntimeError("RESOURCE_REGISTRY_SYMLINK_REFUSED")
+        if not self.registry_path.exists():
+            return {"schema": "iao.public-resources.v1", "resources": {}}
+        value = json.loads(self.registry_path.read_text(encoding="utf-8"))
+        if (not isinstance(value, dict)
+                or value.get("schema") != "iao.public-resources.v1"
+                or not isinstance(value.get("resources"), dict)
+                or len(value["resources"]) > MAX_RESOURCES):
+            raise RuntimeError("RESOURCE_REGISTRY_INVALID")
+        return value
+
+    def _save(self, value: dict[str, Any]) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.state_dir, 0o700)
+        temporary = self.registry_path.with_suffix(".json.tmp")
+        fd = os.open(temporary, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+        try:
+            os.write(fd, (json.dumps(value, sort_keys=True, ensure_ascii=False) + "\n").encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(temporary, self.registry_path)
+
+    def _event(self, event: str, **fields: Any) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        record = {"timestamp": _now(), "event": event, **fields}
+        fd = os.open(self.events_path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
+        try:
+            os.write(fd, (json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n").encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def run_cycle(self, needs: tuple[dict[str, str], ...] = DEFAULT_NEEDS) -> dict[str, Any]:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        with _LOCK:
+            registry = self._load()
+            resources = registry["resources"]
+            totals = {"status": "COMPLETED", "registries": 0, "queries": 0,
+                      "results": 0, "added": 0, "refreshed": 0, "errors": 0}
+            for source in self.registries:
+                totals["registries"] += 1
+                for need in needs:
+                    totals["queries"] += 1
+                    try:
+                        found = source.search(need["query"])
+                        if not isinstance(found, list):
+                            raise TypeError("REGISTRY_RESULT_MUST_BE_LIST")
+                        for raw in found[:MAX_RESULTS_PER_QUERY]:
+                            if not isinstance(raw, dict):
+                                continue
+                            url, project = raw.get("url"), raw.get("project")
+                            if (not isinstance(url, str) or not url.startswith("https://")
+                                    or not isinstance(project, str) or not project.strip()):
+                                continue
+                            resource_id = hashlib.sha256(
+                                (source.name + "\0" + url).encode()
+                            ).hexdigest()
+                            evidence = {
+                                "registry": source.name, "project": project[:240],
+                                "url": url[:2048], "description": (
+                                    raw.get("description")[:2000]
+                                    if isinstance(raw.get("description"), str) else None
+                                ),
+                                "license": _license(raw.get("license")),
+                                "updated_at": raw.get("updated_at"),
+                                "stars": raw.get("stars") if isinstance(raw.get("stars"), int) else None,
+                                "topics": [x[:80] for x in raw.get("topics", [])[:32]
+                                           if isinstance(x, str)] if isinstance(raw.get("topics"), list) else [],
+                            }
+                            digest = hashlib.sha256(
+                                json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode()
+                            ).hexdigest()
+                            previous = resources.get(resource_id)
+                            record = {
+                                "resource_id": resource_id,
+                                "capability_need": need["capability"],
+                                **evidence,
+                                "metadata_sha256": digest,
+                                "first_seen": previous.get("first_seen", _now()) if previous else _now(),
+                                "last_seen": _now(),
+                                "observations": min(1_000_000, int(previous.get("observations", 0)) + 1) if previous else 1,
+                                "status": "DISCOVERED_REVIEW_REQUIRED",
+                                "license_review": "REQUIRED" if evidence["license"] else "UNKNOWN",
+                                "provenance_verified": False,
+                                "installed": False,
+                                "executed": False,
+                                "deployed": False,
+                                "permissions_granted": [],
+                            }
+                            # A new observation never upgrades trust or activation state.
+                            resources[resource_id] = record
+                            totals["results"] += 1
+                            totals["refreshed" if previous else "added"] += 1
+                    except Exception as exc:
+                        totals["errors"] += 1
+                        self._event("REGISTRY_QUERY_FAILED", registry=source.name,
+                                    capability=need["capability"], error_type=type(exc).__name__)
+            if len(resources) > MAX_RESOURCES:
+                ordered = sorted(resources.values(), key=lambda item: item.get("last_seen", ""),
+                                 reverse=True)[:MAX_RESOURCES]
+                resources = {item["resource_id"]: item for item in ordered}
+                registry["resources"] = resources
+            registry["updated_at"] = _now()
+            self._save(registry)
+            totals["inventory_size"] = len(resources)
+            totals["activation_boundary"] = "DISCOVERY_ONLY_REVIEW_REQUIRED_NO_INSTALL_EXECUTION_OR_DEPLOYMENT"
+            self._event("RESOURCE_SCOUT_CYCLE_COMPLETED", **totals)
+            return totals
