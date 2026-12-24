@@ -1,4 +1,7 @@
+from types import SimpleNamespace
+
 from omega.libp2p_nat_traversal import (
+    NATTraversalRuntime,
     MAX_AUTONAT_SERVERS_PER_CYCLE,
     RELAY_DATA_BYTES,
     RELAY_DURATION_SECONDS,
@@ -25,3 +28,35 @@ def test_relay_contribution_has_bounded_resources():
 
 def test_autonat_requires_four_independent_verdict_sources():
     assert MAX_AUTONAT_SERVERS_PER_CYCLE == 4
+
+
+
+def test_nat_report_counts_actual_relay_reservations_without_granting_membership():
+    class FakeAutoNAT:
+        @staticmethod
+        def get_status():
+            from libp2p.host.autonat import AutoNATStatus
+
+            return AutoNATStatus.UNKNOWN
+
+    class FakeDiscovery:
+        @staticmethod
+        def get_relays():
+            return ["peer-a", "peer-b"]
+
+        @staticmethod
+        def get_relay_info(peer_id):
+            return SimpleNamespace(has_reservation=peer_id == "peer-a")
+
+    runtime = NATTraversalRuntime(
+        autonat=FakeAutoNAT(),
+        relay_protocol=object(),
+        relay_transport=SimpleNamespace(discovery=FakeDiscovery()),
+        dcutr=object(),
+        allow_hop=False,
+    )
+    report = runtime.report()
+    assert report["relay_candidates_known"] == 2
+    assert report["active_relay_reservations"] == 1
+    assert report["circuit_relay_hop_enabled"] is False
+    assert report["membership_granted_by_connectivity"] is False
