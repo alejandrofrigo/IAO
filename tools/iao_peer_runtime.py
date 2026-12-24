@@ -28,24 +28,30 @@ def _module_available(name: str) -> bool:
         return False
 
 
-def _port_available(port: int) -> bool:
+def _port_available(port: int, sock_type: int = socket.SOCK_STREAM) -> bool:
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        with socket.socket(socket.AF_INET, sock_type) as listener:
+            if sock_type == socket.SOCK_STREAM:
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind(("0.0.0.0", port))
         return True
     except OSError:
         return False
 
 
-def preflight(state_dir: str | Path, port: int) -> dict[str, Any]:
+def preflight(
+    state_dir: str | Path, port: int, websocket_port: int | None = None,
+) -> dict[str, Any]:
     """Check local runtime prerequisites without claiming external reachability."""
+    ws_port = port + 1 if websocket_port is None and isinstance(port, int) else websocket_port
     checks: dict[str, Any] = {
         "python": sys.version_info >= (3, 12),
         "dependencies": {name: _module_available(name) for name in REQUIRED_MODULES},
         "state_directory": False,
         "state_write_read": False,
         "listen_port_available": False,
+        "quic_udp_port_available": False,
+        "websocket_port_available": False,
     }
     state = Path(state_dir).expanduser()
     if state.is_symlink():
@@ -76,16 +82,25 @@ def preflight(state_dir: str | Path, port: int) -> dict[str, Any]:
         checks["port_error"] = "LISTEN_PORT_INVALID"
     else:
         checks["listen_port_available"] = _port_available(port)
+        checks["quic_udp_port_available"] = _port_available(port, socket.SOCK_DGRAM)
+    if (isinstance(ws_port, bool) or not isinstance(ws_port, int)
+            or not 1024 <= ws_port <= 65535 or ws_port == port):
+        checks["websocket_port_error"] = "WEBSOCKET_LISTEN_PORT_INVALID"
+    else:
+        checks["websocket_port_available"] = _port_available(ws_port)
     dependencies_ok = all(checks["dependencies"].values())
     checks["ready"] = bool(
         checks["python"] and dependencies_ok and checks["state_directory"]
         and checks["state_write_read"] and checks["listen_port_available"]
+        and checks["quic_udp_port_available"] and checks["websocket_port_available"]
     )
     return {
         "schema": "IAOGPT_INDEPENDENT_PEER_PREFLIGHT_V1",
         "status": "READY_TO_START" if checks["ready"] else "BLOCKED_LOCAL_PREREQUISITES",
         "state_directory": str(state.resolve()),
         "listen_port": port,
+        "quic_udp_port": port,
+        "websocket_port": ws_port,
         "checks": checks,
         "public_reachability": "NOT_VERIFIED",
         "federation_membership": "NOT_ESTABLISHED",
@@ -107,6 +122,10 @@ def main() -> int:
     )
     parser.add_argument("--port", type=int, default=int(os.environ.get("IAO_LIBP2P_PORT", "4001")))
     parser.add_argument(
+        "--websocket-port", type=int,
+        default=int(os.environ.get("IAO_LIBP2P_WEBSOCKET_PORT", "4002")),
+    )
+    parser.add_argument(
         "--run", action="store_true",
         help="start the persistent peer after a successful local preflight",
     )
@@ -117,7 +136,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.run and not args.consent:
         parser.error("--run requires --consent; no remote peer is enrolled unilaterally")
-    report = preflight(args.state_dir, args.port)
+    report = preflight(args.state_dir, args.port, args.websocket_port)
     print(json.dumps(report, sort_keys=True, indent=2))
     if not report["checks"]["ready"]:
         return 2
@@ -126,6 +145,7 @@ def main() -> int:
     os.environ["IAO_STATE_DIR"] = str(Path(args.state_dir).expanduser().resolve())
     os.environ["OMEGA_STATE_DIR"] = os.environ["IAO_STATE_DIR"]
     os.environ["IAO_LIBP2P_PORT"] = str(args.port)
+    os.environ["IAO_LIBP2P_WEBSOCKET_PORT"] = str(args.websocket_port)
     os.environ["IAO_LIBP2P_CONSENT"] = "true"
     sys.path.insert(0, str(ROOT / "tools"))
     from iao_libp2p_federation_node import main as run_peer
