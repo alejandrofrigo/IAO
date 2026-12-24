@@ -1,13 +1,13 @@
 #!/usr/bin/env sh
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-PYTHON=\${PYTHON:-python3}
+PYTHON=${PYTHON:-python3}
 if ! command -v "$PYTHON" >/dev/null 2>&1; then echo "Python 3.12+ is required." >&2; exit 2; fi
 "$PYTHON" -c 'import sys; raise SystemExit(0 if (3,12) <= sys.version_info[:2] < (3,14) else 2)'
 if [ "$?" -ne 0 ]; then echo "Python 3.12 or 3.13 is required." >&2; exit 2; fi
-STATE_DIR=\${IAO_STATE_DIR:-"$HOME/.local/share/iaogpt"}
-VENV_DIR=\${IAO_VENV_DIR:-"$HOME/.local/share/iaogpt-venv"}
-PORT=\${IAO_LIBP2P_PORT:-4001}
-WS_PORT=\${IAO_LIBP2P_WEBSOCKET_PORT:-4002}
+STATE_DIR=${IAO_STATE_DIR:-"$HOME/.local/share/iaogpt"}
+VENV_DIR=${IAO_VENV_DIR:-"$HOME/.local/share/iaogpt-venv"}
+PORT=${IAO_LIBP2P_PORT:-4001}
+WS_PORT=${IAO_LIBP2P_WEBSOCKET_PORT:-4002}
 "$PYTHON" -m venv "$VENV_DIR"
 if [ "$?" -ne 0 ]; then echo "Could not create the virtual environment." >&2; exit 2; fi
 "$VENV_DIR/bin/python" -m pip install --upgrade pip
