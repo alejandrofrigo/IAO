@@ -4,11 +4,17 @@
 
 The scout extends external-network discovery from peer advertisements to public
 software and infrastructure resources relevant to current capability gaps.
-It queries independent public registries (GitHub, Codeberg and GitLab) for
-libp2p transport, distributed storage, volunteer compute, browser P2P and
-open model runtimes. Search is capability-driven and refreshes the inventory
-inside the existing external-network worker; it does not create a new scheduler
-or change existing workflow schedules.
+It queries independent public catalogs: GitHub, Codeberg, GitLab, npm, crates.io
+and Hugging Face. Search is capability-driven and refreshes the inventory inside
+the existing external-network worker; it does not create a new scheduler or change
+existing workflow schedules.
+
+This catalog layer is not the whole Internet and is not a global crawler. The
+separate external-network subsystem provides protocol-specific discovery surfaces:
+public HTTPS feeds and signed directories, Tor onion directories, local P2P
+inventory and libp2p DHT (when the runtime and bootstrap configuration are
+available). Browser WebRTC peer exchange is a separate transport path. These
+surfaces are complementary; none alone proves worldwide coverage.
 
 ## Evidence model
 
@@ -17,7 +23,7 @@ observation timestamps and a SHA-256 digest of normalized metadata. Results are
 untrusted leads with status `DISCOVERED_REVIEW_REQUIRED`. Missing license data
 is recorded as `UNKNOWN`; a declared license is not treated as legal approval.
 The scout does not claim complete Internet coverage: public registries are
-independent search surfaces and may be incomplete, rate-limited or unavailable.
+independent search surfaces and may be incomplete, rate-limited, unavailable, or partitioned.
 
 ## Activation boundary
 

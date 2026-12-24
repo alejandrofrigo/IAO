@@ -116,6 +116,81 @@ class GitLabRegistry:
         }
 
 
+
+class NpmRegistry:
+    """Public npm package search; metadata is a lead, never executable authority."""
+    name = "npm"
+    def search(self, query: str) -> list[dict[str, Any]]:
+        url = "https://registry.npmjs.org/-/v1/search?" + urlencode({
+            "text": query, "size": MAX_RESULTS_PER_QUERY,
+        })
+        payload = _fetch_json(url)
+        rows = payload.get("objects", []) if isinstance(payload, dict) else []
+        found = []
+        for item in rows[:MAX_RESULTS_PER_QUERY]:
+            package = item.get("package", {}) if isinstance(item, dict) else {}
+            if not isinstance(package, dict):
+                continue
+            links = package.get("links", {})
+            found.append({
+                "project": package.get("name"),
+                "url": links.get("npm") if isinstance(links, dict) else None,
+                "description": package.get("description"),
+                "license": _license(package.get("license")),
+                "updated_at": package.get("date"), "stars": None,
+                "topics": package.get("keywords", []),
+            })
+        return found
+
+
+class CratesIoRegistry:
+    """Public Rust crate index search."""
+    name = "crates_io"
+    def search(self, query: str) -> list[dict[str, Any]]:
+        url = "https://crates.io/api/v1/crates?" + urlencode({
+            "q": query, "per_page": MAX_RESULTS_PER_QUERY,
+        })
+        payload = _fetch_json(url)
+        rows = payload.get("crates", []) if isinstance(payload, dict) else []
+        return [{
+            "project": row.get("id"),
+            "url": "https://crates.io/crates/" + row["id"],
+            "description": row.get("description"), "license": _license(row.get("license")),
+            "updated_at": row.get("updated_at"), "stars": row.get("downloads"),
+            "topics": row.get("keywords", []),
+        } for row in rows[:MAX_RESULTS_PER_QUERY] if isinstance(row, dict)
+            and isinstance(row.get("id"), str)]
+
+
+class HuggingFaceRegistry:
+    """Public model catalog search."""
+    name = "huggingface"
+    def search(self, query: str) -> list[dict[str, Any]]:
+        url = "https://huggingface.co/api/models?" + urlencode({
+            "search": query, "limit": MAX_RESULTS_PER_QUERY, "sort": "lastModified",
+        })
+        payload = _fetch_json(url)
+        rows = payload if isinstance(payload, list) else []
+        found = []
+        for row in rows[:MAX_RESULTS_PER_QUERY]:
+            if not isinstance(row, dict):
+                continue
+            project = row.get("modelId") or row.get("id")
+            if not isinstance(project, str):
+                continue
+            tags = row.get("tags", [])
+            license_tag = next((tag.split(":", 1)[1] for tag in tags
+                                if isinstance(tag, str) and tag.startswith("license:")), None) if isinstance(tags, list) else None
+            found.append({
+                "project": project, "url": "https://huggingface.co/" + project,
+                "description": None, "license": _license(license_tag),
+                "updated_at": row.get("lastModified"),
+                "stars": row.get("likes") if isinstance(row.get("likes"), int) else None,
+                "topics": tags,
+            })
+        return found
+
+
 class ResourceScout:
     """Persist bounded, provenance-bearing discovery records without activating them."""
     def __init__(self, state_dir: str | Path, registries: list[Registry] | None = None):
@@ -124,6 +199,7 @@ class ResourceScout:
         self.events_path = self.state_dir / "resource-events.jsonl"
         self.registries = registries or [
             GitHubRegistry(), CodebergRegistry(), GitLabRegistry(),
+            NpmRegistry(), CratesIoRegistry(), HuggingFaceRegistry(),
         ]
 
     def _load(self) -> dict[str, Any]:
