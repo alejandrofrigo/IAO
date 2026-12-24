@@ -7,7 +7,7 @@ compute, or execution capabilities.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 RELAY_DURATION_SECONDS = 3600
 RELAY_DATA_BYTES = 64 * 1024 * 1024
@@ -143,7 +143,7 @@ def configure_nat_traversal(host: Any, *, allow_hop: bool = False) -> NATTravers
     relay_protocol = CircuitV2Protocol(host, limits=limits, allow_hop=allow_hop)
     host.set_stream_handler(PROTOCOL_ID, relay_protocol._handle_hop_stream)
     host.set_stream_handler(STOP_PROTOCOL_ID, relay_protocol._handle_stop_stream)
-    autonat = AutoNATService(host if isinstance(host, BasicHost) else host)  # py-libp2p host facade
+    autonat = AutoNATService(cast(BasicHost, host))
     dcutr = DCUtRProtocol(host)
     relay_transport = CircuitV2Transport(host, relay_protocol, config)
     return NATTraversalRuntime(
