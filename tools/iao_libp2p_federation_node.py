@@ -568,6 +568,7 @@ async def _run():
                 _prune_expired_verifications(verified)
                 expired_sovereign_leases = sovereign_ledger.expire_leases()
                 sovereign_admissions_completed = 0
+                bilateral_admission_failures_this_cycle = 0
                 remote_capabilities_accepted_this_cycle: dict[str, int] = {}
                 local_capabilities_accepted_by_remote_this_cycle: dict[str, int] = {}
                 cycle_verified = 0
@@ -715,6 +716,7 @@ async def _run():
                         failed.pop(peer_text, None)
                         cycle_verified += 1
                     except Exception as exc:
+                        bilateral_admission_failures_this_cycle += 1
                         # A failed refresh immediately withdraws the old route;
                         # a stale successful handshake must not mask revocation.
                         verified.pop(peer_text, None)
@@ -1243,9 +1245,9 @@ async def _run():
                     "automatic_bilateral_admission": {
                         "enabled": bool(CONSENT),
                         "policy": "SIGNED_BILATERAL_CONSENT_AND_SHARED_CAPABILITY_SCOPE",
-                        "candidates_attempted_this_cycle": len(claimed_evidence),
+                        "queue_items_claimed_this_cycle": len(claimed_evidence),
                         "admissions_completed_this_cycle": sovereign_admissions_completed,
-                        "admission_failures_this_cycle": sovereign_admission_failures,
+                        "admission_failures_this_cycle": bilateral_admission_failures_this_cycle,
                         "remote_capabilities_accepted_this_cycle": remote_capabilities_accepted_this_cycle,
                         "local_capabilities_accepted_by_remote_this_cycle": local_capabilities_accepted_by_remote_this_cycle,
                         "queue": evidence_inbox.status(),
