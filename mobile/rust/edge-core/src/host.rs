@@ -2543,3 +2543,82 @@ mod peer_admission_tests {
         ));
     }
 }
+
+
+#[cfg(test)]
+mod quic_mesh_transport_tests {
+    use crate::EdgeNode;
+    use std::{
+        fs,
+        path::PathBuf,
+        thread,
+        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    };
+
+    fn temporary_state() -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "iaogpt-quic-mesh-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).expect("temporary state directory");
+        path
+    }
+
+    #[test]
+    fn two_independent_nodes_establish_authenticated_quic_transport() {
+        let root = temporary_state();
+        let first = EdgeNode::new(vec![41; 32]).expect("first identity");
+        let second = EdgeNode::new(vec![43; 32]).expect("second identity");
+
+        first.configure_peer_cache(
+            root.join("first-peer-cache.json").to_string_lossy().to_string()
+        ).expect("first peer cache");
+        second.configure_peer_cache(
+            root.join("second-peer-cache.json").to_string_lossy().to_string()
+        ).expect("second peer cache");
+
+        let first_status = first.start_node().expect("first QUIC/TCP swarm");
+        let second_status = second.start_node().expect("second QUIC/TCP swarm");
+
+        let second_quic = second_status.listen_address
+            .split(" ; ")
+            .find(|address| address.contains("/quic-v1"))
+            .expect("QUIC listener address must be reported");
+        let dial_address = format!(
+            "{}/p2p/{}",
+            second_quic.replace("/ip4/0.0.0.0", "/ip4/127.0.0.1"),
+            second_status.peer_id
+        );
+
+        first.bootstrap_peer(dial_address).expect("QUIC dial queued");
+        let deadline = Instant::now() + Duration::from_secs(12);
+        let mut authenticated = false;
+        while Instant::now() < deadline {
+            let peers = first.status().connected_peer_ids;
+            if peers.contains(&second_status.peer_id) {
+                authenticated = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+
+        let first_peers = first.status().connected_peer_ids;
+        let second_peers = second.status().connected_peer_ids;
+        assert!(
+            authenticated && first_peers.contains(&second_status.peer_id),
+            "first node must authenticate the remote PeerID over QUIC"
+        );
+        assert!(
+            second_peers.contains(&first_status.peer_id),
+            "second node must observe the authenticated QUIC peer"
+        );
+
+        first.stop_node().expect("stop first node");
+        second.stop_node().expect("stop second node");
+        fs::remove_dir_all(root).expect("remove temporary state");
+    }
+}
