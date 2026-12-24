@@ -129,7 +129,7 @@ async def queue_memory_events(
                     continue
                 envelope_event_id = hashlib.sha256(
                     f"{local_node_id}:{peer_text}:{event['event_id']}".encode()
-                ).hexdigest()
+                ).hexdigest()[:32]
                 queued = enqueue_event(
                     journal, transport_peer_id=peer_text,
                     sender_node_id=local_node_id,
