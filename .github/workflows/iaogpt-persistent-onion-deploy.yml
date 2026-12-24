@@ -13,6 +13,8 @@ on:
       - "compose.peer-runtime.yaml"
       - "omega/edge_admission.py"
       - "omega/libp2p_federation.py"
+      - "omega/onion_discovery.py"
+      - "tests/test_onion_discovery.py"
       - "omega/edge_replication.py"
       - "omega/independent_recovery_cycle.py"
       - "docs/operations/independent-peer-runtime.md"
