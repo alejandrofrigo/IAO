@@ -35,6 +35,14 @@ def test_cycle_gate_requires_repeat_connection_consent_replica_and_recovery(tmp_
     with sqlite3.connect(replicas) as db:
         db.execute("CREATE TABLE replica_receipts (peer_id TEXT NOT NULL)")
         db.execute("INSERT INTO replica_receipts VALUES ('replica-independent-000000000000')")
+        db.execute("""CREATE TABLE replication_signed_receipts (
+            event_id TEXT PRIMARY KEY, peer_id TEXT NOT NULL, receipt_json TEXT NOT NULL,
+            receipt_sha256 TEXT NOT NULL, received_at REAL NOT NULL
+        )""")
+        db.execute(
+            "INSERT INTO replication_signed_receipts VALUES (?, ?, ?, ?, ?)",
+            ("event-1", "peer-independent-000000000000", '{"signature":"verified"}', "a" * 64, 1000),
+        )
     first = evaluate_federation_cycle_evidence(
         ledger_path=ledger, replication_db_path=replicas,
         connected_peer_ids=["peer-independent-000000000000"], cycle_timestamp=1000,
@@ -48,6 +56,8 @@ def test_cycle_gate_requires_repeat_connection_consent_replica_and_recovery(tmp_
     assert second["gates"]["signed_bilateral_consent"]["status"] == "PASS"
     assert second["gates"]["signed_inbound_application_messages"]["status"] == "PASS"
     assert second["gates"]["signed_inbound_application_messages"]["verified_messages_in_window"] == 1
+    assert second["gates"]["reciprocal_signed_replication"]["status"] == "PASS"
+    assert second["gates"]["reciprocal_signed_replication"]["peers_with_remote_signed_receipt_and_inbound_message"] == 1
     assert second["gates"]["remote_replication"]["status"] == "PASS"
     assert second["gates"]["independent_recovery"]["status"] == "BLOCKED"
     assert second["status"] == "BLOCKED"
@@ -77,4 +87,23 @@ def test_active_admitted_peer_without_signed_message_does_not_pass_message_gate(
     )
     assert result["gates"]["signed_inbound_application_messages"]["status"] == "BLOCKED"
     assert result["gates"]["signed_inbound_application_messages"]["verified_messages_in_window"] == 0
+    assert result["gates"]["reciprocal_signed_replication"]["status"] == "BLOCKED"
+    assert result["production_gate"] is False
+
+
+
+def test_inbound_message_without_persisted_remote_signed_ack_is_not_reciprocal(tmp_path):
+    ledger, replication = tmp_path / "ledger.sqlite3", tmp_path / "replication.sqlite3"
+    _ledger(ledger)
+    with sqlite3.connect(replication) as db:
+        db.execute("""CREATE TABLE replication_signed_receipts (
+            event_id TEXT PRIMARY KEY, peer_id TEXT NOT NULL, receipt_json TEXT NOT NULL,
+            receipt_sha256 TEXT NOT NULL, received_at REAL NOT NULL
+        )""")
+    result = evaluate_federation_cycle_evidence(
+        ledger_path=ledger, replication_db_path=replication,
+        connected_peer_ids=["peer-independent-000000000000"], cycle_timestamp=1100,
+    )
+    assert result["gates"]["signed_inbound_application_messages"]["status"] == "PASS"
+    assert result["gates"]["reciprocal_signed_replication"]["status"] == "BLOCKED"
     assert result["production_gate"] is False
