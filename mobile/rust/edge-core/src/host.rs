@@ -1326,8 +1326,16 @@ async fn run_swarm(
             event = swarm.select_next_some() => {
                 match event {
                     SwarmEvent::NewListenAddr { address, .. } => {
-                        addresses.push(address.to_string());
-                        if addresses.len() == 2 {
+                        let address = address.to_string();
+                        if !addresses.contains(&address) {
+                            addresses.push(address);
+                        }
+                        // A wildcard listener can emit more than one address for
+                        // the same transport. Do not mistake two TCP interface
+                        // addresses for the TCP+QUIC pair required by the node.
+                        let has_tcp = addresses.iter().any(|value| value.contains("/tcp/"));
+                        let has_quic = addresses.iter().any(|value| value.contains("/quic-v1"));
+                        if has_tcp && has_quic {
                             break addresses.join(" ; ");
                         }
                     }
