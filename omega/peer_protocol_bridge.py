@@ -80,13 +80,36 @@ def translate_peer_message(plan: Any, message: Any) -> dict[str, Any]:
     body = {key: value for key, value in plan.items() if key != "plan_digest"}
     if hashlib.sha256(_canonical(body)).hexdigest() != plan.get("plan_digest"):
         raise ValueError("PEER_BRIDGE_PLAN_TAMPERED")
-    if not isinstance(message, dict) or len(_canonical(message)) > MAX_MESSAGE_BYTES:
+    if not isinstance(message, dict):
         raise ValueError("PEER_BRIDGE_MESSAGE_INVALID")
-    if message.get("protocol") != plan["peer_protocol"]:
-        raise ValueError("PEER_BRIDGE_PROTOCOL_MISMATCH")
-    if message.get("type") != plan["peer_message_type"]:
-        raise ValueError("PEER_BRIDGE_MESSAGE_TYPE_MISMATCH")
-    payload = message.get("payload")
+    try:
+        if len(_canonical(message)) > MAX_MESSAGE_BYTES:
+            raise ValueError("PEER_BRIDGE_MESSAGE_INVALID")
+    except (TypeError, ValueError) as exc:
+        if str(exc) == "PEER_BRIDGE_MESSAGE_INVALID":
+            raise
+        raise ValueError("PEER_BRIDGE_MESSAGE_INVALID") from exc
+
+    if plan["peer_protocol"] == "jsonrpc2":
+        # Parse the actual JSON-RPC 2.0 wire shape, not an IAOGPT-like
+        # {protocol,type,payload} wrapper mislabeled as JSON-RPC.
+        if (set(message) - {"jsonrpc", "method", "params", "id"}
+                or message.get("jsonrpc") != "2.0"):
+            raise ValueError("PEER_BRIDGE_JSONRPC_INVALID")
+        if message.get("method") != plan["peer_message_type"]:
+            raise ValueError("PEER_BRIDGE_MESSAGE_TYPE_MISMATCH")
+        request_id = message.get("id")
+        if ("id" in message and request_id is not None
+                and (isinstance(request_id, bool)
+                     or not isinstance(request_id, (str, int, float)))):
+            raise ValueError("PEER_BRIDGE_JSONRPC_ID_INVALID")
+        payload = message.get("params")
+    else:
+        if message.get("protocol") != plan["peer_protocol"]:
+            raise ValueError("PEER_BRIDGE_PROTOCOL_MISMATCH")
+        if message.get("type") != plan["peer_message_type"]:
+            raise ValueError("PEER_BRIDGE_MESSAGE_TYPE_MISMATCH")
+        payload = message.get("payload")
     if not isinstance(payload, dict) or len(payload) > MAX_FIELDS:
         raise ValueError("PEER_BRIDGE_PAYLOAD_INVALID")
     allowed = set(plan["allowed_peer_fields"])

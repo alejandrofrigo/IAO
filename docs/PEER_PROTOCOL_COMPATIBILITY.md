@@ -52,3 +52,16 @@ Count an adapter as active only after a locally registered implementation is
 exercised successfully and produces a verifiable result. Keep discovery,
 compatibility staging, admission and active capability execution as separate
 states.
+
+## Wire-format conformance
+
+The `jsonrpc2` profile consumes actual JSON-RPC 2.0 requests:
+`{"jsonrpc":"2.0","method":"federation.publish","params":{"topic":"...","body":"..."},"id":"..."}`.
+The bridge checks the JSON-RPC version, method, request ID type and allowed top-level
+members before applying the locally configured parameter-field map. It does not
+treat a custom `{protocol,type,payload}` wrapper as JSON-RPC 2.0.
+
+The `iao.json.v1` and `http.json.v1` profiles retain their explicit
+`{protocol,type,payload}` envelope. `http.json.v1` describes the JSON message
+body profile; it does not itself implement an HTTP server or claim arbitrary
+HTTP API compatibility.
