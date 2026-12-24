@@ -28,8 +28,7 @@ def authorize_consent_offer(offer: dict[str, Any], *,
     )
     allowed = set(local_capabilities) | {MESSAGE_CAPABILITY}
     requested = set(verified["capabilities"])
-    if not requested.issubset(allowed):
-        raise ValueError("SOVEREIGN_CAPABILITY_POLICY_REJECTED")
+    verified["accepted_capabilities"] = sorted(requested & allowed)
     return verified
 
 
@@ -84,7 +83,7 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
         remote_offer = response.get("offer")
         remote_acceptance = response.get("acceptance")
         _assert_identity(offer, local_peer, _public_hex(key))
-        authorize_consent_offer(
+        negotiated_remote = authorize_consent_offer(
             remote_offer, expected_recipient_peer_id=local_peer,
             local_capabilities=capabilities,
         )
@@ -96,6 +95,7 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
             raise ValueError("SOVEREIGN_ACCEPTANCE_TRANSPORT_KEY_MISMATCH")
         acceptance = create_consent_acceptance(
             key, remote_offer, responder_peer_id=local_peer,
+            accepted_capabilities=negotiated_remote["accepted_capabilities"],
         )
         verify_bilateral_consent(
             offer, remote_acceptance, initiator_peer_id=local_peer,
@@ -108,10 +108,8 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
         # Both signed sides' capability scopes are now verified. Preserve
         # direction explicitly: what we accept from the peer vs what the peer
         # accepted from this node.
-        remote["remote_capabilities_accepted"] = sorted(set(remote_offer["capabilities"]))
-        remote["local_capabilities_accepted_by_remote"] = sorted(
-            set(verified["offer"]["capabilities"])
-        )
+        remote["remote_capabilities_accepted"] = negotiated_remote["accepted_capabilities"]
+        remote["local_capabilities_accepted_by_remote"] = verified["acceptance"]["accepted_capabilities"]
         remote["remote_storage_quota_accepted"] = int(remote_offer["storage_bytes"])
         await _write_frame(stream, {
             "type": "sovereign.admission.acceptance", "acceptance": acceptance,
@@ -184,12 +182,13 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
             _assert_identity(offer, remote_peer, remote["public_key"])
             if offer.get("recipient_peer_id") != local_peer:
                 raise ValueError("SOVEREIGN_OFFER_RECIPIENT_INVALID")
-            authorize_consent_offer(
+            negotiated_remote = authorize_consent_offer(
                 offer, expected_recipient_peer_id=local_peer,
                 local_capabilities=capabilities,
             )
             acceptance = create_consent_acceptance(
                 key, offer, responder_peer_id=local_peer,
+                accepted_capabilities=negotiated_remote["accepted_capabilities"],
             )
             own_offer = create_consent_offer(
                 key, sender_peer_id=local_peer, recipient_peer_id=remote_peer,
