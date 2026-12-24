@@ -98,10 +98,16 @@ def create_consent_acceptance(
     verified = verify_consent_offer(offer, expected_recipient_peer_id=responder_peer_id,
                                     now=now)
     node_id, public_hex = identity(key)
-    accepted = (verified["capabilities"] if accepted_capabilities is None
-                else sorted(set(accepted_capabilities)))
-    if (any(not isinstance(item, str) or not _CAP.fullmatch(item) for item in accepted)
-            or not set(accepted).issubset(set(verified["capabilities"]))):
+    if accepted_capabilities is None:
+        accepted = verified["capabilities"]
+    elif (not isinstance(accepted_capabilities, list)
+          or len(accepted_capabilities) > 128
+          or any(not isinstance(item, str) or not _CAP.fullmatch(item)
+                 for item in accepted_capabilities)):
+        raise ValueError("SOVEREIGN_ACCEPTED_CAPABILITIES_INVALID")
+    else:
+        accepted = sorted(set(accepted_capabilities))
+    if not set(accepted).issubset(set(verified["capabilities"])):
         raise ValueError("SOVEREIGN_ACCEPTED_CAPABILITIES_OUTSIDE_OFFER")
     body = {
         "schema": "IAOGPT_BILATERAL_CONSENT_ACCEPT_V1", "version": 1,
