@@ -29,6 +29,7 @@ from omega.release_distribution import (  # noqa: E402
     ReleaseGossipBus, ReleaseRecordValidator, create_announcement,
     canonical as canonical_release_announcement,
 )
+from omega.mirror_receipts import MirrorReceiptGossipBus, MirrorReceiptValidator  # noqa: E402
 from omega.federation_autoprogrammer import build_admission_autoprogramming_plan  # noqa: E402
 from omega.federation_growth_controller import FederationGrowthController  # noqa: E402
 from omega.remote_task_executor import RemoteTaskExecutor  # noqa: E402
@@ -447,6 +448,8 @@ async def _run():
     gossip_bus_error = None
     release_bus = None
     release_bus_error = None
+    mirror_receipt_bus = None
+    mirror_receipt_bus_error = None
     try:
         gossip_bus = FederationGossipBus(host, evidence_inbox)
     except Exception as gossip_error:
@@ -460,6 +463,15 @@ async def _run():
         )
     except Exception as release_error:
         release_bus_error = f"{type(release_error).__name__}:{release_error}"[:160]
+    try:
+        mirror_receipt_bus = (
+            MirrorReceiptGossipBus(
+                state_root / "federation" / "releases" / "inbox.sqlite3",
+                pubsub=gossip_bus.pubsub,
+            ) if gossip_bus is not None else None
+        )
+    except Exception as mirror_receipt_error:
+        mirror_receipt_bus_error = f"{type(mirror_receipt_error).__name__}:{mirror_receipt_error}"[:160]
     register_protocol(
         host, app_key, capabilities, consent=CONSENT,
         reasoning_handler=reasoning_handler,
@@ -600,6 +612,7 @@ async def _run():
         )
         dht.register_validator("iao", IAORecordValidator())
         dht.register_validator("iaogpt-release", ReleaseRecordValidator())
+        dht.register_validator("iaogpt-mirror", MirrorReceiptValidator())
         # Public libp2p bootstrap nodes speak /ipfs/kad/1.0.0. Keep that
         # discovery overlay separate from IAOGPT's durable application DHT.
         # Candidate peers are only dialled for the signed IAOGPT protocol; only
@@ -630,6 +643,11 @@ async def _run():
                 release_subscription = await release_bus.subscribe()
                 gossip_nursery.start_soon(
                     release_bus.consume_forever, release_subscription,
+                )
+            if mirror_receipt_bus is not None:
+                mirror_receipt_subscription = await mirror_receipt_bus.subscribe()
+                gossip_nursery.start_soon(
+                    mirror_receipt_bus.consume_forever, mirror_receipt_subscription,
                 )
             await service_stack.enter_async_context(background_trio_service(dht))
             # Seed each overlay only with peers that actually speak its protocol.
@@ -685,6 +703,29 @@ async def _run():
                     except Exception as release_publish_error:
                         release_distribution["status"] = "PUBLISH_FAILED"
                         release_distribution["error"] = f"{type(release_publish_error).__name__}:{release_publish_error}"[:160]
+                mirror_receipt_distribution = {
+                    "enabled": mirror_receipt_bus is not None,
+                    "published_to_dht_this_cycle": 0,
+                    "published_to_gossipsub_this_cycle": 0,
+                    "rejected_outbox_receipts_this_cycle": 0,
+                    "status": "GOSSIPSUB_UNAVAILABLE" if mirror_receipt_bus is None else "NO_VERIFIED_ONION_RECEIPTS",
+                    "error": mirror_receipt_bus_error,
+                }
+                if mirror_receipt_bus is not None:
+                    try:
+                        receipt_result = await mirror_receipt_bus.publish_outbox(
+                            dht,
+                            state_root / "federation" / "releases" / "mirror-receipts" / "outbox",
+                        )
+                        mirror_receipt_distribution.update({
+                            "published_to_dht_this_cycle": receipt_result["published"],
+                            "published_to_gossipsub_this_cycle": receipt_result["published"],
+                            "rejected_outbox_receipts_this_cycle": receipt_result["rejected"],
+                            "status": "SIGNED_MIRROR_RECEIPTS_PUBLISHED" if receipt_result["published"] else "NO_NEW_RECEIPTS",
+                        })
+                    except Exception as mirror_publish_error:
+                        mirror_receipt_distribution["status"] = "PUBLISH_FAILED"
+                        mirror_receipt_distribution["error"] = f"{type(mirror_publish_error).__name__}:{mirror_publish_error}"[:160]
                 # Recompute budgets every cycle so peer growth follows the
                 # resources available to this independently operated node.
                 peer_budget = peer_capacity()
@@ -1683,6 +1724,20 @@ async def _run():
                         "protocol": "/iaogpt/distribution/peer-package/1.0.0",
                         "dht_namespace": "/iaogpt-release/<sha256>",
                         "remote_installation": False,
+                    },
+                    "federation_onion_mirror_receipts": {
+                        **({
+                            "enabled": True,
+                            "received": mirror_receipt_bus.received,
+                            "rejected": mirror_receipt_bus.rejected,
+                            "published": mirror_receipt_bus.published,
+                        } if mirror_receipt_bus is not None else {"enabled": False}),
+                        **mirror_receipt_distribution,
+                        "protocol": "/iaogpt/distribution/onion-mirror/1.0.0",
+                        "dht_namespace": "/iaogpt-mirror/<receipt_id>",
+                        "receipt_verification": "ED25519_SIGNATURE_AND_TTL; ONION_ENDPOINT_PROBED_BY_MIRROR",
+                        "membership_granted": False,
+                        "remote_code_executed": False,
                     },
                     "federation_evidence_gossip": {
                         "capability": DISCOVERY_EVIDENCE_CAPABILITY,
