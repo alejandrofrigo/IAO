@@ -17,7 +17,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests
 
@@ -49,7 +49,24 @@ def _download(url: str, destination: Path, socks_proxy: str, expected_digest: st
     session.proxies = {"http": socks_proxy, "https": socks_proxy}
     digest = hashlib.sha256()
     total = 0
-    with session.get(url, stream=True, timeout=(20, 90), allow_redirects=False) as response:
+    current_url = url
+    for redirect_count in range(6):
+        if not _allowed_url(current_url):
+            raise ValueError("MIRROR_REDIRECT_URL_NOT_ALLOWED")
+        response = session.get(
+            current_url, stream=True, timeout=(20, 90), allow_redirects=False,
+        )
+        if response.is_redirect or response.is_permanent_redirect:
+            location = response.headers.get("Location")
+            response.close()
+            if not location or redirect_count == 5:
+                raise ValueError("MIRROR_REDIRECT_LIMIT")
+            current_url = urljoin(current_url, location)
+            continue
+        break
+    else:
+        raise ValueError("MIRROR_REDIRECT_LIMIT")
+    with response:
         response.raise_for_status()
         length = response.headers.get("Content-Length")
         if length and (not length.isdigit() or int(length) > MAX_PACKAGE_BYTES):
