@@ -112,3 +112,33 @@ def translate_peer_message(plan: Any, message: Any) -> dict[str, Any]:
         "source_protocol": plan["peer_protocol"],
         "source_message_type": plan["peer_message_type"],
     }
+
+
+
+def dispatch_bridged_peer_message(
+    plan: Any,
+    message: Any,
+    *,
+    peer_id: str,
+    peer_public_key: bytes,
+    ledger: Any,
+    local_handlers: dict[str, Any],
+) -> dict[str, Any]:
+    """Run a translated message only through an admitted peer and local handler."""
+    translated = translate_peer_message(plan, message)
+    capability = translated["capability"]
+    ledger.require_admitted(
+        peer_id, capability, expected_public_key=peer_public_key.hex(),
+    )
+    handler = local_handlers.get(capability) if isinstance(local_handlers, dict) else None
+    if not callable(handler):
+        raise ValueError("PEER_BRIDGE_LOCAL_HANDLER_UNAVAILABLE")
+    result = handler(translated["payload"])
+    return {
+        "status": "BRIDGED_MESSAGE_EXECUTED",
+        "peer_id": peer_id,
+        "capability": capability,
+        "bridge_plan_digest": translated["bridge_plan_digest"],
+        "result": result,
+        "remote_code_executed": False,
+    }
