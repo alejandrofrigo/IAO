@@ -7,7 +7,7 @@ services:
       context: .
       dockerfile: Dockerfile.worker
     image: iao-peer-runtime:local
-    command: ["python", "tools/iao_libp2p_federation_node.py"]
+    command: ["python", "-m", "omega.activation_supervisor"]
     restart: unless-stopped
     init: true
     environment:
