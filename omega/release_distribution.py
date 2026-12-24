@@ -56,17 +56,17 @@ class ReleaseRecordValidator:
         if not valid: raise ValueError("RELEASE_DHT_NO_VALID_VALUE")
         return max(valid)[1]
 class ReleaseGossipBus:
-    def __init__(self,host:Any,inbox_path:str):
+    def __init__(self,host:Any,inbox_path:str,pubsub:Any|None=None):
         import sqlite3
         from pathlib import Path
-        from libp2p.pubsub.gossipsub import GossipSub,PROTOCOL_ID_V11
-        from libp2p.pubsub.pubsub import Pubsub
         self.sqlite3=sqlite3; self.path=Path(inbox_path); self.path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
         with sqlite3.connect(self.path) as db:
             db.execute("PRAGMA journal_mode=WAL"); db.execute("PRAGMA synchronous=FULL")
             db.execute("CREATE TABLE IF NOT EXISTS release_announcements (sha256 TEXT PRIMARY KEY,payload BLOB NOT NULL,received_at INTEGER NOT NULL)")
-        self.router=GossipSub(protocols=[PROTOCOL_ID_V11],degree=6,degree_low=4,degree_high=12,do_px=True,px_peers_count=16,heartbeat_interval=30,adaptive_gossip_enabled=True,spam_protection_enabled=True,max_messages_per_topic_per_second=2.0,eclipse_protection_enabled=True,min_mesh_diversity_ips=3)
-        self.pubsub=Pubsub(host,self.router,strict_signing=True,allowed_topics={TOPIC},validation_timeout=3.0,max_subscriptions_per_rpc=8,max_subscriptions_per_peer=8,max_inbound_rpc_size=MAX_MESSAGE_BYTES)
+        if pubsub is None:
+            raise ValueError("RELEASE_GOSSIP_REQUIRES_SHARED_FEDERATION_PUBSUB")
+        self.router=None
+        self.pubsub=pubsub
         self.pubsub.set_topic_validator(TOPIC,self._validate_message,is_async_validator=False)
         self.received=0; self.rejected=0; self.published=0
     @staticmethod
