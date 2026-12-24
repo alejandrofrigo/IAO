@@ -44,7 +44,8 @@ def test_onion_feed_requires_valid_signed_peer_records(tmp_path, monkeypatch):
     class Response:
         status_code = 200
         def iter_content(self, chunk_size):
-            yield json.dumps({"schema": "IAOGPT_ONION_PEER_DIRECTORY_V1", "records": [record]}).encode()
+            document = {"schema": "IAOGPT_ONION_PEER_DIRECTORY_V1", "records": [record]}
+            yield json.dumps(document).encode()
 
     class Session:
         trust_env = True
