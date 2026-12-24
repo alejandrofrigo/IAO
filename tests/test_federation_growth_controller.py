@@ -50,3 +50,31 @@ def test_zero_capacity_never_creates_discovery_work(tmp_path):
     controller = FederationGrowthController(tmp_path / "growth.sqlite3")
     controller.record_cycle("cycle-1", new_members_admitted=0, peer_capacity=0)
     assert controller.plan(0)["candidate_scan_limit"] == 0
+
+
+def test_discovery_scan_cursor_rotates_and_survives_restart(tmp_path):
+    database = tmp_path / "growth.sqlite3"
+    controller = FederationGrowthController(database)
+    candidates = [f"peer-{index}" for index in range(8)]
+
+    first = controller.select_peer_ids(candidates, 3)
+    assert first["peer_ids"] == ["peer-0", "peer-1", "peer-2"]
+    assert first["cursor_after"] == 3
+
+    restarted = FederationGrowthController(database)
+    second = restarted.select_peer_ids(candidates, 3)
+    assert second["peer_ids"] == ["peer-3", "peer-4", "peer-5"]
+    assert second["cursor_before"] == 3
+    third = restarted.select_peer_ids(candidates, 3)
+    assert third["peer_ids"] == ["peer-6", "peer-7", "peer-0"]
+
+
+def test_zero_limit_does_not_advance_discovery_cursor(tmp_path):
+    controller = FederationGrowthController(tmp_path / "growth.sqlite3")
+    candidates = ["peer-a", "peer-b", "peer-c"]
+    controller.select_peer_ids(candidates, 2)
+    before = controller.status()["discovery_cursor"]
+
+    result = controller.select_peer_ids(candidates, 0)
+    assert result["peer_ids"] == []
+    assert controller.status()["discovery_cursor"] == before
