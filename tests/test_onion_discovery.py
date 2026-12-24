@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import base64
+import json
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from omega.dht_record_store import create_signed_peer_record
+from omega.onion_discovery import _valid_feed_url, fetch_onion_peer_feed
+
+
+def _signed_record():
+    key = Ed25519PrivateKey.generate()
+    record_key, raw = create_signed_peer_record(
+        key,
+        libp2p_peer_id="12D3KooWIAOGPTTestPeerIdentity",
+        listen_addresses=[
+            "/onion3/" + "a" * 56 + ":4001/tcp/p2p/12D3KooWIAOGPTTestPeerIdentity"
+        ],
+        onion_hostname="a" * 56 + ".onion",
+        capabilities=["federation.discovery.evidence"],
+        now=1_800_000_000,
+    )
+    return {"key": record_key, "value": json.loads(raw)}
+
+
+def test_only_v3_onion_http_directory_urls_are_accepted():
+    assert _valid_feed_url("http://" + "a" * 56 + ".onion/peers.json")
+    assert _valid_feed_url("https://" + "b" * 56 + ".onion/directory")
+    assert not _valid_feed_url("https://example.com/peers.json")
+    assert not _valid_feed_url("http://abc.onion/peers.json")
+    assert not _valid_feed_url("http://user@" + "a" * 56 + ".onion/feed")
+
+
+def test_onion_feed_requires_valid_signed_peer_records(tmp_path, monkeypatch):
+    record = _signed_record()
+    config = tmp_path / "network-discovery.json"
+    config.write_text(json.dumps({"tor_onion_feeds": ["http://" + "a" * 56 + ".onion/peers.json"]}))
+
+    class Response:
+        status_code = 200
+        content = b"{}"
+        def json(self):
+            return {"schema": "IAOGPT_ONION_PEER_DIRECTORY_V1", "records": [record]}
+
+    class Session:
+        trust_env = True
+        def get(self, url, **kwargs):
+            assert kwargs["proxies"]["http"].startswith("socks5h://")
+            assert kwargs["allow_redirects"] is False
+            return Response()
+        def close(self):
+            pass
+
+    import requests
+    monkeypatch.setattr(requests, "Session", Session)
+    result = fetch_onion_peer_feed(config, socks_host="peer-tor", socks_port=9050)
+    assert result["status"] == "SIGNED_ONION_PEERS_DISCOVERED"
+    assert result["records_verified"] == 1
+    assert result["candidates"][0]["source"] == "tor_onion_signed_directory"
+
+
+def test_invalid_signature_is_rejected(tmp_path, monkeypatch):
+    record = _signed_record()
+    record["value"]["signature"] = base64.b64encode(b"x" * 64).decode()
+    config = tmp_path / "network-discovery.json"
+    config.write_text(json.dumps({"tor_onion_feeds": ["http://" + "a" * 56 + ".onion/peers.json"]}))
+
+    class Response:
+        status_code = 200
+        content = b"{}"
+        def json(self):
+            return {"schema": "IAOGPT_ONION_PEER_DIRECTORY_V1", "records": [record]}
+
+    class Session:
+        trust_env = False
+        def get(self, *_args, **_kwargs):
+            return Response()
+        def close(self):
+            pass
+
+    import requests
+    monkeypatch.setattr(requests, "Session", Session)
+    result = fetch_onion_peer_feed(config)
+    assert result["records_verified"] == 0
+    assert result["records_rejected"] == 1
