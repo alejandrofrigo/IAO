@@ -1,6 +1,6 @@
 # Standalone IAOGPT peer. It owns its identity and persistent state volume.
 # Docker Desktop or another Compose implementation can run this on a compatible
-# Windows, macOS, or Linux host; no API, /etc/iao, SSH, or CI runner is required.
+# Windows, macOS, or Linux host; no API, host-specific secret files, SSH, or CI runner are required.
 services:
   p2p-node:
     build:
