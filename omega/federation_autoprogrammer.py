@@ -50,10 +50,12 @@ def build_admission_autoprogramming_plan(
     elif pending:
         action = "PROCESS_DUE_ADMISSION_CANDIDATES"
         # Reduce pressure when transport errors dominate; queue backoff remains authoritative.
-        effective_capacity = max(1, capacity // 2) if (
-            failure_classes["TRANSPORT"] > failure_classes["PROTOCOL"]
+        effective_capacity = (
+            max(1, capacity // 2)
+            if capacity > 0 and failure_classes["TRANSPORT"] > failure_classes["PROTOCOL"]
             and failure_classes["TRANSPORT"] > 0
-        ) else capacity
+            else capacity
+        )
         batch_limit = min(
             effective_capacity,
             max(1, min(pending, max(4, pending // 2))),
