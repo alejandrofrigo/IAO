@@ -772,13 +772,14 @@ async def _run():
                 # candidates; they never grant federation admission.
                 try:
                     onion_feed_result = await trio.to_thread.run_sync(
-                        fetch_onion_peer_feed,
-                        Path(os.environ.get(
-                            "IAO_NETWORK_DISCOVERY_CONFIG",
-                            str(ROOT / "config" / "network-discovery.json"),
-                        )),
-                        socks_host=os.environ.get("IAO_TOR_SOCKS_HOST", "peer-tor"),
-                        socks_port=int(os.environ.get("IAO_TOR_SOCKS_PORT", "9050")),
+                        lambda: fetch_onion_peer_feed(
+                            Path(os.environ.get(
+                                "IAO_NETWORK_DISCOVERY_CONFIG",
+                                str(ROOT / "config" / "network-discovery.json"),
+                            )),
+                            socks_host=os.environ.get("IAO_TOR_SOCKS_HOST", "peer-tor"),
+                            socks_port=int(os.environ.get("IAO_TOR_SOCKS_PORT", "9050")),
+                        )
                     )
                 except Exception as onion_error:
                     onion_feed_result = {
