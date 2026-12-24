@@ -645,6 +645,20 @@ def start_external_network(state_dir: str | Path | None = None, fed_node=None) -
                 while True:
                     try:
                         result = network.run_cycle()
+                        if os.environ.get("IAO_RESOURCE_SCOUT_ENABLED", "true").strip().lower() not in {
+                            "0", "false", "no", "off",
+                        }:
+                            try:
+                                from omega.resource_scout import ResourceScout
+                                result["resource_scout"] = ResourceScout(
+                                    network.state_dir,
+                                ).run_cycle()
+                            except Exception as scout_error:
+                                network._audit(
+                                    "PUBLIC_RESOURCE_SCOUT_CYCLE_FAILED",
+                                    error_type=type(scout_error).__name__,
+                                )
+                                result["resource_scout"] = {"status": "DEGRADED"}
                         if fed_node is not None:
                             try:
                                 from omega.federation_autonomous import run_discovered_cycle
