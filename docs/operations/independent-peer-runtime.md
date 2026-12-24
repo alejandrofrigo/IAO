@@ -26,7 +26,7 @@ IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS=86400
 - `IAO_EDGE_STORAGE_OFFER_BYTES` is the portion this operator explicitly offers to other admitted peers. Zero means no outbound storage offer.
 - Compute, remote code execution, and private-data access are not granted by a storage offer.
 
-The offered byte count must not exceed the local storage quota. The daemon refreshes signed offers on a bounded schedule and persists retry state locally. A remote manifest is accepted only when its signer matches the Ed25519 identity already admitted over the authenticated libp2p connection; no global manually maintained signer allowlist is needed.
+The offered byte count must not exceed the local storage quota. The daemon refreshes signed offers on a bounded schedule and persists retry state locally. A shard-store request is accepted only from a peer with a live bilateral `edge.shard.store` lease. The manifest's own Ed25519 signature is then verified independently, so a peer can replicate data authored by another operator without a global manually maintained signer allowlist.
 
 ## Start the independent peer
 
