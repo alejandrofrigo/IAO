@@ -171,3 +171,63 @@ def test_dial_failure_classification_bounds_exception_chain():
         "phase": "bootstrap_dial", "status": "failed",
         "failure_class": "network_unreachable", "exception_type": "OSError",
     }
+
+
+
+def test_tcp_probe_candidate_selection_spreads_first_attempts_across_peer_ids():
+    from omega.libp2p_discovery import select_tcp_probe_candidates
+
+    peer_a = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
+    peer_b = "QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb"
+    peer_c = "QmQCU2EcMqAqQPR2i9bChDtGNJchTbq5TbXJJ16u19uLTa"
+    peers = [
+        {"peer_id": peer_a, "multiaddrs": [
+            "/ip4/203.0.113.1/tcp/4001", "/ip4/203.0.113.2/tcp/4001"
+        ]},
+        {"peer_id": peer_b, "multiaddrs": [
+            "/ip4/203.0.113.3/tcp/4001", "/ip4/203.0.113.4/tcp/4001"
+        ]},
+        {"peer_id": peer_c, "multiaddrs": [
+            "/ip4/203.0.113.5/tcp/4001"
+        ]},
+    ]
+
+    selected = select_tcp_probe_candidates(peers, limit=3)
+
+    assert [peer_id for peer_id, _ in selected] == [peer_a, peer_b, peer_c]
+    assert all(address.endswith("/p2p/" + peer_id)
+               for peer_id, address in selected)
+
+
+def test_tcp_probe_candidate_selection_uses_alternative_routes_after_peer_diversity():
+    from omega.libp2p_discovery import select_tcp_probe_candidates
+
+    peer_a = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
+    peer_b = "QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb"
+    peers = [
+        {"peer_id": peer_a, "multiaddrs": [
+            "/ip4/203.0.113.1/tcp/4001", "/ip4/203.0.113.2/tcp/4001"
+        ]},
+        {"peer_id": peer_b, "multiaddrs": [
+            "/ip4/203.0.113.3/tcp/4001", "/ip4/203.0.113.4/tcp/4001"
+        ]},
+    ]
+
+    selected = select_tcp_probe_candidates(peers, limit=3)
+
+    assert [peer_id for peer_id, _ in selected] == [peer_a, peer_b, peer_a]
+    assert selected[2][1].endswith("/ip4/203.0.113.2/tcp/4001/p2p/" + peer_a)
+
+
+def test_tcp_probe_candidate_selection_is_bounded_and_ignores_duplicate_peer_records():
+    from omega.libp2p_discovery import select_tcp_probe_candidates
+
+    peer = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
+    record = {"peer_id": peer, "multiaddrs": [
+        "/ip4/203.0.113.1/tcp/4001", "/ip4/203.0.113.2/tcp/4001"
+    ]}
+
+    assert select_tcp_probe_candidates([record, record], limit=40) == [
+        (peer, "/ip4/203.0.113.1/tcp/4001/p2p/" + peer),
+        (peer, "/ip4/203.0.113.2/tcp/4001/p2p/" + peer),
+    ]
