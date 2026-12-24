@@ -29,10 +29,8 @@ jobs:
       - name: Download the completed discovery observation
         uses: actions/download-artifact@v4
         with:
-          # The producer versions artifact names by run and attempt to avoid
-          # collisions. Match only artifacts from this exact workflow run.
-          pattern: iaogpt-public-p2p-discovery-*
-          merge-multiple: true
+          # Match the exact artifact for this source run and retry attempt.
+          name: iaogpt-public-p2p-discovery-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: artifacts/source
