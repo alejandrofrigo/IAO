@@ -147,9 +147,10 @@ def verify_consent_offer(offer: Any, *, expected_recipient_peer_id: str,
             or body["issued_at"] > current + 180 or body["expires_at"] <= current
             or body["expires_at"] - body["issued_at"] > MAX_LEASE_SECONDS
             or not isinstance(body["capabilities"], list)
-            or body["capabilities"] != sorted(set(body["capabilities"]))
             or len(body["capabilities"]) > 128
-            or any(not isinstance(x, str) or not _CAP.fullmatch(x) for x in body["capabilities"])
+            or any(not isinstance(x, str) or not _CAP.fullmatch(x)
+                   for x in body["capabilities"])
+            or body["capabilities"] != sorted(set(body["capabilities"]))
             or isinstance(body["storage_bytes"], bool)
             or not isinstance(body["storage_bytes"], int) or body["storage_bytes"] < 0):
         raise ValueError("SOVEREIGN_CONSENT_OFFER_BINDING_INVALID")
