@@ -314,7 +314,7 @@ def multi_transport_candidate_addresses(
     candidates: list[tuple[int, str]] = []
     for address in multiaddrs[:16]:
         if (not isinstance(address, str) or not address.startswith("/")
-                or len(address) > 512
+                or address.endswith("/") or len(address) > 512
                 or not all(32 < ord(char) < 127 for char in address)):
             continue
         family = classify_multiaddr_transport(address)
@@ -323,7 +323,7 @@ def multi_transport_candidate_addresses(
             continue
         parts = address.strip("/").split("/")
         if "p2p" in parts:
-            if parts.count("p2p") != 1 or parts[-2] != "p2p":
+            if len(parts) < 2 or parts.count("p2p") != 1 or parts[-2] != "p2p" or not parts[-1]:
                 continue
             if valid_peer and parts[-1] != peer_id:
                 continue
