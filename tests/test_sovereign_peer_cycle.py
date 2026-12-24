@@ -292,3 +292,17 @@ def test_effective_lease_is_minimum_of_both_signed_offers_and_renews(tmp_path):
     renewed = ledger.require_admitted(right_peer, "federation.message", now=1201)
     assert renewed["expires_at"] == 1700
 
+
+
+def test_admitted_peer_ids_counts_only_live_members_and_excludes_expired_or_revoked(tmp_path):
+    left, right, left_peer, right_peer = pair()
+    ledger = SovereignPeerLedger(tmp_path / "members.sqlite3")
+    offer, acceptance = consent_pair(left, right, left_peer, right_peer, now=1000)
+
+    assert ledger.admitted_peer_ids(now=1002) == set()
+    ledger.admit(offer, acceptance, local_peer_id=left_peer,
+                 remote_peer_id=right_peer, now=1002)
+    assert ledger.admitted_peer_ids(now=1003) == {right_peer}
+    assert ledger.admitted_peer_ids(now=1601) == set()
+    assert ledger.expire_leases(now=1601) == 1
+    assert ledger.admitted_peer_ids(now=1602) == set()
