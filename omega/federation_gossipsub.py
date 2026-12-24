@@ -10,6 +10,7 @@ import hashlib
 import json
 import time
 from typing import Any
+from omega.release_distribution import TOPIC as RELEASE_DISTRIBUTION_TOPIC
 
 TOPIC = "/iaogpt/federation/candidates/1.0.0"
 SCHEMA = "IAOGPT_FEDERATION_GOSSIP_V1"
@@ -158,7 +159,7 @@ class FederationGossipBus:
             host,
             self.router,
             strict_signing=True,
-            allowed_topics={TOPIC},
+            allowed_topics={TOPIC, RELEASE_DISTRIBUTION_TOPIC},
             validation_timeout=3.0,
             max_subscriptions_per_rpc=8,
             max_subscriptions_per_peer=8,
