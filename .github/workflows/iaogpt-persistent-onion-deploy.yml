@@ -83,7 +83,7 @@ jobs:
               else "/var/lib/iao" in item
               for item in service["volumes"]
           )
-          assert service["environment"]["IAO_LIBP2P_CONSENT"] == "false"
+          assert service["environment"]["IAO_LIBP2P_CONSENT"] == "true"
           assert service["environment"]["IAO_EDGE_STORAGE_OFFER_BYTES"] == "0"
           assert any(
               item.get("target") == 4001 if isinstance(item, dict)
