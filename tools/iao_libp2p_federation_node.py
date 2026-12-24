@@ -24,6 +24,7 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
 from omega.federation_autoprogrammer import build_admission_autoprogramming_plan  # noqa: E402
+from omega.federation_growth_controller import FederationGrowthController  # noqa: E402
 from omega.remote_task_executor import RemoteTaskExecutor  # noqa: E402
 from omega.peer_protocol_bridge_runtime import PeerProtocolBridgeRuntime  # noqa: E402
 from omega.remote_task_runtime import (  # noqa: E402
@@ -280,6 +281,9 @@ async def _run():
     p2p_state.mkdir(parents=True, exist_ok=True, mode=0o700)
     record_store = DurableDHTRecordStore(p2p_state / "dht-app-records.sqlite3")
     evidence_inbox = FederationEvidenceInbox(state_root / "federation" / "evidence-inbox.sqlite3")
+    growth_controller = FederationGrowthController(
+        state_root / "federation" / "growth-controller.sqlite3",
+    )
     epistemic_engine = SovereignEpistemicEngine(
         state_root / "federation" / "epistemic-ledger.sqlite3",
     )
@@ -577,6 +581,8 @@ async def _run():
                 # resources available to this independently operated node.
                 peer_budget = peer_capacity()
                 handshake_budget = handshake_capacity()
+                growth_discovery_plan = growth_controller.plan(peer_budget)
+                discovery_scan_budget = growth_discovery_plan["candidate_scan_limit"]
                 try:
                     with trio.fail_after(30):
                         await discovery_dht.refresh_routing_table()
@@ -588,7 +594,7 @@ async def _run():
                 discovered = {}
                 for bucket in discovery_dht.routing_table.buckets:
                     for peer_id in bucket.peer_ids():
-                        if len(discovered) >= peer_budget:
+                        if len(discovered) >= discovery_scan_budget:
                             break
                         record = _peer_record(peer_id, host.get_peerstore().addrs(peer_id))
                         if record:
@@ -604,6 +610,8 @@ async def _run():
                             ]
                             if record["multiaddrs"]:
                                 discovered[record["peer_id"]] = (peer_id, record)
+                    if len(discovered) >= discovery_scan_budget:
+                        break
                 discovery_records = [item[1] for item in discovered.values()]
                 persist_discovered_peers(discovery_records, state_dir=p2p_state)
                 # Keep transport connectivity active for a rotating, resource-
@@ -1397,8 +1405,18 @@ async def _run():
                     connected_peer_ids=connected_peer_ids,
                     cycle_timestamp=int(time.time()),
                 )
+                growth_control_result = growth_controller.record_cycle(
+                    cycle_id,
+                    new_members_admitted=new_members_admitted_this_cycle,
+                    peer_capacity=peer_budget,
+                )
                 report = {
                     "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
+                    "growth_control": {
+                        **growth_discovery_plan,
+                        "candidate_records_observed_this_cycle": len(discovery_records),
+                        "cycle_result": growth_control_result,
+                    },
                     "cycle": {
                         "cycle_id": cycle_id,
                         "success_metric": "NEW_FEDERATION_MEMBERS_ADMITTED",
