@@ -25,6 +25,10 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
 from omega.federation_gossipsub import FederationGossipBus  # noqa: E402
+from omega.release_distribution import (  # noqa: E402
+    ReleaseGossipBus, ReleaseRecordValidator, create_announcement,
+    canonical as canonical_release_announcement,
+)
 from omega.federation_autoprogrammer import build_admission_autoprogramming_plan  # noqa: E402
 from omega.federation_growth_controller import FederationGrowthController  # noqa: E402
 from omega.remote_task_executor import RemoteTaskExecutor  # noqa: E402
@@ -441,10 +445,18 @@ async def _run():
         nat_traversal_error = f"{type(nat_error).__name__}:{nat_error}"[:160]
     gossip_bus = None
     gossip_bus_error = None
+    release_bus = None
+    release_bus_error = None
     try:
         gossip_bus = FederationGossipBus(host, evidence_inbox)
     except Exception as gossip_error:
         gossip_bus_error = f"{type(gossip_error).__name__}:{gossip_error}"[:160]
+    try:
+        release_bus = ReleaseGossipBus(
+            host, str(state_root / "federation" / "releases" / "inbox.sqlite3"),
+        )
+    except Exception as release_error:
+        release_bus_error = f"{type(release_error).__name__}:{release_error}"[:160]
     register_protocol(
         host, app_key, capabilities, consent=CONSENT,
         reasoning_handler=reasoning_handler,
@@ -584,6 +596,7 @@ async def _run():
             protocol_prefix=IAOGPT_DHT_PROTOCOL_PREFIX,
         )
         dht.register_validator("iao", IAORecordValidator())
+        dht.register_validator("iaogpt-release", ReleaseRecordValidator())
         # Public libp2p bootstrap nodes speak /ipfs/kad/1.0.0. Keep that
         # discovery overlay separate from IAOGPT's durable application DHT.
         # Candidate peers are only dialled for the signed IAOGPT protocol; only
@@ -610,6 +623,19 @@ async def _run():
                 gossip_nursery.start_soon(
                     gossip_bus.consume_forever, gossip_subscription,
                 )
+            if release_bus is not None:
+                await service_stack.enter_async_context(
+                    background_trio_service(release_bus.pubsub)
+                )
+                await service_stack.enter_async_context(
+                    background_trio_service(release_bus.router)
+                )
+                release_subscription = await release_bus.subscribe()
+                if gossip_nursery is None:
+                    gossip_nursery = await service_stack.enter_async_context(trio.open_nursery())
+                gossip_nursery.start_soon(
+                    release_bus.consume_forever, release_subscription,
+                )
             await service_stack.enter_async_context(background_trio_service(dht))
             # Seed each overlay only with peers that actually speak its protocol.
             for peer_id in host.get_peerstore().peer_ids():
@@ -629,6 +655,41 @@ async def _run():
                     continue
             while not STOP:
                 cycle_id = secrets.token_hex(16)
+                release_distribution = {
+                    "enabled": release_bus is not None,
+                    "published_to_dht": False,
+                    "published_to_gossipsub": False,
+                    "status": "NO_LOCAL_RELEASE_MANIFEST",
+                    "error": release_bus_error,
+                }
+                release_manifest_path = p2p_state / "release-announcement.json"
+                if release_bus is not None and CONSENT and release_manifest_path.is_file() and not release_manifest_path.is_symlink():
+                    try:
+                        release_config = json.loads(release_manifest_path.read_text(encoding="utf-8"))
+                        announcement = create_announcement(
+                            app_key,
+                            version=release_config["version"],
+                            commit=release_config["commit"],
+                            sha256=release_config["sha256"],
+                            package_url=release_config["package_url"],
+                            manifest_url=release_config["manifest_url"],
+                            onion_url=release_config.get("onion_url"),
+                        )
+                        release_payload = canonical_release_announcement(announcement)
+                        await dht.put_value(
+                            "/iaogpt-release/" + announcement["sha256"],
+                            release_payload,
+                        )
+                        release_distribution["published_to_dht"] = True
+                        await release_bus.publish(announcement)
+                        release_distribution["published_to_gossipsub"] = True
+                        release_distribution["status"] = "SIGNED_ANNOUNCEMENT_PUBLISHED"
+                        release_distribution["sha256"] = announcement["sha256"]
+                        release_distribution["publisher_id"] = announcement["publisher_id"]
+                        release_distribution["onion_url_present"] = bool(announcement.get("onion_url"))
+                    except Exception as release_publish_error:
+                        release_distribution["status"] = "PUBLISH_FAILED"
+                        release_distribution["error"] = f"{type(release_publish_error).__name__}:{release_publish_error}"[:160]
                 # Recompute budgets every cycle so peer growth follows the
                 # resources available to this independently operated node.
                 peer_budget = peer_capacity()
