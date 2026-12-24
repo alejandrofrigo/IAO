@@ -39,6 +39,8 @@ on:
     paths:
       - ".github/workflows/p2p-public-discovery-evidence.yml"
       - "scripts/p2p_public_discovery_smoke.py"
+      - "scripts/p2p_evidence_manifest.py"
+      - "tests/test_p2p_evidence_manifest.py"
       - "omega/libp2p_discovery.py"
       - "omega/edge_replication.py"
       - "omega/edge_shards.py"
