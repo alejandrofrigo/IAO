@@ -2,6 +2,5 @@
   "tor_onion_feeds": [],
   "tor_https_feeds": [
     "https://alejandrofrigo.github.io/IAO/federation/tor-directory.json"
-  ],
-  "tor_onion_feed_interval_seconds": 300
+  ]
 }
