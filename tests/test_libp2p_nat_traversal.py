@@ -35,9 +35,7 @@ def test_nat_report_counts_actual_relay_reservations_without_granting_membership
     class FakeAutoNAT:
         @staticmethod
         def get_status():
-            from libp2p.host.autonat import AutoNATStatus
-
-            return AutoNATStatus.UNKNOWN
+            return 0
 
     class FakeDiscovery:
         @staticmethod
