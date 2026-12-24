@@ -105,6 +105,14 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
             remote_offer, acceptance, local_peer_id=local_peer,
             remote_peer_id=remote_peer,
         )
+        # Both signed sides' capability scopes are now verified. Preserve
+        # direction explicitly: what we accept from the peer vs what the peer
+        # accepted from this node.
+        remote["remote_capabilities_accepted"] = sorted(set(remote_offer["capabilities"]))
+        remote["local_capabilities_accepted_by_remote"] = sorted(
+            set(verified["offer"]["capabilities"])
+        )
+        remote["remote_storage_quota_accepted"] = int(remote_offer["storage_bytes"])
         await _write_frame(stream, {
             "type": "sovereign.admission.acceptance", "acceptance": acceptance,
         })
@@ -292,6 +300,11 @@ async def establish_bilateral_admission(host: Any, peer_id: Any,
             "peer_id": _peer_text(peer_id), "node_id": remote["node_id"],
             "status": "ADMITTED_SCOPED",
             "capabilities": sorted(set(capabilities) | {MESSAGE_CAPABILITY}),
+            "remote_capabilities_accepted": remote.get("remote_capabilities_accepted", []),
+            "local_capabilities_accepted_by_remote": remote.get(
+                "local_capabilities_accepted_by_remote", []
+            ),
+            "remote_storage_quota_accepted": remote.get("remote_storage_quota_accepted", 0),
         }
     finally:
         try:
