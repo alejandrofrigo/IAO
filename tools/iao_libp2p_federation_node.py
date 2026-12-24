@@ -721,6 +721,18 @@ async def _run():
                                 capabilities=attestation.get("negotiated_capabilities", []),
                                 lease_expires_at=verified[peer_text]["lease_expires_at"],
                             )
+                            persisted_independent_peers = [
+                                item for item in persisted_independent_peers
+                                if item.get("peer_id") != peer_text
+                            ]
+                            persisted_independent_peers.append({
+                                "peer_id": peer_text,
+                                "multiaddrs": list(record.get("multiaddrs", [])),
+                                "application_node_id": attestation["node_id"],
+                                "application_public_key": attestation["public_key"],
+                                "capabilities": list(attestation.get("negotiated_capabilities", [])),
+                                "lease_expires_at": verified[peer_text]["lease_expires_at"],
+                            })
                         except Exception as registry_error:
                             persistent_peer_registry_error = (
                                 f"{type(registry_error).__name__}:{registry_error}"[:160]
