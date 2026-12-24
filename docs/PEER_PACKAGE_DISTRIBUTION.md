@@ -33,6 +33,21 @@ The already-running peer reads this file on each normal federation cycle. When i
 
 For Tor distribution, set `onion_url` only after an operator has configured a Tor v3 HTTP hidden service that actually serves the exact same ZIP bytes at that URL. The peer's ordinary libp2p onion endpoint is not automatically an HTTP file server. Do not invent an onion address or advertise an endpoint before testing it from an independent Tor client.
 
+
+### Automatic signed onion mirror receipts
+
+When `--onion-url` is supplied, the mirror does **not** announce the address merely because it was configured. On each poll it first verifies the cached ZIP against its SHA-256, then reaches its own v3 onion URL through the configured Tor SOCKS proxy and requires:
+- `GET /health` to return the exact mirror health marker;
+- `HEAD /<sha256>/iaogpt-peer-portable.zip` to return HTTP 200, the expected content length, and the matching `X-Content-SHA256` header.
+
+Only after both probes pass does it create or refresh a signed Ed25519 receipt in:
+
+`$IAO_STATE_DIR/federation/releases/mirror-receipts/outbox/<receipt_id>.json`
+
+The receipt binds the onion URL, content digest, exact package path, byte length, mirror public key, issue/expiry times, and a stable receipt ID. The persistent federation node reads this outbox during its existing cycle and publishes new/renewed receipts to DHT namespace `/iaogpt-mirror/<receipt_id>` and GossipSub topic `/iaogpt/distribution/onion-mirror/1.0.0`. It persists newer receipts received from other peers in the same release inbox database. A SQLite publication watermark prevents unchanged receipts from being rebroadcast every cycle; expired receipts are refreshed by the mirror process after a new successful probe.
+
+A receipt is a signed operator assertion plus a successful probe performed by that mirror through Tor at issuance time; it is not a permanent uptime guarantee or an independent third-party audit. Recipients should probe the onion endpoint themselves through Tor and re-check the full ZIP SHA-256 before relying on it. Receipts expire after at most six hours. No receipt is created when the onion service is unreachable, the package route fails, or the digest/size headers do not match. The existing federation scheduler, admission process, and unrelated cycles are not cancelled by this feature.
+
 ## Trust and safety
 
 - Ed25519 proves that the announcement was signed by the included publisher key. It does not by itself establish that the key belongs to the official project. Pin/verify the publisher key out of band and verify GitHub build provenance.
@@ -52,6 +67,7 @@ python tools/iao_peer_package_mirror.py \
   --cache-dir "$IAO_STATE_DIR/release-cache" \
   --publisher-key "<64-hex-character-pinned-publisher-key>" \
   --socks-proxy "socks5h://127.0.0.1:9050" \
+  --onion-url "http://<56-character-v3-onion-host>.onion" \
   --enable-mirroring
 ```
 
