@@ -72,3 +72,10 @@ def test_autoprogrammer_never_bypasses_remote_consent_failures():
     )
     assert plan["recovery_focus"] == "HONOR_REMOTE_CONSENT_AND_BACKOFF"
     assert plan["remote_code_execution"] is False
+
+def test_autoprogrammer_never_exceeds_zero_handshake_capacity():
+    plan = build_admission_autoprogramming_plan(
+        {"RETRYABLE_FAILURE": 20, "FAILURE_TRANSPORT": 8},
+        local_consent=True, handshake_capacity=0,
+    )
+    assert plan["batch_limit"] == 0
