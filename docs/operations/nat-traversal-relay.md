@@ -6,7 +6,7 @@ federation protocols.
 
 ## Connectivity behavior
 
-- AutoNAT asks four independently connected peers to dial the node's observed
+- AutoNAT asks four distinct connected peers to dial the node's observed
   addresses. Until enough independent verdicts exist, reachability is
   `UNKNOWN`; a local port bind is never reported as public reachability.
 - Every node enables Circuit Relay v2 client and STOP roles so it can reserve
