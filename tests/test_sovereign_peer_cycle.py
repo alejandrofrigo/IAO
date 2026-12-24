@@ -104,8 +104,6 @@ def test_acceptance_cannot_be_replayed_for_another_offer():
 def test_message_requires_admission_signature_scope_and_recipient_binding(tmp_path):
     left, right, left_peer, right_peer = pair()
     receiver = SovereignPeerLedger(tmp_path / "receiver.sqlite3")
-    receiver.admit(offer, acceptance, local_peer_id=left_peer,
-                   remote_peer_id=right_peer, now=1002)
     admit_both_directions(receiver, left, right, left_peer, right_peer)
     message = sign_application_message(
         right, sender_peer_id=right_peer, recipient_peer_id=left_peer,
@@ -120,8 +118,6 @@ def test_message_requires_admission_signature_scope_and_recipient_binding(tmp_pa
 def test_message_replay_and_sequence_reuse_are_rejected(tmp_path):
     left, right, left_peer, right_peer = pair()
     receiver = SovereignPeerLedger(tmp_path / "receiver.sqlite3")
-    receiver.admit(offer, acceptance, local_peer_id=left_peer,
-                   remote_peer_id=right_peer, now=1002)
     admit_both_directions(receiver, left, right, left_peer, right_peer)
     message = sign_application_message(
         right, sender_peer_id=right_peer, recipient_peer_id=left_peer,
@@ -135,8 +131,6 @@ def test_message_replay_and_sequence_reuse_are_rejected(tmp_path):
 def test_message_rejected_after_local_revocation(tmp_path):
     left, right, left_peer, right_peer = pair()
     receiver = SovereignPeerLedger(tmp_path / "receiver.sqlite3")
-    receiver.admit(offer, acceptance, local_peer_id=left_peer,
-                   remote_peer_id=right_peer, now=1002)
     admit_both_directions(receiver, left, right, left_peer, right_peer)
     message = sign_application_message(
         right, sender_peer_id=right_peer, recipient_peer_id=left_peer,
@@ -150,8 +144,6 @@ def test_message_rejected_after_local_revocation(tmp_path):
 def test_tampered_message_payload_is_rejected(tmp_path):
     left, right, left_peer, right_peer = pair()
     receiver = SovereignPeerLedger(tmp_path / "receiver.sqlite3")
-    receiver.admit(offer, acceptance, local_peer_id=left_peer,
-                   remote_peer_id=right_peer, now=1002)
     admit_both_directions(receiver, left, right, left_peer, right_peer)
     message = sign_application_message(
         right, sender_peer_id=right_peer, recipient_peer_id=left_peer,
