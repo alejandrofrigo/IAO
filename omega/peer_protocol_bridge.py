@@ -33,7 +33,7 @@ def create_bridge_plan(
     allowed_peer_fields: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build a bounded declarative mapping from a known peer message to IAO."""
-    if peer_protocol not in _FORMATS:
+    if not isinstance(peer_protocol, str) or peer_protocol not in _FORMATS:
         raise ValueError("PEER_BRIDGE_PROTOCOL_UNSUPPORTED")
     for value, error in (
         (peer_message_type, "PEER_BRIDGE_MESSAGE_TYPE_INVALID"),
