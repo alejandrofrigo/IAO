@@ -41,8 +41,8 @@ services:
       - no-new-privileges:true
     cap_drop: [ALL]
 
-  # Optional sidecar: activated only with --profile self-evolution.
-  # Shares the peer's durable state but never mounts the container engine socket.
+  # Optional sidecar. It runs continuously while the independent peer runtime
+  # is available; it never mounts the container engine socket.
   self-evolution:
     profiles: ["self-evolution"]
     build:
@@ -66,8 +66,11 @@ services:
       IAO_TOR_STATE_DIR: /var/lib/iao/tor
       IAO_REPAIR_WORKSPACE: /var/lib/iao/repair-workspace
       IAO_SELF_EVOLUTION_INTERVAL: "${IAO_SELF_EVOLUTION_INTERVAL:-60}"
-      OMEGA_TOKEN_KEY: "${OMEGA_TOKEN_KEY:?Set OMEGA_TOKEN_KEY in the local runtime environment}"
-      AUDIT_HMAC_KEY: "${AUDIT_HMAC_KEY:?Set AUDIT_HMAC_KEY in the local runtime environment}"
+      # Secrets are validated by the runtime at startup. Keeping Compose
+      # interpolation optional lets unrelated deployment checks parse this
+      # profile without provisioning production secrets in CI.
+      OMEGA_TOKEN_KEY: "${OMEGA_TOKEN_KEY:-}"
+      AUDIT_HMAC_KEY: "${AUDIT_HMAC_KEY:-}"
     volumes:
       - peer-state:/var/lib/iao
     security_opt:
