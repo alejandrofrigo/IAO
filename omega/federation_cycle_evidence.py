@@ -153,6 +153,7 @@ def evaluate_federation_cycle_evidence(
                 }
     if replication_journal_db_path is not None and Path(replication_journal_db_path).is_file():
         with sqlite3.connect(replication_journal_db_path) as db:
+            db.row_factory = sqlite3.Row
             journal_tables = {
                 str(row[0]) for row in db.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
