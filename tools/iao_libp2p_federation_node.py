@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import secrets
 import sys
 import time
 from datetime import datetime, timezone
@@ -19,8 +20,14 @@ from omega.sovereign_peer_cycle import SovereignPeerLedger  # noqa: E402
 from omega.sovereign_libp2p_transport import (  # noqa: E402
     SOVEREIGN_PROTOCOL_ID, register_sovereign_protocol,
     establish_bilateral_admission, send_signed_application_message,
+    send_remote_task,
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
+from omega.remote_task_executor import RemoteTaskExecutor  # noqa: E402
+from omega.remote_task_runtime import (  # noqa: E402
+    REMOTE_TASK_STATUS_CAPABILITY, build_status_task_result,
+    record_verified_remote_task_receipt,
+)
 from omega.sovereign_epistemic_engine import SovereignEpistemicEngine  # noqa: E402
 from omega.sovereign_digital_brain import SovereignDigitalBrain  # noqa: E402
 from omega.federation_crypto import load_or_create_encryption_key  # noqa: E402
@@ -115,6 +122,7 @@ CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "tru
 EDGE_ADMISSION_OPT_IN = os.environ.get("IAO_EDGE_ADMISSION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 EDGE_REPLICATION_OPT_IN = os.environ.get("IAO_EDGE_REPLICATION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 PEER_INSTALL_OPT_IN = os.environ.get("IAO_PEER_INSTALL_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+REMOTE_TASK_EXECUTION_OPT_IN = os.environ.get("IAO_REMOTE_TASK_EXECUTION_OPT_IN", "").strip().lower() in {"1", "true", "yes", "on"}
 
 def _bootstrap_addresses_from_env(raw: str | None = None) -> list[str]:
     """Merge operator-supplied bootstrap peers with public defaults safely.
@@ -269,6 +277,19 @@ async def _run():
     # Advertise reasoning only when a local, configured model provider exists.
     # Federated peers are excluded here to prevent recursive relay loops.
     capabilities = ["federation.identity", "federation.capabilities", PROMOTION_CAPABILITY, DISCOVERY_EVIDENCE_CAPABILITY]
+    remote_task_executor = None
+    if CONSENT and REMOTE_TASK_EXECUTION_OPT_IN:
+        capabilities.append(REMOTE_TASK_STATUS_CAPABILITY)
+        remote_task_executor = RemoteTaskExecutor(
+            state_root / "federation" / "remote-tasks.sqlite3", app_key,
+        )
+        remote_task_executor.register(
+            REMOTE_TASK_STATUS_CAPABILITY,
+            lambda payload: build_status_task_result(
+                payload, node_id=public_identity(app_key)[0],
+                capabilities=capabilities,
+            ),
+        )
     if CONSENT:
         capabilities.append(REPLICATION_CAPABILITY)
     install_grant_store = None
@@ -368,6 +389,7 @@ async def _run():
     # discovery candidate is admitted by this registration alone.
     register_sovereign_protocol(
         host, app_key, sovereign_ledger, capabilities, consent=CONSENT,
+        task_executor=remote_task_executor,
     )
     register_interoperability_protocol(
         host, app_key, INTEROP_REGISTRY, consent=CONSENT,
@@ -551,6 +573,8 @@ async def _run():
                 outbound_attestations_sent = 0
                 sovereign_messages_sent = 0
                 sovereign_admission_failures = 0
+                remote_tasks_sent = 0
+                remote_task_failures = 0
                 claimed_evidence = (
                     evidence_inbox.claim(limit=handshake_budget)
                     if CONSENT else []
@@ -720,6 +744,34 @@ async def _run():
                                 sovereign_messages_sent += 1
                         except Exception:
                             sovereign_admission_failures += 1
+
+                # Execute only the fixed, read-only status capability on peers
+                # that explicitly advertised it in their signed admission offer.
+                # This path is off unless both local consent and the separate
+                # remote-task opt-in are enabled on this node.
+                if CONSENT and REMOTE_TASK_EXECUTION_OPT_IN:
+                    for peer_text, peer_report in list(verified.items())[:4]:
+                        if REMOTE_TASK_STATUS_CAPABILITY not in peer_report.get("negotiated_capabilities", []):
+                            continue
+                        peer_tuple = discovered.get(peer_text)
+                        if peer_tuple is None or peer_text == str(host.get_id()):
+                            continue
+                        task_id = f"status-{int(time.time())}-{secrets.token_hex(8)}"
+                        try:
+                            task_result = await send_remote_task(
+                                host, peer_tuple[0], app_key, sovereign_ledger,
+                                capabilities, task_id=task_id,
+                                capability=REMOTE_TASK_STATUS_CAPABILITY,
+                                payload={"request": "status"}, consent=CONSENT,
+                            )
+                            if task_result.get("status") == "REMOTE_TASK_RECEIPT_VERIFIED":
+                                record_verified_remote_task_receipt(
+                                    state_root / "federation" / "remote-task-receipts.sqlite3",
+                                    task_result,
+                                )
+                                remote_tasks_sent += 1
+                        except Exception:
+                            remote_task_failures += 1
 
                 # Drain the durable E2E outbox over the same live libp2p host.
                 # Only current bilateral replication grants are eligible; a failed
@@ -1084,6 +1136,16 @@ async def _run():
                         "admission_or_message_failures_this_cycle": sovereign_admission_failures,
                         "bilateral_admissions_completed_this_cycle": sovereign_admissions_completed,
                         "expired_leases_this_cycle": expired_sovereign_leases,
+                    },
+                    "remote_task_execution": {
+                        "enabled": bool(remote_task_executor is not None),
+                        "capability": REMOTE_TASK_STATUS_CAPABILITY,
+                        "scope": "READ_ONLY_LOCAL_NODE_STATUS",
+                        "worker_nonce_database": str(state_root / "federation" / "remote-tasks.sqlite3") if remote_task_executor is not None else None,
+                        "verified_receipts_database": str(state_root / "federation" / "remote-task-receipts.sqlite3") if remote_task_executor is not None else None,
+                        "verified_remote_tasks_this_cycle": remote_tasks_sent,
+                        "task_failures_this_cycle": remote_task_failures,
+                        "requires_local_consent_and_explicit_opt_in": True,
                     },
                     "peer_id": str(host.get_id()),
                     "listen_addresses": [str(item) for item in host.get_addrs()],
