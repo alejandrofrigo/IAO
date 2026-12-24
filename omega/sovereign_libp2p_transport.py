@@ -101,6 +101,12 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
             offer, remote_acceptance, initiator_peer_id=local_peer,
             responder_peer_id=remote_peer,
         )
+        # Persist both directions: the remote capabilities we accept, and
+        # our local capabilities the remote peer explicitly accepted.
+        ledger.admit(
+            offer, remote_acceptance, local_peer_id=local_peer,
+            remote_peer_id=remote_peer,
+        )
         ledger.admit_remote_offer(
             remote_offer, acceptance, local_peer_id=local_peer,
             remote_peer_id=remote_peer,
@@ -212,6 +218,12 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
                 own_offer, remote_acceptance, initiator_peer_id=local_peer,
                 responder_peer_id=remote_peer,
             )
+            # Store the peer's accepted grant separately from the capabilities
+            # we accepted from its offer; neither direction overwrites the other.
+            ledger.admit(
+                own_offer, remote_acceptance, local_peer_id=local_peer,
+                remote_peer_id=remote_peer,
+            )
             ledger.admit_remote_offer(
                 offer, acceptance, local_peer_id=local_peer,
                 remote_peer_id=remote_peer,
@@ -295,7 +307,7 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
                         or _fingerprint(requester_key) != envelope.get("requester_fingerprint")):
                     raise ValueError("SOVEREIGN_REMOTE_TASK_TRANSPORT_IDENTITY_MISMATCH")
                 capability = envelope.get("capability")
-                ledger.require_admitted(
+                ledger.require_peer_granted(
                     remote_peer, capability, expected_public_key=remote["public_key"],
                 )
                 receipt = task_executor.execute(envelope)
@@ -381,6 +393,12 @@ async def send_signed_application_message(host: Any, peer_id: Any,
     )
     try:
         local_peer = _peer_text(host.get_id())
+        # Do not send a capability-bearing message unless the remote peer's
+        # signed acceptance explicitly granted this local capability.
+        ledger.require_peer_granted(
+            _peer_text(peer_id), capability,
+            expected_public_key=remote["public_key"],
+        )
         message = sign_application_message(
             key, sender_peer_id=local_peer, recipient_peer_id=_peer_text(peer_id),
             sequence=sequence, capability=capability, payload=payload,

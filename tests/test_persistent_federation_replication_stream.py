@@ -115,8 +115,19 @@ def test_persistent_node_signed_stream_stores_and_recovers_remote_shards(tmp_pat
     consent_acceptance = create_consent_acceptance(
         sender_key, consent_offer, responder_peer_id=sender_peer_id,
     )
+    remote_offer = create_consent_offer(
+        sender_key, sender_peer_id=sender_peer_id,
+        recipient_peer_id=storage_peer_id, capabilities=capabilities,
+    )
+    remote_acceptance = create_consent_acceptance(
+        storage_key, remote_offer, responder_peer_id=storage_peer_id,
+    )
     sovereign_ledger.admit(
         consent_offer, consent_acceptance,
+        local_peer_id=storage_peer_id, remote_peer_id=sender_peer_id,
+    )
+    sovereign_ledger.admit_remote_offer(
+        remote_offer, remote_acceptance,
         local_peer_id=storage_peer_id, remote_peer_id=sender_peer_id,
     )
     handler = make_stream_handler(

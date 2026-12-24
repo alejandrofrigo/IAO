@@ -17,17 +17,28 @@ def _admitted_ledger(path, *, capabilities=None, expires_in=3600):
     local_key = Ed25519PrivateKey.generate()
     remote_key = Ed25519PrivateKey.generate()
     local_peer, remote_peer = "local-peer", "remote-peer"
-    offer = create_consent_offer(
+    local_offer = create_consent_offer(
         local_key, sender_peer_id=local_peer, recipient_peer_id=remote_peer,
+        capabilities=["federation.message"], lease_seconds=expires_in,
+    )
+    remote_acceptance = create_consent_acceptance(
+        remote_key, local_offer, responder_peer_id=remote_peer,
+    )
+    remote_offer = create_consent_offer(
+        remote_key, sender_peer_id=remote_peer, recipient_peer_id=local_peer,
         capabilities=capabilities or ["edge.shard.store", "edge.shard.fetch"],
         lease_seconds=expires_in,
     )
-    acceptance = create_consent_acceptance(
-        remote_key, offer, responder_peer_id=remote_peer,
+    local_acceptance = create_consent_acceptance(
+        local_key, remote_offer, responder_peer_id=local_peer,
     )
     ledger = SovereignPeerLedger(path)
     ledger.admit(
-        offer, acceptance, local_peer_id=local_peer,
+        local_offer, remote_acceptance, local_peer_id=local_peer,
+        remote_peer_id=remote_peer,
+    )
+    ledger.admit_remote_offer(
+        remote_offer, local_acceptance, local_peer_id=local_peer,
         remote_peer_id=remote_peer,
     )
     return ledger, remote_peer
