@@ -12,6 +12,7 @@ COPY apps ./apps
 COPY omega ./omega
 COPY tools ./tools
 COPY config ./config
+COPY scripts/tor_peer_tunnel.py ./scripts/tor_peer_tunnel.py
 COPY docs/corpus ./knowledge
 
 RUN apt-get update \
