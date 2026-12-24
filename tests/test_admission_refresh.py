@@ -63,3 +63,35 @@ def test_refresh_batch_rejects_unbound_addresses_and_bounds_results():
         [],
     )
     assert batch == []
+
+
+def test_transient_refresh_failure_keeps_persisted_reconnect_candidate(tmp_path):
+    from omega.persistent_independent_peers import PersistentIndependentPeerRegistry
+
+    peer = "12D3KooWIndependentPeerIdentity000005"
+    address = f"/ip4/198.51.100.16/tcp/4001/p2p/{peer}"
+    registry = PersistentIndependentPeerRegistry(tmp_path / "independent-peers.json")
+    registry.remember_verified(
+        peer_id=peer,
+        multiaddrs=[address],
+        application_node_id="b" * 64,
+        application_public_key="a" * 64,
+        capabilities=["federation.message"],
+        lease_expires_at=2000,
+        now=1000,
+    )
+    inbox = FederationEvidenceInbox(tmp_path / "inbox.sqlite3")
+
+    persisted = registry.load_verified(now=1001)
+    assert inbox.observe(build_admission_refresh_batch([], persisted), now=1001) == 1
+    claim = inbox.claim(limit=1, now=1001)
+    assert claim[0]["peer_id"] == peer
+    inbox.complete(peer, verified=False, reason="TEMPORARY_DIAL_TIMEOUT", now=1001)
+
+    # A transport failure withdraws active verification, not the operator's
+    # durable reconnect hint or unexpired signed-consent record.
+    still_persisted = registry.load_verified(now=1002)
+    assert [item["peer_id"] for item in still_persisted] == [peer]
+    assert build_admission_refresh_batch([], still_persisted)[0]["peer_id"] == peer
+    assert inbox.claim(limit=1, now=1002) == []
+    assert inbox.claim(limit=1, now=1061)[0]["peer_id"] == peer
