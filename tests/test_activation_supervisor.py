@@ -126,6 +126,8 @@ def test_failed_candidate_activation_rolls_back_to_previous_healthy_slot(tmp_pat
     supervisor.slots_dir.mkdir()
     supervisor.active_path = supervisor.activation_dir / "active.json"
     supervisor.status_path = supervisor.activation_dir / "supervisor-status.json"
+    supervisor.source_root = tmp_path / "source"
+    (supervisor.source_root / "omega").mkdir(parents=True)
     supervisor.active_digest = "base"
     supervisor.active_root = tmp_path / "base"
     supervisor.child = None
