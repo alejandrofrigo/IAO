@@ -57,6 +57,7 @@ from omega.interoperability import (  # noqa: E402
     run_interoperability_negotiation_cycle,
 )
 from omega.libp2p_nat_traversal import configure_nat_traversal  # noqa: E402
+from omega.onion_discovery import fetch_onion_peer_feed  # noqa: E402
 
 
 def _safe_epistemic_status(engine):
@@ -766,6 +767,51 @@ async def _run():
                         ]
                         if record["multiaddrs"]:
                             discovered[record["peer_id"]] = (peer_id, record)
+                # Onion directories are a bounded, Tor-routed discovery channel.
+                # Their self-signed peer records are verified before becoming
+                # candidates; they never grant federation admission.
+                try:
+                    onion_feed_result = await trio.to_thread.run_sync(
+                        fetch_onion_peer_feed,
+                        Path(os.environ.get(
+                            "IAO_NETWORK_DISCOVERY_CONFIG",
+                            str(ROOT / "config" / "network-discovery.json"),
+                        )),
+                        socks_host=os.environ.get("IAO_TOR_SOCKS_HOST", "peer-tor"),
+                        socks_port=int(os.environ.get("IAO_TOR_SOCKS_PORT", "9050")),
+                    )
+                except Exception as onion_error:
+                    onion_feed_result = {
+                        "enabled": True,
+                        "status": "ONION_DISCOVERY_CYCLE_FAILED",
+                        "feeds_configured": 0,
+                        "feeds_fetched": 0,
+                        "records_seen": 0,
+                        "records_verified": 0,
+                        "records_rejected": 0,
+                        "candidates": [],
+                        "errors": [type(onion_error).__name__ + ":" + str(onion_error)[:120]],
+                    }
+                onion_dial_candidates = 0
+                for candidate in onion_feed_result.get("candidates", []):
+                    peer_text = candidate.get("peer_id")
+                    for address in candidate.get("multiaddrs", []):
+                        if not is_public_dialable_multiaddr(address, expected_peer_id=peer_text):
+                            continue
+                        try:
+                            info = info_from_p2p_addr(Multiaddr(address))
+                            if str(info.peer_id) != peer_text:
+                                continue
+                            discovered[peer_text] = (info.peer_id, {
+                                "peer_id": peer_text,
+                                "multiaddrs": [address],
+                                "source": "tor_onion_signed_directory",
+                            })
+                            onion_dial_candidates += 1
+                            break
+                        except Exception:
+                            continue
+                onion_feed_result["dial_candidates"] = onion_dial_candidates
                 discovery_records = [item[1] for item in discovered.values()]
                 persist_discovered_peers(discovery_records, state_dir=p2p_state)
                 # Keep transport connectivity active for a rotating, resource-
@@ -813,12 +859,10 @@ async def _run():
                         gossip_publish_error = (
                             f"{type(gossip_error).__name__}:{gossip_error}"
                         )[:160]
-                # Native peer discovery and signed peer-to-peer gossip are the
-                # sole runtime observation path. GitHub Actions artifacts and
-                # feeds are deliberately not consulted by this federation node.
+                # Kept for report compatibility; onion discovery is reported separately.
                 feed_result = {
-                    "status": "DISABLED_NO_CENTRAL_FEED",
-                    "observed": 0,
+                    "status": "ONION_DISCOVERY_RECORDED",
+                    "observed": onion_feed_result.get("records_verified", 0),
                 }
                 _prune_expired_verifications(verified)
                 expired_sovereign_leases = sovereign_ledger.expire_leases()
@@ -1745,6 +1789,7 @@ async def _run():
                         "observations_accepted_by_peers": evidence_gossip_accepted,
                     },
                     "federation_evidence_feed": feed_result,
+                    "onion_peer_discovery": onion_feed_result,
                     "federation_evidence_inbox": {
                         "database": str(state_root / "federation" / "evidence-inbox.sqlite3"),
                         "queue": evidence_inbox.status(),
