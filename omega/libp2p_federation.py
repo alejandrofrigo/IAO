@@ -772,13 +772,21 @@ def make_stream_handler(host: Any, key: Ed25519PrivateKey,
                     # intentionally independent. Bind both identities into the
                     # signed receipt instead of requiring them to be the same key.
                     local_peer_id = _peer_text(host.get_id())
-                    # The manifest signer must be the same Ed25519 identity
-                    # that completed bilateral admission for this transport peer.
-                    # This removes manual global key pinning without trusting DHT
-                    # discovery or an unadmitted publisher.
+                    # The admitted sender is authorized to request storage;
+                    # the encrypted manifest's own Ed25519 signature independently
+                    # authenticates its author. These identities may differ (for
+                    # example, a peer can replicate data authored by another node).
+                    # The sender still must hold the bilateral edge.shard.store lease.
+                    manifest_signer = manifest.get("signing_public_key")
+                    if not isinstance(manifest_signer, str):
+                        raise ValueError("EDGE_MANIFEST_SIGNER_MISSING")
+                    try:
+                        expected_manifest_signer = bytes.fromhex(manifest_signer)
+                    except ValueError as exc:
+                        raise ValueError("EDGE_MANIFEST_SIGNER_INVALID") from exc
                     stored = replication_registry.store_local_replica(
                         manifest, index, ciphertext, local_peer_id=local_peer_id,
-                        expected_signer=bytes.fromhex(remote["public_key"]),
+                        expected_signer=expected_manifest_signer,
                     )
                     receipt = create_replica_receipt(
                         key, manifest_id=stored["manifest_id"],
