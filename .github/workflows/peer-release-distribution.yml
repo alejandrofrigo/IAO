@@ -48,4 +48,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
-          gh release create "$VERSION" dist/iaogpt-peer-portable.zip dist/iaogpt-peer-portable.zip.sha256 dist/iaogpt-peer-manifest.json --target "$GITHUB_SHA" --title "IAOGPT independent peer $VERSION" --notes "Verify SHA-256 and GitHub build provenance before installation. Publication is not federation admission."
+          if ! gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release create "$VERSION" dist/iaogpt-peer-portable.zip dist/iaogpt-peer-portable.zip.sha256 dist/iaogpt-peer-manifest.json --target "$GITHUB_SHA" --title "IAOGPT independent peer $VERSION" --notes "Verify SHA-256 and GitHub build provenance before installation. Publication is not federation admission."
+          fi
