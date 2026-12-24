@@ -290,10 +290,10 @@ class SovereignPeerLedger:
                 storage_bytes=excluded.storage_bytes, expires_at=excluded.expires_at,
                 status='ADMITTED_SCOPED'""",
                 (remote_peer_id, offered["sender_node_id"], offered["sender_public_key"],
-                 digest, json.dumps(verified["capabilities"]), verified["storage_bytes"],
+                 digest, json.dumps(verified["acceptance"]["accepted_capabilities"]), verified["storage_bytes"],
                  verified["expires_at"]))
         return {"peer_id": remote_peer_id, "node_id": offered["sender_node_id"],
-                "status": "ADMITTED_SCOPED", "capabilities": verified["capabilities"],
+                "status": "ADMITTED_SCOPED", "capabilities": verified["acceptance"]["accepted_capabilities"],
                 "storage_bytes": verified["storage_bytes"], "expires_at": verified["expires_at"]}
 
     def record_verified_receipt(self, receipt: dict[str, Any], *,
