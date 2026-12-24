@@ -670,7 +670,10 @@ async def _run():
                 if nat_traversal is not None:
                     try:
                         live_connections = host.get_network().connections
-                        nat_servers = list(live_connections.keys()) if isinstance(live_connections, dict) else []
+                        nat_servers = (
+                            list(live_connections.keys())
+                            if isinstance(live_connections, dict) else []
+                        )
                         await nat_traversal.check_reachability(nat_servers)
                     except Exception as nat_check_error:
                         nat_traversal.last_check_error = (
