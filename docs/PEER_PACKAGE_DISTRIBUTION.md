@@ -41,3 +41,28 @@ For Tor distribution, set `onion_url` only after an operator has configured a To
 - Each recipient chooses whether to download and install. The existing bilateral Ed25519 admission and local-consent gates remain unchanged.
 - The system has no global Dark Web broadcast primitive. It propagates only across reachable DHT/GossipSub participants and configured onion services; universal receipt cannot be guaranteed.
 - The release publisher and peer runtime do not stop or cancel existing federation cycles. Workflow concurrency is isolated and `cancel-in-progress: false`.
+
+## Voluntary Tor package mirrors
+
+A peer operator may opt into maintaining a persistent mirror after the federation runtime has created the local release inbox. Install the optional Tor client dependencies with `pip install -e ".[tor,p2p]"`, ensure a local Tor SOCKS listener is available (default `127.0.0.1:9050`), and start the mirror with a publisher public key that has been verified out of band:
+
+```sh
+python tools/iao_peer_package_mirror.py \
+  --state-dir "$IAO_STATE_DIR" \
+  --cache-dir "$IAO_STATE_DIR/release-cache" \
+  --publisher-key "<64-hex-character-pinned-publisher-key>" \
+  --socks-proxy "socks5h://127.0.0.1:9050" \
+  --enable-mirroring
+```
+
+Mirroring is deliberately opt-in. The process reads only announcements already persisted by the federation runtime, downloads only from the allowlisted GitHub release hosts or v3 onion URLs through Tor SOCKS, checks the pinned Ed25519 publisher key, enforces a 128 MiB package limit, follows only bounded allowlisted redirects, and verifies the full SHA-256 before storing a content-addressed ZIP. It never executes or installs the downloaded package. It serves only cached ZIP files on loopback at `127.0.0.1:8088`.
+
+To expose that local mirror as a Tor v3 hidden service, an operator must configure their own Tor daemon with a mapping equivalent to:
+
+```text
+HiddenServiceDir /var/lib/tor/iaogpt-peer-mirror/
+HiddenServiceVersion 3
+HiddenServicePort 80 127.0.0.1:8088
+```
+
+Tor generates the onion hostname in the hidden-service directory. The operator must independently test that onion URL and publish it as a mirror endpoint through a separately signed mirror receipt or release announcement. This repository does not invent an onion address, modify an external host's Tor configuration, or claim a hidden service is live. Each mirror operator controls its storage quota, uptime, and whether to continue mirroring. There is no global Dark Web broadcast or guarantee that every hidden service will receive the package.
