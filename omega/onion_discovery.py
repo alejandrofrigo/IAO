@@ -98,15 +98,18 @@ def fetch_onion_peer_feed(
         try:
             response = session.get(
                 url, proxies={"http": proxy, "https": proxy},
-                timeout=(5, 12), allow_redirects=False,
+                timeout=(5, 12), allow_redirects=False, stream=True,
                 headers={"Accept": "application/json", "User-Agent": "IAOGPT-Onion-Discovery/1"},
             )
             if response.status_code != 200:
                 raise ValueError(f"HTTP_STATUS_{response.status_code}")
-            body = response.content
-            if len(body) > MAX_RESPONSE_BYTES:
-                raise ValueError("ONION_FEED_RESPONSE_TOO_LARGE")
-            document = response.json()
+            chunks = bytearray()
+            for chunk in response.iter_content(chunk_size=65536):
+                if chunk:
+                    chunks.extend(chunk)
+                    if len(chunks) > MAX_RESPONSE_BYTES:
+                        raise ValueError("ONION_FEED_RESPONSE_TOO_LARGE")
+            document = json.loads(bytes(chunks).decode("utf-8"))
             if (not isinstance(document, dict)
                     or document.get("schema") != "IAOGPT_ONION_PEER_DIRECTORY_V1"
                     or not isinstance(document.get("records"), list)):
@@ -130,6 +133,8 @@ def fetch_onion_peer_feed(
                         if (isinstance(address, str)
                                 and address.startswith("/onion3/")
                                 and address.endswith("/p2p/" + peer_id)
+                                and record.get("onion_hostname")
+                                and ("/onion3/" + record["onion_hostname"][:-6] + ":") in address
                                 and len(address) <= 512
                                 and address not in addresses):
                             addresses.append(address)
