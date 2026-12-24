@@ -17,11 +17,7 @@ def build_admission_autoprogramming_plan(
     local_consent: bool,
     handshake_capacity: int,
 ) -> dict[str, Any]:
-    """Derive the next safe admission actions from durable queue pressure.
-
-    The queue owns fairness and retry backoff. This planner adapts only the
-    per-cycle work budget, never trust, permissions, or protocol execution.
-    """
+    """Derive safe next-cycle actions from durable queue pressure and failures."""
     if not isinstance(queue_status, dict):
         queue_status = {}
     counts = {
@@ -33,13 +29,35 @@ def build_admission_autoprogramming_plan(
         "DISCOVERED_UNVERIFIED", "RETRYABLE_FAILURE", "PROTOCOL_VERIFIED",
     ))
     capacity = max(0, min(MAX_ADMISSION_BATCH, int(handshake_capacity)))
+    failure_classes = {
+        name: counts.get(f"FAILURE_{name}", 0)
+        for name in ("TRANSPORT", "PROTOCOL", "IDENTITY", "CONSENT", "OTHER")
+    }
+    dominant_failure = max(failure_classes, key=lambda name: (failure_classes[name], name))
+    if not any(failure_classes.values()):
+        recovery_focus = "EXPAND_PERMISSIONLESS_DISCOVERY"
+    else:
+        recovery_focus = {
+            "TRANSPORT": "REFRESH_DIALABLE_ADDRESSES_AND_RETRY",
+            "PROTOCOL": "RUN_SIGNED_DECLARATIVE_COMPATIBILITY_PROBE",
+            "IDENTITY": "REVERIFY_ED25519_IDENTITY",
+            "CONSENT": "HONOR_REMOTE_CONSENT_AND_BACKOFF",
+            "OTHER": "RETRY_WITH_BOUNDED_DIAGNOSTICS",
+        }[dominant_failure]
     if not local_consent:
         action = "WAIT_FOR_LOCAL_OPERATOR_CONSENT"
         batch_limit = 0
     elif pending:
         action = "PROCESS_DUE_ADMISSION_CANDIDATES"
-        # Scale up with backlog, but never exceed the node's live resource budget.
-        batch_limit = min(capacity, max(1, min(pending, max(4, pending // 2))))
+        # Reduce pressure when transport errors dominate; queue backoff remains authoritative.
+        effective_capacity = max(1, capacity // 2) if (
+            failure_classes["TRANSPORT"] > failure_classes["PROTOCOL"]
+            and failure_classes["TRANSPORT"] > 0
+        ) else capacity
+        batch_limit = min(
+            effective_capacity,
+            max(1, min(pending, max(4, pending // 2))),
+        ) if effective_capacity else 0
     else:
         action = "DISCOVER_AND_QUEUE_NEW_CANDIDATES"
         batch_limit = 0
@@ -49,6 +67,9 @@ def build_admission_autoprogramming_plan(
         "action": action,
         "queue_pending": pending,
         "queue_status": counts,
+        "failure_classes": failure_classes,
+        "dominant_failure": dominant_failure if any(failure_classes.values()) else None,
+        "recovery_focus": recovery_focus,
         "handshake_capacity": capacity,
         "batch_limit": batch_limit,
         "retry_policy": "DURABLE_FAIR_QUEUE_WITH_EXPONENTIAL_BACKOFF",
