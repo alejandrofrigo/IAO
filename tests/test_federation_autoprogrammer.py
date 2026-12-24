@@ -42,3 +42,33 @@ def test_autoprogrammer_caps_work_at_live_resource_budget_and_hard_limit():
         handshake_capacity=3,
     )
     assert low["batch_limit"] == 3
+
+
+def test_autoprogrammer_selects_protocol_compatibility_recovery_without_code_execution():
+    plan = build_admission_autoprogramming_plan(
+        {"DISCOVERED_UNVERIFIED": 10, "FAILURE_PROTOCOL": 7,
+         "FAILURE_TRANSPORT": 2},
+        local_consent=True, handshake_capacity=12,
+    )
+    assert plan["recovery_focus"] == "RUN_SIGNED_DECLARATIVE_COMPATIBILITY_PROBE"
+    assert plan["dominant_failure"] == "PROTOCOL"
+    assert plan["remote_code_execution"] is False
+
+
+def test_autoprogrammer_reduces_pressure_when_transport_failures_dominate():
+    plan = build_admission_autoprogramming_plan(
+        {"RETRYABLE_FAILURE": 20, "FAILURE_TRANSPORT": 8,
+         "FAILURE_PROTOCOL": 1},
+        local_consent=True, handshake_capacity=12,
+    )
+    assert plan["recovery_focus"] == "REFRESH_DIALABLE_ADDRESSES_AND_RETRY"
+    assert plan["batch_limit"] == 6
+
+
+def test_autoprogrammer_never_bypasses_remote_consent_failures():
+    plan = build_admission_autoprogramming_plan(
+        {"RETRYABLE_FAILURE": 4, "FAILURE_CONSENT": 4},
+        local_consent=True, handshake_capacity=8,
+    )
+    assert plan["recovery_focus"] == "HONOR_REMOTE_CONSENT_AND_BACKOFF"
+    assert plan["remote_code_execution"] is False
