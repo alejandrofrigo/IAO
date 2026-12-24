@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import time
+from contextlib import closing
+from pathlib import Path
 from typing import Any
 
 TOPIC = "/iaogpt/federation/candidates/1.0.0"
@@ -84,10 +87,10 @@ def build_candidate_batch(
     return payload
 
 
-def decode_candidate_batch(
+def decode_candidate_event(
     payload: bytes, *, now: int | None = None,
-) -> list[dict[str, Any]] | None:
-    """Validate schema, content hash, expiry and bounds before queueing peers."""
+) -> dict[str, Any] | None:
+    """Validate the complete signed-payload body, expiry, content hash and bounds."""
     if not isinstance(payload, bytes) or not 1 <= len(payload) <= MAX_MESSAGE_BYTES:
         return None
     try:
@@ -122,7 +125,96 @@ def decode_candidate_batch(
     normalised = _normalise_candidates(candidates)
     if len(normalised) != len(candidates):
         return None
-    return normalised
+    return {**event, "candidates": normalised}
+
+
+def decode_candidate_batch(
+    payload: bytes, *, now: int | None = None,
+) -> list[dict[str, Any]] | None:
+    """Compatibility helper returning only validated candidate records."""
+    event = decode_candidate_event(payload, now=now)
+    return event["candidates"] if event is not None else None
+
+
+class GossipReplayJournal:
+    """Durable, bounded replay guard for signed candidate announcements."""
+
+    MAX_SOURCES_PER_EVENT = 8
+    MAX_TRACKED_EVENT_SOURCES = 8192
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with closing(self._connect()) as db, db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("""CREATE TABLE IF NOT EXISTS gossip_seen_events (
+                event_id TEXT NOT NULL,
+                source_peer_id TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                received_at INTEGER NOT NULL,
+                PRIMARY KEY(event_id, source_peer_id)
+            )""")
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS gossip_seen_expiry "
+                "ON gossip_seen_events(expires_at)"
+            )
+
+    def _connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.path, timeout=20, isolation_level="IMMEDIATE")
+
+    def accept(
+        self, event_id: str, source_peer_id: str, expires_at: int, *,
+        now: int | None = None,
+    ) -> bool:
+        """Accept each event once per forwarding peer, with strict storage bounds."""
+        current = int(time.time()) if now is None else int(now)
+        if (
+            not isinstance(event_id, str) or len(event_id) != 64
+            or any(char not in "0123456789abcdef" for char in event_id)
+            or not isinstance(source_peer_id, str)
+            or not 1 <= len(source_peer_id) <= 128
+            or not isinstance(expires_at, int) or isinstance(expires_at, bool)
+            or expires_at < current
+        ):
+            return False
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "DELETE FROM gossip_seen_events WHERE expires_at < ?", (current,)
+            )
+            existing = db.execute(
+                "SELECT 1 FROM gossip_seen_events "
+                "WHERE event_id=? AND source_peer_id=?",
+                (event_id, source_peer_id),
+            ).fetchone()
+            if existing is not None:
+                return False
+            source_count = db.execute(
+                "SELECT count(*) FROM gossip_seen_events WHERE event_id=?",
+                (event_id,),
+            ).fetchone()[0]
+            total_count = db.execute(
+                "SELECT count(*) FROM gossip_seen_events"
+            ).fetchone()[0]
+            if (
+                source_count >= self.MAX_SOURCES_PER_EVENT
+                or total_count >= self.MAX_TRACKED_EVENT_SOURCES
+            ):
+                return False
+            db.execute(
+                "INSERT INTO gossip_seen_events "
+                "(event_id, source_peer_id, expires_at, received_at) VALUES(?,?,?,?)",
+                (event_id, source_peer_id, expires_at, current),
+            )
+            return True
+
+    def status(self) -> dict[str, int]:
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT count(*), count(DISTINCT event_id) FROM gossip_seen_events"
+            ).fetchone()
+        return {"tracked_event_sources": int(row[0]), "tracked_events": int(row[1])}
 
 
 def validate_candidate_message(message: Any) -> bool:
@@ -140,6 +232,10 @@ class FederationGossipBus:
         from libp2p.pubsub.pubsub import Pubsub
 
         self.evidence_inbox = evidence_inbox
+        inbox_path = Path(evidence_inbox.path)
+        self.replay_journal = GossipReplayJournal(
+            inbox_path.with_name("gossipsub-replay.sqlite3")
+        )
         self.router = GossipSub(
             protocols=[PROTOCOL_ID_V11],
             degree=6,
@@ -170,6 +266,7 @@ class FederationGossipBus:
         self.received_batches = 0
         self.received_candidates = 0
         self.rejected_messages = 0
+        self.replayed_messages = 0
         self.published_batches = 0
         self.published_candidates = 0
 
@@ -183,22 +280,28 @@ class FederationGossipBus:
 
         while True:
             message = await subscription.get()
-            candidates = decode_candidate_batch(message.data)
-            if candidates is None:
+            event = decode_candidate_event(message.data)
+            if event is None:
                 self.rejected_messages += 1
                 continue
+            source_peer_id = ID(message.from_id).to_base58()
             records = [
                 {
                     "peer_id": item["peer_id"],
                     "multiaddrs": item["multiaddrs"],
-                    "source": "gossipsub:" + ID(message.from_id).to_base58(),
+                    "source": "gossipsub:" + source_peer_id,
                 }
-                for item in candidates
+                for item in event["candidates"]
             ]
             try:
                 self.evidence_inbox.observe(records)
             except Exception:
                 self.rejected_messages += 1
+                continue
+            if not self.replay_journal.accept(
+                event["event_id"], source_peer_id, event["expires_at"],
+            ):
+                self.replayed_messages += 1
                 continue
             self.received_batches += 1
             self.received_candidates += len(records)
@@ -226,6 +329,8 @@ class FederationGossipBus:
             "received_batches": self.received_batches,
             "received_candidates": self.received_candidates,
             "rejected_messages": self.rejected_messages,
+            "replayed_messages": self.replayed_messages,
+            "replay_journal": self.replay_journal.status(),
             "published_batches": self.published_batches,
             "published_candidates": self.published_candidates,
             "membership_granted_by_gossip": False,
