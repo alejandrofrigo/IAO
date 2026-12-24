@@ -79,6 +79,7 @@ from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
 from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
 from omega.persistent_independent_peers import PersistentIndependentPeerRegistry  # noqa: E402
+from omega.admission_refresh import build_admission_refresh_batch  # noqa: E402
 from omega.libp2p_discovery import (  # noqa: E402
     DEFAULT_BOOTSTRAP,
     MAX_BOOTSTRAP,
@@ -585,7 +586,10 @@ async def _run():
                 discovery_connect_cursor = transport_connection_cycle["next_cursor"]
                 # Discovery observations enter a durable local inbox. Signed
                 # bilateral admission remains a separate opt-in transition.
-                evidence_inbox.observe(discovery_records)
+                admission_refresh_records = build_admission_refresh_batch(
+                    discovery_records, persisted_independent_peers,
+                )
+                evidence_inbox.observe(admission_refresh_records)
                 # Native peer discovery and signed peer-to-peer gossip are the
                 # sole runtime observation path. GitHub Actions artifacts and
                 # feeds are deliberately not consulted by this federation node.
@@ -717,6 +721,18 @@ async def _run():
                                 capabilities=attestation.get("negotiated_capabilities", []),
                                 lease_expires_at=verified[peer_text]["lease_expires_at"],
                             )
+                            persisted_independent_peers = [
+                                item for item in persisted_independent_peers
+                                if item.get("peer_id") != peer_text
+                            ]
+                            persisted_independent_peers.append({
+                                "peer_id": peer_text,
+                                "multiaddrs": list(record.get("multiaddrs", [])),
+                                "application_node_id": attestation["node_id"],
+                                "application_public_key": attestation["public_key"],
+                                "capabilities": list(attestation.get("negotiated_capabilities", [])),
+                                "lease_expires_at": verified[peer_text]["lease_expires_at"],
+                            })
                         except Exception as registry_error:
                             persistent_peer_registry_error = (
                                 f"{type(registry_error).__name__}:{registry_error}"[:160]
@@ -753,12 +769,10 @@ async def _run():
                         # A failed refresh immediately withdraws the old route;
                         # a stale successful handshake must not mask revocation.
                         verified.pop(peer_text, None)
-                        try:
-                            persistent_peer_registry.forget(peer_text)
-                        except Exception as registry_error:
-                            persistent_peer_registry_error = (
-                                f"{type(registry_error).__name__}:{registry_error}"[:160]
-                            )
+                        # Keep the durable reconnect hint after a failed refresh.
+                        # A timeout or transient network failure is not a signed
+                        # revocation; the inbox applies bounded backoff and retries.
+                        # Expired leases are excluded on the next process start.
                         evidence_inbox.complete(
                             peer_text, verified=False,
                             reason=f"{type(exc).__name__}:{exc}",
