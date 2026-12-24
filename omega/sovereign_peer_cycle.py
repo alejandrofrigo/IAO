@@ -236,7 +236,8 @@ class SovereignPeerLedger:
                 peer_id TEXT PRIMARY KEY, node_id TEXT NOT NULL,
                 public_key TEXT NOT NULL, offer_digest TEXT NOT NULL,
                 capabilities_json TEXT NOT NULL, storage_bytes INTEGER NOT NULL,
-                expires_at INTEGER NOT NULL, status TEXT NOT NULL)""")
+                expires_at INTEGER NOT NULL, status TEXT NOT NULL,
+                local_offer_expires_at INTEGER, remote_offer_expires_at INTEGER)""")
             # Existing rows keep their previously accepted remote capability
             # scope. Add the opposite direction without invalidating old ledgers.
             admission_columns = {
@@ -247,6 +248,15 @@ class SovereignPeerLedger:
                     "ALTER TABLE admissions ADD COLUMN granted_capabilities_json "
                     "TEXT NOT NULL DEFAULT '[]'"
                 )
+            if "local_offer_expires_at" not in admission_columns:
+                db.execute("ALTER TABLE admissions ADD COLUMN local_offer_expires_at INTEGER")
+            if "remote_offer_expires_at" not in admission_columns:
+                db.execute("ALTER TABLE admissions ADD COLUMN remote_offer_expires_at INTEGER")
+            # Legacy single-direction leases remain bounded until both sides renew.
+            db.execute("UPDATE admissions SET local_offer_expires_at=expires_at "
+                       "WHERE local_offer_expires_at IS NULL")
+            db.execute("UPDATE admissions SET remote_offer_expires_at=expires_at "
+                       "WHERE remote_offer_expires_at IS NULL")
             db.execute("""CREATE TABLE IF NOT EXISTS received_messages (
                 sender_peer_id TEXT NOT NULL, message_id TEXT NOT NULL,
                 sequence INTEGER NOT NULL, nonce TEXT NOT NULL,
@@ -278,16 +288,20 @@ class SovereignPeerLedger:
         with closing(self._connect()) as db, db:
             db.execute("""INSERT INTO admissions
                 (peer_id, node_id, public_key, offer_digest, capabilities_json,
-                 storage_bytes, expires_at, status, granted_capabilities_json)
-                VALUES (?, ?, ?, ?, '[]', 0, ?, 'ADMITTED_SCOPED', ?)
+                 storage_bytes, expires_at, status, granted_capabilities_json,
+                 local_offer_expires_at, remote_offer_expires_at)
+                VALUES (?, ?, ?, ?, '[]', 0, ?, 'ADMITTED_SCOPED', ?, ?, ?)
                 ON CONFLICT(peer_id) DO UPDATE SET
                 node_id=excluded.node_id, public_key=excluded.public_key,
                 offer_digest=excluded.offer_digest,
                 granted_capabilities_json=excluded.granted_capabilities_json,
-                expires_at=MIN(admissions.expires_at, excluded.expires_at),
+                local_offer_expires_at=excluded.local_offer_expires_at,
+                expires_at=MIN(excluded.local_offer_expires_at,
+                               admissions.remote_offer_expires_at),
                 status='ADMITTED_SCOPED'""",
                 (remote_peer_id, remote["responder_node_id"], remote["responder_public_key"],
-                 digest, verified["expires_at"], json.dumps(accepted)))
+                 digest, verified["expires_at"], json.dumps(accepted),
+                 verified["expires_at"], verified["expires_at"]))
         return {"peer_id": remote_peer_id, "node_id": remote["responder_node_id"],
                 "status": "ADMITTED_SCOPED", "capabilities": accepted,
                 "granted_capabilities": accepted, "storage_bytes": verified["storage_bytes"],
@@ -308,18 +322,21 @@ class SovereignPeerLedger:
         with closing(self._connect()) as db, db:
             db.execute("""INSERT INTO admissions
                 (peer_id, node_id, public_key, offer_digest, capabilities_json,
-                 storage_bytes, expires_at, status, granted_capabilities_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'ADMITTED_SCOPED', '[]')
+                 storage_bytes, expires_at, status, granted_capabilities_json,
+                 local_offer_expires_at, remote_offer_expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'ADMITTED_SCOPED', '[]', ?, ?)
                 ON CONFLICT(peer_id) DO UPDATE SET
                 node_id=excluded.node_id, public_key=excluded.public_key,
                 offer_digest=excluded.offer_digest,
                 capabilities_json=excluded.capabilities_json,
                 storage_bytes=excluded.storage_bytes,
-                expires_at=MIN(admissions.expires_at, excluded.expires_at),
+                remote_offer_expires_at=excluded.remote_offer_expires_at,
+                expires_at=MIN(admissions.local_offer_expires_at,
+                               excluded.remote_offer_expires_at),
                 status='ADMITTED_SCOPED'""",
                 (remote_peer_id, offered["sender_node_id"], offered["sender_public_key"],
                  digest, json.dumps(accepted), verified["storage_bytes"],
-                 verified["expires_at"]))
+                 verified["expires_at"], verified["expires_at"], verified["expires_at"]))
         return {"peer_id": remote_peer_id, "node_id": offered["sender_node_id"],
                 "status": "ADMITTED_SCOPED", "capabilities": accepted,
                 "storage_bytes": verified["storage_bytes"], "expires_at": verified["expires_at"]}
