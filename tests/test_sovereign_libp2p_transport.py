@@ -211,3 +211,126 @@ def test_bilateral_acceptance_can_grant_a_strict_subset_of_offered_capabilities(
 def test_capability_manifest_supports_more_than_32_registered_capabilities():
     from omega.libp2p_federation import _validated_capabilities
     assert len(_validated_capabilities([f"capability.item{i}" for i in range(40)])) == 40
+
+
+def test_two_independent_protocol_endpoints_exchange_signed_message_and_recover(tmp_path, monkeypatch):
+    """Exercise both real protocol handlers over a deterministic in-memory duplex.
+
+    This proves the application protocol and SQLite recovery, not public-network
+    reachability or a real libp2p transport between independent operators.
+    """
+    import asyncio
+    import sqlite3
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from omega.sovereign_libp2p_transport import send_signed_application_message
+
+    # The stream handler uses Trio only for bounded timeout scopes. The duplex
+    # below is driven by asyncio and deliberately does not emulate libp2p.
+    monkeypatch.setitem(
+        sys.modules, "trio",
+        SimpleNamespace(fail_after=lambda _seconds: nullcontext()),
+    )
+
+    class MemoryStream:
+        def __init__(self, remote_peer_id):
+            self.muxed_conn = SimpleNamespace(peer_id=remote_peer_id)
+            self.incoming = asyncio.Queue()
+            self.buffer = bytearray()
+            self.other = None
+
+        async def read(self, count):
+            while len(self.buffer) < count:
+                chunk = await self.incoming.get()
+                if chunk is None:
+                    return b""
+                self.buffer.extend(chunk)
+            result = bytes(self.buffer[:count])
+            del self.buffer[:count]
+            return result
+
+        async def write(self, data):
+            await self.other.incoming.put(bytes(data))
+
+        async def close(self):
+            return None
+
+        async def reset(self):
+            return None
+
+    class Endpoint:
+        def __init__(self, peer_id):
+            self.peer_id = peer_id
+            self.handler = None
+            self.remote = None
+            self.tasks = []
+
+        def get_id(self):
+            return self.peer_id
+
+        def set_stream_handler(self, protocol, handler):
+            self.handler = handler
+
+        async def new_stream(self, peer_id, protocols):
+            assert peer_id == self.remote.peer_id
+            assert protocols == [SOVEREIGN_PROTOCOL_ID]
+            outgoing = MemoryStream(self.remote.peer_id)
+            incoming = MemoryStream(self.peer_id)
+            outgoing.other = incoming
+            incoming.other = outgoing
+            self.tasks.append(asyncio.create_task(self.remote.handler(incoming)))
+            return outgoing
+
+    async def exercise():
+        peer_a = Endpoint("peer-a-independent")
+        peer_b = Endpoint("peer-b-independent")
+        peer_a.remote = peer_b
+        peer_b.remote = peer_a
+
+        key_a = Ed25519PrivateKey.generate()
+        key_b = Ed25519PrivateKey.generate()
+        path_a = tmp_path / "peer-a.sqlite3"
+        path_b = tmp_path / "peer-b.sqlite3"
+        ledger_a = SovereignPeerLedger(path_a)
+        ledger_b = SovereignPeerLedger(path_b)
+        capabilities = ["federation.message", "knowledge.search"]
+
+        register_sovereign_protocol(
+            peer_a, key_a, ledger_a, capabilities, consent=True,
+        )
+        register_sovereign_protocol(
+            peer_b, key_b, ledger_b, capabilities, consent=True,
+        )
+
+        sent = await send_signed_application_message(
+            peer_a, peer_b.get_id(), key_a, ledger_a, capabilities,
+            sequence=1, capability="knowledge.search",
+            payload={"query": "signed peer interoperability"},
+            consent=True,
+        )
+        assert sent["status"] == "SIGNED_RECEIPT_VERIFIED"
+        await asyncio.gather(*peer_b.tasks)
+
+        # Simulate both endpoints reopening their own durable ledgers.
+        restarted_a = SovereignPeerLedger(path_a)
+        restarted_b = SovereignPeerLedger(path_b)
+        public_a = key_a.public_key().public_bytes_raw().hex()
+        public_b = key_b.public_key().public_bytes_raw().hex()
+        assert restarted_a.require_admitted(
+            peer_b.get_id(), "knowledge.search", expected_public_key=public_b,
+        )
+        assert restarted_b.require_admitted(
+            peer_a.get_id(), "knowledge.search", expected_public_key=public_a,
+        )
+        with sqlite3.connect(path_b) as db:
+            received = db.execute(
+                "SELECT COUNT(*) FROM received_messages WHERE sender_peer_id=?",
+                (peer_a.get_id(),),
+            ).fetchone()[0]
+        assert received == 1
+        return sent
+
+    result = asyncio.run(exercise())
+    assert result["status"] == "SIGNED_RECEIPT_VERIFIED"
