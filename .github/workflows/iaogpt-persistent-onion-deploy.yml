@@ -10,7 +10,7 @@ on:
       - "tools/deploy_persistent_onion.py"
       - "tools/iao_worker_entrypoint.py"
       - "compose.production.yaml"
-      - "compose.peer.yaml"
+      - "compose.peer-runtime.yaml"
       - "omega/edge_admission.py"
       - "omega/libp2p_federation.py"
       - "omega/edge_replication.py"
@@ -68,8 +68,8 @@ jobs:
         run: docker compose -p iaogpt-ci -f compose.production.yaml config --no-env-resolution --quiet
       - name: Validate standalone independent peer Compose topology
         run: |
-          docker compose -p iaogpt-peer-ci -f compose.peer.yaml config --no-env-resolution --quiet
-          docker compose -p iaogpt-peer-ci -f compose.peer.yaml config --no-env-resolution --format json > /tmp/iaogpt-peer-compose.json
+          docker compose -p iaogpt-peer-ci -f compose.peer-runtime.yaml config --no-env-resolution --quiet
+          docker compose -p iaogpt-peer-ci -f compose.peer-runtime.yaml config --no-env-resolution --format json > /tmp/iaogpt-peer-compose.json
           python - <<'PY'
           import json
           with open("/tmp/iaogpt-peer-compose.json", encoding="utf-8") as stream:
