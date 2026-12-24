@@ -56,8 +56,14 @@ def admit_both_sides(tmp_path, key_a, key_b):
         capabilities=[REPLICATION_CAPABILITY],
     )
     accept_a = create_consent_acceptance(key_a, offer_b, responder_peer_id=PEER_A)
+    ledger_a.admit_remote_offer(
+        offer_b, accept_a, local_peer_id=PEER_A, remote_peer_id=PEER_B,
+    )
     ledger_b.admit(
         offer_b, accept_a, local_peer_id=PEER_B, remote_peer_id=PEER_A,
+    )
+    ledger_b.admit_remote_offer(
+        offer_a, accept_b, local_peer_id=PEER_B, remote_peer_id=PEER_A,
     )
     return ledger_a, ledger_b
 
