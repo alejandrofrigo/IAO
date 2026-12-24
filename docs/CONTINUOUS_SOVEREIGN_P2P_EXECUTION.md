@@ -19,6 +19,36 @@ It only attempts peers already present in the discovery report's
 authenticated candidate, and caps each cycle at three peers. DHT candidates
 alone are never admitted.
 
+## Automatic peer assimilation and capability renewal
+
+For a peer that already runs the compatible IAOGPT sovereign protocol, onboarding
+is automatic once its operator enables the local network-consent switch:
+
+- Set `IAO_LIBP2P_CONSENT=true` on the persistent peer runtime and keep its
+  `IAO_STATE_DIR` durable.
+- The daemon continuously discovers candidates, queues bounded admission
+  attempts, and performs the signed bilateral exchange without a separate
+  per-peer approval step.
+- Each side automatically accepts only the intersection of the capabilities
+  it offers and the capabilities it locally implements and permits. Unsupported
+  capabilities do not reject the whole peer.
+- Successful peers are persisted and retried for lease renewal. Failed or
+  unreachable candidates remain retryable with bounded backoff; revoked or
+  expired leases do not silently become active.
+- Storage, remote task execution, installation, and other resource-bearing
+  capabilities remain separate opt-ins. Automatic federation admission never
+  turns on those permissions.
+
+A public DHT peer that does not run the IAOGPT protocol cannot be made an IAOGPT
+member by discovery alone. It can become eligible by running the open IAOGPT
+peer software and enabling its own network consent. No remote installation or
+execution is attempted on third-party devices.
+
+The bilateral ledger records both directions independently: capabilities this
+node accepted from the peer, and capabilities the peer signed as accepted from
+this node. A grant in one direction cannot overwrite or imply a grant in the
+other direction. The effective lease is bounded by both signed offer expiries.
+
 ## What the stage does
 
 For each reachable peer it uses the existing libp2p sovereign stream protocol
