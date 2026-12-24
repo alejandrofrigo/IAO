@@ -79,15 +79,36 @@ def test_compute_requires_separate_explicit_opt_in():
     assert verify_resource_offer(offer)["ok"] is True
 
 
-def test_storage_offer_cannot_exceed_half_megabyte():
+def test_storage_offer_supports_large_operator_bounded_quotas():
     key = Ed25519PrivateKey.generate()
     with pytest.raises(ValueError, match="MEMORY_OR_STORAGE_INVALID"):
         create_resource_offer(
-            key, role="storage", storage_bytes=500_001,
+            key, role="storage", storage_bytes=(1 << 40) + 1,
             bandwidth_bps=1_000_000, consent=True,
         )
     offer = create_resource_offer(
-        key, role="storage", storage_bytes=500_000,
+        key, role="storage", storage_bytes=512 * 1024 * 1024,
         bandwidth_bps=1_000_000, consent=True,
     )
     assert verify_resource_offer(offer)["ok"] is True
+
+
+def test_outbound_storage_offer_refresh_state_is_durable_and_rate_limited(tmp_path):
+    registry = EdgeAdmissionRegistry(tmp_path / "edge.sqlite3")
+    peer = "12D3KooW" + "A" * 40
+    assert registry.resource_offer_due(peer, now=1000) is True
+
+    registry.record_resource_offer_attempt(
+        peer, status="ACTIVE_LIMITED", expires_at=10000, now=1000,
+    )
+    assert registry.resource_offer_due(peer, now=2000) is False
+    assert registry.resource_offer_due(
+        peer, now=7000, refresh_before=3600,
+    ) is True
+
+    registry.record_resource_offer_attempt(
+        peer, status="RETRYABLE_FAILURE", expires_at=0, now=7000,
+    )
+    reopened = EdgeAdmissionRegistry(tmp_path / "edge.sqlite3")
+    assert reopened.resource_offer_due(peer, now=7899) is False
+    assert reopened.resource_offer_due(peer, now=7900) is True
