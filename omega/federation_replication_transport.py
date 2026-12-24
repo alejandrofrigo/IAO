@@ -320,6 +320,9 @@ async def run_replication_transport_cycle(
                     or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])
                 ):
                     raise ValueError("REPLICATION_SIGNED_ACK_BINDING_INVALID")
+                # Keep the exact remote-signed receipt as durable, independently
+                # verifiable evidence before marking the outbox event ACKED.
+                journal.record_signed_receipt(peer_text, item["event_id"], receipt)
                 journal.acknowledge(
                     peer_text, item["event_id"], item["lease_token"], item["digest"],
                 )
