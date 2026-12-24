@@ -62,8 +62,8 @@ describir el ciclo completo como operativo hasta cerrar y probar esa brecha.
 ## Límites no negociables
 
 - El modelo no es autoridad y no puede aprobar sus propios cambios.
-- El código generado se escribe primero en cuarentena, nunca directamente
-  sobre el árbol activo.
+- El código generado se escribe primero en cuarentena; se escribe y valida
+  allí, nunca directamente sobre el árbol activo.
 - No se ejecutan comandos arbitrarios, código remoto, ni instalaciones
   generadas por el modelo.
 - La autopromoción no puede modificar identidad raíz, claves, consentimiento
