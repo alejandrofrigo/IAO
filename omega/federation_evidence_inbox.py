@@ -228,6 +228,9 @@ class FederationEvidenceInbox:
             else:
                 category = "OTHER"
             classes[category] += 1
+        # Keep the legacy queue-status shape when a class has no failures.
+        # The planner treats omitted classes as zero via dict.get(..., 0).
         for category, count in classes.items():
-            result[f"FAILURE_{category}"] = count
+            if count:
+                result[f"FAILURE_{category}"] = count
         return result
