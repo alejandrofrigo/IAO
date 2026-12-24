@@ -31,6 +31,28 @@ MAX_PEERS = 250
 CONNECT_TIMEOUT = 8.0
 DISCOVERY_TIMEOUT = 30.0
 
+def build_multi_transport_listen_multiaddrs(
+    port: int, *, websocket_port: int | None = None,
+) -> list[str]:
+    """Build portable TCP, QUIC and WebSocket listeners for py-libp2p.
+
+    TCP and QUIC share the numeric port on separate transports. WebSocket
+    uses a distinct TCP port. Experimental WebRTC/WebTransport and relay
+    transports are deliberately not advertised by this stable profile.
+    """
+    if isinstance(port, bool) or not isinstance(port, int) or not 1024 <= port <= 65535:
+        raise ValueError("P2P_LISTEN_PORT_INVALID")
+    ws_port = port + 1 if websocket_port is None else websocket_port
+    if (isinstance(ws_port, bool) or not isinstance(ws_port, int)
+            or not 1024 <= ws_port <= 65535 or ws_port == port):
+        raise ValueError("P2P_WEBSOCKET_PORT_INVALID")
+    return [
+        f"/ip4/0.0.0.0/tcp/{port}",
+        f"/ip4/0.0.0.0/udp/{port}/quic-v1",
+        f"/ip4/0.0.0.0/tcp/{ws_port}/ws",
+    ]
+
+
 DEFAULT_BOOTSTRAP_PEER_IDS = {
     address.rsplit("/p2p/", 1)[1]
     for address in DEFAULT_BOOTSTRAP
@@ -460,7 +482,7 @@ async def discover_peers(
         if not is_default_bootstrap_peer(record["peer_id"])
     ]
 
-    host = new_host(key_pair=key_pair)
+    host = new_host(key_pair=key_pair, enable_tcp=True, enable_quic=True, enable_websocket=True)
     discovered: dict[str, dict[str, Any]] = {}
     persisted_connected = 0
     bootstrap_connected = 0
