@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -58,7 +59,7 @@ def _write_release(tmp_path: Path, key: Ed25519PrivateKey) -> tuple[str, Path]:
 def test_activation_request_is_signed_and_bound_to_manifest(tmp_path):
     key = Ed25519PrivateKey.generate()
     supervisor = _supervisor(tmp_path, key)
-    request = create_activation_request("a" * 64, key, now=1000)
+    request = create_activation_request("a" * 64, key, now=time.time())
     assert supervisor._verify_request(request) == "a" * 64
 
     request["manifest_digest"] = "b" * 64
