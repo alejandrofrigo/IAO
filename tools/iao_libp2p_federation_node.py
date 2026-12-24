@@ -10,6 +10,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from contextlib import AsyncExitStack
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -49,6 +50,7 @@ from omega.interoperability import (  # noqa: E402
     register_interoperability_protocol, negotiate_interoperability,
     run_interoperability_negotiation_cycle,
 )
+from omega.libp2p_nat_traversal import configure_nat_traversal  # noqa: E402
 
 
 def _safe_epistemic_status(engine):
@@ -133,6 +135,10 @@ WEBSOCKET_PORT = int(os.environ.get("IAO_LIBP2P_WEBSOCKET_PORT", str(PORT + 1)))
 IAOGPT_DHT_PROTOCOL_PREFIX = "/iaogpt"
 PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX = "/ipfs"
 CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "true", "yes", "on"}
+RELAY_HOP_OPT_IN = (
+    CONSENT and os.environ.get("IAO_LIBP2P_RELAY_HOP_OPT_IN", "").strip().lower()
+    in {"1", "true", "yes", "on"}
+)
 PEER_BRIDGE_AUTO_ACCEPT = (
     CONSENT and os.environ.get("IAO_PEER_BRIDGE_AUTO_ACCEPT", "").strip().lower()
     in {"1", "true", "yes", "on"}
@@ -422,6 +428,16 @@ async def _run():
         enable_quic=True,
         enable_websocket=True,
     )
+    # NAT traversal is a connectivity layer only; it cannot grant membership.
+    # Relay HOP consumes operator bandwidth and therefore needs a separate opt-in.
+    nat_traversal = None
+    nat_traversal_error = None
+    try:
+        nat_traversal = configure_nat_traversal(
+            host, allow_hop=RELAY_HOP_OPT_IN,
+        )
+    except Exception as nat_error:
+        nat_traversal_error = f"{type(nat_error).__name__}:{nat_error}"[:160]
     register_protocol(
         host, app_key, capabilities, consent=CONSENT,
         reasoning_handler=reasoning_handler,
@@ -567,7 +583,14 @@ async def _run():
         # peers that also speak /iaogpt/kad/1.0.0 enter the application routing
         # table. This avoids mixing arbitrary IPFS values with IAOGPT records.
         discovery_dht = _build_public_discovery_dht(host, DHTMode.CLIENT, KadDHT)
-        async with background_trio_service(discovery_dht), background_trio_service(dht):
+        async with AsyncExitStack() as service_stack:
+            if nat_traversal is not None:
+                for nat_service in nat_traversal.services:
+                    await service_stack.enter_async_context(
+                        background_trio_service(nat_service)
+                    )
+            await service_stack.enter_async_context(background_trio_service(discovery_dht))
+            await service_stack.enter_async_context(background_trio_service(dht))
             # Seed each overlay only with peers that actually speak its protocol.
             for peer_id in host.get_peerstore().peer_ids():
                 for network_dht in (discovery_dht, dht):
@@ -644,6 +667,15 @@ async def _run():
                     local_peer_id=str(host.get_id()),
                 )
                 discovery_connect_cursor = transport_connection_cycle["next_cursor"]
+                if nat_traversal is not None:
+                    try:
+                        live_connections = host.get_network().connections
+                        nat_servers = list(live_connections.keys()) if isinstance(live_connections, dict) else []
+                        await nat_traversal.check_reachability(nat_servers)
+                    except Exception as nat_check_error:
+                        nat_traversal.last_check_error = (
+                            f"{type(nat_check_error).__name__}:{nat_check_error}"
+                        )[:160]
                 # Discovery observations enter a durable local inbox. Signed
                 # bilateral admission remains a separate opt-in transition.
                 admission_refresh_records = build_admission_refresh_batch(
@@ -1573,6 +1605,19 @@ async def _run():
                     "unverified": failed,
                     "local_consent_enabled": CONSENT,
                     "automatic_enrollment": bool(CONSENT),
+                    "nat_traversal": (
+                        {
+                            **nat_traversal.report(),
+                            "runtime_error": nat_traversal_error,
+                        }
+                        if nat_traversal is not None
+                        else {
+                            "enabled": False,
+                            "status": "UNAVAILABLE",
+                            "runtime_error": nat_traversal_error or "NAT_TRAVERSAL_NOT_INITIALIZED",
+                            "membership_granted_by_connectivity": False,
+                        }
+                    ),
                     "public_peer_connectivity": {
                         "enabled": True,
                         "scope": "BOUNDED_ROTATING_OUTBOUND_TRANSPORT_DIALS",
