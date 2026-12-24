@@ -91,3 +91,27 @@ def test_connection_cycle_skips_local_peer_and_respects_candidate_limit():
     assert result["attempted"] == 1
     assert result["connected"] == 1
     assert result["peer_ids"] == ["peer-a"]
+
+
+def test_federation_application_peer_batches_rotate_without_starvation():
+    from tools.iao_libp2p_federation_node import _rotating_handshake_batch
+
+    peers = [(f"peer-{index}", index) for index in range(7)]
+    first, cursor = _rotating_handshake_batch(peers, 0, limit=3)
+    second, cursor = _rotating_handshake_batch(peers, cursor, limit=3)
+    third, cursor = _rotating_handshake_batch(peers, cursor, limit=3)
+
+    assert [peer for peer, _ in first] == ["peer-0", "peer-1", "peer-2"]
+    assert [peer for peer, _ in second] == ["peer-3", "peer-4", "peer-5"]
+    assert [peer for peer, _ in third] == ["peer-6", "peer-0", "peer-1"]
+    assert len({peer for peer, _ in first + second + third}) == 7
+
+
+def test_federation_application_peer_rotation_handles_empty_and_oversized_batches():
+    from tools.iao_libp2p_federation_node import _rotating_handshake_batch
+
+    assert _rotating_handshake_batch([], 9, limit=2) == ([], 0)
+    peers = [("peer-a", 1), ("peer-b", 2)]
+    batch, cursor = _rotating_handshake_batch(peers, 1, limit=10)
+    assert batch == [("peer-b", 2), ("peer-a", 1)]
+    assert cursor == 1

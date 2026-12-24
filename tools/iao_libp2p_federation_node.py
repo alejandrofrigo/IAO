@@ -454,6 +454,13 @@ async def _run():
     failed = {}
     handshake_cursor = 0
     discovery_connect_cursor = 0
+    # Independent rotating cursors prevent early peers from monopolizing
+    # application messaging, interoperability, task status, gossip and replicas.
+    message_cursor = 0
+    interop_cursor = 0
+    task_cursor = 0
+    gossip_cursor = 0
+    replication_cursor = 0
     listen = Multiaddr(f"/ip4/0.0.0.0/tcp/{PORT}")
     async with host.run(listen_addrs=[listen]):
         # Reconnect first to peers whose signed identity and bilateral consent
@@ -799,7 +806,10 @@ async def _run():
                 # Failed/unsupported peers remain unadmitted and do not stop
                 # the discovery or federation cycle.
                 if CONSENT:
-                    for peer_text, peer_report in list(verified.items())[:4]:
+                    message_batch, message_cursor = _rotating_handshake_batch(
+                        list(verified.items()), message_cursor, limit=4,
+                    )
+                    for peer_text, peer_report in message_batch:
                         peer_tuple = discovered.get(peer_text)
                         if peer_tuple is None or peer_text == str(host.get_id()):
                             continue
@@ -824,9 +834,12 @@ async def _run():
                 # peer mesh. Each attempt is bounded and isolated; a peer that
                 # lacks this optional protocol cannot interrupt the next cycle.
                 if CONSENT:
+                    interop_batch, interop_cursor = _rotating_handshake_batch(
+                        list(verified.items()), interop_cursor, limit=4,
+                    )
                     interop_candidates = [
                         peer_tuple[0]
-                        for peer_text, _peer_report in list(verified.items())[:4]
+                        for peer_text, _peer_report in interop_batch
                         if peer_text != str(host.get_id())
                         and (peer_tuple := discovered.get(peer_text)) is not None
                     ]
@@ -849,7 +862,10 @@ async def _run():
                 # This path is off unless both local consent and the separate
                 # remote-task opt-in are enabled on this node.
                 if CONSENT and REMOTE_TASK_EXECUTION_OPT_IN:
-                    for peer_text, peer_report in list(verified.items())[:4]:
+                    task_batch, task_cursor = _rotating_handshake_batch(
+                        list(verified.items()), task_cursor, limit=4,
+                    )
+                    for peer_text, peer_report in task_batch:
                         if REMOTE_TASK_STATUS_CAPABILITY not in peer_report.get("negotiated_capabilities", []):
                             continue
                         peer_tuple = discovered.get(peer_text)
@@ -891,6 +907,10 @@ async def _run():
                         if peer_text in discovered
                         and REPLICATION_CAPABILITY in peer_report.get("negotiated_capabilities", [])
                     }
+                    replication_batch, replication_cursor = _rotating_handshake_batch(
+                        list(eligible_replication_peers.items()), replication_cursor, limit=2,
+                    )
+                    cycle_replication_peers = dict(replication_batch)
                     # Federated brain-event metadata is shared only when both
                     # local operators explicitly enable the memory-sync capability.
                     if MEMORY_SYNC_OPT_IN:
@@ -901,7 +921,7 @@ async def _run():
                                 local_node_id=sovereign_identity(app_key)[0],
                                 signing_key=app_key, journal=replication_journal,
                                 peer_ledger=sovereign_ledger,
-                                peers=eligible_replication_peers, consent=CONSENT,
+                                peers=cycle_replication_peers, consent=CONSENT,
                                 enabled=MEMORY_SYNC_OPT_IN,
                             )
                         except Exception as memory_error:
@@ -913,7 +933,7 @@ async def _run():
                     # Emit at most one encrypted heartbeat when that peer has
                     # no pending work. This exercises the real queue/transport
                     # path without growing an offline peer's backlog each cycle.
-                    for peer_text, peer_id in list(eligible_replication_peers.items())[:2]:
+                    for peer_text, peer_id in replication_batch:
                         if replication_journal.pending_count(peer_text):
                             continue
                         try:
@@ -944,7 +964,7 @@ async def _run():
                                 host, local_node_id=sovereign_identity(app_key)[0],
                                 signing_key=app_key, journal=replication_journal,
                                 peer_ledger=sovereign_ledger,
-                                peers=eligible_replication_peers, consent=CONSENT,
+                                peers=cycle_replication_peers, consent=CONSENT,
                                 max_peers=2, max_events_per_peer=1,
                             )
                     except Exception as transport_error:
@@ -978,7 +998,10 @@ async def _run():
                 evidence_gossip_accepted = 0
                 if CONSENT and discovery_records:
                     gossip_batch = discovery_records[:16]
-                    for peer_text, peer_report in list(verified.items())[:4]:
+                    gossip_peer_batch, gossip_cursor = _rotating_handshake_batch(
+                        list(verified.items()), gossip_cursor, limit=4,
+                    )
+                    for peer_text, peer_report in gossip_peer_batch:
                         if (DISCOVERY_EVIDENCE_CAPABILITY not in peer_report.get("negotiated_capabilities", [])
                                 or peer_text == str(host.get_id())):
                             continue
