@@ -79,6 +79,7 @@ from omega.peer_install_authorization import PeerInstallGrantStore  # noqa: E402
 from omega.edge_admission import EdgeAdmissionRegistry  # noqa: E402
 from omega.edge_replication import EdgeShardReplicationRegistry, run_replication_job  # noqa: E402
 from omega.persistent_independent_peers import PersistentIndependentPeerRegistry  # noqa: E402
+from omega.admission_refresh import build_admission_refresh_batch  # noqa: E402
 from omega.libp2p_discovery import (  # noqa: E402
     DEFAULT_BOOTSTRAP,
     MAX_BOOTSTRAP,
@@ -585,7 +586,10 @@ async def _run():
                 discovery_connect_cursor = transport_connection_cycle["next_cursor"]
                 # Discovery observations enter a durable local inbox. Signed
                 # bilateral admission remains a separate opt-in transition.
-                evidence_inbox.observe(discovery_records)
+                admission_refresh_records = build_admission_refresh_batch(
+                    discovery_records, persisted_independent_peers,
+                )
+                evidence_inbox.observe(admission_refresh_records)
                 # Native peer discovery and signed peer-to-peer gossip are the
                 # sole runtime observation path. GitHub Actions artifacts and
                 # feeds are deliberately not consulted by this federation node.
