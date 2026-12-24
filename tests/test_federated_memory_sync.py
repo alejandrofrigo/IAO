@@ -126,12 +126,31 @@ class FederatedMemorySyncTests(unittest.IsolatedAsyncioTestCase):
             "cycle_evidence_gate": {
                 "gates": {name: {"status": "PASS", "verified_peers": 2} for name in names}
             },
-            "federated_memory_sync": {"totals": {"bidirectional_peers": 1}},
+            "federated_memory_sync": {"enabled": True, "totals": {"bidirectional_peers": 1}},
         }
         result = build_federation_mesh_cycle(report)
         self.assertTrue(result["production_gate"])
         self.assertEqual(result["status"], "VERIFIED_LOCAL_MESH")
         self.assertFalse(result["worldwide_permanent_federation_verified"])
+
+    def test_memory_sync_gate_stays_blocked_when_local_opt_in_is_off(self):
+        names = (
+            "persistent_connections", "signed_bilateral_consent",
+            "signed_inbound_application_messages", "remote_replication",
+            "reciprocal_signed_replication", "independent_recovery",
+        )
+        report = {
+            "cycle_evidence_gate": {
+                "gates": {name: {"status": "PASS", "verified_peers": 2} for name in names}
+            },
+            "federated_memory_sync": {"enabled": False, "totals": {"bidirectional_peers": 1}},
+        }
+        result = build_federation_mesh_cycle(report)
+        self.assertFalse(result["production_gate"])
+        self.assertEqual(
+            result["stages"]["federated_memory_sync"]["status"],
+            "WAITING_FOR_BIDIRECTIONAL_MEMORY_EVENTS",
+        )
 
     def test_mesh_gate_never_claims_worldwide_permanence(self):
         result = build_federation_mesh_cycle({})

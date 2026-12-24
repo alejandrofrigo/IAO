@@ -281,7 +281,8 @@ def build_federation_mesh_cycle(report: dict[str, Any]) -> dict[str, Any]:
             "signed_messages_this_cycle": int(transport.get("signed_application_receipts_verified_this_cycle", 0)),
         },
         "federated_memory_sync": {
-            "status": "PASS" if int(memory.get("totals", {}).get("bidirectional_peers", 0)) > 0
+            "status": "PASS" if memory.get("enabled") is True
+                and int(memory.get("totals", {}).get("bidirectional_peers", 0)) > 0
                 else "WAITING_FOR_BIDIRECTIONAL_MEMORY_EVENTS",
             "queued_this_cycle": int(memory.get("queued_this_cycle", 0)),
             "received_this_cycle": int(memory.get("received_this_cycle", 0)),
