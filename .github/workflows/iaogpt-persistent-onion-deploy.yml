@@ -14,6 +14,8 @@ on:
       - "omega/edge_admission.py"
       - "omega/libp2p_federation.py"
       - "omega/onion_discovery.py"
+      - "omega/onion_peer_tunnel.py"
+      - "scripts/tor_peer_tunnel.py"
       - "tests/test_onion_discovery.py"
       - "omega/edge_replication.py"
       - "omega/independent_recovery_cycle.py"
