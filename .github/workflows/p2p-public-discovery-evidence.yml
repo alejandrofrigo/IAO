@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - ".github/workflows/p2p-public-discovery-evidence.yml"
+      - ".github/workflows/iaogpt-discovery-federation-handoff.yml"
       - "scripts/p2p_public_discovery_smoke.py"
       - "scripts/p2p_evidence_manifest.py"
       - "tests/test_p2p_evidence_manifest.py"
