@@ -109,7 +109,7 @@ def test_replica_store_rejects_untrusted_signer_and_bad_ciphertext(tmp_path):
         trusted.store_local_replica(manifest, 0, b"X" * len(shards[0]), local_peer_id=libp2p_peer_id_from_public_key(public))
 
 
-def test_bilateral_peer_identity_can_pin_incoming_manifest_signer(tmp_path):
+def test_manifest_registry_can_pin_explicit_signer_without_global_trust(tmp_path):
     _, public, manifest, shards = make_bundle()
     registry = EdgeShardReplicationRegistry(
         tmp_path / "admitted-peer", max_bytes=2_000_000, max_shards=100,
