@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from omega.federated_memory_sync import (
     MEMORY_CAPABILITY, MEMORY_EVENT_KIND, build_federation_mesh_cycle,
@@ -49,17 +50,23 @@ class FederatedMemorySyncTests(unittest.IsolatedAsyncioTestCase):
                 db.execute("INSERT INTO brain_events VALUES(?,?,?,?,?)",
                            ("source-event-1", "OBSERVATION_RECORDED", "claim-1",
                             json.dumps({"evidence_id": "e1"}), 100.0))
-            fetch_key = AsyncMock(return_value="11" * 32)
-            def enqueue(_journal, **kwargs):
-                return {"inserted": True, "state": "PENDING"}
+            recipient_encryption_key = X25519PrivateKey.generate()
+            fetch_key = AsyncMock(return_value=recipient_encryption_key.public_key().public_bytes_raw().hex())
             result = await queue_memory_events(
                 brain_path, host=object(), local_peer_id="local-peer",
                 local_node_id="local-node", signing_key=key, journal=journal,
                 peer_ledger=_Ledger(), peers={"remote-peer": object()},
-                consent=True, enabled=True, fetch_key=fetch_key, enqueue_event=enqueue,
+                consent=True, enabled=True, fetch_key=fetch_key,
             )
             self.assertEqual(result["events_queued"], 1)
-            self.assertEqual(journal.pending_count("remote-peer"), 0)
+            self.assertEqual(journal.pending_count("remote-peer"), 1)
+            second = await queue_memory_events(
+                brain_path, host=object(), local_peer_id="local-peer",
+                local_node_id="local-node", signing_key=key, journal=journal,
+                peer_ledger=_Ledger(), peers={"remote-peer": object()},
+                consent=True, enabled=True, fetch_key=fetch_key,
+            )
+            self.assertEqual(second["events_queued"], 0)
             event_payload = {
                 "schema": "IAOGPT_FEDERATED_MEMORY_EVENT_V1",
                 "kind": MEMORY_EVENT_KIND, "origin_node_id": "remote-node",
