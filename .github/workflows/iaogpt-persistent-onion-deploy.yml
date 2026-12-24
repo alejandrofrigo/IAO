@@ -77,10 +77,18 @@ jobs:
           service = config["services"]["p2p-node"]
           assert service["restart"] == "unless-stopped"
           assert service["command"] == ["python", "tools/iao_libp2p_federation_node.py"]
-          assert any("/var/lib/iao" in item for item in service["volumes"])
+          assert any(
+              item.get("target") == "/var/lib/iao" if isinstance(item, dict)
+              else "/var/lib/iao" in item
+              for item in service["volumes"]
+          )
           assert service["environment"]["IAO_LIBP2P_CONSENT"] == "false"
           assert service["environment"]["IAO_EDGE_STORAGE_OFFER_BYTES"] == "0"
-          assert "4001:4001/tcp" in service["ports"][0]
+          assert any(
+              item.get("target") == 4001 if isinstance(item, dict)
+              else "4001:4001/tcp" in item
+              for item in service["ports"]
+          )
           assert "peer-state" in config["volumes"]
           print("INDEPENDENT_PEER_RUNTIME_COMPOSE_VERIFIED")
           PY
