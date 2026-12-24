@@ -90,3 +90,43 @@ def test_bridge_rejects_unadmitted_capability_before_inbox_write(tmp_path):
         runtime.dispatch("peer-remote", bytes.fromhex(key), make_message(),
                          ledger=DeniedLedger())
     assert runtime.inbox_count("peer-remote") == 0
+
+
+
+def test_remote_plan_auto_accept_requires_local_opt_in(tmp_path):
+    runtime = PeerProtocolBridgeRuntime(tmp_path / "bridge.sqlite3")
+    key = "06" * 32
+    plan = make_plan()
+
+    staged = runtime.accept_remote_plan(
+        "peer-remote", key, plan, auto_accept=False,
+    )
+    assert staged["status"] == "STAGED_DISABLED"
+    with pytest.raises(ValueError, match="PEER_BRIDGE_ACTIVE_PLAN_AMBIGUOUS_OR_MISSING"):
+        runtime._active_plan("peer-remote", key)
+
+    accepted = runtime.accept_remote_plan(
+        "peer-remote", key, plan, auto_accept=True,
+    )
+    assert accepted["status"] == "AUTO_ACCEPTED_LOCAL_POLICY"
+    assert accepted["enabled"] is True
+    assert runtime._active_plan("peer-remote", key)["plan_digest"] == plan["plan_digest"]
+
+
+def test_remote_plan_rejects_capability_outside_local_bridge_handler(tmp_path):
+    runtime = PeerProtocolBridgeRuntime(tmp_path / "bridge.sqlite3")
+    key = "07" * 32
+    plan = make_plan()
+    plan["iaogpt_capability"] = "shell.exec"
+
+    import hashlib
+    import json
+    body = {name: value for name, value in plan.items() if name != "plan_digest"}
+    plan["plan_digest"] = hashlib.sha256(
+        json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                   allow_nan=False).encode("utf-8")
+    ).hexdigest()
+
+    with pytest.raises(ValueError, match="PEER_BRIDGE_CAPABILITY_NOT_SUPPORTED"):
+        runtime.accept_remote_plan("peer-remote", key, plan, auto_accept=True)
+    assert runtime.inbox_count() == 0
