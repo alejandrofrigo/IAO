@@ -303,6 +303,75 @@ def tcp_candidate_addresses(
     return sorted(result, key=_tcp_candidate_priority)[:4]
 
 
+def multi_transport_candidate_addresses(
+    multiaddrs: Any, *, peer_id: str | None = None,
+) -> list[str]:
+    """Return bounded, peer-bound routes supported by the stable Python host."""
+    if not isinstance(multiaddrs, (list, tuple)):
+        return []
+    valid_peer = (isinstance(peer_id, str) and 20 <= len(peer_id) <= 120
+                  and all(32 < ord(char) < 127 and char != "/" for char in peer_id))
+    candidates: list[tuple[int, str]] = []
+    for address in multiaddrs[:16]:
+        if (not isinstance(address, str) or not address.startswith("/")
+                or len(address) > 512
+                or not all(32 < ord(char) < 127 for char in address)):
+            continue
+        family = classify_multiaddr_transport(address)
+        priority = {"quic": 0, "tcp": 1, "websocket": 2}.get(family)
+        if priority is None:
+            continue
+        parts = address.strip("/").split("/")
+        if "p2p" in parts:
+            if parts.count("p2p") != 1 or parts[-2] != "p2p":
+                continue
+            if valid_peer and parts[-1] != peer_id:
+                continue
+            candidate = address
+        elif valid_peer:
+            candidate = address.rstrip("/") + "/p2p/" + peer_id
+        else:
+            continue
+        if family == "tcp" and ("/tcp/" not in candidate or "/udp/" in candidate):
+            continue
+        if family == "quic" and not ("/udp/" in candidate and "/quic-v1" in candidate):
+            continue
+        if family == "websocket" and not ("/tcp/" in candidate and
+                ("/ws/" in candidate or candidate.endswith("/ws") or
+                 "/wss/" in candidate or candidate.endswith("/wss"))):
+            continue
+        if candidate not in [value for _, value in candidates]:
+            candidates.append((priority, candidate))
+    return [value for _, value in sorted(candidates, key=lambda item: (item[0], item[1]))][:8]
+
+
+def select_multi_transport_probe_candidates(
+    peers: Any, *, limit: int = 32,
+) -> list[tuple[str, list[str]]]:
+    """Select a bounded sample with per-peer fallback across enabled transports."""
+    if (not isinstance(peers, (list, tuple)) or isinstance(limit, bool)
+            or not isinstance(limit, int)):
+        return []
+    budget = min(max(limit, 0), 32)
+    if budget == 0:
+        return []
+    selected: list[tuple[str, list[str]]] = []
+    seen: set[str] = set()
+    for record in peers[:peer_capacity()]:
+        if not isinstance(record, dict):
+            continue
+        peer_id = record.get("peer_id")
+        if not isinstance(peer_id, str) or peer_id in seen:
+            continue
+        seen.add(peer_id)
+        routes = multi_transport_candidate_addresses(record.get("multiaddrs"), peer_id=peer_id)
+        if routes:
+            selected.append((peer_id, routes))
+            if len(selected) >= budget:
+                break
+    return selected
+
+
 def _tcp_candidate_priority(address: str) -> int:
     """Prefer globally routable IPs, then DNS routes, over local-only addresses."""
     parts = address.strip("/").split("/")
