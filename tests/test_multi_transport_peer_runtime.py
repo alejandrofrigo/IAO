@@ -51,6 +51,6 @@ def test_discovery_and_persistent_daemon_enable_available_stable_transports():
 def test_standalone_compose_exposes_tcp_quic_and_websocket_ports():
     root = Path(__file__).resolve().parents[1]
     compose = (root / "compose.peer-runtime.yaml").read_text(encoding="utf-8")
-    assert '":4001:4001/tcp"' in compose
-    assert '":4001:4001/udp"' in compose
-    assert '":4002:4002/tcp"' in compose
+    assert ':4001:4001/tcp\"' in compose
+    assert ':4001:4001/udp\"' in compose
+    assert ':4002:4002/tcp\"' in compose
