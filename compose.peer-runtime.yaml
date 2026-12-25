@@ -44,6 +44,8 @@ services:
       IAO_EDGE_STORAGE_OFFER_BYTES: "${IAO_EDGE_STORAGE_OFFER_BYTES:-0}"
       IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS: "${IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS:-86400}"
       IAO_LIBP2P_BOOTSTRAP_PEERS: "${IAO_LIBP2P_BOOTSTRAP_PEERS:-}"
+      # Transitional candidate hints only; native DHT remains the primary discovery path.
+      IAO_FEDERATION_EVIDENCE_FEED_URL: "${IAO_FEDERATION_EVIDENCE_FEED_URL:-https://raw.githubusercontent.com/alejandrofrigo/IAO/iaogpt-federation-evidence-feed/latest.json}"
     ports:
       - "${IAO_LIBP2P_BIND:-0.0.0.0}:4001:4001/tcp"
       - "${IAO_LIBP2P_BIND:-0.0.0.0}:4001:4001/udp"

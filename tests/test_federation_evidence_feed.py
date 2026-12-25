@@ -82,3 +82,30 @@ def test_no_explicit_feed_url_disables_central_fetch(monkeypatch, tmp_path):
 def test_never_accepts_non_raw_github_url():
     with pytest.raises(ValueError, match="URL_INVALID"):
         import_public_feed(FakeInbox(), Path("/tmp/cursor"), url="https://example.com/feed")
+
+def test_public_feed_candidates_enter_durable_inbox_but_remain_unverified(monkeypatch, tmp_path):
+    from omega.federation_evidence_inbox import FederationEvidenceInbox
+
+    feed = _feed()
+    monkeypatch.setattr(
+        "omega.federation_evidence_feed._read_feed", lambda _url: feed,
+    )
+    inbox = FederationEvidenceInbox(tmp_path / "federation-inbox.sqlite3")
+    result = import_public_feed(
+        inbox, tmp_path / "cursor",
+        url="https://raw.githubusercontent.com/test/feed", now=1001,
+    )
+
+    assert result["status"] == "IMPORTED_AS_UNVERIFIED_CANDIDATES"
+    status = inbox.status()
+    assert status.get("DISCOVERED_UNVERIFIED") == 1
+    assert status.get("PROTOCOL_VERIFIED", 0) == 0
+    claimed = inbox.claim(limit=1)
+    assert len(claimed) == 1
+    assert claimed[0]["peer_id"] == feed["evidence"]["discovered_peers"][0]["peer_id"]
+    inbox.complete(
+        claimed[0]["peer_id"], verified=False,
+        reason="SOVEREIGN_LOCAL_CONSENT_REQUIRED",
+    )
+    assert inbox.status().get("PROTOCOL_VERIFIED", 0) == 0
+
