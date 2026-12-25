@@ -22,6 +22,22 @@ MAX_RESPONSE_BYTES = 1_048_576
 ONION_HOST_RE = re.compile(r"^[a-z2-7]{56}\.onion$", re.ASCII)
 
 
+def build_onion_peer_multiaddr(
+    onion_hostname: str, peer_id: str, *, port: int = 4001,
+) -> str:
+    """Build the peer-bound v3 onion multiaddr advertised in signed records."""
+    if not isinstance(onion_hostname, str) or not ONION_HOST_RE.fullmatch(onion_hostname):
+        raise ValueError("ONION_HOSTNAME_INVALID")
+    if (
+        not isinstance(peer_id, str) or not 16 <= len(peer_id) <= 128
+        or not re.fullmatch(r"[A-Za-z0-9]+", peer_id, re.ASCII)
+    ):
+        raise ValueError("ONION_PEER_ID_INVALID")
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError("ONION_PEER_PORT_INVALID")
+    return f"/onion3/{onion_hostname[:-6]}:{port}/p2p/{peer_id}"
+
+
 def _valid_feed_url(value: Any) -> bool:
     """Accept only HTTP(S) URLs whose host is a Tor v3 onion service."""
     if not isinstance(value, str) or len(value) > 2048:
