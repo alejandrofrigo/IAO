@@ -39,7 +39,7 @@ def build_admission_autoprogramming_plan(
     else:
         recovery_focus = {
             "TRANSPORT": "REFRESH_DIALABLE_ADDRESSES_AND_RETRY",
-            "PROTOCOL": "RUN_SIGNED_INTEROPERABILITY_PREFLIGHT",
+            "PROTOCOL": "USE_BASIC_PROTOCOL_FALLBACK_AND_RETRY",
             "IDENTITY": "REVERIFY_ED25519_IDENTITY",
             "CONSENT": "HONOR_REMOTE_CONSENT_AND_BACKOFF",
             "OTHER": "RETRY_WITH_BOUNDED_DIAGNOSTICS",
