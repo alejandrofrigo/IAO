@@ -24,6 +24,7 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
     send_remote_task,
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
+from omega.federation_evidence_feed import import_public_feed  # noqa: E402
 from omega.federation_gossipsub import FederationGossipBus  # noqa: E402
 from omega.release_distribution import (  # noqa: E402
     ReleaseGossipBus, ReleaseRecordValidator, create_announcement,
@@ -898,6 +899,33 @@ async def _run():
                     discovery_records, persisted_independent_peers,
                 )
                 evidence_inbox.observe(admission_refresh_records)
+                # The scheduled GitHub discovery feed is a candidate hint only.
+                # It is merged into this peer's durable local inbox; the existing
+                # bilateral Ed25519 handshake below remains the only admission gate.
+                public_candidate_feed_result = {
+                    "status": "DISABLED_NO_FEED_URL", "observed": 0,
+                }
+                public_candidate_feed_url = os.environ.get(
+                    "IAO_FEDERATION_EVIDENCE_FEED_URL", "",
+                ).strip()
+                if public_candidate_feed_url:
+                    try:
+                        with trio.fail_after(10):
+                            public_candidate_feed_result = await trio.to_thread.run_sync(
+                                lambda: import_public_feed(
+                                    evidence_inbox,
+                                    state_root / "federation" / "evidence-feed-cursor.sha256",
+                                    url=public_candidate_feed_url,
+                                )
+                            )
+                    except Exception as feed_error:
+                        # A missing or stale auxiliary feed must never stop native DHT
+                        # discovery, admission retries, messaging, or replication.
+                        public_candidate_feed_result = {
+                            "status": "IMPORT_FAILED",
+                            "observed": 0,
+                            "reason": f"{type(feed_error).__name__}:{feed_error}"[:160],
+                        }
                 gossip_published_this_cycle = 0
                 gossip_publish_error = None
                 if gossip_bus is not None and CONSENT and discovery_records:
@@ -1839,6 +1867,7 @@ async def _run():
                         "observations_accepted_by_peers": evidence_gossip_accepted,
                     },
                     "federation_evidence_feed": feed_result,
+                    "public_candidate_feed": public_candidate_feed_result,
                     "onion_peer_discovery": onion_feed_result,
                     "federation_evidence_inbox": {
                         "database": str(state_root / "federation" / "evidence-inbox.sqlite3"),

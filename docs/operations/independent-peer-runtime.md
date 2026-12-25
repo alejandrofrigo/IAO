@@ -33,6 +33,14 @@ IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS=86400
 
 The offered byte count must not exceed the local storage quota. The daemon refreshes signed offers on a bounded schedule and persists retry state locally. A shard-store request is accepted only from a peer with a live bilateral `edge.shard.store` lease. The manifest's own Ed25519 signature is then verified independently, so a peer can replicate data authored by another operator without a global manually maintained signer allowlist.
 
+## Discovery-evidence bridge
+
+The runtime can optionally ingest the latest bounded candidate batch produced by the recurring public-DHT discovery workflow. The Compose default points to the public `iaogpt-federation-evidence-feed` branch; override `IAO_FEDERATION_EVIDENCE_FEED_URL` with an empty value to disable this auxiliary source.
+
+Each cycle validates the feed schema, successful source-run provenance, commit format, and 48-hour freshness. A persistent digest cursor prevents repeated imports. Candidates enter the local SQLite evidence inbox and are dialled only through the existing IAOGPT protocol. The feed cannot admit a peer, create consent, grant a capability, or authorize storage. Both peers must still complete the bilateral Ed25519 offer/acceptance exchange.
+
+The feed is only a transitional discovery hint. Native libp2p DHT discovery and federation operation continue if GitHub is unavailable or the feed is disabled; GitHub is not a membership authority or replication data plane. The runtime report exposes the feed import status separately from onion discovery.
+
 ## Start the independent peer
 
 ```sh
