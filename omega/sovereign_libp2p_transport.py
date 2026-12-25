@@ -363,7 +363,17 @@ async def establish_bilateral_admission(host: Any, peer_id: Any,
         await _write_frame(stream, {"type": "sovereign.close"})
         return {
             "peer_id": _peer_text(peer_id), "node_id": remote["node_id"],
+            "public_key": remote.get("public_key"),
+            "peer_capabilities": remote.get("capabilities", []),
+            "negotiated_capabilities": remote.get("negotiated_capabilities", []),
+            "lease_seconds": remote.get("lease_seconds", 300),
             "status": "ADMITTED_SCOPED",
+            "membership_tier": (
+                "SCOPED" if (
+                    set(remote.get("remote_capabilities_accepted", []))
+                    | set(remote.get("local_capabilities_accepted_by_remote", []))
+                ) - {MESSAGE_CAPABILITY} else "BASIC"
+            ),
             "capabilities": sorted(set(capabilities) | {MESSAGE_CAPABILITY}),
             "remote_capabilities_accepted": remote.get("remote_capabilities_accepted", []),
             "local_capabilities_accepted_by_remote": remote.get(
