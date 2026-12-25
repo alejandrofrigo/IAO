@@ -12,10 +12,12 @@ This is permissionless at the protocol level: no federation administrator, allow
 
 Automatic base membership grants only the least-privilege federation messaging and the capabilities each peer explicitly negotiates. It does **not** grant compute, remote code execution, private-data access, or a storage quota. Resource contribution remains separately controlled by the local operator. The standalone runtime ships with a zero-byte outbound storage offer.
 
-To disable federation participation explicitly, set `IAO_LIBP2P_CONSENT=false` in a local `.env` beside `compose.peer-runtime.yaml` (do not commit it). The default is now enabled because launching this dedicated peer runtime is itself the operator's opt-in:
+The dedicated peer runtime enables autonomous BASIC membership by default. To disable all federation admission explicitly, set both `IAO_LIBP2P_AUTO_ADMIT_BASIC=false` and `IAO_LIBP2P_CONSENT=false` in a local `.env` beside `compose.peer-runtime.yaml` (do not commit it). `IAO_LIBP2P_CONSENT=false` alone disables privileged scopes but leaves message-only BASIC admission active:
 
 ```dotenv
-# Optional override; standalone peer runtime defaults to true.
+# Autonomous message-only admission; false disables BASIC admission.
+IAO_LIBP2P_AUTO_ADMIT_BASIC=true
+# Optional privileged capability scopes; false does not disable BASIC admission.
 IAO_LIBP2P_CONSENT=true
 IAO_EDGE_ADMISSION_ENABLED=true
 IAO_EDGE_REPLICATION_ENABLED=true
@@ -24,7 +26,8 @@ IAO_EDGE_STORAGE_OFFER_BYTES=67108864
 IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS=86400
 ```
 
-- `IAO_LIBP2P_CONSENT=true` keeps autonomous base federation admission enabled; set false to leave the federation.
+- `IAO_LIBP2P_AUTO_ADMIT_BASIC=true` automatically signs message-only BASIC admissions; set false to disable that path.
+- `IAO_LIBP2P_CONSENT=true` additionally enables configured optional capabilities; it is not required for BASIC membership.
 - `IAO_EDGE_ADMISSION_ENABLED=true` enables signed, expiring resource offers.
 - `IAO_EDGE_REPLICATION_ENABLED=true` enables the local encrypted shard store and recovery protocol.
 - `IAO_EDGE_STORAGE_QUOTA_BYTES` is the maximum local ciphertext storage managed by this peer.
