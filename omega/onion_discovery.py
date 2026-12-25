@@ -44,13 +44,14 @@ def build_peer_record_listen_addresses(
 ) -> list[str]:
     """Keep public listen addresses and reserve a signed slot for the onion route."""
     result: list[str] = []
+    address_limit = 15 if onion_hostname else 16
     for address in listen_addresses:
         if (
             isinstance(address, str) and address.startswith("/")
             and len(address) <= 512 and address not in result
         ):
             result.append(address)
-        if len(result) >= 15:
+        if len(result) >= address_limit:
             break
     if onion_hostname:
         onion_address = build_onion_peer_multiaddr(
