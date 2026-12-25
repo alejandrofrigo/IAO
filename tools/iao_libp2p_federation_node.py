@@ -1705,6 +1705,12 @@ async def _run():
                         ttl_seconds=86_400,
                     )
                     record_store.put(new_key, new_value)
+                onion_feed_result["local_onion_service"] = {
+                    "hostname_present": bool(onion_hostname),
+                    "signed_record_contains_onion_address": bool(onion_multiaddr),
+                    "advertised_multiaddr": onion_multiaddr,
+                    "advertisement_error": onion_address_error,
+                }
                 republished_this_cycle = 0
                 for stored in record_store.pending_republication(limit=32):
                     try:
