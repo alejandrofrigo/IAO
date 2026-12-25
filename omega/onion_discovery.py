@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from omega.dht_record_store import validate_iao_peer_record
 
-MAX_FEEDS = 16
+MAX_FEEDS = 8
 MAX_RECORDS_PER_FEED = 128
 MAX_RESPONSE_BYTES = 1_048_576
 ONION_HOST_RE = re.compile(r"^[a-z2-7]{56}\.onion$", re.ASCII)
