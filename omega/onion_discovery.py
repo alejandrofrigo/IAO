@@ -38,6 +38,29 @@ def build_onion_peer_multiaddr(
     return f"/onion3/{onion_hostname[:-6]}:{port}/p2p/{peer_id}"
 
 
+def build_peer_record_listen_addresses(
+    listen_addresses: list[str], onion_hostname: str | None, peer_id: str,
+    *, onion_port: int = 4001,
+) -> list[str]:
+    """Keep public listen addresses and reserve a signed slot for the onion route."""
+    result: list[str] = []
+    for address in listen_addresses:
+        if (
+            isinstance(address, str) and address.startswith("/")
+            and len(address) <= 512 and address not in result
+        ):
+            result.append(address)
+        if len(result) >= 15:
+            break
+    if onion_hostname:
+        onion_address = build_onion_peer_multiaddr(
+            onion_hostname, peer_id, port=onion_port,
+        )
+        if onion_address not in result:
+            result.append(onion_address)
+    return result[:16]
+
+
 def _valid_feed_url(value: Any) -> bool:
     """Accept only HTTP(S) URLs whose host is a Tor v3 onion service."""
     if not isinstance(value, str) or len(value) > 2048:
