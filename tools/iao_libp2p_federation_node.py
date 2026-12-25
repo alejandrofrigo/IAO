@@ -1290,7 +1290,7 @@ async def _run():
                 # contacted; each side must still sign its own scoped offer.
                 # Failed/unsupported peers remain unadmitted and do not stop
                 # the discovery or federation cycle.
-                if CONSENT:
+                if CONSENT or BASIC_AUTO_ADMIT:
                     message_batch, message_cursor = _rotating_handshake_batch(
                         list(verified.items()), message_cursor, limit=4,
                     )
@@ -1309,6 +1309,7 @@ async def _run():
                                     "issued_at": int(time.time()),
                                 },
                                 consent=CONSENT,
+                                basic_auto_admit=BASIC_AUTO_ADMIT,
                             )
                             if result.get("status") == "SIGNED_RECEIPT_VERIFIED":
                                 sovereign_messages_sent += 1
