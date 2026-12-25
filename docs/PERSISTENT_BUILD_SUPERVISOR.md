@@ -1,6 +1,6 @@
 # Persistent IAO build supervisor
 
-The module omega.persistent_build_supervisor is the durable construction queue for an authorized persistent host. It is not a GitHub Actions daemon and it does not assume that ChatGPT is running.
+The module omega.persistent_build_supervisor is a separate durable construction queue for an authorized persistent host. It is not the HMAC-based iao_build supervisor launched by Dockerfile.iao-build-supervisor. The two implementations have different SQLite schemas and must not share a database. It is not a GitHub Actions daemon and it does not assume that ChatGPT is running.
 
 ## Guarantees
 
@@ -17,7 +17,7 @@ The module omega.persistent_build_supervisor is the durable construction queue f
 
 The supervisor persists and coordinates authorized construction tasks. The default handlers are deliberately no-op acceptance handlers until each task kind is wired to a signed, sandboxed implementation. This is safer than executing arbitrary repository code or model-generated code.
 
-The queue must be fed only by the existing operator/device-authority path. A task authorization digest is metadata, not a substitute for signature verification; the enqueue caller remains responsible for verifying the primary device signature, policy version, expiry and human approval for privileged actions.
+The queue must be fed only by the existing operator/device-authority path. A task authorization digest is metadata, not a substitute for signature verification. The current verifier callback is an injection point, not proof that the phone authority is already wired. Production use remains blocked until the verifier cryptographically binds the enrolled primary device, exact task kind and payload digest, expiry, nonce and policy version, and rechecks revocation before execution.
 
 ## Host deployment
 
@@ -38,6 +38,6 @@ The host must be supervised by a local service manager (systemd, OpenRC or an eq
 
 - Code: implemented on an isolated branch.
 - Unit tests: added; CI must execute them.
-- Container: the existing worker image is the intended packaging target; the entrypoint still needs to be wired to this supervisor in a follow-up change.
+- Container: Dockerfile.iao-build-supervisor currently starts the separate iao_build package, not this omega module. A production image/entrypoint for this module must wait until its real primary-device verifier is integrated.
 - Persistent deployment: BLOCKED_HOST_REQUIRED until an authorized host, persistent state volume, enrolled root/primary device and production secrets exist.
 - External federation and real LLM exchange: not claimed by this change.
