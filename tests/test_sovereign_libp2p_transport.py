@@ -450,6 +450,20 @@ def test_basic_admission_auto_accepts_without_operator_gate(monkeypatch, tmp_pat
             a, b.get_id(), key_a, ledger_a, [], consent=False, basic_auto_admit=True,
         )
         assert result["membership_tier"] == "BASIC"
+        from omega.sovereign_libp2p_transport import send_signed_application_message
+        sent = await send_signed_application_message(
+            a, b.get_id(), key_a, ledger_a, [],
+            sequence=1, capability="federation.message",
+            payload={"kind": "basic.membership.heartbeat", "value": "hello"},
+            consent=False, basic_auto_admit=True,
+        )
+        assert sent["status"] == "SIGNED_RECEIPT_VERIFIED"
+        with __import__("sqlite3").connect(tmp_path / "auto-b.sqlite3") as db:
+            received = db.execute(
+                "SELECT COUNT(*) FROM received_messages WHERE sender_peer_id=?",
+                (a.get_id(),),
+            ).fetchone()[0]
+        assert received == 1
         assert result["remote_capabilities_accepted"] == ["federation.message"]
         assert result["local_capabilities_accepted_by_remote"] == ["federation.message"]
         assert ledger_a.require_admitted(
