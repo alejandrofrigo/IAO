@@ -88,7 +88,7 @@ def import_public_feed(
         return {"status": "UNCHANGED", "observed": 0, "digest": digest}
 
     records = []
-    for peer in peers[:32]:
+    for peer in peers[:128]:
         if not isinstance(peer, dict):
             continue
         peer_id, addresses = peer.get("peer_id"), peer.get("multiaddrs")
