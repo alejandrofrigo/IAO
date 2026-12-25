@@ -59,7 +59,8 @@ from omega.interoperability import (  # noqa: E402
 )
 from omega.libp2p_nat_traversal import configure_nat_traversal  # noqa: E402
 from omega.onion_discovery import (  # noqa: E402
-    build_peer_record_listen_addresses, fetch_onion_peer_feed,
+    build_onion_peer_multiaddr, build_peer_record_listen_addresses,
+    fetch_onion_peer_feed,
 )
 from omega.onion_peer_tunnel import OnionPeerTunnelManager  # noqa: E402
 
@@ -1661,16 +1662,14 @@ async def _run():
                 onion_port = 4001
                 if onion_hostname:
                     try:
-                        onion_port = int(os.environ.get("IAO_TOR_ONION_LIBP2P_PORT", "4001"))
+                        onion_multiaddr = build_onion_peer_multiaddr(
+                            onion_hostname, str(host.get_id()), port=4001,
+                        )
                         record_listen_addresses = build_peer_record_listen_addresses(
                             [str(address) for address in host.get_addrs()],
-                            onion_hostname, str(host.get_id()), onion_port=onion_port,
+                            onion_hostname, str(host.get_id()), onion_port=4001,
                         )
-                        onion_multiaddr = next(
-                            address for address in record_listen_addresses
-                            if address.startswith("/onion3/")
-                        )
-                    except (TypeError, ValueError, StopIteration) as address_error:
+                    except (TypeError, ValueError) as address_error:
                         onion_address_error = type(address_error).__name__ + ":" + str(address_error)[:100]
                         onion_hostname = ""
                         record_listen_addresses = [str(address) for address in host.get_addrs()][:16]
