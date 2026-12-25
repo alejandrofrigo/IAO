@@ -159,6 +159,17 @@ def test_peer_without_local_capability_overlap_still_joins_basic_federation(monk
     assert node.peers[peer_id]["granted_capabilities"] == []
 
 
+def test_peer_with_zero_capabilities_still_joins_basic_federation(monkeypatch, tmp_path):
+    node, registry, candidate, peer_id = setup_peer(
+        monkeypatch, tmp_path, capabilities=(),
+    )
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    assert result["enrolled"] == 1
+    assert peer_id in node.peers
+    assert node.peers[peer_id]["capabilities"] == []
+    assert node.peers[peer_id]["granted_capabilities"] == []
+
+
 def test_discovered_peer_without_explicit_consent_is_not_enrolled(monkeypatch, tmp_path):
     node, registry, candidate, peer_id = setup_peer(
         monkeypatch, tmp_path, consent=False
