@@ -239,13 +239,13 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
     contract_caps = contract.get("capabilities", [])
     if not isinstance(published_caps, list) or not isinstance(contract_caps, list):
         raise ValueError("CAPABILITY_DOCUMENT_INVALID")
+    # BASIC membership is independent of tool compatibility. Preserve only
+    # capabilities the peer itself advertised in both signed documents;
+    # Node.send still intersects them with this node's local served allowlist.
     capabilities = sorted(
         set(x for x in published_caps if isinstance(x, str))
         & set(x for x in contract_caps if isinstance(x, str))
-        & (set(fed_node.served) | set(REMOTE_MODEL_CAPABILITIES))
     )
-    if not capabilities:
-        raise ValueError("NO_MUTUALLY_SUPPORTED_READ_ONLY_CAPABILITIES")
     contract["capabilities"] = capabilities
     contract["endpoint"] = endpoint
     contract["lease_expires_at"] = min(
@@ -274,10 +274,9 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
             "granted_inbound_capabilities": existing.get("granted_capabilities", []),
             "llm_manifest": llm_manifest,
         }
-    # Grant only the six explicitly designed read-only federation catalog
-    # capabilities. Local registry/export allowlists still filter actual data.
-    grants = sorted(AUTO_GRANT_CAPABILITIES & set(fed_node.served))
-    grants = fed_node._clean_grants(grants)
+    # BASIC membership grants no inbound tools. Additional capabilities
+    # require a separate, explicit, bilateral grant flow.
+    grants = fed_node._clean_grants([])
     fed_node.enroll(contract, granted_capabilities=grants)
     if expected_id not in fed_node.peers:
         raise RuntimeError("FEDERATION_ENROLLMENT_NOT_PERSISTED")
