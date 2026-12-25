@@ -109,8 +109,9 @@ separately gated and are never inferred from BASIC membership.
 
 ### Cycle throughput and retry behavior
 
-The recurring admission loop treats the signed BASIC handshake as the only
-required membership negotiation. `IAO_LIBP2P_PRE_ADMISSION_PREFLIGHT` is off by default;
+The recurring admission loop defaults to a 60-second cycle interval (overridable
+locally) and treats the signed BASIC handshake as the only required membership
+negotiation. `IAO_LIBP2P_PRE_ADMISSION_PREFLIGHT` is off by default;
 set it to true only for optional diagnostics. A failed optional preflight never
 blocks BASIC admission. The durable inbox processes up to the live handshake
 capacity per cycle (hard capped at 32), accepts up to 128 candidate records from
