@@ -55,7 +55,6 @@ jobs:
           VERSION="peer-${GITHUB_SHA}"
           printf '{"schema":"IAOGPT_PEER_PACKAGE_MANIFEST_V1","version":"%s","commit":"%s","sha256":"%s","asset":"iaogpt-peer-portable.zip","repository":"%s"}\n' "$VERSION" "$COMMIT" "$DIGEST" "$GITHUB_REPOSITORY" > iaogpt-peer-manifest.json
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          cp iaogpt-peer-manifest.json ../dist/
       - name: Attest package provenance
         uses: actions/attest-build-provenance@v2
         with:
