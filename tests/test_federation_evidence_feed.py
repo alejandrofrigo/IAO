@@ -109,3 +109,25 @@ def test_public_feed_candidates_enter_durable_inbox_but_remain_unverified(monkey
     )
     assert inbox.status().get("PROTOCOL_VERIFIED", 0) == 0
 
+
+
+def test_imports_up_to_128_candidates_per_recurring_feed(monkeypatch, tmp_path):
+    feed = _feed()
+    peers = []
+    for index in range(140):
+        peer_id = "12D3KooWPeer" + str(index).zfill(4) + "x" * 24
+        peers.append({
+            "peer_id": peer_id,
+            "multiaddrs": [f"/ip4/8.8.8.{(index % 200) + 1}/tcp/4001/p2p/{peer_id}"],
+        })
+    feed["evidence"]["discovered_peers"] = peers
+    monkeypatch.setattr(
+        "omega.federation_evidence_feed._read_feed", lambda _url: feed,
+    )
+    inbox = FakeInbox()
+    result = import_public_feed(
+        inbox, tmp_path / "cursor",
+        url="https://raw.githubusercontent.com/test/feed", now=1001,
+    )
+    assert result["observed"] == 128
+    assert len(inbox.records) == 128
