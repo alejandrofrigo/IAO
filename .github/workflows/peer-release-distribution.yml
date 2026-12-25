@@ -28,6 +28,18 @@ jobs:
         run: python -m pip install pytest==8.3.4 cryptography==48.0.0 "requests[socks]==2.32.3"
       - name: Validate signed release and Tor mirror policy
         run: pytest -q tests/test_release_distribution.py tests/test_peer_package_mirror.py tests/test_mirror_receipts.py
+      - name: Smoke-test portable peer archive and manifest generation
+        run: |
+          mkdir -p dist
+          git archive --format=zip --output=dist/iaogpt-peer-portable.zip HEAD
+          cd dist
+          sha256sum iaogpt-peer-portable.zip > iaogpt-peer-portable.zip.sha256
+          DIGEST="$(cut -d ' ' -f1 iaogpt-peer-portable.zip.sha256)"
+          VERSION="peer-${GITHUB_SHA}"
+          printf '{"schema":"IAOGPT_PEER_PACKAGE_MANIFEST_V1","version":"%s","commit":"%s","sha256":"%s","asset":"iaogpt-peer-portable.zip","repository":"%s"}\n' "$VERSION" "$GITHUB_SHA" "$DIGEST" "$GITHUB_REPOSITORY" > iaogpt-peer-manifest.json
+          test -s iaogpt-peer-portable.zip
+          test -s iaogpt-peer-portable.zip.sha256
+          test -s iaogpt-peer-manifest.json
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
