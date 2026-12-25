@@ -385,3 +385,80 @@ def test_basic_peer_is_admitted_with_only_shared_message_capability(monkeypatch)
     assert result["remote_capabilities_accepted"] == ["federation.message"]
     assert result["local_capabilities_accepted_by_remote"] == ["federation.message"]
     assert result["remote_storage_quota_accepted"] == 0
+
+
+
+def test_basic_admission_auto_accepts_without_operator_gate(monkeypatch, tmp_path):
+    """The node's autonomous BASIC policy accepts only signed message membership."""
+    import asyncio
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from omega.sovereign_libp2p_transport import (
+        establish_bilateral_admission, register_sovereign_protocol,
+    )
+
+    monkeypatch.setitem(
+        sys.modules, "trio",
+        SimpleNamespace(fail_after=lambda _seconds: nullcontext()),
+    )
+
+    class MemoryStream:
+        def __init__(self, remote_peer_id):
+            self.muxed_conn = SimpleNamespace(peer_id=remote_peer_id)
+            self.incoming = asyncio.Queue()
+            self.buffer = bytearray()
+            self.other = None
+        async def read(self, count):
+            while len(self.buffer) < count:
+                self.buffer.extend(await self.incoming.get())
+            result = bytes(self.buffer[:count])
+            del self.buffer[:count]
+            return result
+        async def write(self, data):
+            await self.other.incoming.put(bytes(data))
+        async def close(self):
+            return None
+        async def reset(self):
+            return None
+
+    class Endpoint:
+        def __init__(self, peer_id):
+            self.peer_id, self.handler, self.remote = peer_id, None, None
+        def get_id(self):
+            return self.peer_id
+        def set_stream_handler(self, protocol, handler):
+            self.handler = handler
+        async def new_stream(self, peer_id, protocols):
+            assert peer_id == self.remote.peer_id
+            outgoing, incoming = MemoryStream(self.remote.peer_id), MemoryStream(self.peer_id)
+            outgoing.other, incoming.other = incoming, outgoing
+            asyncio.create_task(self.remote.handler(incoming))
+            return outgoing
+
+    async def exercise():
+        a, b = Endpoint("auto-basic-a"), Endpoint("auto-basic-b")
+        a.remote, b.remote = b, a
+        key_a, key_b = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+        ledger_a = SovereignPeerLedger(tmp_path / "auto-a.sqlite3")
+        ledger_b = SovereignPeerLedger(tmp_path / "auto-b.sqlite3")
+        # No human/operator approval flag: both runtimes independently enable
+        # their local autonomous BASIC policy and sign their own acceptance.
+        register_sovereign_protocol(a, key_a, ledger_a, [], consent=False, basic_auto_admit=True)
+        register_sovereign_protocol(b, key_b, ledger_b, [], consent=False, basic_auto_admit=True)
+        result = await establish_bilateral_admission(
+            a, b.get_id(), key_a, ledger_a, [], consent=False, basic_auto_admit=True,
+        )
+        assert result["membership_tier"] == "BASIC"
+        assert result["remote_capabilities_accepted"] == ["federation.message"]
+        assert result["local_capabilities_accepted_by_remote"] == ["federation.message"]
+        assert ledger_a.require_admitted(
+            b.get_id(), "federation.message",
+            expected_public_key=key_b.public_key().public_bytes_raw().hex(),
+        )
+        assert ledger_b.require_admitted(
+            a.get_id(), "federation.message",
+            expected_public_key=key_a.public_key().public_bytes_raw().hex(),
+        )
+
+    asyncio.run(exercise())

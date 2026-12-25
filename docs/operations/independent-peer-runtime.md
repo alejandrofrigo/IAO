@@ -83,3 +83,18 @@ upgrade through a fresh signed offer/acceptance exchange; an unavailable optiona
 protocol is not a reason to reject the member. No capability is inferred from
 discovery, and no peer is admitted when either local opt-in or remote signed
 acceptance is absent. A member with no storage grant is not used as a replica.
+
+
+### Autonomous BASIC admission (no operator approval queue)
+
+The dedicated peer runtime sets `IAO_LIBP2P_AUTO_ADMIT_BASIC=true` by default.
+This lets its protocol process automatically sign a BASIC acceptance for a
+cryptographically authenticated remote offer. There is no federation admin,
+existing-member vote, or per-peer human approval step. Both peers must still
+run their own autonomous BASIC policy and sign their own offers/acceptances;
+IAOGPT cannot manufacture consent for a remote device.
+
+When this policy is active but `IAO_LIBP2P_CONSENT` is false, the local offer
+and acceptance are restricted to `federation.message` only. Storage, compute,
+task execution, release installation, private data, and replication remain
+separately gated and are never inferred from BASIC membership.

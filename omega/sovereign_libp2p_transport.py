@@ -46,7 +46,7 @@ def _assert_identity(document: dict[str, Any], expected_peer_id: str,
 
 async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
                                ledger: Any, capabilities: list[str],
-                               *, consent: bool):
+                               *, consent: bool, basic_auto_admit: bool = False):
     from omega.libp2p_federation import (
         _hello, _peer_text, _read_frame, _verify_document, _write_frame,
     )
@@ -54,15 +54,16 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
         create_consent_acceptance, create_consent_offer, verify_bilateral_consent,
     )
 
-    if consent is not True:
+    if consent is not True and basic_auto_admit is not True:
         raise ValueError("SOVEREIGN_LOCAL_CONSENT_REQUIRED")
+    admission_capabilities = capabilities if consent is True else []
     stream = await host.new_stream(peer_id, [SOVEREIGN_PROTOCOL_ID])
     try:
         local_peer = _peer_text(host.get_id())
         remote_peer = _peer_text(peer_id)
         nonce = secrets.token_hex(32)
         await _write_frame(stream, _hello(
-            key, local_peer, [MESSAGE_CAPABILITY, *capabilities], nonce, consent=True,
+            key, local_peer, [MESSAGE_CAPABILITY, *admission_capabilities], nonce, consent=True,
         ))
         hello = await _read_frame(stream)
         remote_transport = _peer_text(stream.muxed_conn.peer_id)
@@ -74,7 +75,7 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 
         offer = create_consent_offer(
             key, sender_peer_id=local_peer, recipient_peer_id=remote_peer,
-            capabilities=sorted(set([MESSAGE_CAPABILITY, *capabilities])),
+            capabilities=sorted(set([MESSAGE_CAPABILITY, *admission_capabilities])),
         )
         await _write_frame(stream, {"type": "sovereign.admission.offer", "offer": offer})
         response = await _read_frame(stream)
@@ -85,7 +86,7 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
         _assert_identity(offer, local_peer, _public_hex(key))
         negotiated_remote = authorize_consent_offer(
             remote_offer, expected_recipient_peer_id=local_peer,
-            local_capabilities=capabilities,
+            local_capabilities=admission_capabilities,
         )
         _assert_identity(remote_offer, remote_peer, remote["public_key"])
         if remote_offer.get("recipient_peer_id") != local_peer:
@@ -151,6 +152,7 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
                                   ledger: Any, capabilities: list[str],
                                   *, consent: bool = False,
+                                  basic_auto_admit: bool = False,
                                   task_executor: Any | None = None,
                                   bridge_runtime: Any | None = None,
                                   bridge_auto_accept: bool = False):
@@ -174,12 +176,14 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
                 remote_peer = _peer_text(stream.muxed_conn.peer_id)
                 hello = await _read_frame(stream)
                 remote = _verify_document(hello, expected_peer_id=remote_peer)
-            if consent is not True:
+            if consent is not True and basic_auto_admit is not True:
                 await _write_frame(stream, {"type": "error", "code": "SOVEREIGN_LOCAL_CONSENT_DISABLED"})
                 return
+            admission_capabilities = capabilities if consent is True else []
+            negotiated_local_capabilities = sorted(set([MESSAGE_CAPABILITY, *admission_capabilities]))
             nonce = secrets.token_hex(32)
             await _write_frame(stream, _hello(
-                key, local_peer, local_capabilities, nonce,
+                key, local_peer, negotiated_local_capabilities, nonce,
                 challenge=hello["nonce"], consent=True,
             ))
             request = await _read_frame(stream)
@@ -192,7 +196,7 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
                 raise ValueError("SOVEREIGN_OFFER_RECIPIENT_INVALID")
             negotiated_remote = authorize_consent_offer(
                 offer, expected_recipient_peer_id=local_peer,
-                local_capabilities=capabilities,
+                local_capabilities=admission_capabilities,
             )
             acceptance = create_consent_acceptance(
                 key, offer, responder_peer_id=local_peer,
@@ -200,7 +204,7 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
             )
             own_offer = create_consent_offer(
                 key, sender_peer_id=local_peer, recipient_peer_id=remote_peer,
-                capabilities=local_capabilities,
+                capabilities=negotiated_local_capabilities,
             )
             await _write_frame(stream, {
                 "type": "sovereign.admission.response",
@@ -352,12 +356,14 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
 async def establish_bilateral_admission(host: Any, peer_id: Any,
                                         key: Ed25519PrivateKey, ledger: Any,
                                         capabilities: list[str], *,
-                                        consent: bool = False) -> dict[str, Any]:
+                                        consent: bool = False,
+                                        basic_auto_admit: bool = False) -> dict[str, Any]:
     """Perform a bilateral signed admission exchange over the live libp2p host."""
     from omega.libp2p_federation import _peer_text, _write_frame
 
     stream, remote = await _handshake_initiator(
         host, peer_id, key, ledger, capabilities, consent=consent,
+        basic_auto_admit=basic_auto_admit,
     )
     try:
         await _write_frame(stream, {"type": "sovereign.close"})
@@ -610,6 +616,7 @@ async def send_remote_task(host: Any, peer_id: Any, key: Ed25519PrivateKey,
 
 def register_sovereign_protocol(host: Any, key: Ed25519PrivateKey, ledger: Any,
                                capabilities: list[str], *, consent: bool = False,
+                               basic_auto_admit: bool = False,
                                task_executor: Any | None = None,
                                bridge_runtime: Any | None = None,
                                bridge_auto_accept: bool = False) -> None:
@@ -618,6 +625,7 @@ def register_sovereign_protocol(host: Any, key: Ed25519PrivateKey, ledger: Any,
         SOVEREIGN_PROTOCOL_ID,
         make_sovereign_stream_handler(
             host, key, ledger, capabilities, consent=consent,
+            basic_auto_admit=basic_auto_admit,
             task_executor=task_executor, bridge_runtime=bridge_runtime,
             bridge_auto_accept=bridge_auto_accept,
         ),

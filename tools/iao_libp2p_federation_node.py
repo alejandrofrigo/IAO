@@ -144,6 +144,8 @@ WEBSOCKET_PORT = int(os.environ.get("IAO_LIBP2P_WEBSOCKET_PORT", str(PORT + 1)))
 IAOGPT_DHT_PROTOCOL_PREFIX = "/iaogpt"
 PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX = "/ipfs"
 CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "true", "yes", "on"}
+# Basic membership is autonomous and message-only; privileged scopes still use CONSENT.
+BASIC_AUTO_ADMIT = os.environ.get("IAO_LIBP2P_AUTO_ADMIT_BASIC", "true").strip().lower() in {"1", "true", "yes", "on"}
 RELAY_HOP_OPT_IN = (
     CONSENT and os.environ.get("IAO_LIBP2P_RELAY_HOP_OPT_IN", "").strip().lower()
     in {"1", "true", "yes", "on"}
@@ -491,6 +493,7 @@ async def _run():
     # discovery candidate is admitted by this registration alone.
     register_sovereign_protocol(
         host, app_key, sovereign_ledger, capabilities, consent=CONSENT,
+        basic_auto_admit=BASIC_AUTO_ADMIT,
         task_executor=remote_task_executor,
         bridge_runtime=peer_bridge_runtime,
         bridge_auto_accept=PEER_BRIDGE_AUTO_ACCEPT,
@@ -1056,6 +1059,7 @@ async def _run():
                             admission = await establish_bilateral_admission(
                                 host, peer_id, app_key, sovereign_ledger,
                                 capabilities, consent=CONSENT,
+                                basic_auto_admit=BASIC_AUTO_ADMIT,
                             )
                         if admission.get("status") != "ADMITTED_SCOPED":
                             raise ValueError("SOVEREIGN_BILATERAL_ADMISSION_INCOMPLETE")
