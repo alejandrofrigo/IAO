@@ -146,6 +146,8 @@ PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX = "/ipfs"
 CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "true", "yes", "on"}
 # Basic membership is autonomous and message-only; privileged scopes still use CONSENT.
 BASIC_AUTO_ADMIT = os.environ.get("IAO_LIBP2P_AUTO_ADMIT_BASIC", "true").strip().lower() in {"1", "true", "yes", "on"}
+# Optional protocol negotiation is an optimization, never a membership prerequisite.
+PRE_ADMISSION_PREFLIGHT = os.environ.get("IAO_LIBP2P_PRE_ADMISSION_PREFLIGHT", "").strip().lower() in {"1", "true", "yes", "on"}
 RELAY_HOP_OPT_IN = (
     CONSENT and os.environ.get("IAO_LIBP2P_RELAY_HOP_OPT_IN", "").strip().lower()
     in {"1", "true", "yes", "on"}
@@ -972,7 +974,7 @@ async def _run():
                 remote_task_failures = 0
                 admission_autoprogramming_plan = build_admission_autoprogramming_plan(
                     evidence_inbox.status(),
-                    local_consent=CONSENT,
+                    local_consent=(CONSENT or BASIC_AUTO_ADMIT),
                     handshake_capacity=handshake_budget,
                 )
                 claimed_evidence = (
@@ -1017,10 +1019,10 @@ async def _run():
                     if peer_text == str(host.get_id()):
                         continue
                     compatibility_preflight = {
-                        "status": "SKIPPED_LOCAL_CONSENT_REQUIRED",
+                        "status": "SKIPPED_OPTIONAL_PREFLIGHT",
                         "agreed": {},
                     }
-                    if CONSENT:
+                    if CONSENT and PRE_ADMISSION_PREFLIGHT:
                         pre_admission_compatibility_attempted += 1
                         try:
                             with trio.fail_after(15):
