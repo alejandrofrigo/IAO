@@ -18,6 +18,9 @@ from omega.onion_discovery import (
     fetch_onion_peer_feed,
 )
 from omega.onion_peer_tunnel import OnionPeerTunnelManager
+from omega.federation_gossipsub import (
+    build_signed_onion_record_batch, decode_signed_onion_record_batch,
+)
 
 
 def _signed_record():
@@ -226,3 +229,50 @@ def test_published_https_directory_template_is_valid_and_empty():
     assert document["schema"] == "IAOGPT_ONION_PEER_DIRECTORY_V1"
     assert document["records"] == []
     assert document["peers"] == []
+
+
+def test_signed_onion_peer_record_round_trips_through_peer_gossip():
+    record = _signed_record()
+    raw = json.dumps(
+        record["value"], sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")
+    batch = build_signed_onion_record_batch([{"key": record["key"], "value": raw}], now=1000)
+    assert batch is not None
+    decoded = decode_signed_onion_record_batch(batch, now=1001)
+    assert decoded is not None
+    assert len(decoded) == 1
+    assert decoded[0]["key"] == record["key"]
+    assert decoded[0]["record"]["libp2p_peer_id"] == record["value"]["libp2p_peer_id"]
+    assert decoded[0]["record"]["onion_hostname"] == "a" * 56 + ".onion"
+
+
+def test_signed_onion_peer_gossip_rejects_forged_record_and_expired_batch():
+    record = _signed_record()
+    raw = json.dumps(
+        record["value"], sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")
+    forged = json.loads(raw)
+    forged["signature"] = base64.b64encode(b"x" * 64).decode("ascii")
+    forged_raw = json.dumps(
+        forged, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")
+    assert build_signed_onion_record_batch(
+        [{"key": record["key"], "value": forged_raw}], now=1000,
+    ) is None
+    valid = build_signed_onion_record_batch(
+        [{"key": record["key"], "value": raw}], now=1000,
+    )
+    assert valid is not None
+    assert decode_signed_onion_record_batch(valid, now=2000) is None
+
+
+def test_signed_onion_peer_gossip_rejects_tampered_envelope():
+    record = _signed_record()
+    raw = json.dumps(
+        record["value"], sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")
+    batch = build_signed_onion_record_batch([{"key": record["key"], "value": raw}], now=1000)
+    event = json.loads(batch)
+    event["records"][0]["key"] = "/iao/peer/0000000000000000"
+    tampered = json.dumps(event, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    assert decode_signed_onion_record_batch(tampered, now=1001) is None
