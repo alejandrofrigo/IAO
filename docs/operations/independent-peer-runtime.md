@@ -105,3 +105,17 @@ When this policy is active but `IAO_LIBP2P_CONSENT` is false, the local offer
 and acceptance are restricted to `federation.message` only. Storage, compute,
 task execution, release installation, private data, and replication remain
 separately gated and are never inferred from BASIC membership.
+
+
+### Cycle throughput and retry behavior
+
+The recurring admission loop treats the signed BASIC handshake as the only
+required membership negotiation. `IAO_LIBP2P_PRE_ADMISSION_PREFLIGHT` is off by default;
+set it to true only for optional diagnostics. A failed optional preflight never
+blocks BASIC admission. The durable inbox processes up to the live handshake
+capacity per cycle (hard capped at 32), accepts up to 128 candidate records from
+the transitional evidence feed per import, and retries transient transport
+failures from a short 20-second exponential base up to 15 minutes. A peer that
+explicitly declines admission is backed off for six hours, and invalid identity
+or signature evidence is not retried aggressively. These changes increase
+assimilation throughput without weakening identity binding or remote consent.
