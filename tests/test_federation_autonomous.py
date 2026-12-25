@@ -28,7 +28,7 @@ class FakeFederationNode:
         return time.time()
 
     def _validate_peer_contract(self, contract):
-        assert contract["capabilities"]
+        assert isinstance(contract["capabilities"], list)
         assert contract["endpoint"].endswith("/fed/v1/message")
         assert contract["lease_expires_at"] > self.clock()
 
@@ -133,7 +133,7 @@ def test_discovered_peer_enrolls_only_after_signed_consent_and_challenge(monkeyp
     assert saved["remote_code_execution"] is False
 
 
-def test_auto_enrollment_grants_only_local_federation_catalog_capabilities(monkeypatch, tmp_path):
+def test_basic_membership_grants_no_additional_capabilities(monkeypatch, tmp_path):
     node, registry, candidate, peer_id = setup_peer(monkeypatch, tmp_path)
     node.served = frozenset({
         "agents.catalog", "agents.read",
@@ -142,10 +142,21 @@ def test_auto_enrollment_grants_only_local_federation_catalog_capabilities(monke
         "knowledge.search",
     })
     result = autonomous.run_discovered_cycle(node, tmp_path, registry)
-    expected = sorted(autonomous.AUTO_GRANT_CAPABILITIES)
     assert result["enrolled"] == 1
-    assert node.peers[peer_id]["granted_capabilities"] == expected
-    assert result["inbound_capabilities_granted"] == len(expected)
+    assert node.peers[peer_id]["granted_capabilities"] == []
+    assert result["inbound_capabilities_granted"] == 0
+
+
+def test_peer_without_local_capability_overlap_still_joins_basic_federation(monkeypatch, tmp_path):
+    node, registry, candidate, peer_id = setup_peer(
+        monkeypatch, tmp_path, capabilities=("agents.catalog",),
+    )
+    node.served = frozenset({"knowledge.search"})
+    result = autonomous.run_discovered_cycle(node, tmp_path, registry)
+    assert result["enrolled"] == 1
+    assert peer_id in node.peers
+    assert node.peers[peer_id]["capabilities"] == ["agents.catalog"]
+    assert node.peers[peer_id]["granted_capabilities"] == []
 
 
 def test_discovered_peer_without_explicit_consent_is_not_enrolled(monkeypatch, tmp_path):
