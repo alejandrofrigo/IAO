@@ -136,7 +136,7 @@ from omega.libp2p_federation import (  # noqa: E402
 from omega.elastic_capacity import peer_capacity, handshake_capacity  # noqa: E402
 
 STOP = False
-INTERVAL = max(60, min(int(os.environ.get("IAO_LIBP2P_INTERVAL_SECONDS", "300")), 3600))
+INTERVAL = max(60, min(int(os.environ.get("IAO_LIBP2P_INTERVAL_SECONDS", "60")), 3600))
 PORT = max(1024, min(int(os.environ.get("IAO_LIBP2P_PORT", "4001")), 65535))
 WEBSOCKET_PORT = int(os.environ.get("IAO_LIBP2P_WEBSOCKET_PORT", str(PORT + 1)))
 # Rust/mobile and Python nodes share this application DHT namespace. The
