@@ -75,14 +75,18 @@ Admission is intentionally tiered. A compatible independent peer may join at the
 need to implement the optional interoperability preflight, DHT server role,
 storage replication, reasoning, or task execution before joining. The live
 bilateral Ed25519 admission exchange itself binds the transport PeerID to the
-application key, verifies both operators' signed consent, records a scoped lease,
+application key, verifies both peer runtimes' signed self-acceptance, records a scoped lease,
 and stores each direction's accepted capabilities separately.
 
 Optional capabilities are negotiated independently. A BASIC member can later
 upgrade through a fresh signed offer/acceptance exchange; an unavailable optional
 protocol is not a reason to reject the member. No capability is inferred from
-discovery, and no peer is admitted when either local opt-in or remote signed
-acceptance is absent. A member with no storage grant is not used as a replica.
+discovery, and no peer is admitted without the other peer's signed acceptance.
+The dedicated runtime defaults `IAO_LIBP2P_AUTO_ADMIT_BASIC=true`; this is an
+autonomous message-only policy, not an operator approval queue. Set it to false
+to disable automatic BASIC admission. Optional/privileged scopes continue to
+require their own explicit local policy and bilateral signed grants. A member
+with no storage grant is not used as a replica.
 
 
 ### Autonomous BASIC admission (no operator approval queue)
