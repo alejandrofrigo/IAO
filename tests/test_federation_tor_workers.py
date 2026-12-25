@@ -167,8 +167,9 @@ def test_packaged_tor_bootstrap_directory_is_explicit_and_contains_no_fabricated
         "https://alejandrofrigo.github.io/IAO/federation/tor-directory.json"
     ]
     assert directory == {
-        "schema": "iao-tor-peer-directory",
+        "schema": "IAOGPT_ONION_PEER_DIRECTORY_V1",
         "version": 1,
+        "records": [],
         "peers": [],
     }
 

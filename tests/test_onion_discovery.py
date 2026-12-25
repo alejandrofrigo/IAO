@@ -4,12 +4,17 @@ import base64
 import json
 import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.dht_record_store import create_signed_peer_record
-from omega.onion_discovery import _valid_feed_url, fetch_onion_peer_feed
+from omega.onion_discovery import (
+    _valid_feed_url,
+    _valid_https_feed_url,
+    fetch_onion_peer_feed,
+)
 from omega.onion_peer_tunnel import OnionPeerTunnelManager
 
 
@@ -36,24 +41,38 @@ def test_only_v3_onion_http_directory_urls_are_accepted():
     assert not _valid_feed_url("http://user@" + "a" * 56 + ".onion/feed")
 
 
+def test_only_public_https_directory_urls_are_accepted():
+    assert _valid_https_feed_url("https://example.org/peers.json")
+    assert not _valid_https_feed_url("http://example.org/peers.json")
+    assert not _valid_https_feed_url("https://" + "a" * 56 + ".onion/peers.json")
+    assert not _valid_https_feed_url("https://user@example.org/peers.json")
+    assert not _valid_https_feed_url("https://localhost/peers.json")
+    assert not _valid_https_feed_url("https://127.0.0.1/peers.json")
+
+
 def test_onion_feed_requires_valid_signed_peer_records(tmp_path, monkeypatch):
     record = _signed_record()
     config = tmp_path / "network-discovery.json"
-    config.write_text(json.dumps({"tor_onion_feeds": ["http://" + "a" * 56 + ".onion/peers.json"]}))
+    config.write_text(json.dumps({
+        "tor_onion_feeds": ["http://" + "a" * 56 + ".onion/peers.json"],
+    }))
 
     class Response:
         status_code = 200
+
         def iter_content(self, chunk_size):
             document = {"schema": "IAOGPT_ONION_PEER_DIRECTORY_V1", "records": [record]}
             yield json.dumps(document).encode()
 
     class Session:
         trust_env = True
+
         def get(self, url, **kwargs):
             assert kwargs["proxies"]["http"].startswith("socks5h://")
             assert kwargs["allow_redirects"] is False
             assert kwargs["stream"] is True
             return Response()
+
         def close(self):
             pass
 
@@ -61,24 +80,71 @@ def test_onion_feed_requires_valid_signed_peer_records(tmp_path, monkeypatch):
     result = fetch_onion_peer_feed(config, socks_host="peer-tor", socks_port=9050)
     assert result["status"] == "SIGNED_ONION_PEERS_DISCOVERED"
     assert result["records_verified"] == 1
+    assert result["onion_feeds_fetched"] == 1
     assert result["candidates"][0]["source"] == "tor_onion_signed_directory"
+
+
+def test_https_mirror_feed_discovers_only_signed_onion_peers(tmp_path, monkeypatch):
+    record = _signed_record()
+    config = tmp_path / "network-discovery.json"
+    config.write_text(json.dumps({
+        "tor_onion_feeds": [],
+        "tor_https_feeds": ["https://directory.example.org/federation/tor-directory.json"],
+    }))
+
+    class Response:
+        status_code = 200
+
+        def iter_content(self, chunk_size):
+            document = {"schema": "IAOGPT_ONION_PEER_DIRECTORY_V1", "records": [record]}
+            yield json.dumps(document).encode()
+
+    class Session:
+        trust_env = True
+
+        def get(self, url, **kwargs):
+            assert url.startswith("https://directory.example.org/")
+            assert kwargs["proxies"] == {}
+            assert kwargs["allow_redirects"] is False
+            assert kwargs["stream"] is True
+            return Response()
+
+        def close(self):
+            pass
+
+    monkeypatch.setitem(sys.modules, "requests", SimpleNamespace(Session=Session))
+    result = fetch_onion_peer_feed(config)
+    assert result["status"] == "SIGNED_ONION_PEERS_DISCOVERED"
+    assert result["https_feeds_configured"] == 1
+    assert result["https_feeds_fetched"] == 1
+    assert result["records_verified"] == 1
+    assert result["candidates"][0]["source"] == "https_signed_onion_directory"
 
 
 def test_invalid_signature_is_rejected(tmp_path, monkeypatch):
     record = _signed_record()
     record["value"]["signature"] = base64.b64encode(b"x" * 64).decode()
     config = tmp_path / "network-discovery.json"
-    config.write_text(json.dumps({"tor_onion_feeds": ["http://" + "a" * 56 + ".onion/peers.json"]}))
+    config.write_text(json.dumps({
+        "tor_https_feeds": ["https://directory.example.org/peers.json"],
+    }))
 
     class Response:
         status_code = 200
+
         def iter_content(self, chunk_size):
-            yield json.dumps({"schema": "IAOGPT_ONION_PEER_DIRECTORY_V1", "records": [record]}).encode()
+            yield json.dumps({
+                "schema": "IAOGPT_ONION_PEER_DIRECTORY_V1", "records": [record],
+            }).encode()
 
     class Session:
         trust_env = False
-        def get(self, *_args, **_kwargs):
+
+        def get(self, *_args, **kwargs):
+            assert kwargs["proxies"] == {}
+            assert kwargs["allow_redirects"] is False
             return Response()
+
         def close(self):
             pass
 
@@ -97,3 +163,11 @@ def test_dynamic_onion_tunnel_allocates_loopback_peer_address():
         assert manager.add(peer_id, "a" * 56 + ".onion", 4001) == port
     finally:
         manager.close()
+
+
+def test_published_https_directory_template_is_valid_and_empty():
+    directory = Path(__file__).resolve().parents[1] / "web" / "federation" / "tor-directory.json"
+    document = json.loads(directory.read_text(encoding="utf-8"))
+    assert document["schema"] == "IAOGPT_ONION_PEER_DIRECTORY_V1"
+    assert document["records"] == []
+    assert document["peers"] == []
