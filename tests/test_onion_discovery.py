@@ -13,6 +13,7 @@ from omega.dht_record_store import create_signed_peer_record
 from omega.onion_discovery import (
     _valid_feed_url,
     _valid_https_feed_url,
+    build_onion_peer_multiaddr,
     fetch_onion_peer_feed,
 )
 from omega.onion_peer_tunnel import OnionPeerTunnelManager
@@ -31,6 +32,25 @@ def _signed_record():
         now=time.time(),
     )
     return {"key": record_key, "value": json.loads(raw)}
+
+
+def test_onion_peer_multiaddr_is_valid_and_bound_to_peer():
+    peer_id = "12D3KooWIAOGPTTestPeerIdentity"
+    address = build_onion_peer_multiaddr("a" * 56 + ".onion", peer_id)
+    assert address == f"/onion3/{'a' * 56}:4001/p2p/{peer_id}"
+    assert build_onion_peer_multiaddr(
+        "b" * 56 + ".onion", peer_id, port=4444,
+    ).endswith(":4444/p2p/" + peer_id)
+
+
+def test_onion_peer_multiaddr_rejects_invalid_endpoint_parts():
+    import pytest
+
+    peer_id = "12D3KooWIAOGPTTestPeerIdentity"
+    with pytest.raises(ValueError, match="ONION_HOSTNAME_INVALID"):
+        build_onion_peer_multiaddr("fake.onion", peer_id)
+    with pytest.raises(ValueError, match="ONION_PEER_PORT_INVALID"):
+        build_onion_peer_multiaddr("a" * 56 + ".onion", peer_id, port=70000)
 
 
 def test_only_v3_onion_http_directory_urls_are_accepted():
