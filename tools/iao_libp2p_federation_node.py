@@ -58,7 +58,9 @@ from omega.interoperability import (  # noqa: E402
     run_interoperability_negotiation_cycle,
 )
 from omega.libp2p_nat_traversal import configure_nat_traversal  # noqa: E402
-from omega.onion_discovery import fetch_onion_peer_feed  # noqa: E402
+from omega.onion_discovery import (  # noqa: E402
+    build_onion_peer_multiaddr, fetch_onion_peer_feed,
+)
 from omega.onion_peer_tunnel import OnionPeerTunnelManager  # noqa: E402
 
 
@@ -1654,9 +1656,26 @@ async def _run():
                         onion_hostname = ""
                 except OSError:
                     onion_hostname = ""
+                onion_multiaddr = None
+                onion_address_error = None
+                if onion_hostname:
+                    try:
+                        onion_port = int(os.environ.get("IAO_TOR_ONION_LIBP2P_PORT", "4001"))
+                        onion_multiaddr = build_onion_peer_multiaddr(
+                            onion_hostname, str(host.get_id()), port=onion_port,
+                        )
+                    except (TypeError, ValueError) as address_error:
+                        onion_address_error = type(address_error).__name__ + ":" + str(address_error)[:100]
+                        onion_hostname = ""
+                # Publish the actual Tor v3 endpoint in the signed record. The
+                # Tor sidecar maps this onion port to p2p-node:4001; host.get_addrs()
+                # alone contains no /onion3 address, so omitting this breaks
+                # directory discovery even when the hidden service is healthy.
+                record_listen_addresses = [str(address) for address in host.get_addrs()][:15]
+                if onion_multiaddr:
+                    record_listen_addresses.append(onion_multiaddr)
                 # Refresh the node's own signed application record before expiry,
                 # then republish locally persisted records on a bounded schedule.
-                from omega.federation_identity import public_identity
                 record_key = "/iao/peer/" + sovereign_identity(app_key)[0]
                 existing_record = record_store.get(record_key)
                 refresh_record = True
@@ -1666,7 +1685,7 @@ async def _run():
                         refresh_record = (
                             float(existing_doc["expires_at"]) <= time.time() + 43_200
                             or existing_doc.get("onion_hostname") != (onion_hostname or None)
-                            or existing_doc.get("listen_addresses") != [str(a) for a in host.get_addrs()][:16]
+                            or existing_doc.get("listen_addresses") != record_listen_addresses
                             or existing_doc.get("capabilities") != sorted(set(capabilities))[:32]
                         )
                     except Exception:
@@ -1675,7 +1694,7 @@ async def _run():
                     new_key, new_value = create_signed_peer_record(
                         app_key,
                         libp2p_peer_id=str(host.get_id()),
-                        listen_addresses=[str(address) for address in host.get_addrs()][:16],
+                        listen_addresses=record_listen_addresses,
                         onion_hostname=onion_hostname or None,
                         capabilities=capabilities,
                         ttl_seconds=86_400,
