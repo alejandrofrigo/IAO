@@ -399,13 +399,15 @@ async def send_signed_application_message(host: Any, peer_id: Any,
                                           capabilities: list[str], *,
                                           sequence: int, capability: str,
                                           payload: dict[str, Any],
-                                          consent: bool = False) -> dict[str, Any]:
+                                          consent: bool = False,
+                                          basic_auto_admit: bool = False) -> dict[str, Any]:
     """Admit/refresh the peer, send a signed envelope, and verify its signed receipt."""
     from omega.libp2p_federation import _canonical, _peer_text, _write_frame
     from omega.sovereign_peer_cycle import sign_application_message
 
     stream, remote = await _handshake_initiator(
         host, peer_id, key, ledger, capabilities, consent=consent,
+        basic_auto_admit=basic_auto_admit,
     )
     try:
         local_peer = _peer_text(host.get_id())
