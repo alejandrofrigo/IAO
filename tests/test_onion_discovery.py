@@ -14,6 +14,7 @@ from omega.onion_discovery import (
     _valid_feed_url,
     _valid_https_feed_url,
     build_onion_peer_multiaddr,
+    build_peer_record_listen_addresses,
     fetch_onion_peer_feed,
 )
 from omega.onion_peer_tunnel import OnionPeerTunnelManager
@@ -51,6 +52,17 @@ def test_onion_peer_multiaddr_rejects_invalid_endpoint_parts():
         build_onion_peer_multiaddr("fake.onion", peer_id)
     with pytest.raises(ValueError, match="ONION_PEER_PORT_INVALID"):
         build_onion_peer_multiaddr("a" * 56 + ".onion", peer_id, port=70000)
+
+
+def test_signed_peer_record_address_list_includes_onion_even_when_public_addrs_are_full():
+    peer_id = "12D3KooWIAOGPTTestPeerIdentity"
+    public_addresses = [f"/ip4/8.8.8.{index}/tcp/4001" for index in range(1, 17)]
+    addresses = build_peer_record_listen_addresses(
+        public_addresses, "c" * 56 + ".onion", peer_id,
+    )
+    assert len(addresses) == 16
+    assert addresses[-1] == f"/onion3/{'c' * 56}:4001/p2p/{peer_id}"
+    assert len(set(addresses)) == 16
 
 
 def test_only_v3_onion_http_directory_urls_are_accepted():
