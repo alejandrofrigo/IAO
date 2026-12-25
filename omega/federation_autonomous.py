@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-MAX_PEERS_PER_CYCLE = 20
+MAX_PEERS_PER_CYCLE = 128
 MAX_LEASE_SECONDS = 24 * 60 * 60
 REMOTE_MODEL_CAPABILITIES = frozenset({
     "llm.openai_compatible.chat_completions",
