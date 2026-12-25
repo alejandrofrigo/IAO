@@ -17,7 +17,7 @@ def test_autoprogrammer_never_claims_or_admits_without_local_consent():
         {"DISCOVERED_UNVERIFIED": 30}, local_consent=False,
         handshake_capacity=16,
     )
-    assert plan["action"] == "WAIT_FOR_LOCAL_OPERATOR_CONSENT"
+    assert plan["action"] == "WAIT_FOR_LOCAL_ADMISSION_POLICY"
     assert plan["batch_limit"] == 0
     assert plan["remote_code_execution"] is False
 
@@ -79,3 +79,14 @@ def test_autoprogrammer_never_exceeds_zero_handshake_capacity():
         local_consent=True, handshake_capacity=0,
     )
     assert plan["batch_limit"] == 0
+
+
+def test_autonomous_basic_policy_can_schedule_admission_without_privileged_consent():
+    # BASIC_AUTO_ADMIT is passed as local_consent by the live node; no
+    # privileged operator capability approval is required for message membership.
+    plan = build_admission_autoprogramming_plan(
+        {"DISCOVERED_UNVERIFIED": 9}, local_consent=True, handshake_capacity=8,
+    )
+    assert plan["action"] == "PROCESS_DUE_ADMISSION_CANDIDATES"
+    assert plan["batch_limit"] == 4
+    assert plan["membership_policy"] == "BILATERAL_ED25519_ACCEPTANCE_REQUIRED"
