@@ -146,6 +146,10 @@ def test_admission_result_reports_both_signed_capability_directions(monkeypatch)
 
     remote = {
         "node_id": "remote-node",
+        "public_key": "ab" * 32,
+        "capabilities": ["federation.message", "federation.task.status"],
+        "negotiated_capabilities": ["federation.message"],
+        "lease_seconds": 600,
         "remote_capabilities_accepted": [
             "federation.message", "federation.task.status",
         ],
@@ -170,6 +174,9 @@ def test_admission_result_reports_both_signed_capability_directions(monkeypatch)
     ))
 
     assert result["status"] == "ADMITTED_SCOPED"
+    assert result["membership_tier"] == "SCOPED"
+    assert result["public_key"] == "ab" * 32
+    assert result["lease_seconds"] == 600
     assert result["remote_capabilities_accepted"] == [
         "federation.message", "federation.task.status",
     ]
@@ -334,3 +341,47 @@ def test_two_independent_protocol_endpoints_exchange_signed_message_and_recover(
 
     result = asyncio.run(exercise())
     assert result["status"] == "SIGNED_RECEIPT_VERIFIED"
+
+
+def test_basic_peer_is_admitted_with_only_shared_message_capability(monkeypatch):
+    import omega.sovereign_libp2p_transport as transport
+    import omega.libp2p_federation as federation
+
+    class Host:
+        def get_id(self):
+            return "local-peer"
+
+    class Stream:
+        async def close(self):
+            return None
+
+    remote = {
+        "node_id": "basic-remote-node",
+        "public_key": "cd" * 32,
+        "capabilities": ["federation.message"],
+        "negotiated_capabilities": ["federation.message"],
+        "lease_seconds": 300,
+        "remote_capabilities_accepted": ["federation.message"],
+        "local_capabilities_accepted_by_remote": ["federation.message"],
+        "remote_storage_quota_accepted": 0,
+    }
+
+    async def fake_handshake(*args, **kwargs):
+        return Stream(), remote
+
+    async def fake_write_frame(stream, frame):
+        assert frame == {"type": "sovereign.close"}
+
+    monkeypatch.setattr(transport, "_handshake_initiator", fake_handshake)
+    monkeypatch.setattr(federation, "_write_frame", fake_write_frame)
+
+    result = asyncio.run(transport.establish_bilateral_admission(
+        Host(), "basic-peer", Ed25519PrivateKey.generate(), object(),
+        [], consent=True,
+    ))
+
+    assert result["status"] == "ADMITTED_SCOPED"
+    assert result["membership_tier"] == "BASIC"
+    assert result["remote_capabilities_accepted"] == ["federation.message"]
+    assert result["local_capabilities_accepted_by_remote"] == ["federation.message"]
+    assert result["remote_storage_quota_accepted"] == 0
