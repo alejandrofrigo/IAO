@@ -155,7 +155,7 @@ def _validate_signed_onion_record(key: Any, value: Any) -> dict[str, Any] | None
     )
     if (not isinstance(peer_id, str) or not 20 <= len(peer_id) <= 120
             or not isinstance(hostname, str)
-            or re.fullmatch(r"[a-z2-7]{56}\\.onion", hostname, re.ASCII) is None
+            or re.fullmatch(r"[a-z2-7]{56}\.onion", hostname, re.ASCII) is None
             or not isinstance(addresses, list)):
         return None
     expected = re.compile(
