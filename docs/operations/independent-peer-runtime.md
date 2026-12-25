@@ -12,10 +12,12 @@ This is permissionless at the protocol level: no federation administrator, allow
 
 Automatic base membership grants only the least-privilege federation messaging and the capabilities each peer explicitly negotiates. It does **not** grant compute, remote code execution, private-data access, or a storage quota. Resource contribution remains separately controlled by the local operator. The standalone runtime ships with a zero-byte outbound storage offer.
 
-To disable federation participation explicitly, set `IAO_LIBP2P_CONSENT=false` in a local `.env` beside `compose.peer-runtime.yaml` (do not commit it). The default is now enabled because launching this dedicated peer runtime is itself the operator's opt-in:
+The dedicated peer runtime defaults to `IAO_LIBP2P_AUTO_ADMIT_BASIC=true` and `IAO_LIBP2P_CONSENT=false`; optional edge admission and replication are also disabled by default. Thus a fresh standalone peer offers only message-level BASIC membership and does not expose storage or replication. To disable all federation admission explicitly, set both `IAO_LIBP2P_AUTO_ADMIT_BASIC=false` and `IAO_LIBP2P_CONSENT=false` in a local `.env` beside `compose.peer-runtime.yaml` (do not commit it). `IAO_LIBP2P_CONSENT=true` is an explicit local opt-in for separately configured privileged scopes, not a prerequisite for BASIC membership:
 
 ```dotenv
-# Optional override; standalone peer runtime defaults to true.
+# Autonomous message-only admission; false disables BASIC admission.
+IAO_LIBP2P_AUTO_ADMIT_BASIC=true
+# Optional privileged capability scopes; false does not disable BASIC admission.
 IAO_LIBP2P_CONSENT=true
 IAO_EDGE_ADMISSION_ENABLED=true
 IAO_EDGE_REPLICATION_ENABLED=true
@@ -24,7 +26,8 @@ IAO_EDGE_STORAGE_OFFER_BYTES=67108864
 IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS=86400
 ```
 
-- `IAO_LIBP2P_CONSENT=true` keeps autonomous base federation admission enabled; set false to leave the federation.
+- `IAO_LIBP2P_AUTO_ADMIT_BASIC=true` automatically signs message-only BASIC admissions; set false to disable that path.
+- `IAO_LIBP2P_CONSENT=true` additionally enables configured optional capabilities; it is not required for BASIC membership.
 - `IAO_EDGE_ADMISSION_ENABLED=true` enables signed, expiring resource offers.
 - `IAO_EDGE_REPLICATION_ENABLED=true` enables the local encrypted shard store and recovery protocol.
 - `IAO_EDGE_STORAGE_QUOTA_BYTES` is the maximum local ciphertext storage managed by this peer.
@@ -66,3 +69,54 @@ Do not remove the named volume if the operator intends to resume the same peer i
 A peer runtime is locally healthy when its federation report is fresh and the container health check passes. Federation membership requires a live bilateral admission lease. A replicated shard counts only after the receiving peer has durably stored the ciphertext and returned a signed receipt. Recovery counts only after the source-loss condition was observed, another admitted peer returned the matching shard, and the requester persisted and verified the recovery proof.
 
 A CI run, a container build, a discovered PeerId, a transport connection, or a local test is not proof of two independent operators. The worldwide/permanent federation claim remains false until multiple independently operated runtimes have exchanged signed application messages, replicated data, and passed source-loss recovery over the live network.
+
+
+## Flexible basic peer admission
+
+Admission is intentionally tiered. A compatible independent peer may join at the
+**BASIC** tier with only the shared `federation.message` capability; it does not
+need to implement the optional interoperability preflight, DHT server role,
+storage replication, reasoning, or task execution before joining. The live
+bilateral Ed25519 admission exchange itself binds the transport PeerID to the
+application key, verifies both peer runtimes' signed self-acceptance, records a scoped lease,
+and stores each direction's accepted capabilities separately.
+
+Optional capabilities are negotiated independently. A BASIC member can later
+upgrade through a fresh signed offer/acceptance exchange; an unavailable optional
+protocol is not a reason to reject the member. No capability is inferred from
+discovery, and no peer is admitted without the other peer's signed acceptance.
+The dedicated runtime defaults `IAO_LIBP2P_AUTO_ADMIT_BASIC=true`; this is an
+autonomous message-only policy, not an operator approval queue. Set it to false
+to disable automatic BASIC admission. Optional/privileged scopes continue to
+require their own explicit local policy and bilateral signed grants. A member
+with no storage grant is not used as a replica.
+
+
+### Autonomous BASIC admission (no operator approval queue)
+
+The dedicated peer runtime sets `IAO_LIBP2P_AUTO_ADMIT_BASIC=true` by default.
+This lets its protocol process automatically sign a BASIC acceptance for a
+cryptographically authenticated remote offer. There is no federation admin,
+existing-member vote, or per-peer human approval step. Both peers must still
+run their own autonomous BASIC policy and sign their own offers/acceptances;
+IAOGPT cannot manufacture consent for a remote device.
+
+When this policy is active but `IAO_LIBP2P_CONSENT` is false, the local offer
+and acceptance are restricted to `federation.message` only. Storage, compute,
+task execution, release installation, private data, and replication remain
+separately gated and are never inferred from BASIC membership.
+
+
+### Cycle throughput and retry behavior
+
+The recurring admission loop defaults to a 60-second cycle interval (overridable
+locally) and treats the signed BASIC handshake as the only required membership
+negotiation. `IAO_LIBP2P_PRE_ADMISSION_PREFLIGHT` is off by default;
+set it to true only for optional diagnostics. A failed optional preflight never
+blocks BASIC admission. The durable inbox processes up to the live handshake
+capacity per cycle (hard capped at 32), accepts up to 128 candidate records from
+the transitional evidence feed per import, and retries transient transport
+failures from a short 20-second exponential base up to 15 minutes. A peer that
+explicitly declines admission is backed off for six hours, and invalid identity
+or signature evidence is not retried aggressively. These changes increase
+assimilation throughput without weakening identity binding or remote consent.

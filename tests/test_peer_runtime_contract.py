@@ -12,7 +12,9 @@ def test_standalone_peer_runtime_has_its_own_durable_lifecycle():
     assert "restart: unless-stopped" in compose
     assert "peer-state:/var/lib/iao" in compose
     assert "4001:4001/tcp" in compose
-    assert "IAO_LIBP2P_CONSENT:-true" in compose
+    assert "IAO_LIBP2P_CONSENT:-false" in compose
+    assert "IAO_EDGE_ADMISSION_ENABLED:-false" in compose
+    assert "IAO_EDGE_REPLICATION_ENABLED:-false" in compose
     assert "IAO_EDGE_STORAGE_OFFER_BYTES:-0" in compose
     assert "federation-report.json" in compose
     assert "/etc/iao" not in compose
@@ -23,7 +25,7 @@ def test_standalone_peer_runtime_has_its_own_durable_lifecycle():
 def test_standalone_runtime_automatically_joins_with_least_privilege():
     compose = (ROOT / "compose.peer-runtime.yaml").read_text(encoding="utf-8")
     daemon = (ROOT / "tools/iao_libp2p_federation_node.py").read_text(encoding="utf-8")
-    assert "IAO_LIBP2P_CONSENT:-true" in compose
+    assert "IAO_LIBP2P_CONSENT:-false" in compose
     assert "IAO_EDGE_STORAGE_OFFER_BYTES:-0" in compose
     assert "IAO_REMOTE_TASK_EXECUTION_OPT_IN" in daemon
     assert 'os.environ.get("IAO_REMOTE_TASK_EXECUTION_OPT_IN", "")' in daemon

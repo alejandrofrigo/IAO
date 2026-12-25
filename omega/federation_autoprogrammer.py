@@ -39,13 +39,13 @@ def build_admission_autoprogramming_plan(
     else:
         recovery_focus = {
             "TRANSPORT": "REFRESH_DIALABLE_ADDRESSES_AND_RETRY",
-            "PROTOCOL": "RUN_SIGNED_INTEROPERABILITY_PREFLIGHT",
+            "PROTOCOL": "USE_BASIC_PROTOCOL_FALLBACK_AND_RETRY",
             "IDENTITY": "REVERIFY_ED25519_IDENTITY",
             "CONSENT": "HONOR_REMOTE_CONSENT_AND_BACKOFF",
             "OTHER": "RETRY_WITH_BOUNDED_DIAGNOSTICS",
         }[dominant_failure]
     if not local_consent:
-        action = "WAIT_FOR_LOCAL_OPERATOR_CONSENT"
+        action = "WAIT_FOR_LOCAL_ADMISSION_POLICY"
         batch_limit = 0
     elif pending:
         action = "PROCESS_DUE_ADMISSION_CANDIDATES"
@@ -75,7 +75,7 @@ def build_admission_autoprogramming_plan(
         "handshake_capacity": capacity,
         "batch_limit": batch_limit,
         "retry_policy": "DURABLE_FAIR_QUEUE_WITH_EXPONENTIAL_BACKOFF",
-        "compatibility_policy": "SIGNED_DECLARATIVE_ALLOWLIST_ONLY",
+        "compatibility_policy": "OPTIONAL_PREFLIGHT_NOT_REQUIRED_FOR_BASIC_MEMBERSHIP",
         "membership_policy": "BILATERAL_ED25519_ACCEPTANCE_REQUIRED",
         "remote_code_execution": False,
         "permission_escalation": False,

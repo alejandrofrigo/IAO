@@ -1,7 +1,7 @@
 """Import public GitHub Actions discovery observations into a persistent peer inbox.
 
 The feed is untrusted candidate data. It never grants membership or capabilities;
-the running libp2p node must still complete its local-consent-gated signed handshake.
+the running libp2p node must still complete its signed BASIC admission handshake.
 """
 from __future__ import annotations
 
@@ -88,7 +88,7 @@ def import_public_feed(
         return {"status": "UNCHANGED", "observed": 0, "digest": digest}
 
     records = []
-    for peer in peers[:32]:
+    for peer in peers[:128]:
         if not isinstance(peer, dict):
             continue
         peer_id, addresses = peer.get("peer_id"), peer.get("multiaddrs")

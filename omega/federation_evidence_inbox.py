@@ -15,8 +15,9 @@ from typing import Any
 MAX_PEERS_PER_BATCH = 32
 MAX_ADDRESSES = 16
 MAX_SOURCES = 8
-RETRY_BASE_SECONDS = 60
-RETRY_MAX_SECONDS = 6 * 60 * 60
+RETRY_BASE_SECONDS = 20
+RETRY_MAX_SECONDS = 15 * 60
+REMOTE_DECLINE_BACKOFF_SECONDS = 6 * 60 * 60
 
 
 class FederationEvidenceInbox:
@@ -190,7 +191,16 @@ class FederationEvidenceInbox:
             if row is None:
                 raise KeyError("FEDERATION_EVIDENCE_PEER_UNKNOWN")
             attempts = max(1, int(row["attempts"]))
-            delay = min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * (2 ** min(attempts - 1, 12)))
+            error_code = str(reason or "").upper()
+            if any(token in error_code for token in ("CONSENT", "DECLINED", "REJECTED_BY_REMOTE")):
+                # Respect an explicit remote refusal; do not hammer that peer.
+                delay = REMOTE_DECLINE_BACKOFF_SECONDS
+            elif any(token in error_code for token in ("SIGNATURE", "IDENTITY", "PEER_ID", "PUBLIC_KEY")):
+                delay = RETRY_MAX_SECONDS
+            else:
+                # Transient reachability/protocol failures are retried quickly,
+                # allowing newly available independent peers into later cycles.
+                delay = min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * (2 ** min(attempts - 1, 9)))
             db.execute("""UPDATE peer_evidence SET status=?, next_attempt_at=?,
                 claimed_at=NULL, last_error=?, verified_at=?, attestation_json=?
                 WHERE peer_id=?""",

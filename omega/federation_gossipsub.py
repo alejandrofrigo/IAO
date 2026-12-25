@@ -6,12 +6,15 @@ capabilities, storage, compute, or remote execution.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import re
 import time
 from typing import Any
 from omega.release_distribution import TOPIC as RELEASE_DISTRIBUTION_TOPIC
 from omega.mirror_receipts import TOPIC as MIRROR_RECEIPT_TOPIC
+from omega.dht_record_store import validate_iao_peer_record
 
 TOPIC = "/iaogpt/federation/candidates/1.0.0"
 SCHEMA = "IAOGPT_FEDERATION_GOSSIP_V1"
@@ -21,6 +24,10 @@ MAX_ADDRESSES_PER_CANDIDATE = 8
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_EVENT_TTL_SECONDS = 600
 MAX_CLOCK_SKEW_SECONDS = 60
+ONION_RECORD_TOPIC = "/iaogpt/federation/onion-peer-records/1.0.0"
+ONION_RECORD_SCHEMA = "IAOGPT_SIGNED_ONION_RECORD_GOSSIP_V1"
+MAX_ONION_RECORDS = 16
+MAX_ONION_RECORD_BYTES = 16_384
 
 
 def _canonical_json(value: dict[str, Any]) -> bytes:
@@ -134,6 +141,103 @@ def validate_candidate_message(message: Any) -> bool:
     return decode_candidate_batch(getattr(message, "data", b"")) is not None
 
 
+
+def _validate_signed_onion_record(key: Any, value: Any) -> dict[str, Any] | None:
+    if not isinstance(key, str) or not isinstance(value, bytes):
+        return None
+    try:
+        record = validate_iao_peer_record(key, value)
+    except Exception:
+        return None
+    peer_id, hostname, addresses = (
+        record.get("libp2p_peer_id"), record.get("onion_hostname"),
+        record.get("listen_addresses"),
+    )
+    if (not isinstance(peer_id, str) or not 20 <= len(peer_id) <= 120
+            or not isinstance(hostname, str)
+            or re.fullmatch(r"[a-z2-7]{56}\.onion", hostname, re.ASCII) is None
+            or not isinstance(addresses, list)):
+        return None
+    expected = re.compile(
+        r"^/onion3/" + re.escape(hostname[:-6]) + r":([1-9][0-9]{0,4})/p2p/"
+        + re.escape(peer_id) + r"$"
+    )
+    if not any(
+        isinstance(address, str) and len(address) <= 512
+        and (match := expected.fullmatch(address)) is not None
+        and 1 <= int(match.group(1)) <= 65535 for address in addresses
+    ):
+        return None
+    return record
+
+
+def build_signed_onion_record_batch(records: list[dict[str, Any]], *, now: int | None = None) -> bytes | None:
+    entries, seen = [], set()
+    for item in records[:MAX_ONION_RECORDS]:
+        if not isinstance(item, dict):
+            continue
+        key, value = item.get("key"), item.get("value")
+        if (not isinstance(value, bytes) or len(value) > MAX_ONION_RECORD_BYTES
+                or _validate_signed_onion_record(key, value) is None or key in seen):
+            continue
+        seen.add(key)
+        entries.append({"key": key, "value": base64.b64encode(value).decode("ascii")})
+    if not entries:
+        return None
+    issued = int(time.time()) if now is None else int(now)
+    unsigned = {"schema": ONION_RECORD_SCHEMA, "issued_at": issued,
+                "expires_at": issued + MAX_EVENT_TTL_SECONDS, "records": entries}
+    event = {**unsigned, "event_id": hashlib.sha256(_canonical_json(unsigned)).hexdigest()}
+    payload = _canonical_json(event)
+    return payload if len(payload) <= MAX_MESSAGE_BYTES else None
+
+
+def decode_signed_onion_record_batch(payload: bytes, *, now: int | None = None) -> list[dict[str, Any]] | None:
+    if not isinstance(payload, bytes) or not 1 <= len(payload) <= MAX_MESSAGE_BYTES:
+        return None
+    try:
+        event = json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(event, dict) or event.get("schema") != ONION_RECORD_SCHEMA:
+        return None
+    issued, expires = event.get("issued_at"), event.get("expires_at")
+    current = int(time.time()) if now is None else int(now)
+    if (not isinstance(issued, int) or isinstance(issued, bool)
+            or not isinstance(expires, int) or isinstance(expires, bool)
+            or issued > current + MAX_CLOCK_SKEW_SECONDS or expires < current
+            or expires <= issued or expires - issued > MAX_EVENT_TTL_SECONDS):
+        return None
+    entries = event.get("records")
+    if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_ONION_RECORDS:
+        return None
+    unsigned = {k: v for k, v in event.items() if k != "event_id"}
+    if event.get("event_id") != hashlib.sha256(_canonical_json(unsigned)).hexdigest():
+        return None
+    result, seen = [], set()
+    for item in entries:
+        if not isinstance(item, dict) or set(item) != {"key", "value"}:
+            return None
+        key, encoded = item["key"], item["value"]
+        if not isinstance(encoded, str) or len(encoded) > MAX_ONION_RECORD_BYTES * 2:
+            return None
+        try:
+            value = base64.b64decode(encoded, validate=True)
+        except (ValueError, TypeError):
+            return None
+        record = _validate_signed_onion_record(key, value)
+        if record is None or key in seen:
+            return None
+        seen.add(key)
+        result.append({"key": key, "value": value, "record": record})
+    return result
+
+
+def validate_signed_onion_record_message(message: Any) -> bool:
+    return bool(getattr(message, "from_id", b"") and getattr(message, "signature", b"")
+                and decode_signed_onion_record_batch(getattr(message, "data", b"")) is not None)
+
+
 class FederationGossipBus:
     """GossipSub v1.1 bus sharing the persistent federation host identity."""
 
@@ -160,7 +264,7 @@ class FederationGossipBus:
             host,
             self.router,
             strict_signing=True,
-            allowed_topics={TOPIC, RELEASE_DISTRIBUTION_TOPIC, MIRROR_RECEIPT_TOPIC},
+            allowed_topics={TOPIC, ONION_RECORD_TOPIC, RELEASE_DISTRIBUTION_TOPIC, MIRROR_RECEIPT_TOPIC},
             validation_timeout=3.0,
             max_subscriptions_per_rpc=8,
             max_subscriptions_per_peer=8,
@@ -169,6 +273,13 @@ class FederationGossipBus:
         self.pubsub.set_topic_validator(
             TOPIC, validate_candidate_message, is_async_validator=False,
         )
+        self.pubsub.set_topic_validator(
+            ONION_RECORD_TOPIC, validate_signed_onion_record_message,
+            is_async_validator=False,
+        )
+        self.received_onion_records = 0
+        self.published_onion_records = 0
+        self.rejected_onion_records = 0
         self.received_batches = 0
         self.received_candidates = 0
         self.rejected_messages = 0
@@ -178,6 +289,45 @@ class FederationGossipBus:
     async def subscribe(self) -> Any:
         await self.pubsub.wait_until_ready()
         return await self.pubsub.subscribe(TOPIC)
+
+    async def subscribe_onion_records(self) -> Any:
+        await self.pubsub.wait_until_ready()
+        return await self.pubsub.subscribe(ONION_RECORD_TOPIC)
+
+    async def consume_onion_records_forever(self, subscription: Any, record_store: Any) -> None:
+        from libp2p.peer.id import ID
+        while True:
+            message = await subscription.get()
+            entries = decode_signed_onion_record_batch(message.data)
+            if entries is None:
+                self.rejected_onion_records += 1
+                continue
+            accepted = 0
+            for item in entries:
+                try:
+                    record_store.put(item["key"], item["value"])
+                    record = item["record"]
+                    self.evidence_inbox.observe([{
+                        "peer_id": record["libp2p_peer_id"],
+                        "multiaddrs": [a for a in record["listen_addresses"]
+                                       if isinstance(a, str) and a.startswith("/onion3/")],
+                        "source": "signed-onion-gossip:" + ID(message.from_id).to_base58(),
+                    }])
+                    accepted += 1
+                except Exception:
+                    self.rejected_onion_records += 1
+            self.received_onion_records += accepted
+
+    async def publish_signed_onion_records(self, records: list[dict[str, Any]]) -> int:
+        payload = build_signed_onion_record_batch(records)
+        if payload is None:
+            return 0
+        entries = decode_signed_onion_record_batch(payload)
+        if entries is None:
+            return 0
+        await self.pubsub.publish(ONION_RECORD_TOPIC, payload)
+        self.published_onion_records += len(entries)
+        return len(entries)
 
     async def consume_forever(self, subscription: Any) -> None:
         """Store received announcements as unverified candidate evidence."""
@@ -230,6 +380,10 @@ class FederationGossipBus:
             "rejected_messages": self.rejected_messages,
             "published_batches": self.published_batches,
             "published_candidates": self.published_candidates,
+            "onion_record_topic": ONION_RECORD_TOPIC,
+            "received_signed_onion_records": self.received_onion_records,
+            "published_signed_onion_records": self.published_onion_records,
+            "rejected_signed_onion_records": self.rejected_onion_records,
             "membership_granted_by_gossip": False,
             "capabilities_granted_by_gossip": False,
             "remote_code_executed": False,

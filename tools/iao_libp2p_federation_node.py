@@ -58,7 +58,10 @@ from omega.interoperability import (  # noqa: E402
     run_interoperability_negotiation_cycle,
 )
 from omega.libp2p_nat_traversal import configure_nat_traversal  # noqa: E402
-from omega.onion_discovery import fetch_onion_peer_feed  # noqa: E402
+from omega.onion_discovery import (  # noqa: E402
+    build_onion_peer_multiaddr, build_peer_record_listen_addresses,
+    fetch_onion_peer_feed,
+)
 from omega.onion_peer_tunnel import OnionPeerTunnelManager  # noqa: E402
 
 
@@ -136,7 +139,7 @@ from omega.libp2p_federation import (  # noqa: E402
 from omega.elastic_capacity import peer_capacity, handshake_capacity  # noqa: E402
 
 STOP = False
-INTERVAL = max(60, min(int(os.environ.get("IAO_LIBP2P_INTERVAL_SECONDS", "300")), 3600))
+INTERVAL = max(60, min(int(os.environ.get("IAO_LIBP2P_INTERVAL_SECONDS", "60")), 3600))
 PORT = max(1024, min(int(os.environ.get("IAO_LIBP2P_PORT", "4001")), 65535))
 WEBSOCKET_PORT = int(os.environ.get("IAO_LIBP2P_WEBSOCKET_PORT", str(PORT + 1)))
 # Rust/mobile and Python nodes share this application DHT namespace. The
@@ -144,6 +147,10 @@ WEBSOCKET_PORT = int(os.environ.get("IAO_LIBP2P_WEBSOCKET_PORT", str(PORT + 1)))
 IAOGPT_DHT_PROTOCOL_PREFIX = "/iaogpt"
 PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX = "/ipfs"
 CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "true", "yes", "on"}
+# Basic membership is autonomous and message-only; privileged scopes still use CONSENT.
+BASIC_AUTO_ADMIT = os.environ.get("IAO_LIBP2P_AUTO_ADMIT_BASIC", "true").strip().lower() in {"1", "true", "yes", "on"}
+# Optional protocol negotiation is an optimization, never a membership prerequisite.
+PRE_ADMISSION_PREFLIGHT = os.environ.get("IAO_LIBP2P_PRE_ADMISSION_PREFLIGHT", "").strip().lower() in {"1", "true", "yes", "on"}
 RELAY_HOP_OPT_IN = (
     CONSENT and os.environ.get("IAO_LIBP2P_RELAY_HOP_OPT_IN", "").strip().lower()
     in {"1", "true", "yes", "on"}
@@ -491,6 +498,7 @@ async def _run():
     # discovery candidate is admitted by this registration alone.
     register_sovereign_protocol(
         host, app_key, sovereign_ledger, capabilities, consent=CONSENT,
+        basic_auto_admit=BASIC_AUTO_ADMIT,
         task_executor=remote_task_executor,
         bridge_runtime=peer_bridge_runtime,
         bridge_auto_accept=PEER_BRIDGE_AUTO_ACCEPT,
@@ -638,9 +646,14 @@ async def _run():
                     background_trio_service(gossip_bus.router)
                 )
                 gossip_subscription = await gossip_bus.subscribe()
+                onion_record_subscription = await gossip_bus.subscribe_onion_records()
                 gossip_nursery = await service_stack.enter_async_context(trio.open_nursery())
                 gossip_nursery.start_soon(
                     gossip_bus.consume_forever, gossip_subscription,
+                )
+                gossip_nursery.start_soon(
+                    gossip_bus.consume_onion_records_forever,
+                    onion_record_subscription, record_store,
                 )
             if release_bus is not None:
                 release_subscription = await release_bus.subscribe()
@@ -806,6 +819,44 @@ async def _run():
                         "candidates": [],
                         "errors": [type(onion_error).__name__ + ":" + str(onion_error)[:120]],
                     }
+                # Peer-signed onion records received through GossipSub are
+                # persisted locally and become dial candidates on the next cycle.
+                try:
+                    for stored_onion in record_store.pending_republication(
+                        force=True, limit=64,
+                    ):
+                        try:
+                            signed_record = validate_iao_peer_record(
+                                stored_onion["key"], stored_onion["value"],
+                            )
+                        except Exception:
+                            continue
+                        hostname = signed_record.get("onion_hostname")
+                        peer_text = signed_record.get("libp2p_peer_id")
+                        addresses = signed_record.get("listen_addresses", [])
+                        if not isinstance(hostname, str) or not isinstance(peer_text, str):
+                            continue
+                        onion_addresses = [
+                            address for address in addresses
+                            if isinstance(address, str)
+                            and address.startswith("/onion3/")
+                            and address.endswith("/p2p/" + peer_text)
+                        ]
+                        if onion_addresses and not any(
+                            item.get("peer_id") == peer_text
+                            for item in onion_feed_result.get("candidates", [])
+                        ):
+                            onion_feed_result.setdefault("candidates", []).append({
+                                "peer_id": peer_text,
+                                "multiaddrs": onion_addresses[:4],
+                                "source": "signed-onion-gossip-or-local-dht",
+                                "signed_record_key": stored_onion["key"],
+                            })
+                            onion_feed_result["records_verified"] = (
+                                int(onion_feed_result.get("records_verified", 0)) + 1
+                            )
+                except Exception:
+                    pass
                 onion_dial_candidates = 0
                 onion_tunnel_multiaddrs: set[str] = set()
                 onion_tunnel_by_peer: dict[str, str] = {}
@@ -969,7 +1020,7 @@ async def _run():
                 remote_task_failures = 0
                 admission_autoprogramming_plan = build_admission_autoprogramming_plan(
                     evidence_inbox.status(),
-                    local_consent=CONSENT,
+                    local_consent=(CONSENT or BASIC_AUTO_ADMIT),
                     handshake_capacity=handshake_budget,
                 )
                 claimed_evidence = (
@@ -1014,10 +1065,10 @@ async def _run():
                     if peer_text == str(host.get_id()):
                         continue
                     compatibility_preflight = {
-                        "status": "SKIPPED_LOCAL_CONSENT_REQUIRED",
+                        "status": "SKIPPED_OPTIONAL_PREFLIGHT",
                         "agreed": {},
                     }
-                    if CONSENT:
+                    if CONSENT and PRE_ADMISSION_PREFLIGHT:
                         pre_admission_compatibility_attempted += 1
                         try:
                             with trio.fail_after(15):
@@ -1046,19 +1097,17 @@ async def _run():
                             "reason": compatibility_preflight.get("reason"),
                         })
                     try:
-                        with trio.fail_after(15):
-                            stream, attestation = await open_verified_stream(
-                                host, peer_id, app_key, capabilities, consent=CONSENT,
-                            )
-                            await stream.close()
-                        # Complete the bilateral Ed25519 admission on the same
-                        # active libp2p host before recording federation membership.
-                        # The remote offer is checked against this node's local
-                        # capability policy; unsupported peers remain isolated.
+                        # The bilateral admission handshake below already binds
+                        # the live libp2p transport identity to the Ed25519 application
+                        # identity and verifies both signed consent offers. Avoid a
+                        # second mandatory pre-handshake: basic peers need only the
+                        # shared federation.message scope; optional capabilities are
+                        # negotiated independently and may be added in later cycles.
                         with trio.fail_after(20):
                             admission = await establish_bilateral_admission(
                                 host, peer_id, app_key, sovereign_ledger,
                                 capabilities, consent=CONSENT,
+                                basic_auto_admit=BASIC_AUTO_ADMIT,
                             )
                         if admission.get("status") != "ADMITTED_SCOPED":
                             raise ValueError("SOVEREIGN_BILATERAL_ADMISSION_INCOMPLETE")
@@ -1090,21 +1139,22 @@ async def _run():
                             **record,
                             "status": "PROTOCOL_VERIFIED",
                             "iaogpt_dht_member": iaogpt_dht_member,
-                            "application_node_id": attestation["node_id"],
-                            "application_public_key": attestation["public_key"],
-                            "capabilities": attestation["capabilities"],
-                            "negotiated_capabilities": attestation["negotiated_capabilities"],
+                            "application_node_id": admission["node_id"],
+                            "application_public_key": admission["public_key"],
+                            "capabilities": admission["peer_capabilities"],
+                            "negotiated_capabilities": admission["negotiated_capabilities"],
                             "consent": True,
                             "sovereign_admission": admission,
                             "pre_admission_compatibility": compatibility_preflight,
                             "membership_status": "ADMITTED_SCOPED",
+                            "membership_tier": admission.get("membership_tier", "BASIC"),
                             "federation_member": True,
                             "node_role": "IAOGPT_FEDERATION_PEER",
                             "remote_capabilities_accepted": admission.get("remote_capabilities_accepted", []),
                             "local_capabilities_accepted_by_remote": admission.get("local_capabilities_accepted_by_remote", []),
                             "capabilities_granted_to_peer": admission.get("local_capabilities_accepted_by_remote", []),
                             "remote_storage_quota_accepted": admission.get("remote_storage_quota_accepted", 0),
-                            "lease_expires_at": time.time() + attestation["lease_seconds"],
+                            "lease_expires_at": time.time() + admission["lease_seconds"],
                             "last_verified": _now(),
                             "enrollment_performed": True,
                             "reasoning_verified": False,
@@ -1113,9 +1163,9 @@ async def _run():
                             persistent_peer_registry.remember_verified(
                                 peer_id=peer_text,
                                 multiaddrs=record.get("multiaddrs", []),
-                                application_node_id=attestation["node_id"],
-                                application_public_key=attestation["public_key"],
-                                capabilities=attestation.get("negotiated_capabilities", []),
+                                application_node_id=admission["node_id"],
+                                application_public_key=admission["public_key"],
+                                capabilities=admission.get("negotiated_capabilities", []),
                                 lease_expires_at=verified[peer_text]["lease_expires_at"],
                             )
                             persisted_independent_peers = [
@@ -1125,9 +1175,9 @@ async def _run():
                             persisted_independent_peers.append({
                                 "peer_id": peer_text,
                                 "multiaddrs": list(record.get("multiaddrs", [])),
-                                "application_node_id": attestation["node_id"],
-                                "application_public_key": attestation["public_key"],
-                                "capabilities": list(attestation.get("negotiated_capabilities", [])),
+                                "application_node_id": admission["node_id"],
+                                "application_public_key": admission["public_key"],
+                                "capabilities": list(admission.get("negotiated_capabilities", [])),
                                 "lease_expires_at": verified[peer_text]["lease_expires_at"],
                             })
                         except Exception as registry_error:
@@ -1141,15 +1191,15 @@ async def _run():
                                 f"Peer {peer_text} completed bilateral signed admission",
                                 {
                                     "source_id": peer_text,
-                                    "independence_group": attestation["public_key"],
+                                    "independence_group": admission["public_key"],
                                     "relation": "supports",
                                     "kind": "observation",
                                     "signature_valid": True,
                                     "payload": {
-                                        "node_id": attestation["node_id"],
-                                        "public_key": attestation["public_key"],
-                                        "negotiated_capabilities": attestation["negotiated_capabilities"],
-                                        "lease_seconds": attestation["lease_seconds"],
+                                        "node_id": admission["node_id"],
+                                        "public_key": admission["public_key"],
+                                        "negotiated_capabilities": admission["negotiated_capabilities"],
+                                        "lease_seconds": admission["lease_seconds"],
                                     },
                                 },
                             )
@@ -1157,7 +1207,7 @@ async def _run():
                             # Epistemic bookkeeping must never interrupt federation cycles.
                             pass
                         evidence_inbox.complete(
-                            peer_text, verified=True, attestation=attestation,
+                            peer_text, verified=True, attestation=admission,
                         )
                         failed.pop(peer_text, None)
                         cycle_verified += 1
@@ -1650,9 +1700,29 @@ async def _run():
                         onion_hostname = ""
                 except OSError:
                     onion_hostname = ""
+                onion_multiaddr = None
+                onion_address_error = None
+                onion_port = 4001
+                if onion_hostname:
+                    try:
+                        onion_multiaddr = build_onion_peer_multiaddr(
+                            onion_hostname, str(host.get_id()), port=4001,
+                        )
+                        record_listen_addresses = build_peer_record_listen_addresses(
+                            [str(address) for address in host.get_addrs()],
+                            onion_hostname, str(host.get_id()), onion_port=4001,
+                        )
+                    except (TypeError, ValueError) as address_error:
+                        onion_address_error = type(address_error).__name__ + ":" + str(address_error)[:100]
+                        onion_hostname = ""
+                        record_listen_addresses = [str(address) for address in host.get_addrs()][:16]
+                else:
+                    record_listen_addresses = [str(address) for address in host.get_addrs()][:16]
+                # host.get_addrs() alone contains no /onion3 address. Reserve
+                # one signed-record slot for the Tor endpoint so directories
+                # can actually return a peer-bound onion dial candidate.
                 # Refresh the node's own signed application record before expiry,
                 # then republish locally persisted records on a bounded schedule.
-                from omega.federation_identity import public_identity
                 record_key = "/iao/peer/" + sovereign_identity(app_key)[0]
                 existing_record = record_store.get(record_key)
                 refresh_record = True
@@ -1662,7 +1732,7 @@ async def _run():
                         refresh_record = (
                             float(existing_doc["expires_at"]) <= time.time() + 43_200
                             or existing_doc.get("onion_hostname") != (onion_hostname or None)
-                            or existing_doc.get("listen_addresses") != [str(a) for a in host.get_addrs()][:16]
+                            or existing_doc.get("listen_addresses") != record_listen_addresses
                             or existing_doc.get("capabilities") != sorted(set(capabilities))[:32]
                         )
                     except Exception:
@@ -1671,12 +1741,18 @@ async def _run():
                     new_key, new_value = create_signed_peer_record(
                         app_key,
                         libp2p_peer_id=str(host.get_id()),
-                        listen_addresses=[str(address) for address in host.get_addrs()][:16],
+                        listen_addresses=record_listen_addresses,
                         onion_hostname=onion_hostname or None,
                         capabilities=capabilities,
                         ttl_seconds=86_400,
                     )
                     record_store.put(new_key, new_value)
+                onion_feed_result["local_onion_service"] = {
+                    "hostname_present": bool(onion_hostname),
+                    "signed_record_contains_onion_address": bool(onion_multiaddr),
+                    "advertised_multiaddr": onion_multiaddr,
+                    "advertisement_error": onion_address_error,
+                }
                 republished_this_cycle = 0
                 for stored in record_store.pending_republication(limit=32):
                     try:
@@ -1686,6 +1762,30 @@ async def _run():
                         republished_this_cycle += 1
                     except Exception:
                         continue
+                signed_onion_records_gossiped = 0
+                signed_onion_gossip_error = None
+                if gossip_bus is not None:
+                    try:
+                        signed_onion_records_gossiped = await gossip_bus.publish_signed_onion_records(
+                            record_store.pending_republication(force=True, limit=16),
+                        )
+                    except Exception as onion_gossip_error:
+                        signed_onion_gossip_error = (
+                            type(onion_gossip_error).__name__ + ":" + str(onion_gossip_error)
+                        )[:160]
+                onion_feed_result["p2p_signed_record_exchange"] = {
+                    "topic": "/iaogpt/federation/onion-peer-records/1.0.0",
+                    "published_records_this_cycle": signed_onion_records_gossiped,
+                    "received_records_total": (
+                        gossip_bus.received_onion_records if gossip_bus is not None else 0
+                    ),
+                    "rejected_records_total": (
+                        gossip_bus.rejected_onion_records if gossip_bus is not None else 0
+                    ),
+                    "error": signed_onion_gossip_error,
+                    "central_directory_required": False,
+                    "membership_granted_by_gossip": False,
+                }
                 # Strict evidence gate: never equate discovery or CI with federation.
                 try:
                     live_connections = getattr(host.get_network(), "connections", {})

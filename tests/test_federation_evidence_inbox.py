@@ -28,9 +28,9 @@ def test_failed_attempt_uses_backoff_and_can_be_retried(tmp_path):
     inbox = FederationEvidenceInbox(tmp_path / "inbox.sqlite3")
     inbox.observe([_record()], now=100)
     peer = inbox.claim(now=100)[0]["peer_id"]
-    inbox.complete(peer, verified=False, reason="P2P_REMOTE_CONSENT_MISSING", now=100)
-    assert inbox.claim(now=159) == []
-    retry = inbox.claim(now=160)
+    inbox.complete(peer, verified=False, reason="TEMPORARY_CONNECTION_TIMEOUT", now=100)
+    assert inbox.claim(now=119) == []
+    retry = inbox.claim(now=120)
     assert len(retry) == 1
     assert retry[0]["attempts"] == 2
 
@@ -137,3 +137,22 @@ def test_existing_inbox_schema_is_migrated_without_losing_observations(tmp_path)
     assert len(claimed) == 1
     assert set(claimed[0]["sources"]) == {"legacy_dht", "signed_gossip"}
     assert len(claimed[0]["multiaddrs"]) == 2
+
+
+def test_explicit_remote_decline_is_respected_without_repeated_dialing(tmp_path):
+    inbox = FederationEvidenceInbox(tmp_path / "remote-decline.sqlite3")
+    inbox.observe([_record()], now=100)
+    peer = inbox.claim(now=100)[0]["peer_id"]
+    inbox.complete(peer, verified=False, reason="P2P_REMOTE_CONSENT_MISSING", now=100)
+    assert inbox.claim(now=100 + 5 * 60 * 60) == []
+    retry = inbox.claim(now=100 + 6 * 60 * 60)
+    assert len(retry) == 1
+
+
+def test_transient_transport_failures_retry_with_short_bounded_delay(tmp_path):
+    inbox = FederationEvidenceInbox(tmp_path / "transport-retry.sqlite3")
+    inbox.observe([_record()], now=100)
+    peer = inbox.claim(now=100)[0]["peer_id"]
+    inbox.complete(peer, verified=False, reason="TIMEOUT_CONNECTION", now=100)
+    assert inbox.claim(now=119) == []
+    assert len(inbox.claim(now=120)) == 1

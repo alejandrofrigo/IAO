@@ -6,6 +6,13 @@ on:
       - "deploy/tor/**"
       - "deploy/systemd/**"
       - "scripts/tor_peer_tunnel.py"
+      - "Dockerfile.peer-tor"
+      - "compose.peer-runtime.yaml"
+      - "deploy/tor/peer-torrc"
+      - "deploy/tor/entrypoint.sh"
+      - "omega/onion_discovery.py"
+      - "omega/onion_peer_tunnel.py"
+      - "tests/test_onion_discovery.py"
       - "tests/test_tor_peer_tunnel.py"
       - "tests/test_tor_deployment_config.py"
       - "mobile/rust/edge-core/**"
@@ -27,6 +34,13 @@ on:
       - "deploy/tor/**"
       - "deploy/systemd/**"
       - "scripts/tor_peer_tunnel.py"
+      - "Dockerfile.peer-tor"
+      - "compose.peer-runtime.yaml"
+      - "deploy/tor/peer-torrc"
+      - "deploy/tor/entrypoint.sh"
+      - "omega/onion_discovery.py"
+      - "omega/onion_peer_tunnel.py"
+      - "tests/test_onion_discovery.py"
       - "tests/test_tor_peer_tunnel.py"
       - "tests/test_tor_deployment_config.py"
       - "mobile/rust/edge-core/**"
@@ -65,7 +79,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e ".[dev,p2p,tor]"
-      - run: python -m pytest -q tests/test_tor_peer_tunnel.py tests/test_tor_deployment_config.py
+      - run: python -m pytest -q tests/test_tor_peer_tunnel.py tests/test_tor_deployment_config.py tests/test_onion_discovery.py
       - run: python -m compileall -q scripts/tor_peer_tunnel.py
       - name: Prepare systemd verification environment
         run: |
