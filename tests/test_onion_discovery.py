@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from omega.dht_record_store import create_signed_peer_record
+from omega.dht_record_store import create_signed_peer_record, validate_iao_peer_record
 from omega.onion_discovery import (
     _valid_feed_url,
     _valid_https_feed_url,
@@ -63,6 +63,29 @@ def test_signed_peer_record_address_list_includes_onion_even_when_public_addrs_a
     assert len(addresses) == 16
     assert addresses[-1] == f"/onion3/{'c' * 56}:4001/p2p/{peer_id}"
     assert len(set(addresses)) == 16
+
+
+def test_signed_record_verifies_with_its_published_onion_address():
+    key = Ed25519PrivateKey.generate()
+    peer_id = "12D3KooWIAOGPTTestPeerIdentity"
+    onion_hostname = "d" * 56 + ".onion"
+    addresses = build_peer_record_listen_addresses(
+        ["/ip4/8.8.8.8/tcp/4001"], onion_hostname, peer_id,
+    )
+    record_key, raw = create_signed_peer_record(
+        key, libp2p_peer_id=peer_id, listen_addresses=addresses,
+        onion_hostname=onion_hostname, capabilities=["federation.identity"],
+        ttl_seconds=600,
+    )
+    record = validate_iao_peer_record(record_key, raw)
+    assert record["listen_addresses"][-1] == f"/onion3/{'d' * 56}:4001/p2p/{peer_id}"
+
+
+def test_public_addresses_are_not_dropped_without_an_onion_service():
+    peer_id = "12D3KooWIAOGPTTestPeerIdentity"
+    public_addresses = [f"/ip4/8.8.8.{index}/tcp/4001" for index in range(1, 17)]
+    addresses = build_peer_record_listen_addresses(public_addresses, None, peer_id)
+    assert addresses == public_addresses
 
 
 def test_only_v3_onion_http_directory_urls_are_accepted():
