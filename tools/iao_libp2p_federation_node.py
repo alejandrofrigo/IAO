@@ -1087,21 +1087,22 @@ async def _run():
                             **record,
                             "status": "PROTOCOL_VERIFIED",
                             "iaogpt_dht_member": iaogpt_dht_member,
-                            "application_node_id": attestation["node_id"],
-                            "application_public_key": attestation["public_key"],
-                            "capabilities": attestation["capabilities"],
-                            "negotiated_capabilities": attestation["negotiated_capabilities"],
+                            "application_node_id": admission["node_id"],
+                            "application_public_key": admission["public_key"],
+                            "capabilities": admission["peer_capabilities"],
+                            "negotiated_capabilities": admission["negotiated_capabilities"],
                             "consent": True,
                             "sovereign_admission": admission,
                             "pre_admission_compatibility": compatibility_preflight,
                             "membership_status": "ADMITTED_SCOPED",
+                            "membership_tier": admission.get("membership_tier", "BASIC"),
                             "federation_member": True,
                             "node_role": "IAOGPT_FEDERATION_PEER",
                             "remote_capabilities_accepted": admission.get("remote_capabilities_accepted", []),
                             "local_capabilities_accepted_by_remote": admission.get("local_capabilities_accepted_by_remote", []),
                             "capabilities_granted_to_peer": admission.get("local_capabilities_accepted_by_remote", []),
                             "remote_storage_quota_accepted": admission.get("remote_storage_quota_accepted", 0),
-                            "lease_expires_at": time.time() + attestation["lease_seconds"],
+                            "lease_expires_at": time.time() + admission["lease_seconds"],
                             "last_verified": _now(),
                             "enrollment_performed": True,
                             "reasoning_verified": False,
@@ -1110,9 +1111,9 @@ async def _run():
                             persistent_peer_registry.remember_verified(
                                 peer_id=peer_text,
                                 multiaddrs=record.get("multiaddrs", []),
-                                application_node_id=attestation["node_id"],
-                                application_public_key=attestation["public_key"],
-                                capabilities=attestation.get("negotiated_capabilities", []),
+                                application_node_id=admission["node_id"],
+                                application_public_key=admission["public_key"],
+                                capabilities=admission.get("negotiated_capabilities", []),
                                 lease_expires_at=verified[peer_text]["lease_expires_at"],
                             )
                             persisted_independent_peers = [
@@ -1122,9 +1123,9 @@ async def _run():
                             persisted_independent_peers.append({
                                 "peer_id": peer_text,
                                 "multiaddrs": list(record.get("multiaddrs", [])),
-                                "application_node_id": attestation["node_id"],
-                                "application_public_key": attestation["public_key"],
-                                "capabilities": list(attestation.get("negotiated_capabilities", [])),
+                                "application_node_id": admission["node_id"],
+                                "application_public_key": admission["public_key"],
+                                "capabilities": list(admission.get("negotiated_capabilities", [])),
                                 "lease_expires_at": verified[peer_text]["lease_expires_at"],
                             })
                         except Exception as registry_error:
@@ -1138,15 +1139,15 @@ async def _run():
                                 f"Peer {peer_text} completed bilateral signed admission",
                                 {
                                     "source_id": peer_text,
-                                    "independence_group": attestation["public_key"],
+                                    "independence_group": admission["public_key"],
                                     "relation": "supports",
                                     "kind": "observation",
                                     "signature_valid": True,
                                     "payload": {
-                                        "node_id": attestation["node_id"],
-                                        "public_key": attestation["public_key"],
-                                        "negotiated_capabilities": attestation["negotiated_capabilities"],
-                                        "lease_seconds": attestation["lease_seconds"],
+                                        "node_id": admission["node_id"],
+                                        "public_key": admission["public_key"],
+                                        "negotiated_capabilities": admission["negotiated_capabilities"],
+                                        "lease_seconds": admission["lease_seconds"],
                                     },
                                 },
                             )
@@ -1154,7 +1155,7 @@ async def _run():
                             # Epistemic bookkeeping must never interrupt federation cycles.
                             pass
                         evidence_inbox.complete(
-                            peer_text, verified=True, attestation=attestation,
+                            peer_text, verified=True, attestation=admission,
                         )
                         failed.pop(peer_text, None)
                         cycle_verified += 1
