@@ -1046,15 +1046,12 @@ async def _run():
                             "reason": compatibility_preflight.get("reason"),
                         })
                     try:
-                        with trio.fail_after(15):
-                            stream, attestation = await open_verified_stream(
-                                host, peer_id, app_key, capabilities, consent=CONSENT,
-                            )
-                            await stream.close()
-                        # Complete the bilateral Ed25519 admission on the same
-                        # active libp2p host before recording federation membership.
-                        # The remote offer is checked against this node's local
-                        # capability policy; unsupported peers remain isolated.
+                        # The bilateral admission handshake below already binds
+                        # the live libp2p transport identity to the Ed25519 application
+                        # identity and verifies both signed consent offers. Avoid a
+                        # second mandatory pre-handshake: basic peers need only the
+                        # shared federation.message scope; optional capabilities are
+                        # negotiated independently and may be added in later cycles.
                         with trio.fail_after(20):
                             admission = await establish_bilateral_admission(
                                 host, peer_id, app_key, sovereign_ledger,
