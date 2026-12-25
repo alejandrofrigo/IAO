@@ -12,7 +12,7 @@ This is permissionless at the protocol level: no federation administrator, allow
 
 Automatic base membership grants only the least-privilege federation messaging and the capabilities each peer explicitly negotiates. It does **not** grant compute, remote code execution, private-data access, or a storage quota. Resource contribution remains separately controlled by the local operator. The standalone runtime ships with a zero-byte outbound storage offer.
 
-The dedicated peer runtime enables autonomous BASIC membership by default. To disable all federation admission explicitly, set both `IAO_LIBP2P_AUTO_ADMIT_BASIC=false` and `IAO_LIBP2P_CONSENT=false` in a local `.env` beside `compose.peer-runtime.yaml` (do not commit it). `IAO_LIBP2P_CONSENT=false` alone disables privileged scopes but leaves message-only BASIC admission active:
+The dedicated peer runtime defaults to `IAO_LIBP2P_AUTO_ADMIT_BASIC=true` and `IAO_LIBP2P_CONSENT=false`; optional edge admission and replication are also disabled by default. Thus a fresh standalone peer offers only message-level BASIC membership and does not expose storage or replication. To disable all federation admission explicitly, set both `IAO_LIBP2P_AUTO_ADMIT_BASIC=false` and `IAO_LIBP2P_CONSENT=false` in a local `.env` beside `compose.peer-runtime.yaml` (do not commit it). `IAO_LIBP2P_CONSENT=true` is an explicit local opt-in for separately configured privileged scopes, not a prerequisite for BASIC membership:
 
 ```dotenv
 # Autonomous message-only admission; false disables BASIC admission.
