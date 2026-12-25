@@ -14,6 +14,8 @@ import secrets
 import time
 from pathlib import Path
 from typing import Any
+
+from omega.federation_open_policy import evaluate_peer
 from urllib.parse import urlsplit
 
 MAX_PEERS_PER_CYCLE = 128
@@ -224,6 +226,23 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
     if not verified.get("ok") or verified.get("peer_id") != expected_id:
         raise ValueError("IDENTITY_CHALLENGE_REJECTED")
 
+    # Audit availability and shared tool capabilities do not gate BASIC.
+    # This point is reached only after the signed publication consent,
+    # pinned HTTPS/Tor transport, identity binding and fresh challenge pass.
+    published_caps = publication.get("capabilities", [])
+    if not isinstance(published_caps, list):
+        raise ValueError("CAPABILITY_DOCUMENT_INVALID")
+    membership_decision = evaluate_peer(
+        transport_secure=True,
+        audit_available=False,
+        identity_verified=True,
+        challenge_verified=True,
+        peer_consent_verified=publication.get("consent") is True,
+        requested_capabilities=published_caps,
+    )
+    if membership_decision.get("membership") != "BASIC":
+        raise ValueError("BASIC_MEMBERSHIP_POLICY_REJECTED")
+
     contract = _fetch_peer_json(
         origin + "/fed/v1/contract", timeout=8, max_bytes=16_384
     )
@@ -235,7 +254,6 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("PARTICIPATION_CONTRACT_KEY_MISMATCH")
 
     llm_manifest = _validated_llm_manifest(publication, origin)
-    published_caps = publication.get("capabilities", [])
     contract_caps = contract.get("capabilities", [])
     if not isinstance(published_caps, list) or not isinstance(contract_caps, list):
         raise ValueError("CAPABILITY_DOCUMENT_INVALID")
