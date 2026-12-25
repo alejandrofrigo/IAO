@@ -1,45 +1,56 @@
-# Federación de IAO: capacidades y límites verificados
+# Política abierta de federación mundial y malla de nodos independientes
 
-**Estado de ingeniería: 26 de noviembre de 2026.** Este documento describe el estado del código en la rama de construcción; no declara que exista una federación pública activa.
+**Política objetivo:** incorporación automática, interoperabilidad amplia y autonomía de cada peer. Este documento define las reglas del protocolo; no declara por sí solo que exista una malla mundial ya desplegada.
 
-## Lo que sí está implementado
+## Principios de apertura
 
-- Descubrimiento de candidatos por directorios y feeds configurados y de peers IPFS/libp2p.
-- El descubrimiento libp2p funciona como cliente Kademlia, en modo DHT CLIENT, y no abre un listener entrante.
-- Los peers P2P se guardan en un inventario separado, con estado DISCOVERED_UNVERIFIED, capacidades vacías y sin ejecución de código remoto.
-- El inventario está limitado en tamaño, se escribe atómicamente y con permisos privados.
-- La identidad persistente libp2p se protege con permisos de archivo 0600; los directorios de estado usan 0700 cuando el sistema lo permite.
-- La identidad IAO HTTP usa Ed25519; el challenge vincula clave pública, ID del nodo, nonce, requester y timestamp.
-- Las respuestas federadas se tratan como datos no confiables, aunque su firma sea válida.
-- Los directorios y feeds públicos de descubrimiento usan un cliente HTTPS fijado a una IP DNS global verificada, sin proxies ambientales ni redirects, con validación TLS del hostname, límite de respuesta y tipo JSON obligatorio.
-- El envío de mensajes federados también usa transporte fijado y limitado: DNS público validado, conexión a la IP fijada, TLS con validación del hostname, sin redirects/proxies y con tamaño/tipo de respuesta controlados.
-- Cada peer necesita un endpoint exacto fijado en su registro antes de poder recibir un envío; una URL aportada por el llamante no basta. Los registros antiguos sin endpoint quedan bloqueados hasta que se fije uno mediante una operación controlada.
-- HTTP sin TLS solo se acepta para direcciones IP literales loopback en pruebas e integración local; nunca para peers remotos.
-- El cliente puede presentar certificado mTLS mediante IAO_TLS_CLIENT_CERT_FILE e IAO_TLS_CLIENT_KEY_FILE; IAO_TLS_CA_FILE permite una CA específica. La clave cliente debe tener permisos privados. La opción IAO_TLS_REQUIRE_CLIENT_CERT exige que exista la pareja de archivos, pero no demuestra por sí sola que el servidor remoto exija el certificado.
+- No hay aprobación manual de operador, administrador, comité ni autoridad central para la membresía BASIC.
+- No se exige compartir herramientas, modelos, sistema operativo, proveedor, nube, runtime, lenguaje, arquitectura ni catálogo de capacidades.
+- No se exige usar un directorio, bootstrapper, feed, DNS, servicio de identidad o proveedor único. Los directorios y bootstrappers son fuentes opcionales y sustituibles.
+- Se aceptan protocolos y transportes interoperables y seguros, incluidos libp2p/Noise, Tor onion, WebRTC y HTTPS autenticado. La disponibilidad de cada transporte depende de su adaptador, no de una autoridad central.
+- Linux, Windows, macOS, Android y otros entornos compatibles son opciones, nunca requisitos universales.
+- Cada nodo conserva su identidad, claves, estado, almacenamiento, políticas locales y decisión de participar. Puede entrar, limitar capacidades, pausar o salir voluntariamente.
+- Los ciclos pueden descubrir, contactar, verificar, solicitar consentimiento, incorporar, intercambiar y volver a intentar continuamente. Los límites de carga por ciclo son cuotas operativas, no listas de admisión ni límites mundiales de membresía.
 
-## Bloqueos de seguridad intencionados
+## Admisión BASIC sin barreras administrativas
 
-**No se permite el enrolamiento automático de peers remotos todavía.** Una firma Ed25519 válida demuestra posesión de una clave, pero no demuestra por sí sola que el canal de transporte sea seguro. El código anterior aceptaba campos JSON como https_verified=true y redirected=false; esos booleanos podían ser falsificados por quien construyera el objeto de evidencia.
+La secuencia mínima es:
 
-Por ello, las rutas CandidateRegistry.record_verified_identity() y CandidateRegistry.authorize() fallan cerradas con TRUSTED_TRANSPORT_VERIFIER_NOT_INTEGRATED. El pipeline autónomo también bloquea el enrolamiento de peers no-loopback, incluso si la configuración declara require_mutual_tls=true. Esa configuración no sustituye una prueba real de mTLS ligada a la conexión.
+1. Descubrir un endpoint o PeerID desde cualquier fuente disponible. El descubrimiento sólo crea un candidato.
+2. Establecer un canal cifrado y autenticado mediante un transporte compatible.
+3. Verificar identidad autocertificada (por ejemplo, Ed25519), vínculo con PeerID y un desafío fresco contra replay.
+4. Recibir la aceptación explícita y firmada del propio peer para participar.
+5. Incorporar el peer como miembro BASIC sin exigir compatibilidad de herramientas, auditoría administrativa, aprobación del operador ni capacidades compartidas.
 
-El descubrimiento continúa disponible, pero un peer descubierto no obtiene confianza, permisos, acceso al corpus privado, capacidad de ejecutar código ni autoridad sobre IAO. El pipeline también evita iniciar handshakes HTTP salientes hacia peers remotos hasta que exista el transporte confiable; solo se permiten pruebas loopback de desarrollo.
+La aceptación criptográfica del peer es la autorización de membresía. El nodo local aplica su propia política de participación; no se consulta a un tercero.
 
-## Trabajo pendiente para habilitar federación externa
+## Permisos progresivos, no prerequisitos de ingreso
 
-1. Integrar el cliente HTTPS fijado y limitado también en el handshake de federación, sin abrir el acceso remoto hasta completar las pruebas.
-2. Integrar mTLS real (certificado de cliente y validación de CA) en la misma conexión usada para el handshake; no aceptar flags declarativos.
-3. Vincular la atestación de transporte al challenge Ed25519 y a la URL/peer esperado; evitar replay y sustitución de endpoint.
-4. Separar capacidades públicas explícitamente exportables de conocimiento, registros, memoria y datos privados del operador.
-5. Añadir pruebas negativas para redirects, IPs privadas/resolución DNS cambiante, certificados inválidos, expiración, replay y revocación.
-6. Solo después habilitar enrolamiento de capacidades READ_ONLY publicadas explícitamente, con leases cortos, cuotas, auditoría y revocación.
+BASIC habilita únicamente el canal de federación pública definido por el protocolo. No concede por defecto acceso a memoria privada, almacenamiento, cómputo, ejecución de código, shell, credenciales, claves ni administración.
 
-## Verificación
+Cada capacidad adicional (mensajería especializada, lectura de datos exportados, memoria, almacenamiento/replicación, cómputo u otras) se negocia y firma por separado, con alcance, cuota, duración y revocación. Una capacidad desconocida no debe impedir la membresía BASIC: queda pendiente de negociación o se ignora de forma interoperable.
 
-Las pruebas unitarias y los workflows de GitHub Actions comprueban el código y la construcción del contenedor. Un resultado verde de CI no demuestra conectividad DHT real, peers públicos disponibles, despliegue persistente ni intercambio entre dos organizaciones independientes. Esas propiedades requieren pruebas de red externas reproducibles y evidencias recientes.
+## Seguridad compatible con apertura
 
-## Comandos de referencia
+- No se acepta una identidad falsificada, una firma inválida, un challenge repetido, un consentimiento caducado ni una revocación local.
+- No se convierte una conexión observada en consentimiento.
+- No se permiten privilegios administrativos, acceso a secretos, ejecución arbitraria en el host ni desactivación de controles por el mero hecho de ser miembro.
+- Los datos privados nunca se publican por inferencia: requieren exportación y consentimiento explícitos.
+- La auditoría puede mejorar la confianza y la trazabilidad, pero su indisponibilidad no bloquea la membresía BASIC.
+- Las restricciones anti-SSRF, validación de TLS/Noise, límites de tamaño y defensa contra replay protegen el canal; no deben convertirse en requisitos de un proveedor o tecnología únicos.
 
-- python -m pytest tests/test_federation_ipfs_discovery.py tests/test_federation_assimilation_security.py
-- python -m pytest
-- El punto de entrada síncrono del DHT es discover_sync() en omega/libp2p_discovery.py.
+## Malla y replicación
+
+La red debe propagar descubrimientos firmados entre peers, mantener rutas alternativas y admitir peers con conectividad parcial/NAT mediante transportes compatibles. La replicación sólo ocurre con consentimiento específico de almacenamiento, cuota y retención; los recibos remotos se verifican y persisten. La pérdida de un peer debe permitir recuperación desde réplicas independientes autorizadas.
+
+## Criterio de evidencia
+
+Separar siempre:
+- **Candidato descubierto:** no es miembro.
+- **Conexión autenticada:** no prueba consentimiento.
+- **Miembro BASIC:** requiere identidad, challenge y aceptación firmada.
+- **Intercambio acreditado:** requiere mensaje de aplicación firmado y recibo del peer remoto.
+- **Réplica acreditada:** requiere escritura remota persistente, recibo firmado y lectura/recuperación independiente.
+- **Malla mundial acreditada:** requiere múltiples nodos independientes, operadores/entornos separados y evidencia reproducible de continuidad. CI y runners efímeros no bastan.
+
+La política es abierta; los resultados de despliegue sólo se declaran cuando están observados y verificados.
