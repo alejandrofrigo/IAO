@@ -646,9 +646,14 @@ async def _run():
                     background_trio_service(gossip_bus.router)
                 )
                 gossip_subscription = await gossip_bus.subscribe()
+                onion_record_subscription = await gossip_bus.subscribe_onion_records()
                 gossip_nursery = await service_stack.enter_async_context(trio.open_nursery())
                 gossip_nursery.start_soon(
                     gossip_bus.consume_forever, gossip_subscription,
+                )
+                gossip_nursery.start_soon(
+                    gossip_bus.consume_onion_records_forever,
+                    onion_record_subscription, record_store,
                 )
             if release_bus is not None:
                 release_subscription = await release_bus.subscribe()
@@ -814,6 +819,44 @@ async def _run():
                         "candidates": [],
                         "errors": [type(onion_error).__name__ + ":" + str(onion_error)[:120]],
                     }
+                # Peer-signed onion records received through GossipSub are
+                # persisted locally and become dial candidates on the next cycle.
+                try:
+                    for stored_onion in record_store.pending_republication(
+                        force=True, limit=64,
+                    ):
+                        try:
+                            signed_record = validate_iao_peer_record(
+                                stored_onion["key"], stored_onion["value"],
+                            )
+                        except Exception:
+                            continue
+                        hostname = signed_record.get("onion_hostname")
+                        peer_text = signed_record.get("libp2p_peer_id")
+                        addresses = signed_record.get("listen_addresses", [])
+                        if not isinstance(hostname, str) or not isinstance(peer_text, str):
+                            continue
+                        onion_addresses = [
+                            address for address in addresses
+                            if isinstance(address, str)
+                            and address.startswith("/onion3/")
+                            and address.endswith("/p2p/" + peer_text)
+                        ]
+                        if onion_addresses and not any(
+                            item.get("peer_id") == peer_text
+                            for item in onion_feed_result.get("candidates", [])
+                        ):
+                            onion_feed_result.setdefault("candidates", []).append({
+                                "peer_id": peer_text,
+                                "multiaddrs": onion_addresses[:4],
+                                "source": "signed-onion-gossip-or-local-dht",
+                                "signed_record_key": stored_onion["key"],
+                            })
+                            onion_feed_result["records_verified"] = (
+                                int(onion_feed_result.get("records_verified", 0)) + 1
+                            )
+                except Exception:
+                    pass
                 onion_dial_candidates = 0
                 onion_tunnel_multiaddrs: set[str] = set()
                 onion_tunnel_by_peer: dict[str, str] = {}
@@ -1719,6 +1762,30 @@ async def _run():
                         republished_this_cycle += 1
                     except Exception:
                         continue
+                signed_onion_records_gossiped = 0
+                signed_onion_gossip_error = None
+                if gossip_bus is not None:
+                    try:
+                        signed_onion_records_gossiped = await gossip_bus.publish_signed_onion_records(
+                            record_store.pending_republication(force=True, limit=16),
+                        )
+                    except Exception as onion_gossip_error:
+                        signed_onion_gossip_error = (
+                            type(onion_gossip_error).__name__ + ":" + str(onion_gossip_error)
+                        )[:160]
+                onion_feed_result["p2p_signed_record_exchange"] = {
+                    "topic": "/iaogpt/federation/onion-peer-records/1.0.0",
+                    "published_records_this_cycle": signed_onion_records_gossiped,
+                    "received_records_total": (
+                        gossip_bus.received_onion_records if gossip_bus is not None else 0
+                    ),
+                    "rejected_records_total": (
+                        gossip_bus.rejected_onion_records if gossip_bus is not None else 0
+                    ),
+                    "error": signed_onion_gossip_error,
+                    "central_directory_required": False,
+                    "membership_granted_by_gossip": False,
+                }
                 # Strict evidence gate: never equate discovery or CI with federation.
                 try:
                     live_connections = getattr(host.get_network(), "connections", {})
