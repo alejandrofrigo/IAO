@@ -66,3 +66,20 @@ Do not remove the named volume if the operator intends to resume the same peer i
 A peer runtime is locally healthy when its federation report is fresh and the container health check passes. Federation membership requires a live bilateral admission lease. A replicated shard counts only after the receiving peer has durably stored the ciphertext and returned a signed receipt. Recovery counts only after the source-loss condition was observed, another admitted peer returned the matching shard, and the requester persisted and verified the recovery proof.
 
 A CI run, a container build, a discovered PeerId, a transport connection, or a local test is not proof of two independent operators. The worldwide/permanent federation claim remains false until multiple independently operated runtimes have exchanged signed application messages, replicated data, and passed source-loss recovery over the live network.
+
+
+## Flexible basic peer admission
+
+Admission is intentionally tiered. A compatible independent peer may join at the
+**BASIC** tier with only the shared `federation.message` capability; it does not
+need to implement the optional interoperability preflight, DHT server role,
+storage replication, reasoning, or task execution before joining. The live
+bilateral Ed25519 admission exchange itself binds the transport PeerID to the
+application key, verifies both operators' signed consent, records a scoped lease,
+and stores each direction's accepted capabilities separately.
+
+Optional capabilities are negotiated independently. A BASIC member can later
+upgrade through a fresh signed offer/acceptance exchange; an unavailable optional
+protocol is not a reason to reject the member. No capability is inferred from
+discovery, and no peer is admitted when either local opt-in or remote signed
+acceptance is absent. A member with no storage grant is not used as a replica.
