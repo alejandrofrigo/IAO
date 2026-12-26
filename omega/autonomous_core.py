@@ -21,6 +21,8 @@ class AutonomousCore:
         self.stop_event = threading.Event()
         self.worker = None
         self._load()
+        from omega.continuity import ContinuityJournal
+        self.continuity = ContinuityJournal(self.root / "continuity")
 
     def _now(self):
         return datetime.now(timezone.utc).isoformat()
@@ -52,6 +54,11 @@ class AutonomousCore:
                         "id": task_id,
                         "reason": "WORKER_PROCESS_INTERRUPTED",
                     })
+                    self.continuity.append(
+                        "CORE_TASK_RECOVERED",
+                        {"task_id": task_id, "reason": "WORKER_PROCESS_INTERRUPTED"},
+                        event_id="core-recovered:" + task_id + ":" + str(data["tasks"][0].get("updated_at", "")),
+                    )
         return recovered
 
     def _save(self, data):
@@ -112,6 +119,10 @@ class AutonomousCore:
             data["tasks"].append(task)
             self._save(data)
             self._event("TASK_SUBMITTED", {"id": task["id"], "kind": kind})
+            self.continuity.append(
+                "CORE_TASK_SUBMITTED", {"task_id": task["id"], "kind": kind},
+                event_id="core-submitted:" + task["id"],
+            )
         return task
 
     def _federation_capability_scan(self):
@@ -385,6 +396,10 @@ class AutonomousCore:
                     "id": task["id"],
                     "reason": decision.reason,
                 })
+                self.continuity.append(
+                    "CORE_TASK_BLOCKED", {"task_id": task["id"], "reason": decision.reason},
+                    event_id="core-blocked:" + task["id"],
+                )
                 return task
 
             self._event("TASK_POLICY_ALLOWED", {
@@ -396,6 +411,10 @@ class AutonomousCore:
             task["updated_at"] = self._now()
             self._save(data)
             self._event("TASK_STARTED", {"id": task["id"], "kind": task["kind"]})
+            self.continuity.append(
+                "CORE_TASK_STARTED", {"task_id": task["id"], "kind": task["kind"]},
+                event_id="core-started:" + task["id"] + ":" + task["updated_at"],
+            )
         try:
             result = self._execute(task)
             status = "COMPLETED"
@@ -408,6 +427,15 @@ class AutonomousCore:
             current.update(status=status, result=result, updated_at=self._now())
             self._save(data)
             self._event("TASK_" + status, {"id": task["id"]})
+            self.continuity.append(
+                "CORE_TASK_" + status,
+                {"task_id": task["id"], "result": result},
+                event_id="core-finished:" + task["id"] + ":" + current["updated_at"],
+            )
+            self.continuity.checkpoint({
+                "source": "omega.autonomous_core",
+                "task_states": {item["id"]: item for item in data["tasks"]},
+            })
             return current
 
     def cycle(self, limit=3):
