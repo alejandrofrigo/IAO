@@ -1,17 +1,16 @@
 """Dedicated, single-instance process for the IAO autonomous read-only core."""
 import fcntl
-import json
 import signal
 import sys
 import threading
 from pathlib import Path
-from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from omega.autonomous_core import AutonomousCore
+from omega.autonomous_scheduler import schedule_due_tasks
 
 
 def acquire_instance_lock(path):
@@ -25,76 +24,6 @@ def acquire_instance_lock(path):
         return None
     return handle
 
-
-
-SCHEDULE_INTERVALS = {
-    "self_check": 3600,
-    "capability_scan": 21600,
-    "improvement_plan": 86400,
-}
-
-
-def schedule_due_tasks(core, now=None):
-    """Enqueue due read-only tasks without duplicating pending work."""
-    now = datetime.now(timezone.utc) if now is None else now
-    if (
-        not isinstance(now, datetime)
-        or now.tzinfo is None
-        or now.utcoffset() is None
-    ):
-        raise ValueError("SCHEDULER_REQUIRES_TIMEZONE")
-
-    now = now.astimezone(timezone.utc)
-    created = []
-
-    with core.lock:
-        data = json.loads(core.tasks_path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
-            raise RuntimeError("INVALID_TASK_DATABASE")
-
-        tasks = data["tasks"]
-
-        for kind, interval in SCHEDULE_INTERVALS.items():
-            if any(
-                task.get("kind") == kind
-                and task.get("status") in {"QUEUED", "RUNNING"}
-                for task in tasks
-            ):
-                continue
-
-            timestamps = []
-            for task in tasks:
-                if task.get("kind") != kind:
-                    continue
-                value = task.get("created_at")
-                if not isinstance(value, str):
-                    continue
-                try:
-                    parsed = datetime.fromisoformat(value)
-                    if parsed.tzinfo is not None:
-                        timestamps.append(parsed)
-                except ValueError:
-                    continue
-
-            last_created = max(timestamps) if timestamps else None
-            due = (
-                last_created is None
-                or (now - last_created).total_seconds() >= interval
-            )
-
-            if due:
-                task = core.submit(
-                    kind,
-                    source="IAO_PERIODIC_SCHEDULER",
-                    created_at=now,
-                )
-                tasks.append(task)
-                created.append({
-                    "id": task["id"],
-                    "kind": kind,
-                })
-
-    return created
 
 
 def main():
