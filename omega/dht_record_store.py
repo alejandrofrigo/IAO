@@ -61,7 +61,11 @@ def validate_native_endpoints(value: Any) -> list[dict[str, str]]:
                 or parsed.password or parsed.fragment or parsed.hostname in
                 {"localhost", "127.0.0.1", "::1"}):
             raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_NOT_PUBLIC_TLS")
-        if parsed.port is not None and not 1 <= parsed.port <= 65535:
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_PORT_INVALID") from exc
+        if port is not None and not 1 <= port <= 65535:
             raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_PORT_INVALID")
         endpoint = {"transport": transport, field: address}
         for optional in ("path", "server_name"):
