@@ -561,7 +561,13 @@ class FederationGossipBus:
                 self.rejected_signed_peer_records += 1
                 continue
             event = json.loads(message.data.decode("utf-8"))
-            source_bytes = message.from_id if isinstance(message.from_id, bytes) else bytes(message.from_id)
+            try:
+                source_bytes = bytes(message.from_id)
+                if not source_bytes or len(source_bytes) > 256:
+                    raise ValueError("GOSSIP_SOURCE_ID_INVALID")
+            except Exception:
+                self.rejected_signed_peer_records += len(entries)
+                continue
             source_peer_id = hashlib.sha256(source_bytes).hexdigest()
             if not self.replay_journal.accept(
                 event.get("event_id"), source_peer_id, event.get("expires_at"),
@@ -577,12 +583,10 @@ class FederationGossipBus:
                         if isinstance(address, str) and address.startswith("/")
                     ]
                     if addresses and item["record"].get("libp2p_peer_id"):
-                        from libp2p.peer.id import ID
-
                         self.evidence_inbox.observe([{
                             "peer_id": item["record"]["libp2p_peer_id"],
                             "multiaddrs": addresses,
-                            "source": "signed-record-gossip:" + ID(message.from_id).to_base58(),
+                            "source": "signed-record-gossip:" + source_peer_id,
                         }])
                     accepted += 1
                 except Exception:
