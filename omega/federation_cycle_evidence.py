@@ -205,7 +205,6 @@ def evaluate_federation_cycle_evidence(
             recovery_proofs = count_verified_recovery_proofs(ledger, now=cycle_timestamp)
 
     persistent_registry_peers: set[str] = set()
-    persistent_registry_node_ids: dict[str, str] = {}
     if persistent_peer_registry_path is not None:
         try:
             from omega.persistent_independent_peers import PersistentIndependentPeerRegistry
@@ -227,10 +226,8 @@ def evaluate_federation_cycle_evidence(
                     and hashlib.sha256(bytes.fromhex(public_hex)).hexdigest() == node_id
                 ):
                     persistent_registry_peers.add(peer_id)
-                    persistent_registry_node_ids[peer_id] = node_id
         except (OSError, RuntimeError, ValueError, TypeError):
             persistent_registry_peers = set()
-            persistent_registry_node_ids = {}
 
     persistent = (
         set(active) & admitted & receipt_peers & observed_repeatedly
