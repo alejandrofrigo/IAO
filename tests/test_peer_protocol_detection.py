@@ -20,22 +20,23 @@ def test_detects_jsonrpc2_without_assuming_remote_programming_language():
 
 def test_detects_http_and_trusted_negotiated_protocol_metadata():
     profile = detect_peer_wire_profile(
-        b"POST /rpc HTTP/1.1\\r\\nHost: peer.example\\r\\n\\r\\n{}",
+        b"POST /rpc HTTP/1.1\r\nHost: peer.example\r\n\r\n{\"jsonrpc\":\"2.0\",\"method\":\"publish\",\"params\":{}}",
         content_type="application/json",
         alpn_protocol="h2",
         negotiated_protocols=["/example/rpc/1.0.0"],
     )
     assert profile["transport"] == "http"
     assert profile["http"]["method"] == "POST"
+    assert profile["wire_format"] == "jsonrpc2"
     assert profile["alpn"] == "h2"
     assert profile["negotiated_protocols"] == ["/example/rpc/1.0.0"]
 
 
 def test_classifies_xml_cbor_protobuf_and_opaque_binary_without_parsing_them():
     assert detect_peer_wire_profile(b"<root/>")["wire_format"] == "xml"
-    assert detect_peer_wire_profile(b"\\x00", content_type="application/cbor")["wire_format"] == "cbor"
-    assert detect_peer_wire_profile(b"\\x00", content_type="application/protobuf")["wire_format"] == "protobuf"
-    assert detect_peer_wire_profile(b"\\xff")["wire_format"] == "opaque-binary"
+    assert detect_peer_wire_profile(bytes([0]), content_type="application/cbor")["wire_format"] == "cbor"
+    assert detect_peer_wire_profile(bytes([0]), content_type="application/protobuf")["wire_format"] == "protobuf"
+    assert detect_peer_wire_profile(bytes([255]))["wire_format"] == "opaque-binary"
 
 
 def test_rejects_oversized_or_malformed_probe_metadata():
