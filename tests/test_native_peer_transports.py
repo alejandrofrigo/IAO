@@ -8,6 +8,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 import socket
 import trio
+try:
+    from trio_websocket import serve_websocket as _serve_websocket
+except ImportError:
+    _serve_websocket = None
+
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.interoperability import (
