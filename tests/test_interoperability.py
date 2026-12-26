@@ -156,3 +156,31 @@ def test_interoperability_cycle_never_contacts_peers_without_local_consent():
         "status": "DISABLED_LOCAL_CONSENT_REQUIRED",
         "attempted": 0, "verified": 0, "failed": 0, "results": [],
     }
+
+
+def test_signed_negotiation_manifest_requires_explicit_response_schema():
+    key = Ed25519PrivateKey.generate()
+    public_key = key.public_key().public_bytes_raw().hex()
+    negotiation = {
+        "schema": "IAOGPT_INTEROP_NEGOTIATION_V1",
+        "local": build_capability_manifest(DEFAULT_REGISTRY),
+        "remote": build_capability_manifest(DEFAULT_REGISTRY),
+        "agreed": {"protocols": [], "transports": [], "media_types": []},
+    }
+    signed = _signed_manifest(
+        key, sender_peer_id="peer-b", recipient_peer_id="peer-a",
+        manifest=negotiation,
+    )
+    with pytest.raises(ValueError, match="INTEROP_MANIFEST_SCHEMA_INVALID"):
+        _verify_signed_manifest(
+            signed, public_key, expected_sender="peer-b",
+            expected_recipient="peer-a",
+        )
+    verified = _verify_signed_manifest(
+        signed, public_key, expected_sender="peer-b",
+        expected_recipient="peer-a",
+        expected_manifest_schema="IAOGPT_INTEROP_NEGOTIATION_V1",
+    )
+    assert verified == negotiation
+
+
