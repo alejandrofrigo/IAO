@@ -18,7 +18,8 @@ from urllib.parse import urlsplit
 import trio
 
 from omega.native_peer_transports import (
-    MAX_FRAME_BYTES, _SignedAdapter, _json_bytes, _json_value,
+    MAX_FRAME_BYTES, _SignedAdapter, _ensure_public_peer_host,
+    _json_bytes, _json_value,
 )
 from omega.universal_peer_interop import PeerTransportRegistry
 
@@ -93,6 +94,7 @@ class QUICPeerTransportAdapter(_SignedAdapter):
         parsed = urlsplit(endpoint["address"])
         if parsed.scheme != "quic" or not parsed.hostname or not parsed.port:
             raise ValueError("QUIC_PEER_ENDPOINT_INVALID")
+        await _ensure_public_peer_host(parsed.hostname, parsed.port)
         configuration = QuicConfiguration(
             is_client=True, alpn_protocols=["iao-peer-interop/1"],
         )
@@ -219,6 +221,7 @@ class WebRTCPeerTransportAdapter(_SignedAdapter):
             raise ValueError("WEBRTC_SIGNALING_URL_INVALID")
         if url.scheme == "http" and url.hostname not in {"127.0.0.1", "::1", "localhost"}:
             raise ValueError("WEBRTC_INSECURE_REMOTE_SIGNALING_BLOCKED")
+        await _ensure_public_peer_host(url.hostname, url.port or (443 if url.scheme == "https" else 80))
         runner = _AsyncioRunner()
 
         async def establish():

@@ -25,7 +25,9 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
 from omega.federation_evidence_feed import import_public_feed  # noqa: E402
-from omega.federation_gossipsub import FederationGossipBus  # noqa: E402
+from omega.federation_gossipsub import (  # noqa: E402
+    FederationGossipBus, extract_native_endpoint_candidates,
+)
 from omega.release_distribution import (  # noqa: E402
     ReleaseGossipBus, ReleaseRecordValidator, create_announcement,
     canonical as canonical_release_announcement,
@@ -128,6 +130,7 @@ from omega.dht_record_store import (  # noqa: E402
     IAORecordValidator,
     create_signed_peer_record,
     validate_iao_peer_record,
+    validate_native_endpoints,
 )
 from omega.libp2p_federation import (  # noqa: E402
     PROTOCOL_ID,
@@ -594,6 +597,12 @@ async def _run():
     gossip_cursor = 0
     replication_cursor = 0
     resource_offer_cursor = 0
+    try:
+        native_endpoint_cursor = record_store.get_cursor("native_endpoint_exchange")
+        signed_record_gossip_cursor = record_store.get_cursor("signed_record_gossip")
+    except Exception:
+        native_endpoint_cursor = 0
+        signed_record_gossip_cursor = 0
     listen_addrs = [
         Multiaddr(value) for value in build_multi_transport_listen_multiaddrs(
             PORT, websocket_port=WEBSOCKET_PORT,
@@ -690,6 +699,7 @@ async def _run():
                 )
                 gossip_subscription = await gossip_bus.subscribe()
                 onion_record_subscription = await gossip_bus.subscribe_onion_records()
+                signed_record_subscription = await gossip_bus.subscribe_signed_peer_records()
                 gossip_nursery = await service_stack.enter_async_context(trio.open_nursery())
                 gossip_nursery.start_soon(
                     gossip_bus.consume_forever, gossip_subscription,
@@ -697,6 +707,10 @@ async def _run():
                 gossip_nursery.start_soon(
                     gossip_bus.consume_onion_records_forever,
                     onion_record_subscription, record_store,
+                )
+                gossip_nursery.start_soon(
+                    gossip_bus.consume_signed_peer_records_forever,
+                    signed_record_subscription, record_store,
                 )
             if release_bus is not None:
                 release_subscription = await release_bus.subscribe()
@@ -923,6 +937,33 @@ async def _run():
                             )
                 except Exception:
                     pass
+                native_endpoint_candidates = []
+                native_endpoint_discovery_error = None
+                try:
+                    active_record_count = record_store.status()["active_records"]
+                    signed_peer_records = []
+                    for record_offset in range(0, active_record_count, 256):
+                        signed_peer_records.extend(record_store.pending_republication(
+                            force=True, limit=256, offset=record_offset,
+                        ))
+                    native_endpoint_candidates = extract_native_endpoint_candidates(
+                        signed_peer_records,
+                    )
+                except Exception as native_discovery_error:
+                    native_endpoint_discovery_error = (
+                        f"{type(native_discovery_error).__name__}:{native_discovery_error}"
+                    )[:160]
+                onion_feed_result["native_endpoint_discovery"] = {
+                    "signed_records_scanned": active_record_count if native_endpoint_discovery_error is None else 0,
+                    "candidates_with_native_endpoints": len(native_endpoint_candidates),
+                    "status": (
+                        "SIGNED_RECORDS_SCANNED"
+                        if native_endpoint_discovery_error is None
+                        else "SIGNED_RECORD_SCAN_FAILED"
+                    ),
+                    "error": native_endpoint_discovery_error,
+                    "membership_granted_by_discovery": False,
+                }
                 onion_dial_candidates = 0
                 onion_tunnel_multiaddrs: set[str] = set()
                 onion_tunnel_by_peer: dict[str, str] = {}
@@ -1452,6 +1493,78 @@ async def _run():
                         limit=4,
                     )
 
+                native_endpoint_exchange_results = []
+                native_endpoint_exchange_attempted = 0
+                native_endpoint_exchange_verified = 0
+                native_endpoint_exchange_failed = 0
+                if CONSENT or BASIC_AUTO_ADMIT:
+                    native_batch, native_endpoint_cursor = _rotating_handshake_batch(
+                        [
+                            (candidate["peer_id"], candidate)
+                            for candidate in native_endpoint_candidates
+                            if (
+                                candidate.get("node_id") != sovereign_identity(app_key)[0]
+                                and candidate.get("libp2p_peer_id") != str(host.get_id())
+                            )
+                        ],
+                        native_endpoint_cursor,
+                        limit=4,
+                    )
+                    for peer_text, candidate in native_batch:
+                        native_endpoint_exchange_attempted += 1
+                        try:
+                            outcome = await communicate_with_peer(
+                                {
+                                    "peer_id": peer_text,
+                                    "endpoints": candidate["endpoints"],
+                                },
+                                registry=peer_transport_registry,
+                                message={"type": "interop.hello"},
+                                local_consent=bool(CONSENT or BASIC_AUTO_ADMIT),
+                                max_attempts=5,
+                                timeout_seconds=15,
+                            )
+                            response = outcome.get("response", {})
+                            if (
+                                outcome.get("status") != "AUTHENTICATED_EXCHANGE_VERIFIED"
+                                or not isinstance(response, dict)
+                                or response.get("type") != "iaogpt.interop.negotiated"
+                            ):
+                                raise ValueError("NATIVE_ENDPOINT_EXCHANGE_NOT_VERIFIED")
+                            native_endpoint_exchange_verified += 1
+                            native_endpoint_exchange_results.append({
+                                "peer_id": peer_text,
+                                "libp2p_peer_id": candidate.get("libp2p_peer_id"),
+                                "status": "SIGNED_NATIVE_INTEROP_VERIFIED",
+                                "transport": outcome.get("transport"),
+                                "member": False,
+                            })
+                        except Exception as native_exchange_error:
+                            native_endpoint_exchange_failed += 1
+                            native_endpoint_exchange_results.append({
+                                "peer_id": peer_text,
+                                "libp2p_peer_id": candidate.get("libp2p_peer_id"),
+                                "status": "FAILED",
+                                "reason": (
+                                    f"{type(native_exchange_error).__name__}:{native_exchange_error}"
+                                )[:160],
+                                "member": False,
+                            })
+                    try:
+                        record_store.set_cursor("native_endpoint_exchange", native_endpoint_cursor)
+                    except Exception:
+                        pass
+                else:
+                    native_endpoint_exchange_results = []
+                native_endpoint_interop_cycle = {
+                    "attempted": native_endpoint_exchange_attempted,
+                    "verified": native_endpoint_exchange_verified,
+                    "failed": native_endpoint_exchange_failed,
+                    "candidates_available": len(native_endpoint_candidates),
+                    "results": native_endpoint_exchange_results,
+                    "membership_granted_by_exchange": False,
+                }
+
                 # Execute only the fixed, read-only status capability on peers
                 # that explicitly advertised it in their signed admission offer.
                 # This path is off unless both local consent and the separate
@@ -1833,6 +1946,17 @@ async def _run():
                 # can actually return a peer-bound onion dial candidate.
                 # Refresh the node's own signed application record before expiry,
                 # then republish locally persisted records on a bounded schedule.
+                try:
+                    configured_native_endpoints = json.loads(
+                        os.environ.get("IAO_NATIVE_PEER_ENDPOINTS_JSON", "[]")
+                    )
+                    native_endpoints = validate_native_endpoints(configured_native_endpoints)
+                    native_endpoint_config_error = None
+                except (ValueError, TypeError) as endpoint_error:
+                    native_endpoints = []
+                    native_endpoint_config_error = (
+                        f"{type(endpoint_error).__name__}:{endpoint_error}"
+                    )[:160]
                 record_key = "/iao/peer/" + sovereign_identity(app_key)[0]
                 existing_record = record_store.get(record_key)
                 refresh_record = True
@@ -1844,6 +1968,7 @@ async def _run():
                             or existing_doc.get("onion_hostname") != (onion_hostname or None)
                             or existing_doc.get("listen_addresses") != record_listen_addresses
                             or existing_doc.get("capabilities") != sorted(set(capabilities))[:32]
+                            or existing_doc.get("native_endpoints", []) != native_endpoints
                         )
                     except Exception:
                         refresh_record = True
@@ -1854,9 +1979,18 @@ async def _run():
                         listen_addresses=record_listen_addresses,
                         onion_hostname=onion_hostname or None,
                         capabilities=capabilities,
+                        native_endpoints=native_endpoints,
                         ttl_seconds=86_400,
                     )
                     record_store.put(new_key, new_value)
+                onion_feed_result["native_endpoint_advertisement"] = {
+                    "configured": len(native_endpoints),
+                    "transports": sorted({item["transport"] for item in native_endpoints}),
+                    "signed_into_peer_record": bool(native_endpoints),
+                    "configuration_error": native_endpoint_config_error,
+                    "identity": "same_ed25519_signature_as_peer_record",
+                    "discovery": "DHT_AND_SIGNED_RECORD_GOSSIP",
+                }
                 onion_feed_result["local_onion_service"] = {
                     "hostname_present": bool(onion_hostname),
                     "signed_record_contains_onion_address": bool(onion_multiaddr),
@@ -1874,6 +2008,8 @@ async def _run():
                         continue
                 signed_onion_records_gossiped = 0
                 signed_onion_gossip_error = None
+                signed_peer_records_gossiped = 0
+                signed_peer_gossip_error = None
                 if gossip_bus is not None:
                     try:
                         signed_onion_records_gossiped = await gossip_bus.publish_signed_onion_records(
@@ -1883,18 +2019,48 @@ async def _run():
                         signed_onion_gossip_error = (
                             type(onion_gossip_error).__name__ + ":" + str(onion_gossip_error)
                         )[:160]
+                    try:
+                        active_record_count = record_store.status()["active_records"]
+                        signed_records = []
+                        for record_offset in range(0, active_record_count, 256):
+                            signed_records.extend(record_store.pending_republication(
+                                force=True, limit=256, offset=record_offset,
+                            ))
+                        if signed_records:
+                            start = signed_record_gossip_cursor % len(signed_records)
+                            signed_record_batch = (
+                                signed_records[start:start + 16]
+                                + signed_records[:max(0, 16 - len(signed_records[start:start + 16]))]
+                            )
+                            signed_peer_records_gossiped = (
+                                await gossip_bus.publish_signed_peer_records(signed_record_batch)
+                            )
+                            signed_record_gossip_cursor = (
+                                start + max(1, signed_peer_records_gossiped)
+                            ) % len(signed_records)
+                            record_store.set_cursor(
+                                "signed_record_gossip", signed_record_gossip_cursor,
+                            )
+                    except Exception as peer_gossip_error:
+                        signed_peer_gossip_error = (
+                            type(peer_gossip_error).__name__ + ":" + str(peer_gossip_error)
+                        )[:160]
                 onion_feed_result["p2p_signed_record_exchange"] = {
-                    "topic": "/iaogpt/federation/onion-peer-records/1.0.0",
-                    "published_records_this_cycle": signed_onion_records_gossiped,
+                    "topic": "/iaogpt/federation/signed-peer-records/1.0.0",
+                    "published_records_this_cycle": signed_peer_records_gossiped,
                     "received_records_total": (
-                        gossip_bus.received_onion_records if gossip_bus is not None else 0
+                        gossip_bus.received_signed_peer_records if gossip_bus is not None else 0
                     ),
                     "rejected_records_total": (
-                        gossip_bus.rejected_onion_records if gossip_bus is not None else 0
+                        gossip_bus.rejected_signed_peer_records if gossip_bus is not None else 0
                     ),
-                    "error": signed_onion_gossip_error,
+                    "signed_onion_compatibility_topic": "/iaogpt/federation/onion-peer-records/1.0.0",
+                    "published_onion_records_this_cycle": signed_onion_records_gossiped,
+                    "onion_topic_error": signed_onion_gossip_error,
+                    "error": signed_peer_gossip_error,
                     "central_directory_required": False,
                     "membership_granted_by_gossip": False,
+                    "native_endpoints_included": True,
                 }
                 # Strict evidence gate: never equate discovery or CI with federation.
                 try:
@@ -1971,7 +2137,20 @@ async def _run():
                             transport for transport in peer_transport_registry.transport_ids
                             if transport != "libp2p"
                         ],
-                        "native_endpoint_discovery_status": "SIGNED_ENDPOINT_ADVERTISEMENTS_NOT_YET_INTEGRATED",
+                        "native_endpoint_discovery_status": (
+                            "SIGNED_RECORD_GOSSIP_UNAVAILABLE"
+                            if gossip_bus is None
+                            else (
+                                "SIGNED_RECORD_GOSSIP_AND_OUTBOUND_EXCHANGE_ATTEMPTED"
+                                if native_endpoint_exchange_attempted
+                                else (
+                                    "SIGNED_RECORD_CANDIDATES_WAITING_FOR_LOCAL_CONSENT"
+                                    if native_endpoint_candidates and not (CONSENT or BASIC_AUTO_ADMIT)
+                                    else "SIGNED_RECORD_GOSSIP_ACTIVE_NO_NATIVE_ENDPOINT_CANDIDATES"
+                                )
+                            )
+                        ),
+                        "native_endpoint_interop": native_endpoint_interop_cycle,
                         "network_negotiation_attempted_this_cycle": interoperability_cycle["attempted"],
                         "network_negotiation_verified_this_cycle": interoperability_cycle["verified"],
                         "network_negotiation_failed_this_cycle": interoperability_cycle["failed"],

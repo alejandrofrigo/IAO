@@ -11,6 +11,7 @@ from omega.dht_record_store import (
     IAORecordValidator,
     create_signed_peer_record,
     validate_iao_peer_record,
+    validate_native_endpoints,
 )
 
 
@@ -64,3 +65,142 @@ def test_dht_record_signature_and_key_binding_are_verified():
         validate_iao_peer_record(record_key, tampered)
     with pytest.raises(DHTRecordRejected, match="KEY_BINDING_INVALID"):
         validate_iao_peer_record("/iao/peer/0000000000000000", value)
+
+
+
+def test_native_transport_endpoints_are_bound_to_peer_signature():
+    identity = Ed25519PrivateKey.generate()
+    endpoints = [
+        {"transport": "http", "address": "https://peer.example.org/iao/interop"},
+        {"transport": "websocket", "address": "wss://peer.example.org/iao/ws"},
+        {"transport": "mqtt", "address": "mqtts://peer.example.org:8883", "topic": "iaogpt/interop/peer-a"},
+        {"transport": "quic", "address": "quic://peer.example.org:4433"},
+        {"transport": "webrtc", "signaling_url": "https://peer.example.org/iao/signal"},
+    ]
+    record_key, value = create_signed_peer_record(
+        identity, libp2p_peer_id="12D3KooWPeerIdentifierForTest",
+        listen_addresses=["/ip4/8.8.8.8/tcp/4001"], onion_hostname=None,
+        capabilities=["federation.identity"], native_endpoints=endpoints,
+        ttl_seconds=600,
+    )
+    verified = validate_iao_peer_record(record_key, value)
+    assert verified["native_endpoints"] == endpoints
+    tampered = value.replace(b"peer.example.org", b"evil.example.org")
+    with pytest.raises(DHTRecordRejected, match="SIGNATURE_INVALID"):
+        validate_iao_peer_record(record_key, tampered)
+
+
+@pytest.mark.parametrize("endpoint", [
+    {"transport": "http", "address": "http://peer.example.org/interop"},
+    {"transport": "websocket", "address": "ws://peer.example.org/interop"},
+    {"transport": "mqtt", "address": "mqtt://peer.example.org"},
+    {"transport": "webrtc", "signaling_url": "http://peer.example.org/signal"},
+    {"transport": "http", "address": "https://user:pass@peer.example.org/interop"},
+    {"transport": "http", "address": "https://peer.example.org/interop?token=secret"},
+    {"transport": "http", "address": "https://[malformed/interop"},
+    {"transport": "unknown", "address": "https://peer.example.org"},
+])
+def test_native_endpoint_advertisements_reject_insecure_or_unknown_endpoints(endpoint):
+    with pytest.raises(DHTRecordRejected):
+        validate_native_endpoints([endpoint])
+
+
+def test_mqtt_native_endpoint_requires_and_preserves_a_safe_topic():
+    endpoint = {
+        "transport": "mqtt",
+        "address": "mqtts://peer.example.org:8883",
+        "topic": "iaogpt/interop/peer-a",
+    }
+    assert validate_native_endpoints([endpoint]) == [endpoint]
+    for invalid in (None, "", "bad/+", "bad/#", "bad\x00topic", "x" * 257):
+        with pytest.raises(DHTRecordRejected, match="MQTT_TOPIC_INVALID"):
+            validate_native_endpoints([{
+                "transport": "mqtt",
+                "address": "mqtts://peer.example.org:8883",
+                **({} if invalid is None else {"topic": invalid}),
+            }])
+
+
+def test_same_mqtt_broker_can_advertise_distinct_peer_topics():
+    endpoints = [
+        {"transport": "mqtt", "address": "mqtts://broker.example.org:8883", "topic": "iaogpt/peer/a"},
+        {"transport": "mqtt", "address": "mqtts://broker.example.org:8883", "topic": "iaogpt/peer/b"},
+    ]
+    assert validate_native_endpoints(endpoints) == endpoints
+
+
+def test_legacy_signed_peer_record_without_native_endpoints_remains_valid():
+    _identity, (record_key, value) = _record()
+    assert validate_iao_peer_record(record_key, value)["native_endpoints"] == []
+
+
+def test_signed_record_store_pages_all_records_without_skipping_peers(tmp_path):
+    store = DurableDHTRecordStore(tmp_path / "records.sqlite3")
+    expected = []
+    for _ in range(513):
+        _identity, (key, value) = _record()
+        store.put(key, value)
+        expected.append(key)
+    pages = []
+    for offset in range(0, len(expected), 256):
+        pages.extend(
+            item["key"] for item in store.pending_republication(
+                force=True, limit=256, offset=offset,
+            )
+        )
+    assert pages == sorted(expected)
+    assert len(set(pages)) == len(expected)
+
+
+
+
+def test_native_endpoint_malformed_port_is_rejected_as_record_validation_error():
+    with pytest.raises(DHTRecordRejected, match="NATIVE_ENDPOINT_PORT_INVALID"):
+        validate_native_endpoints([
+            {"transport": "http", "address": "https://peer.example.org:not-a-port/interop"},
+        ])
+
+
+
+
+def test_native_only_signed_peer_record_does_not_require_libp2p_identity():
+    identity = Ed25519PrivateKey.generate()
+    key, value = create_signed_peer_record(
+        identity,
+        libp2p_peer_id=None,
+        listen_addresses=[],
+        onion_hostname=None,
+        capabilities=["federation.identity"],
+        native_endpoints=[
+            {"transport": "http", "address": "https://native-only.example.org/iao/interop"},
+        ],
+    )
+    record = validate_iao_peer_record(key, value)
+    assert record["libp2p_peer_id"] is None
+    assert record["native_endpoints"][0]["transport"] == "http"
+
+
+
+
+def test_dht_store_has_no_default_peer_count_or_byte_ceiling(tmp_path):
+    store = DurableDHTRecordStore(tmp_path / "unbounded-records.sqlite3")
+    assert store.max_records is None
+    assert store.max_total_bytes is None
+
+
+
+
+def test_federation_rotation_cursors_survive_store_restart(tmp_path):
+    path = tmp_path / "cursor-store.sqlite3"
+    first = DurableDHTRecordStore(path)
+    assert first.get_cursor("native_endpoint_exchange") == 0
+    first.set_cursor("native_endpoint_exchange", 513, now=1000)
+    first.set_cursor("signed_record_gossip", 32, now=1000)
+
+    restarted = DurableDHTRecordStore(path)
+    assert restarted.get_cursor("native_endpoint_exchange") == 513
+    assert restarted.get_cursor("signed_record_gossip") == 32
+    with pytest.raises(DHTRecordRejected, match="CURSOR_NAME_INVALID"):
+        restarted.get_cursor("../unsafe")
+    with pytest.raises(DHTRecordRejected, match="CURSOR_VALUE_INVALID"):
+        restarted.set_cursor("native_endpoint_exchange", -1)
