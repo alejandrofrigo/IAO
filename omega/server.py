@@ -127,11 +127,11 @@ def build_service(state_dir: Path, token_key: str, corpus_dir: Path, **kw: objec
 
 
 
-def start_autonomous_core(state_dir: Path):
+def start_autonomous_core(state_dir: Path, service=None):
     """Compatibility entry point that starts the autonomous kernel supervisor."""
     from omega.autonomous_kernel import start_autonomous_kernel
 
-    return start_autonomous_kernel(state_dir)
+    return start_autonomous_kernel(state_dir, service=service)
 
 
 def make_handler(svc: OmegaService, fed_node: Node | None = None) -> type[BaseHTTPRequestHandler]:
@@ -426,7 +426,7 @@ def main() -> None:
 
     # The continuity supervisor exports this path so recovery and the server
     # worker operate on the same durable task journal.
-    autonomous_core, recovered, core_state = start_autonomous_core(state)
+    autonomous_core, recovered, core_state = start_autonomous_core(state, svc)
     if autonomous_core is not None:
         sys.stderr.write(json.dumps({
             "event": "autonomous_core_started",
