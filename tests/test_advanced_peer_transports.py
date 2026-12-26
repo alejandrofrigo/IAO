@@ -145,7 +145,7 @@ def test_quic_driver_performs_signed_exchange_over_real_loopback_quic(tmp_path):
                 registry=_registry(adapter), message={"type": "interop.hello"},
                 local_consent=True, timeout_seconds=20,
             )
-            assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"
+            assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED", result
             assert result["transport"] == "quic"
             assert result["response"]["type"] == "iaogpt.interop.negotiated"
             assert result["member"] is False
@@ -215,7 +215,7 @@ def test_webrtc_driver_performs_signed_exchange_over_real_loopback_datachannel()
                 registry=_registry(adapter), message={"type": "interop.hello"},
                 local_consent=True, timeout_seconds=25,
             )
-            assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"
+            assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED", result
             assert result["transport"] == "webrtc"
             assert result["response"]["type"] == "iaogpt.interop.negotiated"
             assert result["member"] is False
@@ -293,7 +293,7 @@ def test_mqtt_driver_performs_signed_exchange_with_real_local_broker():
                 registry=_registry(adapter), message={"type": "interop.hello"},
                 local_consent=True, timeout_seconds=20,
             )
-            assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"
+            assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED", result
             assert result["transport"] == "mqtt"
             assert result["response"]["type"] == "iaogpt.interop.negotiated"
             assert result["member"] is False
