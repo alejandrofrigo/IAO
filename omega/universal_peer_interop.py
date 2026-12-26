@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
+import trio
+
 MAX_ENDPOINTS = 64
 MAX_ADAPTERS = 64
 MAX_ATTEMPTS = 32
@@ -90,9 +92,14 @@ def _validate_endpoints(endpoints: Any) -> list[dict[str, Any]]:
             raise ValueError("PEER_ENDPOINT_INVALID")
         transport = endpoint.get("transport")
         address = endpoint.get("address")
+        signaling_url = endpoint.get("signaling_url")
+        endpoint_address = address if isinstance(address, str) else signaling_url
         if (
             not isinstance(transport, str) or not transport or len(transport) > 128
-            or not isinstance(address, str) or not address or len(address) > 2048
+            or not isinstance(endpoint_address, str) or not endpoint_address
+            or len(endpoint_address) > 2048
+            or (transport == "webrtc" and not isinstance(signaling_url, str))
+            or (transport != "webrtc" and not isinstance(address, str))
         ):
             raise ValueError("PEER_ENDPOINT_INVALID")
         result.append(dict(endpoint))
@@ -114,8 +121,6 @@ async def communicate_with_peer(
     Application operations require their own capability consent. Success here
     proves one real authenticated exchange, not federation membership.
     """
-    import trio
-
     if not isinstance(peer, dict):
         raise ValueError("PEER_DESCRIPTOR_INVALID")
     peer_id = peer.get("peer_id")
@@ -149,25 +154,38 @@ async def communicate_with_peer(
             channel = None
             try:
                 with trio.fail_after(timeout_seconds):
-                    channel = await registration.adapter.connect(endpoint)
-                    identity = await registration.adapter.authenticate(
-                        channel, expected_peer_id=peer_id
-                    )
-                    if (
-                        not isinstance(identity, dict)
-                        or identity.get("authenticated") is not True
-                        or not isinstance(identity.get("peer_id"), str)
-                        or (peer_id is not None and identity["peer_id"] != peer_id)
-                    ):
-                        raise ValueError("PEER_IDENTITY_NOT_AUTHENTICATED")
-                    response = await registration.adapter.exchange(
-                        channel, {**message, "_authenticated_identity": identity}
-                    )
-                    if not isinstance(response, dict):
-                        raise ValueError("PEER_PROTOCOL_RESPONSE_INVALID")
+                    try:
+                        channel = await registration.adapter.connect(endpoint)
+                        identity = await registration.adapter.authenticate(
+                            channel, expected_peer_id=peer_id
+                        )
+                        if (
+                            not isinstance(identity, dict)
+                            or identity.get("authenticated") is not True
+                            or not isinstance(identity.get("peer_id"), str)
+                            or (peer_id is not None and identity["peer_id"] != peer_id)
+                        ):
+                            raise ValueError("PEER_IDENTITY_NOT_AUTHENTICATED")
+                        response = await registration.adapter.exchange(
+                            channel, {**message, "_authenticated_identity": identity}
+                        )
+                        if not isinstance(response, dict):
+                            raise ValueError("PEER_PROTOCOL_RESPONSE_INVALID")
+                    finally:
+                        if channel is not None:
+                            try:
+                                # Some Trio transports (notably WebSocket) own
+                                # cancel scopes from connect(); close them in the
+                                # same outer scope and shield cleanup from timeout
+                                # cancellation so Trio's scope stack stays valid.
+                                with trio.CancelScope(shield=True):
+                                    await registration.adapter.close(channel)
+                            except Exception:
+                                pass
+                            channel = None
                 attempts.append({
                     "transport": registration.transport_id,
-                    "endpoint": endpoint["address"],
+                    "endpoint": endpoint.get("address") or endpoint.get("signaling_url"),
                     "status": "AUTHENTICATED_EXCHANGE_VERIFIED",
                 })
                 return {
@@ -187,19 +205,17 @@ async def communicate_with_peer(
             except Exception as exc:
                 attempts.append({
                     "transport": registration.transport_id,
-                    "endpoint": endpoint["address"],
+                    "endpoint": endpoint.get("address") or endpoint.get("signaling_url"),
                     "status": "FAILED",
                     "reason": (
                         str(exc) if isinstance(exc, ValueError)
-                        else type(exc).__name__
+                        else (
+                            f"{type(exc).__name__}:{str(exc)}"
+                            if isinstance(exc, (TypeError, RuntimeError, AttributeError))
+                            else type(exc).__name__
+                        )
                     )[:160],
                 })
-            finally:
-                if channel is not None:
-                    try:
-                        await registration.adapter.close(channel)
-                    except Exception:
-                        pass
         if len(attempts) >= max_attempts:
             break
 
@@ -284,9 +300,8 @@ class Libp2pInteropAdapter:
         remote_manifest = _verify_signed_manifest(
             response, remote_identity["public_key"],
             expected_sender=remote_peer, expected_recipient=local_peer,
+            expected_manifest_schema="IAOGPT_INTEROP_NEGOTIATION_V1",
         )
-        if remote_manifest.get("schema") != "IAOGPT_INTEROP_NEGOTIATION_V1":
-            raise ValueError("INTEROP_NEGOTIATION_SCHEMA_INVALID")
         agreed = negotiate_capabilities(
             local_manifest, remote_manifest.get("local", {})
         )

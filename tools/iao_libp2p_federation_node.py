@@ -60,6 +60,8 @@ from omega.universal_peer_interop import (
     PeerTransportRegistry, register_libp2p_transport_adapter,
     communicate_with_peer,
 )  # noqa: E402
+from omega.native_peer_transports import register_native_peer_transports  # noqa: E402
+from omega.advanced_peer_transports import register_advanced_peer_transports  # noqa: E402
 from omega.libp2p_nat_traversal import configure_nat_traversal  # noqa: E402
 from omega.onion_discovery import (  # noqa: E402
     build_onion_peer_multiaddr, build_peer_record_listen_addresses,
@@ -538,6 +540,14 @@ async def _run():
     register_libp2p_transport_adapter(
         peer_transport_registry, host=host, signing_key=app_key,
         format_registry=INTEROP_REGISTRY,
+    )
+    register_native_peer_transports(
+        peer_transport_registry, local_peer_id=str(host.get_id()),
+        signing_key=app_key, format_registry=INTEROP_REGISTRY,
+    )
+    register_advanced_peer_transports(
+        peer_transport_registry, local_peer_id=str(host.get_id()),
+        signing_key=app_key, format_registry=INTEROP_REGISTRY,
     )
     register_replication_protocol(
         host, app_key, encryption_key, replication_journal, sovereign_ledger,
@@ -1956,6 +1966,12 @@ async def _run():
                     },
                     "interoperability": {
                         "capability_manifest": build_capability_manifest(INTEROP_REGISTRY),
+                        "transport_adapters_registered": list(peer_transport_registry.transport_ids),
+                        "native_transport_drivers_registered": [
+                            transport for transport in peer_transport_registry.transport_ids
+                            if transport != "libp2p"
+                        ],
+                        "native_endpoint_discovery_status": "SIGNED_ENDPOINT_ADVERTISEMENTS_NOT_YET_INTEGRATED",
                         "network_negotiation_attempted_this_cycle": interoperability_cycle["attempted"],
                         "network_negotiation_verified_this_cycle": interoperability_cycle["verified"],
                         "network_negotiation_failed_this_cycle": interoperability_cycle["failed"],

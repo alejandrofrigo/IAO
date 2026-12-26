@@ -259,7 +259,8 @@ def _signed_manifest(key: Ed25519PrivateKey, *, sender_peer_id: str,
 
 
 def _verify_signed_manifest(document: dict[str, Any], public_key_hex: str, *,
-                            expected_sender: str, expected_recipient: str) -> dict[str, Any]:
+                            expected_sender: str, expected_recipient: str,
+                            expected_manifest_schema: str = "IAOGPT_INTEROP_CAPABILITIES_V1") -> dict[str, Any]:
     if (not isinstance(document, dict)
             or document.get("type") != "iaogpt.interop.manifest"
             or document.get("sender_peer_id") != expected_sender
@@ -280,7 +281,8 @@ def _verify_signed_manifest(document: dict[str, Any], public_key_hex: str, *,
     except Exception as exc:
         raise ValueError("INTEROP_MANIFEST_SIGNATURE_INVALID") from exc
     manifest = document.get("manifest")
-    if not isinstance(manifest, dict) or manifest.get("schema") != "IAOGPT_INTEROP_CAPABILITIES_V1":
+    if (not isinstance(manifest, dict)
+            or manifest.get("schema") != expected_manifest_schema):
         raise ValueError("INTEROP_MANIFEST_SCHEMA_INVALID")
     return manifest
 
@@ -443,9 +445,8 @@ async def negotiate_interoperability(host: Any, peer_id: Any, key: Ed25519Privat
         remote_manifest = _verify_signed_manifest(
             response, remote_identity["public_key"],
             expected_sender=remote_peer, expected_recipient=local_peer,
+            expected_manifest_schema="IAOGPT_INTEROP_NEGOTIATION_V1",
         )
-        if remote_manifest.get("schema") != "IAOGPT_INTEROP_NEGOTIATION_V1":
-            raise ValueError("INTEROP_NEGOTIATION_SCHEMA_INVALID")
         agreed = negotiate_capabilities(local_manifest, remote_manifest.get("local", {}))
         if agreed != remote_manifest.get("agreed"):
             raise ValueError("INTEROP_NEGOTIATION_RESULT_MISMATCH")
