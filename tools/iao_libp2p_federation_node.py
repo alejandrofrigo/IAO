@@ -2019,12 +2019,12 @@ async def _run():
                                 signed_records[start:start + 16]
                                 + signed_records[:max(0, 16 - len(signed_records[start:start + 16]))]
                             )
-                            signed_record_gossip_cursor = (
-                                start + len(signed_record_batch)
-                            ) % len(signed_records)
                             signed_peer_records_gossiped = (
                                 await gossip_bus.publish_signed_peer_records(signed_record_batch)
                             )
+                            signed_record_gossip_cursor = (
+                                start + max(1, signed_peer_records_gossiped)
+                            ) % len(signed_records)
                     except Exception as peer_gossip_error:
                         signed_peer_gossip_error = (
                             type(peer_gossip_error).__name__ + ":" + str(peer_gossip_error)
