@@ -1,0 +1,139 @@
+from __future__ import annotations
+
+import json
+import secrets
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+import trio
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from omega.interoperability import (
+    DEFAULT_REGISTRY, _signed_manifest, _verify_signed_manifest,
+    build_capability_manifest, negotiate_capabilities,
+)
+from omega.libp2p_federation import _hello, _verify_document
+from omega.native_peer_transports import (
+    HTTPPeerTransportAdapter, WebSocketPeerTransportAdapter,
+)
+from omega.universal_peer_interop import PeerTransportRegistry, communicate_with_peer
+
+
+CLIENT_PEER = "native-test-client"
+SERVER_PEER = "native-test-server"
+
+
+def _remote_reply(document, *, server_key, server_identity):
+    if document.get("protocol") == "iaogpt-federation":
+        server_identity["client"] = _verify_document(document, expected_peer_id=CLIENT_PEER)
+        return _hello(
+            server_key, SERVER_PEER, ["interop.negotiate"], secrets.token_hex(32),
+            challenge=document["nonce"], consent=True,
+        )
+    remote = _verify_signed_manifest(
+        document, server_identity["client"]["public_key"],
+        expected_sender=CLIENT_PEER, expected_recipient=SERVER_PEER,
+    )
+    local = build_capability_manifest(DEFAULT_REGISTRY)
+    agreed = negotiate_capabilities(local, remote)
+    return _signed_manifest(
+        server_key, sender_peer_id=SERVER_PEER, recipient_peer_id=CLIENT_PEER,
+        manifest={
+            "schema": "IAOGPT_INTEROP_NEGOTIATION_V1",
+            "local": local, "remote": remote, "agreed": agreed,
+        },
+    )
+
+
+def _client_registry(adapter):
+    registry = PeerTransportRegistry()
+    registry.register(adapter)
+    return registry
+
+
+def test_http_driver_performs_signed_exchange_over_real_loopback_tcp():
+    server_key = Ed25519PrivateKey.generate()
+    state = {"client": None}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("content-length", "0"))
+            document = json.loads(self.rfile.read(length))
+            response = _remote_reply(document, server_key=server_key, server_identity=state)
+            payload = json.dumps(response).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        async def scenario():
+            adapter = HTTPPeerTransportAdapter(
+                local_peer_id=CLIENT_PEER, signing_key=Ed25519PrivateKey.generate(),
+                format_registry=DEFAULT_REGISTRY,
+            )
+            result = await communicate_with_peer(
+                {"peer_id": SERVER_PEER, "endpoints": [{
+                    "transport": "http", "address": f"http://127.0.0.1:{server.server_port}",
+                }]},
+                registry=_client_registry(adapter), message={"type": "interop.hello"},
+                local_consent=True,
+            )
+            assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"
+            assert result["transport"] == "http"
+            assert result["response"]["type"] == "iaogpt.interop.negotiated"
+            assert result["member"] is False
+        trio.run(scenario)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_websocket_driver_performs_signed_exchange_over_real_loopback_socket():
+    pytest.importorskip("trio_websocket")
+    from trio_websocket import serve_websocket
+
+    server_key = Ed25519PrivateKey.generate()
+    state = {"client": None}
+
+    async def handler(request):
+        websocket = await request.accept()
+        try:
+            for _ in range(2):
+                document = json.loads(await websocket.get_message())
+                response = _remote_reply(
+                    document, server_key=server_key, server_identity=state,
+                )
+                await websocket.send_message(json.dumps(response))
+        finally:
+            await websocket.aclose()
+
+    async def scenario():
+        async with serve_websocket(handler, host="127.0.0.1", port=0) as server:
+            port = server.port
+            adapter = WebSocketPeerTransportAdapter(
+                local_peer_id=CLIENT_PEER, signing_key=Ed25519PrivateKey.generate(),
+                format_registry=DEFAULT_REGISTRY,
+            )
+            result = await communicate_with_peer(
+                {"peer_id": SERVER_PEER, "endpoints": [{
+                    "transport": "websocket", "address": f"ws://127.0.0.1:{port}",
+                }]},
+                registry=_client_registry(adapter), message={"type": "interop.hello"},
+                local_consent=True,
+            )
+            assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"
+            assert result["transport"] == "websocket"
+            assert result["response"]["type"] == "iaogpt.interop.negotiated"
+            assert result["member"] is False
+
+    trio.run(scenario)
