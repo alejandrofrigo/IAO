@@ -48,6 +48,7 @@ class AutonomousChangeDecisionTests(unittest.TestCase):
     def test_removal_requires_expanded_authorization(self):
         result = self.decide("docs/old.md", "removed")
         self.assertEqual(result["decision"], "IAOGPT_REQUIRE_FEDERATED_AUTHORIZATION")
+        self.assertEqual(result["evaluation"], "BLOCKED")
 
     def test_event_or_comparison_mismatch_blocks(self):
         event, comparison = fixtures()
