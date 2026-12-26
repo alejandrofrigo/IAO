@@ -192,7 +192,7 @@ async def communicate_with_peer(
             except Exception as exc:
                 attempts.append({
                     "transport": registration.transport_id,
-                    "endpoint": endpoint["address"],
+                    "endpoint": endpoint.get("address") or endpoint.get("signaling_url"),
                     "status": "FAILED",
                     "reason": (
                         str(exc) if isinstance(exc, ValueError)
