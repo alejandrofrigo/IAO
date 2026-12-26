@@ -14,7 +14,6 @@ RELAY_DATA_BYTES = 64 * 1024 * 1024
 RELAY_MAX_CIRCUIT_CONNECTIONS = 8
 RELAY_MAX_RESERVATIONS = 4
 MIN_AUTONAT_SERVERS_PER_CHECK = 2
-MAX_AUTONAT_SERVERS_PER_CYCLE = 4
 AUTONAT_CHECK_TIMEOUT_SECONDS = 20.0
 
 
@@ -49,10 +48,11 @@ class NATTraversalRuntime:
         return (self.relay_protocol, self.relay_transport.discovery, self.dcutr)
 
     async def check_reachability(self, peer_ids: list[Any]) -> int:
-        """Ask up to four distinct connected PeerIDs for AutoNAT dial-back verdicts.
+        """Ask every distinct connected PeerID for AutoNAT dial-back verdicts.
 
-        Distinct PeerIDs reduce duplicate votes but do not prove separate operators
-        or administrative independence; this status is connectivity telemetry only.
+        At least two distinct authenticated PeerIDs are required. PeerID uniqueness
+        does not prove separate operators or administrative independence; AutoNAT
+        remains connectivity telemetry only.
         """
         import trio
 
@@ -64,8 +64,6 @@ class NATTraversalRuntime:
                 continue
             seen.add(key)
             unique.append(peer_id)
-            if len(unique) >= MAX_AUTONAT_SERVERS_PER_CYCLE:
-                break
         if len(unique) < MIN_AUTONAT_SERVERS_PER_CHECK:
             self.last_checked = 0
             self.last_check_error = "AUTONAT_NEEDS_TWO_DISTINCT_CONNECTED_PEERS"
@@ -112,8 +110,8 @@ class NATTraversalRuntime:
             "enabled": True,
             "autonat_status": status_name,
             "autonat_servers_queried_this_cycle": self.last_checked,
-            "autonat_minimum_independent_verdicts": MIN_AUTONAT_SERVERS_PER_CHECK,
-            "autonat_maximum_servers_per_cycle": MAX_AUTONAT_SERVERS_PER_CYCLE,
+            "autonat_minimum_distinct_peer_ids": MIN_AUTONAT_SERVERS_PER_CHECK,
+            "autonat_maximum_servers_per_cycle": None,
             "autonat_error": self.last_check_error,
             "relay_discovery_enabled": True,
             "relay_candidates_known": relay_count,
