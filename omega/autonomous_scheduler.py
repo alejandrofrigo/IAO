@@ -11,6 +11,30 @@ SCHEDULE_INTERVALS = {
 }
 
 
+
+def load_schedule_intervals(environ=None):
+    """Load validated, deployment-overridable maintenance intervals."""
+    import os
+
+    source = os.environ if environ is None else environ
+    names = {
+        "self_check": "IAO_AUTONOMOUS_SELF_CHECK_INTERVAL_SECONDS",
+        "capability_scan": "IAO_AUTONOMOUS_CAPABILITY_SCAN_INTERVAL_SECONDS",
+        "improvement_plan": "IAO_AUTONOMOUS_IMPROVEMENT_PLAN_INTERVAL_SECONDS",
+    }
+    result = {}
+    for kind, variable in names.items():
+        raw = source.get(variable, str(SCHEDULE_INTERVALS[kind]))
+        try:
+            value = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("INVALID_SCHEDULE_INTERVAL:" + variable) from exc
+        if value < 60:
+            raise ValueError("INVALID_SCHEDULE_INTERVAL:" + variable)
+        result[kind] = value
+    return result
+
+
 def schedule_due_tasks(core, now=None, intervals=None):
     """Enqueue due tasks without duplicating pending work.
 
@@ -25,7 +49,7 @@ def schedule_due_tasks(core, now=None, intervals=None):
     ):
         raise ValueError("SCHEDULER_REQUIRES_TIMEZONE")
 
-    selected = SCHEDULE_INTERVALS if intervals is None else intervals
+    selected = load_schedule_intervals() if intervals is None else intervals
     if not isinstance(selected, dict) or not selected:
         raise ValueError("INVALID_SCHEDULE_INTERVALS")
     for kind, seconds in selected.items():
