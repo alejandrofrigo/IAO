@@ -122,7 +122,6 @@ class _SignedAdapter:
 
 @dataclass
 class _HTTPChannel:
-    client: Any
     url: str
     timeout: float
     _next_response: bytes | None = None
@@ -137,31 +136,49 @@ class HTTPPeerTransportAdapter(_SignedAdapter):
         return endpoint.get("transport") == "http" and isinstance(endpoint.get("address"), str)
 
     async def connect(self, endpoint: dict[str, Any]) -> _HTTPChannel:
-        import httpx
-
         parsed = urlsplit(endpoint["address"])
         if parsed.scheme not in {"https", "http"} or not parsed.hostname:
             raise ValueError("HTTP_PEER_URL_INVALID")
         if parsed.scheme == "http" and not _is_loopback(parsed.hostname):
             raise ValueError("HTTP_INSECURE_REMOTE_ENDPOINT_BLOCKED")
-        base = endpoint["address"].rstrip("/")
-        path = endpoint.get("path", HTTP_PATH)
+        path = endpoint.get("path", parsed.path or HTTP_PATH)
         if not isinstance(path, str) or not path.startswith("/") or len(path) > 256:
             raise ValueError("HTTP_PEER_PATH_INVALID")
         timeout = min(float(endpoint.get("timeout_seconds", DEFAULT_TIMEOUT)), 30.0)
-        client = httpx.AsyncClient(
-            timeout=timeout, verify=True, follow_redirects=False,
-            headers={"content-type": "application/json", "accept": "application/json"},
-        )
-        return _HTTPChannel(client, base + path, timeout)
+        url = urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, ""))
+        return _HTTPChannel(url, timeout)
 
     async def _send(self, channel: _HTTPChannel, value: dict[str, Any]) -> None:
-        response = await channel.client.post(channel.url, content=_json_bytes(value))
-        if response.status_code not in {200, 201, 202}:
-            raise ValueError(f"HTTP_INTEROP_STATUS_{response.status_code}")
-        if len(response.content) > MAX_FRAME_BYTES:
+        parsed = urlsplit(channel.url)
+
+        def post() -> tuple[int, bytes]:
+            connection_type = (
+                http.client.HTTPSConnection if parsed.scheme == "https"
+                else http.client.HTTPConnection
+            )
+            options: dict[str, Any] = {"timeout": channel.timeout}
+            if parsed.scheme == "https":
+                options["context"] = ssl.create_default_context()
+            connection = connection_type(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80), **options)
+            request_path = parsed.path or "/"
+            if parsed.query:
+                request_path += "?" + parsed.query
+            try:
+                connection.request(
+                    "POST", request_path, body=_json_bytes(value),
+                    headers={"content-type": "application/json", "accept": "application/json"},
+                )
+                response = connection.getresponse()
+                return response.status, response.read(MAX_FRAME_BYTES + 1)
+            finally:
+                connection.close()
+
+        status, content = await trio.to_thread.run_sync(post)
+        if status not in {200, 201, 202}:
+            raise ValueError(f"HTTP_INTEROP_STATUS_{status}")
+        if len(content) > MAX_FRAME_BYTES:
             raise ValueError("NATIVE_INTEROP_FRAME_TOO_LARGE")
-        channel._next_response = response.content
+        channel._next_response = content
 
     async def _receive(self, channel: _HTTPChannel) -> dict[str, Any]:
         raw = getattr(channel, "_next_response", None)
@@ -171,7 +188,7 @@ class HTTPPeerTransportAdapter(_SignedAdapter):
         return _json_value(raw)
 
     async def close(self, channel: _HTTPChannel) -> None:
-        await channel.client.aclose()
+        return None
 
 
 @dataclass
