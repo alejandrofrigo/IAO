@@ -148,3 +148,99 @@ def test_nat_report_counts_actual_relay_reservations_without_granting_membership
     assert report["active_relay_reservations"] == 1
     assert report["circuit_relay_hop_enabled"] is False
     assert report["membership_granted_by_connectivity"] is False
+
+def test_nat_traversal_enables_automatic_client_relay_reservations(monkeypatch):
+    import sys
+    from enum import IntFlag
+    from types import ModuleType
+
+    import omega.libp2p_nat_traversal as nat
+
+    class Roles(IntFlag):
+        STOP = 1
+        CLIENT = 2
+        HOP = 4
+
+    class FakeRelayDiscovery:
+        def __init__(self, host, *, auto_reserve=False):
+            self.host = host
+            self.auto_reserve = auto_reserve
+
+        @staticmethod
+        def get_relays():
+            return []
+
+        @staticmethod
+        def get_relay_info(_peer):
+            return None
+
+    class FakeTransport:
+        def __init__(self, host, protocol, config):
+            self.host = host
+            self.protocol = protocol
+            self.config = config
+            self.discovery = None
+
+    class FakeHost:
+        def __init__(self):
+            self.added = []
+
+        def get_network(self):
+            return SimpleNamespace(
+                transport_manager=SimpleNamespace(add_transport=self.added.append)
+            )
+
+    def module(name, **values):
+        value = ModuleType(name)
+        for key, item in values.items():
+            setattr(value, key, item)
+        return value
+
+    modules = {
+        "libp2p": module("libp2p"),
+        "libp2p.host": module("libp2p.host"),
+        "libp2p.host.autonat": module(
+            "libp2p.host.autonat",
+            AutoNATService=lambda _host: SimpleNamespace(get_status=lambda: 0),
+        ),
+        "libp2p.host.basic_host": module("libp2p.host.basic_host", BasicHost=object),
+        "libp2p.relay": module("libp2p.relay"),
+        "libp2p.relay.circuit_v2": module("libp2p.relay.circuit_v2"),
+        "libp2p.relay.circuit_v2.config": module(
+            "libp2p.relay.circuit_v2.config",
+            RelayConfig=lambda **kwargs: SimpleNamespace(**kwargs),
+            RelayRole=Roles,
+        ),
+        "libp2p.relay.circuit_v2.dcutr": module(
+            "libp2p.relay.circuit_v2.dcutr",
+            DCUtRProtocol=lambda _host: object(),
+        ),
+        "libp2p.relay.circuit_v2.discovery": module(
+            "libp2p.relay.circuit_v2.discovery",
+            RelayDiscovery=FakeRelayDiscovery,
+        ),
+        "libp2p.relay.circuit_v2.protocol": module(
+            "libp2p.relay.circuit_v2.protocol",
+            CircuitV2Protocol=lambda *_args, **_kwargs: object(),
+        ),
+        "libp2p.relay.circuit_v2.resources": module(
+            "libp2p.relay.circuit_v2.resources",
+            RelayLimits=lambda **kwargs: SimpleNamespace(**kwargs),
+        ),
+        "libp2p.relay.circuit_v2.transport": module(
+            "libp2p.relay.circuit_v2.transport",
+            CircuitV2Transport=FakeTransport,
+        ),
+    }
+    for name, value in modules.items():
+        monkeypatch.setitem(sys.modules, name, value)
+
+    host = FakeHost()
+    runtime = nat.configure_nat_traversal(host, allow_hop=False)
+
+    assert runtime.relay_transport.discovery.auto_reserve is True
+    assert runtime.relay_transport.discovery.host is host
+    assert runtime.allow_hop is False
+    assert len(host.added) == 1
+    assert runtime.services[1] is runtime.relay_transport.discovery
+
