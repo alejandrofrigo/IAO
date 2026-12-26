@@ -99,6 +99,12 @@ def test_signed_peer_record_gossip_round_trips_native_endpoint_advertisements():
     assert len(candidates[0]["endpoints"]) == 2
 
 
+def test_signed_peer_record_batch_ignores_unhashable_record_keys():
+    assert build_signed_peer_record_batch([
+        {"key": [], "value": b"not-a-record"},
+        {"key": {}, "value": b"not-a-record"},
+    ]) is None
+
 def test_signed_peer_record_gossip_rejects_tampered_records_and_expired_batches():
     key, value = _signed_native_record()
     payload = build_signed_peer_record_batch([{"key": key, "value": value}], now=1000)
