@@ -223,6 +223,13 @@ def test_dynamic_onion_tunnel_allocates_loopback_peer_address():
         manager.close()
 
 
+def test_default_discovery_config_does_not_depend_on_hosted_directory():
+    config_path = Path(__file__).resolve().parents[1] / "config" / "network-discovery.json"
+    document = json.loads(config_path.read_text(encoding="utf-8"))
+    assert document["tor_onion_feeds"] == []
+    assert document["tor_https_feeds"] == []
+
+
 def test_published_https_directory_template_is_valid_and_empty():
     directory = Path(__file__).resolve().parents[1] / "web" / "federation" / "tor-directory.json"
     document = json.loads(directory.read_text(encoding="utf-8"))

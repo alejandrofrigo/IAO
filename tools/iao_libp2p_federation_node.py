@@ -782,14 +782,33 @@ async def _run():
                 handshake_budget = handshake_capacity()
                 growth_discovery_plan = growth_controller.plan(peer_budget)
                 discovery_scan_budget = growth_discovery_plan["candidate_scan_limit"]
+                # Open-world discovery: refresh Kademlia with random lookups
+                # across populated keyspace buckets. This discovers ordinary,
+                # independent libp2p peers; no IAOGPT namespace or provider tag
+                # is required. Bootstrap peers are only replaceable first-contact
+                # routes, not membership authorities.
+                open_dht_discovery_result = {
+                    "enabled": True,
+                    "method": "Kademlia refresh_routing_table random-key lookups",
+                    "scope": "OPEN_LIBP2P_NETWORK",
+                    "requires_iao_peer_tag": False,
+                    "routing_peers_seen": 0,
+                    "candidates_added": 0,
+                    "status": "PENDING",
+                    "error": None,
+                }
                 try:
                     with trio.fail_after(30):
                         await discovery_dht.refresh_routing_table()
-                except Exception:
-                    pass
-                # The /ipfs overlay is used only as an open discovery substrate.
-                # All application trust and capability exchange still happens
-                # over the signed IAOGPT protocol below.
+                    open_dht_discovery_result["status"] = "REFRESHED"
+                except Exception as dht_refresh_error:
+                    open_dht_discovery_result["status"] = "REFRESH_FAILED"
+                    open_dht_discovery_result["error"] = (
+                        type(dht_refresh_error).__name__ + ":" + str(dht_refresh_error)[:120]
+                    )
+                # Every discovered PeerID is treated as an untrusted independent
+                # candidate, regardless of application name or protocol family.
+                # Only a later signed IAOGPT admission handshake can admit it.
                 discovered = {}
                 routing_peer_map = {}
                 for bucket in discovery_dht.routing_table.buckets:
@@ -815,7 +834,11 @@ async def _run():
                             )
                         ]
                         if record["multiaddrs"]:
+                            record["source"] = "open_libp2p_kademlia_routing"
+                            record["status"] = "DISCOVERED_UNVERIFIED"
+                            record["granted_capabilities"] = []
                             discovered[record["peer_id"]] = (peer_id, record)
+                            open_dht_discovery_result["candidates_added"] += 1
                 # Onion directories are a bounded, Tor-routed discovery channel.
                 # Their self-signed peer records are verified before becoming
                 # candidates; they never grant federation admission.
@@ -921,6 +944,8 @@ async def _run():
                                     type(tunnel_error).__name__ + ":" + str(tunnel_error)[:120]
                                 )
                             continue
+                open_dht_discovery_result["routing_peers_seen"] = len(routing_peer_map)
+                onion_feed_result["open_world_dht_discovery"] = open_dht_discovery_result
                 onion_feed_result["dial_candidates"] = onion_dial_candidates
                 onion_feed_result["tunnel_errors"] = onion_tunnel_errors
                 if onion_tunnel_start_error:
