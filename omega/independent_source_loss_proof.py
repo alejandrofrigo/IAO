@@ -171,6 +171,8 @@ def _verify_attestation(
         _fail(f"{role.upper()}_OPERATOR_CONTROL_KEY_NOT_SEPARATE")
     if hashlib.sha256(operator_public).hexdigest() != att["operator_id"]:
         _fail(f"{role.upper()}_OPERATOR_ID_FINGERPRINT_MISMATCH")
+    if att["peer_id"] != binding[f"{role}_peer_id"]:
+        _fail(f"{role.upper()}_PEER_ID_MISMATCH")
     if _libp2p_peer_id_from_ed25519_public_key(peer_public) != att["peer_id"]:
         _fail(f"{role.upper()}_PUBLIC_KEY_PEER_ID_MISMATCH")
     unsigned = {
