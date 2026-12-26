@@ -188,8 +188,8 @@ def test_signed_record_candidate_reaches_authenticated_transport_without_members
 
 
 
-def test_signed_peer_record_consumer_persists_verified_records():
-    from omega.federation_gossipsub import FederationGossipBus
+def test_signed_peer_record_consumer_persists_verified_records(tmp_path):
+    from omega.federation_gossipsub import FederationGossipBus, GossipReplayJournal
 
     key, value = _signed_native_record()
     payload = build_signed_peer_record_batch([{"key": key, "value": value}])
@@ -215,6 +215,8 @@ def test_signed_peer_record_consumer_persists_verified_records():
     bus.evidence_inbox = None
     bus.received_signed_peer_records = 0
     bus.rejected_signed_peer_records = 0
+    bus.replayed_signed_peer_records = 0
+    bus.replay_journal = GossipReplayJournal(tmp_path / "gossipsub-replay.sqlite3")
 
     async def scenario():
         async with trio.open_nursery() as nursery:
@@ -230,6 +232,23 @@ def test_signed_peer_record_consumer_persists_verified_records():
     assert stored == [(key, value)]
     assert bus.received_signed_peer_records == 1
     assert bus.rejected_signed_peer_records == 0
+    assert bus.replayed_signed_peer_records == 0
+    assert bus.replay_journal.status()["tracked_event_sources"] == 1
+
+
+def test_signed_peer_record_replay_is_rejected_after_restart(tmp_path):
+    import json
+    from omega.federation_gossipsub import GossipReplayJournal
+
+    key, value = _signed_native_record()
+    payload = build_signed_peer_record_batch([{"key": key, "value": value}])
+    event = json.loads(payload.decode("utf-8"))
+    path = tmp_path / "gossipsub-replay.sqlite3"
+    first = GossipReplayJournal(path)
+    assert first.accept(event["event_id"], "forwarder-a", event["expires_at"])
+    restarted = GossipReplayJournal(path)
+    assert not restarted.accept(event["event_id"], "forwarder-a", event["expires_at"])
+    assert restarted.accept(event["event_id"], "forwarder-b", event["expires_at"])
 
 
 
