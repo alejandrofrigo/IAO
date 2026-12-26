@@ -33,8 +33,14 @@ def test_autonat_uses_two_independent_verdict_sources_without_waiting_for_four()
     assert MAX_AUTONAT_SERVERS_PER_CYCLE == 4
 
 
-def test_autonat_checks_with_two_distinct_connected_peers():
-    import trio
+def test_autonat_checks_with_two_distinct_connected_peers(monkeypatch):
+    import asyncio
+    from contextlib import nullcontext
+
+    monkeypatch.setitem(
+        __import__("sys").modules, "trio",
+        SimpleNamespace(fail_after=lambda _seconds: nullcontext()),
+    )
 
     class FakeAutoNAT:
         def __init__(self):
@@ -58,15 +64,21 @@ def test_autonat_checks_with_two_distinct_connected_peers():
         dcutr=object(),
         allow_hop=False,
     )
-    status = trio.run(runtime.check_reachability, ["peer-a", "peer-a", "peer-b"])
+    status = asyncio.run(runtime.check_reachability(["peer-a", "peer-a", "peer-b"]))
     assert status == 1
     assert autonat.queried == ["peer-a", "peer-b"]
     assert runtime.last_checked == 2
     assert runtime.last_check_error is None
 
 
-def test_autonat_does_not_claim_reachability_from_one_peer():
-    import trio
+def test_autonat_does_not_claim_reachability_from_one_peer(monkeypatch):
+    import asyncio
+    from contextlib import nullcontext
+
+    monkeypatch.setitem(
+        __import__("sys").modules, "trio",
+        SimpleNamespace(fail_after=lambda _seconds: nullcontext()),
+    )
 
     class FakeAutoNAT:
         @staticmethod
@@ -85,7 +97,7 @@ def test_autonat_does_not_claim_reachability_from_one_peer():
         dcutr=object(),
         allow_hop=False,
     )
-    status = trio.run(runtime.check_reachability, ["peer-a", "peer-a"])
+    status = asyncio.run(runtime.check_reachability(["peer-a", "peer-a"]))
     assert status == 0
     assert runtime.last_checked == 0
     assert runtime.last_check_error == "AUTONAT_NEEDS_TWO_DISTINCT_CONNECTED_PEERS"
