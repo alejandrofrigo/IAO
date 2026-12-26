@@ -375,15 +375,21 @@ def extract_native_endpoint_candidates(
             record = _validate_signed_peer_record(item.get("key"), item.get("value"))
         if not isinstance(record, dict):
             continue
-        peer_id = record.get("libp2p_peer_id")
+        node_id = record.get("node_id")
+        libp2p_peer_id = record.get("libp2p_peer_id")
         endpoints = record.get("native_endpoints", [])
         if (
-            not isinstance(peer_id, str) or not 20 <= len(peer_id) <= 120
+            not isinstance(node_id, str) or not 20 <= len(node_id) <= 120
+            or not isinstance(libp2p_peer_id, str) or not 20 <= len(libp2p_peer_id) <= 120
             or not isinstance(endpoints, list) or not endpoints
         ):
             continue
-        candidates[peer_id] = {
-            "peer_id": peer_id,
+        # The Ed25519-derived node_id is the signed identity. The advertised
+        # libp2p PeerID is metadata and is not treated as proof of key binding.
+        candidates[node_id] = {
+            "peer_id": node_id,
+            "node_id": node_id,
+            "libp2p_peer_id": libp2p_peer_id,
             "endpoints": endpoints,
             "source": "ed25519-signed-dht-record-gossip",
             "signed_record_key": item.get("key"),
