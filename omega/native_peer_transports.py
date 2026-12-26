@@ -6,14 +6,16 @@ alone never authenticates a peer or grants federation membership.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import queue
 import secrets
+import ssl
 import threading
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import trio
 
