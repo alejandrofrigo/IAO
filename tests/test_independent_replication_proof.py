@@ -192,3 +192,29 @@ def test_rejects_legacy_v2_proof_schema():
     proof["version"] = 2
     with pytest.raises(ValueError, match="PROOF_SCHEMA_INVALID"):
         verify_document(proof)
+
+
+def test_rejects_stale_operator_attestation():
+    proof = _proof()
+    binding = {key: proof[key] for key in (
+        "challenge_id", "challenge_nonce", "manifest_id",
+        "shard_sha256", "expected_plaintext_sha256",
+    )}
+    proof["source_attestation"] = _attestation(
+        "source", 11, 31, binding, 1_700_000_000,
+    )
+    with pytest.raises(ValueError, match="SOURCE_OPERATOR_ATTESTATION_STALE_OR_FUTURE"):
+        verify_document(proof, now=1_800_000_200)
+
+
+def test_rejects_future_operator_attestation():
+    proof = _proof()
+    binding = {key: proof[key] for key in (
+        "challenge_id", "challenge_nonce", "manifest_id",
+        "shard_sha256", "expected_plaintext_sha256",
+    )}
+    proof["source_attestation"] = _attestation(
+        "source", 11, 31, binding, 1_800_001_000,
+    )
+    with pytest.raises(ValueError, match="SOURCE_OPERATOR_ATTESTATION_STALE_OR_FUTURE"):
+        verify_document(proof, now=1_800_000_200)
