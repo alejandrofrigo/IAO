@@ -1,8 +1,8 @@
 """Opt-in live P2P execution stage for persistent sovereign peer runtimes.
 
 The GitHub Actions discovery runner is ephemeral and must not impersonate a
-persistent peer. Live admission/message exchange runs only when an operator
-explicitly marks a durable local runtime and enables local consent.
+persistent peer. A persistent node may autonomously admit BASIC message-only
+members by bilateral signature; privileged scopes still require local consent.
 """
 from __future__ import annotations
 
@@ -41,10 +41,12 @@ def execute_network_stage(
             "durable_replication_verified": False,
             "source_loss_recovery_verified": False,
         }
-    if not _enabled(env.get("IAO_LIBP2P_CONSENT")):
+    local_consent = _enabled(env.get("IAO_LIBP2P_CONSENT"))
+    basic_auto_admit = _enabled(env.get("IAO_LIBP2P_AUTO_ADMIT_BASIC", "true"))
+    if not local_consent and not basic_auto_admit:
         return {
-            "status": "BLOCKED_LOCAL_CONSENT_REQUIRED",
-            "reason": "IAO_LIBP2P_CONSENT_NOT_ENABLED",
+            "status": "BLOCKED_LOCAL_ADMISSION_POLICY_REQUIRED",
+            "reason": "BASIC_AUTO_ADMISSION_AND_LOCAL_CONSENT_DISABLED",
             "attempted": 0,
             "admitted": 0,
             "encrypted_probe_receipts": 0,
@@ -90,8 +92,6 @@ def execute_network_stage(
             continue
         seen.add(peer_id)
         candidates.append({"peer_id": peer_id, "multiaddr": address})
-        if len(candidates) >= 3:
-            break
     if not candidates:
         return {
             "status": "NO_AUTHENTICATED_DISCOVERY_CANDIDATES",
@@ -115,6 +115,7 @@ def execute_network_stage(
         from omega.libp2p_discovery import _load_or_create_identity
         from omega.sovereign_peer_cycle import SovereignPeerLedger
         from omega.sovereign_libp2p_transport import send_signed_application_message
+        from omega.elastic_capacity import handshake_capacity
         from libp2p.tools.utils import info_from_p2p_addr
     except Exception as exc:
         return {
@@ -127,6 +128,10 @@ def execute_network_stage(
             "source_loss_recovery_verified": False,
         }
 
+    # No federation-wide peer ceiling exists. Bound only this cycle's work by
+    # the local node's CPU/memory budget; later cycles continue with other peers.
+    candidate_capacity = max(1, handshake_capacity())
+    candidates = candidates[:candidate_capacity]
     p2p_state = state / "federation" / "libp2p"
     app_state = state / "federation"
     p2p_state.mkdir(parents=True, exist_ok=True)
@@ -176,7 +181,8 @@ def execute_network_stage(
                         sequence=time.time_ns(),
                         capability="federation.message",
                         payload=encrypted_probe,
-                        consent=True,
+                        consent=local_consent,
+                        basic_auto_admit=basic_auto_admit,
                     )
                     if result.get("status") != "SIGNED_RECEIPT_VERIFIED":
                         raise ValueError("P2P_SIGNED_RECEIPT_NOT_VERIFIED")
@@ -209,6 +215,9 @@ def execute_network_stage(
     return {
         "status": "SIGNED_ENCRYPTED_PROBE_EXCHANGED" if result["receipts"] else "NO_PEER_ADMITTED",
         "attempted": len(candidates),
+        "candidate_capacity": candidate_capacity,
+        "membership_tier": "BASIC_MESSAGE_ONLY",
+        "admission_policy": "BILATERAL_SIGNED_BASIC" if basic_auto_admit else "LOCAL_CONSENT",
         "admitted": result["admitted"],
         "encrypted_probe_receipts": result["receipts"],
         "peers": result["peers"],
