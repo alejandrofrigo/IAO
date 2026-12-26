@@ -178,3 +178,11 @@ def test_native_only_signed_peer_record_does_not_require_libp2p_identity():
     assert record["native_endpoints"][0]["transport"] == "http"
 
 
+
+
+def test_dht_store_has_no_default_peer_count_or_byte_ceiling(tmp_path):
+    store = DurableDHTRecordStore(tmp_path / "unbounded-records.sqlite3")
+    assert store.max_records is None
+    assert store.max_total_bytes is None
+
+
