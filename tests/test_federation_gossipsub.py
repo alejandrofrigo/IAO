@@ -71,7 +71,7 @@ def _signed_native_record():
     identity = Ed25519PrivateKey.generate()
     return create_signed_peer_record(
         identity,
-        libp2p_peer_id="12D3KooWPeerIdentityForNativeGossipTest000000000000",
+        libp2p_peer_id=None,
         listen_addresses=[],
         onion_hostname=None,
         capabilities=["federation.identity"],
