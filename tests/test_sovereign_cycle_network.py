@@ -16,15 +16,17 @@ def test_ephemeral_runner_never_attempts_peer_admission():
     assert result["durable_replication_verified"] is False
 
 
-def test_persistent_runtime_still_requires_explicit_local_consent(tmp_path):
+def test_persistent_runtime_allows_basic_auto_admission_without_privileged_consent(tmp_path):
     result = execute_network_stage(
         {"verified_connections": []},
         environ={
             "IAO_P2P_PERSISTENT_RUNTIME": "true",
             "IAO_STATE_DIR": str(tmp_path),
+            "IAO_LIBP2P_AUTO_ADMIT_BASIC": "true",
+            "IAO_LIBP2P_CONSENT": "false",
         },
     )
-    assert result["status"] == "BLOCKED_LOCAL_CONSENT_REQUIRED"
+    assert result["status"] == "NO_AUTHENTICATED_DISCOVERY_CANDIDATES"
     assert result["attempted"] == 0
 
 
@@ -51,3 +53,18 @@ def test_no_authenticated_connections_never_admits_dht_candidates(tmp_path):
     assert result["status"] == "NO_AUTHENTICATED_DISCOVERY_CANDIDATES"
     assert result["admitted"] == 0
     assert result["source_loss_recovery_verified"] is False
+
+
+
+def test_persistent_runtime_can_disable_all_local_admission(tmp_path):
+    result = execute_network_stage(
+        {"verified_connections": []},
+        environ={
+            "IAO_P2P_PERSISTENT_RUNTIME": "true",
+            "IAO_STATE_DIR": str(tmp_path),
+            "IAO_LIBP2P_AUTO_ADMIT_BASIC": "false",
+            "IAO_LIBP2P_CONSENT": "false",
+        },
+    )
+    assert result["status"] == "BLOCKED_LOCAL_ADMISSION_POLICY_REQUIRED"
+    assert result["attempted"] == 0
