@@ -121,13 +121,13 @@ def validate_iao_peer_record(key: str, value: bytes, *, now: float | None = None
         not isinstance(libp2p_peer_id, str) or not 20 <= len(libp2p_peer_id) <= 120
     ):
         raise DHTRecordRejected("DHT_RECORD_LIBP2P_PEER_ID_INVALID")
-    if libp2p_peer_id is None and not native_endpoints:
-        raise DHTRecordRejected("DHT_RECORD_REQUIRES_TRANSPORT_ENDPOINT")
     onion = body.get("onion_hostname")
     if onion is not None and (
         not isinstance(onion, str) or not re.fullmatch(r"[a-z2-7]{56}\.onion", onion)
     ):
         raise DHTRecordRejected("DHT_RECORD_ONION_INVALID")
+    if libp2p_peer_id is None and not native_endpoints and onion is None:
+        raise DHTRecordRejected("DHT_RECORD_REQUIRES_TRANSPORT_ENDPOINT")
     capabilities = body.get("capabilities")
     if (not isinstance(capabilities, list) or len(capabilities) > 32
             or any(not isinstance(x, str) or not re.fullmatch(r"[a-z][a-z0-9_.-]{1,95}", x)
