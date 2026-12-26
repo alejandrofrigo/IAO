@@ -12,8 +12,8 @@ from typing import Any
 
 MAX_PROBE_BYTES = 64 * 1024
 _HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
-_HTTP_LINE = re.compile(rb"^([A-Z]+) ([^\\s]{1,2048}) HTTP/1\\.[01]$")
-_CONTENT_TYPE = re.compile(r"^[^;\\s]+/[^;\\s]+")
+_HTTP_LINE = re.compile(rb"^([A-Z]+) ([^\s]{1,2048}) HTTP/1\.[01]$")
+_CONTENT_TYPE = re.compile(r"^[^;\s]+/[^;\s]+")
 _SAFE_PROTOCOL = re.compile(r"^[A-Za-z0-9._/+:-]{1,128}$")
 
 
@@ -23,9 +23,6 @@ def _json_kind(value: Any) -> str:
             return "jsonrpc2"
         if value.get("protocol") == "iao.json.v1" and isinstance(value.get("type"), str):
             return "iao.json.v1"
-        return "application-json"
-    if isinstance(value, list):
-        return "application-json"
     return "application-json"
 
 
@@ -80,8 +77,10 @@ def detect_peer_wire_profile(
         if not _CONTENT_TYPE.match(media_type):
             raise ValueError("PEER_PROFILE_CONTENT_TYPE_INVALID")
 
-    http_match = _HTTP_LINE.match(probe.split(b"\\r\\n", 1)[0]) if probe else None
+    first_line = probe.split(b"\r\n", 1)[0] if probe else b""
+    http_match = _HTTP_LINE.match(first_line)
     http_message = None
+    payload_probe = probe
     if http_match and http_match.group(1).decode("ascii") in _HTTP_METHODS:
         http_message = {
             "method": http_match.group(1).decode("ascii"),
@@ -89,32 +88,34 @@ def detect_peer_wire_profile(
         }
         transport = "http"
         detected.append({"kind": "wire_protocol", "value": "http/1.x", "confidence": "syntax"})
+        if b"\r\n\r\n" in probe:
+            payload_probe = probe.split(b"\r\n\r\n", 1)[1]
         if media_type:
             detected.append({"kind": "media_type", "value": media_type, "confidence": "header"})
 
     format_id = None
     json_value = None
     if media_type in {"application/json", "application/json-rpc"} or (
-        probe.lstrip().startswith((b"{", b"["))
+        payload_probe.lstrip().startswith((b"{", b"["))
     ):
         try:
-            candidate = json.loads(probe.decode("utf-8"))
+            candidate = json.loads(payload_probe.decode("utf-8"))
             json_value = candidate
             format_id = _json_kind(candidate)
         except (UnicodeDecodeError, json.JSONDecodeError):
             if media_type in {"application/json", "application/json-rpc"}:
                 format_id = "invalid-json"
-    elif media_type in {"application/xml", "text/xml"} or probe.lstrip().startswith(b"<"):
+    elif media_type in {"application/xml", "text/xml"} or payload_probe.lstrip().startswith(b"<"):
         format_id = "xml"
-    elif media_type in {"application/cbor"}:
+    elif media_type == "application/cbor":
         format_id = "cbor"
     elif media_type in {"application/protobuf", "application/x-protobuf"}:
         format_id = "protobuf"
     elif media_type and media_type.startswith("text/"):
         format_id = "text"
-    elif probe:
+    elif payload_probe:
         try:
-            probe.decode("utf-8")
+            payload_probe.decode("utf-8")
             format_id = "utf8-text"
         except UnicodeDecodeError:
             format_id = "opaque-binary"
@@ -122,8 +123,6 @@ def detect_peer_wire_profile(
     if format_id:
         detected.append({"kind": "wire_format", "value": format_id,
                          "confidence": "header" if media_type else "syntax"})
-    if http_message and media_type in {"application/json", "application/json-rpc"}:
-        transport = "http"
     return {
         "schema": "IAOGPT_PEER_WIRE_PROFILE_V1",
         "transport": transport,
