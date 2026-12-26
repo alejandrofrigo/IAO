@@ -18,6 +18,7 @@ from omega.libp2p_federation import _hello, _verify_document
 from omega.native_peer_transports import (
     HTTPPeerTransportAdapter, WebSocketPeerTransportAdapter,
     MQTTPeerTransportAdapter, register_native_peer_transports,
+    _json_bytes, _json_value,
 )
 from omega.advanced_peer_transports import register_advanced_peer_transports
 from omega.universal_peer_interop import PeerTransportRegistry, communicate_with_peer
@@ -25,6 +26,18 @@ from omega.universal_peer_interop import PeerTransportRegistry, communicate_with
 
 CLIENT_PEER = "native-test-client"
 SERVER_PEER = "native-test-server"
+
+
+def test_signed_hello_survives_exact_native_wire_serialization():
+    key = Ed25519PrivateKey.generate()
+    document = _hello(
+        key, CLIENT_PEER, ["interop.negotiate"], secrets.token_hex(32),
+        consent=True,
+    )
+    decoded = _json_value(_json_bytes(document))
+    verified = _verify_document(decoded, expected_peer_id=CLIENT_PEER)
+    assert verified["verified"] is True
+    assert verified["public_key"] == document["public_key"]
 
 
 def _remote_reply(document, *, server_key, server_identity):
