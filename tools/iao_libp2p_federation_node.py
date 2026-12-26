@@ -2404,6 +2404,17 @@ async def _run():
                     "replication_jobs_completed_this_cycle": replication_completed,
                     "replication_jobs_degraded_this_cycle": replication_degraded,
                     "cycle_evidence_gate": cycle_evidence,
+                    "independent_peer_accreditation": {
+                        "status": cycle_evidence["gates"]["independent_peer_quorum"]["status"],
+                        "accredited_peer_count": cycle_evidence["accredited_independent_peer_count"],
+                        "accredited_peer_ids": cycle_evidence["accredited_independent_peer_ids"],
+                        "required_minimum": cycle_evidence["minimum_independent_peers_per_cycle"],
+                        "distinct_admitted_node_identities": cycle_evidence["gates"]["independent_peer_quorum"]["distinct_admitted_node_identities"],
+                        "reason": cycle_evidence["gates"]["independent_peer_quorum"]["reason"],
+                        "cycle_timestamp": cycle_evidence["cycle_timestamp"],
+                        "discovery_counts_as_admission": False,
+                        "ephemeral_runner_counts_as_persistent_peer": False,
+                    },
                     "open_p2p_capability_contract": build_network_capability_contract({
                         "dht_peers_discovered": len(discovered),
                         "protocol_verified_peers": len(verified),
