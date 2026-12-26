@@ -138,6 +138,7 @@ class QUICPeerTransportAdapter(_SignedAdapter):
     async def close(self, channel: _QUICChannel) -> None:
         if not channel.close_event.done():
             channel.runner.loop.call_soon_threadsafe(channel.close_event.set_result, None)
+            await channel.runner.call(asyncio.sleep(0.05), timeout=1)
         channel.runner.close()
 
 
