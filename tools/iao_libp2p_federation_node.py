@@ -835,20 +835,19 @@ async def _run():
                 # All application trust and capability exchange still happens
                 # over the signed IAOGPT protocol below.
                 discovered = {}
-                provider_peer_map = {}
+                provider_records = records_from_providers(
+                    provider_infos, peer_record_factory=_peer_record, limit=64,
+                )
+                provider_peer_ids = {}
                 for provider in provider_infos:
                     try:
-                        record = _peer_record(provider.peer_id, provider.addrs)
+                        provider_peer_ids[provider.peer_id.pretty()] = provider.peer_id
                     except Exception:
-                        record = None
-                    if record:
-                        record = {
-                            **record,
-                            "source": "iaogpt_kademlia_provider_record",
-                            "discovery_proof": "KAD_GET_PROVIDERS_UNTRUSTED_HINT_REQUIRES_SIGNED_IAOGPT_HANDSHAKE",
-                        }
-                        discovered[record["peer_id"]] = (provider.peer_id, record)
-                        provider_peer_map[record["peer_id"]] = provider.peer_id
+                        continue
+                for record in provider_records:
+                    provider_peer_id = provider_peer_ids.get(record["peer_id"])
+                    if provider_peer_id is not None:
+                        discovered[record["peer_id"]] = (provider_peer_id, record)
                         provider_discovery_result["candidates_added"] += 1
                 routing_peer_map = {}
                 for bucket in discovery_dht.routing_table.buckets:
