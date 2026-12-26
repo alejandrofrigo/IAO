@@ -58,7 +58,7 @@ def _proof():
 
 
 def test_accepts_two_distinct_dual_signed_operator_control_keys():
-    result = verify_document(_proof())
+    result = verify_document(_proof(), now=1_800_000_200)
     assert result["result"] == "INDEPENDENT_SOURCE_LOSS_PROOF_VALID"
     assert result["recovered_plaintext_sha256"] == "d" * 64
     assert result["source_operator_control_key_id"] != result["replica_operator_control_key_id"]
@@ -79,7 +79,7 @@ def test_rejects_same_operator_control_key_attesting_both_peers():
         1_800_000_000,
     )
     with pytest.raises(ValueError, match="INDEPENDENT_OPERATOR_CONTROL_KEYS_REQUIRED"):
-        verify_document(proof)
+        verify_document(proof, now=1_800_000_200)
 
 
 def test_rejects_tampered_replica_attestation_binding():
