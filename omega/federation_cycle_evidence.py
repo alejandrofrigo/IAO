@@ -308,29 +308,46 @@ def evaluate_federation_cycle_evidence(
 
     reciprocal_peers = signed_receipt_peers & signed_message_peers & set(active) & admitted
 
-    accredited_peer_ids = sorted(persistent)
+    distinct_persistent_peer_ids = sorted(persistent)
     distinct_admitted_node_ids = {
         admitted_node_ids[peer_id]
         for peer_id in persistent
         if admitted_node_ids.get(peer_id)
     }
+    distinct_peer_quorum = (
+        len(distinct_persistent_peer_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
+        and len(distinct_admitted_node_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
+    )
+    # Distinct PeerIDs, node keys, and local registry rows prove distinct
+    # cryptographic node identities only. They do not prove distinct operators.
+    # No operator-control attestation protocol is currently consumed here.
+    accredited_peer_ids: list[str] = []
     gates = {
-        "independent_peer_quorum": {
-            "status": (
-                "PASS"
-                if len(accredited_peer_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
-                and len(distinct_admitted_node_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
-                else "BLOCKED"
-            ),
-            "accredited_peers": len(accredited_peer_ids),
+        "distinct_peer_quorum": {
+            "status": "PASS" if distinct_peer_quorum else "BLOCKED",
+            "observed_peers": len(distinct_persistent_peer_ids),
             "distinct_admitted_node_identities": len(distinct_admitted_node_ids),
             "required_minimum": MIN_INDEPENDENT_PEERS_PER_CYCLE,
+            "peer_ids": distinct_persistent_peer_ids,
             "reason": (
-                "TWO_OR_MORE_DISTINCT_ACTIVE_BILATERALLY_ADMITTED_PERSISTENT_PEERS"
-                if len(accredited_peer_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
-                and len(distinct_admitted_node_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
-                else "INSUFFICIENT_DISTINCT_ACTIVE_BILATERALLY_ADMITTED_PERSISTENT_PEERS"
+                "TWO_OR_MORE_DISTINCT_ACTIVE_BILATERALLY_ADMITTED_PERSISTENT_NODE_IDENTITIES"
+                if distinct_peer_quorum
+                else "INSUFFICIENT_DISTINCT_ACTIVE_BILATERALLY_ADMITTED_PERSISTENT_NODE_IDENTITIES"
             ),
+        },
+        "independent_operator_control": {
+            "status": "NOT_ATTESTED",
+            "verified_operator_control_keys": 0,
+            "required_minimum": MIN_INDEPENDENT_PEERS_PER_CYCLE,
+            "reason": "NO_VERIFIABLE_OPERATOR_CONTROL_ATTESTATION_EVIDENCE_IS_CONSUMED_BY_THIS_GATE",
+        },
+        "independent_peer_quorum": {
+            "status": "BLOCKED",
+            "accredited_peers": 0,
+            "candidate_peers_with_distinct_node_identities": len(distinct_persistent_peer_ids),
+            "distinct_admitted_node_identities": len(distinct_admitted_node_ids),
+            "required_minimum": MIN_INDEPENDENT_PEERS_PER_CYCLE,
+            "reason": "DISTINCT_NODE_IDENTITIES_DO_NOT_PROVE_DISTINCT_INDEPENDENT_OPERATORS",
         },
         "persistent_connections": {
             "status": "PASS" if persistent else "BLOCKED",
@@ -391,14 +408,16 @@ def evaluate_federation_cycle_evidence(
         "active_transport_connections": len(active),
         "bilaterally_admitted_peers": len(admitted),
         "persistent_registry_peers": len(persistent_registry_peers),
-        "accredited_independent_peer_count": len(accredited_peer_ids),
-        "accredited_independent_peer_ids": accredited_peer_ids,
+        "accredited_independent_peer_count": 0,
+        "accredited_independent_peer_ids": [],
+        "distinct_persistent_peer_count": len(distinct_persistent_peer_ids),
+        "distinct_persistent_peer_ids": distinct_persistent_peer_ids,
         "minimum_independent_peers_per_cycle": MIN_INDEPENDENT_PEERS_PER_CYCLE,
         "gates": gates,
         "missing_evidence": [name for name, item in gates.items() if item["status"] != "PASS"],
         "evidence_boundary": (
             "Only live connections, unexpired local admissions, cryptographically re-verified bilateral consent receipts, "
-            "atomic local independent-peer registry records matching the admitted PeerID/node identity/public key, "
+            "atomic local peer registry records matching the admitted PeerID/node identity/public key; these establish distinct node identities only, not distinct operators, "
             "receipts, persisted signed inbound application messages, remote replica receipts, and requester-verified signed recovery proofs "
             "count. A recovery proof binds an independently admitted responder, source peer, "
             "manifest, shard digest, nonce, signature, and returned bytes. An inbound message "
