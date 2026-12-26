@@ -68,3 +68,33 @@ def test_persistent_runtime_can_disable_all_local_admission(tmp_path):
     )
     assert result["status"] == "BLOCKED_LOCAL_ADMISSION_POLICY_REQUIRED"
     assert result["attempted"] == 0
+
+
+
+def test_candidate_batches_rotate_without_global_peer_ceiling():
+    from omega.sovereign_cycle_network import _candidate_batch
+
+    candidates = [{"peer_id": f"peer-{index}"} for index in range(11)]
+    first, cursor = _candidate_batch(candidates, 4, 0)
+    second, cursor = _candidate_batch(candidates, 4, cursor)
+    third, cursor = _candidate_batch(candidates, 4, cursor)
+
+    assert [item["peer_id"] for item in first] == [
+        "peer-0", "peer-1", "peer-2", "peer-3"
+    ]
+    assert [item["peer_id"] for item in second] == [
+        "peer-4", "peer-5", "peer-6", "peer-7"
+    ]
+    assert [item["peer_id"] for item in third] == [
+        "peer-8", "peer-9", "peer-10", "peer-0"
+    ]
+    assert cursor == 1
+
+
+def test_candidate_cursor_survives_process_restart(tmp_path):
+    from omega.sovereign_cycle_network import _read_cursor, _write_cursor
+
+    cursor_file = tmp_path / "federation" / "cycle-cursor.json"
+    cursor_file.parent.mkdir()
+    assert _write_cursor(cursor_file, 7) is True
+    assert _read_cursor(cursor_file) == 7
