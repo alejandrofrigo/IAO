@@ -5,7 +5,6 @@ import json
 from omega.federation_identity import load_or_create_key
 from omega.operator_control_identity import load_or_create_operator_control_key
 from tools.iao_sign_operator_attestation import main
-from omega.independent_source_loss_proof import verify_document
 
 
 def _args(state_dir, role, output):
