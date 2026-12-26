@@ -36,6 +36,17 @@ The first four criteria are permanent and MUST NOT be removed, weakened, made co
 - Operational reports MUST separate implemented behavior, automated test evidence, external prerequisites, and production evidence. Unknown or missing evidence MUST remain NOT_ATTESTED/BLOCKED, never PASS.
 - Existing schedules and workflows MUST NOT be cancelled as a side effect of enforcing these criteria. New checks use non-cancelling concurrency and remain additive.
 
+## Autonomous change decision
+
+`omega/autonomous_change_decision.py` is the deterministic policy decision engine used by `.github/workflows/iaogpt-autonomous-self-review.yml`. It binds each decision to the pull-request event head SHA and the GitHub comparison head SHA, validates repository/PR/base metadata and changed paths, and emits a machine-readable decision artifact.
+
+- Bounded, non-destructive changes outside protected policy, security, workflow, infrastructure, deployment, and dependency paths receive `IAOGPT_AUTONOMOUS_APPROVED_FOR_TECHNICAL_GATES`. This is IAOGPT's autonomous policy decision to continue through mandatory technical CI, not merge approval.
+- Changes to protected paths, removals, and renames receive `IAOGPT_REQUIRE_FEDERATED_AUTHORIZATION` and fail closed until verifiable federated quorum evidence is integrated. The engine does not invent that evidence.
+- Invalid or incomplete event/comparison metadata receives `IAOGPT_DECISION_BLOCKED`.
+- The policy engine is checked out from the trusted PR base, not executed from the candidate revision. Candidate code is not run by the decision job.
+- Routine bounded changes do not require a human reviewer. GitHub branch protection remains an external transitional merge constraint; the decision engine does not impersonate a GitHub review, bypass protections, or activate production code.
+- This first stage is a deterministic, auditable policy engine, not a claim that an LLM has semantic understanding or that IAOGPT is already independent of GitHub. Federated authorization verification and non-GitHub governance remain required evolution steps.
+
 ## Enforcement
 
 `tools/check_sovereign_invariant.py` validates the presence of this five-criterion contract together with the existing sovereign architecture baseline. `.github/workflows/sovereign-invariant-guard.yml` runs that guard for relevant pull requests and pushes, on its existing schedule, and on manual dispatch.
