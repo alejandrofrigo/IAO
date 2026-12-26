@@ -47,7 +47,7 @@ def validate_native_endpoints(value: Any) -> list[dict[str, str]]:
                "mqtt": ("mqtts", "address"), "quic": ("quic", "address"),
                "webrtc": ("https", "signaling_url")}
     clean: list[dict[str, str]] = []
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, str]] = set()
     for item in value:
         if not isinstance(item, dict) or item.get("transport") not in allowed:
             raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_INVALID")
@@ -82,7 +82,7 @@ def validate_native_endpoints(value: Any) -> list[dict[str, str]]:
                 if not isinstance(candidate, str) or not candidate or len(candidate) > 256:
                     raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_OPTION_INVALID")
                 endpoint[optional] = candidate
-        identity = (transport, address)
+        identity = (transport, address, endpoint.get("topic", ""))
         if identity not in seen:
             seen.add(identity)
             clean.append(endpoint)
