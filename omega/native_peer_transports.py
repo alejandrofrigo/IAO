@@ -186,13 +186,13 @@ class WebSocketPeerTransportAdapter(_SignedAdapter):
         return endpoint.get("transport") == "websocket" and isinstance(endpoint.get("address"), str)
 
     async def connect(self, endpoint: dict[str, Any]) -> _WebSocketChannel:
-        from trio_websocket import open_websocket_url
-
         parsed = urlsplit(endpoint["address"])
         if parsed.scheme not in {"wss", "ws"} or not parsed.hostname:
             raise ValueError("WEBSOCKET_PEER_URL_INVALID")
         if parsed.scheme == "ws" and not _is_loopback(parsed.hostname):
             raise ValueError("WEBSOCKET_INSECURE_REMOTE_ENDPOINT_BLOCKED")
+        from trio_websocket import open_websocket_url
+
         context = open_websocket_url(
             endpoint["address"], connect_timeout=min(
                 float(endpoint.get("timeout_seconds", DEFAULT_TIMEOUT)), 30.0,
