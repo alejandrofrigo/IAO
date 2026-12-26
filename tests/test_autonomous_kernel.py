@@ -44,6 +44,7 @@ def test_kernel_starts_and_recovers_before_worker(tmp_path):
     assert status["worker_running"] is True
     assert status["recovered_task_ids"] == ["task-recovered"]
     assert kernel.core.recovered == 1
+    assert kernel.core.state_dir == tmp_path
     kernel.stop()
 
 
