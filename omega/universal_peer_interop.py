@@ -289,9 +289,8 @@ class Libp2pInteropAdapter:
         remote_manifest = _verify_signed_manifest(
             response, remote_identity["public_key"],
             expected_sender=remote_peer, expected_recipient=local_peer,
+            expected_manifest_schema="IAOGPT_INTEROP_NEGOTIATION_V1",
         )
-        if remote_manifest.get("schema") != "IAOGPT_INTEROP_NEGOTIATION_V1":
-            raise ValueError("INTEROP_NEGOTIATION_SCHEMA_INVALID")
         agreed = negotiate_capabilities(
             local_manifest, remote_manifest.get("local", {})
         )
