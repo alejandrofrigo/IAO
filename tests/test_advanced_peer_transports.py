@@ -263,9 +263,16 @@ def test_mqtt_driver_performs_signed_exchange_with_real_local_broker():
 
     def on_message(client, _userdata, message):
         request = json.loads(message.payload)
-        response = _remote_reply(request, server_key=server_key, state=state)
-        response["correlation_id"] = request["correlation_id"]
-        client.publish(request["reply_to"], json.dumps(response), qos=1)
+        assert request.get("schema") == "IAOGPT_MQTT_REQUEST_V1"
+        response = _remote_reply(
+            request["document"], server_key=server_key, state=state,
+        )
+        envelope = {
+            "schema": "IAOGPT_MQTT_RESPONSE_V1",
+            "correlation_id": request["correlation_id"],
+            "document": response,
+        }
+        client.publish(request["reply_to"], json.dumps(envelope), qos=1)
 
     server_client.on_connect = on_connect
     server_client.on_message = on_message
