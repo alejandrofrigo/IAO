@@ -91,7 +91,9 @@ def _safe_brain_status(brain):
             "execution": "DISABLED",
         }
 from omega.federation_cycle_evidence import evaluate_federation_cycle_evidence  # noqa: E402
-from omega.federation_cycle_attestation import build_cycle_attestation  # noqa: E402
+from omega.federation_cycle_attestation import (  # noqa: E402
+    build_cycle_attestation, persist_cycle_evidence,
+)
 from omega.independent_peer_recovery import IndependentRecoveryProofStore  # noqa: E402
 from omega.independent_peer_recovery_transport import register_recovery_protocol  # noqa: E402
 from omega.independent_recovery_cycle import run_independent_recovery_cycle  # noqa: E402
@@ -233,6 +235,26 @@ def _write_report(state: Path, report: dict) -> None:
         os.fsync(handle.fileno())
     os.replace(temporary, path)
     os.chmod(path, 0o600)
+    try:
+        persist_cycle_evidence(report, state)
+        archive_error = path.parent / "cycle-evidence-archive-error.json"
+        if archive_error.is_file() and not archive_error.is_symlink():
+            archive_error.unlink()
+    except Exception as error:
+        # Archive failure is visible but must not terminate the live P2P loop.
+        archive_error = path.parent / "cycle-evidence-archive-error.json"
+        error_tmp = archive_error.with_suffix(".tmp")
+        with error_tmp.open("w", encoding="utf-8") as handle:
+            os.chmod(error_tmp, 0o600)
+            json.dump({
+                "cycle_id": report.get("cycle", {}).get("cycle_id"),
+                "error": f"{type(error).__name__}:{error}"[:160],
+            }, handle, sort_keys=True)
+            handle.write("\\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(error_tmp, archive_error)
+        os.chmod(archive_error, 0o600)
 
 
 def _rotating_handshake_batch(items, cursor: int, limit: int | None = None):
