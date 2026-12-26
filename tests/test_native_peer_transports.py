@@ -23,7 +23,7 @@ from omega.libp2p_federation import _hello, _verify_document
 from omega.native_peer_transports import (
     HTTPPeerTransportAdapter, WebSocketPeerTransportAdapter,
     MQTTPeerTransportAdapter, register_native_peer_transports,
-    _json_bytes, _json_value,
+    _json_bytes, _json_value, _ensure_public_peer_host,
 )
 from omega.advanced_peer_transports import register_advanced_peer_transports
 from omega.universal_peer_interop import PeerTransportRegistry, communicate_with_peer
@@ -213,3 +213,19 @@ def test_federation_registers_all_five_native_transport_drivers():
     assert set(registry.transport_ids) == {
         "http", "websocket", "mqtt", "quic", "webrtc",
     }
+
+
+def test_native_endpoint_dns_resolution_blocks_private_and_special_use_addresses(monkeypatch):
+    def private_resolution(*_args, **_kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.20.30.40", 443))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", private_resolution)
+
+    async def scenario():
+        with pytest.raises(ValueError, match="NATIVE_PEER_HOST_RESOLVES_NON_PUBLIC"):
+            await _ensure_public_peer_host("peer.example.org", 443)
+        await _ensure_public_peer_host("127.0.0.1", 443)
+
+    trio.run(scenario)
+
+
