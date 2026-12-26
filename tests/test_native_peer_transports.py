@@ -96,7 +96,7 @@ def test_http_driver_performs_signed_exchange_over_real_loopback_tcp():
                 registry=_client_registry(adapter), message={"type": "interop.hello"},
                 local_consent=True,
             )
-            assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"
+            assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED", result
             assert result["transport"] == "http"
             assert result["response"]["type"] == "iaogpt.interop.negotiated"
             assert result["member"] is False
@@ -141,7 +141,7 @@ def test_websocket_driver_performs_signed_exchange_over_real_loopback_socket():
                 registry=_client_registry(adapter), message={"type": "interop.hello"},
                 local_consent=True,
             )
-            assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"
+            assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED", result
             assert result["transport"] == "websocket"
             assert result["response"]["type"] == "iaogpt.interop.negotiated"
             assert result["member"] is False
