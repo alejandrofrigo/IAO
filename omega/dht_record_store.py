@@ -225,6 +225,9 @@ class DurableDHTRecordStore:
                 expires_at REAL NOT NULL, last_published_at REAL NOT NULL DEFAULT 0,
                 updated_at REAL NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_dht_records_expiry ON dht_records(expires_at)")
+            db.execute("""CREATE TABLE IF NOT EXISTS dht_cycle_cursors (
+                cursor_name TEXT PRIMARY KEY, cursor_value INTEGER NOT NULL,
+                updated_at REAL NOT NULL)""")
             db.commit()
         import os
         os.chmod(self.path, 0o600)
@@ -309,6 +312,24 @@ class DurableDHTRecordStore:
             )
             db.commit()
 
+    def get_cursor(self, name: str) -> int:
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_.-]{0,63}", name):
+            raise DHTRecordRejected("DHT_CURSOR_NAME_INVALID")
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT cursor_value FROM dht_cycle_cursors WHERE cursor_name=?", (name,)).fetchone()
+        return int(row[0]) if row else 0
+
+    def set_cursor(self, name: str, value: int, *, now: float | None = None) -> None:
+        if (not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_.-]{0,63}", name)
+                or isinstance(value, bool) or not isinstance(value, int) or value < 0):
+            raise DHTRecordRejected("DHT_CURSOR_VALUE_INVALID")
+        current = time.time() if now is None else float(now)
+        with closing(self._connect()) as db:
+            db.execute("""INSERT INTO dht_cycle_cursors(cursor_name,cursor_value,updated_at)
+                VALUES(?,?,?) ON CONFLICT(cursor_name) DO UPDATE SET
+                cursor_value=excluded.cursor_value,updated_at=excluded.updated_at""",
+                (name, value, current))
+            db.commit()
     def status(self, *, now: float | None = None) -> dict[str, Any]:
         current = time.time() if now is None else now
         with closing(self._connect()) as db:
