@@ -13,6 +13,7 @@ def test_standalone_peer_runtime_has_its_own_durable_lifecycle():
     assert "peer-state:/var/lib/iao" in compose
     assert "4001:4001/tcp" in compose
     assert "IAO_LIBP2P_CONSENT:-false" in compose
+    assert "IAO_LIBP2P_RELAY_HOP_OPT_IN:-false" in compose
     assert "IAO_EDGE_ADMISSION_ENABLED:-true" in compose
     assert "IAO_EDGE_REPLICATION_ENABLED:-true" in compose
     assert "IAO_EDGE_STORAGE_OFFER_BYTES:-0" in compose
