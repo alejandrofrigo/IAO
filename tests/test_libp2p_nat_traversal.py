@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import trio
+
 from omega.libp2p_nat_traversal import (
     NATTraversalRuntime,
     RELAY_DATA_BYTES,
@@ -33,14 +35,6 @@ def test_autonat_requires_two_distinct_peer_ids_and_has_no_sample_ceiling():
 
 
 def test_autonat_checks_with_two_distinct_connected_peers(monkeypatch):
-    import asyncio
-    from contextlib import nullcontext
-
-    monkeypatch.setitem(
-        __import__("sys").modules, "trio",
-        SimpleNamespace(fail_after=lambda _seconds: nullcontext()),
-    )
-
     class FakeAutoNAT:
         def __init__(self):
             self.queried = []
@@ -63,7 +57,7 @@ def test_autonat_checks_with_two_distinct_connected_peers(monkeypatch):
         dcutr=object(),
         allow_hop=False,
     )
-    status = asyncio.run(runtime.check_reachability(["peer-a", "peer-a", "peer-b"]))
+    status = trio.run(runtime.check_reachability, ["peer-a", "peer-a", "peer-b"])
     assert status == 1
     assert autonat.queried == ["peer-a", "peer-b"]
     assert runtime.last_checked == 2
@@ -102,7 +96,7 @@ def test_autonat_queries_every_distinct_peer_above_four_without_truncation(monke
         dcutr=object(),
         allow_hop=False,
     )
-    status = asyncio.run(runtime.check_reachability(peers))
+    status = trio.run(runtime.check_reachability, peers)
     assert status == 1
     assert autonat.queried == peers
     assert runtime.last_checked == len(peers)
@@ -134,7 +128,7 @@ def test_autonat_does_not_claim_reachability_from_one_peer(monkeypatch):
         dcutr=object(),
         allow_hop=False,
     )
-    status = asyncio.run(runtime.check_reachability(["peer-a", "peer-a"]))
+    status = trio.run(runtime.check_reachability, ["peer-a", "peer-a"])
     assert status == 0
     assert runtime.last_checked == 0
     assert runtime.last_check_error == "AUTONAT_NEEDS_TWO_DISTINCT_CONNECTED_PEERS"
