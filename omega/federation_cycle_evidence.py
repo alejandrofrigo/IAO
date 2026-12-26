@@ -245,7 +245,7 @@ def evaluate_federation_cycle_evidence(
             from omega.independent_source_loss_cycle import verify_source_loss_proof_inbox
 
             source_loss_proof_scan = verify_source_loss_proof_inbox(
-                source_loss_proof_inbox_path, max_documents=16,
+                source_loss_proof_inbox_path, max_documents=16, now=cycle_timestamp,
             )
             for proof in source_loss_proof_scan.get("proofs", []):
                 if not isinstance(proof, dict) or proof.get("status") != "VERIFIED":
