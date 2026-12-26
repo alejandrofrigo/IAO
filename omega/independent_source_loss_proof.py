@@ -225,6 +225,15 @@ def verify_document(document: Any, *, now: int | None = None) -> dict[str, Any]:
     replica_operator = _verify_attestation(replica_attestation, role="replica", binding=binding)
     if source_operator == replica_operator:
         _fail("INDEPENDENT_OPERATOR_CONTROL_KEYS_REQUIRED")
+    peer_public_keys = {
+        source_attestation["public_key"], replica_attestation["public_key"],
+    }
+    operator_public_keys = {
+        source_attestation["operator_public_key"],
+        replica_attestation["operator_public_key"],
+    }
+    if peer_public_keys & operator_public_keys:
+        _fail("OPERATOR_CONTROL_KEY_MUST_BE_DISTINCT_FROM_ALL_PEER_KEYS")
     if replica_attestation["observed_at"] > source_attestation["observed_at"]:
         _fail("REPLICA_RESTART_MUST_PRECEDE_SOURCE_RECOVERY")
     current = int(time.time()) if now is None else int(now)
