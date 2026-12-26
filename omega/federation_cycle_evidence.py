@@ -372,12 +372,17 @@ def evaluate_federation_cycle_evidence(
         len(distinct_persistent_peer_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
         and len(distinct_admitted_node_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
     )
-    # Distinct PeerIDs and node keys are only candidate node identities.
-    # Accreditation additionally requires two separately signed operator-control
-    # keys bound to the admitted PeerIDs and their current application public keys.
+    # The operator-control proof must bind the exact two peers being accredited,
+    # not merely any two other peers present in the registry.
+    active_operator_control_pairs = []
+    for proof in verified_source_loss_proofs:
+        pair = sorted([proof["source_peer_id"], proof["replica_peer_id"]])
+        if set(pair).issubset(persistent):
+            active_operator_control_pairs.append(pair)
+    operator_control_pair_active = bool(active_operator_control_pairs)
     accredited_peer_ids = (
-        distinct_persistent_peer_ids
-        if distinct_peer_quorum and operator_control_pass else []
+        active_operator_control_pairs[0]
+        if distinct_peer_quorum and operator_control_pair_active else []
     )
     gates = {
         "distinct_peer_quorum": {
@@ -407,15 +412,15 @@ def evaluate_federation_cycle_evidence(
             ),
         },
         "independent_peer_quorum": {
-            "status": "PASS" if distinct_peer_quorum and operator_control_pass else "BLOCKED",
+            "status": "PASS" if distinct_peer_quorum and operator_control_pair_active else "BLOCKED",
             "accredited_peers": len(accredited_peer_ids),
             "candidate_peers_with_distinct_node_identities": len(distinct_persistent_peer_ids),
             "distinct_admitted_node_identities": len(distinct_admitted_node_ids),
             "required_minimum": MIN_INDEPENDENT_PEERS_PER_CYCLE,
             "reason": (
-                "TWO_PERSISTENT_PEERS_WITH_DISTINCT_VERIFIED_OPERATOR_CONTROL_KEYS"
-                if distinct_peer_quorum and operator_control_pass
-                else "DISTINCT_NODE_QUORUM_OR_OPERATOR_CONTROL_PROOF_MISSING"
+                "TWO_ACTIVE_PERSISTENT_PEERS_BOUND_TO_DISTINCT_VERIFIED_OPERATOR_CONTROL_KEYS"
+                if distinct_peer_quorum and operator_control_pair_active
+                else "DISTINCT_NODE_QUORUM_OR_MATCHING_ACTIVE_OPERATOR_CONTROL_PAIR_MISSING"
             ),
         },
         "persistent_connections": {
@@ -484,6 +489,7 @@ def evaluate_federation_cycle_evidence(
         "distinct_persistent_peer_count": len(distinct_persistent_peer_ids),
         "distinct_persistent_peer_ids": distinct_persistent_peer_ids,
         "verified_source_loss_proof_count": len(verified_source_loss_proofs),
+        "active_operator_control_peer_pairs": active_operator_control_pairs,
         "operator_control_identity_scope": "DISTINCT_CRYPTOGRAPHIC_CONTROL_KEYS_NOT_HUMAN_IDENTITY_UNIQUENESS",
         "source_loss_proof_scan": source_loss_proof_scan,
         "minimum_independent_peers_per_cycle": MIN_INDEPENDENT_PEERS_PER_CYCLE,
