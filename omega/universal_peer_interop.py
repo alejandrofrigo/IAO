@@ -154,22 +154,35 @@ async def communicate_with_peer(
             channel = None
             try:
                 with trio.fail_after(timeout_seconds):
-                    channel = await registration.adapter.connect(endpoint)
-                    identity = await registration.adapter.authenticate(
-                        channel, expected_peer_id=peer_id
-                    )
-                    if (
-                        not isinstance(identity, dict)
-                        or identity.get("authenticated") is not True
-                        or not isinstance(identity.get("peer_id"), str)
-                        or (peer_id is not None and identity["peer_id"] != peer_id)
-                    ):
-                        raise ValueError("PEER_IDENTITY_NOT_AUTHENTICATED")
-                    response = await registration.adapter.exchange(
-                        channel, {**message, "_authenticated_identity": identity}
-                    )
-                    if not isinstance(response, dict):
-                        raise ValueError("PEER_PROTOCOL_RESPONSE_INVALID")
+                    try:
+                        channel = await registration.adapter.connect(endpoint)
+                        identity = await registration.adapter.authenticate(
+                            channel, expected_peer_id=peer_id
+                        )
+                        if (
+                            not isinstance(identity, dict)
+                            or identity.get("authenticated") is not True
+                            or not isinstance(identity.get("peer_id"), str)
+                            or (peer_id is not None and identity["peer_id"] != peer_id)
+                        ):
+                            raise ValueError("PEER_IDENTITY_NOT_AUTHENTICATED")
+                        response = await registration.adapter.exchange(
+                            channel, {**message, "_authenticated_identity": identity}
+                        )
+                        if not isinstance(response, dict):
+                            raise ValueError("PEER_PROTOCOL_RESPONSE_INVALID")
+                    finally:
+                        if channel is not None:
+                            try:
+                                # Some Trio transports (notably WebSocket) own
+                                # cancel scopes from connect(); close them in the
+                                # same outer scope and shield cleanup from timeout
+                                # cancellation so Trio's scope stack stays valid.
+                                with trio.CancelScope(shield=True):
+                                    await registration.adapter.close(channel)
+                            except Exception:
+                                pass
+                            channel = None
                 attempts.append({
                     "transport": registration.transport_id,
                     "endpoint": endpoint.get("address") or endpoint.get("signaling_url"),
@@ -203,12 +216,6 @@ async def communicate_with_peer(
                         )
                     )[:160],
                 })
-            finally:
-                if channel is not None:
-                    try:
-                        await registration.adapter.close(channel)
-                    except Exception:
-                        pass
         if len(attempts) >= max_attempts:
             break
 
