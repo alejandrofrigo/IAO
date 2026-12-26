@@ -131,6 +131,7 @@ def evaluate_federation_cycle_evidence(
     signed_receipt_count = 0
     if ledger.is_file():
         with sqlite3.connect(ledger) as db:
+            db.row_factory = sqlite3.Row
             db.execute(
                 """CREATE TABLE IF NOT EXISTS connection_observations (
                     peer_id TEXT NOT NULL, observed_at INTEGER NOT NULL,
