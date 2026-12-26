@@ -933,6 +933,33 @@ async def _run():
                             )
                 except Exception:
                     pass
+                native_endpoint_candidates = []
+                native_endpoint_discovery_error = None
+                try:
+                    active_record_count = record_store.status()["active_records"]
+                    signed_peer_records = []
+                    for record_offset in range(0, active_record_count, 256):
+                        signed_peer_records.extend(record_store.pending_republication(
+                            force=True, limit=256, offset=record_offset,
+                        ))
+                    native_endpoint_candidates = extract_native_endpoint_candidates(
+                        signed_peer_records,
+                    )
+                except Exception as native_discovery_error:
+                    native_endpoint_discovery_error = (
+                        f"{type(native_discovery_error).__name__}:{native_discovery_error}"
+                    )[:160]
+                onion_feed_result["native_endpoint_discovery"] = {
+                    "signed_records_scanned": active_record_count if native_endpoint_discovery_error is None else 0,
+                    "candidates_with_native_endpoints": len(native_endpoint_candidates),
+                    "status": (
+                        "SIGNED_RECORDS_SCANNED"
+                        if native_endpoint_discovery_error is None
+                        else "SIGNED_RECORD_SCAN_FAILED"
+                    ),
+                    "error": native_endpoint_discovery_error,
+                    "membership_granted_by_discovery": False,
+                }
                 onion_dial_candidates = 0
                 onion_tunnel_multiaddrs: set[str] = set()
                 onion_tunnel_by_peer: dict[str, str] = {}
@@ -1461,6 +1488,69 @@ async def _run():
                         consent=bool(CONSENT or BASIC_AUTO_ADMIT),
                         limit=4,
                     )
+
+                native_endpoint_exchange_results = []
+                native_endpoint_exchange_attempted = 0
+                native_endpoint_exchange_verified = 0
+                native_endpoint_exchange_failed = 0
+                if CONSENT or BASIC_AUTO_ADMIT:
+                    native_batch, native_endpoint_cursor = _rotating_handshake_batch(
+                        [
+                            (candidate["peer_id"], candidate)
+                            for candidate in native_endpoint_candidates
+                            if candidate.get("peer_id") != str(host.get_id())
+                        ],
+                        native_endpoint_cursor,
+                        limit=4,
+                    )
+                    for peer_text, candidate in native_batch:
+                        native_endpoint_exchange_attempted += 1
+                        try:
+                            outcome = await communicate_with_peer(
+                                {
+                                    "peer_id": peer_text,
+                                    "endpoints": candidate["endpoints"],
+                                },
+                                registry=peer_transport_registry,
+                                message={"type": "interop.hello"},
+                                local_consent=bool(CONSENT or BASIC_AUTO_ADMIT),
+                                max_attempts=5,
+                                timeout_seconds=15,
+                            )
+                            response = outcome.get("response", {})
+                            if (
+                                outcome.get("status") != "AUTHENTICATED_EXCHANGE_VERIFIED"
+                                or not isinstance(response, dict)
+                                or response.get("type") != "iaogpt.interop.negotiated"
+                            ):
+                                raise ValueError("NATIVE_ENDPOINT_EXCHANGE_NOT_VERIFIED")
+                            native_endpoint_exchange_verified += 1
+                            native_endpoint_exchange_results.append({
+                                "peer_id": peer_text,
+                                "status": "SIGNED_NATIVE_INTEROP_VERIFIED",
+                                "transport": outcome.get("transport"),
+                                "member": False,
+                            })
+                        except Exception as native_exchange_error:
+                            native_endpoint_exchange_failed += 1
+                            native_endpoint_exchange_results.append({
+                                "peer_id": peer_text,
+                                "status": "FAILED",
+                                "reason": (
+                                    f"{type(native_exchange_error).__name__}:{native_exchange_error}"
+                                )[:160],
+                                "member": False,
+                            })
+                else:
+                    native_endpoint_exchange_results = []
+                native_endpoint_interop_cycle = {
+                    "attempted": native_endpoint_exchange_attempted,
+                    "verified": native_endpoint_exchange_verified,
+                    "failed": native_endpoint_exchange_failed,
+                    "candidates_available": len(native_endpoint_candidates),
+                    "results": native_endpoint_exchange_results,
+                    "membership_granted_by_exchange": False,
+                }
 
                 # Execute only the fixed, read-only status capability on peers
                 # that explicitly advertised it in their signed admission offer.
@@ -2031,7 +2121,10 @@ async def _run():
                             transport for transport in peer_transport_registry.transport_ids
                             if transport != "libp2p"
                         ],
-                        "native_endpoint_discovery_status": "SIGNED_ENDPOINT_ADVERTISEMENTS_NOT_YET_INTEGRATED",
+                        "native_endpoint_discovery_status": (
+                            "SIGNED_RECORD_GOSSIP_AND_OUTBOUND_EXCHANGE_ATTEMPTED"
+                        ),
+                        "native_endpoint_interop": native_endpoint_interop_cycle,
                         "network_negotiation_attempted_this_cycle": interoperability_cycle["attempted"],
                         "network_negotiation_verified_this_cycle": interoperability_cycle["verified"],
                         "network_negotiation_failed_this_cycle": interoperability_cycle["failed"],
