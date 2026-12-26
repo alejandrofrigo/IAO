@@ -15,10 +15,52 @@ from pathlib import Path
 from typing import Any
 
 from omega.libp2p_discovery import DEFAULT_BOOTSTRAP_PEER_IDS
+from omega.elastic_capacity import handshake_capacity
 
 
 def _enabled(value: str | None) -> bool:
     return isinstance(value, str) and value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _candidate_batch(candidates: list[dict[str, str]], capacity: int,
+                     cursor: int) -> tuple[list[dict[str, str]], int]:
+    """Rotate a resource-bounded batch without imposing a federation-wide cap."""
+    if not candidates or capacity <= 0:
+        return [], 0
+    start = cursor % len(candidates)
+    batch = (candidates[start:] + candidates[:start])[:capacity]
+    return batch, (start + len(batch)) % len(candidates)
+
+
+def _read_cursor(path: Path) -> int:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
+        return 0
+    try:
+        value = __import__("json").loads(path.read_text(encoding="utf-8"))
+        cursor = value.get("cursor") if isinstance(value, dict) else None
+        return cursor if isinstance(cursor, int) and not isinstance(cursor, bool) and cursor >= 0 else 0
+    except (OSError, UnicodeError, ValueError):
+        return 0
+
+
+def _write_cursor(path: Path, cursor: int) -> bool:
+    temporary = path.with_suffix(".tmp")
+    try:
+        with temporary.open("w", encoding="utf-8") as handle:
+            os.chmod(temporary, 0o600)
+            __import__("json").dump({"cursor": cursor}, handle, sort_keys=True)
+            handle.write("\\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
+        return True
+    except OSError:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
 
 
 def execute_network_stage(
@@ -103,6 +145,15 @@ def execute_network_stage(
             "source_loss_recovery_verified": False,
         }
 
+    app_state = state / "federation"
+    app_state.mkdir(parents=True, exist_ok=True)
+    candidates.sort(key=lambda item: item["peer_id"])
+    candidate_capacity = max(1, handshake_capacity())
+    cursor_path = app_state / "sovereign-cycle-network-cursor.json"
+    cursor = _read_cursor(cursor_path)
+    candidates, next_cursor = _candidate_batch(candidates, candidate_capacity, cursor)
+    candidates_deferred = max(0, len(seen) - len(candidates))
+
     try:
         import trio
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -115,7 +166,6 @@ def execute_network_stage(
         from omega.libp2p_discovery import _load_or_create_identity
         from omega.sovereign_peer_cycle import SovereignPeerLedger
         from omega.sovereign_libp2p_transport import send_signed_application_message
-        from omega.elastic_capacity import handshake_capacity
         from libp2p.tools.utils import info_from_p2p_addr
     except Exception as exc:
         return {
@@ -128,14 +178,8 @@ def execute_network_stage(
             "source_loss_recovery_verified": False,
         }
 
-    # No federation-wide peer ceiling exists. Bound only this cycle's work by
-    # the local node's CPU/memory budget; later cycles continue with other peers.
-    candidate_capacity = max(1, handshake_capacity())
-    candidates = candidates[:candidate_capacity]
-    p2p_state = state / "federation" / "libp2p"
-    app_state = state / "federation"
-    p2p_state.mkdir(parents=True, exist_ok=True)
-    app_state.mkdir(parents=True, exist_ok=True)
+    # The cursor survives process restarts. A local per-cycle work budget never
+    # becomes a federation-wide peer-count ceiling.
     identity_path = p2p_state / "peer-identity.key"
     key_pair = _load_or_create_identity(
         identity_path, create_identity_from_seed, load_identity, save_identity,
@@ -203,18 +247,24 @@ def execute_network_stage(
     try:
         result = trio.run(exchange)
     except Exception as exc:
+        cursor_persisted = _write_cursor(cursor_path, next_cursor)
         return {
             "status": "PARTIAL_OR_BLOCKED",
             "reason": type(exc).__name__,
             "attempted": len(candidates),
+            "candidates_deferred": candidates_deferred,
+            "candidate_cursor_persisted": cursor_persisted,
             "admitted": 0,
             "encrypted_probe_receipts": 0,
             "durable_replication_verified": False,
             "source_loss_recovery_verified": False,
         }
+    cursor_persisted = _write_cursor(cursor_path, next_cursor)
     return {
         "status": "SIGNED_ENCRYPTED_PROBE_EXCHANGED" if result["receipts"] else "NO_PEER_ADMITTED",
         "attempted": len(candidates),
+        "candidates_deferred": candidates_deferred,
+        "candidate_cursor_persisted": cursor_persisted,
         "candidate_capacity": candidate_capacity,
         "membership_tier": "BASIC_MESSAGE_ONLY",
         "admission_policy": "BILATERAL_SIGNED_BASIC" if basic_auto_admit else "LOCAL_CONSENT",
