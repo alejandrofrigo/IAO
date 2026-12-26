@@ -91,6 +91,7 @@ def _safe_brain_status(brain):
             "execution": "DISABLED",
         }
 from omega.federation_cycle_evidence import evaluate_federation_cycle_evidence  # noqa: E402
+from omega.federation_cycle_attestation import build_cycle_attestation  # noqa: E402
 from omega.independent_peer_recovery import IndependentRecoveryProofStore  # noqa: E402
 from omega.independent_peer_recovery_transport import register_recovery_protocol  # noqa: E402
 from omega.independent_recovery_cycle import run_independent_recovery_cycle  # noqa: E402
@@ -1001,6 +1002,7 @@ async def _run():
                 new_member_peer_ids_this_cycle = []
                 sovereign_admissions_completed = 0
                 bilateral_admission_failures_this_cycle = 0
+                admission_attempted_this_cycle = 0
                 remote_capabilities_accepted_this_cycle: dict[str, int] = {}
                 local_capabilities_accepted_by_remote_this_cycle: dict[str, int] = {}
                 cycle_verified = 0
@@ -1096,6 +1098,7 @@ async def _run():
                             "agreed": compatibility_preflight.get("agreed", {}),
                             "reason": compatibility_preflight.get("reason"),
                         })
+                    admission_attempted_this_cycle += 1
                     try:
                         # The bilateral admission handshake below already binds
                         # the live libp2p transport identity to the Ed25519 application
@@ -1975,6 +1978,8 @@ async def _run():
                         "queue": evidence_inbox.status(),
                         "attempts_claimed_this_cycle": len(claimed_evidence),
                         "local_consent_gate": bool(CONSENT),
+                        "basic_auto_admission_enabled": bool(BASIC_AUTO_ADMIT),
+                        "basic_membership_scope": "SIGNED_BILATERAL_CONSENT_AND_FEDERATION_MESSAGE_ONLY",
                     },
                     "epistemic_engine": _safe_epistemic_status(epistemic_engine),
                     "sovereign_digital_brain": _safe_brain_status(digital_brain),
@@ -1997,7 +2002,8 @@ async def _run():
                     "peers": list(verified.values())[-peer_budget:],
                     "unverified": failed,
                     "local_consent_enabled": CONSENT,
-                    "automatic_enrollment": bool(CONSENT),
+                    "automatic_enrollment": bool(BASIC_AUTO_ADMIT),
+                    "automatic_enrollment_policy": "BASIC_AUTO_ADMIT_REQUIRES_REMOTE_SIGNED_CONSENT_AND_FRESH_CHALLENGE",
                     "nat_traversal": (
                         {
                             **nat_traversal.report(),
@@ -2033,11 +2039,13 @@ async def _run():
                         "membership_granted": False,
                     },
                     "automatic_bilateral_admission": {
-                        "enabled": bool(CONSENT),
-                        "policy": "SIGNED_BILATERAL_CONSENT_AND_SHARED_CAPABILITY_SCOPE",
+                        "enabled": bool(BASIC_AUTO_ADMIT or CONSENT),
+                        "basic_auto_admit_enabled": bool(BASIC_AUTO_ADMIT),
+                        "privileged_capabilities_require_separate_local_and_remote_consent": True,
+                        "policy": "BASIC_AUTO_ADMIT_WITH_REMOTE_SIGNED_CONSENT_AND_FRESH_CHALLENGE",
                         "success_metric": "NEW_FEDERATION_MEMBERS_ADMITTED",
                         "cycle_id": cycle_id,
-                        "admission_attempted_this_cycle": len(claimed_evidence),
+                        "admission_attempted_this_cycle": admission_attempted_this_cycle,
                         "new_members_admitted_this_cycle": new_members_admitted_this_cycle,
                         "existing_members_refreshed_this_cycle": existing_members_refreshed_this_cycle,
                         "new_member_peer_ids_this_cycle": sorted(set(new_member_peer_ids_this_cycle)),
@@ -2104,6 +2112,16 @@ async def _run():
                     "remote_code_execution": False,
                 }
                 report["federation_mesh_cycle"] = build_federation_mesh_cycle(report)
+                try:
+                    report["cycle_attestation"] = build_cycle_attestation(
+                        report, app_key, peer_id=str(host.get_id()),
+                    )
+                    report["cycle_attestation_status"] = "SIGNED_LOCAL_NODE_REPORT"
+                except Exception as attestation_error:
+                    report["cycle_attestation_status"] = "FAILED"
+                    report["cycle_attestation_error"] = (
+                        f"{type(attestation_error).__name__}:{attestation_error}"[:160]
+                    )
                 _write_report(state_root, report)
                 for _ in range(INTERVAL):
                     if STOP:
