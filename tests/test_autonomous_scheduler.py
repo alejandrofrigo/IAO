@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from omega.autonomous_core import AutonomousCore
-from tools.iao_autonomous_worker import schedule_due_tasks
+from omega.autonomous_scheduler import schedule_due_tasks
 
 
 def test_scheduler_creates_initial_read_only_tasks(tmp_path):
