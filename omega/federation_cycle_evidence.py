@@ -12,6 +12,9 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 ACK_DOMAIN = b"IAOGPT_REPLICATION_E2E_ACK_V1\x00"
+ADMISSION_RECEIPT_DOMAIN = bytes.fromhex(
+    "49414f4750545f534f5645524549474e5f41444d495353494f4e5f524543454950545f56315c783030"
+)
 MIN_INDEPENDENT_PEERS_PER_CYCLE = 2
 
 
