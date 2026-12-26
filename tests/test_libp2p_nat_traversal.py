@@ -78,7 +78,7 @@ def test_autonat_queries_every_distinct_peer_above_four_without_truncation(monke
             self.queried = list(peer_ids)
             return 1
 
-    peers = ["peer-" + str(index) for index in range(9)]
+    peers = ["peer-" + str(index) for index in range(257)]
     autonat = FakeAutoNAT()
     runtime = NATTraversalRuntime(
         autonat=autonat,
