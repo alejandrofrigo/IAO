@@ -12,6 +12,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 ACK_DOMAIN = b"IAOGPT_REPLICATION_E2E_ACK_V1\x00"
+MIN_INDEPENDENT_PEERS_PER_CYCLE = 2
 
 
 def _verify_persisted_ack(
@@ -77,6 +78,7 @@ def evaluate_federation_cycle_evidence(
     admission_local_peer_ids: dict[str, set[str]] = {}
     receipt_peers: set[str] = set()
     persistent: set[str] = set()
+    admitted_node_ids: dict[str, str] = {}
     recovery_proofs = 0
     signed_message_peers: set[str] = set()
     signed_message_count = 0
@@ -214,7 +216,30 @@ def evaluate_federation_cycle_evidence(
 
     reciprocal_peers = signed_receipt_peers & signed_message_peers & set(active) & admitted
 
+    accredited_peer_ids = sorted(persistent)
+    distinct_admitted_node_ids = {
+        admitted_node_ids[peer_id]
+        for peer_id in persistent
+        if admitted_node_ids.get(peer_id)
+    }
     gates = {
+        "independent_peer_quorum": {
+            "status": (
+                "PASS"
+                if len(accredited_peer_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
+                and len(distinct_admitted_node_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
+                else "BLOCKED"
+            ),
+            "accredited_peers": len(accredited_peer_ids),
+            "distinct_admitted_node_identities": len(distinct_admitted_node_ids),
+            "required_minimum": MIN_INDEPENDENT_PEERS_PER_CYCLE,
+            "reason": (
+                "TWO_OR_MORE_DISTINCT_ACTIVE_BILATERALLY_ADMITTED_PERSISTENT_PEERS"
+                if len(accredited_peer_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
+                and len(distinct_admitted_node_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
+                else "INSUFFICIENT_DISTINCT_ACTIVE_BILATERALLY_ADMITTED_PERSISTENT_PEERS"
+            ),
+        },
         "persistent_connections": {
             "status": "PASS" if persistent else "BLOCKED",
             "verified_peers": len(persistent),
@@ -273,6 +298,9 @@ def evaluate_federation_cycle_evidence(
         "discovery_is_membership": False,
         "active_transport_connections": len(active),
         "bilaterally_admitted_peers": len(admitted),
+        "accredited_independent_peer_count": len(accredited_peer_ids),
+        "accredited_independent_peer_ids": accredited_peer_ids,
+        "minimum_independent_peers_per_cycle": MIN_INDEPENDENT_PEERS_PER_CYCLE,
         "gates": gates,
         "missing_evidence": [name for name, item in gates.items() if item["status"] != "PASS"],
         "evidence_boundary": (
