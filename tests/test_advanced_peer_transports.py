@@ -231,7 +231,7 @@ def test_webrtc_driver_performs_signed_exchange_over_real_loopback_datachannel()
 
 @pytest.mark.skipif(shutil.which("mosquitto") is None, reason="mosquitto broker is not installed")
 def test_mqtt_driver_performs_signed_exchange_with_real_local_broker():
-    import paho.mqtt.client as mqtt
+    mqtt = pytest.importorskip("paho.mqtt.client")
 
     port = _free_tcp_port()
     broker = subprocess.Popen(
