@@ -86,9 +86,9 @@ def test_candidate_batches_rotate_without_global_peer_ceiling():
         "peer-4", "peer-5", "peer-6", "peer-7"
     ]
     assert [item["peer_id"] for item in third] == [
-        "peer-8", "peer-9", "peer-10", "peer-0"
+        "peer-8", "peer-9", "peer-10"
     ]
-    assert cursor == 1
+    assert cursor == 0
 
 
 def test_candidate_cursor_survives_process_restart(tmp_path):
