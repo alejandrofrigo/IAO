@@ -1238,21 +1238,6 @@ async def _run():
                             # Profiling is auxiliary and must never interrupt
                             # admission, messaging, replication, or later cycles.
                             pass
-                        sovereign_admissions_completed += 1
-                        if peer_text in admitted_at_cycle_start:
-                            existing_members_refreshed_this_cycle += 1
-                        else:
-                            new_members_admitted_this_cycle += 1
-                            new_member_peer_ids_this_cycle.append(peer_text)
-                            admitted_at_cycle_start.add(peer_text)
-                        for capability in admission.get("remote_capabilities_accepted", []):
-                            remote_capabilities_accepted_this_cycle[capability] = (
-                                remote_capabilities_accepted_this_cycle.get(capability, 0) + 1
-                            )
-                        for capability in admission.get("local_capabilities_accepted_by_remote", []):
-                            local_capabilities_accepted_by_remote_this_cycle[capability] = (
-                                local_capabilities_accepted_by_remote_this_cycle.get(capability, 0) + 1
-                            )
                         # Promote only peers that additionally advertise and
                         # answer the shared IAOGPT DHT protocol. Android clients
                         # may remain DHT clients while still using this peer's
@@ -1310,6 +1295,36 @@ async def _run():
                         except Exception as registry_error:
                             persistent_peer_registry_error = (
                                 f"{type(registry_error).__name__}:{registry_error}"[:160]
+                            )
+                            # A bilateral handshake without a durable local
+                            # registry commit is authenticated, but NOT a
+                            # persistent independent member. Keep it retryable.
+                            verified.pop(peer_text, None)
+                            evidence_inbox.complete(
+                                peer_text, verified=False,
+                                reason="LOCAL_PERSISTENT_PEER_REGISTRY_WRITE_FAILED",
+                            )
+                            failed[peer_text] = {
+                                "status": "AUTHENTICATED_NOT_PERSISTENT",
+                                "reason": "LOCAL_PERSISTENT_PEER_REGISTRY_WRITE_FAILED",
+                                "last_attempt": _now(),
+                            }
+                            cycle_failed += 1
+                            continue
+                        sovereign_admissions_completed += 1
+                        if peer_text in admitted_at_cycle_start:
+                            existing_members_refreshed_this_cycle += 1
+                        else:
+                            new_members_admitted_this_cycle += 1
+                            new_member_peer_ids_this_cycle.append(peer_text)
+                            admitted_at_cycle_start.add(peer_text)
+                        for capability in admission.get("remote_capabilities_accepted", []):
+                            remote_capabilities_accepted_this_cycle[capability] = (
+                                remote_capabilities_accepted_this_cycle.get(capability, 0) + 1
+                            )
+                        for capability in admission.get("local_capabilities_accepted_by_remote", []):
+                            local_capabilities_accepted_by_remote_this_cycle[capability] = (
+                                local_capabilities_accepted_by_remote_this_cycle.get(capability, 0) + 1
                             )
                         # Record the authenticated bilateral admission as a local
                         # epistemic observation. This does not grant new capabilities.
@@ -2077,6 +2092,7 @@ async def _run():
                         replication_registry.db_path if replication_registry is not None else None
                     ),
                     replication_journal_db_path=replication_journal.path,
+                    persistent_peer_registry_path=p2p_state / "independent-peers.json",
                     connected_peer_ids=connected_peer_ids,
                     cycle_timestamp=int(time.time()),
                 )
@@ -2095,13 +2111,22 @@ async def _run():
                     },
                     "cycle": {
                         "cycle_id": cycle_id,
-                        "success_metric": "NEW_FEDERATION_MEMBERS_ADMITTED",
+                        "success_metric": "TWO_DISTINCT_PERSISTENT_BILATERALLY_ADMITTED_PEER_IDENTITIES",
                         "new_members_admitted": new_members_admitted_this_cycle,
                         "existing_members_refreshed": existing_members_refreshed_this_cycle,
-                        "successful": new_members_admitted_this_cycle > 0,
+                        "independent_peer_accreditation": {
+                            "status": cycle_evidence["gates"]["independent_peer_quorum"]["status"],
+                            "accredited_peer_count": cycle_evidence["accredited_independent_peer_count"],
+                            "accredited_peer_ids": cycle_evidence["accredited_independent_peer_ids"],
+                            "required_minimum": cycle_evidence["minimum_independent_peers_per_cycle"],
+                            "distinct_admitted_node_identities": cycle_evidence["gates"]["independent_peer_quorum"]["distinct_admitted_node_identities"],
+                            "reason": cycle_evidence["gates"]["independent_peer_quorum"]["reason"],
+                        },
+                        "successful": cycle_evidence["gates"]["independent_peer_quorum"]["status"] == "PASS",
                         "status": (
-                            "NEW_MEMBERS_ADMITTED" if new_members_admitted_this_cycle > 0
-                            else "NO_NEW_MEMBERS_ADMITTED"
+                            "INDEPENDENT_PEER_QUORUM_ACCREDITED"
+                            if cycle_evidence["gates"]["independent_peer_quorum"]["status"] == "PASS"
+                            else "INDEPENDENT_PEER_QUORUM_NOT_ACREDITED"
                         ),
                         "new_member_peer_ids": sorted(set(new_member_peer_ids_this_cycle)),
                     },
@@ -2389,6 +2414,17 @@ async def _run():
                     "replication_jobs_completed_this_cycle": replication_completed,
                     "replication_jobs_degraded_this_cycle": replication_degraded,
                     "cycle_evidence_gate": cycle_evidence,
+                    "independent_peer_accreditation": {
+                        "status": cycle_evidence["gates"]["independent_peer_quorum"]["status"],
+                        "accredited_peer_count": cycle_evidence["accredited_independent_peer_count"],
+                        "accredited_peer_ids": cycle_evidence["accredited_independent_peer_ids"],
+                        "required_minimum": cycle_evidence["minimum_independent_peers_per_cycle"],
+                        "distinct_admitted_node_identities": cycle_evidence["gates"]["independent_peer_quorum"]["distinct_admitted_node_identities"],
+                        "reason": cycle_evidence["gates"]["independent_peer_quorum"]["reason"],
+                        "cycle_timestamp": cycle_evidence["cycle_timestamp"],
+                        "discovery_counts_as_admission": False,
+                        "ephemeral_runner_counts_as_persistent_peer": False,
+                    },
                     "open_p2p_capability_contract": build_network_capability_contract({
                         "dht_peers_discovered": len(discovered),
                         "protocol_verified_peers": len(verified),

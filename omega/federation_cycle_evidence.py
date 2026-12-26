@@ -12,6 +12,10 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 ACK_DOMAIN = b"IAOGPT_REPLICATION_E2E_ACK_V1\x00"
+ADMISSION_RECEIPT_DOMAIN = bytes.fromhex(
+    "49414f4750545f534f5645524549474e5f41444d495353494f4e5f524543454950545f56315c783030"
+)
+MIN_INDEPENDENT_PEERS_PER_CYCLE = 2
 
 
 def _verify_persisted_ack(
@@ -61,6 +65,51 @@ def _verify_persisted_ack(
         return False
 
 
+def _verify_admission_receipt(
+    row: sqlite3.Row,
+    *,
+    peer_id: str,
+    public_key_hex: str,
+    local_peer_id: str,
+    cycle_timestamp: int,
+) -> bool:
+    """Re-verify the remote Ed25519 consent receipt instead of trusting its DB row."""
+    try:
+        receipt = json.loads(row["receipt_json"])
+        if not isinstance(receipt, dict):
+            return False
+        signature = receipt.get("signature")
+        body = {key: value for key, value in receipt.items() if key != "signature"}
+        timestamp = body.get("timestamp")
+        recorded_at = int(row["recorded_at"])
+        if (
+            not isinstance(signature, str)
+            or body.get("type") != "sovereign.admission.receipt"
+            or body.get("local_peer_id") != peer_id
+            or body.get("remote_peer_id") != local_peer_id
+            or body.get("status") != "ADMITTED_SCOPED"
+            or not isinstance(timestamp, int)
+            or isinstance(timestamp, bool)
+            or abs(timestamp - recorded_at) > 180
+            or timestamp > cycle_timestamp + 180
+            or timestamp < cycle_timestamp - 7 * 24 * 60 * 60
+            or not isinstance(body.get("nonce"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])
+            or body.get("nonce") != row["nonce"]
+        ):
+            return False
+        encoded = json.dumps(
+            body, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(public_key_hex)).verify(
+            bytes.fromhex(signature), ADMISSION_RECEIPT_DOMAIN + encoded,
+        )
+        return True
+    except (KeyError, TypeError, ValueError, InvalidSignature, json.JSONDecodeError):
+        return False
+
+
 def evaluate_federation_cycle_evidence(
     *,
     ledger_path: str | Path,
@@ -68,6 +117,7 @@ def evaluate_federation_cycle_evidence(
     connected_peer_ids: list[str],
     cycle_timestamp: int,
     replication_journal_db_path: str | Path | None = None,
+    persistent_peer_registry_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Persist live-connection observations and return fail-closed gate states."""
     ledger = Path(ledger_path)
@@ -77,6 +127,8 @@ def evaluate_federation_cycle_evidence(
     admission_local_peer_ids: dict[str, set[str]] = {}
     receipt_peers: set[str] = set()
     persistent: set[str] = set()
+    observed_repeatedly: set[str] = set()
+    admitted_node_ids: dict[str, str] = {}
     recovery_proofs = 0
     signed_message_peers: set[str] = set()
     signed_message_count = 0
@@ -84,6 +136,7 @@ def evaluate_federation_cycle_evidence(
     signed_receipt_count = 0
     if ledger.is_file():
         with sqlite3.connect(ledger) as db:
+            db.row_factory = sqlite3.Row
             db.execute(
                 """CREATE TABLE IF NOT EXISTS connection_observations (
                     peer_id TEXT NOT NULL, observed_at INTEGER NOT NULL,
@@ -107,12 +160,24 @@ def evaluate_federation_cycle_evidence(
                 str(row[0]): str(row[2]) for row in admission_rows if row[0] and row[2]
             }
             admission_receipt_rows = db.execute(
-                "SELECT DISTINCT peer_id,local_peer_id FROM admission_receipts"
+                "SELECT peer_id,local_peer_id,nonce,receipt_json,recorded_at "
+                "FROM admission_receipts"
             ).fetchall()
-            receipt_peers = {str(row[0]) for row in admission_receipt_rows if row[0]}
             for row in admission_receipt_rows:
-                if row[0] and row[1]:
-                    admission_local_peer_ids.setdefault(str(row[0]), set()).add(str(row[1]))
+                peer_id = str(row["peer_id"])
+                local_peer_id = str(row["local_peer_id"])
+                public_hex = admitted_public_keys.get(peer_id)
+                if (
+                    not public_hex
+                    or peer_id not in admitted
+                    or not _verify_admission_receipt(
+                        row, peer_id=peer_id, public_key_hex=public_hex,
+                        local_peer_id=local_peer_id, cycle_timestamp=cycle_timestamp,
+                    )
+                ):
+                    continue
+                receipt_peers.add(peer_id)
+                admission_local_peer_ids.setdefault(peer_id, set()).add(local_peer_id)
             observed_repeatedly = {
                 str(row[0]) for row in db.execute(
                     """SELECT peer_id FROM connection_observations
@@ -121,7 +186,6 @@ def evaluate_federation_cycle_evidence(
                     (cycle_timestamp,),
                 ).fetchall()
             }
-            persistent = set(active) & admitted & receipt_peers & observed_repeatedly
             message_table = db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='received_messages'"
             ).fetchone()
@@ -139,6 +203,36 @@ def evaluate_federation_cycle_evidence(
                 )
             from omega.independent_peer_recovery import count_verified_recovery_proofs
             recovery_proofs = count_verified_recovery_proofs(ledger, now=cycle_timestamp)
+
+    persistent_registry_peers: set[str] = set()
+    if persistent_peer_registry_path is not None:
+        try:
+            from omega.persistent_independent_peers import PersistentIndependentPeerRegistry
+
+            registry_records = PersistentIndependentPeerRegistry(
+                persistent_peer_registry_path,
+            ).load_verified(now=cycle_timestamp)
+            for record in registry_records:
+                peer_id = record.get("peer_id")
+                node_id = record.get("application_node_id")
+                public_hex = record.get("application_public_key")
+                if (
+                    isinstance(peer_id, str)
+                    and peer_id in admitted
+                    and isinstance(node_id, str)
+                    and node_id == admitted_node_ids.get(peer_id)
+                    and isinstance(public_hex, str)
+                    and public_hex == admitted_public_keys.get(peer_id)
+                    and hashlib.sha256(bytes.fromhex(public_hex)).hexdigest() == node_id
+                ):
+                    persistent_registry_peers.add(peer_id)
+        except (OSError, RuntimeError, ValueError, TypeError):
+            persistent_registry_peers = set()
+
+    persistent = (
+        set(active) & admitted & receipt_peers & observed_repeatedly
+        & persistent_registry_peers
+    )
 
     remote_replicas: set[str] = set()
     verified_replica_receipt_count = 0
@@ -214,11 +308,34 @@ def evaluate_federation_cycle_evidence(
 
     reciprocal_peers = signed_receipt_peers & signed_message_peers & set(active) & admitted
 
+    accredited_peer_ids = sorted(persistent)
+    distinct_admitted_node_ids = {
+        admitted_node_ids[peer_id]
+        for peer_id in persistent
+        if admitted_node_ids.get(peer_id)
+    }
     gates = {
+        "independent_peer_quorum": {
+            "status": (
+                "PASS"
+                if len(accredited_peer_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
+                and len(distinct_admitted_node_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
+                else "BLOCKED"
+            ),
+            "accredited_peers": len(accredited_peer_ids),
+            "distinct_admitted_node_identities": len(distinct_admitted_node_ids),
+            "required_minimum": MIN_INDEPENDENT_PEERS_PER_CYCLE,
+            "reason": (
+                "TWO_OR_MORE_DISTINCT_ACTIVE_BILATERALLY_ADMITTED_PERSISTENT_PEERS"
+                if len(accredited_peer_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
+                and len(distinct_admitted_node_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
+                else "INSUFFICIENT_DISTINCT_ACTIVE_BILATERALLY_ADMITTED_PERSISTENT_PEERS"
+            ),
+        },
         "persistent_connections": {
             "status": "PASS" if persistent else "BLOCKED",
             "verified_peers": len(persistent),
-            "required_observation": "same admitted peer active in two cycles at least 60 seconds apart",
+            "required_observation": "same admitted peer active in two cycles at least 60 seconds apart and present in the atomic local independent-peer registry",
         },
         "signed_bilateral_consent": {
             "status": "PASS" if admitted & receipt_peers else "BLOCKED",
@@ -273,10 +390,15 @@ def evaluate_federation_cycle_evidence(
         "discovery_is_membership": False,
         "active_transport_connections": len(active),
         "bilaterally_admitted_peers": len(admitted),
+        "persistent_registry_peers": len(persistent_registry_peers),
+        "accredited_independent_peer_count": len(accredited_peer_ids),
+        "accredited_independent_peer_ids": accredited_peer_ids,
+        "minimum_independent_peers_per_cycle": MIN_INDEPENDENT_PEERS_PER_CYCLE,
         "gates": gates,
         "missing_evidence": [name for name, item in gates.items() if item["status"] != "PASS"],
         "evidence_boundary": (
-            "Only live connections, unexpired local admissions, persisted verified consent "
+            "Only live connections, unexpired local admissions, cryptographically re-verified bilateral consent receipts, "
+            "atomic local independent-peer registry records matching the admitted PeerID/node identity/public key, "
             "receipts, persisted signed inbound application messages, remote replica receipts, and requester-verified signed recovery proofs "
             "count. A recovery proof binds an independently admitted responder, source peer, "
             "manifest, shard digest, nonce, signature, and returned bytes. An inbound message "
