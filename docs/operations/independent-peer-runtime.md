@@ -20,6 +20,8 @@ IAO_LIBP2P_AUTO_ADMIT_BASIC=true
 # Optional privileged capability scopes; false does not disable BASIC admission.
 # Setting this true activates the prepared replication engine; set false to revoke it.
 IAO_LIBP2P_CONSENT=true
+# Optional bounded Circuit Relay HOP contribution; requires the consent above.
+IAO_LIBP2P_RELAY_HOP_OPT_IN=true
 # Optional outbound storage contribution; zero means no storage is offered.
 IAO_EDGE_STORAGE_OFFER_BYTES=67108864
 IAO_EDGE_STORAGE_QUOTA_BYTES=536870912
@@ -29,6 +31,7 @@ IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS=86400
 
 - `IAO_LIBP2P_AUTO_ADMIT_BASIC=true` automatically signs message-only BASIC admissions; set false to disable that path.
 - `IAO_LIBP2P_CONSENT=true` additionally enables configured optional capabilities; it is not required for BASIC membership.
+- `IAO_LIBP2P_RELAY_HOP_OPT_IN=true` is forwarded to the daemon by Compose and enables bounded Circuit Relay HOP only together with `IAO_LIBP2P_CONSENT=true`; it defaults to false because relaying consumes operator bandwidth. Limits are 64 MiB per reservation, one-hour reservations, eight concurrent circuits, and four reservations.
 - `IAO_EDGE_ADMISSION_ENABLED` and `IAO_EDGE_REPLICATION_ENABLED` default to true in the standalone Compose file, but both remain inert unless `IAO_LIBP2P_CONSENT=true`; either can be explicitly set to false.
 - `IAO_EDGE_REPLICATION_ENABLED=true` enables the local encrypted shard store and recovery protocol only after local consent. `IAO_EDGE_STORAGE_OFFER_BYTES=0` still means no outbound storage is offered.
 - `IAO_EDGE_STORAGE_QUOTA_BYTES` is the maximum local ciphertext storage managed by this peer.
