@@ -1162,6 +1162,22 @@ async def _run():
                             )
                         if admission.get("status") != "ADMITTED_SCOPED":
                             raise ValueError("SOVEREIGN_BILATERAL_ADMISSION_INCOMPLETE")
+                        # The successful bilateral stream is authenticated and
+                        # negotiated. Persist its observed JSON wire profile and
+                        # exact libp2p protocol; discovery alone never reaches here.
+                        try:
+                            remote_public_key = bytes.fromhex(admission["public_key"])
+                            peer_bridge_runtime.record_authenticated_wire_profile(
+                                peer_text,
+                                remote_public_key,
+                                b'{"type":"sovereign.admission"}',
+                                content_type="application/json",
+                                negotiated_protocols=[SOVEREIGN_PROTOCOL_ID],
+                            )
+                        except Exception:
+                            # Profiling is auxiliary and must never interrupt
+                            # admission, messaging, replication, or later cycles.
+                            pass
                         sovereign_admissions_completed += 1
                         if peer_text in admitted_at_cycle_start:
                             existing_members_refreshed_this_cycle += 1
