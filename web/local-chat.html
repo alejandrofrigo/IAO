@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Chat IAOGPT con inferencia local en tu navegador.">
+<title>Chat IAOGPT · IA local</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#10131a;color:#edf0f6}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% -20%,#263650 0,transparent 55%),#10131a}
+main{width:min(900px,100%);margin:0 auto;padding:24px 18px 36px;min-height:100vh;display:flex;flex-direction:column;gap:16px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{font-size:1.15rem;font-weight:750;letter-spacing:.02em}
+a{color:#a9c8ff;text-decoration:none}
+a:hover{text-decoration:underline}
+.muted{color:#a8b2c2}
+.panel{border:1px solid #303a4b;background:#171e29;border-radius:16px;padding:16px}
+.intro h1{font-size:clamp(1.7rem,5vw,2.4rem);margin:0 0 8px}
+.intro p{line-height:1.55;margin:6px 0}
+#status{min-height:1.5em;color:#b9d1fa;font-size:.94rem}
+#messages{display:flex;flex-direction:column;gap:12px;flex:1;min-height:240px}
+.message{max-width:88%;padding:13px 15px;border-radius:15px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
+.message.user{align-self:flex-end;background:#29466e}
+.message.assistant{align-self:flex-start;background:#202b39;border:1px solid #344256}
+.message.system{align-self:center;max-width:100%;font-size:.88rem;color:#bac5d5;background:transparent}
+.composer{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end}
+textarea{width:100%;resize:vertical;min-height:54px;max-height:180px;padding:14px;border:1px solid #46546a;border-radius:13px;background:#0e141e;color:#fff;font:inherit}
+button{border:0;border-radius:12px;padding:13px 17px;background:#4779c7;color:white;font:inherit;font-weight:700;cursor:pointer}
+button.secondary{background:#2b3544}
+button:disabled{opacity:.48;cursor:not-allowed}
+.actions{display:flex;gap:9px;flex-wrap:wrap}
+.notice{font-size:.88rem;line-height:1.5;color:#bac5d5}
+@media(max-width:560px){main{padding:16px 12px 24px}.composer{grid-template-columns:1fr}.composer button{width:100%}.message{max-width:96%}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand">IAOGPT</div><a href="./index.html">Volver al inicio</a></header>
+<section class="panel intro">
+<h1>Chat con IAOGPT</h1>
+<p>La inferencia se ejecuta localmente en tu navegador mediante un modelo de lenguaje abierto. No necesita servidor, API key ni cuenta.</p>
+<p class="notice">Primera activación: descarga de varios cientos de MB desde Hugging Face. Después, el navegador puede reutilizar la caché del modelo. La calidad y velocidad dependen del dispositivo. No es el modelo remoto completo de IAOGPT.</p>
+<div id="status" role="status" aria-live="polite">IA local sin inicializar. Pulsa «Activar IA local» para cargar el modelo.</div>
+<div class="actions">
+<button id="activate" type="button">Activar IA local</button>
+<button id="clear" class="secondary" type="button" disabled>Limpiar conversación</button>
+</div>
+</section>
+<section class="panel" id="conversation" aria-label="Conversación">
+<div id="messages" aria-live="polite">
+<div class="message system">Tus mensajes se procesan en este dispositivo. No se envían a la API de IAOGPT. El CDN de la biblioteca y Hugging Face sirven el código y los pesos del modelo.</div>
+</div>
+</section>
+<section class="panel">
+<form id="composer" class="composer">
+<textarea id="prompt" rows="2" maxlength="8000" placeholder="Escribe tu mensaje…" aria-label="Mensaje" disabled></textarea>
+<button id="send" type="submit" disabled>Enviar</button>
+</form>
+<p class="notice">No compartas contraseñas, claves privadas ni información sensible. El modelo puede equivocarse y no tiene acceso automático a Internet ni a la federación.</p>
+</section>
+</main>
+<script type="module" src="./local-ai-chat.js"></script>
+</body>
+</html>
