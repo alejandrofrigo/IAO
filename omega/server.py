@@ -127,25 +127,11 @@ def build_service(state_dir: Path, token_key: str, corpus_dir: Path, **kw: objec
 
 
 
-def start_autonomous_core(state_dir: Path):
-    """Recover and start the local autonomous task worker for this runtime."""
-    if os.environ.get("IAO_AUTONOMOUS_CORE_ENABLED", "1").strip().lower() in {
-        "0", "false", "no", "off"
-    }:
-        return None, [], None
+def start_autonomous_core(state_dir: Path, service=None):
+    """Compatibility entry point that starts the autonomous kernel supervisor."""
+    from omega.autonomous_kernel import start_autonomous_kernel
 
-    from omega.autonomous_core import AutonomousCore
-
-    core_state = os.environ.get(
-        "IAO_AUTONOMOUS_CORE_STATE",
-        str(state_dir / "iao-autonomous-core"),
-    )
-    core = AutonomousCore(core_state)
-    recovered = core.recover_interrupted_tasks()
-    core.start_worker(
-        interval=float(os.environ.get("IAO_AUTONOMOUS_CORE_INTERVAL", "30"))
-    )
-    return core, recovered, core_state
+    return start_autonomous_kernel(state_dir, service=service)
 
 
 def make_handler(svc: OmegaService, fed_node: Node | None = None) -> type[BaseHTTPRequestHandler]:
@@ -440,7 +426,7 @@ def main() -> None:
 
     # The continuity supervisor exports this path so recovery and the server
     # worker operate on the same durable task journal.
-    autonomous_core, recovered, core_state = start_autonomous_core(state)
+    autonomous_core, recovered, core_state = start_autonomous_core(state, svc)
     if autonomous_core is not None:
         sys.stderr.write(json.dumps({
             "event": "autonomous_core_started",
@@ -453,7 +439,7 @@ def main() -> None:
         httpd.serve_forever()
     finally:
         if autonomous_core is not None:
-            autonomous_core.stop_worker(timeout=5)
+            autonomous_core.stop(timeout=10)
         httpd.server_close()
         svc.store.audit("system", "RUNTIME_STOP", "omega")
         svc.store.close()
