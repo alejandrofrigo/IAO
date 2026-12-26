@@ -163,9 +163,9 @@ def test_packaged_tor_bootstrap_directory_is_explicit_and_contains_no_fabricated
     )
 
     assert config["tor_onion_feeds"] == []
-    assert config["tor_https_feeds"] == [
-        "https://alejandrofrigo.github.io/IAO/federation/tor-directory.json"
-    ]
+    # The hosted directory is deliberately not a discovery dependency:
+    # open Kademlia discovery must work without a central HTTPS directory.
+    assert config["tor_https_feeds"] == []
     assert directory == {
         "schema": "IAOGPT_ONION_PEER_DIRECTORY_V1",
         "version": 1,
