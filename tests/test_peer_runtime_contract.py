@@ -56,3 +56,13 @@ def test_operator_contract_preserves_bilateral_consent_and_independent_identity(
         "worldwide/permanent federation claim remains false",
     ):
         assert marker in document
+
+def test_ephemeral_ci_runner_is_never_claimed_as_a_persistent_federation_peer():
+    workflow = (
+        ROOT / ".github/workflows/iaogpt-persistent-onion-deploy.yml"
+    ).read_text(encoding="utf-8")
+    assert "BLOCKED_PERSISTENT_PEER_HOST_NOT_CONFIGURED" in workflow
+    assert "Record missing persistent peer host" in workflow
+    assert "Execute standalone/local mode when SSH is not configured" not in workflow
+    assert "tools/deploy_persistent_onion.py --mode standalone-or-local" not in workflow
+
