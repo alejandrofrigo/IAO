@@ -114,6 +114,7 @@ def is_public_dialable_multiaddr(value: Any, *, expected_peer_id: str | None = N
 def _canonical(value: dict[str, Any]) -> bytes:
     return json.dumps(
         value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        allow_nan=False,
     ).encode("utf-8")
 
 
