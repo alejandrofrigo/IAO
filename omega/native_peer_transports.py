@@ -108,9 +108,8 @@ class _SignedAdapter:
         remote_manifest = verify_manifest_fn(
             response, remote_identity["public_key"],
             expected_sender=remote_peer, expected_recipient=self.local_peer_id,
+            expected_manifest_schema="IAOGPT_INTEROP_NEGOTIATION_V1",
         )
-        if remote_manifest.get("schema") != "IAOGPT_INTEROP_NEGOTIATION_V1":
-            raise ValueError("INTEROP_NEGOTIATION_SCHEMA_INVALID")
         agreed = negotiate_fn(local_manifest, remote_manifest.get("local", {}))
         if agreed != remote_manifest.get("agreed"):
             raise ValueError("INTEROP_NEGOTIATION_RESULT_MISMATCH")
