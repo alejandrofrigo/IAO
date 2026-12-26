@@ -49,7 +49,11 @@ class NATTraversalRuntime:
         return (self.relay_protocol, self.relay_transport.discovery, self.dcutr)
 
     async def check_reachability(self, peer_ids: list[Any]) -> int:
-        """Ask up to four connected peers for independent AutoNAT dial-back verdicts."""
+        """Ask up to four distinct connected PeerIDs for AutoNAT dial-back verdicts.
+
+        Distinct PeerIDs reduce duplicate votes but do not prove separate operators
+        or administrative independence; this status is connectivity telemetry only.
+        """
         import trio
 
         unique: list[Any] = []
