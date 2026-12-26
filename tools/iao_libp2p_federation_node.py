@@ -2098,6 +2098,9 @@ async def _run():
                     ),
                     replication_journal_db_path=replication_journal.path,
                     persistent_peer_registry_path=p2p_state / "independent-peers.json",
+                    source_loss_proof_inbox_path=(
+                        state_root / "federation" / "source-loss-proof-inbox"
+                    ),
                     connected_peer_ids=connected_peer_ids,
                     cycle_timestamp=int(time.time()),
                 )
@@ -2125,6 +2128,10 @@ async def _run():
                             "accredited_peer_ids": cycle_evidence["accredited_independent_peer_ids"],
                             "required_minimum": cycle_evidence["minimum_independent_peers_per_cycle"],
                             "distinct_admitted_node_identities": cycle_evidence["gates"]["independent_peer_quorum"]["distinct_admitted_node_identities"],
+                            "operator_control_status": cycle_evidence["gates"]["independent_operator_control"]["status"],
+                            "verified_operator_control_keys": cycle_evidence["gates"]["independent_operator_control"]["verified_operator_control_keys"],
+                            "verified_source_loss_proofs": cycle_evidence["verified_source_loss_proof_count"],
+                            "operator_identity_scope": cycle_evidence["operator_control_identity_scope"],
                             "reason": cycle_evidence["gates"]["independent_peer_quorum"]["reason"],
                         },
                         "successful": cycle_evidence["gates"]["independent_peer_quorum"]["status"] == "PASS",
