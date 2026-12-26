@@ -945,8 +945,9 @@ async def _run():
                         nat_traversal.last_check_error = (
                             f"{type(nat_check_error).__name__}:{nat_check_error}"
                         )[:160]
-                # Discovery observations enter a durable local inbox. Signed
-                # bilateral admission remains a separate opt-in transition.
+                # Discovery observations enter a durable local inbox. BASIC
+                # membership is attempted automatically; the remote peer must still
+                # sign its own acceptance. Local CONSENT is reserved for extra scopes.
                 admission_refresh_records = build_admission_refresh_batch(
                     discovery_records, persisted_independent_peers,
                 )
@@ -980,7 +981,7 @@ async def _run():
                         }
                 gossip_published_this_cycle = 0
                 gossip_publish_error = None
-                if gossip_bus is not None and CONSENT and discovery_records:
+                if gossip_bus is not None and (CONSENT or BASIC_AUTO_ADMIT) and discovery_records:
                     try:
                         gossip_published_this_cycle = await gossip_bus.publish_candidates(
                             discovery_records[:16],
