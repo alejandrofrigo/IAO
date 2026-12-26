@@ -62,6 +62,51 @@ def _verify_persisted_ack(
         return False
 
 
+def _verify_admission_receipt(
+    row: sqlite3.Row,
+    *,
+    peer_id: str,
+    public_key_hex: str,
+    local_peer_id: str,
+    cycle_timestamp: int,
+) -> bool:
+    """Re-verify the remote Ed25519 consent receipt instead of trusting its DB row."""
+    try:
+        receipt = json.loads(row["receipt_json"])
+        if not isinstance(receipt, dict):
+            return False
+        signature = receipt.get("signature")
+        body = {key: value for key, value in receipt.items() if key != "signature"}
+        timestamp = body.get("timestamp")
+        recorded_at = int(row["recorded_at"])
+        if (
+            not isinstance(signature, str)
+            or body.get("type") != "sovereign.admission.receipt"
+            or body.get("local_peer_id") != peer_id
+            or body.get("remote_peer_id") != local_peer_id
+            or body.get("status") != "ADMITTED_SCOPED"
+            or not isinstance(timestamp, int)
+            or isinstance(timestamp, bool)
+            or abs(timestamp - recorded_at) > 180
+            or timestamp > cycle_timestamp + 180
+            or timestamp < cycle_timestamp - 7 * 24 * 60 * 60
+            or not isinstance(body.get("nonce"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])
+            or body.get("nonce") != row["nonce"]
+        ):
+            return False
+        encoded = json.dumps(
+            body, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(public_key_hex)).verify(
+            bytes.fromhex(signature), ADMISSION_RECEIPT_DOMAIN + encoded,
+        )
+        return True
+    except (KeyError, TypeError, ValueError, InvalidSignature, json.JSONDecodeError):
+        return False
+
+
 def evaluate_federation_cycle_evidence(
     *,
     ledger_path: str | Path,
@@ -109,12 +154,24 @@ def evaluate_federation_cycle_evidence(
                 str(row[0]): str(row[2]) for row in admission_rows if row[0] and row[2]
             }
             admission_receipt_rows = db.execute(
-                "SELECT DISTINCT peer_id,local_peer_id FROM admission_receipts"
+                "SELECT peer_id,local_peer_id,nonce,receipt_json,recorded_at "
+                "FROM admission_receipts"
             ).fetchall()
-            receipt_peers = {str(row[0]) for row in admission_receipt_rows if row[0]}
             for row in admission_receipt_rows:
-                if row[0] and row[1]:
-                    admission_local_peer_ids.setdefault(str(row[0]), set()).add(str(row[1]))
+                peer_id = str(row["peer_id"])
+                local_peer_id = str(row["local_peer_id"])
+                public_hex = admitted_public_keys.get(peer_id)
+                if (
+                    not public_hex
+                    or peer_id not in admitted
+                    or not _verify_admission_receipt(
+                        row, peer_id=peer_id, public_key_hex=public_hex,
+                        local_peer_id=local_peer_id, cycle_timestamp=cycle_timestamp,
+                    )
+                ):
+                    continue
+                receipt_peers.add(peer_id)
+                admission_local_peer_ids.setdefault(peer_id, set()).add(local_peer_id)
             observed_repeatedly = {
                 str(row[0]) for row in db.execute(
                     """SELECT peer_id FROM connection_observations
