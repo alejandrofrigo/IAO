@@ -1,0 +1,43 @@
+# IAOGPT — Five permanent criteria
+
+**Status: immutable constitutional and engineering contract.** These five criteria apply to every IAOGPT component, peer, protocol, runtime, workflow, release, autonomous action, and future modification. They are acceptance conditions, not marketing claims or optional roadmap goals.
+
+The fifth criterion protects the permanence of the first four. A change that weakens, bypasses, or silently redefines any criterion is invalid and MUST be rejected by the sovereign change-control process.
+
+## The five criteria
+
+### 1. Total decentralization — `IAOGPT_CRITERION_DECENTRALIZED`
+
+IAOGPT MUST remain a 100% digital and 100% decentralized system. No central authority, mandatory server, provider, platform, operating system, repository, coordinator, bootstrap peer, relay, registry, scheduler, or single operator may be indispensable for identity, discovery, execution, coordination, communication, storage, replication, verification, or recovery. Peers have symmetric standing; temporary coordination never creates permanent hierarchy. A component that requires a central dependency MUST be optional and isolated from the sovereign trust path.
+
+### 2. Flexibility and interoperability — `IAOGPT_CRITERION_FLEXIBLE`
+
+IAOGPT MUST adapt to heterogeneous peers, devices, operating systems, programming languages, transports, protocols, network conditions, and available resources. It MUST prefer open, documented, interoperable interfaces and capability negotiation. No peer may be required to install IAOGPT or replace its native platform merely to be considered for compatible, consent-based participation. Unsupported capabilities MUST degrade explicitly rather than be fabricated.
+
+### 3. Operational autonomy — `IAOGPT_CRITERION_AUTONOMOUS`
+
+IAOGPT MUST autonomously discover, evaluate, schedule, execute, supervise, checkpoint, resume, recover, and redistribute work when resources, connectivity, and permissions permit. Loss of one peer or service MUST NOT transfer sovereign authority to a central fallback. Actions affecting another operator, their resources, data, or capabilities require that operator's explicit, scoped, revocable cryptographic consent. Autonomy never means bypassing consent, safety boundaries, or truthful evidence.
+
+### 4. Continuous self-evolution — `IAOGPT_CRITERION_SELF_EVOLVING`
+
+IAOGPT MUST continuously detect limitations, formulate improvements, create changes, test them in isolation, validate security and compatibility, promote only validated changes, measure runtime effects, automatically roll back regressions, and retry safely. Proposals, quarantined patches, green CI, or generated code alone do NOT constitute completed self-evolution. Activation requires policy compliance, reproducible evidence, and any required distributed authorization. Failed or unverified changes MUST NOT be promoted.
+
+### 5. Permanence and non-regression — `IAOGPT_CRITERION_IMMUTABLE`
+
+The first four criteria are permanent and MUST NOT be removed, weakened, made conditional, or traded for convenience, performance, growth, compatibility, or deployment speed. Every change MUST preserve or strengthen all five criteria. The repository's invariant guard and release gates MUST reject a change that removes this contract or its required enforcement. Changes to the wording may clarify the criteria but MUST NOT reduce their meaning or protection. No autonomous agent, maintainer, peer quorum, CI workflow, or external service may silently waive these constitutional requirements.
+
+## Mandatory change-control and activation rules
+
+- Every pull request and autonomous proposal MUST be evaluated against all five criteria.
+- A detected conflict MUST fail the invariant gate; it MUST NOT be downgraded to a warning or silently bypassed.
+- New functionality MUST be opt-in for resource contribution and external participation, with consent bound to identity, scope, and freshness.
+- Self-evolution MUST follow detect → propose → isolate → test → validate → authorize → activate → observe → rollback/retry. No unvalidated live activation.
+- CI checks validate repository contracts and code behavior only. They do not prove global decentralization, persistent runtime, independent operators, live peers, durable remote replication, or uninterrupted availability.
+- Operational reports MUST separate implemented behavior, automated test evidence, external prerequisites, and production evidence. Unknown or missing evidence MUST remain NOT_ATTESTED/BLOCKED, never PASS.
+- Existing schedules and workflows MUST NOT be cancelled as a side effect of enforcing these criteria. New checks use non-cancelling concurrency and remain additive.
+
+## Enforcement
+
+`tools/check_sovereign_invariant.py` validates the presence of this five-criterion contract together with the existing sovereign architecture baseline. `.github/workflows/sovereign-invariant-guard.yml` runs that guard for relevant pull requests and pushes, on its existing schedule, and on manual dispatch.
+
+This repository-level guard is a necessary regression barrier, not a claim that all runtime capabilities are already implemented or that the global federation is accredited. Production accreditation still requires real, independently controlled peers, explicit consent, authenticated exchanges, durable remote receipts, and observed source-loss recovery.
