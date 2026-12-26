@@ -61,6 +61,7 @@ from omega.universal_peer_interop import (
     communicate_with_peer,
 )  # noqa: E402
 from omega.native_peer_transports import register_native_peer_transports  # noqa: E402
+from omega.advanced_peer_transports import register_advanced_peer_transports  # noqa: E402
 from omega.libp2p_nat_traversal import configure_nat_traversal  # noqa: E402
 from omega.onion_discovery import (  # noqa: E402
     build_onion_peer_multiaddr, build_peer_record_listen_addresses,
@@ -541,6 +542,10 @@ async def _run():
         format_registry=INTEROP_REGISTRY,
     )
     register_native_peer_transports(
+        peer_transport_registry, local_peer_id=str(host.get_id()),
+        signing_key=app_key, format_registry=INTEROP_REGISTRY,
+    )
+    register_advanced_peer_transports(
         peer_transport_registry, local_peer_id=str(host.get_id()),
         signing_key=app_key, format_registry=INTEROP_REGISTRY,
     )
