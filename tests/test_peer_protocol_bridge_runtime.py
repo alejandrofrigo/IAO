@@ -130,3 +130,30 @@ def test_remote_plan_rejects_capability_outside_local_bridge_handler(tmp_path):
     with pytest.raises(ValueError, match="PEER_BRIDGE_CAPABILITY_NOT_SUPPORTED"):
         runtime.accept_remote_plan("peer-remote", key, plan, auto_accept=True)
     assert runtime.inbox_count() == 0
+
+
+def test_authenticated_wire_profiles_are_persisted_without_granting_membership(tmp_path):
+    runtime = PeerProtocolBridgeRuntime(tmp_path / "bridge.sqlite3")
+    key = bytes.fromhex("08" * 32)
+    result = runtime.record_authenticated_wire_profile(
+        "peer-remote",
+        key,
+        b'{"jsonrpc":"2.0","method":"federation.publish","params":{}}',
+        content_type="application/json",
+        negotiated_protocols=["/example/rpc/1.0.0"],
+    )
+    assert result["status"] == "WIRE_PROFILE_RECORDED"
+    assert result["profile"]["wire_format"] == "jsonrpc2"
+    assert result["membership_granted"] is False
+    assert result["capabilities_granted"] == []
+    stored = runtime.peer_wire_profiles("peer-remote")
+    assert len(stored) == 1
+    assert stored[0]["profile_sha256"] == result["profile_sha256"]
+
+
+def test_wire_profile_storage_rejects_unbound_peer_identity(tmp_path):
+    runtime = PeerProtocolBridgeRuntime(tmp_path / "bridge.sqlite3")
+    with pytest.raises(ValueError, match="PEER_BRIDGE_IDENTITY_INVALID"):
+        runtime.record_authenticated_wire_profile(
+            "peer-remote", b"short", b"{}",
+        )
