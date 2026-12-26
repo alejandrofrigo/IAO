@@ -1,8 +1,9 @@
 from types import SimpleNamespace
 
+import trio
+
 from omega.libp2p_nat_traversal import (
     NATTraversalRuntime,
-    MAX_AUTONAT_SERVERS_PER_CYCLE,
     RELAY_DATA_BYTES,
     RELAY_DURATION_SECONDS,
     RELAY_MAX_CIRCUIT_CONNECTIONS,
@@ -26,8 +27,97 @@ def test_relay_contribution_has_bounded_resources():
     assert policy["max_reservations"] == RELAY_MAX_RESERVATIONS == 4
 
 
-def test_autonat_requires_four_independent_verdict_sources():
-    assert MAX_AUTONAT_SERVERS_PER_CYCLE == 4
+def test_autonat_requires_two_distinct_peer_ids_and_has_no_sample_ceiling():
+    import omega.libp2p_nat_traversal as nat
+
+    assert nat.MIN_AUTONAT_SERVERS_PER_CHECK == 2
+    assert not hasattr(nat, "MAX_AUTONAT_SERVERS_PER_CYCLE")
+
+
+def test_autonat_checks_with_two_distinct_connected_peers():
+    class FakeAutoNAT:
+        def __init__(self):
+            self.queried = []
+
+        @staticmethod
+        def get_status():
+            return 0
+
+        async def check_reachability(self, peer_ids):
+            self.queried = list(peer_ids)
+            return 1
+
+    autonat = FakeAutoNAT()
+    runtime = NATTraversalRuntime(
+        autonat=autonat,
+        relay_protocol=object(),
+        relay_transport=SimpleNamespace(discovery=SimpleNamespace(
+            get_relays=lambda: [], get_relay_info=lambda _peer: None,
+        )),
+        dcutr=object(),
+        allow_hop=False,
+    )
+    status = trio.run(runtime.check_reachability, ["peer-a", "peer-a", "peer-b"])
+    assert status == 1
+    assert autonat.queried == ["peer-a", "peer-b"]
+    assert runtime.last_checked == 2
+    assert runtime.last_check_error is None
+
+
+def test_autonat_queries_every_distinct_peer_above_four_without_truncation(monkeypatch):
+
+    class FakeAutoNAT:
+        def __init__(self):
+            self.queried = []
+
+        @staticmethod
+        def get_status():
+            return 0
+
+        async def check_reachability(self, peer_ids):
+            self.queried = list(peer_ids)
+            return 1
+
+    peers = ["peer-" + str(index) for index in range(257)]
+    autonat = FakeAutoNAT()
+    runtime = NATTraversalRuntime(
+        autonat=autonat,
+        relay_protocol=object(),
+        relay_transport=SimpleNamespace(discovery=SimpleNamespace(
+            get_relays=lambda: [], get_relay_info=lambda _peer: None,
+        )),
+        dcutr=object(),
+        allow_hop=False,
+    )
+    status = trio.run(runtime.check_reachability, peers)
+    assert status == 1
+    assert autonat.queried == peers
+    assert runtime.last_checked == len(peers)
+    assert runtime.last_check_error is None
+
+def test_autonat_does_not_claim_reachability_from_one_peer(monkeypatch):
+
+    class FakeAutoNAT:
+        @staticmethod
+        def get_status():
+            return 0
+
+        async def check_reachability(self, _peer_ids):
+            raise AssertionError("must not query below the independent-peer threshold")
+
+    runtime = NATTraversalRuntime(
+        autonat=FakeAutoNAT(),
+        relay_protocol=object(),
+        relay_transport=SimpleNamespace(discovery=SimpleNamespace(
+            get_relays=lambda: [], get_relay_info=lambda _peer: None,
+        )),
+        dcutr=object(),
+        allow_hop=False,
+    )
+    status = trio.run(runtime.check_reachability, ["peer-a", "peer-a"])
+    assert status == 0
+    assert runtime.last_checked == 0
+    assert runtime.last_check_error == "AUTONAT_NEEDS_TWO_DISTINCT_CONNECTED_PEERS"
 
 
 
