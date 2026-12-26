@@ -49,7 +49,7 @@ def _write_cursor(path: Path, cursor: int) -> bool:
         with temporary.open("w", encoding="utf-8") as handle:
             os.chmod(temporary, 0o600)
             __import__("json").dump({"cursor": cursor}, handle, sort_keys=True)
-            handle.write("\\n")
+            handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
