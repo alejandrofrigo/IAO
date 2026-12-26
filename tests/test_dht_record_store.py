@@ -73,7 +73,7 @@ def test_native_transport_endpoints_are_bound_to_peer_signature():
     endpoints = [
         {"transport": "http", "address": "https://peer.example.org/iao/interop"},
         {"transport": "websocket", "address": "wss://peer.example.org/iao/ws"},
-        {"transport": "mqtt", "address": "mqtts://peer.example.org:8883"},
+        {"transport": "mqtt", "address": "mqtts://peer.example.org:8883", "topic": "iaogpt/interop/peer-a"},
         {"transport": "quic", "address": "quic://peer.example.org:4433"},
         {"transport": "webrtc", "signaling_url": "https://peer.example.org/iao/signal"},
     ]
@@ -102,6 +102,21 @@ def test_native_endpoint_advertisements_reject_insecure_or_unknown_endpoints(end
     with pytest.raises(DHTRecordRejected):
         validate_native_endpoints([endpoint])
 
+
+def test_mqtt_native_endpoint_requires_and_preserves_a_safe_topic():
+    endpoint = {
+        "transport": "mqtt",
+        "address": "mqtts://peer.example.org:8883",
+        "topic": "iaogpt/interop/peer-a",
+    }
+    assert validate_native_endpoints([endpoint]) == [endpoint]
+    for invalid in (None, "", "bad/+", "bad/#", "x" * 257):
+        with pytest.raises(DHTRecordRejected, match="MQTT_TOPIC_INVALID"):
+            validate_native_endpoints([{
+                "transport": "mqtt",
+                "address": "mqtts://peer.example.org:8883",
+                **({} if invalid is None else {"topic": invalid}),
+            }])
 
 def test_legacy_signed_peer_record_without_native_endpoints_remains_valid():
     _identity, (record_key, value) = _record()
