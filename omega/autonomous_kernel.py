@@ -39,6 +39,8 @@ class AutonomousKernel:
         worker_interval: float = 30.0,
         watchdog_interval: float = 5.0,
         core_factory: Any = AutonomousCore,
+        evolution_engine: Any = None,
+        evolution_interval: int = 60,
     ) -> None:
         if isinstance(worker_interval, bool) or not 1 <= worker_interval <= 3600:
             raise AutonomousKernelError("INVALID_WORKER_INTERVAL")
@@ -47,7 +49,12 @@ class AutonomousKernel:
         self.root = Path(state_dir)
         self.root.mkdir(parents=True, exist_ok=True)
         self.journal = ContinuityJournal(self.root / "kernel-continuity")
+        if isinstance(evolution_interval, bool) or not 15 <= evolution_interval <= 3600:
+            raise AutonomousKernelError("INVALID_EVOLUTION_INTERVAL")
         self.core = core_factory(self.root / "core")
+        self.evolution_engine = evolution_engine
+        self.evolution_interval = int(evolution_interval)
+        self.evolution_thread: threading.Thread | None = None
         self.worker_interval = float(worker_interval)
         self.watchdog_interval = float(watchdog_interval)
         self.stop_event = threading.Event()
@@ -83,8 +90,27 @@ class AutonomousKernel:
                 daemon=True,
             )
             self.thread.start()
+            if self.evolution_engine is not None:
+                self._start_evolution()
             self.started = True
             return self.status()
+
+    def _start_evolution(self) -> bool:
+        if self.evolution_engine is None:
+            return False
+        if self.evolution_thread is not None and self.evolution_thread.is_alive():
+            return False
+        self.evolution_thread = threading.Thread(
+            target=self.evolution_engine.run_forever,
+            args=(self.stop_event,),
+            kwargs={"interval_seconds": self.evolution_interval},
+            name="iaogpt-autonomous-evolution",
+            daemon=True,
+        )
+        self.evolution_thread.start()
+        self._record("KERNEL_EVOLUTION_ACTIVATED",
+                     interval_seconds=self.evolution_interval)
+        return True
 
     def _watch(self) -> None:
         self._record("KERNEL_WATCHDOG_STARTED",
@@ -144,6 +170,8 @@ class AutonomousKernel:
                      else ("STARTED" if self.started else "STOPPED"),
             "watchdog_running": bool(self.thread and self.thread.is_alive()),
             "worker_running": core_status["worker_running"],
+            "evolution_running": bool(self.evolution_thread and self.evolution_thread.is_alive()),
+            "evolution_enabled": self.evolution_engine is not None,
             "reactivation_count": self.reactivation_count,
             "recovered_task_ids": list(self.last_recovery),
             "core": core_status,
@@ -163,14 +191,19 @@ class AutonomousKernel:
         thread = self.thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=min(timeout, 5.0))
+        evolution_thread = self.evolution_thread
+        if evolution_thread is not None and evolution_thread is not threading.current_thread():
+            evolution_thread.join(timeout=min(timeout, 5.0))
         worker_stopped = self.core.stop_worker(timeout=min(timeout, 5.0))
-        stopped = not (thread and thread.is_alive()) and worker_stopped
+        stopped = (not (thread and thread.is_alive())
+                   and not (evolution_thread and evolution_thread.is_alive())
+                   and worker_stopped)
         self._record("KERNEL_DEACTIVATED", clean=stopped)
         self.started = False
         return stopped
 
 
-def start_autonomous_kernel(state_dir: str | Path) -> tuple[AutonomousKernel | None, list[str], str | None]:
+def start_autonomous_kernel(state_dir: str | Path, *, service: Any = None) -> tuple[AutonomousKernel | None, list[str], str | None]:
     """Runtime integration point. Set IAO_AUTONOMOUS_CORE_ENABLED=false to disable."""
     if os.environ.get("IAO_AUTONOMOUS_CORE_ENABLED", "1").strip().lower() in {
         "0", "false", "no", "off"
@@ -179,10 +212,32 @@ def start_autonomous_kernel(state_dir: str | Path) -> tuple[AutonomousKernel | N
     root = Path(os.environ.get(
         "IAO_AUTONOMOUS_CORE_STATE", str(Path(state_dir) / "iao-autonomous-core")
     ))
+    evolution_engine = None
+    evolution_enabled = os.environ.get("IAO_SELF_EVOLUTION_ENABLED", "true").strip().lower() not in {
+        "0", "false", "no", "off"
+    }
+    if evolution_enabled and service is not None:
+        try:
+            from omega.self_evolution_runtime import build_engine
+            evolution_engine = build_engine(
+                root,
+                service,
+                Path(os.environ.get("IAO_TOR_STATE_DIR", str(Path(state_dir) / "tor"))),
+            )
+        except Exception as exc:
+            # The core remains active; evolution is visibly blocked and retried
+            # by a later process restart rather than disabling supervision.
+            journal = ContinuityJournal(root / "kernel-continuity")
+            journal.append("KERNEL_EVOLUTION_INITIALIZATION_BLOCKED", {
+                "error_type": type(exc).__name__,
+                "reason": str(exc)[:240],
+            })
     kernel = AutonomousKernel(
         root,
         worker_interval=float(os.environ.get("IAO_AUTONOMOUS_CORE_INTERVAL", "30")),
         watchdog_interval=float(os.environ.get("IAO_AUTONOMOUS_KERNEL_WATCHDOG_INTERVAL", "5")),
+        evolution_engine=evolution_engine,
+        evolution_interval=max(15, min(int(os.environ.get("IAO_SELF_EVOLUTION_INTERVAL", "60")), 3600)),
     )
     result = kernel.start()
     return kernel, result["recovered_task_ids"], str(root)
