@@ -244,6 +244,8 @@ def verify_document(document: Any) -> dict[str, Any]:
         "result": "INDEPENDENT_SOURCE_LOSS_PROOF_VALID",
         "source_peer_id": binding["source_peer_id"],
         "replica_peer_id": binding["replica_peer_id"],
+        "source_peer_public_key": source_attestation["public_key"],
+        "replica_peer_public_key": replica_attestation["public_key"],
         "source_operator_control_key_id": source_operator,
         "replica_operator_control_key_id": replica_operator,
         "operator_identity_scope": "DISTINCT_CRYPTOGRAPHIC_CONTROL_KEYS_NOT_HUMAN_IDENTITY_UNIQUENESS",
