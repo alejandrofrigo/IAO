@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -91,7 +92,7 @@ def test_each_signed_cycle_is_archived_immutably_and_indexed_once(tmp_path):
     second = persist_cycle_evidence(report, tmp_path)
     assert first["status"] == "ARCHIVED_AND_ATTESTED"
     assert second["status"] == "ARCHIVED_AND_ATTESTED"
-    archived = json.loads(open(first["report_file"], encoding="utf-8").read())
+    archived = json.loads(Path(first["report_file"]).read_text(encoding="utf-8"))
     verified = verify_cycle_attestation(
         archived, archived["cycle_attestation"],
         expected_peer_id="12D3KooWIndependentPeerIdentity",
