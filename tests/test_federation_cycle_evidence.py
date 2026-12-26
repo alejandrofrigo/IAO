@@ -14,8 +14,20 @@ from omega.federation_cycle_evidence import (
 )
 from omega.edge_replication import create_replica_receipt
 from omega.sovereign_peer_cycle import canonical
+from omega.independent_source_loss_proof import (
+    _libp2p_peer_id_from_ed25519_public_key, create_operator_attestation,
+)
 
-PEER_ID = "peer-independent-000000000000"
+
+def _key(seed):
+    return Ed25519PrivateKey.from_private_bytes(bytes([seed]) * 32)
+
+
+_FIRST_PEER_KEY = _key(65)
+_SECOND_PEER_KEY = _key(66)
+PEER_ID = _libp2p_peer_id_from_ed25519_public_key(
+    _FIRST_PEER_KEY.public_key().public_bytes_raw()
+)
 
 
 def _registry_path(ledger_path):
@@ -65,7 +77,7 @@ def _signed_admission_receipt(key, *, peer_id, local_peer_id, timestamp, nonce):
 
 
 def _ledger(path):
-    key = Ed25519PrivateKey.generate()
+    key = _FIRST_PEER_KEY
     public_key = key.public_key().public_bytes(
         serialization.Encoding.Raw, serialization.PublicFormat.Raw,
     ).hex()
@@ -114,8 +126,8 @@ def _ledger(path):
 
 
 def _add_second_peer(path):
-    peer_id = "peer-independent-111111111111"
-    key = Ed25519PrivateKey.generate()
+    key = _SECOND_PEER_KEY
+    peer_id = _libp2p_peer_id_from_ed25519_public_key(key.public_key().public_bytes_raw())
     public_key = key.public_key().public_bytes(
         serialization.Encoding.Raw, serialization.PublicFormat.Raw,
     ).hex()
@@ -144,6 +156,43 @@ def _add_second_peer(path):
         public_key=public_key, port=4002,
     )
     return peer_id
+
+
+def _write_operator_source_loss_proof_inbox(path, second_peer_id):
+    binding = {
+        "challenge_id": "federation-cycle-test",
+        "challenge_nonce": "a" * 64,
+        "manifest_id": "b" * 64,
+        "shard_sha256": "c" * 64,
+        "expected_plaintext_sha256": "d" * 64,
+    }
+    source = create_operator_attestation(
+        "source", peer_key=_FIRST_PEER_KEY, operator_key=_key(71),
+        peer_id=PEER_ID, binding=binding, observed_at=1090,
+        recovered_plaintext_sha256="d" * 64,
+    )
+    replica = create_operator_attestation(
+        "replica", peer_key=_SECOND_PEER_KEY, operator_key=_key(72),
+        peer_id=second_peer_id, binding=binding, observed_at=1080,
+    )
+    document = {
+        "schema": "iaogpt-independent-source-loss-proof",
+        "version": 3,
+        **binding,
+        "source_peer_id": PEER_ID,
+        "replica_peer_id": second_peer_id,
+        "source_attestation": source,
+        "replica_attestation": replica,
+        "source_loss_recovery": {
+            "source_was_unavailable": True,
+            "replica_restarted": True,
+            "manifest_and_ciphertext_fetched_from_replica": True,
+            "recovered_plaintext_sha256": "d" * 64,
+        },
+    }
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "proof.json").write_text(json.dumps(document), encoding="utf-8")
+    return path
 
 
 def _insert_signed_ack(path, key, *, signature_override=None):
@@ -245,6 +294,54 @@ def test_cycle_requires_two_distinct_persistent_admitted_peer_identities(tmp_pat
     assert second["gates"]["independent_operator_control"]["status"] == "NOT_ATTESTED"
     assert second["gates"]["independent_peer_quorum"]["status"] == "BLOCKED"
     assert second["production_gate"] is False
+
+
+def test_operator_control_gate_requires_dual_signed_keys_bound_to_admitted_peers(tmp_path):
+    ledger = tmp_path / "ledger.sqlite3"
+    _ledger(ledger)
+    second_peer = _add_second_peer(ledger)
+    inbox = _write_operator_source_loss_proof_inbox(
+        tmp_path / "source-loss-proof-inbox", second_peer,
+    )
+    first = evaluate_federation_cycle_evidence(
+        ledger_path=ledger, replication_db_path=None,
+        connected_peer_ids=[PEER_ID, second_peer], cycle_timestamp=1000,
+        source_loss_proof_inbox_path=inbox,
+    )
+    second = evaluate_federation_cycle_evidence(
+        ledger_path=ledger, replication_db_path=None,
+        connected_peer_ids=[PEER_ID, second_peer], cycle_timestamp=1100,
+        source_loss_proof_inbox_path=inbox,
+    )
+    assert first["gates"]["independent_operator_control"]["status"] == "PASS"
+    assert second["gates"]["independent_operator_control"]["status"] == "PASS"
+    assert second["gates"]["independent_operator_control"]["verified_operator_control_keys"] == 2
+    assert second["gates"]["independent_peer_quorum"]["status"] == "PASS"
+    assert second["accredited_independent_peer_count"] == 2
+    assert set(second["accredited_independent_peer_ids"]) == {PEER_ID, second_peer}
+    assert second["gates"]["independent_recovery"]["status"] == "PASS"
+    assert second["production_gate"] is False
+
+
+def test_operator_control_proof_for_different_peer_key_does_not_accredit(tmp_path):
+    ledger = tmp_path / "ledger.sqlite3"
+    _ledger(ledger)
+    second_peer = _add_second_peer(ledger)
+    inbox = _write_operator_source_loss_proof_inbox(
+        tmp_path / "source-loss-proof-inbox", second_peer,
+    )
+    document_path = inbox / "proof.json"
+    document = json.loads(document_path.read_text(encoding="utf-8"))
+    document["replica_attestation"]["public_key"] = _key(99).public_key().public_bytes_raw().hex()
+    document_path.write_text(json.dumps(document), encoding="utf-8")
+    result = evaluate_federation_cycle_evidence(
+        ledger_path=ledger, replication_db_path=None,
+        connected_peer_ids=[PEER_ID, second_peer], cycle_timestamp=1100,
+        source_loss_proof_inbox_path=inbox,
+    )
+    assert result["gates"]["independent_operator_control"]["status"] == "BLOCKED"
+    assert result["gates"]["independent_peer_quorum"]["status"] == "BLOCKED"
+    assert result["accredited_independent_peer_count"] == 0
 
 
 def test_one_persistent_peer_is_not_a_federation_quorum(tmp_path):
