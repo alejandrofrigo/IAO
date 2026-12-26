@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ MAX_PROOF_BYTES = 1_000_000
 
 def verify_source_loss_proof_inbox(
     inbox: str | Path, *, max_documents: int = MAX_PROOFS_PER_CYCLE,
+    now: int | None = None,
 ) -> dict[str, Any]:
     if (isinstance(max_documents, bool) or not isinstance(max_documents, int)
             or not 1 <= max_documents <= MAX_PROOFS_PER_CYCLE):
@@ -52,7 +54,7 @@ def verify_source_loss_proof_inbox(
                 raise ValueError("PROOF_FILE_TOO_LARGE")
             raw = path.read_bytes()
             document = json.loads(raw)
-            result = verify_document(document)
+            result = verify_document(document, now=now)
             proof_id = hashlib.sha256(raw).hexdigest()
             verified += 1
             entry.update({
