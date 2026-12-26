@@ -126,6 +126,28 @@ def build_service(state_dir: Path, token_key: str, corpus_dir: Path, **kw: objec
     return OmegaService(store, reg, token_key, **kw)  # type: ignore[arg-type]
 
 
+
+def start_autonomous_core(state_dir: Path):
+    """Recover and start the local autonomous task worker for this runtime."""
+    if os.environ.get("IAO_AUTONOMOUS_CORE_ENABLED", "1").strip().lower() in {
+        "0", "false", "no", "off"
+    }:
+        return None, [], None
+
+    from omega.autonomous_core import AutonomousCore
+
+    core_state = os.environ.get(
+        "IAO_AUTONOMOUS_CORE_STATE",
+        str(state_dir / "iao-autonomous-core"),
+    )
+    core = AutonomousCore(core_state)
+    recovered = core.recover_interrupted_tasks()
+    core.start_worker(
+        interval=float(os.environ.get("IAO_AUTONOMOUS_CORE_INTERVAL", "30"))
+    )
+    return core, recovered, core_state
+
+
 def make_handler(svc: OmegaService, fed_node: Node | None = None) -> type[BaseHTTPRequestHandler]:
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -416,23 +438,10 @@ def main() -> None:
     (state / "server.pid").write_text(str(os.getpid()))
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown).start())
 
-    # The continuity supervisor exports this path so its recovery pass and the
-    # server worker operate on the same durable task journal. Standalone server
-    # runs use the runtime's persistent state directory instead.
-    autonomous_core = None
-    if os.environ.get("IAO_AUTONOMOUS_CORE_ENABLED", "1").strip().lower() not in {
-        "0", "false", "no", "off"
-    }:
-        from omega.autonomous_core import AutonomousCore
-        core_state = os.environ.get(
-            "IAO_AUTONOMOUS_CORE_STATE",
-            str(state / "iao-autonomous-core"),
-        )
-        autonomous_core = AutonomousCore(core_state)
-        recovered = autonomous_core.recover_interrupted_tasks()
-        autonomous_core.start_worker(
-            interval=float(os.environ.get("IAO_AUTONOMOUS_CORE_INTERVAL", "30"))
-        )
+    # The continuity supervisor exports this path so recovery and the server
+    # worker operate on the same durable task journal.
+    autonomous_core, recovered, core_state = start_autonomous_core(state)
+    if autonomous_core is not None:
         sys.stderr.write(json.dumps({
             "event": "autonomous_core_started",
             "recovered_task_count": len(recovered),
