@@ -118,12 +118,14 @@ def test_mqtt_native_endpoint_requires_and_preserves_a_safe_topic():
                 **({} if invalid is None else {"topic": invalid}),
             }])
 
+
 def test_same_mqtt_broker_can_advertise_distinct_peer_topics():
     endpoints = [
         {"transport": "mqtt", "address": "mqtts://broker.example.org:8883", "topic": "iaogpt/peer/a"},
         {"transport": "mqtt", "address": "mqtts://broker.example.org:8883", "topic": "iaogpt/peer/b"},
     ]
     assert validate_native_endpoints(endpoints) == endpoints
+
 
 def test_legacy_signed_peer_record_without_native_endpoints_remains_valid():
     _identity, (record_key, value) = _record()
