@@ -44,6 +44,7 @@ class AutonomousCore:
             for task in data["tasks"]:
                 if isinstance(task, dict) and task.get("status") == "RUNNING":
                     task["status"] = "QUEUED"
+                    task["fencing_token"] = int(task.get("fencing_token", 0)) + 1
                     task["updated_at"] = self._now()
                     task["recovery_reason"] = "WORKER_PROCESS_INTERRUPTED"
                     recovered.append(str(task.get("id", "")))
@@ -408,6 +409,8 @@ class AutonomousCore:
                 "runtime_state": RuntimeState.DEGRADED.value,
             })
             task["status"] = "RUNNING"
+            task["fencing_token"] = int(task.get("fencing_token", 0)) + 1
+            fencing_token = task["fencing_token"]
             task["updated_at"] = self._now()
             self._save(data)
             self._event("TASK_STARTED", {"id": task["id"], "kind": task["kind"]})
@@ -424,6 +427,16 @@ class AutonomousCore:
         with self.lock:
             data = json.loads(self.tasks_path.read_text("utf-8"))
             current = next(t for t in data["tasks"] if t["id"] == task["id"])
+            if current.get("status") != "RUNNING" or current.get("fencing_token", 0) != fencing_token:
+                self._event("TASK_RESULT_REJECTED_STALE_FENCE", {
+                    "id": task["id"], "fencing_token": fencing_token,
+                    "current_fencing_token": current.get("fencing_token", 0),
+                })
+                self.continuity.append(
+                    "CORE_STALE_RESULT_REJECTED",
+                    {"task_id": task["id"], "fencing_token": fencing_token},
+                )
+                return current
             current.update(status=status, result=result, updated_at=self._now())
             self._save(data)
             self._event("TASK_" + status, {"id": task["id"]})
