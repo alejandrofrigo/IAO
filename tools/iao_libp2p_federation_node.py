@@ -1993,7 +1993,7 @@ async def _run():
                             transport for transport in peer_transport_registry.transport_ids
                             if transport != "libp2p"
                         ],
-                        "native_endpoint_discovery_status": "SIGNED_ENDPOINT_ADVERTISEMENTS_NOT_YET_INTEGRATED",
+                        "native_endpoint_discovery_status": "SIGNED_ENDPOINT_ADVERTISEMENTS_PUBLISHED_NOT_YET_DISCOVERED",
                         "network_negotiation_attempted_this_cycle": interoperability_cycle["attempted"],
                         "network_negotiation_verified_this_cycle": interoperability_cycle["verified"],
                         "network_negotiation_failed_this_cycle": interoperability_cycle["failed"],
