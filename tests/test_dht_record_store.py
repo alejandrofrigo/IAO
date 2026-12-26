@@ -106,3 +106,12 @@ def test_native_endpoint_advertisements_reject_insecure_or_unknown_endpoints(end
 def test_legacy_signed_peer_record_without_native_endpoints_remains_valid():
     _identity, (record_key, value) = _record()
     assert validate_iao_peer_record(record_key, value)["native_endpoints"] == []
+
+
+def test_native_endpoint_malformed_port_is_rejected_as_record_validation_error():
+    with pytest.raises(DHTRecordRejected, match="NATIVE_ENDPOINT_PORT_INVALID"):
+        validate_native_endpoints([
+            {"transport": "http", "address": "https://peer.example.org:not-a-port/interop"},
+        ])
+
+
