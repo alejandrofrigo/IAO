@@ -28,6 +28,10 @@ ONION_RECORD_TOPIC = "/iaogpt/federation/onion-peer-records/1.0.0"
 ONION_RECORD_SCHEMA = "IAOGPT_SIGNED_ONION_RECORD_GOSSIP_V1"
 MAX_ONION_RECORDS = 16
 MAX_ONION_RECORD_BYTES = 16_384
+SIGNED_RECORD_TOPIC = "/iaogpt/federation/signed-peer-records/1.0.0"
+SIGNED_RECORD_SCHEMA = "IAOGPT_SIGNED_PEER_RECORD_GOSSIP_V1"
+MAX_SIGNED_RECORDS = 16
+MAX_SIGNED_RECORD_BYTES = 16_384
 
 
 def _canonical_json(value: dict[str, Any]) -> bytes:
@@ -238,6 +242,161 @@ def validate_signed_onion_record_message(message: Any) -> bool:
                 and decode_signed_onion_record_batch(getattr(message, "data", b"")) is not None)
 
 
+
+def _validate_signed_peer_record(key: Any, value: Any) -> dict[str, Any] | None:
+    if not isinstance(key, str) or not isinstance(value, bytes):
+        return None
+    if not 1 <= len(value) <= MAX_SIGNED_RECORD_BYTES:
+        return None
+    try:
+        record = validate_iao_peer_record(key, value)
+    except Exception:
+        return None
+    peer_id = record.get("libp2p_peer_id")
+    endpoints = record.get("native_endpoints", [])
+    if not isinstance(peer_id, str) or not 20 <= len(peer_id) <= 120:
+        return None
+    if not isinstance(endpoints, list):
+        return None
+    return record
+
+
+def build_signed_peer_record_batch(
+    records: list[dict[str, Any]], *, now: int | None = None,
+) -> bytes | None:
+    """Gossip self-signed peer records, including native endpoints, without a directory."""
+    entries, seen = [], set()
+    issued = int(time.time()) if now is None else int(now)
+    for item in records:
+        if len(entries) >= MAX_SIGNED_RECORDS:
+            break
+        if not isinstance(item, dict):
+            continue
+        key, value = item.get("key"), item.get("value")
+        if key in seen or _validate_signed_peer_record(key, value) is None:
+            continue
+        candidate_entries = entries + [{
+            "key": key,
+            "value": base64.b64encode(value).decode("ascii"),
+        }]
+        unsigned = {
+            "schema": SIGNED_RECORD_SCHEMA,
+            "issued_at": issued,
+            "expires_at": issued + MAX_EVENT_TTL_SECONDS,
+            "records": candidate_entries,
+        }
+        event = {
+            **unsigned,
+            "event_id": hashlib.sha256(_canonical_json(unsigned)).hexdigest(),
+        }
+        candidate_payload = _canonical_json(event)
+        if len(candidate_payload) > MAX_MESSAGE_BYTES:
+            break
+        entries = candidate_entries
+        seen.add(key)
+    if not entries:
+        return None
+    unsigned = {
+        "schema": SIGNED_RECORD_SCHEMA,
+        "issued_at": issued,
+        "expires_at": issued + MAX_EVENT_TTL_SECONDS,
+        "records": entries,
+    }
+    event = {
+        **unsigned,
+        "event_id": hashlib.sha256(_canonical_json(unsigned)).hexdigest(),
+    }
+    return _canonical_json(event)
+
+
+def decode_signed_peer_record_batch(
+    payload: bytes, *, now: int | None = None,
+) -> list[dict[str, Any]] | None:
+    if not isinstance(payload, bytes) or not 1 <= len(payload) <= MAX_MESSAGE_BYTES:
+        return None
+    try:
+        event = json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(event, dict) or event.get("schema") != SIGNED_RECORD_SCHEMA:
+        return None
+    issued, expires = event.get("issued_at"), event.get("expires_at")
+    current = int(time.time()) if now is None else int(now)
+    if (
+        not isinstance(issued, int) or isinstance(issued, bool)
+        or not isinstance(expires, int) or isinstance(expires, bool)
+        or issued > current + MAX_CLOCK_SKEW_SECONDS or expires < current
+        or expires <= issued or expires - issued > MAX_EVENT_TTL_SECONDS
+    ):
+        return None
+    entries = event.get("records")
+    if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_SIGNED_RECORDS:
+        return None
+    unsigned = {key: value for key, value in event.items() if key != "event_id"}
+    if event.get("event_id") != hashlib.sha256(_canonical_json(unsigned)).hexdigest():
+        return None
+    result, seen = [], set()
+    for item in entries:
+        if not isinstance(item, dict) or set(item) != {"key", "value"}:
+            return None
+        key, encoded = item["key"], item["value"]
+        if not isinstance(encoded, str) or len(encoded) > MAX_SIGNED_RECORD_BYTES * 2:
+            return None
+        try:
+            value = base64.b64decode(encoded, validate=True)
+        except (ValueError, TypeError):
+            return None
+        record = _validate_signed_peer_record(key, value)
+        if record is None or key in seen:
+            return None
+        seen.add(key)
+        result.append({"key": key, "value": value, "record": record})
+    return result
+
+
+def validate_signed_peer_record_message(message: Any) -> bool:
+    return bool(
+        getattr(message, "from_id", b"")
+        and getattr(message, "signature", b"")
+        and decode_signed_peer_record_batch(getattr(message, "data", b"")) is not None
+    )
+
+
+def extract_native_endpoint_candidates(
+    entries: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return unique, signed peer endpoint descriptors from verified DHT records."""
+    candidates: dict[str, dict[str, Any]] = {}
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        record = item.get("record")
+        if not isinstance(record, dict):
+            record = _validate_signed_peer_record(item.get("key"), item.get("value"))
+        if not isinstance(record, dict):
+            continue
+        node_id = record.get("node_id")
+        libp2p_peer_id = record.get("libp2p_peer_id")
+        endpoints = record.get("native_endpoints", [])
+        if (
+            not isinstance(node_id, str) or not 20 <= len(node_id) <= 120
+            or not isinstance(libp2p_peer_id, str) or not 20 <= len(libp2p_peer_id) <= 120
+            or not isinstance(endpoints, list) or not endpoints
+        ):
+            continue
+        # The Ed25519-derived node_id is the signed identity. The advertised
+        # libp2p PeerID is metadata and is not treated as proof of key binding.
+        candidates[node_id] = {
+            "peer_id": node_id,
+            "node_id": node_id,
+            "libp2p_peer_id": libp2p_peer_id,
+            "endpoints": endpoints,
+            "source": "ed25519-signed-dht-record-gossip",
+            "signed_record_key": item.get("key"),
+        }
+    return [candidates[key] for key in sorted(candidates)]
+
+
 class FederationGossipBus:
     """GossipSub v1.1 bus sharing the persistent federation host identity."""
 
@@ -264,7 +423,7 @@ class FederationGossipBus:
             host,
             self.router,
             strict_signing=True,
-            allowed_topics={TOPIC, ONION_RECORD_TOPIC, RELEASE_DISTRIBUTION_TOPIC, MIRROR_RECEIPT_TOPIC},
+            allowed_topics={TOPIC, ONION_RECORD_TOPIC, SIGNED_RECORD_TOPIC, RELEASE_DISTRIBUTION_TOPIC, MIRROR_RECEIPT_TOPIC},
             validation_timeout=3.0,
             max_subscriptions_per_rpc=8,
             max_subscriptions_per_peer=8,
@@ -277,9 +436,16 @@ class FederationGossipBus:
             ONION_RECORD_TOPIC, validate_signed_onion_record_message,
             is_async_validator=False,
         )
+        self.pubsub.set_topic_validator(
+            SIGNED_RECORD_TOPIC, validate_signed_peer_record_message,
+            is_async_validator=False,
+        )
         self.received_onion_records = 0
         self.published_onion_records = 0
         self.rejected_onion_records = 0
+        self.received_signed_peer_records = 0
+        self.published_signed_peer_records = 0
+        self.rejected_signed_peer_records = 0
         self.received_batches = 0
         self.received_candidates = 0
         self.rejected_messages = 0
@@ -293,6 +459,51 @@ class FederationGossipBus:
     async def subscribe_onion_records(self) -> Any:
         await self.pubsub.wait_until_ready()
         return await self.pubsub.subscribe(ONION_RECORD_TOPIC)
+
+    async def subscribe_signed_peer_records(self) -> Any:
+        await self.pubsub.wait_until_ready()
+        return await self.pubsub.subscribe(SIGNED_RECORD_TOPIC)
+
+    async def consume_signed_peer_records_forever(
+        self, subscription: Any, record_store: Any,
+    ) -> None:
+        """Persist verified peer-signed DHT records received through GossipSub."""
+        from libp2p.peer.id import ID
+        while True:
+            message = await subscription.get()
+            entries = decode_signed_peer_record_batch(message.data)
+            if entries is None:
+                self.rejected_signed_peer_records += 1
+                continue
+            accepted = 0
+            for item in entries:
+                try:
+                    record_store.put(item["key"], item["value"])
+                    addresses = [
+                        address for address in item["record"].get("listen_addresses", [])
+                        if isinstance(address, str) and address.startswith("/")
+                    ]
+                    if addresses:
+                        self.evidence_inbox.observe([{
+                            "peer_id": item["record"]["libp2p_peer_id"],
+                            "multiaddrs": addresses,
+                            "source": "signed-record-gossip:" + ID(message.from_id).to_base58(),
+                        }])
+                    accepted += 1
+                except Exception:
+                    self.rejected_signed_peer_records += 1
+            self.received_signed_peer_records += accepted
+
+    async def publish_signed_peer_records(self, records: list[dict[str, Any]]) -> int:
+        payload = build_signed_peer_record_batch(records)
+        if payload is None:
+            return 0
+        entries = decode_signed_peer_record_batch(payload)
+        if entries is None:
+            return 0
+        await self.pubsub.publish(SIGNED_RECORD_TOPIC, payload)
+        self.published_signed_peer_records += len(entries)
+        return len(entries)
 
     async def consume_onion_records_forever(self, subscription: Any, record_store: Any) -> None:
         from libp2p.peer.id import ID
@@ -381,6 +592,10 @@ class FederationGossipBus:
             "published_batches": self.published_batches,
             "published_candidates": self.published_candidates,
             "onion_record_topic": ONION_RECORD_TOPIC,
+            "signed_peer_record_topic": SIGNED_RECORD_TOPIC,
+            "received_signed_peer_records": self.received_signed_peer_records,
+            "published_signed_peer_records": self.published_signed_peer_records,
+            "rejected_signed_peer_records": self.rejected_signed_peer_records,
             "received_signed_onion_records": self.received_onion_records,
             "published_signed_onion_records": self.published_onion_records,
             "rejected_signed_onion_records": self.rejected_onion_records,
