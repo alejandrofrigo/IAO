@@ -6,6 +6,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+import socket
 import trio
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -44,6 +45,12 @@ def _remote_reply(document, *, server_key, server_identity):
             "local": local, "remote": remote, "agreed": agreed,
         },
     )
+
+
+def _free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
 
 
 def _client_registry(adapter):
@@ -118,8 +125,9 @@ def test_websocket_driver_performs_signed_exchange_over_real_loopback_socket():
             await websocket.aclose()
 
     async def scenario():
-        async with serve_websocket(handler, host="127.0.0.1", port=0) as server:
-            port = server.port
+        port = _free_port()
+        async with trio.open_nursery() as nursery:
+            await nursery.start(serve_websocket, handler, "127.0.0.1", port, None)
             adapter = WebSocketPeerTransportAdapter(
                 local_peer_id=CLIENT_PEER, signing_key=Ed25519PrivateKey.generate(),
                 format_registry=DEFAULT_REGISTRY,
@@ -135,5 +143,6 @@ def test_websocket_driver_performs_signed_exchange_over_real_loopback_socket():
             assert result["transport"] == "websocket"
             assert result["response"]["type"] == "iaogpt.interop.negotiated"
             assert result["member"] is False
+            nursery.cancel_scope.cancel()
 
     trio.run(scenario)
