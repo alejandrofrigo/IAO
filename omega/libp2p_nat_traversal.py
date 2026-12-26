@@ -43,9 +43,16 @@ class NATTraversalRuntime:
     last_check_error: str | None = None
 
     @property
-    def services(self) -> tuple[Any, Any, Any]:
-        """Services that must run for the lifetime of the libp2p host."""
-        return (self.relay_protocol, self.relay_transport.discovery, self.dcutr)
+    def services(self) -> tuple[Any, Any, Any, Any]:
+        """All connectivity services that must run for the host's lifetime."""
+        # AutoNAT is a background protocol service, not just a query helper.
+        # Omitting it leaves check_reachability without a live request handler.
+        return (
+            self.autonat,
+            self.relay_protocol,
+            self.relay_transport.discovery,
+            self.dcutr,
+        )
 
     async def check_reachability(self, peer_ids: list[Any]) -> int:
         """Ask every distinct connected PeerID for AutoNAT dial-back verdicts.
