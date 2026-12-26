@@ -2110,13 +2110,22 @@ async def _run():
                     },
                     "cycle": {
                         "cycle_id": cycle_id,
-                        "success_metric": "NEW_FEDERATION_MEMBERS_ADMITTED",
+                        "success_metric": "TWO_DISTINCT_PERSISTENT_BILATERALLY_ADMITTED_PEER_IDENTITIES",
                         "new_members_admitted": new_members_admitted_this_cycle,
                         "existing_members_refreshed": existing_members_refreshed_this_cycle,
-                        "successful": new_members_admitted_this_cycle > 0,
+                        "independent_peer_accreditation": {
+                            "status": cycle_evidence["gates"]["independent_peer_quorum"]["status"],
+                            "accredited_peer_count": cycle_evidence["accredited_independent_peer_count"],
+                            "accredited_peer_ids": cycle_evidence["accredited_independent_peer_ids"],
+                            "required_minimum": cycle_evidence["minimum_independent_peers_per_cycle"],
+                            "distinct_admitted_node_identities": cycle_evidence["gates"]["independent_peer_quorum"]["distinct_admitted_node_identities"],
+                            "reason": cycle_evidence["gates"]["independent_peer_quorum"]["reason"],
+                        },
+                        "successful": cycle_evidence["gates"]["independent_peer_quorum"]["status"] == "PASS",
                         "status": (
-                            "NEW_MEMBERS_ADMITTED" if new_members_admitted_this_cycle > 0
-                            else "NO_NEW_MEMBERS_ADMITTED"
+                            "INDEPENDENT_PEER_QUORUM_ACREDITED"
+                            if cycle_evidence["gates"]["independent_peer_quorum"]["status"] == "PASS"
+                            else "INDEPENDENT_PEER_QUORUM_NOT_ACREDITED"
                         ),
                         "new_member_peer_ids": sorted(set(new_member_peer_ids_this_cycle)),
                     },
