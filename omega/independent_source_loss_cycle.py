@@ -60,6 +60,8 @@ def verify_source_loss_proof_inbox(
                 "proof_id": proof_id,
                 "source_peer_id": result["source_peer_id"],
                 "replica_peer_id": result["replica_peer_id"],
+                "source_peer_public_key": result["source_peer_public_key"],
+                "replica_peer_public_key": result["replica_peer_public_key"],
                 "source_operator_control_key_id": result["source_operator_control_key_id"],
                 "replica_operator_control_key_id": result["replica_operator_control_key_id"],
                 "operator_identity_scope": result["operator_identity_scope"],
