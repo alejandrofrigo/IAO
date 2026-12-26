@@ -260,17 +260,20 @@ class GossipReplayJournal:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with closing(self._connect()) as db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("PRAGMA synchronous=FULL")
             db.execute("""CREATE TABLE IF NOT EXISTS gossip_seen_events (
                 event_id TEXT NOT NULL, source_peer_id TEXT NOT NULL,
                 expires_at INTEGER NOT NULL, received_at INTEGER NOT NULL,
                 PRIMARY KEY(event_id, source_peer_id))""")
             db.execute("CREATE INDEX IF NOT EXISTS gossip_seen_expiry ON gossip_seen_events(expires_at)")
             db.commit()
+        import os
+        os.chmod(self.path, 0o600)
 
     def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.path, timeout=20, isolation_level="IMMEDIATE")
+        db = sqlite3.connect(self.path, timeout=20, isolation_level="IMMEDIATE")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=FULL")
+        return db
 
     def accept(self, event_id: Any, source_peer_id: Any, expires_at: Any, *, now: int | None = None) -> bool:
         current = int(time.time()) if now is None else int(now)
