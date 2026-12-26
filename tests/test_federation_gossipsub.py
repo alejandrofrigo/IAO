@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import trio
+
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.dht_record_store import create_signed_peer_record
@@ -16,6 +18,7 @@ from omega.federation_gossipsub import (
     validate_signed_peer_record_message,
     extract_native_endpoint_candidates,
 )
+from omega.universal_peer_interop import PeerTransportRegistry, communicate_with_peer
 
 
 def _record(peer_id="12D3KooWJ5examplePeerIdentity000000000000000000000000"):
@@ -118,4 +121,57 @@ def test_signed_peer_record_pubsub_validator_requires_origin_signature():
 
 def test_signed_peer_record_gossip_topic_is_versioned_and_does_not_grant_membership():
     assert SIGNED_RECORD_TOPIC == "/iaogpt/federation/signed-peer-records/1.0.0"
+
+
+
+def test_signed_record_candidate_reaches_authenticated_transport_without_membership():
+    key, value = _signed_native_record()
+    payload = build_signed_peer_record_batch([{"key": key, "value": value}], now=1000)
+    entries = decode_signed_peer_record_batch(payload, now=1001)
+    candidate = extract_native_endpoint_candidates(entries)[0]
+
+    class FakeNativeAdapter:
+        transport_id = "http"
+
+        def __init__(self):
+            self.closed = 0
+
+        def supports(self, endpoint):
+            return endpoint.get("transport") == "http"
+
+        async def connect(self, endpoint):
+            return {"endpoint": endpoint}
+
+        async def authenticate(self, channel, *, expected_peer_id):
+            return {
+                "authenticated": True,
+                "peer_id": expected_peer_id,
+                "federation_consent_verified": False,
+            }
+
+        async def exchange(self, channel, message):
+            return {"type": "iaogpt.interop.negotiated", "agreed": {"protocols": []}}
+
+        async def close(self, channel):
+            self.closed += 1
+
+    adapter = FakeNativeAdapter()
+    registry = PeerTransportRegistry()
+    registry.register(adapter)
+
+    async def scenario():
+        return await communicate_with_peer(
+            {"peer_id": candidate["peer_id"], "endpoints": candidate["endpoints"]},
+            registry=registry,
+            message={"type": "interop.hello"},
+            local_consent=True,
+        )
+
+    outcome = trio.run(scenario)
+    assert outcome["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"
+    assert outcome["peer_id"] == candidate["peer_id"]
+    assert outcome["member"] is False
+    assert outcome["application_message_sent"] is False
+    assert adapter.closed == 1
+
 
