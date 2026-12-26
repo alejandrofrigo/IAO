@@ -108,7 +108,7 @@ def evaluate(event: dict[str, Any], comparison: dict[str, Any], *,
         "protocol": PROTOCOL,
         "decision": decision,
         "risk_level": risk,
-        "evaluation": "COMPLETED" if decision != "IAOGPT_DECISION_BLOCKED" else "ERROR",
+        "evaluation": "COMPLETED" if decision == "IAOGPT_AUTONOMOUS_APPROVED_FOR_TECHNICAL_GATES" else "BLOCKED",
         "repository": repository,
         "pull_request": int(pr_number) if str(pr_number).isdigit() else pr_number,
         "head_sha": expected_sha,
@@ -152,7 +152,7 @@ def main() -> int:
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
-    return 0 if report["evaluation"] == "COMPLETED" else 2
+    return 0 if report["decision"] == "IAOGPT_AUTONOMOUS_APPROVED_FOR_TECHNICAL_GATES" else 2
 
 
 if __name__ == "__main__":
