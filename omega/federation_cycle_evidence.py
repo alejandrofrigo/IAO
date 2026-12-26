@@ -118,6 +118,7 @@ def evaluate_federation_cycle_evidence(
     cycle_timestamp: int,
     replication_journal_db_path: str | Path | None = None,
     persistent_peer_registry_path: str | Path | None = None,
+    source_loss_proof_inbox_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Persist live-connection observations and return fail-closed gate states."""
     ledger = Path(ledger_path)
@@ -234,6 +235,59 @@ def evaluate_federation_cycle_evidence(
         & persistent_registry_peers
     )
 
+    source_loss_proof_scan: dict[str, Any] = {
+        "status": "NO_OPERATOR_PROOFS_SUBMITTED",
+        "discovered": 0, "verified": 0, "rejected": 0, "proofs": [],
+    }
+    verified_source_loss_proofs: list[dict[str, Any]] = []
+    if source_loss_proof_inbox_path is not None:
+        try:
+            from omega.independent_source_loss_cycle import verify_source_loss_proof_inbox
+
+            source_loss_proof_scan = verify_source_loss_proof_inbox(
+                source_loss_proof_inbox_path, max_documents=16,
+            )
+            for proof in source_loss_proof_scan.get("proofs", []):
+                if not isinstance(proof, dict) or proof.get("status") != "VERIFIED":
+                    continue
+                source_peer = proof.get("source_peer_id")
+                replica_peer = proof.get("replica_peer_id")
+                source_operator = proof.get("source_operator_control_key_id")
+                replica_operator = proof.get("replica_operator_control_key_id")
+                if (
+                    not isinstance(source_peer, str)
+                    or not isinstance(replica_peer, str)
+                    or source_peer == replica_peer
+                    or source_peer not in admitted
+                    or replica_peer not in admitted
+                    or source_peer not in persistent_registry_peers
+                    or replica_peer not in persistent_registry_peers
+                    or proof.get("source_peer_public_key") != admitted_public_keys.get(source_peer)
+                    or proof.get("replica_peer_public_key") != admitted_public_keys.get(replica_peer)
+                    or not isinstance(source_operator, str)
+                    or not isinstance(replica_operator, str)
+                    or source_operator == replica_operator
+                ):
+                    continue
+                verified_source_loss_proofs.append(proof)
+        except (OSError, RuntimeError, TypeError, ValueError):
+            source_loss_proof_scan = {
+                "status": "PROOF_INBOX_VERIFICATION_FAILED",
+                "discovered": 0, "verified": 0, "rejected": 0, "proofs": [],
+            }
+
+    verified_operator_control_keys = {
+        key_id
+        for proof in verified_source_loss_proofs
+        for key_id in (
+            proof["source_operator_control_key_id"],
+            proof["replica_operator_control_key_id"],
+        )
+    }
+    operator_control_pass = bool(verified_source_loss_proofs) and (
+        len(verified_operator_control_keys) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
+    )
+
     remote_replicas: set[str] = set()
     verified_replica_receipt_count = 0
     if replication_db_path is not None and Path(replication_db_path).is_file():
@@ -318,10 +372,13 @@ def evaluate_federation_cycle_evidence(
         len(distinct_persistent_peer_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
         and len(distinct_admitted_node_ids) >= MIN_INDEPENDENT_PEERS_PER_CYCLE
     )
-    # Distinct PeerIDs, node keys, and local registry rows prove distinct
-    # cryptographic node identities only. They do not prove distinct operators.
-    # No operator-control attestation protocol is currently consumed here.
-    accredited_peer_ids: list[str] = []
+    # Distinct PeerIDs and node keys are only candidate node identities.
+    # Accreditation additionally requires two separately signed operator-control
+    # keys bound to the admitted PeerIDs and their current application public keys.
+    accredited_peer_ids = (
+        distinct_persistent_peer_ids
+        if distinct_peer_quorum and operator_control_pass else []
+    )
     gates = {
         "distinct_peer_quorum": {
             "status": "PASS" if distinct_peer_quorum else "BLOCKED",
@@ -336,18 +393,30 @@ def evaluate_federation_cycle_evidence(
             ),
         },
         "independent_operator_control": {
-            "status": "NOT_ATTESTED",
-            "verified_operator_control_keys": 0,
+            "status": "PASS" if operator_control_pass else (
+                "BLOCKED" if source_loss_proof_scan.get("discovered", 0) else "NOT_ATTESTED"
+            ),
+            "verified_operator_control_keys": len(verified_operator_control_keys),
+            "verified_two_operator_source_loss_proofs": len(verified_source_loss_proofs),
             "required_minimum": MIN_INDEPENDENT_PEERS_PER_CYCLE,
-            "reason": "NO_VERIFIABLE_OPERATOR_CONTROL_ATTESTATION_EVIDENCE_IS_CONSUMED_BY_THIS_GATE",
+            "identity_scope": "DISTINCT_CRYPTOGRAPHIC_CONTROL_KEYS_NOT_HUMAN_IDENTITY_UNIQUENESS",
+            "reason": (
+                "TWO_DISTINCT_OPERATOR_CONTROL_KEYS_BOUND_TO_TWO_ADMITTED_PEERS"
+                if operator_control_pass
+                else "NO_VALID_TWO_OPERATOR_CONTROL_KEY_PROOF_BOUND_TO_CURRENT_ADMISSIONS"
+            ),
         },
         "independent_peer_quorum": {
-            "status": "BLOCKED",
-            "accredited_peers": 0,
+            "status": "PASS" if distinct_peer_quorum and operator_control_pass else "BLOCKED",
+            "accredited_peers": len(accredited_peer_ids),
             "candidate_peers_with_distinct_node_identities": len(distinct_persistent_peer_ids),
             "distinct_admitted_node_identities": len(distinct_admitted_node_ids),
             "required_minimum": MIN_INDEPENDENT_PEERS_PER_CYCLE,
-            "reason": "DISTINCT_NODE_IDENTITIES_DO_NOT_PROVE_DISTINCT_INDEPENDENT_OPERATORS",
+            "reason": (
+                "TWO_PERSISTENT_PEERS_WITH_DISTINCT_VERIFIED_OPERATOR_CONTROL_KEYS"
+                if distinct_peer_quorum and operator_control_pass
+                else "DISTINCT_NODE_QUORUM_OR_OPERATOR_CONTROL_PROOF_MISSING"
+            ),
         },
         "persistent_connections": {
             "status": "PASS" if persistent else "BLOCKED",
@@ -390,11 +459,13 @@ def evaluate_federation_cycle_evidence(
             ),
         },
         "independent_recovery": {
-            "status": "PASS" if recovery_proofs else "BLOCKED",
+            "status": "PASS" if recovery_proofs or verified_source_loss_proofs else "BLOCKED",
             "verified_source_loss_recoveries": recovery_proofs,
+            "verified_dual_operator_source_loss_proofs": len(verified_source_loss_proofs),
             "reason": (
-                "SIGNED_INDEPENDENT_RECOVERY_PROOF_RECORDED"
-                if recovery_proofs else "SIGNED_INDEPENDENT_SOURCE_LOSS_PROOF_NOT_OBSERVED"
+                "SIGNED_INDEPENDENT_RECOVERY_OR_DUAL_OPERATOR_SOURCE_LOSS_PROOF_RECORDED"
+                if recovery_proofs or verified_source_loss_proofs
+                else "SIGNED_INDEPENDENT_SOURCE_LOSS_PROOF_NOT_OBSERVED"
             ),
         },
     }
@@ -412,12 +483,15 @@ def evaluate_federation_cycle_evidence(
         "accredited_independent_peer_ids": [],
         "distinct_persistent_peer_count": len(distinct_persistent_peer_ids),
         "distinct_persistent_peer_ids": distinct_persistent_peer_ids,
+        "verified_source_loss_proof_count": len(verified_source_loss_proofs),
+        "operator_control_identity_scope": "DISTINCT_CRYPTOGRAPHIC_CONTROL_KEYS_NOT_HUMAN_IDENTITY_UNIQUENESS",
+        "source_loss_proof_scan": source_loss_proof_scan,
         "minimum_independent_peers_per_cycle": MIN_INDEPENDENT_PEERS_PER_CYCLE,
         "gates": gates,
         "missing_evidence": [name for name, item in gates.items() if item["status"] != "PASS"],
         "evidence_boundary": (
             "Only live connections, unexpired local admissions, cryptographically re-verified bilateral consent receipts, "
-            "atomic local peer registry records matching the admitted PeerID/node identity/public key; these establish distinct node identities only, not distinct operators, "
+            "atomic local peer registry records matching the admitted PeerID/node identity/public key; separate operator-control keys are independently signed and bound to the same admitted peer keys, but do not prove unique human identities, "
             "receipts, persisted signed inbound application messages, remote replica receipts, and requester-verified signed recovery proofs "
             "count. A recovery proof binds an independently admitted responder, source peer, "
             "manifest, shard digest, nonce, signature, and returned bytes. An inbound message "
