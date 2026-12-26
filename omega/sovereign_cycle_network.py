@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 import secrets
 import time
@@ -36,7 +37,7 @@ def _read_cursor(path: Path) -> int:
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
         return 0
     try:
-        value = __import__("json").loads(path.read_text(encoding="utf-8"))
+        value = json.loads(path.read_text(encoding="utf-8"))
         cursor = value.get("cursor") if isinstance(value, dict) else None
         return cursor if isinstance(cursor, int) and not isinstance(cursor, bool) and cursor >= 0 else 0
     except (OSError, UnicodeError, ValueError):
@@ -48,7 +49,7 @@ def _write_cursor(path: Path, cursor: int) -> bool:
     try:
         with temporary.open("w", encoding="utf-8") as handle:
             os.chmod(temporary, 0o600)
-            __import__("json").dump({"cursor": cursor}, handle, sort_keys=True)
+            json.dump({"cursor": cursor}, handle, sort_keys=True)
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
@@ -180,6 +181,8 @@ def execute_network_stage(
 
     # The cursor survives process restarts. A local per-cycle work budget never
     # becomes a federation-wide peer-count ceiling.
+    p2p_state = state / "federation" / "libp2p"
+    p2p_state.mkdir(parents=True, exist_ok=True)
     identity_path = p2p_state / "peer-identity.key"
     key_pair = _load_or_create_identity(
         identity_path, create_identity_from_seed, load_identity, save_identity,
