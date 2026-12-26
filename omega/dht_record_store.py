@@ -69,7 +69,7 @@ def validate_native_endpoints(value: Any) -> list[dict[str, str]]:
         if transport == "mqtt":
             topic = item.get("topic")
             if (not isinstance(topic, str) or not topic or len(topic) > 256
-                    or "+" in topic or "#" in topic or "\\x00" in topic):
+                    or "+" in topic or "#" in topic or "\x00" in topic):
                 raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_MQTT_TOPIC_INVALID")
             endpoint["topic"] = topic
         elif "topic" in item:
