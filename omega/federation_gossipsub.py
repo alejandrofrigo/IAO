@@ -534,6 +534,7 @@ class FederationGossipBus:
         self.received_batches = 0
         self.received_candidates = 0
         self.rejected_messages = 0
+        self.replayed_messages = 0
         self.published_batches = 0
         self.published_candidates = 0
 
@@ -636,19 +637,25 @@ class FederationGossipBus:
 
     async def consume_forever(self, subscription: Any) -> None:
         """Store received announcements as unverified candidate evidence."""
-        from libp2p.peer.id import ID
-
         while True:
             message = await subscription.get()
             candidates = decode_candidate_batch(message.data)
             if candidates is None:
                 self.rejected_messages += 1
                 continue
+            event = json.loads(message.data.decode("utf-8"))
+            source_bytes = message.from_id if isinstance(message.from_id, bytes) else bytes(message.from_id)
+            source_peer_id = hashlib.sha256(source_bytes).hexdigest()
+            if not self.replay_journal.accept(
+                event.get("event_id"), source_peer_id, event.get("expires_at"),
+            ):
+                self.replayed_messages += 1
+                continue
             records = [
                 {
                     "peer_id": item["peer_id"],
                     "multiaddrs": item["multiaddrs"],
-                    "source": "gossipsub:" + ID(message.from_id).to_base58(),
+                    "source": "gossipsub:" + source_peer_id,
                 }
                 for item in candidates
             ]
@@ -683,6 +690,7 @@ class FederationGossipBus:
             "received_batches": self.received_batches,
             "received_candidates": self.received_candidates,
             "rejected_messages": self.rejected_messages,
+            "replayed_messages": self.replayed_messages,
             "published_batches": self.published_batches,
             "published_candidates": self.published_candidates,
             "onion_record_topic": ONION_RECORD_TOPIC,
