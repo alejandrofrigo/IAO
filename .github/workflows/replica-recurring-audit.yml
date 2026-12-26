@@ -58,7 +58,7 @@ jobs:
         env:
           IAO_REPLICA_DISCOVERY_SOURCES: ${{ vars.IAO_REPLICA_DISCOVERY_SOURCES }}
           IAO_REPLICA_AUDIT_CID: ${{ vars.IAO_REPLICA_AUDIT_CID }}
-          IAO_REPLICA_MINIMUM_SOURCES: ${{ vars.IAO_REPLICA_MINIMUM_SOURCES }}
+          IAO_FEDERATION_MINIMUM_INDEPENDENT_PEERS: "2"
         run: PYTHONPATH=. python scripts/replica_recurring_audit.py
       - name: Upload timestamped audit evidence
         if: always()

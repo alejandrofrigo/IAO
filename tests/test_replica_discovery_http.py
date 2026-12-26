@@ -1,4 +1,5 @@
 import base64
+import pytest
 import socket
 import time
 from unittest.mock import patch
@@ -229,14 +230,18 @@ def test_replica_audit_is_libp2p_only_even_when_legacy_registry_is_configured():
     assert report["legacyConfigurationRejected"] is True
     assert report["legacyConfigurationReason"] == "CENTRAL_HTTPS_REGISTRY_NOT_PERMITTED"
     assert report["replicationVerified"] is False
-    assert "origin_loss_replica_recovery" in report["requiredEvidence"]
+    assert report["minimumIndependentPeers"] == 2
+    assert report["maximumIndependentPeers"] is None
+    assert "at_least_two_distinct_independently_operated_persistent_libp2p_peers" in report["requiredEvidence"]
 
 
 def test_replica_audit_default_has_no_centralized_or_linux_prerequisite():
     from scripts.replica_recurring_audit import build_report
 
-    report = build_report({}, "", minimum=1)
+    report = build_report({}, "")
 
+    assert report["minimumIndependentPeers"] == 2
+    assert report["maximumIndependentPeers"] is None
     assert report["result"] == "DECENTRALIZED_PEER_EVIDENCE_PENDING"
     assert report["transport"] == "LIBP2P_PEER_FEDERATION"
     assert report["host_required"] is False
@@ -244,4 +249,11 @@ def test_replica_audit_default_has_no_centralized_or_linux_prerequisite():
     assert report["legacy_https_adapter"] == "DISABLED_BY_SOVEREIGN_POLICY"
     assert report["legacyConfigurationRejected"] is False
     assert report["replicationVerified"] is False
-    assert "distinct_persistent_libp2p_peer_identities" in report["requiredEvidence"]
+    assert "at_least_two_distinct_independently_operated_persistent_libp2p_peers" in report["requiredEvidence"]
+
+
+def test_replica_audit_rejects_a_threshold_below_two_independent_peers():
+    from scripts.replica_recurring_audit import build_report
+
+    with pytest.raises(ValueError, match="AT_LEAST_TWO_INDEPENDENT_PEERS"):
+        build_report({}, "", minimum_independent_peers=1)
