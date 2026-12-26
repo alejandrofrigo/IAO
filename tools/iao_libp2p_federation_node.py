@@ -2127,7 +2127,17 @@ async def _run():
                             if transport != "libp2p"
                         ],
                         "native_endpoint_discovery_status": (
-                            "SIGNED_RECORD_GOSSIP_AND_OUTBOUND_EXCHANGE_ATTEMPTED"
+                            "SIGNED_RECORD_GOSSIP_UNAVAILABLE"
+                            if gossip_bus is None
+                            else (
+                                "SIGNED_RECORD_GOSSIP_AND_OUTBOUND_EXCHANGE_ATTEMPTED"
+                                if native_endpoint_exchange_attempted
+                                else (
+                                    "SIGNED_RECORD_CANDIDATES_WAITING_FOR_LOCAL_CONSENT"
+                                    if native_endpoint_candidates and not (CONSENT or BASIC_AUTO_ADMIT)
+                                    else "SIGNED_RECORD_GOSSIP_ACTIVE_NO_NATIVE_ENDPOINT_CANDIDATES"
+                                )
+                            )
                         ),
                         "native_endpoint_interop": native_endpoint_interop_cycle,
                         "network_negotiation_attempted_this_cycle": interoperability_cycle["attempted"],
