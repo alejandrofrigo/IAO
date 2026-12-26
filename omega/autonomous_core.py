@@ -12,7 +12,10 @@ class AutonomousCoreError(RuntimeError):
     pass
 
 class AutonomousCore:
-    def __init__(self, state_dir=".state/iao-autonomous-core"):
+    def __init__(self, state_dir=None):
+        state_dir = state_dir or os.environ.get(
+            "IAO_AUTONOMOUS_CORE_STATE", ".state/iao-autonomous-core"
+        )
         self.root = Path(state_dir)
         self.root.mkdir(parents=True, exist_ok=True)
         self.tasks_path = self.root / "tasks.json"
@@ -21,6 +24,8 @@ class AutonomousCore:
         self.stop_event = threading.Event()
         self.worker = None
         self._load()
+        from omega.continuity import ContinuityJournal
+        self.continuity = ContinuityJournal(self.root / "continuity")
 
     def _now(self):
         return datetime.now(timezone.utc).isoformat()
@@ -42,6 +47,7 @@ class AutonomousCore:
             for task in data["tasks"]:
                 if isinstance(task, dict) and task.get("status") == "RUNNING":
                     task["status"] = "QUEUED"
+                    task["fencing_token"] = int(task.get("fencing_token", 0)) + 1
                     task["updated_at"] = self._now()
                     task["recovery_reason"] = "WORKER_PROCESS_INTERRUPTED"
                     recovered.append(str(task.get("id", "")))
@@ -52,6 +58,11 @@ class AutonomousCore:
                         "id": task_id,
                         "reason": "WORKER_PROCESS_INTERRUPTED",
                     })
+                    self.continuity.append(
+                        "CORE_TASK_RECOVERED",
+                        {"task_id": task_id, "reason": "WORKER_PROCESS_INTERRUPTED"},
+                        event_id="core-recovered:" + task_id + ":" + str(next(item for item in data["tasks"] if item.get("id") == task_id).get("updated_at", "")),
+                    )
         return recovered
 
     def _save(self, data):
@@ -112,6 +123,10 @@ class AutonomousCore:
             data["tasks"].append(task)
             self._save(data)
             self._event("TASK_SUBMITTED", {"id": task["id"], "kind": kind})
+            self.continuity.append(
+                "CORE_TASK_SUBMITTED", {"task_id": task["id"], "kind": kind},
+                event_id="core-submitted:" + task["id"],
+            )
         return task
 
     def _federation_capability_scan(self):
@@ -385,6 +400,10 @@ class AutonomousCore:
                     "id": task["id"],
                     "reason": decision.reason,
                 })
+                self.continuity.append(
+                    "CORE_TASK_BLOCKED", {"task_id": task["id"], "reason": decision.reason},
+                    event_id="core-blocked:" + task["id"],
+                )
                 return task
 
             self._event("TASK_POLICY_ALLOWED", {
@@ -393,9 +412,15 @@ class AutonomousCore:
                 "runtime_state": RuntimeState.DEGRADED.value,
             })
             task["status"] = "RUNNING"
+            task["fencing_token"] = int(task.get("fencing_token", 0)) + 1
+            fencing_token = task["fencing_token"]
             task["updated_at"] = self._now()
             self._save(data)
             self._event("TASK_STARTED", {"id": task["id"], "kind": task["kind"]})
+            self.continuity.append(
+                "CORE_TASK_STARTED", {"task_id": task["id"], "kind": task["kind"]},
+                event_id="core-started:" + task["id"] + ":" + task["updated_at"],
+            )
         try:
             result = self._execute(task)
             status = "COMPLETED"
@@ -405,9 +430,28 @@ class AutonomousCore:
         with self.lock:
             data = json.loads(self.tasks_path.read_text("utf-8"))
             current = next(t for t in data["tasks"] if t["id"] == task["id"])
+            if current.get("status") != "RUNNING" or current.get("fencing_token", 0) != fencing_token:
+                self._event("TASK_RESULT_REJECTED_STALE_FENCE", {
+                    "id": task["id"], "fencing_token": fencing_token,
+                    "current_fencing_token": current.get("fencing_token", 0),
+                })
+                self.continuity.append(
+                    "CORE_STALE_RESULT_REJECTED",
+                    {"task_id": task["id"], "fencing_token": fencing_token},
+                )
+                return current
             current.update(status=status, result=result, updated_at=self._now())
             self._save(data)
             self._event("TASK_" + status, {"id": task["id"]})
+            self.continuity.append(
+                "CORE_TASK_" + status,
+                {"task_id": task["id"], "result": result},
+                event_id="core-finished:" + task["id"] + ":" + current["updated_at"],
+            )
+            self.continuity.checkpoint({
+                "source": "omega.autonomous_core",
+                "task_states": {item["id"]: item for item in data["tasks"]},
+            })
             return current
 
     def cycle(self, limit=3):

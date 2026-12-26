@@ -7,6 +7,7 @@ Verified state lives in `artifacts/` (status.json, runtime-report.json, test-res
     python3 -m omega.supervisor              # supervised runtime on 127.0.0.1:8080
     python3 tools/run_runtime.py             # start + attack over HTTP + crash/recover + backup/restore
     python3 tools/verify.py                  # unit/security tests + hashed manifest + network probe
+    python3 tools/iao_continuity_supervisor.py  # restart failed IAO runtime; unlimited by default
 
 See [ChatGPT × IAO: collaboration of construction](docs/CHATGPT_IAO_COLLABORATION.md) for the engineering attribution, collaboration boundaries and target architecture.
 
