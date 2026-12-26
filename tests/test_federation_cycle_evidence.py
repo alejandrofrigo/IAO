@@ -25,6 +25,7 @@ def _key(seed):
 
 _FIRST_PEER_KEY = _key(65)
 _SECOND_PEER_KEY = _key(66)
+_THIRD_PEER_KEY = _key(67)
 PEER_ID = _libp2p_peer_id_from_ed25519_public_key(
     _FIRST_PEER_KEY.public_key().public_bytes_raw()
 )
@@ -154,6 +155,40 @@ def _add_second_peer(path):
     _write_registry_record(
         path, peer_id=peer_id, node_id=node_id,
         public_key=public_key, port=4002,
+    )
+    return peer_id
+
+
+
+def _add_third_peer(path):
+    key = _THIRD_PEER_KEY
+    peer_id = _libp2p_peer_id_from_ed25519_public_key(key.public_key().public_bytes_raw())
+    public_key = key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    ).hex()
+    node_id = hashlib.sha256(bytes.fromhex(public_key)).hexdigest()
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO admissions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (peer_id, node_id, public_key, "offer-3",
+             '["federation.replication"]', 0, 5000, "ADMITTED_SCOPED"),
+        )
+        receipt = _signed_admission_receipt(
+            key, peer_id=peer_id, local_peer_id="local-node",
+            timestamp=1000, nonce="3" * 64,
+        )
+        db.execute(
+            "INSERT INTO admission_receipts VALUES (?, ?, ?, ?, ?)",
+            (peer_id, "local-node", "3" * 64,
+             json.dumps(receipt, sort_keys=True, separators=(",", ":")), 1000),
+        )
+        db.execute(
+            "INSERT INTO received_messages VALUES (?, ?, ?, ?, ?)",
+            (peer_id, "message-3", 1, "nonce-3", 1000),
+        )
+    _write_registry_record(
+        path, peer_id=peer_id, node_id=node_id,
+        public_key=public_key, port=4003,
     )
     return peer_id
 
@@ -342,6 +377,31 @@ def test_operator_control_proof_for_different_peer_key_does_not_accredit(tmp_pat
     assert result["gates"]["independent_operator_control"]["status"] == "BLOCKED"
     assert result["gates"]["independent_peer_quorum"]["status"] == "BLOCKED"
     assert result["accredited_independent_peer_count"] == 0
+
+
+def test_operator_control_proof_does_not_accredit_a_different_active_peer_pair(tmp_path):
+    ledger = tmp_path / "ledger.sqlite3"
+    _ledger(ledger)
+    second_peer = _add_second_peer(ledger)
+    third_peer = _add_third_peer(ledger)
+    inbox = _write_operator_source_loss_proof_inbox(
+        tmp_path / "source-loss-proof-inbox", second_peer,
+    )
+    evaluate_federation_cycle_evidence(
+        ledger_path=ledger, replication_db_path=None,
+        connected_peer_ids=[second_peer, third_peer], cycle_timestamp=1000,
+        source_loss_proof_inbox_path=inbox,
+    )
+    result = evaluate_federation_cycle_evidence(
+        ledger_path=ledger, replication_db_path=None,
+        connected_peer_ids=[second_peer, third_peer], cycle_timestamp=1100,
+        source_loss_proof_inbox_path=inbox,
+    )
+    assert result["gates"]["independent_operator_control"]["status"] == "PASS"
+    assert result["gates"]["distinct_peer_quorum"]["status"] == "PASS"
+    assert result["gates"]["independent_peer_quorum"]["status"] == "BLOCKED"
+    assert result["accredited_independent_peer_count"] == 0
+
 
 
 def test_one_persistent_peer_is_not_a_federation_quorum(tmp_path):
