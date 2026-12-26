@@ -1,5 +1,3 @@
-import { env, pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
-
 const MODEL_ID = "onnx-community/Qwen2.5-0.5B-Instruct";
 const SYSTEM_PROMPT = "Eres IAOGPT, un asistente útil que responde en español salvo que el usuario pida otro idioma. Sé claro, honesto y práctico. No afirmes que tienes acceso a Internet, herramientas, cuentas, archivos o sistemas externos si no los has usado. Distingue hechos de incertidumbre. No inventes resultados ni acciones.";
 const statusEl = document.querySelector("#status");
@@ -11,6 +9,7 @@ const sendButton = document.querySelector("#send");
 const messagesEl = document.querySelector("#messages");
 
 let generator = null;
+let transformersRuntime = null;
 let busy = false;
 let history = [];
 
@@ -35,7 +34,18 @@ function progressText(info) {
   return "Preparando " + String(name) + "…";
 }
 
+async function getTransformersRuntime() {
+  if (!transformersRuntime) {
+    setStatus("Cargando el motor de IA local…");
+    transformersRuntime = await import(
+      "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1"
+    );
+  }
+  return transformersRuntime;
+}
+
 async function createGenerator(device) {
+  const { env, pipeline } = await getTransformersRuntime();
   env.allowRemoteModels = true;
   return pipeline("text-generation", MODEL_ID, {
     device,
@@ -48,6 +58,7 @@ async function loadModel() {
   if (generator) return generator;
   activateButton.disabled = true;
   try {
+    await getTransformersRuntime();
     if (navigator.gpu) {
       setStatus("Inicializando modelo local con aceleración WebGPU…");
       try {
