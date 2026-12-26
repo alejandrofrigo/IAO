@@ -140,6 +140,12 @@ class AutonomousKernel:
                         recovered_task_ids=self.last_recovery,
                         worker_start_requested=restarted,
                     )
+                if (self.evolution_engine is not None or self.evolution_factory is not None) and (
+                    self.evolution_thread is None or not self.evolution_thread.is_alive()
+                ):
+                    restarted_evolution = self._start_evolution()
+                    self._record("KERNEL_EVOLUTION_AUTO_REACTIVATED",
+                                 restart_requested=restarted_evolution)
             except Exception as exc:
                 # Keep the watchdog alive. The failure is durable and the next
                 # watchdog tick retries recovery rather than masking the error.
