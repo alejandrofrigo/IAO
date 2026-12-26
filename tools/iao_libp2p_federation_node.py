@@ -17,6 +17,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from omega.federation_identity import load_or_create_key, public_identity  # noqa: E402
+from omega.operator_control_identity import (  # noqa: E402
+    load_or_create_operator_control_key, operator_control_identity,
+)
 from omega.sovereign_peer_cycle import SovereignPeerLedger, identity as sovereign_identity  # noqa: E402
 from omega.sovereign_libp2p_transport import (  # noqa: E402
     SOVEREIGN_PROTOCOL_ID, register_sovereign_protocol,
@@ -362,6 +365,13 @@ async def _run():
         identity_path, create_identity_from_seed, load_identity, save_identity,
     )
     app_key = load_or_create_key(state_root / "federation-node-ed25519.key")
+    operator_control_key = (
+        load_or_create_operator_control_key(state_root) if CONSENT else None
+    )
+    local_operator_control_identity = (
+        operator_control_identity(operator_control_key)
+        if operator_control_key is not None else None
+    )
     encryption_key = load_or_create_encryption_key(
         state_root / "federation-node-x25519.key",
     )
@@ -2132,6 +2142,11 @@ async def _run():
                             "verified_operator_control_keys": cycle_evidence["gates"]["independent_operator_control"]["verified_operator_control_keys"],
                             "verified_source_loss_proofs": cycle_evidence["verified_source_loss_proof_count"],
                             "operator_identity_scope": cycle_evidence["operator_control_identity_scope"],
+                            "local_operator_control_key_ready": local_operator_control_identity is not None,
+                            "local_operator_control_key_id": (
+                                local_operator_control_identity["operator_id"]
+                                if local_operator_control_identity is not None else None
+                            ),
                             "reason": cycle_evidence["gates"]["independent_peer_quorum"]["reason"],
                         },
                         "successful": cycle_evidence["gates"]["independent_peer_quorum"]["status"] == "PASS",
