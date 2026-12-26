@@ -93,13 +93,16 @@ def evaluate_federation_cycle_evidence(
                 [(peer, cycle_timestamp) for peer in active],
             )
             admission_rows = db.execute(
-                "SELECT peer_id,public_key FROM admissions "
+                "SELECT peer_id,node_id,public_key FROM admissions "
                 "WHERE status='ADMITTED_SCOPED' AND expires_at>?",
                 (cycle_timestamp,),
             ).fetchall()
             admitted = {str(row[0]) for row in admission_rows}
-            admitted_public_keys = {
+            admitted_node_ids = {
                 str(row[0]): str(row[1]) for row in admission_rows if row[0] and row[1]
+            }
+            admitted_public_keys = {
+                str(row[0]): str(row[2]) for row in admission_rows if row[0] and row[2]
             }
             admission_receipt_rows = db.execute(
                 "SELECT DISTINCT peer_id,local_peer_id FROM admission_receipts"
@@ -136,21 +139,45 @@ def evaluate_federation_cycle_evidence(
             recovery_proofs = count_verified_recovery_proofs(ledger, now=cycle_timestamp)
 
     remote_replicas: set[str] = set()
-    signed_receipt_peers: set[str] = set()
-    signed_receipt_count = 0
+    verified_replica_receipt_count = 0
     if replication_db_path is not None and Path(replication_db_path).is_file():
         with sqlite3.connect(replication_db_path) as db:
+            db.row_factory = sqlite3.Row
             tables = {
                 str(row[0]) for row in db.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 ).fetchall()
             }
             if "replica_receipts" in tables:
-                remote_replicas = {
-                    str(row[0]) for row in db.execute(
-                        "SELECT DISTINCT peer_id FROM replica_receipts"
-                    ).fetchall() if row[0]
-                }
+                from omega.edge_replication import verify_replica_receipt
+
+                replica_rows = db.execute(
+                    "SELECT peer_id,receipt_json FROM replica_receipts"
+                ).fetchall()
+                for row in replica_rows:
+                    peer = str(row["peer_id"])
+                    public_hex = admitted_public_keys.get(peer)
+                    if peer not in active or peer not in admitted or not public_hex:
+                        continue
+                    try:
+                        receipt = json.loads(row["receipt_json"])
+                        stored_at = receipt.get("stored_at") if isinstance(receipt, dict) else None
+                        if (
+                            not isinstance(stored_at, int)
+                            or isinstance(stored_at, bool)
+                            or stored_at > cycle_timestamp + 180
+                            or cycle_timestamp - stored_at > 7 * 24 * 60 * 60
+                            or receipt.get("peer_id") != peer
+                            or receipt.get("node_id") != admitted_node_ids.get(peer)
+                            or not verify_replica_receipt(
+                                receipt, expected_public_key=bytes.fromhex(public_hex),
+                            )
+                        ):
+                            continue
+                        remote_replicas.add(peer)
+                        verified_replica_receipt_count += 1
+                    except (TypeError, ValueError, KeyError, json.JSONDecodeError):
+                        continue
     if replication_journal_db_path is not None and Path(replication_journal_db_path).is_file():
         with sqlite3.connect(replication_journal_db_path) as db:
             db.row_factory = sqlite3.Row
@@ -207,7 +234,13 @@ def evaluate_federation_cycle_evidence(
         "remote_replication": {
             "status": "PASS" if remote_replicas else "BLOCKED",
             "independent_replica_peers": len(remote_replicas),
-            "evidence": "durable signature-verified remote replica receipts",
+            "verified_signed_replica_receipts": verified_replica_receipt_count,
+            "freshness_window_seconds": 7 * 24 * 60 * 60,
+            "evidence": (
+                "durable remote Ed25519 replica receipts re-verified against the "
+                "currently admitted peer key and PeerID; stale, inactive, expired, "
+                "or mismatched receipts are excluded"
+            ),
         },
         "reciprocal_signed_replication": {
             "status": "PASS" if reciprocal_peers else "BLOCKED",
