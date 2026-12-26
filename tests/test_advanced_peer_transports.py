@@ -151,7 +151,9 @@ def test_quic_driver_performs_signed_exchange_over_real_loopback_quic(tmp_path):
             assert result["member"] is False
         trio.run(scenario)
     finally:
-        server.close()
+        async def stop_server():
+            server.close()
+        trio.run(server_runner.call, stop_server())
         server_runner.close()
 
 
