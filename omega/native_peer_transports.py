@@ -235,16 +235,16 @@ class MQTTPeerTransportAdapter(_SignedAdapter):
         return endpoint.get("transport") == "mqtt" and isinstance(endpoint.get("address"), str)
 
     async def connect(self, endpoint: dict[str, Any]) -> _MQTTChannel:
-        try:
-            import paho.mqtt.client as mqtt
-        except ImportError as exc:
-            raise RuntimeError("MQTT_OPTIONAL_DEPENDENCY_MISSING") from exc
         parsed = urlsplit(endpoint["address"])
         if parsed.scheme not in {"mqtt", "mqtts"} or not parsed.hostname:
             raise ValueError("MQTT_BROKER_URL_INVALID")
         tls = parsed.scheme == "mqtts"
         if not tls and not _is_loopback(parsed.hostname):
             raise ValueError("MQTT_INSECURE_REMOTE_BROKER_BLOCKED")
+        try:
+            import paho.mqtt.client as mqtt
+        except ImportError as exc:
+            raise RuntimeError("MQTT_OPTIONAL_DEPENDENCY_MISSING") from exc
         port = parsed.port or (8883 if tls else 1883)
         topic = endpoint.get("topic")
         if not isinstance(topic, str) or not topic or len(topic) > 256 or "+" in topic or "#" in topic:
