@@ -126,3 +126,12 @@ def test_signed_record_store_pages_all_records_without_skipping_peers(tmp_path):
     assert len(set(pages)) == len(expected)
 
 
+
+
+def test_native_endpoint_malformed_port_is_rejected_as_record_validation_error():
+    with pytest.raises(DHTRecordRejected, match="NATIVE_ENDPOINT_PORT_INVALID"):
+        validate_native_endpoints([
+            {"transport": "http", "address": "https://peer.example.org:not-a-port/interop"},
+        ])
+
+
