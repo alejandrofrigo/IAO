@@ -66,3 +66,37 @@ def test_kernel_stop_is_idempotent_and_durable(tmp_path):
     assert kernel.stop() is True
     assert kernel.stop() is True
     assert kernel.journal.verify()["valid"] is True
+
+
+class ReturningEvolutionEngine:
+    def __init__(self):
+        self.calls = 0
+
+    def run_forever(self, stop_event, *, interval_seconds=60):
+        self.calls += 1
+        if self.calls == 1:
+            return
+        stop_event.wait(30)
+
+
+def test_kernel_reactivates_evolution_loop_after_unexpected_exit(tmp_path):
+    engine = ReturningEvolutionEngine()
+    kernel = AutonomousKernel(
+        tmp_path, core_factory=FakeCore, watchdog_interval=1,
+        evolution_engine=engine, evolution_interval=15,
+    )
+    kernel.start()
+    deadline = time.monotonic() + 4
+    while engine.calls < 2 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert engine.calls >= 2
+    assert kernel.status()["evolution_enabled"] is True
+    kernel.stop()
+
+
+def test_kernel_rejects_unbounded_or_invalid_evolution_interval(tmp_path):
+    import pytest
+    from omega.autonomous_kernel import AutonomousKernelError
+
+    with pytest.raises(AutonomousKernelError, match="INVALID_EVOLUTION_INTERVAL"):
+        AutonomousKernel(tmp_path, core_factory=FakeCore, evolution_interval=1)
