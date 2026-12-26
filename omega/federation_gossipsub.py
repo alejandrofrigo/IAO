@@ -560,11 +560,8 @@ class FederationGossipBus:
                 self.rejected_signed_peer_records += 1
                 continue
             event = json.loads(message.data.decode("utf-8"))
-            try:
-                source_peer_id = ID(message.from_id).to_base58()
-            except Exception:
-                self.rejected_signed_peer_records += len(entries)
-                continue
+            source_bytes = message.from_id if isinstance(message.from_id, bytes) else bytes(message.from_id)
+            source_peer_id = hashlib.sha256(source_bytes).hexdigest()
             if not self.replay_journal.accept(
                 event.get("event_id"), source_peer_id, event.get("expires_at"),
             ):
