@@ -203,6 +203,9 @@ def test_rejects_stale_operator_attestation():
     proof["source_attestation"] = _attestation(
         "source", 11, 31, binding, 1_700_000_000,
     )
+    proof["replica_attestation"] = _attestation(
+        "replica", 12, 32, binding, 1_699_999_999,
+    )
     with pytest.raises(ValueError, match="SOURCE_OPERATOR_ATTESTATION_STALE_OR_FUTURE"):
         verify_document(proof, now=1_800_000_200)
 
