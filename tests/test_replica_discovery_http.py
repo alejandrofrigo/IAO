@@ -1,4 +1,5 @@
 import base64
+import pytest
 import socket
 import time
 from unittest.mock import patch
