@@ -275,6 +275,17 @@ class GossipReplayJournal:
         db.execute("PRAGMA synchronous=FULL")
         return db
 
+    def contains(self, event_id: Any, source_peer_id: Any, *, now: int | None = None) -> bool:
+        current = int(time.time()) if now is None else int(now)
+        if (not isinstance(event_id, str) or not re.fullmatch(r"[0-9a-f]{64}", event_id)
+                or not isinstance(source_peer_id, str) or not 1 <= len(source_peer_id) <= 128):
+            return False
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT 1 FROM gossip_seen_events WHERE event_id=? AND source_peer_id=? AND expires_at>?",
+                (event_id, source_peer_id, current),
+            ).fetchone()
+        return row is not None
     def accept(self, event_id: Any, source_peer_id: Any, expires_at: Any, *, now: int | None = None) -> bool:
         current = int(time.time()) if now is None else int(now)
         if (not isinstance(event_id, str) or not re.fullmatch(r"[0-9a-f]{64}", event_id)
@@ -572,12 +583,11 @@ class FederationGossipBus:
                 self.rejected_signed_peer_records += len(entries)
                 continue
             source_peer_id = hashlib.sha256(source_bytes).hexdigest()
-            if not self.replay_journal.accept(
-                event.get("event_id"), source_peer_id, event.get("expires_at"),
-            ):
+            if self.replay_journal.contains(event.get("event_id"), source_peer_id):
                 self.replayed_signed_peer_records += len(entries)
                 continue
             accepted = 0
+            batch_failed = False
             for item in entries:
                 try:
                     record_store.put(item["key"], item["value"])
@@ -593,7 +603,15 @@ class FederationGossipBus:
                         }])
                     accepted += 1
                 except Exception:
+                    batch_failed = True
                     self.rejected_signed_peer_records += 1
+            if batch_failed or accepted != len(entries):
+                continue
+            if not self.replay_journal.accept(
+                event.get("event_id"), source_peer_id, event.get("expires_at"),
+            ):
+                self.rejected_signed_peer_records += len(entries)
+                continue
             self.received_signed_peer_records += accepted
 
     async def publish_signed_peer_records(self, records: list[dict[str, Any]]) -> int:
@@ -653,9 +671,7 @@ class FederationGossipBus:
             event = json.loads(message.data.decode("utf-8"))
             source_bytes = message.from_id if isinstance(message.from_id, bytes) else bytes(message.from_id)
             source_peer_id = hashlib.sha256(source_bytes).hexdigest()
-            if not self.replay_journal.accept(
-                event.get("event_id"), source_peer_id, event.get("expires_at"),
-            ):
+            if self.replay_journal.contains(event.get("event_id"), source_peer_id):
                 self.replayed_messages += 1
                 continue
             records = [
@@ -669,6 +685,11 @@ class FederationGossipBus:
             try:
                 self.evidence_inbox.observe(records)
             except Exception:
+                self.rejected_messages += 1
+                continue
+            if not self.replay_journal.accept(
+                event.get("event_id"), source_peer_id, event.get("expires_at"),
+            ):
                 self.rejected_messages += 1
                 continue
             self.received_batches += 1
