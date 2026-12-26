@@ -87,9 +87,21 @@ python tools/iao_sign_operator_attestation.py \
 The command refuses to generate a new peer identity, uses the already-persisted
 node key plus the separate operator-control key, and creates output files
 without overwriting existing evidence. Exchange only the public attestation
-JSON files; never exchange or upload private keys. Assemble the proof document
-from the common challenge fields, both attestation files, and the observed
-recovery record, then run the offline verifier below.
+JSON files; never exchange or upload private keys. Assemble and verify the
+proof document automatically:
+
+```sh
+python tools/iao_assemble_independent_source_loss_proof.py \
+  --source-attestation source-attestation.json \
+  --replica-attestation replica-attestation.json \
+  --output source-loss-proof.json
+
+python tools/verify_independent_replication_proof.py source-loss-proof.json
+```
+
+The assembler rejects mismatched challenge bindings and invalid signatures.
+It creates a proof file with exclusive creation and mode 0600; it never
+overwrites an earlier proof.
 
 `--confirm-observation` is an operator declaration, not a hardware or network
 oracle. The signatures prove which cryptographic keys made the statements and
