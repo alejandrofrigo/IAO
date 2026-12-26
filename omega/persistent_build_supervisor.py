@@ -70,6 +70,10 @@ class BuildTask:
     authorization_digest: str
 
 
+class BuildLeaseLost(RuntimeError):
+    """Raised when a handler attempts work after losing its lease."""
+
+
 class PersistentBuildQueue:
     def __init__(self, db_path: str | Path, *, authorization_verifier: AuthorizationVerifier) -> None:
         if not callable(authorization_verifier):
@@ -385,26 +389,33 @@ class BuildSupervisor:
             self.queue.finish(task_id, self.worker_id, success=False, error_code="HANDLER_NOT_REGISTERED")
             return
         stop_heartbeat = threading.Event()
+        lease_lost = threading.Event()
 
         def heartbeat() -> None:
             while not stop_heartbeat.wait(self.heartbeat_seconds):
                 if not self.queue.heartbeat(task_id, self.worker_id, self.lease_seconds):
+                    lease_lost.set()
                     return
 
         def checkpoint(value: Mapping[str, object]) -> None:
-            self.queue.checkpoint(task_id, self.worker_id, value)
+            # Handlers must checkpoint at safe boundaries and stop cooperatively.
+            if lease_lost.is_set() or not self.queue.checkpoint(task_id, self.worker_id, value):
+                lease_lost.set()
+                raise BuildLeaseLost("BUILD_LEASE_LOST")
 
         hb = threading.Thread(target=heartbeat, name=f"build-heartbeat-{task_id}", daemon=True)
         hb.start()
         try:
             result = handler(task, checkpoint)
+            if lease_lost.is_set():
+                raise BuildLeaseLost("BUILD_LEASE_LOST")
             self.queue.finish(task_id, self.worker_id, success=True, result=result)
         except Exception as exc:
             self.queue.finish(
                 task_id,
                 self.worker_id,
                 success=False,
-                error_code=type(exc).__name__,
+                error_code="BUILD_LEASE_LOST" if isinstance(exc, BuildLeaseLost) else type(exc).__name__,
             )
         finally:
             stop_heartbeat.set()
