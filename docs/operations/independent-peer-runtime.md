@@ -31,7 +31,7 @@ IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS=86400
 
 - `IAO_LIBP2P_AUTO_ADMIT_BASIC=true` automatically signs message-only BASIC admissions; set false to disable that path.
 - `IAO_LIBP2P_CONSENT=true` additionally enables configured optional capabilities; it is not required for BASIC membership.
-- `IAO_LIBP2P_RELAY_HOP_OPT_IN=true` is forwarded to the daemon by Compose and enables bounded Circuit Relay HOP only together with `IAO_LIBP2P_CONSENT=true`; it defaults to false because relaying consumes operator bandwidth. Limits are 64 MiB per reservation, one-hour reservations, eight concurrent circuits, and four reservations.
+- `IAO_LIBP2P_RELAY_HOP_OPT_IN=true` enables Circuit Relay HOP only with explicit network consent: the Python daemon also requires `IAO_LIBP2P_CONSENT=true`, and the Rust server-node requires `IAO_EDGE_NETWORK_CONSENT=true`. It is forwarded by Compose, defaults to false, and has bounded Python relay limits (64 MiB per reservation, one-hour reservations, eight concurrent circuits, four reservations). The Rust server-node relay behaviour is disabled unless this same opt-in is set.
 - `IAO_EDGE_ADMISSION_ENABLED` and `IAO_EDGE_REPLICATION_ENABLED` default to true in the standalone Compose file, but both remain inert unless `IAO_LIBP2P_CONSENT=true`; either can be explicitly set to false.
 - `IAO_EDGE_REPLICATION_ENABLED=true` enables the local encrypted shard store and recovery protocol only after local consent. `IAO_EDGE_STORAGE_OFFER_BYTES=0` still means no outbound storage is offered.
 - `IAO_EDGE_STORAGE_QUOTA_BYTES` is the maximum local ciphertext storage managed by this peer.
