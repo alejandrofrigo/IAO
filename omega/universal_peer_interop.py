@@ -160,7 +160,9 @@ async def communicate_with_peer(
                         or (peer_id is not None and identity["peer_id"] != peer_id)
                     ):
                         raise ValueError("PEER_IDENTITY_NOT_AUTHENTICATED")
-                    response = await registration.adapter.exchange(channel, message)
+                    response = await registration.adapter.exchange(
+                        channel, {**message, "_authenticated_identity": identity}
+                    )
                     if not isinstance(response, dict):
                         raise ValueError("PEER_PROTOCOL_RESPONSE_INVALID")
                 attempts.append({
@@ -270,11 +272,7 @@ class Libp2pInteropAdapter:
         )
         remote_peer = _peer_text(channel.muxed_conn.peer_id)
         local_peer = _peer_text(self.host.get_id())
-        remote_identity = getattr(channel, "_iaogpt_remote_identity", None)
-        if remote_identity is None:
-            # Channel implementations need not permit dynamic attributes; the
-            # identity is revalidated by the signed manifest's pinned key.
-            remote_identity = message.get("_authenticated_identity")
+        remote_identity = message.get("_authenticated_identity")
         if not isinstance(remote_identity, dict):
             raise ValueError("PEER_AUTHENTICATED_IDENTITY_MISSING")
         local_manifest = build_capability_manifest(self.format_registry)
