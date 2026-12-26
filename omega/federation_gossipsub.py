@@ -266,20 +266,36 @@ def build_signed_peer_record_batch(
 ) -> bytes | None:
     """Gossip self-signed peer records, including native endpoints, without a directory."""
     entries, seen = [], set()
-    for item in records[:MAX_SIGNED_RECORDS]:
+    issued = int(time.time()) if now is None else int(now)
+    for item in records:
+        if len(entries) >= MAX_SIGNED_RECORDS:
+            break
         if not isinstance(item, dict):
             continue
         key, value = item.get("key"), item.get("value")
         if key in seen or _validate_signed_peer_record(key, value) is None:
             continue
-        seen.add(key)
-        entries.append({
+        candidate_entries = entries + [{
             "key": key,
             "value": base64.b64encode(value).decode("ascii"),
-        })
+        }]
+        unsigned = {
+            "schema": SIGNED_RECORD_SCHEMA,
+            "issued_at": issued,
+            "expires_at": issued + MAX_EVENT_TTL_SECONDS,
+            "records": candidate_entries,
+        }
+        event = {
+            **unsigned,
+            "event_id": hashlib.sha256(_canonical_json(unsigned)).hexdigest(),
+        }
+        candidate_payload = _canonical_json(event)
+        if len(candidate_payload) > MAX_MESSAGE_BYTES:
+            break
+        entries = candidate_entries
+        seen.add(key)
     if not entries:
         return None
-    issued = int(time.time()) if now is None else int(now)
     unsigned = {
         "schema": SIGNED_RECORD_SCHEMA,
         "issued_at": issued,
@@ -290,8 +306,7 @@ def build_signed_peer_record_batch(
         **unsigned,
         "event_id": hashlib.sha256(_canonical_json(unsigned)).hexdigest(),
     }
-    payload = _canonical_json(event)
-    return payload if len(payload) <= MAX_MESSAGE_BYTES else None
+    return _canonical_json(event)
 
 
 def decode_signed_peer_record_batch(
