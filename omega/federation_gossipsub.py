@@ -497,7 +497,7 @@ class FederationGossipBus:
                         address for address in item["record"].get("listen_addresses", [])
                         if isinstance(address, str) and address.startswith("/")
                     ]
-                    if addresses:
+                    if addresses and item["record"].get("libp2p_peer_id"):
                         from libp2p.peer.id import ID
 
                         self.evidence_inbox.observe([{
