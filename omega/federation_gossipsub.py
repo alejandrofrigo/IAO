@@ -261,7 +261,9 @@ def _validate_signed_peer_record(key: Any, value: Any) -> dict[str, Any] | None:
         not isinstance(peer_id, str) or not 20 <= len(peer_id) <= 120
     ):
         return None
-    if not isinstance(endpoints, list) or (peer_id is None and not endpoints):
+    if not isinstance(endpoints, list) or (
+        peer_id is None and not endpoints and not record.get("onion_hostname")
+    ):
         return None
     return record
 
