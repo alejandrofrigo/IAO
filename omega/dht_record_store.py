@@ -19,8 +19,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 DOMAIN = b"IAOGPT_DHT_PEER_RECORD_V1\x00"
 SCHEMA = "IAOGPT_DHT_PEER_RECORD_V1"
 MAX_RECORD_BYTES = 16_384
-MAX_RECORDS = 1_024
-MAX_TOTAL_BYTES = 8 * 1024 * 1024
 MIN_TTL_SECONDS = 300
 MAX_TTL_SECONDS = 7 * 24 * 60 * 60
 
@@ -193,10 +191,28 @@ def create_signed_peer_record(
 
 
 class DurableDHTRecordStore:
-    """SQLite-backed per-node records with expiry, bounded quota and republish leases."""
+    """SQLite-backed per-node records with expiry and optional local resource quotas.
 
-    def __init__(self, path: str | Path, *, max_records: int = MAX_RECORDS,
-                 max_total_bytes: int = MAX_TOTAL_BYTES) -> None:
+    No peer-count or total-byte ceiling is imposed by default. A node may opt into
+    local storage quotas, but those quotas never define federation membership.
+    """
+
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        max_records: int | None = None,
+        max_total_bytes: int | None = None,
+    ) -> None:
+        if max_records is not None and (
+            isinstance(max_records, bool) or not isinstance(max_records, int) or max_records < 1
+        ):
+            raise DHTRecordRejected("DHT_STORE_RECORD_QUOTA_INVALID")
+        if max_total_bytes is not None and (
+            isinstance(max_total_bytes, bool) or not isinstance(max_total_bytes, int)
+            or max_total_bytes < 1
+        ):
+            raise DHTRecordRejected("DHT_STORE_BYTE_QUOTA_INVALID")
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if self.path.is_symlink():
@@ -233,7 +249,10 @@ class DurableDHTRecordStore:
             ).fetchone()
             next_count = int(count) + (0 if existing else 1)
             next_size = int(size) - (len(existing[0]) if existing else 0) + len(value)
-            if next_count > self.max_records or next_size > self.max_total_bytes:
+            if (
+                (self.max_records is not None and next_count > self.max_records)
+                or (self.max_total_bytes is not None and next_size > self.max_total_bytes)
+            ):
                 db.rollback()
                 raise DHTRecordRejected("DHT_STORE_QUOTA_EXCEEDED")
             db.execute(
