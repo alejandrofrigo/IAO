@@ -217,6 +217,34 @@ def test_one_persistent_peer_is_not_a_federation_quorum(tmp_path):
     assert result["production_gate"] is False
 
 
+def test_tampered_bilateral_consent_receipt_does_not_accredit_peer(tmp_path):
+    ledger = tmp_path / "ledger.sqlite3"
+    _ledger(ledger)
+    with sqlite3.connect(ledger) as db:
+        row = db.execute(
+            "SELECT receipt_json FROM admission_receipts WHERE peer_id=?", (PEER_ID,)
+        ).fetchone()
+        receipt = json.loads(row[0])
+        receipt["signature"] = "00" * 64
+        db.execute(
+            "UPDATE admission_receipts SET receipt_json=? WHERE peer_id=?",
+            (json.dumps(receipt, sort_keys=True, separators=(",", ":")), PEER_ID),
+        )
+    evaluate_federation_cycle_evidence(
+        ledger_path=ledger, replication_db_path=None,
+        connected_peer_ids=[PEER_ID], cycle_timestamp=1000,
+    )
+    result = evaluate_federation_cycle_evidence(
+        ledger_path=ledger, replication_db_path=None,
+        connected_peer_ids=[PEER_ID], cycle_timestamp=1100,
+    )
+    assert result["bilaterally_admitted_peers"] == 1
+    assert result["accredited_independent_peer_count"] == 0
+    assert result["gates"]["signed_bilateral_consent"]["status"] == "BLOCKED"
+    assert result["gates"]["independent_peer_quorum"]["status"] == "BLOCKED"
+    assert result["production_gate"] is False
+
+
 def test_discovery_or_empty_ledgers_never_pass_any_sovereign_gate(tmp_path):
     result = evaluate_federation_cycle_evidence(
         ledger_path=tmp_path / "missing.sqlite3", replication_db_path=None,
