@@ -415,10 +415,39 @@ def main() -> None:
     httpd = ThreadingHTTPServer((s.host, s.port), make_handler(svc, fed_node))
     (state / "server.pid").write_text(str(os.getpid()))
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown).start())
+
+    # The continuity supervisor exports this path so its recovery pass and the
+    # server worker operate on the same durable task journal. Standalone server
+    # runs use the runtime's persistent state directory instead.
+    autonomous_core = None
+    if os.environ.get("IAO_AUTONOMOUS_CORE_ENABLED", "1").strip().lower() not in {
+        "0", "false", "no", "off"
+    }:
+        from omega.autonomous_core import AutonomousCore
+        core_state = os.environ.get(
+            "IAO_AUTONOMOUS_CORE_STATE",
+            str(state / "iao-autonomous-core"),
+        )
+        autonomous_core = AutonomousCore(core_state)
+        recovered = autonomous_core.recover_interrupted_tasks()
+        autonomous_core.start_worker(
+            interval=float(os.environ.get("IAO_AUTONOMOUS_CORE_INTERVAL", "30"))
+        )
+        sys.stderr.write(json.dumps({
+            "event": "autonomous_core_started",
+            "recovered_task_count": len(recovered),
+            "state_dir": core_state,
+        }) + "\n")
+
     sys.stderr.write(json.dumps({"event": "listening", "host": s.host, "port": s.port}) + "\n")
-    httpd.serve_forever()
-    svc.store.audit("system", "RUNTIME_STOP", "omega")
-    svc.store.close()
+    try:
+        httpd.serve_forever()
+    finally:
+        if autonomous_core is not None:
+            autonomous_core.stop_worker(timeout=5)
+        httpd.server_close()
+        svc.store.audit("system", "RUNTIME_STOP", "omega")
+        svc.store.close()
 
 
 if __name__ == "__main__":
