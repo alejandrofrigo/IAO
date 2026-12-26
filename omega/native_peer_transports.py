@@ -38,7 +38,11 @@ def _wire_helpers():
 
 
 def _json_bytes(value: dict[str, Any]) -> bytes:
-    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    # Every signed native transport uses the exact federation wire encoder.
+    # This prevents HTTP/WS/MQTT/QUIC/WebRTC from drifting in JSON semantics.
+    from omega.libp2p_federation import _canonical
+
+    raw = _canonical(value)
     if len(raw) > MAX_FRAME_BYTES:
         raise ValueError("NATIVE_INTEROP_FRAME_TOO_LARGE")
     return raw
