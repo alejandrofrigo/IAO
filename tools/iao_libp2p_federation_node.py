@@ -2124,7 +2124,7 @@ async def _run():
                         },
                         "successful": cycle_evidence["gates"]["independent_peer_quorum"]["status"] == "PASS",
                         "status": (
-                            "INDEPENDENT_PEER_QUORUM_ACREDITED"
+                            "INDEPENDENT_PEER_QUORUM_ACCREDITED"
                             if cycle_evidence["gates"]["independent_peer_quorum"]["status"] == "PASS"
                             else "INDEPENDENT_PEER_QUORUM_NOT_ACREDITED"
                         ),
