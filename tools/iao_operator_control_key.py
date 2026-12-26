@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from omega.operator_control_identity import (
+from omega.operator_control_identity import (  # noqa: E402
     OPERATOR_CONTROL_KEY_FILENAME,
     load_or_create_operator_control_key,
     operator_control_identity,
@@ -20,7 +20,10 @@ from omega.operator_control_identity import (
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--state-dir", required=True, help="operator-owned persistent peer state directory")
+    parser.add_argument(
+        "--state-dir", required=True,
+        help="operator-owned persistent peer state directory",
+    )
     args = parser.parse_args()
     state_dir = Path(args.state_dir)
     key = load_or_create_operator_control_key(state_dir)
