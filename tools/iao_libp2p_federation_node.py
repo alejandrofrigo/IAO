@@ -54,9 +54,12 @@ from omega.federation_replication_transport import (  # noqa: E402
 from omega.sovereign_network_readiness import build_network_capability_contract  # noqa: E402
 from omega.interoperability import (  # noqa: E402
     DEFAULT_REGISTRY as INTEROP_REGISTRY, build_capability_manifest,
-    register_interoperability_protocol, negotiate_interoperability,
-    run_interoperability_negotiation_cycle,
+    register_interoperability_protocol, run_interoperability_negotiation_cycle,
 )
+from omega.universal_peer_interop import (
+    PeerTransportRegistry, register_libp2p_transport_adapter,
+    communicate_with_peer,
+)  # noqa: E402
 from omega.libp2p_nat_traversal import configure_nat_traversal  # noqa: E402
 from omega.onion_discovery import (  # noqa: E402
     build_onion_peer_multiaddr, build_peer_record_listen_addresses,
@@ -528,6 +531,13 @@ async def _run():
     )
     register_interoperability_protocol(
         host, app_key, INTEROP_REGISTRY, consent=CONSENT,
+    )
+    # Keep one local adapter registry; native transports are added here
+    # without changing remote peers or disabling the sovereign protocol.
+    peer_transport_registry = PeerTransportRegistry()
+    register_libp2p_transport_adapter(
+        peer_transport_registry, host=host, signing_key=app_key,
+        format_registry=INTEROP_REGISTRY,
     )
     register_replication_protocol(
         host, app_key, encryption_key, replication_journal, sovereign_ledger,
@@ -1396,11 +1406,31 @@ async def _run():
                         and (peer_tuple := discovered.get(peer_text)) is not None
                     ]
                     async def negotiate_interop_candidate(candidate):
-                        with trio.fail_after(15):
-                            return await negotiate_interoperability(
-                                host, candidate, app_key, INTEROP_REGISTRY,
-                                consent=CONSENT,
-                            )
+                        peer_text = str(candidate)
+                        outcome = await communicate_with_peer(
+                            {
+                                "peer_id": peer_text,
+                                "endpoints": [{
+                                    "transport": "libp2p",
+                                    "address": peer_text,
+                                    "peer_handle": candidate,
+                                }],
+                            },
+                            registry=peer_transport_registry,
+                            message={"type": "interop.hello"},
+                            local_consent=CONSENT,
+                            max_attempts=4,
+                            timeout_seconds=15,
+                        )
+                        if outcome.get("status") != "AUTHENTICATED_EXCHANGE_VERIFIED":
+                            raise ValueError("NO_AUTHENTICATED_TRANSPORT_EXCHANGE")
+                        response = outcome.get("response", {})
+                        if response.get("type") != "iaogpt.interop.negotiated":
+                            raise ValueError("INTEROP_NEGOTIATION_RESPONSE_INVALID")
+                        return {
+                            "status": "SIGNED_INTEROPERABILITY_NEGOTIATION_VERIFIED",
+                            "agreed": response.get("agreed", {}),
+                        }
 
                     interoperability_cycle = await run_interoperability_negotiation_cycle(
                         interop_candidates,
