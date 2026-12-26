@@ -80,6 +80,8 @@ def evaluate_federation_cycle_evidence(
     recovery_proofs = 0
     signed_message_peers: set[str] = set()
     signed_message_count = 0
+    signed_receipt_peers: set[str] = set()
+    signed_receipt_count = 0
     if ledger.is_file():
         with sqlite3.connect(ledger) as db:
             db.execute(
