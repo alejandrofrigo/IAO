@@ -15,6 +15,7 @@ def sample_report():
     return {
         "schema": "IAOGPT_LIBP2P_FEDERATION_V1",
         "cycle": {"cycle_id": "cycle-0001", "new_members_admitted": 1},
+        "cycle_attestation_status": "SIGNED_LOCAL_NODE_REPORT",
         "cycle_evidence_gate": {
             "status": "BLOCKED",
             "gates": {"remote_replication": {"status": "BLOCKED"}},
