@@ -2,7 +2,6 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.independent_source_loss_proof import (
-    DOMAIN, OPERATOR_CONTROL_DOMAIN, _canonical,
     _libp2p_peer_id_from_ed25519_public_key,
     create_operator_attestation, verify_document,
 )
