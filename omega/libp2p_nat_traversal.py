@@ -13,6 +13,7 @@ RELAY_DURATION_SECONDS = 3600
 RELAY_DATA_BYTES = 64 * 1024 * 1024
 RELAY_MAX_CIRCUIT_CONNECTIONS = 8
 RELAY_MAX_RESERVATIONS = 4
+MIN_AUTONAT_SERVERS_PER_CHECK = 2
 MAX_AUTONAT_SERVERS_PER_CYCLE = 4
 AUTONAT_CHECK_TIMEOUT_SECONDS = 20.0
 
@@ -61,9 +62,9 @@ class NATTraversalRuntime:
             unique.append(peer_id)
             if len(unique) >= MAX_AUTONAT_SERVERS_PER_CYCLE:
                 break
-        if len(unique) < MAX_AUTONAT_SERVERS_PER_CYCLE:
+        if len(unique) < MIN_AUTONAT_SERVERS_PER_CHECK:
             self.last_checked = 0
-            self.last_check_error = "AUTONAT_NEEDS_FOUR_DISTINCT_CONNECTED_PEERS"
+            self.last_check_error = "AUTONAT_NEEDS_TWO_DISTINCT_CONNECTED_PEERS"
             return self.autonat.get_status()
         try:
             with trio.fail_after(AUTONAT_CHECK_TIMEOUT_SECONDS):
@@ -107,6 +108,8 @@ class NATTraversalRuntime:
             "enabled": True,
             "autonat_status": status_name,
             "autonat_servers_queried_this_cycle": self.last_checked,
+            "autonat_minimum_independent_verdicts": MIN_AUTONAT_SERVERS_PER_CHECK,
+            "autonat_maximum_servers_per_cycle": MAX_AUTONAT_SERVERS_PER_CYCLE,
             "autonat_error": self.last_check_error,
             "relay_discovery_enabled": True,
             "relay_candidates_known": relay_count,
