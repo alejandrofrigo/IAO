@@ -21,6 +21,10 @@ from typing import Callable, Mapping
 
 AuthorizationVerifier = Callable[[str, str, Mapping[str, object]], bool]
 
+
+class BuildLeaseLost(RuntimeError):
+    """Raised when a handler tries to checkpoint after losing its lease."""
+
 SCHEMA_VERSION = 1
 DEFAULT_LEASE_SECONDS = 120
 DEFAULT_HEARTBEAT_SECONDS = 20
@@ -385,20 +389,30 @@ class BuildSupervisor:
             self.queue.finish(task_id, self.worker_id, success=False, error_code="HANDLER_NOT_REGISTERED")
             return
         stop_heartbeat = threading.Event()
+        lease_lost = threading.Event()
 
         def heartbeat() -> None:
             while not stop_heartbeat.wait(self.heartbeat_seconds):
                 if not self.queue.heartbeat(task_id, self.worker_id, self.lease_seconds):
+                    lease_lost.set()
                     return
 
         def checkpoint(value: Mapping[str, object]) -> None:
-            self.queue.checkpoint(task_id, self.worker_id, value)
+            if lease_lost.is_set() or not self.queue.checkpoint(task_id, self.worker_id, value):
+                lease_lost.set()
+                raise BuildLeaseLost("BUILD_LEASE_LOST")
 
         hb = threading.Thread(target=heartbeat, name=f"build-heartbeat-{task_id}", daemon=True)
         hb.start()
         try:
             result = handler(task, checkpoint)
+            if lease_lost.is_set():
+                raise BuildLeaseLost("BUILD_LEASE_LOST")
             self.queue.finish(task_id, self.worker_id, success=True, result=result)
+        except BuildLeaseLost:
+            # Leave the expired lease for the recovery path. A stale worker must
+            # not convert lost ownership into a terminal result.
+            return
         except Exception as exc:
             self.queue.finish(
                 task_id,
