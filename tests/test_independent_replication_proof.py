@@ -86,14 +86,14 @@ def test_rejects_tampered_replica_attestation_binding():
     proof = _proof()
     proof["replica_attestation"]["shard_sha256"] = "e" * 64
     with pytest.raises(ValueError, match="REPLICA_ATTESTATION_BINDING_MISMATCH:shard_sha256"):
-        verify_document(proof)
+        verify_document(proof, now=1_800_000_200)
 
 
 def test_rejects_tampered_operator_control_signature():
     proof = _proof()
     proof["replica_attestation"]["operator_signature"] = "00" * 64
     with pytest.raises(ValueError, match="REPLICA_OPERATOR_CONTROL_SIGNATURE_INVALID"):
-        verify_document(proof)
+        verify_document(proof, now=1_800_000_200)
 
 
 def test_rejects_operator_key_equal_to_peer_identity_key():
@@ -127,21 +127,21 @@ def test_rejects_replica_attestation_with_later_timestamp_than_source_recovery()
         1_800_000_200,
     )
     with pytest.raises(ValueError, match="REPLICA_RESTART_MUST_PRECEDE_SOURCE_RECOVERY"):
-        verify_document(proof)
+        verify_document(proof, now=1_800_000_200)
 
 
 def test_rejects_claim_without_source_unavailability():
     proof = _proof()
     proof["source_loss_recovery"]["source_was_unavailable"] = False
     with pytest.raises(ValueError, match="SOURCE_UNAVAILABILITY_NOT_ATTESTED"):
-        verify_document(proof)
+        verify_document(proof, now=1_800_000_200)
 
 
 def test_rejects_recovered_plaintext_digest_not_bound_by_source_signature():
     proof = _proof()
     proof["source_loss_recovery"]["recovered_plaintext_sha256"] = "e" * 64
     with pytest.raises(ValueError, match="RECOVERED_CONTENT_HASH_NOT_SIGNED"):
-        verify_document(proof)
+        verify_document(proof, now=1_800_000_200)
 
 
 def test_rejects_tampered_expected_plaintext_hash():
@@ -151,14 +151,14 @@ def test_rejects_tampered_expected_plaintext_hash():
         ValueError,
         match="SOURCE_ATTESTATION_BINDING_MISMATCH:expected_plaintext_sha256",
     ):
-        verify_document(proof)
+        verify_document(proof, now=1_800_000_200)
 
 
 def test_rejects_same_peer_as_source_and_replica():
     proof = _proof()
     proof["replica_peer_id"] = proof["source_peer_id"]
     with pytest.raises(ValueError, match="INDEPENDENT_PEERS_REQUIRED"):
-        verify_document(proof)
+        verify_document(proof, now=1_800_000_200)
 
 
 def test_rejects_public_key_not_bound_to_claimed_source_peer():
@@ -177,21 +177,21 @@ def test_rejects_public_key_not_bound_to_claimed_source_peer():
     )
     proof["source_attestation"] = att
     with pytest.raises(ValueError, match="SOURCE_PEER_ID_MISMATCH"):
-        verify_document(proof)
+        verify_document(proof, now=1_800_000_200)
 
 
 def test_rejects_malformed_recovery_object():
     proof = _proof()
     proof["source_loss_recovery"] = []
     with pytest.raises(ValueError, match="SOURCE_LOSS_RECOVERY_MISSING"):
-        verify_document(proof)
+        verify_document(proof, now=1_800_000_200)
 
 
 def test_rejects_legacy_v2_proof_schema():
     proof = _proof()
     proof["version"] = 2
     with pytest.raises(ValueError, match="PROOF_SCHEMA_INVALID"):
-        verify_document(proof)
+        verify_document(proof, now=1_800_000_200)
 
 
 def test_rejects_stale_operator_attestation():
