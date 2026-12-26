@@ -54,15 +54,15 @@ def validate_native_endpoints(value: Any) -> list[dict[str, str]]:
         address = item.get(field)
         if not isinstance(address, str) or not 1 <= len(address) <= 2048:
             raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_ADDRESS_INVALID")
-        parsed = urlsplit(address)
-        if (parsed.scheme != scheme or not parsed.hostname or parsed.username
-                or parsed.password or parsed.fragment or parsed.hostname in
-                {"localhost", "127.0.0.1", "::1"}):
-            raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_NOT_PUBLIC_TLS")
         try:
+            parsed = urlsplit(address)
             port = parsed.port
         except ValueError as exc:
-            raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_PORT_INVALID") from exc
+            raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_URL_INVALID") from exc
+        if (parsed.scheme != scheme or not parsed.hostname or parsed.username
+                or parsed.password or parsed.fragment or parsed.query or parsed.hostname in
+                {"localhost", "127.0.0.1", "::1"}):
+            raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_NOT_PUBLIC_TLS")
         if port is not None and not 1 <= port <= 65535:
             raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_PORT_INVALID")
         endpoint = {"transport": transport, field: address}
