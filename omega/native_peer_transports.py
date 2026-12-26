@@ -1,0 +1,321 @@
+"""Native HTTP, WebSocket and MQTT peer transports.
+
+Each adapter uses a bounded, signed IAOGPT interoperability handshake. The
+remote endpoint must expose the documented native protocol; transport reachability
+alone never authenticates a peer or grants federation membership.
+"""
+from __future__ import annotations
+
+import json
+import queue
+import secrets
+import socket
+from dataclasses import dataclass
+from functools import partial
+from typing import Any
+from urllib.parse import urlsplit
+
+import trio
+
+from omega.universal_peer_interop import PeerTransportRegistry
+
+
+MAX_FRAME_BYTES = 1_048_576
+DEFAULT_TIMEOUT = 10
+HTTP_PATH = "/.well-known/iaogpt/interop/1.0.0"
+
+
+def _wire_helpers():
+    from omega.interoperability import (
+        _signed_manifest, _verify_signed_manifest,
+        build_capability_manifest, negotiate_capabilities,
+    )
+    from omega.libp2p_federation import _hello, _verify_document
+    return (
+        _hello, _verify_document, _signed_manifest, _verify_signed_manifest,
+        build_capability_manifest, negotiate_capabilities,
+    )
+
+
+def _json_bytes(value: dict[str, Any]) -> bytes:
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    if len(raw) > MAX_FRAME_BYTES:
+        raise ValueError("NATIVE_INTEROP_FRAME_TOO_LARGE")
+    return raw
+
+
+def _json_value(raw: bytes | str) -> dict[str, Any]:
+    if isinstance(raw, str):
+        raw = raw.encode()
+    if not isinstance(raw, bytes) or len(raw) > MAX_FRAME_BYTES:
+        raise ValueError("NATIVE_INTEROP_FRAME_INVALID")
+    value = json.loads(raw.decode("utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError("NATIVE_INTEROP_DOCUMENT_INVALID")
+    return value
+
+
+class _SignedAdapter:
+    """Shared signed identity and capability negotiation for native channels."""
+
+    def __init__(self, *, local_peer_id: str, signing_key: Any, format_registry: Any):
+        if not isinstance(local_peer_id, str) or not local_peer_id:
+            raise ValueError("NATIVE_INTEROP_LOCAL_PEER_ID_REQUIRED")
+        self.local_peer_id = local_peer_id
+        self.signing_key = signing_key
+        self.format_registry = format_registry
+
+    async def authenticate(self, channel: Any, *, expected_peer_id: str | None) -> dict[str, Any]:
+        hello_fn, verify_fn, *_ = _wire_helpers()
+        nonce = secrets.token_hex(32)
+        await self._send(channel, hello_fn(
+            self.signing_key, self.local_peer_id, ["interop.negotiate"], nonce,
+            consent=True,
+        ))
+        remote = await self._receive(channel)
+        if expected_peer_id is None:
+            raise ValueError("NATIVE_INTEROP_EXPECTED_PEER_ID_REQUIRED")
+        identity = verify_fn(
+            remote, expected_peer_id=expected_peer_id, expected_challenge=nonce,
+        )
+        return {
+            "authenticated": True,
+            "peer_id": expected_peer_id,
+            "public_key": identity["public_key"],
+            "identity": identity,
+            "federation_consent_verified": identity.get("consent") is True,
+        }
+
+    async def exchange(self, channel: Any, message: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(message.get("_authenticated_identity"), dict):
+            raise ValueError("PEER_AUTHENTICATED_IDENTITY_MISSING")
+        (_, _, signed_fn, verify_manifest_fn, manifest_fn, negotiate_fn) = _wire_helpers()
+        remote_identity = message["_authenticated_identity"]
+        remote_peer = remote_identity["peer_id"]
+        local_manifest = manifest_fn(self.format_registry)
+        await self._send(channel, signed_fn(
+            self.signing_key, sender_peer_id=self.local_peer_id,
+            recipient_peer_id=remote_peer, manifest=local_manifest,
+        ))
+        response = await self._receive(channel)
+        remote_manifest = verify_manifest_fn(
+            response, remote_identity["public_key"],
+            expected_sender=remote_peer, expected_recipient=self.local_peer_id,
+        )
+        if remote_manifest.get("schema") != "IAOGPT_INTEROP_NEGOTIATION_V1":
+            raise ValueError("INTEROP_NEGOTIATION_SCHEMA_INVALID")
+        agreed = negotiate_fn(local_manifest, remote_manifest.get("local", {}))
+        if agreed != remote_manifest.get("agreed"):
+            raise ValueError("INTEROP_NEGOTIATION_RESULT_MISMATCH")
+        return {
+            "type": "iaogpt.interop.negotiated",
+            "agreed": agreed,
+            "remote_manifest": remote_manifest.get("local", {}),
+        }
+
+
+@dataclass
+class _HTTPChannel:
+    client: Any
+    url: str
+    timeout: float
+
+
+class HTTPPeerTransportAdapter(_SignedAdapter):
+    """HTTP/1.1 + TLS JSON transport using a well-known IAOGPT endpoint."""
+
+    transport_id = "http"
+
+    def supports(self, endpoint: dict[str, Any]) -> bool:
+        return endpoint.get("transport") == "http" and isinstance(endpoint.get("address"), str)
+
+    async def connect(self, endpoint: dict[str, Any]) -> _HTTPChannel:
+        import httpx
+
+        parsed = urlsplit(endpoint["address"])
+        if parsed.scheme not in {"https", "http"} or not parsed.hostname:
+            raise ValueError("HTTP_PEER_URL_INVALID")
+        if parsed.scheme == "http" and not _is_loopback(parsed.hostname):
+            raise ValueError("HTTP_INSECURE_REMOTE_ENDPOINT_BLOCKED")
+        base = endpoint["address"].rstrip("/")
+        path = endpoint.get("path", HTTP_PATH)
+        if not isinstance(path, str) or not path.startswith("/") or len(path) > 256:
+            raise ValueError("HTTP_PEER_PATH_INVALID")
+        timeout = min(float(endpoint.get("timeout_seconds", DEFAULT_TIMEOUT)), 30.0)
+        client = httpx.AsyncClient(
+            timeout=timeout, verify=True, follow_redirects=False,
+            headers={"content-type": "application/json", "accept": "application/json"},
+        )
+        return _HTTPChannel(client, base + path, timeout)
+
+    async def _send(self, channel: _HTTPChannel, value: dict[str, Any]) -> None:
+        response = await channel.client.post(channel.url, content=_json_bytes(value))
+        if response.status_code not in {200, 201, 202}:
+            raise ValueError(f"HTTP_INTEROP_STATUS_{response.status_code}")
+        if len(response.content) > MAX_FRAME_BYTES:
+            raise ValueError("NATIVE_INTEROP_FRAME_TOO_LARGE")
+        channel._next_response = response.content
+
+    async def _receive(self, channel: _HTTPChannel) -> dict[str, Any]:
+        raw = getattr(channel, "_next_response", None)
+        if raw is None:
+            raise ValueError("HTTP_INTEROP_RESPONSE_MISSING")
+        del channel._next_response
+        return _json_value(raw)
+
+    async def close(self, channel: _HTTPChannel) -> None:
+        await channel.client.aclose()
+
+
+@dataclass
+class _WebSocketChannel:
+    context: Any
+    websocket: Any
+
+
+class WebSocketPeerTransportAdapter(_SignedAdapter):
+    """WebSocket JSON transport over ws:// loopback or certificate-validated wss://."""
+
+    transport_id = "websocket"
+
+    def supports(self, endpoint: dict[str, Any]) -> bool:
+        return endpoint.get("transport") == "websocket" and isinstance(endpoint.get("address"), str)
+
+    async def connect(self, endpoint: dict[str, Any]) -> _WebSocketChannel:
+        from trio_websocket import open_websocket_url
+
+        parsed = urlsplit(endpoint["address"])
+        if parsed.scheme not in {"wss", "ws"} or not parsed.hostname:
+            raise ValueError("WEBSOCKET_PEER_URL_INVALID")
+        if parsed.scheme == "ws" and not _is_loopback(parsed.hostname):
+            raise ValueError("WEBSOCKET_INSECURE_REMOTE_ENDPOINT_BLOCKED")
+        context = open_websocket_url(
+            endpoint["address"], connect_timeout=min(
+                float(endpoint.get("timeout_seconds", DEFAULT_TIMEOUT)), 30.0,
+            ), max_message_size=MAX_FRAME_BYTES,
+        )
+        websocket = await context.__aenter__()
+        return _WebSocketChannel(context, websocket)
+
+    async def _send(self, channel: _WebSocketChannel, value: dict[str, Any]) -> None:
+        await channel.websocket.send_message(_json_bytes(value).decode("utf-8"))
+
+    async def _receive(self, channel: _WebSocketChannel) -> dict[str, Any]:
+        return _json_value(await channel.websocket.get_message())
+
+    async def close(self, channel: _WebSocketChannel) -> None:
+        await channel.context.__aexit__(None, None, None)
+
+
+@dataclass
+class _MQTTChannel:
+    client: Any
+    request_topic: str
+    response_topic: str
+    responses: queue.Queue
+    timeout: float
+
+
+class MQTTPeerTransportAdapter(_SignedAdapter):
+    """MQTT 3.1.1/5 request-response transport with TLS and correlation IDs.
+
+    The remote peer must subscribe to the request topic and publish each reply
+    to the supplied response topic, echoing correlation_id. Credentials are
+    never accepted from an untrusted peer descriptor.
+    """
+
+    transport_id = "mqtt"
+
+    def supports(self, endpoint: dict[str, Any]) -> bool:
+        return endpoint.get("transport") == "mqtt" and isinstance(endpoint.get("address"), str)
+
+    async def connect(self, endpoint: dict[str, Any]) -> _MQTTChannel:
+        try:
+            import paho.mqtt.client as mqtt
+        except ImportError as exc:
+            raise RuntimeError("MQTT_OPTIONAL_DEPENDENCY_MISSING") from exc
+        parsed = urlsplit(endpoint["address"])
+        if parsed.scheme not in {"mqtt", "mqtts"} or not parsed.hostname:
+            raise ValueError("MQTT_BROKER_URL_INVALID")
+        tls = parsed.scheme == "mqtts"
+        if not tls and not _is_loopback(parsed.hostname):
+            raise ValueError("MQTT_INSECURE_REMOTE_BROKER_BLOCKED")
+        port = parsed.port or (8883 if tls else 1883)
+        topic = endpoint.get("topic")
+        if not isinstance(topic, str) or not topic or len(topic) > 256 or "+" in topic or "#" in topic:
+            raise ValueError("MQTT_INTEROP_TOPIC_INVALID")
+        token = secrets.token_hex(24)
+        response_topic = f"{topic}/responses/{token}"
+        responses: queue.Queue = queue.Queue(maxsize=32)
+        client = mqtt.Client(
+            callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
+            client_id=f"iao-{token[:20]}",
+            protocol=mqtt.MQTTv311,
+        )
+        if tls:
+            client.tls_set()
+        def on_message(_client, _userdata, msg):
+            try:
+                responses.put_nowait(bytes(msg.payload))
+            except queue.Full:
+                pass
+        client.on_message = on_message
+        await trio.to_thread.run_sync(partial(client.connect, parsed.hostname, port, 30))
+        client.loop_start()
+        result = await trio.to_thread.run_sync(
+            partial(client.subscribe, response_topic, qos=1)
+        )
+        if result[0] != mqtt.MQTT_ERR_SUCCESS:
+            client.loop_stop()
+            client.disconnect()
+            raise ValueError("MQTT_RESPONSE_SUBSCRIBE_FAILED")
+        return _MQTTChannel(client, topic, response_topic, responses,
+                            min(float(endpoint.get("timeout_seconds", DEFAULT_TIMEOUT)), 30.0))
+
+    async def _send(self, channel: _MQTTChannel, value: dict[str, Any]) -> None:
+        correlation = secrets.token_hex(16)
+        document = {**value, "correlation_id": correlation,
+                    "reply_to": channel.response_topic}
+        info = channel.client.publish(
+            channel.request_topic, _json_bytes(document), qos=1,
+        )
+        await trio.to_thread.run_sync(partial(info.wait_for_publish, timeout=channel.timeout))
+        deadline = trio.current_time() + channel.timeout
+        while True:
+            remaining = deadline - trio.current_time()
+            if remaining <= 0:
+                raise TimeoutError("MQTT_INTEROP_RESPONSE_TIMEOUT")
+            try:
+                raw = await trio.to_thread.run_sync(
+                    partial(channel.responses.get, True, remaining),
+                    abandon_on_cancel=True,
+                )
+            except queue.Empty as exc:
+                raise TimeoutError("MQTT_INTEROP_RESPONSE_TIMEOUT") from exc
+            response = _json_value(raw)
+            if response.get("correlation_id") == correlation:
+                channel._next_response = response
+                return
+
+    async def _receive(self, channel: _MQTTChannel) -> dict[str, Any]:
+        response = getattr(channel, "_next_response", None)
+        if response is None:
+            raise ValueError("MQTT_INTEROP_RESPONSE_MISSING")
+        del channel._next_response
+        return response
+
+    async def close(self, channel: _MQTTChannel) -> None:
+        channel.client.disconnect()
+        channel.client.loop_stop()
+
+
+def _is_loopback(host: str) -> bool:
+    try:
+        return ipaddress_is_loopback(host)
+    except ValueError:
+        return False
+
+
+def ipaddress_is_loopback(host: str) -> bool:
+    import ipaddress
+    return ipaddress.ip_address(host).is_loopback
