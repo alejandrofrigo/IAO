@@ -57,11 +57,11 @@ jobs:
           from pathlib import Path
           report = json.loads(Path("artifacts/iaogpt-self-review/decision.json").read_text())
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-              summary.write("# IAOGPT autonomous change decision\\n\\n")
-              summary.write(f"**Decision:** {report['decision']}\\n\\n")
-              summary.write(f"**Risk:** {report['risk_level']}\\n\\n")
-              summary.write(f"**Reviewed SHA:** {report['head_sha']}\\n\\n")
-              summary.write(f"**Reason:** {'; '.join(report['reasons']) or 'All autonomous policy checks passed.'}\\n")
+              summary.write("# IAOGPT autonomous change decision\n\n")
+              summary.write(f"**Decision:** {report['decision']}\n\n")
+              summary.write(f"**Risk:** {report['risk_level']}\n\n")
+              summary.write(f"**Reviewed SHA:** {report['head_sha']}\n\n")
+              summary.write(f"**Reason:** {'; '.join(report['reasons']) or 'All autonomous policy checks passed.'}\n")
           PY
 
       - name: Retain decision evidence
