@@ -6,6 +6,7 @@ thread so the federation's Trio cycle remains isolated and non-blocking.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
 import os
 import threading
@@ -100,7 +101,7 @@ class QUICPeerTransportAdapter(_SignedAdapter):
         if ca_file:
             configuration.load_verify_locations(cafile=ca_file)
         runner = _AsyncioRunner()
-        ready = runner.loop.create_future()
+        ready = concurrent.futures.Future()
         closed = runner.loop.create_future()
 
         async def open_stream():
