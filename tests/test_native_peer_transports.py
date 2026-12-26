@@ -17,7 +17,7 @@ from omega.interoperability import (
 from omega.libp2p_federation import _hello, _verify_document
 from omega.native_peer_transports import (
     HTTPPeerTransportAdapter, WebSocketPeerTransportAdapter,
-    register_native_peer_transports,
+    MQTTPeerTransportAdapter, register_native_peer_transports,
 )
 from omega.advanced_peer_transports import register_advanced_peer_transports
 from omega.universal_peer_interop import PeerTransportRegistry, communicate_with_peer
