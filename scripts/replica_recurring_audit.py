@@ -12,16 +12,19 @@ from typing import Any
 
 REPORT_DIR = Path("artifacts/replica-recurring-audit")
 REPORT_PATH = REPORT_DIR / "report.json"
+MINIMUM_INDEPENDENT_PEERS = 2
 
 
 def build_report(
     sources: dict[str, str] | None = None,
     cid: str = "",
-    minimum: int = 1,
+    minimum_independent_peers: int = MINIMUM_INDEPENDENT_PEERS,
 ) -> dict[str, Any]:
-    """Return a fail-closed report without activating centralized discovery."""
-    if minimum < 1:
-        raise ValueError("IAO_REPLICA_MINIMUM_SOURCES_MUST_BE_POSITIVE")
+    """Return a fail-closed report with the federation's two-peer floor."""
+    if (isinstance(minimum_independent_peers, bool)
+            or not isinstance(minimum_independent_peers, int)
+            or minimum_independent_peers < MINIMUM_INDEPENDENT_PEERS):
+        raise ValueError("IAO_FEDERATION_REQUIRES_AT_LEAST_TWO_INDEPENDENT_PEERS")
     if sources is None:
         sources = {}
     if not isinstance(sources, dict) or any(
@@ -34,7 +37,7 @@ def build_report(
 
     legacy_configuration_rejected = bool(sources or cid)
     return {
-        "protocol": "iaogpt-recurring-replica-audit-v3",
+        "protocol": "iaogpt-recurring-replica-audit-v4",
         "result": "DECENTRALIZED_PEER_EVIDENCE_PENDING",
         "transport": "LIBP2P_PEER_FEDERATION",
         "legacy_https_adapter": "DISABLED_BY_SOVEREIGN_POLICY",
@@ -52,22 +55,24 @@ def build_report(
         "auditedPeers": 0,
         "verifiedPeers": 0,
         "replicationVerified": False,
-        "minimumIndependentPeers": minimum,
+        "minimumIndependentPeers": minimum_independent_peers,
+        "maximumIndependentPeers": None,
         "sourceNames": [],
         "audits": [],
         "evidenceBoundary": (
-            "Only authenticated, independently operated libp2p peers can "
-            "supply production replica evidence. A scheduled GitHub runner "
-            "has no persistent IAOGPT peer identity and cannot certify "
-            "remote storage. No HTTPS registry, Linux host, or central "
-            "directory is a prerequisite or an authority."
+            "Production federation evidence requires at least two distinct, "
+            "independently operated persistent libp2p peers. There is no global "
+            "maximum peer count. A scheduled GitHub runner has no persistent "
+            "IAOGPT peer identity and cannot certify remote storage. No HTTPS "
+            "registry, Linux host, or central directory is a prerequisite or "
+            "an authority."
         ),
         "requiredEvidence": [
-            "distinct_persistent_libp2p_peer_identities",
-            "signed_peer_handshakes",
+            "at_least_two_distinct_independently_operated_persistent_libp2p_peers",
+            "bilateral_signed_peer_handshakes",
             "explicit_replication_consent",
             "encrypted_shard_transfer",
-            "signed_durable_receipt",
+            "signed_durable_remote_receipts",
             "origin_loss_replica_recovery",
         ],
     }
@@ -76,14 +81,16 @@ def build_report(
 def main() -> int:
     raw_sources = os.environ.get("IAO_REPLICA_DISCOVERY_SOURCES", "").strip()
     cid = os.environ.get("IAO_REPLICA_AUDIT_CID", "").strip()
-    raw_minimum = os.environ.get("IAO_REPLICA_MINIMUM_SOURCES", "").strip()
+    raw_minimum = os.environ.get(
+        "IAO_FEDERATION_MINIMUM_INDEPENDENT_PEERS", str(MINIMUM_INDEPENDENT_PEERS),
+    ).strip()
     try:
-        minimum = int(raw_minimum) if raw_minimum else 1
+        minimum_independent_peers = int(raw_minimum)
         sources = json.loads(raw_sources) if raw_sources else {}
-        report = build_report(sources, cid, minimum)
+        report = build_report(sources, cid, minimum_independent_peers)
     except Exception as exc:
         report = {
-            "protocol": "iaogpt-recurring-replica-audit-v3",
+            "protocol": "iaogpt-recurring-replica-audit-v4",
             "result": "AUDIT_CONFIGURATION_OR_EXECUTION_ERROR",
             "host_required": False,
             "error": str(exc),
