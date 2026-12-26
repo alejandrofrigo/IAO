@@ -38,7 +38,7 @@ def _wire_helpers():
 
 
 def _json_bytes(value: dict[str, Any]) -> bytes:
-    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
     if len(raw) > MAX_FRAME_BYTES:
         raise ValueError("NATIVE_INTEROP_FRAME_TOO_LARGE")
     return raw
