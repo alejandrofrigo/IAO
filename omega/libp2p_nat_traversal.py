@@ -136,6 +136,7 @@ def configure_nat_traversal(host: Any, *, allow_hop: bool = False) -> NATTravers
     from libp2p.host.basic_host import BasicHost
     from libp2p.relay.circuit_v2.config import RelayConfig, RelayRole
     from libp2p.relay.circuit_v2.dcutr import DCUtRProtocol
+    from libp2p.relay.circuit_v2.discovery import RelayDiscovery
     from libp2p.relay.circuit_v2.protocol import (
         CircuitV2Protocol,
     )
@@ -158,6 +159,11 @@ def configure_nat_traversal(host: Any, *, allow_hop: bool = False) -> NATTravers
     autonat = AutoNATService(cast(BasicHost, host))
     dcutr = DCUtRProtocol(host)
     relay_transport = CircuitV2Transport(host, relay_protocol, config)
+    # Discovery alone is insufficient for inbound reachability: reserve a
+    # relay slot and keep it refreshed so the peer can advertise a circuit
+    # address to remote dialers. This is a client action and does not enable HOP.
+    discovery = RelayDiscovery(host, auto_reserve=True)
+    relay_transport.discovery = discovery
     network = host.get_network()
     transport_manager = getattr(network, "transport_manager", None)
     if transport_manager is None or not callable(getattr(transport_manager, "add_transport", None)):
