@@ -72,7 +72,7 @@ def _signed_native_record():
     return create_signed_peer_record(
         identity,
         libp2p_peer_id="12D3KooWPeerIdentityForNativeGossipTest000000000000",
-        listen_addresses=["/ip4/8.8.8.8/tcp/4001"],
+        listen_addresses=[],
         onion_hostname=None,
         capabilities=["federation.identity"],
         native_endpoints=[
@@ -173,5 +173,51 @@ def test_signed_record_candidate_reaches_authenticated_transport_without_members
     assert outcome["member"] is False
     assert outcome["application_message_sent"] is False
     assert adapter.closed == 1
+
+
+
+
+def test_signed_peer_record_consumer_persists_verified_records():
+    from omega.federation_gossipsub import FederationGossipBus
+
+    key, value = _signed_native_record()
+    payload = build_signed_peer_record_batch([{"key": key, "value": value}])
+    stored = []
+    persisted = trio.Event()
+
+    class FakeSubscription:
+        def __init__(self):
+            self.sent = False
+
+        async def get(self):
+            if not self.sent:
+                self.sent = True
+                return SimpleNamespace(data=payload, from_id=b"gossip-source")
+            await trio.sleep_forever()
+
+    class FakeStore:
+        def put(self, record_key, record_value):
+            stored.append((record_key, record_value))
+            persisted.set()
+
+    bus = object.__new__(FederationGossipBus)
+    bus.evidence_inbox = None
+    bus.received_signed_peer_records = 0
+    bus.rejected_signed_peer_records = 0
+
+    async def scenario():
+        async with trio.open_nursery() as nursery:
+            nursery.start_soon(
+                bus.consume_signed_peer_records_forever,
+                FakeSubscription(),
+                FakeStore(),
+            )
+            await persisted.wait()
+            nursery.cancel_scope.cancel()
+
+    trio.run(scenario)
+    assert stored == [(key, value)]
+    assert bus.received_signed_peer_records == 1
+    assert bus.rejected_signed_peer_records == 0
 
 
