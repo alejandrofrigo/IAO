@@ -1,13 +1,14 @@
 """Opt-in live P2P execution stage for persistent sovereign peer runtimes.
 
 The GitHub Actions discovery runner is ephemeral and must not impersonate a
-persistent peer. Live admission/message exchange runs only when an operator
-explicitly marks a durable local runtime and enables local consent.
+persistent peer. A persistent node may autonomously admit BASIC message-only
+members by bilateral signature; privileged scopes still require local consent.
 """
 from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 import secrets
 import time
@@ -15,10 +16,53 @@ from pathlib import Path
 from typing import Any
 
 from omega.libp2p_discovery import DEFAULT_BOOTSTRAP_PEER_IDS
+from omega.elastic_capacity import handshake_capacity
 
 
 def _enabled(value: str | None) -> bool:
     return isinstance(value, str) and value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _candidate_batch(candidates: list[dict[str, str]], capacity: int,
+                     cursor: int) -> tuple[list[dict[str, str]], int]:
+    """Rotate a resource-bounded batch without imposing a federation-wide cap."""
+    if not candidates or capacity <= 0:
+        return [], 0
+    start = cursor % len(candidates)
+    end = min(len(candidates), start + capacity)
+    batch = candidates[start:end]
+    return batch, 0 if end >= len(candidates) else end
+
+
+def _read_cursor(path: Path) -> int:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
+        return 0
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        cursor = value.get("cursor") if isinstance(value, dict) else None
+        return cursor if isinstance(cursor, int) and not isinstance(cursor, bool) and cursor >= 0 else 0
+    except (OSError, UnicodeError, ValueError):
+        return 0
+
+
+def _write_cursor(path: Path, cursor: int) -> bool:
+    temporary = path.with_suffix(".tmp")
+    try:
+        with temporary.open("w", encoding="utf-8") as handle:
+            os.chmod(temporary, 0o600)
+            json.dump({"cursor": cursor}, handle, sort_keys=True)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
+        return True
+    except OSError:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
 
 
 def execute_network_stage(
@@ -41,10 +85,12 @@ def execute_network_stage(
             "durable_replication_verified": False,
             "source_loss_recovery_verified": False,
         }
-    if not _enabled(env.get("IAO_LIBP2P_CONSENT")):
+    local_consent = _enabled(env.get("IAO_LIBP2P_CONSENT"))
+    basic_auto_admit = _enabled(env.get("IAO_LIBP2P_AUTO_ADMIT_BASIC", "true"))
+    if not local_consent and not basic_auto_admit:
         return {
-            "status": "BLOCKED_LOCAL_CONSENT_REQUIRED",
-            "reason": "IAO_LIBP2P_CONSENT_NOT_ENABLED",
+            "status": "BLOCKED_LOCAL_ADMISSION_POLICY_REQUIRED",
+            "reason": "BASIC_AUTO_ADMISSION_AND_LOCAL_CONSENT_DISABLED",
             "attempted": 0,
             "admitted": 0,
             "encrypted_probe_receipts": 0,
@@ -90,8 +136,6 @@ def execute_network_stage(
             continue
         seen.add(peer_id)
         candidates.append({"peer_id": peer_id, "multiaddr": address})
-        if len(candidates) >= 3:
-            break
     if not candidates:
         return {
             "status": "NO_AUTHENTICATED_DISCOVERY_CANDIDATES",
@@ -102,6 +146,15 @@ def execute_network_stage(
             "durable_replication_verified": False,
             "source_loss_recovery_verified": False,
         }
+
+    app_state = state / "federation"
+    app_state.mkdir(parents=True, exist_ok=True)
+    candidates.sort(key=lambda item: item["peer_id"])
+    candidate_capacity = max(1, handshake_capacity())
+    cursor_path = app_state / "sovereign-cycle-network-cursor.json"
+    cursor = _read_cursor(cursor_path)
+    candidates, next_cursor = _candidate_batch(candidates, candidate_capacity, cursor)
+    candidates_deferred = max(0, len(seen) - len(candidates))
 
     try:
         import trio
@@ -127,10 +180,10 @@ def execute_network_stage(
             "source_loss_recovery_verified": False,
         }
 
+    # The cursor survives process restarts. A local per-cycle work budget never
+    # becomes a federation-wide peer-count ceiling.
     p2p_state = state / "federation" / "libp2p"
-    app_state = state / "federation"
     p2p_state.mkdir(parents=True, exist_ok=True)
-    app_state.mkdir(parents=True, exist_ok=True)
     identity_path = p2p_state / "peer-identity.key"
     key_pair = _load_or_create_identity(
         identity_path, create_identity_from_seed, load_identity, save_identity,
@@ -176,7 +229,8 @@ def execute_network_stage(
                         sequence=time.time_ns(),
                         capability="federation.message",
                         payload=encrypted_probe,
-                        consent=True,
+                        consent=local_consent,
+                        basic_auto_admit=basic_auto_admit,
                     )
                     if result.get("status") != "SIGNED_RECEIPT_VERIFIED":
                         raise ValueError("P2P_SIGNED_RECEIPT_NOT_VERIFIED")
@@ -197,18 +251,27 @@ def execute_network_stage(
     try:
         result = trio.run(exchange)
     except Exception as exc:
+        cursor_persisted = _write_cursor(cursor_path, next_cursor)
         return {
             "status": "PARTIAL_OR_BLOCKED",
             "reason": type(exc).__name__,
             "attempted": len(candidates),
+            "candidates_deferred": candidates_deferred,
+            "candidate_cursor_persisted": cursor_persisted,
             "admitted": 0,
             "encrypted_probe_receipts": 0,
             "durable_replication_verified": False,
             "source_loss_recovery_verified": False,
         }
+    cursor_persisted = _write_cursor(cursor_path, next_cursor)
     return {
         "status": "SIGNED_ENCRYPTED_PROBE_EXCHANGED" if result["receipts"] else "NO_PEER_ADMITTED",
         "attempted": len(candidates),
+        "candidates_deferred": candidates_deferred,
+        "candidate_cursor_persisted": cursor_persisted,
+        "candidate_capacity": candidate_capacity,
+        "membership_tier": "BASIC_MESSAGE_ONLY",
+        "admission_policy": "BILATERAL_SIGNED_BASIC" if basic_auto_admit else "LOCAL_CONSENT",
         "admitted": result["admitted"],
         "encrypted_probe_receipts": result["receipts"],
         "peers": result["peers"],
