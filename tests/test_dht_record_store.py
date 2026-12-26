@@ -11,6 +11,7 @@ from omega.dht_record_store import (
     IAORecordValidator,
     create_signed_peer_record,
     validate_iao_peer_record,
+    validate_native_endpoints,
 )
 
 
@@ -64,3 +65,44 @@ def test_dht_record_signature_and_key_binding_are_verified():
         validate_iao_peer_record(record_key, tampered)
     with pytest.raises(DHTRecordRejected, match="KEY_BINDING_INVALID"):
         validate_iao_peer_record("/iao/peer/0000000000000000", value)
+
+
+
+def test_native_transport_endpoints_are_bound_to_peer_signature():
+    identity = Ed25519PrivateKey.generate()
+    endpoints = [
+        {"transport": "http", "address": "https://peer.example.org/iao/interop"},
+        {"transport": "websocket", "address": "wss://peer.example.org/iao/ws"},
+        {"transport": "mqtt", "address": "mqtts://peer.example.org:8883"},
+        {"transport": "quic", "address": "quic://peer.example.org:4433"},
+        {"transport": "webrtc", "signaling_url": "https://peer.example.org/iao/signal"},
+    ]
+    record_key, value = create_signed_peer_record(
+        identity, libp2p_peer_id="12D3KooWPeerIdentifierForTest",
+        listen_addresses=["/ip4/8.8.8.8/tcp/4001"], onion_hostname=None,
+        capabilities=["federation.identity"], native_endpoints=endpoints,
+        ttl_seconds=600,
+    )
+    verified = validate_iao_peer_record(record_key, value)
+    assert verified["native_endpoints"] == endpoints
+    tampered = value.replace(b"peer.example.org", b"evil.example.org")
+    with pytest.raises(DHTRecordRejected, match="SIGNATURE_INVALID"):
+        validate_iao_peer_record(record_key, tampered)
+
+
+@pytest.mark.parametrize("endpoint", [
+    {"transport": "http", "address": "http://peer.example.org/interop"},
+    {"transport": "websocket", "address": "ws://peer.example.org/interop"},
+    {"transport": "mqtt", "address": "mqtt://peer.example.org"},
+    {"transport": "webrtc", "signaling_url": "http://peer.example.org/signal"},
+    {"transport": "http", "address": "https://user:pass@peer.example.org/interop"},
+    {"transport": "unknown", "address": "https://peer.example.org"},
+])
+def test_native_endpoint_advertisements_reject_insecure_or_unknown_endpoints(endpoint):
+    with pytest.raises(DHTRecordRejected):
+        validate_native_endpoints([endpoint])
+
+
+def test_legacy_signed_peer_record_without_native_endpoints_remains_valid():
+    _identity, (record_key, value) = _record()
+    assert validate_iao_peer_record(record_key, value)["native_endpoints"] == []
