@@ -1877,7 +1877,7 @@ async def _run():
                     "signed_into_peer_record": bool(native_endpoints),
                     "configuration_error": native_endpoint_config_error,
                     "identity": "same_ed25519_signature_as_peer_record",
-                    "discovery": "DHT_AND_SIGNED_RECORD_GOSSIP",
+                    "discovery": "DHT_RECORD_PUBLICATION_ONLY",
                 }
                 onion_feed_result["local_onion_service"] = {
                     "hostname_present": bool(onion_hostname),
