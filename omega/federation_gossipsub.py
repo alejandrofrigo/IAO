@@ -273,7 +273,9 @@ def build_signed_peer_record_batch(
         if not isinstance(item, dict):
             continue
         key, value = item.get("key"), item.get("value")
-        if key in seen or _validate_signed_peer_record(key, value) is None:
+        if not isinstance(key, str) or key in seen:
+            continue
+        if _validate_signed_peer_record(key, value) is None:
             continue
         candidate_entries = entries + [{
             "key": key,
