@@ -118,6 +118,9 @@ from omega.libp2p_discovery import (  # noqa: E402
     bootstrap_fallback_addresses,
     build_multi_transport_listen_multiaddrs,
 )
+from omega.federation_provider_discovery import (  # noqa: E402
+    federation_provider_key, federation_provider_lookup_key, records_from_providers,
+)
 from omega.dht_record_store import (  # noqa: E402
     DurableDHTRecordStore,
     IAORecordValidator,
@@ -716,6 +719,7 @@ async def _run():
                 onion_tunnel_start_error = (
                     type(tunnel_error).__name__ + ":" + str(tunnel_error)
                 )[:160]
+            last_provider_publish_at = 0.0
             while not STOP:
                 cycle_id = secrets.token_hex(16)
                 release_distribution = {
@@ -787,10 +791,64 @@ async def _run():
                         await discovery_dht.refresh_routing_table()
                 except Exception:
                     pass
+                # Advertise this node as an IAOGPT federation peer through the
+                # public Kademlia provider record system. This is a decentralized
+                # discovery hint, not a directory or a membership grant.
+                provider_discovery_result = {
+                    "enabled": True,
+                    "namespace": "IAOGPT_FEDERATION_PEER_PROVIDER_V1",
+                    "published": False,
+                    "providers_found": 0,
+                    "candidates_added": 0,
+                    "status": "PENDING",
+                    "error": None,
+                }
+                now_monotonic = time.monotonic()
+                if not last_provider_publish_at or now_monotonic - last_provider_publish_at >= 22 * 60 * 60:
+                    try:
+                        with trio.fail_after(20):
+                            provider_discovery_result["published"] = bool(
+                                await discovery_dht.provide(federation_provider_key())
+                            )
+                        if provider_discovery_result["published"]:
+                            last_provider_publish_at = now_monotonic
+                    except Exception as provider_publish_error:
+                        provider_discovery_result["error"] = (
+                            "PUBLISH:" + type(provider_publish_error).__name__
+                            + ":" + str(provider_publish_error)[:100]
+                        )
+                provider_infos = []
+                try:
+                    with trio.fail_after(20):
+                        provider_infos = await discovery_dht.find_providers(
+                            federation_provider_lookup_key(), count=min(64, discovery_scan_budget or 1),
+                        )
+                    provider_discovery_result["providers_found"] = len(provider_infos)
+                    provider_discovery_result["status"] = "PROVIDERS_FOUND" if provider_infos else "NO_PROVIDERS_FOUND"
+                except Exception as provider_lookup_error:
+                    provider_discovery_result["status"] = "LOOKUP_FAILED"
+                    provider_discovery_result["error"] = (
+                        "LOOKUP:" + type(provider_lookup_error).__name__
+                        + ":" + str(provider_lookup_error)[:100]
+                    )
                 # The /ipfs overlay is used only as an open discovery substrate.
                 # All application trust and capability exchange still happens
                 # over the signed IAOGPT protocol below.
                 discovered = {}
+                provider_records = records_from_providers(
+                    provider_infos, peer_record_factory=_peer_record, limit=64,
+                )
+                provider_peer_ids = {}
+                for provider in provider_infos:
+                    try:
+                        provider_peer_ids[provider.peer_id.pretty()] = provider.peer_id
+                    except Exception:
+                        continue
+                for record in provider_records:
+                    provider_peer_id = provider_peer_ids.get(record["peer_id"])
+                    if provider_peer_id is not None:
+                        discovered[record["peer_id"]] = (provider_peer_id, record)
+                        provider_discovery_result["candidates_added"] += 1
                 routing_peer_map = {}
                 for bucket in discovery_dht.routing_table.buckets:
                     for peer_id in bucket.peer_ids():
@@ -921,6 +979,7 @@ async def _run():
                                     type(tunnel_error).__name__ + ":" + str(tunnel_error)[:120]
                                 )
                             continue
+                onion_feed_result["kademlia_provider_discovery"] = provider_discovery_result
                 onion_feed_result["dial_candidates"] = onion_dial_candidates
                 onion_feed_result["tunnel_errors"] = onion_tunnel_errors
                 if onion_tunnel_start_error:
