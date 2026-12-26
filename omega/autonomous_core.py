@@ -12,7 +12,10 @@ class AutonomousCoreError(RuntimeError):
     pass
 
 class AutonomousCore:
-    def __init__(self, state_dir=".state/iao-autonomous-core"):
+    def __init__(self, state_dir=None):
+        state_dir = state_dir or os.environ.get(
+            "IAO_AUTONOMOUS_CORE_STATE", ".state/iao-autonomous-core"
+        )
         self.root = Path(state_dir)
         self.root.mkdir(parents=True, exist_ok=True)
         self.tasks_path = self.root / "tasks.json"
