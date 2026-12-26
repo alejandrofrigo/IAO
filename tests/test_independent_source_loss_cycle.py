@@ -1,38 +1,15 @@
 import json
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives import serialization
 
 from omega.independent_source_loss_cycle import verify_source_loss_proof_inbox
 from omega.independent_source_loss_proof import (
-    DOMAIN, _canonical, _libp2p_peer_id_from_ed25519_public_key,
+    _libp2p_peer_id_from_ed25519_public_key, create_operator_attestation,
 )
 
 
-def _attestation(role, operator, seed, binding):
-    key = Ed25519PrivateKey.from_private_bytes(bytes([seed]) * 32)
-    public = key.public_key().public_bytes(
-        encoding=serialization.Encoding.Raw,
-        format=serialization.PublicFormat.Raw,
-    )
-    peer = _libp2p_peer_id_from_ed25519_public_key(public)
-    value = {
-        "schema": "iaogpt-independent-operator-attestation",
-        "version": 2,
-        "operator_id": operator,
-        "peer_id": peer,
-        "event": (
-            "source_unavailable_and_plaintext_recovered"
-            if role == "source" else "replica_restarted_and_served"
-        ),
-        **binding,
-        "observed_at": 1_800_000_000 + seed,
-        "public_key": public.hex(),
-    }
-    if role == "source":
-        value["recovered_plaintext_sha256"] = binding["expected_plaintext_sha256"]
-    value["signature"] = key.sign(DOMAIN + _canonical(value)).hex()
-    return value
+def _key(seed):
+    return Ed25519PrivateKey.from_private_bytes(bytes([seed]) * 32)
 
 
 def _proof():
@@ -43,11 +20,21 @@ def _proof():
         "shard_sha256": "c" * 64,
         "expected_plaintext_sha256": "d" * 64,
     }
-    source = _attestation("source", "operator-A", 21, binding)
-    replica = _attestation("replica", "operator-B", 22, binding)
+    source_key, replica_key = _key(21), _key(22)
+    source = create_operator_attestation(
+        "source", peer_key=source_key, operator_key=_key(41),
+        peer_id=_libp2p_peer_id_from_ed25519_public_key(source_key.public_key().public_bytes_raw()),
+        binding=binding, observed_at=1_800_000_100,
+        recovered_plaintext_sha256="d" * 64,
+    )
+    replica = create_operator_attestation(
+        "replica", peer_key=replica_key, operator_key=_key(42),
+        peer_id=_libp2p_peer_id_from_ed25519_public_key(replica_key.public_key().public_bytes_raw()),
+        binding=binding, observed_at=1_800_000_000,
+    )
     return {
         "schema": "iaogpt-independent-source-loss-proof",
-        "version": 2,
+        "version": 3,
         **binding,
         "source_peer_id": source["peer_id"],
         "replica_peer_id": replica["peer_id"],
@@ -77,6 +64,9 @@ def test_cycle_verifies_two_operator_source_loss_proof(tmp_path):
     assert result["status"] == "OPERATOR_SOURCE_LOSS_PROOFS_VERIFIED"
     assert result["verified"] == 1
     assert result["proofs"][0]["status"] == "VERIFIED"
+    assert result["proofs"][0]["source_operator_control_key_id"] != (
+        result["proofs"][0]["replica_operator_control_key_id"]
+    )
 
 
 def test_cycle_rejects_unsigned_recovery_digest_mutation(tmp_path):
