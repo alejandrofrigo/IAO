@@ -10,7 +10,10 @@ import base64
 import hashlib
 import json
 import re
+import sqlite3
 import time
+from contextlib import closing
+from pathlib import Path
 from typing import Any
 from omega.release_distribution import TOPIC as RELEASE_DISTRIBUTION_TOPIC
 from omega.mirror_receipts import TOPIC as MIRROR_RECEIPT_TOPIC
@@ -243,6 +246,68 @@ def validate_signed_onion_record_message(message: Any) -> bool:
 
 
 
+class GossipReplayJournal:
+    """Persist GossipSub event/source replay decisions across node restarts.
+
+    The bounded journal is an anti-replay resource, not a peer/member quota.
+    Expired entries are removed before each insert.
+    """
+
+    MAX_SOURCES_PER_EVENT = 8
+    MAX_TRACKED_EVENT_SOURCES = 8192
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with closing(self._connect()) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("""CREATE TABLE IF NOT EXISTS gossip_seen_events (
+                event_id TEXT NOT NULL, source_peer_id TEXT NOT NULL,
+                expires_at INTEGER NOT NULL, received_at INTEGER NOT NULL,
+                PRIMARY KEY(event_id, source_peer_id))""")
+            db.execute("CREATE INDEX IF NOT EXISTS gossip_seen_expiry ON gossip_seen_events(expires_at)")
+            db.commit()
+
+    def _connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.path, timeout=20, isolation_level="IMMEDIATE")
+
+    def accept(self, event_id: Any, source_peer_id: Any, expires_at: Any, *, now: int | None = None) -> bool:
+        current = int(time.time()) if now is None else int(now)
+        if (not isinstance(event_id, str) or not re.fullmatch(r"[0-9a-f]{64}", event_id)
+                or not isinstance(source_peer_id, str) or not 1 <= len(source_peer_id) <= 128
+                or not isinstance(expires_at, int) or isinstance(expires_at, bool)
+                or expires_at <= current):
+            return False
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM gossip_seen_events WHERE expires_at<=?", (current,))
+            existing = db.execute(
+                "SELECT 1 FROM gossip_seen_events WHERE event_id=? AND source_peer_id=?",
+                (event_id, source_peer_id),
+            ).fetchone()
+            if existing is not None:
+                db.rollback()
+                return False
+            source_count = db.execute(
+                "SELECT count(*) FROM gossip_seen_events WHERE event_id=?", (event_id,),
+            ).fetchone()[0]
+            total_count = db.execute("SELECT count(*) FROM gossip_seen_events").fetchone()[0]
+            if source_count >= self.MAX_SOURCES_PER_EVENT or total_count >= self.MAX_TRACKED_EVENT_SOURCES:
+                db.rollback()
+                return False
+            db.execute(
+                "INSERT INTO gossip_seen_events(event_id,source_peer_id,expires_at,received_at) VALUES(?,?,?,?)",
+                (event_id, source_peer_id, expires_at, current),
+            )
+            db.commit()
+            return True
+
+    def status(self) -> dict[str, int]:
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT count(*),count(DISTINCT event_id) FROM gossip_seen_events").fetchone()
+        return {"tracked_event_sources": int(row[0]), "tracked_events": int(row[1])}
+
 def _validate_signed_peer_record(key: Any, value: Any) -> dict[str, Any] | None:
     if not isinstance(key, str) or not isinstance(value, bytes):
         return None
@@ -461,6 +526,11 @@ class FederationGossipBus:
         self.received_signed_peer_records = 0
         self.published_signed_peer_records = 0
         self.rejected_signed_peer_records = 0
+        self.replayed_signed_peer_records = 0
+        inbox_path = Path(evidence_inbox.path)
+        self.replay_journal = GossipReplayJournal(
+            inbox_path.with_name("gossipsub-replay.sqlite3")
+        )
         self.received_batches = 0
         self.received_candidates = 0
         self.rejected_messages = 0
@@ -488,6 +558,17 @@ class FederationGossipBus:
             entries = decode_signed_peer_record_batch(message.data)
             if entries is None:
                 self.rejected_signed_peer_records += 1
+                continue
+            event = json.loads(message.data.decode("utf-8"))
+            try:
+                source_peer_id = ID(message.from_id).to_base58()
+            except Exception:
+                self.rejected_signed_peer_records += len(entries)
+                continue
+            if not self.replay_journal.accept(
+                event.get("event_id"), source_peer_id, event.get("expires_at"),
+            ):
+                self.replayed_signed_peer_records += len(entries)
                 continue
             accepted = 0
             for item in entries:
@@ -612,6 +693,8 @@ class FederationGossipBus:
             "received_signed_peer_records": self.received_signed_peer_records,
             "published_signed_peer_records": self.published_signed_peer_records,
             "rejected_signed_peer_records": self.rejected_signed_peer_records,
+            "replayed_signed_peer_records": self.replayed_signed_peer_records,
+            "replay_journal": self.replay_journal.status(),
             "received_signed_onion_records": self.received_onion_records,
             "published_signed_onion_records": self.published_onion_records,
             "rejected_signed_onion_records": self.rejected_onion_records,
