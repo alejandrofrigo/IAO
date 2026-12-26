@@ -1,4 +1,4 @@
-"""Guard the minimum repository-level sovereign architecture contract."""
+"""Guard permanent IAOGPT principles and the minimum sovereign architecture contract."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,11 +6,43 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 ADR = ROOT / "docs/ADR-024-sovereign-digital-only-invariant.md"
+FIVE = ROOT / "docs/IAOGPT_FIVE_PERMANENT_CRITERIA.md"
 AUDIT = ROOT / "scripts/replica_recurring_audit.py"
+
+FIVE_CRITERIA = (
+    "IAOGPT_CRITERION_DECENTRALIZED",
+    "IAOGPT_CRITERION_FLEXIBLE",
+    "IAOGPT_CRITERION_AUTONOMOUS",
+    "IAOGPT_CRITERION_SELF_EVOLVING",
+    "IAOGPT_CRITERION_IMMUTABLE",
+)
+REQUIRED_CONTRACT = (
+    "MUST remain a 100% digital and 100% decentralized system",
+    "MUST adapt to heterogeneous peers",
+    "MUST autonomously discover, evaluate, schedule, execute",
+    "MUST continuously detect limitations",
+    "MUST NOT be removed, weakened, made conditional",
+    "MUST reject a change that removes this contract",
+    "detect → propose → isolate → test → validate → authorize → activate → observe → rollback/retry",
+    "NOT_ATTESTED/BLOCKED, never PASS",
+)
 
 
 def main() -> int:
     errors: list[str] = []
+
+    if not FIVE.is_file():
+        errors.append("FIVE_PERMANENT_CRITERIA_CONTRACT_MISSING")
+        five = ""
+    else:
+        five = FIVE.read_text(encoding="utf-8")
+        for criterion in FIVE_CRITERIA:
+            if criterion not in five:
+                errors.append(f"PERMANENT_CRITERION_MISSING:{criterion}")
+        for phrase in REQUIRED_CONTRACT:
+            if phrase not in five:
+                errors.append(f"PERMANENT_CONTRACT_RULE_MISSING:{phrase}")
+
     if not ADR.is_file():
         errors.append("ADR_024_MISSING")
         policy = ""
@@ -44,7 +76,6 @@ def main() -> int:
         if '"host_required": False' not in audit:
             errors.append("LINUX_HOST_MUST_NOT_BE_REQUIRED")
 
-    # Linux and Android remain optional endpoint platforms, never mandatory.
     if "supported mobile participation path remains Android" in policy:
         errors.append("ANDROID_MUST_NOT_BE_A_MANDATORY_ENDPOINT_CLASS")
     if "Linux servers, Linux hosts or Linux nodes" not in policy:
@@ -57,7 +88,7 @@ def main() -> int:
         return 1
 
     print("SOVEREIGN_INVARIANT_GUARD=PASS")
-    print("Scope: ADR-024 presence and libp2p-only recurring replica audit baseline.")
+    print("Scope: five permanent criteria, ADR-024, and libp2p-only recurring replica audit baseline.")
     print("Boundary: this static guard does not prove live peers, replication, or mesh autonomy.")
     return 0
 
