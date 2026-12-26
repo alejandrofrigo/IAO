@@ -228,3 +228,26 @@ def test_signed_peer_record_consumer_persists_verified_records():
     assert bus.rejected_signed_peer_records == 0
 
 
+
+
+def test_native_only_signed_record_gossip_discovers_peer_without_libp2p_id():
+    identity = Ed25519PrivateKey.generate()
+    key, value = create_signed_peer_record(
+        identity,
+        libp2p_peer_id=None,
+        listen_addresses=[],
+        onion_hostname=None,
+        capabilities=["federation.identity"],
+        native_endpoints=[
+            {"transport": "http", "address": "https://native-only.example.org/iao/interop"},
+        ],
+    )
+    payload = build_signed_peer_record_batch([{"key": key, "value": value}], now=1000)
+    entries = decode_signed_peer_record_batch(payload, now=1001)
+    candidates = extract_native_endpoint_candidates(entries)
+    assert len(candidates) == 1
+    assert candidates[0]["peer_id"] == entries[0]["record"]["node_id"]
+    assert candidates[0]["libp2p_peer_id"] is None
+    assert candidates[0]["endpoints"][0]["transport"] == "http"
+
+
