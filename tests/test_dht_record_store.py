@@ -137,15 +137,15 @@ def test_legacy_signed_peer_record_without_native_endpoints_remains_valid():
 def test_signed_record_store_pages_all_records_without_skipping_peers(tmp_path):
     store = DurableDHTRecordStore(tmp_path / "records.sqlite3")
     expected = []
-    for _ in range(7):
+    for _ in range(513):
         _identity, (key, value) = _record()
         store.put(key, value)
         expected.append(key)
     pages = []
-    for offset in range(0, len(expected), 2):
+    for offset in range(0, len(expected), 256):
         pages.extend(
             item["key"] for item in store.pending_republication(
-                force=True, limit=2, offset=offset,
+                force=True, limit=256, offset=offset,
             )
         )
     assert pages == sorted(expected)
