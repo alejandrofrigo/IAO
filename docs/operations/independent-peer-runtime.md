@@ -12,15 +12,18 @@ This is permissionless at the protocol level: no federation administrator, allow
 
 Automatic base membership grants only the least-privilege federation messaging and the capabilities each peer explicitly negotiates. It does **not** grant compute, remote code execution, private-data access, or a storage quota. Resource contribution remains separately controlled by the local operator. The standalone runtime ships with a zero-byte outbound storage offer.
 
-The dedicated peer runtime defaults to `IAO_LIBP2P_AUTO_ADMIT_BASIC=true` and `IAO_LIBP2P_CONSENT=false`; optional edge admission and replication are also disabled by default. Thus a fresh standalone peer offers only message-level BASIC membership and does not expose storage or replication. To disable all federation admission explicitly, set both `IAO_LIBP2P_AUTO_ADMIT_BASIC=false` and `IAO_LIBP2P_CONSENT=false` in a local `.env` beside `compose.peer-runtime.yaml` (do not commit it). `IAO_LIBP2P_CONSENT=true` is an explicit local opt-in for separately configured privileged scopes, not a prerequisite for BASIC membership:
+The dedicated peer runtime defaults to `IAO_LIBP2P_AUTO_ADMIT_BASIC=true` and `IAO_LIBP2P_CONSENT=false`. The edge admission and replication engines are prepared by default, but the daemon creates neither registry nor capability unless `IAO_LIBP2P_CONSENT=true`; therefore a fresh runtime still exposes only message-level BASIC membership. This removes a redundant second configuration gate after the operator has explicitly opted into privileged federation scopes. The outbound storage offer remains zero bytes unless the operator assigns a positive quota. To disable all federation admission explicitly, set both `IAO_LIBP2P_AUTO_ADMIT_BASIC=false` and `IAO_LIBP2P_CONSENT=false` in a local `.env` beside `compose.peer-runtime.yaml` (do not commit it). `IAO_LIBP2P_CONSENT=true` is an explicit local opt-in for separately configured privileged scopes, not a prerequisite for BASIC membership:
 
 ```dotenv
 # Autonomous message-only admission; false disables BASIC admission.
 IAO_LIBP2P_AUTO_ADMIT_BASIC=true
 # Optional privileged capability scopes; false does not disable BASIC admission.
+# Setting this true activates the prepared replication engine; set false to revoke it.
 IAO_LIBP2P_CONSENT=true
-IAO_EDGE_ADMISSION_ENABLED=true
-IAO_EDGE_REPLICATION_ENABLED=true
+# Optional bounded Circuit Relay HOP contribution; requires the consent above.
+IAO_LIBP2P_RELAY_HOP_OPT_IN=true
+# Optional outbound storage contribution; zero means no storage is offered.
+IAO_EDGE_STORAGE_OFFER_BYTES=67108864
 IAO_EDGE_STORAGE_QUOTA_BYTES=536870912
 IAO_EDGE_STORAGE_OFFER_BYTES=67108864
 IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS=86400
@@ -28,8 +31,10 @@ IAO_EDGE_STORAGE_OFFER_LEASE_SECONDS=86400
 
 - `IAO_LIBP2P_AUTO_ADMIT_BASIC=true` automatically signs message-only BASIC admissions; set false to disable that path.
 - `IAO_LIBP2P_CONSENT=true` additionally enables configured optional capabilities; it is not required for BASIC membership.
-- `IAO_EDGE_ADMISSION_ENABLED=true` enables signed, expiring resource offers.
-- `IAO_EDGE_REPLICATION_ENABLED=true` enables the local encrypted shard store and recovery protocol.
+- `IAO_LIBP2P_RELAY_HOP_OPT_IN=true` enables Circuit Relay HOP only with explicit network consent: the Python daemon also requires `IAO_LIBP2P_CONSENT=true`, and the Rust server-node requires `IAO_EDGE_NETWORK_CONSENT=true`. It is forwarded by Compose, defaults to false, and has bounded Python relay limits (64 MiB per reservation, one-hour reservations, eight concurrent circuits, four reservations). The Rust server-node relay behaviour is disabled unless this same opt-in is set.
+- Relay clients automatically discover and reserve Circuit Relay v2 slots (`RelayDiscovery(auto_reserve=true)`) and refresh reservations; this is separate from HOP service. A peer can use another operator's relay without offering its own bandwidth. Reservation and advertised circuit addresses are reported as runtime evidence, not assumed from discovery alone.
+- `IAO_EDGE_ADMISSION_ENABLED` and `IAO_EDGE_REPLICATION_ENABLED` default to true in the standalone Compose file, but both remain inert unless `IAO_LIBP2P_CONSENT=true`; either can be explicitly set to false.
+- `IAO_EDGE_REPLICATION_ENABLED=true` enables the local encrypted shard store and recovery protocol only after local consent. `IAO_EDGE_STORAGE_OFFER_BYTES=0` still means no outbound storage is offered.
 - `IAO_EDGE_STORAGE_QUOTA_BYTES` is the maximum local ciphertext storage managed by this peer.
 - `IAO_EDGE_STORAGE_OFFER_BYTES` is the portion this operator explicitly offers to other admitted peers. Zero means no outbound storage offer.
 - Compute, remote code execution, and private-data access are not granted by a storage offer.

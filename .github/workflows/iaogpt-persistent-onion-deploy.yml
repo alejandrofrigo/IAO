@@ -89,8 +89,8 @@ jobs:
           )
           assert service["environment"]["IAO_LIBP2P_CONSENT"] == "false"
           assert service["environment"]["IAO_LIBP2P_AUTO_ADMIT_BASIC"] == "true"
-          assert service["environment"]["IAO_EDGE_ADMISSION_ENABLED"] == "false"
-          assert service["environment"]["IAO_EDGE_REPLICATION_ENABLED"] == "false"
+          assert service["environment"]["IAO_EDGE_ADMISSION_ENABLED"] == "true"
+          assert service["environment"]["IAO_EDGE_REPLICATION_ENABLED"] == "true"
           assert service["environment"]["IAO_EDGE_STORAGE_OFFER_BYTES"] == "0"
           assert any(
               item.get("target") == 4001 if isinstance(item, dict)
@@ -225,20 +225,17 @@ jobs:
               raise SystemExit(1)
           PY
 
-      - name: Execute standalone/local mode when SSH is not configured
+      - name: Record missing persistent peer host
         if: ${{ env.DEPLOY_HOST == '' || env.DEPLOY_USER == '' || env.DEPLOY_KEY == '' || env.DEPLOY_KNOWN_HOSTS == '' }}
-        env:
-          IAOGPT_IMAGE_TAG: ${{ github.sha }}
-          IAOGPT_STATE_VOLUME: ${{ vars.IAOGPT_STATE_VOLUME }}
-        shell: bash
         run: |
-          set -uo pipefail
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null || exit $?
-          python tools/deploy_persistent_onion.py --mode standalone-or-local 2>&1 | tee iaogpt-standalone-deploy-report.json
-          deploy_status=${PIPESTATUS[0]}
-          echo "### IAOGPT standalone/local deployment report" >> "$GITHUB_STEP_SUMMARY"
-          cat iaogpt-standalone-deploy-report.json >> "$GITHUB_STEP_SUMMARY"
-          exit "$deploy_status"
+          {
+            echo "### Persistent federation runtime: BLOCKED"
+            echo "- Code and portable peer binaries can be built, but no independently operated persistent host is configured."
+            echo "- Status: BLOCKED_PERSISTENT_PEER_HOST_NOT_CONFIGURED"
+            echo "- No ephemeral GitHub-hosted runner will be treated as a persistent federation peer."
+            echo "- Configure an independently operated peer runtime and its pinned SSH identity before enabling remote deployment."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "BLOCKED_PERSISTENT_PEER_HOST_NOT_CONFIGURED"
 
       - name: Install pinned SSH identity
         if: ${{ env.DEPLOY_HOST != '' && env.DEPLOY_USER != '' && env.DEPLOY_KEY != '' && env.DEPLOY_KNOWN_HOSTS != '' }}

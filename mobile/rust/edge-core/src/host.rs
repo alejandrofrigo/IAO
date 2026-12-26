@@ -18,7 +18,7 @@ use crate::{
 use futures::StreamExt;
 use libp2p::{
     autonat, dcutr, identify, identity, kad, mdns, noise, ping, relay, request_response,
-    swarm::{NetworkBehaviour, SwarmEvent},
+    swarm::{behaviour::toggle::Toggle, NetworkBehaviour, SwarmEvent},
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
 use std::path::PathBuf;
@@ -36,7 +36,7 @@ struct EdgeBehaviour {
     // Only the standalone server-node binary offers Circuit Relay v2 service.
     // Android remains a relay client and never exposes the phone as a relay.
     #[cfg(feature = "server-node")]
-    relay_server: relay::Behaviour,
+    relay_server: Toggle<relay::Behaviour>,
     autonat: autonat::Behaviour,
     dcutr: dcutr::Behaviour,
 }
@@ -1116,6 +1116,19 @@ fn decode_hex_key(value: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+fn relay_hop_opt_in_from(value: Option<&str>) -> bool {
+    value.is_some_and(|raw| {
+        matches!(
+            raw.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+}
+
+fn relay_hop_opt_in() -> bool {
+    relay_hop_opt_in_from(std::env::var("IAO_LIBP2P_RELAY_HOP_OPT_IN").ok().as_deref())
+}
+
 fn build_swarm(
     identity_seed: Vec<u8>,
     dht_store_path: PathBuf,
@@ -1183,7 +1196,10 @@ fn build_swarm(
                 dht,
                 relay_client,
                 #[cfg(feature = "server-node")]
-                relay_server: relay::Behaviour::new(local_peer_id, relay::Config::default()),
+                relay_server: Toggle::from(
+                    relay_hop_opt_in()
+                        .then(|| relay::Behaviour::new(local_peer_id, relay::Config::default())),
+                ),
                 autonat: autonat::Behaviour::new(local_peer_id, Default::default()),
                 dcutr: dcutr::Behaviour::new(local_peer_id),
                 edge: request_response::Behaviour::with_codec(
@@ -2495,6 +2511,22 @@ mod tests {
             node.dial("/ip4/127.0.0.1/tcp/1234".into()),
             Err(EdgeNodeError::NotRunning)
         ));
+    }
+}
+
+#[cfg(test)]
+mod relay_consent_tests {
+    use super::relay_hop_opt_in_from;
+
+    #[test]
+    fn relay_hop_is_disabled_unless_operator_explicitly_opts_in() {
+        assert!(!relay_hop_opt_in_from(None));
+        assert!(!relay_hop_opt_in_from(Some("")));
+        assert!(!relay_hop_opt_in_from(Some("false")));
+        assert!(!relay_hop_opt_in_from(Some("0")));
+        assert!(relay_hop_opt_in_from(Some("true")));
+        assert!(relay_hop_opt_in_from(Some("1")));
+        assert!(relay_hop_opt_in_from(Some("YES")));
     }
 }
 

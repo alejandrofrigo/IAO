@@ -13,9 +13,11 @@ def test_standalone_peer_runtime_has_its_own_durable_lifecycle():
     assert "peer-state:/var/lib/iao" in compose
     assert "4001:4001/tcp" in compose
     assert "IAO_LIBP2P_CONSENT:-false" in compose
-    assert "IAO_EDGE_ADMISSION_ENABLED:-false" in compose
-    assert "IAO_EDGE_REPLICATION_ENABLED:-false" in compose
+    assert "IAO_LIBP2P_RELAY_HOP_OPT_IN:-false" in compose
+    assert "IAO_EDGE_ADMISSION_ENABLED:-true" in compose
+    assert "IAO_EDGE_REPLICATION_ENABLED:-true" in compose
     assert "IAO_EDGE_STORAGE_OFFER_BYTES:-0" in compose
+    assert "IAO_LIBP2P_CONSENT:-false" in compose
     assert "federation-report.json" in compose
     assert "/etc/iao" not in compose
     assert "DOCKER_HOST" not in compose
@@ -31,6 +33,8 @@ def test_standalone_runtime_automatically_joins_with_least_privilege():
     assert 'os.environ.get("IAO_REMOTE_TASK_EXECUTION_OPT_IN", "")' in daemon
     assert "SOVEREIGN_PROTOCOL_ID" in daemon
     assert "EdgeAdmissionRegistry" in daemon
+    assert "if CONSENT and EDGE_ADMISSION_OPT_IN:" in daemon
+    assert "if CONSENT and EDGE_REPLICATION_OPT_IN:" in daemon
     assert "create_resource_offer" in daemon
     assert "federation-report.json" in compose
 
@@ -52,3 +56,13 @@ def test_operator_contract_preserves_bilateral_consent_and_independent_identity(
         "worldwide/permanent federation claim remains false",
     ):
         assert marker in document
+
+def test_ephemeral_ci_runner_is_never_claimed_as_a_persistent_federation_peer():
+    workflow = (
+        ROOT / ".github/workflows/iaogpt-persistent-onion-deploy.yml"
+    ).read_text(encoding="utf-8")
+    assert "BLOCKED_PERSISTENT_PEER_HOST_NOT_CONFIGURED" in workflow
+    assert "Record missing persistent peer host" in workflow
+    assert "Execute standalone/local mode when SSH is not configured" not in workflow
+    assert "tools/deploy_persistent_onion.py --mode standalone-or-local" not in workflow
+
