@@ -30,7 +30,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
@@ -39,29 +38,118 @@ jobs:
           BASE_REF_ENCODED=$(python -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["BASE_REF"], safe=""))')
           gh api "repos/$GH_REPO/compare/$BASE_REF_ENCODED...$EXPECTED_SHA" > artifacts/iaogpt-self-review/comparison.json
 
-      - name: IAOGPT evaluates the candidate and issues its decision
+      - name: IAOGPT evaluates exact metadata using trusted policy
         env:
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
-          python -m omega.autonomous_change_decision \
-            --event "$GITHUB_EVENT_PATH" \
-            --comparison artifacts/iaogpt-self-review/comparison.json \
-            --output artifacts/iaogpt-self-review/decision.json
-          cat artifacts/iaogpt-self-review/decision.json
           python - <<'PY'
           import json
           import os
-          from pathlib import Path
-          report = json.loads(Path("artifacts/iaogpt-self-review/decision.json").read_text())
+          import pathlib
+          import re
+
+          event = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+          comparison = json.loads(pathlib.Path("artifacts/iaogpt-self-review/comparison.json").read_text())
+          pr = event.get("pull_request", {})
+          files = comparison.get("files")
+          reasons = []
+          errors = []
+          expected_sha = os.environ["EXPECTED_SHA"]
+          commits = comparison.get("commits")
+          comparison_head = commits[-1].get("sha") if isinstance(commits, list) and commits else None
+          base_sha = comparison.get("base_commit", {}).get("sha")
+          merge_base = comparison.get("merge_base_commit", {}).get("sha")
+
+          if not isinstance(files, list) or not files:
+              errors.append("CHANGED_FILE_METADATA_MISSING")
+              files = []
+          if len(files) >= 300:
+              errors.append("CHANGED_FILE_LIMIT_REACHED")
+          if pr.get("head", {}).get("sha") != expected_sha:
+              errors.append("EVENT_HEAD_SHA_MISMATCH")
+          if str(pr.get("number")) != os.environ["PR_NUMBER"]:
+              errors.append("EVENT_PR_NUMBER_MISMATCH")
+          if event.get("repository", {}).get("full_name") != os.environ["GH_REPO"]:
+              errors.append("EVENT_REPOSITORY_MISMATCH")
+          if pr.get("base", {}).get("ref") != os.environ["BASE_REF"]:
+              errors.append("EVENT_BASE_REF_MISMATCH")
+          if comparison_head != expected_sha:
+              errors.append("COMPARISON_HEAD_SHA_MISMATCH")
+          if not base_sha or not merge_base:
+              errors.append("COMPARISON_BASE_EVIDENCE_MISSING")
+          if comparison.get("status") not in {"ahead", "identical"}:
+              errors.append("COMPARISON_STATUS_INVALID")
+
+          paths = []
+          elevated = []
+          for item in files:
+              path = item.get("filename", "")
+              status = item.get("status")
+              parts = pathlib.PurePosixPath(path).parts
+              if not path or path.startswith("/") or ".." in parts:
+                  errors.append("UNSAFE_OR_INVALID_CHANGED_PATH")
+                  continue
+              if status not in {"added", "modified", "removed", "renamed"}:
+                  errors.append("UNKNOWN_CHANGED_FILE_STATUS")
+              paths.append(path)
+              protected = (
+                  ".github/workflows/", "omega/auth", "omega/identity",
+                  "omega/authority", "omega/security", "omega/secrets",
+                  "omega/permissions", "omega/capabilities", "deploy/", "infra/",
+                  "Dockerfile", "pyproject.toml", "Cargo.toml", "Cargo.lock",
+                  "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+              )
+              if any(path == item or path.startswith(item) for item in protected):
+                  elevated.append(path)
+              if status in {"removed", "renamed"}:
+                  elevated.append(path)
+
+          if elevated:
+              reasons.append("FEDERATED_AUTHORIZATION_REQUIRED:" + ",".join(sorted(set(elevated))[:30]))
+          if errors:
+              decision = "IAOGPT_DECISION_BLOCKED"
+              evaluation = "ERROR"
+              reasons.extend(errors)
+          elif elevated:
+              decision = "IAOGPT_REQUIRE_FEDERATED_AUTHORIZATION"
+              evaluation = "BLOCKED"
+          else:
+              decision = "IAOGPT_AUTONOMOUS_APPROVED_FOR_TECHNICAL_GATES"
+              evaluation = "COMPLETED"
+
+          report = {
+              "protocol": "iaogpt-autonomous-change-decision-v1",
+              "evaluation": evaluation,
+              "decision": decision,
+              "risk_level": "HIGH" if elevated or errors else "BOUNDED",
+              "repository": os.environ["GH_REPO"],
+              "pull_request": int(os.environ["PR_NUMBER"]),
+              "head_sha": expected_sha,
+              "base_ref": os.environ["BASE_REF"],
+              "base_sha": base_sha,
+              "merge_base_sha": merge_base,
+              "comparison_status": comparison.get("status"),
+              "changed_files": len(files),
+              "paths": paths,
+              "reasons": reasons,
+              "github_merge_authorized": False,
+              "production_activation_authorized": False,
+              "review_boundary": "Trusted-base metadata-only policy evaluation. Candidate code is never executed. High-risk changes require verifiable federated authorization; every change still requires technical CI and repository merge protections.",
+          }
+          pathlib.Path("artifacts/iaogpt-self-review/decision.json").write_text(json.dumps(report, indent=2) + "\n")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-              summary.write("# IAOGPT autonomous change decision\n\n")
-              summary.write(f"**Decision:** {report['decision']}\n\n")
-              summary.write(f"**Risk:** {report['risk_level']}\n\n")
-              summary.write(f"**Reviewed SHA:** {report['head_sha']}\n\n")
-              summary.write(f"**Reason:** {'; '.join(report['reasons']) or 'All autonomous policy checks passed.'}\n")
+              summary.write("# IAOGPT autonomous change decision\\n\\n")
+              summary.write(f"**Evaluation:** {evaluation}\\n\\n")
+              summary.write(f"**Decision:** {decision}\\n\\n")
+              summary.write(f"**Risk:** {report['risk_level']}\\n\\n")
+              summary.write(f"**Reviewed SHA:** {expected_sha}\\n\\n")
+              summary.write("**Reason:** " + ("; ".join(reasons) or "Bounded change; technical gates remain mandatory.") + "\\n")
+          print(json.dumps(report, indent=2))
+          if evaluation == "ERROR":
+              raise SystemExit(2)
           PY
 
       - name: Retain decision evidence
