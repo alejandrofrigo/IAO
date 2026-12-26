@@ -188,6 +188,49 @@ def test_signed_record_candidate_reaches_authenticated_transport_without_members
 
 
 
+def test_candidate_gossip_replay_is_rejected_before_evidence_ingestion(tmp_path):
+    from omega.federation_gossipsub import FederationGossipBus, GossipReplayJournal
+
+    payload = build_candidate_batch([_record()])
+    observed = []
+
+    class FakeInbox:
+        def observe(self, records):
+            observed.extend(records)
+
+    class FakeSubscription:
+        def __init__(self):
+            self.count = 0
+
+        async def get(self):
+            self.count += 1
+            if self.count <= 2:
+                return SimpleNamespace(data=payload, from_id=b"stable-forwarder")
+            await trio.sleep_forever()
+
+    bus = object.__new__(FederationGossipBus)
+    bus.evidence_inbox = FakeInbox()
+    bus.replay_journal = GossipReplayJournal(tmp_path / "gossipsub-replay.sqlite3")
+    bus.rejected_messages = 0
+    bus.replayed_messages = 0
+    bus.received_batches = 0
+    bus.received_candidates = 0
+
+    async def scenario():
+        async with trio.open_nursery() as nursery:
+            nursery.start_soon(bus.consume_forever, FakeSubscription())
+            with trio.fail_after(2):
+                while bus.replayed_messages < 1:
+                    await trio.sleep(0.01)
+            nursery.cancel_scope.cancel()
+
+    trio.run(scenario)
+    assert len(observed) == 1
+    assert bus.received_batches == 1
+    assert bus.replayed_messages == 1
+    assert bus.rejected_messages == 0
+
+
 def test_signed_peer_record_consumer_persists_verified_records(tmp_path):
     from omega.federation_gossipsub import FederationGossipBus, GossipReplayJournal
 
