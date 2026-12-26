@@ -110,7 +110,7 @@ def test_mqtt_native_endpoint_requires_and_preserves_a_safe_topic():
         "topic": "iaogpt/interop/peer-a",
     }
     assert validate_native_endpoints([endpoint]) == [endpoint]
-    for invalid in (None, "", "bad/+", "bad/#", "x" * 257):
+    for invalid in (None, "", "bad/+", "bad/#", "bad\x00topic", "x" * 257):
         with pytest.raises(DHTRecordRejected, match="MQTT_TOPIC_INVALID"):
             validate_native_endpoints([{
                 "transport": "mqtt",
