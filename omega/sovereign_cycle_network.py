@@ -29,8 +29,9 @@ def _candidate_batch(candidates: list[dict[str, str]], capacity: int,
     if not candidates or capacity <= 0:
         return [], 0
     start = cursor % len(candidates)
-    batch = (candidates[start:] + candidates[:start])[:capacity]
-    return batch, (start + len(batch)) % len(candidates)
+    end = min(len(candidates), start + capacity)
+    batch = candidates[start:end]
+    return batch, 0 if end >= len(candidates) else end
 
 
 def _read_cursor(path: Path) -> int:
