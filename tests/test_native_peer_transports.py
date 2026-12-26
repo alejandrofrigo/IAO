@@ -17,7 +17,9 @@ from omega.interoperability import (
 from omega.libp2p_federation import _hello, _verify_document
 from omega.native_peer_transports import (
     HTTPPeerTransportAdapter, WebSocketPeerTransportAdapter,
+    register_native_peer_transports,
 )
+from omega.advanced_peer_transports import register_advanced_peer_transports
 from omega.universal_peer_interop import PeerTransportRegistry, communicate_with_peer
 
 
@@ -178,3 +180,18 @@ def test_native_mqtt_refuses_remote_cleartext_broker():
                 "topic": "iao/interop/test",
             })
     trio.run(scenario)
+
+
+
+def test_federation_registers_all_five_native_transport_drivers():
+    registry = PeerTransportRegistry()
+    common = {
+        "local_peer_id": CLIENT_PEER,
+        "signing_key": Ed25519PrivateKey.generate(),
+        "format_registry": DEFAULT_REGISTRY,
+    }
+    register_native_peer_transports(registry, **common)
+    register_advanced_peer_transports(registry, **common)
+    assert set(registry.transport_ids) == {
+        "http", "websocket", "mqtt", "quic", "webrtc",
+    }
