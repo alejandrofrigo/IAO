@@ -90,9 +90,14 @@ def _validate_endpoints(endpoints: Any) -> list[dict[str, Any]]:
             raise ValueError("PEER_ENDPOINT_INVALID")
         transport = endpoint.get("transport")
         address = endpoint.get("address")
+        signaling_url = endpoint.get("signaling_url")
+        endpoint_address = address if isinstance(address, str) else signaling_url
         if (
             not isinstance(transport, str) or not transport or len(transport) > 128
-            or not isinstance(address, str) or not address or len(address) > 2048
+            or not isinstance(endpoint_address, str) or not endpoint_address
+            or len(endpoint_address) > 2048
+            or (transport == "webrtc" and not isinstance(signaling_url, str))
+            or (transport != "webrtc" and not isinstance(address, str))
         ):
             raise ValueError("PEER_ENDPOINT_INVALID")
         result.append(dict(endpoint))
@@ -167,7 +172,7 @@ async def communicate_with_peer(
                         raise ValueError("PEER_PROTOCOL_RESPONSE_INVALID")
                 attempts.append({
                     "transport": registration.transport_id,
-                    "endpoint": endpoint["address"],
+                    "endpoint": endpoint.get("address") or endpoint.get("signaling_url"),
                     "status": "AUTHENTICATED_EXCHANGE_VERIFIED",
                 })
                 return {
