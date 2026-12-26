@@ -1966,6 +1966,12 @@ async def _run():
                     },
                     "interoperability": {
                         "capability_manifest": build_capability_manifest(INTEROP_REGISTRY),
+                        "transport_adapters_registered": list(peer_transport_registry.transport_ids),
+                        "native_transport_drivers_registered": [
+                            transport for transport in peer_transport_registry.transport_ids
+                            if transport != "libp2p"
+                        ],
+                        "native_endpoint_discovery_status": "SIGNED_ENDPOINT_ADVERTISEMENTS_NOT_YET_INTEGRATED",
                         "network_negotiation_attempted_this_cycle": interoperability_cycle["attempted"],
                         "network_negotiation_verified_this_cycle": interoperability_cycle["verified"],
                         "network_negotiation_failed_this_cycle": interoperability_cycle["failed"],
