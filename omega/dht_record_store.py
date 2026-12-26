@@ -115,7 +115,14 @@ def validate_iao_peer_record(key: str, value: bytes, *, now: float | None = None
     if (not isinstance(addresses, list) or len(addresses) > 16
             or any(not isinstance(x, str) or not x.startswith("/") or len(x) > 512 for x in addresses)):
         raise DHTRecordRejected("DHT_RECORD_ADDRESSES_INVALID")
-    validate_native_endpoints(body.get("native_endpoints", []))
+    native_endpoints = validate_native_endpoints(body.get("native_endpoints", []))
+    libp2p_peer_id = body.get("libp2p_peer_id")
+    if libp2p_peer_id is not None and (
+        not isinstance(libp2p_peer_id, str) or not 20 <= len(libp2p_peer_id) <= 120
+    ):
+        raise DHTRecordRejected("DHT_RECORD_LIBP2P_PEER_ID_INVALID")
+    if libp2p_peer_id is None and not native_endpoints:
+        raise DHTRecordRejected("DHT_RECORD_REQUIRES_TRANSPORT_ENDPOINT")
     onion = body.get("onion_hostname")
     if onion is not None and (
         not isinstance(onion, str) or not re.fullmatch(r"[a-z2-7]{56}\.onion", onion)
@@ -138,7 +145,7 @@ def validate_iao_peer_record(key: str, value: bytes, *, now: float | None = None
 def create_signed_peer_record(
     key: Ed25519PrivateKey,
     *,
-    libp2p_peer_id: str,
+    libp2p_peer_id: str | None = None,
     listen_addresses: list[str],
     onion_hostname: str | None,
     capabilities: list[str],
@@ -148,6 +155,10 @@ def create_signed_peer_record(
 ) -> tuple[str, bytes]:
     if isinstance(ttl_seconds, bool) or not MIN_TTL_SECONDS <= ttl_seconds <= MAX_TTL_SECONDS:
         raise DHTRecordRejected("DHT_RECORD_TTL_INVALID")
+    if libp2p_peer_id is not None and (
+        not isinstance(libp2p_peer_id, str) or not 20 <= len(libp2p_peer_id) <= 120
+    ):
+        raise DHTRecordRejected("DHT_RECORD_LIBP2P_PEER_ID_INVALID")
     public_raw = key.public_key().public_bytes(
         serialization.Encoding.Raw, serialization.PublicFormat.Raw
     )
@@ -159,7 +170,7 @@ def create_signed_peer_record(
         "key": record_key,
         "node_id": peer_id,
         "public_key": public_raw.hex(),
-        "libp2p_peer_id": str(libp2p_peer_id)[:120],
+        "libp2p_peer_id": libp2p_peer_id,
         "listen_addresses": list(listen_addresses)[:16],
         "onion_hostname": onion_hostname,
         "capabilities": sorted(set(capabilities))[:32],
