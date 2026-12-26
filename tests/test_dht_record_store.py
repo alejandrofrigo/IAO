@@ -135,3 +135,22 @@ def test_native_endpoint_malformed_port_is_rejected_as_record_validation_error()
         ])
 
 
+
+
+def test_native_only_signed_peer_record_does_not_require_libp2p_identity():
+    identity = Ed25519PrivateKey.generate()
+    key, value = create_signed_peer_record(
+        identity,
+        libp2p_peer_id=None,
+        listen_addresses=[],
+        onion_hostname=None,
+        capabilities=["federation.identity"],
+        native_endpoints=[
+            {"transport": "http", "address": "https://native-only.example.org/iao/interop"},
+        ],
+    )
+    record = validate_iao_peer_record(key, value)
+    assert record["libp2p_peer_id"] is None
+    assert record["native_endpoints"][0]["transport"] == "http"
+
+
