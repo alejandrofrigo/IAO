@@ -1,0 +1,51 @@
+{
+  "decision": "PROPOSAL_ONLY_REQUIRES_CODE_REVIEW_AND_CI",
+  "fingerprint": "cc74f82f35fae9bdba78eaacfd80d829b6fc0c30135e7a90283ac70bcc50ee1d",
+  "metrics": {
+    "attempted": 48,
+    "authenticated": 26,
+    "connected": 4,
+    "discovered": 87,
+    "failures": 22,
+    "persisted": 87,
+    "unsupported": 90
+  },
+  "proposals": [
+    {
+      "evidence": "Observed 22 connection probe failures and 90 unsupported addresses.",
+      "key": "transport-failure-classification",
+      "priority": "P1",
+      "recommended_change": "Classify failures by transport and network condition; retain bounded, privacy-safe diagnostic evidence.",
+      "title": "Improve transport failure classification"
+    },
+    {
+      "evidence": "26 authenticated transport observations were recorded; transport authentication is not participant consent.",
+      "key": "consent-gated-federation",
+      "priority": "P2",
+      "recommended_change": "Exercise bidirectional Ed25519 identity binding and explicit signed consent before membership or capability grants.",
+      "title": "Advance signed consent-gated federation"
+    },
+    {
+      "evidence": "The source evidence does not verify remote replication receipts or source-loss recovery.",
+      "key": "independent-replication-receipts",
+      "priority": "P2",
+      "recommended_change": "Add independent-peer storage receipt verification and a separate source-offline recovery qualification.",
+      "title": "Qualify persistent replication receipts"
+    }
+  ],
+  "safety_boundary": {
+    "capabilities_granted": false,
+    "peer_enrollment_performed": false,
+    "pull_request_created": false,
+    "remote_code_executed": false,
+    "source_code_modified": false,
+    "worldwide_autonomy_proven": false
+  },
+  "schema": "iaogpt.evidence-driven-improvement-proposal.v1",
+  "source": {
+    "commit_sha": "213bce9c9f8a4355f5f63ecfb5953566be2e94b5",
+    "conclusion": "success",
+    "run_id": "51993678185",
+    "workflow": "IAOGPT public P2P discovery evidence"
+  }
+}
