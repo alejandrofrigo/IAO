@@ -46,7 +46,7 @@ jobs:
       - name: Install local MQTT broker
         run: |
           sudo apt-get update
-          sudo apt-get install --yes mosquitto ffmpeg pkg-config build-essential libavformat-dev libavcodec-dev libavdevice-dev libavutil-dev libavfilter-dev libswscale-dev libswresample-dev
+          sudo apt-get install --yes mosquitto
 
       - name: Install native transport dependencies
         run: |
