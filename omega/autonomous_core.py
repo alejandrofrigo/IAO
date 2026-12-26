@@ -533,6 +533,17 @@ class AutonomousCore:
         self._event("WORKER_STARTUP_RECOVERY_COMPLETED", {
             "recovered_task_count": len(recovered),
         })
+        from omega.autonomous_scheduler import schedule_due_tasks
+        scheduled = schedule_due_tasks(self)
+        self._event("SCHEDULER_INITIALIZED", {
+            "scheduled_task_count": len(scheduled),
+            "task_kinds": [item["kind"] for item in scheduled],
+        })
         while not self.stop_event.is_set():
+            scheduled = schedule_due_tasks(self)
+            if scheduled:
+                self._event("SCHEDULED_TASKS_ENQUEUED", {
+                    "tasks": scheduled,
+                })
             self.cycle()
             self.stop_event.wait(interval)
