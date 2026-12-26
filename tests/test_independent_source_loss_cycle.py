@@ -60,7 +60,7 @@ def test_cycle_verifies_two_operator_source_loss_proof(tmp_path):
     inbox = tmp_path / "source-loss-proof-inbox"
     inbox.mkdir()
     (inbox / "proof.json").write_text(json.dumps(_proof()), encoding="utf-8")
-    result = verify_source_loss_proof_inbox(inbox)
+    result = verify_source_loss_proof_inbox(inbox, now=1_800_000_200)
     assert result["status"] == "OPERATOR_SOURCE_LOSS_PROOFS_VERIFIED"
     assert result["verified"] == 1
     assert result["proofs"][0]["status"] == "VERIFIED"
@@ -75,7 +75,7 @@ def test_cycle_rejects_unsigned_recovery_digest_mutation(tmp_path):
     proof = _proof()
     proof["source_loss_recovery"]["recovered_plaintext_sha256"] = "e" * 64
     (inbox / "tampered.json").write_text(json.dumps(proof), encoding="utf-8")
-    result = verify_source_loss_proof_inbox(inbox)
+    result = verify_source_loss_proof_inbox(inbox, now=1_800_000_200)
     assert result["status"] == "OPERATOR_PROOFS_REJECTED"
     assert result["verified"] == 0
     assert result["rejected"] == 1
