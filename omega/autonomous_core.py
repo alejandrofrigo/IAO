@@ -57,7 +57,7 @@ class AutonomousCore:
                     self.continuity.append(
                         "CORE_TASK_RECOVERED",
                         {"task_id": task_id, "reason": "WORKER_PROCESS_INTERRUPTED"},
-                        event_id="core-recovered:" + task_id + ":" + str(data["tasks"][0].get("updated_at", "")),
+                        event_id="core-recovered:" + task_id + ":" + str(next(item for item in data["tasks"] if item.get("id") == task_id).get("updated_at", "")),
                     )
         return recovered
 
