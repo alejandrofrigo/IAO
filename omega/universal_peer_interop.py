@@ -211,7 +211,7 @@ async def communicate_with_peer(
                         str(exc) if isinstance(exc, ValueError)
                         else (
                             f"{type(exc).__name__}:{str(exc)}"
-                            if isinstance(exc, (TypeError, RuntimeError))
+                            if isinstance(exc, (TypeError, RuntimeError, AttributeError))
                             else type(exc).__name__
                         )
                     )[:160],
