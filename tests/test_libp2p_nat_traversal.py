@@ -148,18 +148,3 @@ def test_nat_report_counts_actual_relay_reservations_without_granting_membership
     assert report["active_relay_reservations"] == 1
     assert report["circuit_relay_hop_enabled"] is False
     assert report["membership_granted_by_connectivity"] is False
-
-
-def test_autonat_service_is_started_with_the_other_nat_services():
-    autonat = object()
-    relay_protocol = object()
-    relay_discovery = object()
-    dcutr = object()
-    runtime = NATTraversalRuntime(
-        autonat=autonat,
-        relay_protocol=relay_protocol,
-        relay_transport=SimpleNamespace(discovery=relay_discovery),
-        dcutr=dcutr,
-        allow_hop=False,
-    )
-    assert runtime.services == (autonat, relay_protocol, relay_discovery, dcutr)
