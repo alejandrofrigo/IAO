@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import queue
 import secrets
+import threading
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -121,6 +122,7 @@ class _HTTPChannel:
     client: Any
     url: str
     timeout: float
+    _next_response: bytes | None = None
 
 
 class HTTPPeerTransportAdapter(_SignedAdapter):
@@ -216,6 +218,7 @@ class _MQTTChannel:
     response_topic: str
     responses: queue.Queue
     timeout: float
+    _next_response: dict[str, Any] | None = None
 
 
 class MQTTPeerTransportAdapter(_SignedAdapter):
