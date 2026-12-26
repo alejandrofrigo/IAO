@@ -8,7 +8,10 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.federation_cycle_evidence import ACK_DOMAIN, evaluate_federation_cycle_evidence
+from omega.edge_replication import create_replica_receipt
 from omega.sovereign_peer_cycle import canonical
+
+PEER_ID = "peer-independent-000000000000"
 
 
 def _ledger(path):
@@ -36,16 +39,16 @@ def _ledger(path):
         """)
         db.execute(
             "INSERT INTO admissions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            ("peer-independent-000000000000", "remote-node", public_key, "offer",
+            (PEER_ID, hashlib.sha256(bytes.fromhex(public_key)).hexdigest(), public_key, "offer",
              '["federation.replication"]', 0, 5000, "ADMITTED_SCOPED"),
         )
         db.execute(
             "INSERT INTO admission_receipts VALUES (?, ?, ?, ?, ?)",
-            ("peer-independent-000000000000", "local-node", "n1", "{}", 1000),
+            (PEER_ID, "local-node", "n1", "{}", 1000),
         )
         db.execute(
             "INSERT INTO received_messages VALUES (?, ?, ?, ?, ?)",
-            ("peer-independent-000000000000", "message-1", 1, "nonce-1", 1000),
+            (PEER_ID, "message-1", 1, "nonce-1", 1000),
         )
     return key
 
@@ -54,7 +57,7 @@ def _insert_signed_ack(path, key, *, signature_override=None):
     body = {
         "type": "replication.ack",
         "event_id": "event-1",
-        "sender_peer_id": "peer-independent-000000000000",
+        "sender_peer_id": PEER_ID,
         "recipient_peer_id": "local-node",
         "envelope_sha256": "b" * 64,
         "received_at": 1000,
@@ -73,7 +76,24 @@ def _insert_signed_ack(path, key, *, signature_override=None):
         )""")
         db.execute(
             "INSERT INTO replication_signed_receipts VALUES (?, ?, ?, ?, ?)",
-            ("event-1", "peer-independent-000000000000", encoded, digest, 1000),
+            ("event-1", PEER_ID, encoded, digest, 1000),
+        )
+
+
+def _insert_replica_receipt(path, key, *, signature_override=None):
+    receipt = create_replica_receipt(
+        key, manifest_id="a" * 64, shard_index=0, shard_sha256="b" * 64,
+        peer_id=PEER_ID, stored_at=1000,
+    )
+    if signature_override is not None:
+        receipt["signature"] = signature_override
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE replica_receipts (peer_id TEXT NOT NULL, receipt_json TEXT NOT NULL)"
+        )
+        db.execute(
+            "INSERT INTO replica_receipts VALUES (?, ?)",
+            (PEER_ID, json.dumps(receipt, sort_keys=True, separators=(",", ":"))),
         )
 
 
@@ -81,19 +101,17 @@ def test_cycle_gate_requires_repeat_connection_consent_replica_and_recovery(tmp_
     ledger, replicas = tmp_path / "ledger.sqlite3", tmp_path / "replicas.sqlite3"
     key = _ledger(ledger)
     journal = tmp_path / "journal.sqlite3"
-    with sqlite3.connect(replicas) as db:
-        db.execute("CREATE TABLE replica_receipts (peer_id TEXT NOT NULL)")
-        db.execute("INSERT INTO replica_receipts VALUES ('replica-independent-000000000000')")
+    _insert_replica_receipt(replicas, key)
     _insert_signed_ack(journal, key)
     first = evaluate_federation_cycle_evidence(
         ledger_path=ledger, replication_db_path=replicas,
         replication_journal_db_path=journal,
-        connected_peer_ids=["peer-independent-000000000000"], cycle_timestamp=1000,
+        connected_peer_ids=[PEER_ID], cycle_timestamp=1000,
     )
     second = evaluate_federation_cycle_evidence(
         ledger_path=ledger, replication_db_path=replicas,
         replication_journal_db_path=journal,
-        connected_peer_ids=["peer-independent-000000000000"], cycle_timestamp=1100,
+        connected_peer_ids=[PEER_ID], cycle_timestamp=1100,
     )
     assert first["gates"]["persistent_connections"]["status"] == "BLOCKED"
     assert second["gates"]["persistent_connections"]["status"] == "PASS"
@@ -128,7 +146,7 @@ def test_active_admitted_peer_without_signed_message_does_not_pass_message_gate(
         db.execute("DELETE FROM received_messages")
     result = evaluate_federation_cycle_evidence(
         ledger_path=ledger, replication_db_path=None,
-        connected_peer_ids=["peer-independent-000000000000"], cycle_timestamp=1000,
+        connected_peer_ids=[PEER_ID], cycle_timestamp=1000,
     )
     assert result["gates"]["signed_inbound_application_messages"]["status"] == "BLOCKED"
     assert result["gates"]["signed_inbound_application_messages"]["verified_messages_in_window"] == 0
@@ -148,7 +166,7 @@ def test_inbound_message_without_persisted_remote_signed_ack_is_not_reciprocal(t
     result = evaluate_federation_cycle_evidence(
         ledger_path=ledger, replication_db_path=None,
         replication_journal_db_path=replication,
-        connected_peer_ids=["peer-independent-000000000000"], cycle_timestamp=1100,
+        connected_peer_ids=[PEER_ID], cycle_timestamp=1100,
     )
     assert result["gates"]["signed_inbound_application_messages"]["status"] == "PASS"
     assert result["gates"]["reciprocal_signed_replication"]["status"] == "BLOCKED"
@@ -163,7 +181,32 @@ def test_tampered_persisted_ack_does_not_pass_reciprocal_gate(tmp_path):
     result = evaluate_federation_cycle_evidence(
         ledger_path=ledger, replication_db_path=None,
         replication_journal_db_path=journal,
-        connected_peer_ids=["peer-independent-000000000000"], cycle_timestamp=1100,
+        connected_peer_ids=[PEER_ID], cycle_timestamp=1100,
     )
     assert result["gates"]["reciprocal_signed_replication"]["status"] == "BLOCKED"
     assert result["gates"]["reciprocal_signed_replication"]["verified_remote_signed_receipts_in_window"] == 0
+
+
+
+def test_tampered_or_inactive_replica_receipt_does_not_pass_replication_gate(tmp_path):
+    ledger, replicas = tmp_path / "ledger.sqlite3", tmp_path / "replicas.sqlite3"
+    key = _ledger(ledger)
+    _insert_replica_receipt(replicas, key, signature_override="00" * 64)
+    result = evaluate_federation_cycle_evidence(
+        ledger_path=ledger, replication_db_path=replicas,
+        connected_peer_ids=[PEER_ID], cycle_timestamp=1100,
+    )
+    assert result["gates"]["remote_replication"]["status"] == "BLOCKED"
+    assert result["gates"]["remote_replication"]["verified_signed_replica_receipts"] == 0
+
+
+def test_replica_receipt_from_non_active_peer_does_not_pass_gate(tmp_path):
+    ledger, replicas = tmp_path / "ledger.sqlite3", tmp_path / "replicas.sqlite3"
+    key = _ledger(ledger)
+    _insert_replica_receipt(replicas, key)
+    result = evaluate_federation_cycle_evidence(
+        ledger_path=ledger, replication_db_path=replicas,
+        connected_peer_ids=[], cycle_timestamp=1100,
+    )
+    assert result["gates"]["remote_replication"]["status"] == "BLOCKED"
+    assert result["gates"]["remote_replication"]["independent_replica_peers"] == 0
