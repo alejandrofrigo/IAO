@@ -282,3 +282,50 @@ def test_enqueue_hashes_caller_dedupe_key_before_persistence(tmp_path) -> None:
     assert stored_key != raw_key
     assert len(stored_key) == 64
     queue.close()
+
+
+def test_worker_stops_handler_progress_after_heartbeat_detects_lost_lease(tmp_path) -> None:
+    import threading
+
+    queue = PersistentBuildQueue(
+        tmp_path / "build.sqlite3",
+        authorization_verifier=lambda digest, kind, payload: True,
+    )
+    task_id = queue.enqueue(
+        kind="self_check", payload={}, authorization_digest="approved"
+    )
+    checkpoint_attempted = threading.Event()
+    release_handler = threading.Event()
+
+    def handler(task, checkpoint):
+        assert release_handler.wait(2)
+        checkpoint_attempted.set()
+        checkpoint({"phase": "must-not-persist"})
+        return {"status": "must-not-succeed"}
+
+    supervisor = BuildSupervisor(
+        queue,
+        {"self_check": handler},
+        max_concurrency=1,
+        lease_seconds=30,
+        heartbeat_seconds=0.05,
+        worker_id="lease-loss-worker",
+    )
+    assert supervisor.run_once() is True
+    deadline = time.time() + 2
+    while time.time() < deadline and queue.status(task_id)["state"] != "RUNNING":
+        time.sleep(0.01)
+    with queue._lock:
+        queue._conn.execute(
+            "UPDATE build_tasks SET lease_until=? WHERE task_id=?",
+            (time.time() - 1, task_id),
+        )
+    release_handler.set()
+    assert checkpoint_attempted.wait(2)
+    assert supervisor.wait_for_workers(timeout=2) is True
+    status = queue.status(task_id)
+    assert status["state"] == "RUNNING"
+    assert status["result_json"] is None
+    assert queue.recover_expired() == 1
+    assert queue.status(task_id)["state"] == "QUEUED"
+    queue.close()
