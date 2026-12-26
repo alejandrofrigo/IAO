@@ -148,7 +148,7 @@ jobs:
               summary.write(f"**Reviewed SHA:** {expected_sha}\\n\\n")
               summary.write("**Reason:** " + ("; ".join(reasons) or "Bounded change; technical gates remain mandatory.") + "\\n")
           print(json.dumps(report, indent=2))
-          if evaluation == "ERROR":
+          if evaluation != "COMPLETED":
               raise SystemExit(2)
           PY
 
