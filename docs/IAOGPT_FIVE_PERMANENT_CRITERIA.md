@@ -47,6 +47,14 @@ The first four criteria are permanent and MUST NOT be removed, weakened, made co
 - Routine bounded changes do not require a human reviewer. GitHub branch protection remains an external transitional merge constraint; the decision engine does not impersonate a GitHub review, bypass protections, or activate production code.
 - This first stage is a deterministic, auditable policy engine, not a claim that an LLM has semantic understanding or that IAOGPT is already independent of GitHub. Federated authorization verification and non-GitHub governance remain required evolution steps.
 
+## Persistent autonomous kernel
+
+`omega/autonomous_kernel.py` is the runtime lifecycle nucleus. The API runtime starts it automatically unless `IAO_AUTONOMOUS_CORE_ENABLED=false`. It reconciles interrupted tasks before starting the worker, supervises the worker and the GPT-guided `SelfEvolutionEngine`, and reactivates either loop if it exits unexpectedly. Lifecycle events are persisted in the local continuity journal. The outer runtime supervisor remains responsible for restarting the whole API process after a process or host failure.
+
+The evolution engine is wired through the existing `omega.self_evolution_runtime.build_engine`: it observes runtime/federation evidence, plans bounded actions, stages candidate repairs in quarantine, runs isolated qualification, requests peer-quorum promotion and writes a signed activation request. The dedicated `omega.activation_supervisor` consumes that request and performs health-checked activation/rollback in the peer runtime. No model-generated source is executed directly by the kernel.
+
+**Current boundary:** worker recovery and evolution-loop reactivation are implemented as runtime behavior; candidate repair staging and peer-authorized activation reuse existing guarded components. This does not yet prove the kernel restarts an unavailable host, that Docker-based isolated tests are available in every runtime, that a peer quorum exists, or that an activated release is globally deployed. Those require the outer supervisor, persistent resources, independent peers, and live evidence.
+
 ## Enforcement
 
 `tools/check_sovereign_invariant.py` validates the presence of this five-criterion contract together with the existing sovereign architecture baseline. `.github/workflows/sovereign-invariant-guard.yml` runs that guard for relevant pull requests and pushes, on its existing schedule, and on manual dispatch.
