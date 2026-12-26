@@ -188,3 +188,19 @@ def test_dht_store_has_no_default_peer_count_or_byte_ceiling(tmp_path):
     assert store.max_total_bytes is None
 
 
+
+
+def test_federation_rotation_cursors_survive_store_restart(tmp_path):
+    path = tmp_path / "cursor-store.sqlite3"
+    first = DurableDHTRecordStore(path)
+    assert first.get_cursor("native_endpoint_exchange") == 0
+    first.set_cursor("native_endpoint_exchange", 513, now=1000)
+    first.set_cursor("signed_record_gossip", 32, now=1000)
+
+    restarted = DurableDHTRecordStore(path)
+    assert restarted.get_cursor("native_endpoint_exchange") == 513
+    assert restarted.get_cursor("signed_record_gossip") == 32
+    with pytest.raises(DHTRecordRejected, match="CURSOR_NAME_INVALID"):
+        restarted.get_cursor("../unsafe")
+    with pytest.raises(DHTRecordRejected, match="CURSOR_VALUE_INVALID"):
+        restarted.set_cursor("native_endpoint_exchange", -1)
