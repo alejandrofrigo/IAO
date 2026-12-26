@@ -22,6 +22,8 @@ from omega.replica_server import create_replica_router
 from omega.agent_bridge import router as agent_bridge_router
 
 _internet_pulse = None
+_autonomous_kernel = None
+_autonomous_kernel_lock = threading.Lock()
 
 
 @asynccontextmanager
@@ -64,6 +66,11 @@ async def _runtime_lifespan(_app):
         _internet_pulse = None
         if pulse is not None:
             pulse.stop()
+        global _autonomous_kernel
+        kernel = _autonomous_kernel
+        _autonomous_kernel = None
+        if kernel is not None:
+            kernel.stop(timeout=10)
 
 
 app = FastAPI(title="IAO API", version="11.2.0", lifespan=_runtime_lifespan)
@@ -266,6 +273,43 @@ def _get_federation_node():
     return _ensure_federation(service)
 
 
+
+def _ensure_autonomous_kernel(service):
+    """Activate the self-repair/evolution kernel once in the actual FastAPI runtime."""
+    global _autonomous_kernel
+    if os.environ.get("IAO_AUTONOMOUS_CORE_ENABLED", "1").strip().lower() in {
+        "0", "false", "no", "off",
+    }:
+        return None
+    if _autonomous_kernel is not None:
+        return _autonomous_kernel
+    with _autonomous_kernel_lock:
+        if _autonomous_kernel is not None:
+            return _autonomous_kernel
+        state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+        try:
+            from omega.autonomous_kernel import start_autonomous_kernel
+            kernel, recovered, state_path = start_autonomous_kernel(
+                state_dir, service=service
+            )
+            _autonomous_kernel = kernel
+            service.store.audit(
+                "system", "AUTONOMOUS_KERNEL_ACTIVATED", "iaogpt",
+                recovered_task_count=len(recovered),
+                state_dir=state_path,
+                kernel_status=kernel.status() if kernel is not None else "DISABLED",
+            )
+        except Exception as exc:
+            try:
+                service.store.audit(
+                    "system", "AUTONOMOUS_KERNEL_ACTIVATION_BLOCKED", "iaogpt",
+                    error_type=type(exc).__name__,
+                )
+            except Exception:
+                pass
+        return _autonomous_kernel
+
+
 def _get_service():
     """Create the persistent service and activate federation discovery in this API process."""
     global _service
@@ -333,6 +377,7 @@ def _get_service():
             )
         except Exception:
             pass
+    _ensure_autonomous_kernel(service)
     return service
 
 
