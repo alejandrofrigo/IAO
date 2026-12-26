@@ -53,6 +53,62 @@ The signature and 32-byte public key are lowercase hexadecimal. Keep operator
 private keys on their respective machines; never place them in repository
 secrets or workflow artifacts.
 
+## Creating the two attestations on the actual peers
+
+After the replica has restarted and the source has recovered the expected
+plaintext from that replica, each operator signs only their own observation.
+Run the command separately on each peer, using that peer's own persistent
+`IAO_STATE_DIR` and the exact same challenge and content binding.
+
+Replica operator (after restart and successful remote fetch):
+
+```sh
+python tools/iao_sign_operator_attestation.py \
+  --state-dir "$IAO_STATE_DIR" --role replica \
+  --challenge-id "$CHALLENGE_ID" --challenge-nonce "$CHALLENGE_NONCE" \
+  --manifest-id "$MANIFEST_ID" --shard-sha256 "$SHARD_SHA256" \
+  --expected-plaintext-sha256 "$EXPECTED_PLAINTEXT_SHA256" \
+  --confirm-observation --output replica-attestation.json
+```
+
+Source operator (only after the source was unavailable and the original
+plaintext was recovered from the restarted replica):
+
+```sh
+python tools/iao_sign_operator_attestation.py \
+  --state-dir "$IAO_STATE_DIR" --role source \
+  --challenge-id "$CHALLENGE_ID" --challenge-nonce "$CHALLENGE_NONCE" \
+  --manifest-id "$MANIFEST_ID" --shard-sha256 "$SHARD_SHA256" \
+  --expected-plaintext-sha256 "$EXPECTED_PLAINTEXT_SHA256" \
+  --recovered-plaintext-sha256 "$RECOVERED_PLAINTEXT_SHA256" \
+  --confirm-observation --output source-attestation.json
+```
+
+The command refuses to generate a new peer identity, uses the already-persisted
+node key plus the separate operator-control key, and creates output files
+without overwriting existing evidence. Exchange only the public attestation
+JSON files; never exchange or upload private keys. Assemble and verify the
+proof document automatically:
+
+```sh
+python tools/iao_assemble_independent_source_loss_proof.py \
+  --source-attestation source-attestation.json \
+  --replica-attestation replica-attestation.json \
+  --output source-loss-proof.json
+
+python tools/verify_independent_replication_proof.py source-loss-proof.json
+```
+
+The assembler rejects mismatched challenge bindings and invalid signatures.
+It creates a proof file with exclusive creation and mode 0600; it never
+overwrites an earlier proof.
+
+`--confirm-observation` is an operator declaration, not a hardware or network
+oracle. The signatures prove which cryptographic keys made the statements and
+that the statements were not altered; they do not independently prove physical
+source outage, physical endpoint separation, or unique human identity. Those
+facts still require independent operational observation.
+
 ## Proof document
 
 The enclosing JSON uses schema `iaogpt-independent-source-loss-proof`,
