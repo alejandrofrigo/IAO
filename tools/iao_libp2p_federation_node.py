@@ -2003,8 +2003,12 @@ async def _run():
                     "peers": list(verified.values())[-peer_budget:],
                     "unverified": failed,
                     "local_consent_enabled": CONSENT,
-                    "automatic_enrollment": bool(BASIC_AUTO_ADMIT),
-                    "automatic_enrollment_policy": "BASIC_AUTO_ADMIT_REQUIRES_REMOTE_SIGNED_CONSENT_AND_FRESH_CHALLENGE",
+                    "automatic_enrollment": bool(BASIC_AUTO_ADMIT or CONSENT),
+                    "basic_auto_admission_enabled": bool(BASIC_AUTO_ADMIT),
+                    "automatic_enrollment_policy": (
+                        "BASIC_REQUIRES_REMOTE_SIGNED_CONSENT_AND_FRESH_CHALLENGE;"
+                        "OPTIONAL_SCOPES_REQUIRE_SEPARATE_LOCAL_AND_REMOTE_CONSENT"
+                    ),
                     "nat_traversal": (
                         {
                             **nat_traversal.report(),
