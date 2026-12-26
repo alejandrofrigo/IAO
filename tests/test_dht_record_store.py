@@ -96,6 +96,8 @@ def test_native_transport_endpoints_are_bound_to_peer_signature():
     {"transport": "mqtt", "address": "mqtt://peer.example.org"},
     {"transport": "webrtc", "signaling_url": "http://peer.example.org/signal"},
     {"transport": "http", "address": "https://user:pass@peer.example.org/interop"},
+    {"transport": "http", "address": "https://peer.example.org/interop?token=secret"},
+    {"transport": "http", "address": "https://[malformed/interop"},
     {"transport": "unknown", "address": "https://peer.example.org"},
 ])
 def test_native_endpoint_advertisements_reject_insecure_or_unknown_endpoints(endpoint):
