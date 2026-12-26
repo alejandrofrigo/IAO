@@ -146,3 +146,35 @@ def test_websocket_driver_performs_signed_exchange_over_real_loopback_socket():
             nursery.cancel_scope.cancel()
 
     trio.run(scenario)
+
+
+
+def test_native_http_and_websocket_refuse_remote_cleartext():
+    async def scenario():
+        http = HTTPPeerTransportAdapter(
+            local_peer_id=CLIENT_PEER, signing_key=Ed25519PrivateKey.generate(),
+            format_registry=DEFAULT_REGISTRY,
+        )
+        websocket = WebSocketPeerTransportAdapter(
+            local_peer_id=CLIENT_PEER, signing_key=Ed25519PrivateKey.generate(),
+            format_registry=DEFAULT_REGISTRY,
+        )
+        with pytest.raises(ValueError, match="HTTP_INSECURE_REMOTE_ENDPOINT_BLOCKED"):
+            await http.connect({"transport": "http", "address": "http://203.0.113.8"})
+        with pytest.raises(ValueError, match="WEBSOCKET_INSECURE_REMOTE_ENDPOINT_BLOCKED"):
+            await websocket.connect({"transport": "websocket", "address": "ws://203.0.113.8"})
+    trio.run(scenario)
+
+
+def test_native_mqtt_refuses_remote_cleartext_broker():
+    async def scenario():
+        adapter = MQTTPeerTransportAdapter(
+            local_peer_id=CLIENT_PEER, signing_key=Ed25519PrivateKey.generate(),
+            format_registry=DEFAULT_REGISTRY,
+        )
+        with pytest.raises(ValueError, match="MQTT_INSECURE_REMOTE_BROKER_BLOCKED"):
+            await adapter.connect({
+                "transport": "mqtt", "address": "mqtt://203.0.113.8",
+                "topic": "iao/interop/test",
+            })
+    trio.run(scenario)
