@@ -196,16 +196,21 @@ def test_nat_traversal_enables_automatic_client_relay_reservations(monkeypatch):
             setattr(value, key, item)
         return value
 
+    def package(name):
+        value = module(name)
+        value.__path__ = []
+        return value
+
     modules = {
-        "libp2p": module("libp2p"),
-        "libp2p.host": module("libp2p.host"),
+        "libp2p": package("libp2p"),
+        "libp2p.host": package("libp2p.host"),
         "libp2p.host.autonat": module(
             "libp2p.host.autonat",
             AutoNATService=lambda _host: SimpleNamespace(get_status=lambda: 0),
         ),
         "libp2p.host.basic_host": module("libp2p.host.basic_host", BasicHost=object),
-        "libp2p.relay": module("libp2p.relay"),
-        "libp2p.relay.circuit_v2": module("libp2p.relay.circuit_v2"),
+        "libp2p.relay": package("libp2p.relay"),
+        "libp2p.relay.circuit_v2": package("libp2p.relay.circuit_v2"),
         "libp2p.relay.circuit_v2.config": module(
             "libp2p.relay.circuit_v2.config",
             RelayConfig=lambda **kwargs: SimpleNamespace(**kwargs),
