@@ -25,7 +25,9 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
 from omega.federation_evidence_feed import import_public_feed  # noqa: E402
-from omega.federation_gossipsub import FederationGossipBus  # noqa: E402
+from omega.federation_gossipsub import (  # noqa: E402
+    FederationGossipBus, extract_native_endpoint_candidates,
+)
 from omega.release_distribution import (  # noqa: E402
     ReleaseGossipBus, ReleaseRecordValidator, create_announcement,
     canonical as canonical_release_announcement,
@@ -595,6 +597,8 @@ async def _run():
     gossip_cursor = 0
     replication_cursor = 0
     resource_offer_cursor = 0
+    native_endpoint_cursor = 0
+    signed_record_gossip_cursor = 0
     listen_addrs = [
         Multiaddr(value) for value in build_multi_transport_listen_multiaddrs(
             PORT, websocket_port=WEBSOCKET_PORT,
@@ -691,6 +695,7 @@ async def _run():
                 )
                 gossip_subscription = await gossip_bus.subscribe()
                 onion_record_subscription = await gossip_bus.subscribe_onion_records()
+                signed_record_subscription = await gossip_bus.subscribe_signed_peer_records()
                 gossip_nursery = await service_stack.enter_async_context(trio.open_nursery())
                 gossip_nursery.start_soon(
                     gossip_bus.consume_forever, gossip_subscription,
@@ -698,6 +703,10 @@ async def _run():
                 gossip_nursery.start_soon(
                     gossip_bus.consume_onion_records_forever,
                     onion_record_subscription, record_store,
+                )
+                gossip_nursery.start_soon(
+                    gossip_bus.consume_signed_peer_records_forever,
+                    signed_record_subscription, record_store,
                 )
             if release_bus is not None:
                 release_subscription = await release_bus.subscribe()
@@ -1896,6 +1905,8 @@ async def _run():
                         continue
                 signed_onion_records_gossiped = 0
                 signed_onion_gossip_error = None
+                signed_peer_records_gossiped = 0
+                signed_peer_gossip_error = None
                 if gossip_bus is not None:
                     try:
                         signed_onion_records_gossiped = await gossip_bus.publish_signed_onion_records(
@@ -1905,18 +1916,45 @@ async def _run():
                         signed_onion_gossip_error = (
                             type(onion_gossip_error).__name__ + ":" + str(onion_gossip_error)
                         )[:160]
+                    try:
+                        active_record_count = record_store.status()["active_records"]
+                        signed_records = []
+                        for record_offset in range(0, active_record_count, 256):
+                            signed_records.extend(record_store.pending_republication(
+                                force=True, limit=256, offset=record_offset,
+                            ))
+                        if signed_records:
+                            start = signed_record_gossip_cursor % len(signed_records)
+                            signed_record_batch = (
+                                signed_records[start:start + 16]
+                                + signed_records[:max(0, 16 - len(signed_records[start:start + 16]))]
+                            )
+                            signed_record_gossip_cursor = (
+                                start + len(signed_record_batch)
+                            ) % len(signed_records)
+                            signed_peer_records_gossiped = (
+                                await gossip_bus.publish_signed_peer_records(signed_record_batch)
+                            )
+                    except Exception as peer_gossip_error:
+                        signed_peer_gossip_error = (
+                            type(peer_gossip_error).__name__ + ":" + str(peer_gossip_error)
+                        )[:160]
                 onion_feed_result["p2p_signed_record_exchange"] = {
-                    "topic": "/iaogpt/federation/onion-peer-records/1.0.0",
-                    "published_records_this_cycle": signed_onion_records_gossiped,
+                    "topic": "/iaogpt/federation/signed-peer-records/1.0.0",
+                    "published_records_this_cycle": signed_peer_records_gossiped,
                     "received_records_total": (
-                        gossip_bus.received_onion_records if gossip_bus is not None else 0
+                        gossip_bus.received_signed_peer_records if gossip_bus is not None else 0
                     ),
                     "rejected_records_total": (
-                        gossip_bus.rejected_onion_records if gossip_bus is not None else 0
+                        gossip_bus.rejected_signed_peer_records if gossip_bus is not None else 0
                     ),
-                    "error": signed_onion_gossip_error,
+                    "signed_onion_compatibility_topic": "/iaogpt/federation/onion-peer-records/1.0.0",
+                    "published_onion_records_this_cycle": signed_onion_records_gossiped,
+                    "onion_topic_error": signed_onion_gossip_error,
+                    "error": signed_peer_gossip_error,
                     "central_directory_required": False,
                     "membership_granted_by_gossip": False,
+                    "native_endpoints_included": True,
                 }
                 # Strict evidence gate: never equate discovery or CI with federation.
                 try:
