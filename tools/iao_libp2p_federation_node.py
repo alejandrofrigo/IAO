@@ -128,6 +128,7 @@ from omega.dht_record_store import (  # noqa: E402
     IAORecordValidator,
     create_signed_peer_record,
     validate_iao_peer_record,
+    validate_native_endpoints,
 )
 from omega.libp2p_federation import (  # noqa: E402
     PROTOCOL_ID,
@@ -1833,6 +1834,17 @@ async def _run():
                 # can actually return a peer-bound onion dial candidate.
                 # Refresh the node's own signed application record before expiry,
                 # then republish locally persisted records on a bounded schedule.
+                try:
+                    configured_native_endpoints = json.loads(
+                        os.environ.get("IAO_NATIVE_PEER_ENDPOINTS_JSON", "[]")
+                    )
+                    native_endpoints = validate_native_endpoints(configured_native_endpoints)
+                    native_endpoint_config_error = None
+                except (ValueError, TypeError) as endpoint_error:
+                    native_endpoints = []
+                    native_endpoint_config_error = (
+                        f"{type(endpoint_error).__name__}:{endpoint_error}"
+                    )[:160]
                 record_key = "/iao/peer/" + sovereign_identity(app_key)[0]
                 existing_record = record_store.get(record_key)
                 refresh_record = True
@@ -1844,6 +1856,7 @@ async def _run():
                             or existing_doc.get("onion_hostname") != (onion_hostname or None)
                             or existing_doc.get("listen_addresses") != record_listen_addresses
                             or existing_doc.get("capabilities") != sorted(set(capabilities))[:32]
+                            or existing_doc.get("native_endpoints", []) != native_endpoints
                         )
                     except Exception:
                         refresh_record = True
@@ -1854,9 +1867,18 @@ async def _run():
                         listen_addresses=record_listen_addresses,
                         onion_hostname=onion_hostname or None,
                         capabilities=capabilities,
+                        native_endpoints=native_endpoints,
                         ttl_seconds=86_400,
                     )
                     record_store.put(new_key, new_value)
+                onion_feed_result["native_endpoint_advertisement"] = {
+                    "configured": len(native_endpoints),
+                    "transports": sorted({item["transport"] for item in native_endpoints}),
+                    "signed_into_peer_record": bool(native_endpoints),
+                    "configuration_error": native_endpoint_config_error,
+                    "identity": "same_ed25519_signature_as_peer_record",
+                    "discovery": "DHT_RECORD_PUBLICATION_ONLY",
+                }
                 onion_feed_result["local_onion_service"] = {
                     "hostname_present": bool(onion_hostname),
                     "signed_record_contains_onion_address": bool(onion_multiaddr),
@@ -1971,7 +1993,7 @@ async def _run():
                             transport for transport in peer_transport_registry.transport_ids
                             if transport != "libp2p"
                         ],
-                        "native_endpoint_discovery_status": "SIGNED_ENDPOINT_ADVERTISEMENTS_NOT_YET_INTEGRATED",
+                        "native_endpoint_discovery_status": "SIGNED_ENDPOINT_ADVERTISEMENTS_PUBLISHED_NOT_YET_DISCOVERED",
                         "network_negotiation_attempted_this_cycle": interoperability_cycle["attempted"],
                         "network_negotiation_verified_this_cycle": interoperability_cycle["verified"],
                         "network_negotiation_failed_this_cycle": interoperability_cycle["failed"],
