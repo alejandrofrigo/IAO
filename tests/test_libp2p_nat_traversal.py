@@ -34,7 +34,7 @@ def test_autonat_requires_two_distinct_peer_ids_and_has_no_sample_ceiling():
     assert not hasattr(nat, "MAX_AUTONAT_SERVERS_PER_CYCLE")
 
 
-def test_autonat_checks_with_two_distinct_connected_peers(monkeypatch):
+def test_autonat_checks_with_two_distinct_connected_peers():
     class FakeAutoNAT:
         def __init__(self):
             self.queried = []
@@ -65,13 +65,6 @@ def test_autonat_checks_with_two_distinct_connected_peers(monkeypatch):
 
 
 def test_autonat_queries_every_distinct_peer_above_four_without_truncation(monkeypatch):
-    import asyncio
-    from contextlib import nullcontext
-
-    monkeypatch.setitem(
-        __import__("sys").modules, "trio",
-        SimpleNamespace(fail_after=lambda _seconds: nullcontext()),
-    )
 
     class FakeAutoNAT:
         def __init__(self):
@@ -103,13 +96,6 @@ def test_autonat_queries_every_distinct_peer_above_four_without_truncation(monke
     assert runtime.last_check_error is None
 
 def test_autonat_does_not_claim_reachability_from_one_peer(monkeypatch):
-    import asyncio
-    from contextlib import nullcontext
-
-    monkeypatch.setitem(
-        __import__("sys").modules, "trio",
-        SimpleNamespace(fail_after=lambda _seconds: nullcontext()),
-    )
 
     class FakeAutoNAT:
         @staticmethod
