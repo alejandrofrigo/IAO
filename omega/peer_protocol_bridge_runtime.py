@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from omega.peer_protocol_bridge import dispatch_bridged_peer_message, translate_peer_message
+from omega.peer_protocol_detection import detect_peer_wire_profile
 
 
 def _canonical(value: Any) -> bytes:
@@ -29,6 +30,16 @@ class PeerProtocolBridgeRuntime:
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS peer_wire_profiles (
+                    peer_id TEXT NOT NULL,
+                    peer_public_key TEXT NOT NULL,
+                    profile_sha256 TEXT NOT NULL,
+                    profile_json TEXT NOT NULL,
+                    observed_at INTEGER NOT NULL,
+                    PRIMARY KEY(peer_id, profile_sha256)
+                );
+                CREATE INDEX IF NOT EXISTS peer_wire_profiles_peer_observed
+                    ON peer_wire_profiles(peer_id, observed_at);
                 CREATE TABLE IF NOT EXISTS bridge_plans (
                     peer_id TEXT NOT NULL,
                     peer_public_key TEXT NOT NULL,
@@ -57,6 +68,66 @@ class PeerProtocolBridgeRuntime:
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
         return db
+
+    def record_authenticated_wire_profile(
+        self,
+        peer_id: str,
+        peer_public_key: bytes,
+        probe: bytes,
+        *,
+        content_type: str | None = None,
+        alpn_protocol: str | None = None,
+        negotiated_protocols: list[str] | tuple[str, ...] | None = None,
+    ) -> dict[str, Any]:
+        """Persist a bounded wire profile after the caller authenticates the peer.
+
+        This records observations only. It cannot admit a peer, activate an
+        adapter, or grant a capability.
+        """
+        if (not isinstance(peer_id, str) or not peer_id
+                or not isinstance(peer_public_key, bytes) or len(peer_public_key) != 32):
+            raise ValueError("PEER_BRIDGE_IDENTITY_INVALID")
+        profile = detect_peer_wire_profile(
+            probe,
+            content_type=content_type,
+            alpn_protocol=alpn_protocol,
+            negotiated_protocols=negotiated_protocols,
+        )
+        canonical_profile = _canonical(profile)
+        digest = hashlib.sha256(canonical_profile).hexdigest()
+        observed_at = int(time.time())
+        with self._connect() as db:
+            db.execute("""
+                INSERT OR IGNORE INTO peer_wire_profiles
+                    (peer_id, peer_public_key, profile_sha256, profile_json, observed_at)
+                VALUES (?, ?, ?, ?, ?)
+            """, (peer_id, peer_public_key.hex(), digest,
+                  canonical_profile.decode("utf-8"), observed_at))
+        return {
+            "status": "WIRE_PROFILE_RECORDED",
+            "peer_id": peer_id,
+            "profile_sha256": digest,
+            "profile": profile,
+            "membership_granted": False,
+            "capabilities_granted": [],
+        }
+
+    def peer_wire_profiles(self, peer_id: str) -> list[dict[str, Any]]:
+        """Return persisted profiles for a peer without granting trust."""
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT profile_json, profile_sha256, observed_at
+                FROM peer_wire_profiles WHERE peer_id=?
+                ORDER BY observed_at DESC
+            """, (peer_id,)).fetchall()
+        return [
+            {
+                "profile": json.loads(row["profile_json"]),
+                "profile_sha256": row["profile_sha256"],
+                "observed_at": row["observed_at"],
+            }
+            for row in rows
+        ]
 
     def stage_plan(self, peer_id: str, peer_public_key: str,
                    plan: dict[str, Any]) -> dict[str, Any]:
