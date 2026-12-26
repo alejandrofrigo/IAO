@@ -282,3 +282,50 @@ def test_enqueue_hashes_caller_dedupe_key_before_persistence(tmp_path) -> None:
     assert stored_key != raw_key
     assert len(stored_key) == 64
     queue.close()
+
+    
+def test_handler_cannot_report_success_after_heartbeat_loses_lease(tmp_path) -> None:
+    import threading
+
+    from omega.persistent_build_supervisor import BuildLeaseLost
+
+    queue = PersistentBuildQueue(
+        tmp_path / "build.sqlite3",
+        authorization_verifier=lambda digest, kind, payload: True,
+    )
+    task_id = queue.enqueue(
+        kind="self_check", payload={"target": "repo"}, authorization_digest="approved"
+    )
+    heartbeat_lost = threading.Event()
+
+    def handler(task, checkpoint):
+        with queue._lock:
+            queue._conn.execute(
+                "UPDATE build_tasks SET lease_until=? WHERE task_id=?",
+                (time.time() - 1, task_id),
+            )
+        deadline = time.time() + 2
+        while time.time() < deadline:
+            try:
+                checkpoint({"phase": "after-lease-loss"})
+            except BuildLeaseLost:
+                heartbeat_lost.set()
+                return {"status": "must-not-succeed"}
+            time.sleep(0.01)
+        raise AssertionError("lease-loss was not surfaced to the handler")
+
+    supervisor = BuildSupervisor(
+        queue,
+        {"self_check": handler},
+        max_concurrency=1,
+        lease_seconds=30,
+        heartbeat_seconds=0.02,
+        worker_id="lease-loss-test",
+    )
+    assert supervisor.run_once() is True
+    assert heartbeat_lost.wait(2)
+    assert supervisor.wait_for_workers(timeout=2)
+    assert queue.status(task_id)["state"] == "RUNNING"
+    assert queue.recover_expired() == 1
+    assert queue.status(task_id)["state"] == "QUEUED"
+    queue.close()
