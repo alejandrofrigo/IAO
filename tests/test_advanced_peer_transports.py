@@ -21,6 +21,7 @@ from cryptography.x509.oid import NameOID
 
 from omega.advanced_peer_transports import (
     QUICPeerTransportAdapter, WebRTCPeerTransportAdapter, _AsyncioRunner,
+    _configured_webrtc_ice_servers,
 )
 from omega.interoperability import (
     DEFAULT_REGISTRY, _signed_manifest, _verify_signed_manifest,
@@ -155,6 +156,29 @@ def test_quic_driver_performs_signed_exchange_over_real_loopback_quic(tmp_path):
             server.close()
         trio.run(server_runner.call, stop_server())
         server_runner.close()
+
+
+def test_webrtc_ice_configuration_supports_stun_and_authenticated_turn(monkeypatch):
+    pytest.importorskip("aiortc")
+    monkeypatch.setenv("IAO_WEBRTC_ICE_SERVERS_JSON", json.dumps([
+        {"urls": ["stun:stun.example.net:3478"]},
+        {"urls": ["turns:relay.example.net:5349"], "username": "peer",
+         "credential": "local-secret"},
+    ]))
+    servers = _configured_webrtc_ice_servers()
+    assert len(servers) == 2
+    assert servers[0].urls == ["stun:stun.example.net:3478"]
+    assert servers[1].username == "peer"
+    assert servers[1].credential == "local-secret"
+
+
+def test_webrtc_ice_configuration_rejects_turn_without_credentials(monkeypatch):
+    pytest.importorskip("aiortc")
+    monkeypatch.setenv("IAO_WEBRTC_ICE_SERVERS_JSON", json.dumps([
+        {"urls": ["turn:relay.example.net:3478"]},
+    ]))
+    with pytest.raises(ValueError, match="WEBRTC_TURN_CREDENTIALS_REQUIRED"):
+        _configured_webrtc_ice_servers()
 
 
 def test_webrtc_driver_performs_signed_exchange_over_real_loopback_datachannel():
