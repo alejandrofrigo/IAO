@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-from concurrent.futures import Future
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -118,7 +117,7 @@ class QUICPeerTransportAdapter(_SignedAdapter):
                     ready.set_exception(exc)
                 raise
 
-        task = asyncio.run_coroutine_threadsafe(open_stream(), runner.loop)
+        asyncio.run_coroutine_threadsafe(open_stream(), runner.loop)
         try:
             reader, writer = await trio.to_thread.run_sync(
                 partial(ready.result, timeout=min(
