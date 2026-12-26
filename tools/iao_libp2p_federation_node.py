@@ -597,8 +597,12 @@ async def _run():
     gossip_cursor = 0
     replication_cursor = 0
     resource_offer_cursor = 0
-    native_endpoint_cursor = 0
-    signed_record_gossip_cursor = 0
+    try:
+        native_endpoint_cursor = record_store.get_cursor("native_endpoint_exchange")
+        signed_record_gossip_cursor = record_store.get_cursor("signed_record_gossip")
+    except Exception:
+        native_endpoint_cursor = 0
+        signed_record_gossip_cursor = 0
     listen_addrs = [
         Multiaddr(value) for value in build_multi_transport_listen_multiaddrs(
             PORT, websocket_port=WEBSOCKET_PORT,
@@ -1546,6 +1550,10 @@ async def _run():
                                 )[:160],
                                 "member": False,
                             })
+                    try:
+                        record_store.set_cursor("native_endpoint_exchange", native_endpoint_cursor)
+                    except Exception:
+                        pass
                 else:
                     native_endpoint_exchange_results = []
                 native_endpoint_interop_cycle = {
@@ -2030,6 +2038,9 @@ async def _run():
                             signed_record_gossip_cursor = (
                                 start + max(1, signed_peer_records_gossiped)
                             ) % len(signed_records)
+                            record_store.set_cursor(
+                                "signed_record_gossip", signed_record_gossip_cursor,
+                            )
                     except Exception as peer_gossip_error:
                         signed_peer_gossip_error = (
                             type(peer_gossip_error).__name__ + ":" + str(peer_gossip_error)
