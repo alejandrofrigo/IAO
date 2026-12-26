@@ -319,3 +319,21 @@ def _is_loopback(host: str) -> bool:
 def ipaddress_is_loopback(host: str) -> bool:
     import ipaddress
     return ipaddress.ip_address(host).is_loopback
+
+
+def register_native_peer_transports(
+    registry: PeerTransportRegistry,
+    *,
+    local_peer_id: str,
+    signing_key: Any,
+    format_registry: Any,
+) -> None:
+    """Register reviewed native drivers; optional libraries load only on dial."""
+    common = {
+        "local_peer_id": local_peer_id,
+        "signing_key": signing_key,
+        "format_registry": format_registry,
+    }
+    registry.register(HTTPPeerTransportAdapter(**common), priority=20)
+    registry.register(WebSocketPeerTransportAdapter(**common), priority=30)
+    registry.register(MQTTPeerTransportAdapter(**common), priority=40)
