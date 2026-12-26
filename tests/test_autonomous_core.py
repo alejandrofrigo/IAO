@@ -48,3 +48,20 @@ def test_worker_startup_recovers_interrupted_tasks():
         events = Path(tmp, "events.jsonl").read_text("utf-8")
         assert "TASK_RECOVERED" in events
         assert "WORKER_STARTUP_RECOVERY_COMPLETED" in events
+
+
+def test_stale_worker_cannot_overwrite_recovered_task(tmp_path):
+    core = AutonomousCore(tmp_path)
+    task = core.submit("self_check")
+
+    def interrupted_execution(_task):
+        # Simulate another recovery owner taking over while this worker is executing.
+        core.recover_interrupted_tasks()
+        return {"stale": True}
+
+    core._execute = interrupted_execution
+    result = core.run_one()
+
+    assert result["id"] == task["id"]
+    assert result["status"] == "QUEUED"
+    assert result.get("result") is None
