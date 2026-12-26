@@ -127,6 +127,7 @@ def evaluate_federation_cycle_evidence(
     admission_local_peer_ids: dict[str, set[str]] = {}
     receipt_peers: set[str] = set()
     persistent: set[str] = set()
+    observed_repeatedly: set[str] = set()
     admitted_node_ids: dict[str, str] = {}
     recovery_proofs = 0
     signed_message_peers: set[str] = set()
@@ -185,10 +186,6 @@ def evaluate_federation_cycle_evidence(
                     (cycle_timestamp,),
                 ).fetchall()
             }
-            persistent = (
-                set(active) & admitted & receipt_peers & observed_repeatedly
-                & persistent_registry_peers
-            )
             message_table = db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='received_messages'"
             ).fetchone()
@@ -234,6 +231,11 @@ def evaluate_federation_cycle_evidence(
         except (OSError, RuntimeError, ValueError, TypeError):
             persistent_registry_peers = set()
             persistent_registry_node_ids = {}
+
+    persistent = (
+        set(active) & admitted & receipt_peers & observed_repeatedly
+        & persistent_registry_peers
+    )
 
     remote_replicas: set[str] = set()
     verified_replica_receipt_count = 0
