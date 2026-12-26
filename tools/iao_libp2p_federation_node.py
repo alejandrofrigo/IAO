@@ -532,7 +532,7 @@ async def _run():
         bridge_auto_accept=PEER_BRIDGE_AUTO_ACCEPT,
     )
     register_interoperability_protocol(
-        host, app_key, INTEROP_REGISTRY, consent=CONSENT,
+        host, app_key, INTEROP_REGISTRY, consent=bool(CONSENT or BASIC_AUTO_ADMIT),
     )
     # Keep one local adapter registry; native transports are added here
     # without changing remote peers or disabling the sovereign protocol.
