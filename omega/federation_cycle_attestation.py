@@ -116,7 +116,7 @@ def persist_cycle_evidence(report: dict[str, Any], state_dir: str | Path) -> dic
         raise ValueError("FEDERATION_CYCLE_ARCHIVE_PATH_SYMLINK")
     filename = hashlib.sha256(cycle_id.encode("utf-8")).hexdigest() + ".json"
     report_path = archive / filename
-    encoded_report = _canonical(report) + b"\\n"
+    encoded_report = _canonical(report) + b"\n"
     if report_path.exists():
         if report_path.is_symlink() or report_path.read_bytes() != encoded_report:
             raise ValueError("FEDERATION_CYCLE_ARCHIVE_ID_CONFLICT")
@@ -147,7 +147,7 @@ def persist_cycle_evidence(report: dict[str, Any], state_dir: str | Path) -> dic
         "report_sha256": verified["report_sha256"],
         "attestation": attestation,
     }
-    encoded_record = _canonical(record) + b"\\n"
+    encoded_record = _canonical(record) + b"\n"
     if index_path.exists():
         if index_path.is_symlink():
             raise ValueError("FEDERATION_CYCLE_ATTESTATION_INDEX_SYMLINK")
@@ -158,7 +158,7 @@ def persist_cycle_evidence(report: dict[str, Any], state_dir: str | Path) -> dic
                 except (ValueError, UnicodeDecodeError):
                     continue
                 if isinstance(existing, dict) and existing.get("cycle_id") == cycle_id:
-                    if line.rstrip(b"\\r\\n") != encoded_record.rstrip(b"\\r\\n"):
+                    if line.rstrip(b"\r\n") != encoded_record.rstrip(b"\r\n"):
                         raise ValueError("FEDERATION_CYCLE_ATTESTATION_INDEX_CONFLICT")
                     return {
                         "status": "ARCHIVED_AND_ATTESTED",
