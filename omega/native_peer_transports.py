@@ -6,8 +6,10 @@ alone never authenticates a peer or grants federation membership.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import queue
+import socket
 import secrets
 import threading
 from dataclasses import dataclass
@@ -23,6 +25,25 @@ from omega.universal_peer_interop import PeerTransportRegistry
 MAX_FRAME_BYTES = 1_048_576
 DEFAULT_TIMEOUT = 10
 HTTP_PATH = "/.well-known/iaogpt/interop/1.0.0"
+
+
+
+async def _ensure_public_peer_host(host: str, port: int) -> None:
+    """Reject DNS names that currently resolve to private or special-use addresses."""
+    if _is_loopback(host):
+        return
+    try:
+        results = await trio.to_thread.run_sync(
+            partial(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM),
+        )
+        addresses = {
+            ipaddress.ip_address(item[4][0])
+            for item in results if item and len(item) > 4 and item[4]
+        }
+    except Exception as exc:
+        raise ValueError("NATIVE_PEER_HOST_RESOLUTION_FAILED") from exc
+    if not addresses or any(not address.is_global for address in addresses):
+        raise ValueError("NATIVE_PEER_HOST_RESOLVES_NON_PUBLIC")
 
 
 def _wire_helpers():
@@ -144,6 +165,7 @@ class HTTPPeerTransportAdapter(_SignedAdapter):
             raise ValueError("HTTP_PEER_URL_INVALID")
         if parsed.scheme == "http" and not _is_loopback(parsed.hostname):
             raise ValueError("HTTP_INSECURE_REMOTE_ENDPOINT_BLOCKED")
+        await _ensure_public_peer_host(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
         base = endpoint["address"].rstrip("/")
         path = endpoint.get("path", HTTP_PATH)
         if not isinstance(path, str) or not path.startswith("/") or len(path) > 256:
@@ -194,6 +216,7 @@ class WebSocketPeerTransportAdapter(_SignedAdapter):
             raise ValueError("WEBSOCKET_PEER_URL_INVALID")
         if parsed.scheme == "ws" and not _is_loopback(parsed.hostname):
             raise ValueError("WEBSOCKET_INSECURE_REMOTE_ENDPOINT_BLOCKED")
+        await _ensure_public_peer_host(parsed.hostname, parsed.port or (443 if parsed.scheme == "wss" else 80))
         from trio_websocket import open_websocket_url
 
         context = open_websocket_url(
@@ -244,6 +267,7 @@ class MQTTPeerTransportAdapter(_SignedAdapter):
         tls = parsed.scheme == "mqtts"
         if not tls and not _is_loopback(parsed.hostname):
             raise ValueError("MQTT_INSECURE_REMOTE_BROKER_BLOCKED")
+        await _ensure_public_peer_host(parsed.hostname, parsed.port or (8883 if tls else 1883))
         try:
             import paho.mqtt.client as mqtt
         except ImportError as exc:
