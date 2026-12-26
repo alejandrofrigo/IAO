@@ -106,3 +106,32 @@ def test_native_endpoint_advertisements_reject_insecure_or_unknown_endpoints(end
 def test_legacy_signed_peer_record_without_native_endpoints_remains_valid():
     _identity, (record_key, value) = _record()
     assert validate_iao_peer_record(record_key, value)["native_endpoints"] == []
+
+
+def test_signed_record_store_pages_all_records_without_skipping_peers(tmp_path):
+    store = DurableDHTRecordStore(tmp_path / "records.sqlite3")
+    expected = []
+    for _ in range(7):
+        _identity, (key, value) = _record()
+        store.put(key, value)
+        expected.append(key)
+    pages = []
+    for offset in range(0, len(expected), 2):
+        pages.extend(
+            item["key"] for item in store.pending_republication(
+                force=True, limit=2, offset=offset,
+            )
+        )
+    assert pages == sorted(expected)
+    assert len(set(pages)) == len(expected)
+
+
+
+
+def test_native_endpoint_malformed_port_is_rejected_as_record_validation_error():
+    with pytest.raises(DHTRecordRejected, match="NATIVE_ENDPOINT_PORT_INVALID"):
+        validate_native_endpoints([
+            {"transport": "http", "address": "https://peer.example.org:not-a-port/interop"},
+        ])
+
+
