@@ -252,11 +252,16 @@ def _validate_signed_peer_record(key: Any, value: Any) -> dict[str, Any] | None:
         record = validate_iao_peer_record(key, value)
     except Exception:
         return None
+    node_id = record.get("node_id")
     peer_id = record.get("libp2p_peer_id")
     endpoints = record.get("native_endpoints", [])
-    if not isinstance(peer_id, str) or not 20 <= len(peer_id) <= 120:
+    if not isinstance(node_id, str) or re.fullmatch(r"[0-9a-f]{16}", node_id) is None:
         return None
-    if not isinstance(endpoints, list):
+    if peer_id is not None and (
+        not isinstance(peer_id, str) or not 20 <= len(peer_id) <= 120
+    ):
+        return None
+    if not isinstance(endpoints, list) or (peer_id is None and not endpoints):
         return None
     return record
 
@@ -382,7 +387,13 @@ def extract_native_endpoint_candidates(
         endpoints = record.get("native_endpoints", [])
         if (
             not isinstance(node_id, str) or re.fullmatch(r"[0-9a-f]{16}", node_id) is None
-            or not isinstance(libp2p_peer_id, str) or not 20 <= len(libp2p_peer_id) <= 120
+            or (
+                libp2p_peer_id is not None
+                and (
+                    not isinstance(libp2p_peer_id, str)
+                    or not 20 <= len(libp2p_peer_id) <= 120
+                )
+            )
             or not isinstance(endpoints, list) or not endpoints
         ):
             continue
