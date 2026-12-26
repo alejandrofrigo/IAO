@@ -379,7 +379,7 @@ def extract_native_endpoint_candidates(
         libp2p_peer_id = record.get("libp2p_peer_id")
         endpoints = record.get("native_endpoints", [])
         if (
-            not isinstance(node_id, str) or not 20 <= len(node_id) <= 120
+            not isinstance(node_id, str) or re.fullmatch(r"[0-9a-f]{16}", node_id) is None
             or not isinstance(libp2p_peer_id, str) or not 20 <= len(libp2p_peer_id) <= 120
             or not isinstance(endpoints, list) or not endpoints
         ):
