@@ -2113,11 +2113,11 @@ async def _run():
                     "remote_code_execution": False,
                 }
                 report["federation_mesh_cycle"] = build_federation_mesh_cycle(report)
+                report["cycle_attestation_status"] = "SIGNED_LOCAL_NODE_REPORT"
                 try:
                     report["cycle_attestation"] = build_cycle_attestation(
                         report, app_key, peer_id=str(host.get_id()),
                     )
-                    report["cycle_attestation_status"] = "SIGNED_LOCAL_NODE_REPORT"
                 except Exception as attestation_error:
                     report["cycle_attestation_status"] = "FAILED"
                     report["cycle_attestation_error"] = (
