@@ -16,6 +16,8 @@ def test_local_chat_uses_real_browser_model_and_no_remote_chat_api():
     assert 'type="module" src="./local-ai-chat.js"' in page
     assert "Activar IA local" in page
     assert "Qwen2.5-0.5B-Instruct" in script
+    assert "await import(" in script
+    assert "getTransformersRuntime" in script
     assert 'pipeline("text-generation"' in script
     assert 'createGenerator("webgpu")' in script
     assert 'createGenerator("wasm")' in script
