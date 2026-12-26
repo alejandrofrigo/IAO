@@ -54,6 +54,13 @@ The current `iaogpt-edge-node` standalone daemon's documented deployment path is
 
 A receipt created during the initial write is not evidence of persistence after restart or recovery after source loss. A source-signed transcript is not, by itself, independent proof that the remote peer retained or served the content after restart.
 
+
+### Dual-signed operator-control evidence (proof v3)
+
+A source-loss proof must now be signed twice by each participating peer: once by the peer's admitted Ed25519 application identity and once by a separate Ed25519 operator-control key. The verifier derives each operator-control ID from the SHA-256 fingerprint of that public key; caller-supplied operator labels are not trusted. It rejects reuse of the same operator-control key for both peers, reuse of a peer key as its operator key, mismatched peer/admission keys, and a replica restart attestation that occurs after the source recovery attestation.
+
+The live cycle evaluator consumes the verified proof inbox and binds both proof PeerIDs and their node public keys to current bilateral admissions and the persistent peer registry. Only then can the operator-control and source-loss-recovery gates pass. This proves two distinct cryptographic operator-control keys bound to two admitted peers. **It does not prove two distinct human beings or legal entities**; that uniqueness cannot be established by self-issued keys alone without an external identity or anti-Sybil trust mechanism. The report therefore exposes this exact scope rather than claiming human uniqueness or worldwide autonomy.
+
 ## Safe reporting
 
 The current client can report a remote content-recovery observation only for its immediate read-after-write flow. It must continue to report `source_loss_recovery_proven=false` and `worldwide_autonomy_proven=false` until the separate operator-run restart/source-loss qualification above is completed and independently verified.
