@@ -483,7 +483,6 @@ class FederationGossipBus:
         self, subscription: Any, record_store: Any,
     ) -> None:
         """Persist verified peer-signed DHT records received through GossipSub."""
-        from libp2p.peer.id import ID
         while True:
             message = await subscription.get()
             entries = decode_signed_peer_record_batch(message.data)
@@ -499,6 +498,8 @@ class FederationGossipBus:
                         if isinstance(address, str) and address.startswith("/")
                     ]
                     if addresses:
+                        from libp2p.peer.id import ID
+
                         self.evidence_inbox.observe([{
                             "peer_id": item["record"]["libp2p_peer_id"],
                             "multiaddrs": addresses,
