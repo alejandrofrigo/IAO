@@ -100,3 +100,31 @@ def test_kernel_rejects_unbounded_or_invalid_evolution_interval(tmp_path):
 
     with pytest.raises(AutonomousKernelError, match="INVALID_EVOLUTION_INTERVAL"):
         AutonomousKernel(tmp_path, core_factory=FakeCore, evolution_interval=1)
+
+
+def test_kernel_retries_evolution_engine_initialization(tmp_path):
+    import pytest
+    attempts = {"count": 0}
+
+    class FactoryEngine:
+        def run_forever(self, stop_event, *, interval_seconds=60):
+            stop_event.wait(30)
+
+    def factory():
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise RuntimeError("temporary missing prerequisite")
+        return FactoryEngine()
+
+    kernel = AutonomousKernel(
+        tmp_path, core_factory=FakeCore, watchdog_interval=1,
+        evolution_factory=factory, evolution_interval=15,
+    )
+    kernel.start()
+    deadline = time.monotonic() + 4
+    while not kernel.status()["evolution_running"] and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert attempts["count"] >= 2
+    assert kernel.status()["evolution_running"] is True
+    assert kernel.journal.verify()["valid"] is True
+    kernel.stop()
