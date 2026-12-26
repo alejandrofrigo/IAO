@@ -196,7 +196,11 @@ async def communicate_with_peer(
                     "status": "FAILED",
                     "reason": (
                         str(exc) if isinstance(exc, ValueError)
-                        else type(exc).__name__
+                        else (
+                            f"{type(exc).__name__}:{str(exc)}"
+                            if isinstance(exc, (TypeError, RuntimeError))
+                            else type(exc).__name__
+                        )
                     )[:160],
                 })
             finally:
