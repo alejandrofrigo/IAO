@@ -232,14 +232,22 @@ def test_cycle_requires_two_distinct_persistent_admitted_peer_identities(tmp_pat
         ledger_path=ledger, replication_db_path=None,
         connected_peer_ids=[PEER_ID, second_peer], cycle_timestamp=1100,
     )
-    gate = second["gates"]["independent_peer_quorum"]
-    assert first["gates"]["independent_peer_quorum"]["status"] == "BLOCKED"
+    gate = second["gates"]["distinct_peer_quorum"]
+    assert first["gates"]["distinct_peer_quorum"]["status"] == "BLOCKED"
     assert gate["status"] == "PASS"
-    assert gate["accredited_peers"] == 2
+    assert gate["observed_peers"] == 2
     assert gate["distinct_admitted_node_identities"] == 2
     assert gate["required_minimum"] == 2
-    assert second["accredited_independent_peer_count"] == 2
-    assert set(second["accredited_independent_peer_ids"]) == {PEER_ID, second_peer}
+    assert set(gate["peer_ids"]) == {PEER_ID, second_peer}
+    assert second["distinct_persistent_peer_count"] == 2
+    assert second["accredited_independent_peer_count"] == 0
+    assert second["accredited_independent_peer_ids"] == []
+    assert second["gates"]["independent_operator_control"]["status"] == "NOT_ATTESTED"
+    assert second["gates"]["independent_peer_quorum"]["status"] == "BLOCKED"
+    assert second["gates"]["independent_peer_quorum"]["reason"] == (
+        "DISTINCT_NODE_IDENTITIES_DO_NOT_PROVE_DISTINCT_INDEPENDENT_OPERATORS"
+    )
+    assert second["production_gate"] is False
 
 
 def test_one_persistent_peer_is_not_a_federation_quorum(tmp_path):
