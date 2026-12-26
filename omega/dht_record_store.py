@@ -244,20 +244,26 @@ class DurableDHTRecordStore:
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM dht_records WHERE expires_at<=?", (current,))
-            existing = db.execute(
-                "SELECT value FROM dht_records WHERE record_key=?", (key,)
-            ).fetchone()
-            count, size = db.execute(
-                "SELECT COUNT(*), COALESCE(SUM(length(value)),0) FROM dht_records"
-            ).fetchone()
-            next_count = int(count) + (0 if existing else 1)
-            next_size = int(size) - (len(existing[0]) if existing else 0) + len(value)
-            if (
-                (self.max_records is not None and next_count > self.max_records)
-                or (self.max_total_bytes is not None and next_size > self.max_total_bytes)
-            ):
-                db.rollback()
-                raise DHTRecordRejected("DHT_STORE_QUOTA_EXCEEDED")
+            if self.max_records is not None or self.max_total_bytes is not None:
+                existing = db.execute(
+                    "SELECT value FROM dht_records WHERE record_key=?", (key,)
+                ).fetchone()
+                if self.max_records is not None:
+                    count = db.execute(
+                        "SELECT COUNT(*) FROM dht_records"
+                    ).fetchone()[0]
+                    next_count = int(count) + (0 if existing else 1)
+                    if next_count > self.max_records:
+                        db.rollback()
+                        raise DHTRecordRejected("DHT_STORE_QUOTA_EXCEEDED")
+                if self.max_total_bytes is not None:
+                    size = db.execute(
+                        "SELECT COALESCE(SUM(length(value)),0) FROM dht_records"
+                    ).fetchone()[0]
+                    next_size = int(size) - (len(existing[0]) if existing else 0) + len(value)
+                    if next_size > self.max_total_bytes:
+                        db.rollback()
+                        raise DHTRecordRejected("DHT_STORE_QUOTA_EXCEEDED")
             db.execute(
                 """INSERT INTO dht_records(record_key,value,expires_at,last_published_at,updated_at)
                    VALUES(?,?,?,0,?) ON CONFLICT(record_key) DO UPDATE SET
