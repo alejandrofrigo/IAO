@@ -1126,11 +1126,7 @@ fn relay_hop_opt_in_from(value: Option<&str>) -> bool {
 }
 
 fn relay_hop_opt_in() -> bool {
-    relay_hop_opt_in_from(
-        std::env::var("IAO_LIBP2P_RELAY_HOP_OPT_IN")
-            .ok()
-            .as_deref(),
-    )
+    relay_hop_opt_in_from(std::env::var("IAO_LIBP2P_RELAY_HOP_OPT_IN").ok().as_deref())
 }
 
 fn build_swarm(
@@ -1201,9 +1197,8 @@ fn build_swarm(
                 relay_client,
                 #[cfg(feature = "server-node")]
                 relay_server: Toggle::from(
-                    relay_hop_opt_in().then(|| {
-                        relay::Behaviour::new(local_peer_id, relay::Config::default())
-                    }),
+                    relay_hop_opt_in()
+                        .then(|| relay::Behaviour::new(local_peer_id, relay::Config::default())),
                 ),
                 autonat: autonat::Behaviour::new(local_peer_id, Default::default()),
                 dcutr: dcutr::Behaviour::new(local_peer_id),
