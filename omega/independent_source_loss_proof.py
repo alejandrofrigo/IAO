@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
@@ -195,7 +196,7 @@ def _verify_attestation(
     return att["operator_id"]
 
 
-def verify_document(document: Any) -> dict[str, Any]:
+def verify_document(document: Any, *, now: int | None = None) -> dict[str, Any]:
     if (
         not isinstance(document, dict)
         or document.get("schema") != "iaogpt-independent-source-loss-proof"
@@ -226,6 +227,13 @@ def verify_document(document: Any) -> dict[str, Any]:
         _fail("INDEPENDENT_OPERATOR_CONTROL_KEYS_REQUIRED")
     if replica_attestation["observed_at"] > source_attestation["observed_at"]:
         _fail("REPLICA_RESTART_MUST_PRECEDE_SOURCE_RECOVERY")
+    current = int(time.time()) if now is None else int(now)
+    for role, attestation in (
+        ("SOURCE", source_attestation), ("REPLICA", replica_attestation),
+    ):
+        observed_at = attestation["observed_at"]
+        if observed_at > current + 180 or observed_at < current - 7 * 24 * 60 * 60:
+            _fail(f"{role}_OPERATOR_ATTESTATION_STALE_OR_FUTURE")
     recovery = document.get("source_loss_recovery")
     if not isinstance(recovery, dict):
         _fail("SOURCE_LOSS_RECOVERY_MISSING")
