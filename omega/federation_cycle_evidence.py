@@ -117,6 +117,7 @@ def evaluate_federation_cycle_evidence(
     connected_peer_ids: list[str],
     cycle_timestamp: int,
     replication_journal_db_path: str | Path | None = None,
+    persistent_peer_registry_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Persist live-connection observations and return fail-closed gate states."""
     ledger = Path(ledger_path)
@@ -184,7 +185,10 @@ def evaluate_federation_cycle_evidence(
                     (cycle_timestamp,),
                 ).fetchall()
             }
-            persistent = set(active) & admitted & receipt_peers & observed_repeatedly
+            persistent = (
+                set(active) & admitted & receipt_peers & observed_repeatedly
+                & persistent_registry_peers
+            )
             message_table = db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='received_messages'"
             ).fetchone()
@@ -202,6 +206,34 @@ def evaluate_federation_cycle_evidence(
                 )
             from omega.independent_peer_recovery import count_verified_recovery_proofs
             recovery_proofs = count_verified_recovery_proofs(ledger, now=cycle_timestamp)
+
+    persistent_registry_peers: set[str] = set()
+    persistent_registry_node_ids: dict[str, str] = {}
+    if persistent_peer_registry_path is not None:
+        try:
+            from omega.persistent_independent_peers import PersistentIndependentPeerRegistry
+
+            registry_records = PersistentIndependentPeerRegistry(
+                persistent_peer_registry_path,
+            ).load_verified(now=cycle_timestamp)
+            for record in registry_records:
+                peer_id = record.get("peer_id")
+                node_id = record.get("application_node_id")
+                public_hex = record.get("application_public_key")
+                if (
+                    isinstance(peer_id, str)
+                    and peer_id in admitted
+                    and isinstance(node_id, str)
+                    and node_id == admitted_node_ids.get(peer_id)
+                    and isinstance(public_hex, str)
+                    and public_hex == admitted_public_keys.get(peer_id)
+                    and hashlib.sha256(bytes.fromhex(public_hex)).hexdigest() == node_id
+                ):
+                    persistent_registry_peers.add(peer_id)
+                    persistent_registry_node_ids[peer_id] = node_id
+        except (OSError, RuntimeError, ValueError, TypeError):
+            persistent_registry_peers = set()
+            persistent_registry_node_ids = {}
 
     remote_replicas: set[str] = set()
     verified_replica_receipt_count = 0
@@ -304,7 +336,7 @@ def evaluate_federation_cycle_evidence(
         "persistent_connections": {
             "status": "PASS" if persistent else "BLOCKED",
             "verified_peers": len(persistent),
-            "required_observation": "same admitted peer active in two cycles at least 60 seconds apart",
+            "required_observation": "same admitted peer active in two cycles at least 60 seconds apart and present in the atomic local independent-peer registry",
         },
         "signed_bilateral_consent": {
             "status": "PASS" if admitted & receipt_peers else "BLOCKED",
@@ -359,13 +391,15 @@ def evaluate_federation_cycle_evidence(
         "discovery_is_membership": False,
         "active_transport_connections": len(active),
         "bilaterally_admitted_peers": len(admitted),
+        "persistent_registry_peers": len(persistent_registry_peers),
         "accredited_independent_peer_count": len(accredited_peer_ids),
         "accredited_independent_peer_ids": accredited_peer_ids,
         "minimum_independent_peers_per_cycle": MIN_INDEPENDENT_PEERS_PER_CYCLE,
         "gates": gates,
         "missing_evidence": [name for name, item in gates.items() if item["status"] != "PASS"],
         "evidence_boundary": (
-            "Only live connections, unexpired local admissions, persisted verified consent "
+            "Only live connections, unexpired local admissions, cryptographically re-verified bilateral consent receipts, "
+            "atomic local independent-peer registry records matching the admitted PeerID/node identity/public key, "
             "receipts, persisted signed inbound application messages, remote replica receipts, and requester-verified signed recovery proofs "
             "count. A recovery proof binds an independently admitted responder, source peer, "
             "manifest, shard digest, nonce, signature, and returned bytes. An inbound message "
