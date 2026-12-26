@@ -17,9 +17,9 @@ from typing import Any
 from omega.libp2p_discovery import is_default_bootstrap_peer
 
 SCHEMA = 1
-MAX_PEERS = 128
 MAX_ADDRESSES = 16
-MAX_FILE_BYTES = 1_000_000
+# A defensive per-node file bound, not a federation-wide membership ceiling.
+MAX_FILE_BYTES = 64 * 1024 * 1024
 
 
 def _valid_peer_id(value: Any) -> bool:
@@ -57,7 +57,6 @@ class PersistentIndependentPeerRegistry:
             not isinstance(value, dict)
             or value.get("schema") != SCHEMA
             or not isinstance(value.get("peers"), dict)
-            or len(value["peers"]) > MAX_PEERS
         ):
             raise RuntimeError("INDEPENDENT_PEER_REGISTRY_INVALID")
         return value
@@ -132,7 +131,7 @@ class PersistentIndependentPeerRegistry:
             peers.values(),
             key=lambda item: float(item.get("last_verified_at", 0)),
             reverse=True,
-        )[:MAX_PEERS]
+        )
         self._write({"schema": SCHEMA, "peers": {item["peer_id"]: item for item in ordered}})
 
     def load_verified(self, *, now: float | None = None) -> list[dict[str, Any]]:
@@ -173,7 +172,7 @@ class PersistentIndependentPeerRegistry:
                 "capabilities": sorted(set(capabilities)),
                 "lease_expires_at": float(expiry),
             })
-        return sorted(result, key=lambda item: item["peer_id"])[:MAX_PEERS]
+        return sorted(result, key=lambda item: item["peer_id"])
 
     def forget(self, peer_id: str) -> bool:
         document = self._read()
