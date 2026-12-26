@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import asyncio
 import ipaddress
 import json
+import secrets
 import shutil
 import socket
 import subprocess
@@ -37,7 +37,7 @@ def _remote_reply(document, *, server_key, state):
     if document.get("protocol") == "iaogpt-federation":
         state["client"] = _verify_document(document, expected_peer_id=CLIENT_PEER)
         return _hello(
-            server_key, SERVER_PEER, ["interop.negotiate"], "a" * 64,
+            server_key, SERVER_PEER, ["interop.negotiate"], secrets.token_hex(32),
             challenge=document["nonce"], consent=True,
         )
     remote = _verify_signed_manifest(
