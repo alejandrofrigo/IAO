@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from omega.sovereign_peer_cycle import identity
 
-DOMAIN = b"IAOGPT_FEDERATION_CYCLE_ATTESTATION_V1\\x00"
+DOMAIN = b"IAOGPT_FEDERATION_CYCLE_ATTESTATION_V1\x00"
 SCHEMA = "IAOGPT_FEDERATION_CYCLE_ATTESTATION_V1"
 
 
