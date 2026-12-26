@@ -178,7 +178,7 @@ class Node:
         # this node's own served allowlist, while inbound grants are checked
         # against the local READ_ONLY registry in _clean_grants().
         capability_id = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
-        if (not isinstance(caps, list) or not caps or len(caps) > 64
+        if (not isinstance(caps, list) or len(caps) > 64
                 or any(not isinstance(x, str) or not capability_id.fullmatch(x) for x in caps)
                 or len(caps) != len(set(caps))):
             raise ValueError("CAPABILITY_NOT_FEDERABLE")

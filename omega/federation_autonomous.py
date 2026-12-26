@@ -14,9 +14,11 @@ import secrets
 import time
 from pathlib import Path
 from typing import Any
+
+from omega.federation_open_policy import evaluate_peer
 from urllib.parse import urlsplit
 
-MAX_PEERS_PER_CYCLE = 20
+MAX_PEERS_PER_CYCLE = 128
 MAX_LEASE_SECONDS = 24 * 60 * 60
 REMOTE_MODEL_CAPABILITIES = frozenset({
     "llm.openai_compatible.chat_completions",
@@ -224,6 +226,23 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
     if not verified.get("ok") or verified.get("peer_id") != expected_id:
         raise ValueError("IDENTITY_CHALLENGE_REJECTED")
 
+    # Audit availability and shared tool capabilities do not gate BASIC.
+    # This point is reached only after the signed publication consent,
+    # pinned HTTPS/Tor transport, identity binding and fresh challenge pass.
+    published_caps = publication.get("capabilities", [])
+    if not isinstance(published_caps, list):
+        raise ValueError("CAPABILITY_DOCUMENT_INVALID")
+    membership_decision = evaluate_peer(
+        transport_secure=True,
+        audit_available=False,
+        identity_verified=True,
+        challenge_verified=True,
+        peer_consent_verified=publication.get("consent") is True,
+        requested_capabilities=published_caps,
+    )
+    if membership_decision.get("membership") != "BASIC":
+        raise ValueError("BASIC_MEMBERSHIP_POLICY_REJECTED")
+
     contract = _fetch_peer_json(
         origin + "/fed/v1/contract", timeout=8, max_bytes=16_384
     )
@@ -235,17 +254,16 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("PARTICIPATION_CONTRACT_KEY_MISMATCH")
 
     llm_manifest = _validated_llm_manifest(publication, origin)
-    published_caps = publication.get("capabilities", [])
     contract_caps = contract.get("capabilities", [])
     if not isinstance(published_caps, list) or not isinstance(contract_caps, list):
         raise ValueError("CAPABILITY_DOCUMENT_INVALID")
+    # BASIC membership is independent of tool compatibility. Preserve only
+    # capabilities the peer itself advertised in both signed documents;
+    # Node.send still intersects them with this node's local served allowlist.
     capabilities = sorted(
         set(x for x in published_caps if isinstance(x, str))
         & set(x for x in contract_caps if isinstance(x, str))
-        & (set(fed_node.served) | set(REMOTE_MODEL_CAPABILITIES))
     )
-    if not capabilities:
-        raise ValueError("NO_MUTUALLY_SUPPORTED_READ_ONLY_CAPABILITIES")
     contract["capabilities"] = capabilities
     contract["endpoint"] = endpoint
     contract["lease_expires_at"] = min(
@@ -274,10 +292,9 @@ def _enroll_one(fed_node, candidate: dict[str, Any]) -> dict[str, Any]:
             "granted_inbound_capabilities": existing.get("granted_capabilities", []),
             "llm_manifest": llm_manifest,
         }
-    # Grant only the six explicitly designed read-only federation catalog
-    # capabilities. Local registry/export allowlists still filter actual data.
-    grants = sorted(AUTO_GRANT_CAPABILITIES & set(fed_node.served))
-    grants = fed_node._clean_grants(grants)
+    # BASIC membership grants no inbound tools. Additional capabilities
+    # require a separate, explicit, bilateral grant flow.
+    grants = fed_node._clean_grants([])
     fed_node.enroll(contract, granted_capabilities=grants)
     if expected_id not in fed_node.peers:
         raise RuntimeError("FEDERATION_ENROLLMENT_NOT_PERSISTED")
