@@ -1238,21 +1238,6 @@ async def _run():
                             # Profiling is auxiliary and must never interrupt
                             # admission, messaging, replication, or later cycles.
                             pass
-                        sovereign_admissions_completed += 1
-                        if peer_text in admitted_at_cycle_start:
-                            existing_members_refreshed_this_cycle += 1
-                        else:
-                            new_members_admitted_this_cycle += 1
-                            new_member_peer_ids_this_cycle.append(peer_text)
-                            admitted_at_cycle_start.add(peer_text)
-                        for capability in admission.get("remote_capabilities_accepted", []):
-                            remote_capabilities_accepted_this_cycle[capability] = (
-                                remote_capabilities_accepted_this_cycle.get(capability, 0) + 1
-                            )
-                        for capability in admission.get("local_capabilities_accepted_by_remote", []):
-                            local_capabilities_accepted_by_remote_this_cycle[capability] = (
-                                local_capabilities_accepted_by_remote_this_cycle.get(capability, 0) + 1
-                            )
                         # Promote only peers that additionally advertise and
                         # answer the shared IAOGPT DHT protocol. Android clients
                         # may remain DHT clients while still using this peer's
@@ -1310,6 +1295,36 @@ async def _run():
                         except Exception as registry_error:
                             persistent_peer_registry_error = (
                                 f"{type(registry_error).__name__}:{registry_error}"[:160]
+                            )
+                            # A bilateral handshake without a durable local
+                            # registry commit is authenticated, but NOT a
+                            # persistent independent member. Keep it retryable.
+                            verified.pop(peer_text, None)
+                            evidence_inbox.complete(
+                                peer_text, verified=False,
+                                reason="LOCAL_PERSISTENT_PEER_REGISTRY_WRITE_FAILED",
+                            )
+                            failed[peer_text] = {
+                                "status": "AUTHENTICATED_NOT_PERSISTENT",
+                                "reason": "LOCAL_PERSISTENT_PEER_REGISTRY_WRITE_FAILED",
+                                "last_attempt": _now(),
+                            }
+                            cycle_failed += 1
+                            continue
+                        sovereign_admissions_completed += 1
+                        if peer_text in admitted_at_cycle_start:
+                            existing_members_refreshed_this_cycle += 1
+                        else:
+                            new_members_admitted_this_cycle += 1
+                            new_member_peer_ids_this_cycle.append(peer_text)
+                            admitted_at_cycle_start.add(peer_text)
+                        for capability in admission.get("remote_capabilities_accepted", []):
+                            remote_capabilities_accepted_this_cycle[capability] = (
+                                remote_capabilities_accepted_this_cycle.get(capability, 0) + 1
+                            )
+                        for capability in admission.get("local_capabilities_accepted_by_remote", []):
+                            local_capabilities_accepted_by_remote_this_cycle[capability] = (
+                                local_capabilities_accepted_by_remote_this_cycle.get(capability, 0) + 1
                             )
                         # Record the authenticated bilateral admission as a local
                         # epistemic observation. This does not grant new capabilities.
