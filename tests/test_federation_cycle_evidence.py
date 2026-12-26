@@ -3,17 +3,50 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.federation_cycle_evidence import (
-    ACK_DOMAIN, ADMISSION_RECEIPT_DOMAIN, evaluate_federation_cycle_evidence,
+    ACK_DOMAIN, ADMISSION_RECEIPT_DOMAIN,
+    evaluate_federation_cycle_evidence as _evaluate_federation_cycle_evidence,
 )
 from omega.edge_replication import create_replica_receipt
 from omega.sovereign_peer_cycle import canonical
 
 PEER_ID = "peer-independent-000000000000"
+
+
+def _registry_path(ledger_path):
+    return Path(ledger_path).with_name("independent-peers.json")
+
+
+def _write_registry_record(ledger_path, *, peer_id, node_id, public_key, port):
+    path = _registry_path(ledger_path)
+    document = {"schema": 1, "peers": {}}
+    if path.exists():
+        document = json.loads(path.read_text(encoding="utf-8"))
+    document["peers"][peer_id] = {
+        "peer_id": peer_id,
+        "multiaddrs": [f"/ip4/127.0.0.1/tcp/{port}/p2p/{peer_id}"],
+        "application_node_id": node_id,
+        "application_public_key": public_key,
+        "capabilities": ["federation.replication"],
+        "consent": True,
+        "status": "PROTOCOL_VERIFIED",
+        "last_verified_at": 1000,
+        "lease_expires_at": 5000,
+    }
+    path.write_text(json.dumps(document, sort_keys=True), encoding="utf-8")
+
+
+def evaluate_federation_cycle_evidence(**kwargs):
+    kwargs.setdefault(
+        "persistent_peer_registry_path",
+        _registry_path(kwargs["ledger_path"]),
+    )
+    return _evaluate_federation_cycle_evidence(**kwargs)
 
 
 def _signed_admission_receipt(key, *, peer_id, local_peer_id, timestamp, nonce):
@@ -72,6 +105,11 @@ def _ledger(path):
             "INSERT INTO received_messages VALUES (?, ?, ?, ?, ?)",
             (PEER_ID, "message-1", 1, "nonce-1", 1000),
         )
+    _write_registry_record(
+        path, peer_id=PEER_ID,
+        node_id=hashlib.sha256(bytes.fromhex(public_key)).hexdigest(),
+        public_key=public_key, port=4001,
+    )
     return key
 
 
@@ -101,6 +139,10 @@ def _add_second_peer(path):
             "INSERT INTO received_messages VALUES (?, ?, ?, ?, ?)",
             (peer_id, "message-2", 1, "nonce-2", 1000),
         )
+    _write_registry_record(
+        path, peer_id=peer_id, node_id=node_id,
+        public_key=public_key, port=4002,
+    )
     return peer_id
 
 
@@ -241,6 +283,27 @@ def test_tampered_bilateral_consent_receipt_does_not_accredit_peer(tmp_path):
     assert result["bilaterally_admitted_peers"] == 1
     assert result["accredited_independent_peer_count"] == 0
     assert result["gates"]["signed_bilateral_consent"]["status"] == "BLOCKED"
+    assert result["gates"]["independent_peer_quorum"]["status"] == "BLOCKED"
+    assert result["production_gate"] is False
+
+
+def test_peer_without_atomic_persistent_registry_record_is_not_accredited(tmp_path):
+    ledger = tmp_path / "ledger.sqlite3"
+    _ledger(ledger)
+    registry = _registry_path(ledger)
+    document = json.loads(registry.read_text(encoding="utf-8"))
+    document["peers"].pop(PEER_ID)
+    registry.write_text(json.dumps(document, sort_keys=True), encoding="utf-8")
+    evaluate_federation_cycle_evidence(
+        ledger_path=ledger, replication_db_path=None,
+        connected_peer_ids=[PEER_ID], cycle_timestamp=1000,
+    )
+    result = evaluate_federation_cycle_evidence(
+        ledger_path=ledger, replication_db_path=None,
+        connected_peer_ids=[PEER_ID], cycle_timestamp=1100,
+    )
+    assert result["persistent_registry_peers"] == 0
+    assert result["accredited_independent_peer_count"] == 0
     assert result["gates"]["independent_peer_quorum"]["status"] == "BLOCKED"
     assert result["production_gate"] is False
 
