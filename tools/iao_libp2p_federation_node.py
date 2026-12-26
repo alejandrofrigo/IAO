@@ -1170,8 +1170,7 @@ async def _run():
                             peer_bridge_runtime.record_authenticated_wire_profile(
                                 peer_text,
                                 remote_public_key,
-                                b'{"type":"sovereign.admission"}',
-                                content_type="application/json",
+                                b"",
                                 negotiated_protocols=[SOVEREIGN_PROTOCOL_ID],
                             )
                         except Exception:
