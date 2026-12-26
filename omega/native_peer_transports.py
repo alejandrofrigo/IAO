@@ -288,10 +288,16 @@ class MQTTPeerTransportAdapter(_SignedAdapter):
 
     async def _send(self, channel: _MQTTChannel, value: dict[str, Any]) -> None:
         correlation = secrets.token_hex(16)
-        document = {**value, "correlation_id": correlation,
-                    "reply_to": channel.response_topic}
+        # Keep the Ed25519-signed document byte-for-byte intact. MQTT
+        # request metadata belongs in a separate, versioned outer envelope.
+        envelope = {
+            "schema": "IAOGPT_MQTT_REQUEST_V1",
+            "correlation_id": correlation,
+            "reply_to": channel.response_topic,
+            "document": value,
+        }
         info = channel.client.publish(
-            channel.request_topic, _json_bytes(document), qos=1,
+            channel.request_topic, _json_bytes(envelope), qos=1,
         )
         await trio.to_thread.run_sync(partial(info.wait_for_publish, timeout=channel.timeout))
         deadline = trio.current_time() + channel.timeout
@@ -307,7 +313,11 @@ class MQTTPeerTransportAdapter(_SignedAdapter):
             except queue.Empty as exc:
                 raise TimeoutError("MQTT_INTEROP_RESPONSE_TIMEOUT") from exc
             response = _json_value(raw)
-            if response.get("correlation_id") == correlation:
+            if (
+                response.get("schema") == "IAOGPT_MQTT_RESPONSE_V1"
+                and response.get("correlation_id") == correlation
+                and isinstance(response.get("document"), dict)
+            ):
                 channel._next_response = response
                 return
 
@@ -316,7 +326,7 @@ class MQTTPeerTransportAdapter(_SignedAdapter):
         if response is None:
             raise ValueError("MQTT_INTEROP_RESPONSE_MISSING")
         del channel._next_response
-        return response
+        return response["document"]
 
     async def close(self, channel: _MQTTChannel) -> None:
         channel.client.disconnect()
