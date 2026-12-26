@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -17,6 +18,7 @@ def _key(seed):
 
 
 def _attestations():
+    now = int(time.time())
     binding = {
         "challenge_id": "cycle-assembly-001",
         "challenge_nonce": "a" * 64,
@@ -30,7 +32,7 @@ def _attestations():
         peer_id=_libp2p_peer_id_from_ed25519_public_key(
             source_key.public_key().public_bytes_raw()
         ),
-        binding=binding, observed_at=1800000100,
+        binding=binding, observed_at=now,
         recovered_plaintext_sha256="d" * 64,
     )
     replica = create_operator_attestation(
@@ -38,7 +40,7 @@ def _attestations():
         peer_id=_libp2p_peer_id_from_ed25519_public_key(
             replica_key.public_key().public_bytes_raw()
         ),
-        binding=binding, observed_at=1800000000,
+        binding=binding, observed_at=now - 1,
     )
     return source, replica
 
@@ -58,7 +60,7 @@ def test_assembler_creates_offline_verifiable_proof(tmp_path, capsys):
     assert report["result"] == "SOURCE_LOSS_PROOF_ASSEMBLED_AND_SIGNATURES_VERIFIED"
     assert report["physical_event_independently_verified"] is False
     proof = json.loads(output.read_text(encoding="utf-8"))
-    verified = verify_document(proof, now=1800000200)
+    verified = verify_document(proof, now=int(time.time()))
     assert verified["result"] == "INDEPENDENT_SOURCE_LOSS_PROOF_VALID"
     assert output.stat().st_mode & 0o777 == 0o600
 
