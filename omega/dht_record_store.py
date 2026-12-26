@@ -234,23 +234,26 @@ class DurableDHTRecordStore:
         return bytes(row[0]) if row else None
 
     def pending_republication(self, *, limit: int = 64, interval_seconds: int = 3600,
-                              force: bool = False, now: float | None = None) -> list[dict[str, Any]]:
+                              force: bool = False, now: float | None = None,
+                              offset: int = 0) -> list[dict[str, Any]]:
         if isinstance(limit, bool) or not 1 <= limit <= 256:
             raise DHTRecordRejected("DHT_REPUBLISH_LIMIT_INVALID")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise DHTRecordRejected("DHT_REPUBLISH_OFFSET_INVALID")
         current = time.time() if now is None else now
         with closing(self._connect()) as db:
             db.execute("DELETE FROM dht_records WHERE expires_at<=?", (current,))
             if force:
                 rows = db.execute(
-                    "SELECT record_key,value FROM dht_records WHERE expires_at>? LIMIT ?",
-                    (current, limit),
+                    "SELECT record_key,value FROM dht_records WHERE expires_at>? ORDER BY record_key LIMIT ? OFFSET ?",
+                    (current, limit, offset),
                 ).fetchall()
             else:
                 rows = db.execute(
                     """SELECT record_key,value FROM dht_records
                        WHERE expires_at>? AND last_published_at<=?
-                       ORDER BY last_published_at LIMIT ?""",
-                    (current, current - interval_seconds, limit),
+                       ORDER BY last_published_at,record_key LIMIT ? OFFSET ?""",
+                    (current, current - interval_seconds, limit, offset),
                 ).fetchall()
             db.commit()
         return [{"key": row[0], "value": bytes(row[1])} for row in rows]
