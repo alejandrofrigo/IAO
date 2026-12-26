@@ -208,3 +208,20 @@ def test_federation_registers_all_five_native_transport_drivers():
     assert set(registry.transport_ids) == {
         "http", "websocket", "mqtt", "quic", "webrtc",
     }
+
+
+def test_native_endpoint_dns_resolution_blocks_private_and_special_use_addresses(monkeypatch):
+    def private_resolution(*_args, **_kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.20.30.40", 443))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", private_resolution)
+
+    async def scenario():
+        with pytest.raises(ValueError, match="NATIVE_PEER_HOST_RESOLVES_NON_PUBLIC"):
+            await _ensure_public_peer_host("peer.example.org", 443)
+        # Explicit loopback is reserved for local integration tests only.
+        await _ensure_public_peer_host("127.0.0.1", 443)
+
+    trio.run(scenario)
+
+
