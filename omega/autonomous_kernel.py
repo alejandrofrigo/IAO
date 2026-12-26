@@ -52,7 +52,8 @@ class AutonomousKernel:
         self.journal = ContinuityJournal(self.root / "kernel-continuity")
         if isinstance(evolution_interval, bool) or not 15 <= evolution_interval <= 3600:
             raise AutonomousKernelError("INVALID_EVOLUTION_INTERVAL")
-        self.core = core_factory(self.root / "core")
+        # Preserve the pre-existing AutonomousCore state layout in-place.
+        self.core = core_factory(self.root)
         self.evolution_engine = evolution_engine
         self.evolution_factory = evolution_factory
         self.evolution_interval = int(evolution_interval)
