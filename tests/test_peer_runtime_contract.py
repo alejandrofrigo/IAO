@@ -13,9 +13,10 @@ def test_standalone_peer_runtime_has_its_own_durable_lifecycle():
     assert "peer-state:/var/lib/iao" in compose
     assert "4001:4001/tcp" in compose
     assert "IAO_LIBP2P_CONSENT:-false" in compose
-    assert "IAO_EDGE_ADMISSION_ENABLED:-false" in compose
-    assert "IAO_EDGE_REPLICATION_ENABLED:-false" in compose
+    assert "IAO_EDGE_ADMISSION_ENABLED:-true" in compose
+    assert "IAO_EDGE_REPLICATION_ENABLED:-true" in compose
     assert "IAO_EDGE_STORAGE_OFFER_BYTES:-0" in compose
+    assert "IAO_LIBP2P_CONSENT:-false" in compose
     assert "federation-report.json" in compose
     assert "/etc/iao" not in compose
     assert "DOCKER_HOST" not in compose
@@ -31,6 +32,8 @@ def test_standalone_runtime_automatically_joins_with_least_privilege():
     assert 'os.environ.get("IAO_REMOTE_TASK_EXECUTION_OPT_IN", "")' in daemon
     assert "SOVEREIGN_PROTOCOL_ID" in daemon
     assert "EdgeAdmissionRegistry" in daemon
+    assert "if CONSENT and EDGE_ADMISSION_OPT_IN:" in daemon
+    assert "if CONSENT and EDGE_REPLICATION_OPT_IN:" in daemon
     assert "create_resource_offer" in daemon
     assert "federation-report.json" in compose
 
