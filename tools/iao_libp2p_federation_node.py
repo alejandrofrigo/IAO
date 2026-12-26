@@ -1498,7 +1498,10 @@ async def _run():
                         [
                             (candidate["peer_id"], candidate)
                             for candidate in native_endpoint_candidates
-                            if candidate.get("peer_id") != str(host.get_id())
+                            if (
+                                candidate.get("node_id") != sovereign_identity(app_key)[0]
+                                and candidate.get("libp2p_peer_id") != str(host.get_id())
+                            )
                         ],
                         native_endpoint_cursor,
                         limit=4,
@@ -1527,6 +1530,7 @@ async def _run():
                             native_endpoint_exchange_verified += 1
                             native_endpoint_exchange_results.append({
                                 "peer_id": peer_text,
+                                "libp2p_peer_id": candidate.get("libp2p_peer_id"),
                                 "status": "SIGNED_NATIVE_INTEROP_VERIFIED",
                                 "transport": outcome.get("transport"),
                                 "member": False,
@@ -1535,6 +1539,7 @@ async def _run():
                             native_endpoint_exchange_failed += 1
                             native_endpoint_exchange_results.append({
                                 "peer_id": peer_text,
+                                "libp2p_peer_id": candidate.get("libp2p_peer_id"),
                                 "status": "FAILED",
                                 "reason": (
                                     f"{type(native_exchange_error).__name__}:{native_exchange_error}"
