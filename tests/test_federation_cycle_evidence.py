@@ -7,11 +7,28 @@ import sqlite3
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from omega.federation_cycle_evidence import ACK_DOMAIN, evaluate_federation_cycle_evidence
+from omega.federation_cycle_evidence import (
+    ACK_DOMAIN, ADMISSION_RECEIPT_DOMAIN, evaluate_federation_cycle_evidence,
+)
 from omega.edge_replication import create_replica_receipt
 from omega.sovereign_peer_cycle import canonical
 
 PEER_ID = "peer-independent-000000000000"
+
+
+def _signed_admission_receipt(key, *, peer_id, local_peer_id, timestamp, nonce):
+    body = {
+        "type": "sovereign.admission.receipt",
+        "local_peer_id": peer_id,
+        "remote_peer_id": local_peer_id,
+        "status": "ADMITTED_SCOPED",
+        "timestamp": timestamp,
+        "nonce": nonce,
+    }
+    return {
+        **body,
+        "signature": key.sign(ADMISSION_RECEIPT_DOMAIN + canonical(body)).hex(),
+    }
 
 
 def _ledger(path):
@@ -42,9 +59,14 @@ def _ledger(path):
             (PEER_ID, hashlib.sha256(bytes.fromhex(public_key)).hexdigest(), public_key, "offer",
              '["federation.replication"]', 0, 5000, "ADMITTED_SCOPED"),
         )
+        receipt = _signed_admission_receipt(
+            key, peer_id=PEER_ID, local_peer_id="local-node",
+            timestamp=1000, nonce="1" * 64,
+        )
         db.execute(
             "INSERT INTO admission_receipts VALUES (?, ?, ?, ?, ?)",
-            (PEER_ID, "local-node", "n1", "{}", 1000),
+            (PEER_ID, "local-node", "1" * 64,
+             json.dumps(receipt, sort_keys=True, separators=(",", ":")), 1000),
         )
         db.execute(
             "INSERT INTO received_messages VALUES (?, ?, ?, ?, ?)",
@@ -66,9 +88,14 @@ def _add_second_peer(path):
             (peer_id, node_id, public_key, "offer-2",
              '["federation.replication"]', 0, 5000, "ADMITTED_SCOPED"),
         )
+        receipt = _signed_admission_receipt(
+            key, peer_id=peer_id, local_peer_id="local-node",
+            timestamp=1000, nonce="2" * 64,
+        )
         db.execute(
             "INSERT INTO admission_receipts VALUES (?, ?, ?, ?, ?)",
-            (peer_id, "local-node", "n2", "{}", 1000),
+            (peer_id, "local-node", "2" * 64,
+             json.dumps(receipt, sort_keys=True, separators=(",", ":")), 1000),
         )
         db.execute(
             "INSERT INTO received_messages VALUES (?, ?, ?, ?, ?)",
