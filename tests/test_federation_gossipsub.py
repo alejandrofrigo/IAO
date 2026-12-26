@@ -78,6 +78,9 @@ def _signed_native_record():
         native_endpoints=[
             {"transport": "http", "address": "https://peer.example.org/iao/interop"},
             {"transport": "websocket", "address": "wss://peer.example.org/iao/ws"},
+            {"transport": "mqtt", "address": "mqtts://peer.example.org:8883", "topic": "iaogpt/interop/peer"},
+            {"transport": "quic", "address": "quic://peer.example.org:4433"},
+            {"transport": "webrtc", "signaling_url": "https://peer.example.org/iao/signal"},
         ],
         ttl_seconds=600,
     )
@@ -96,7 +99,8 @@ def test_signed_peer_record_gossip_round_trips_native_endpoint_advertisements():
     assert candidates[0]["peer_id"] == entries[0]["record"]["node_id"]
     assert candidates[0]["libp2p_peer_id"] == entries[0]["record"]["libp2p_peer_id"]
     assert candidates[0]["source"] == "ed25519-signed-dht-record-gossip"
-    assert len(candidates[0]["endpoints"]) == 2
+    assert len(candidates[0]["endpoints"]) == 5
+    assert candidates[0]["endpoints"][2]["topic"] == "iaogpt/interop/peer"
 
 
 def test_signed_peer_record_batch_ignores_unhashable_record_keys():
