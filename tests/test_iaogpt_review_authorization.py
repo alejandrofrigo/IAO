@@ -32,13 +32,17 @@ class AutomaticTechnicalReviewTests(unittest.TestCase):
         self.assertEqual(record["technical_review_verdict"], "BLOCKED_CHECKS_NOT_PASSED")
         self.assertEqual(record["github_merge_action"], "NOT_REQUESTED_BY_WORKFLOW")
 
-    def test_no_fabricated_github_approval_or_protection_bypass(self) -> None:
+    def test_read_only_review_never_claims_branch_protection_status(self) -> None:
         record = authorization_record()
         self.assertEqual(
             record["github_review_approval"],
             "NOT_SUBMITTED_AUTOMATED_CI_POLICY_ONLY",
         )
-        self.assertTrue(record["repository_branch_protection_remains_enforced"])
+        self.assertEqual(
+            record["repository_branch_protection_status"],
+            "NOT_VERIFIED_BY_READ_ONLY_WORKFLOW",
+        )
+        self.assertNotIn("repository_branch_protection_remains_enforced", record)
 
 
 if __name__ == "__main__":
