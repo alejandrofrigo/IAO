@@ -250,7 +250,7 @@ def _write_report(state: Path, report: dict) -> None:
                 "cycle_id": report.get("cycle", {}).get("cycle_id"),
                 "error": f"{type(error).__name__}:{error}"[:160],
             }, handle, sort_keys=True)
-            handle.write("\\n")
+            handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(error_tmp, archive_error)
