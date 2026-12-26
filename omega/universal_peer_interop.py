@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
+import trio
+
 MAX_ENDPOINTS = 64
 MAX_ADAPTERS = 64
 MAX_ATTEMPTS = 32
@@ -119,8 +121,6 @@ async def communicate_with_peer(
     Application operations require their own capability consent. Success here
     proves one real authenticated exchange, not federation membership.
     """
-    import trio
-
     if not isinstance(peer, dict):
         raise ValueError("PEER_DESCRIPTOR_INVALID")
     peer_id = peer.get("peer_id")
