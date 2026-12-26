@@ -6,6 +6,7 @@ on:
       - "omega/native_peer_transports.py"
       - "omega/advanced_peer_transports.py"
       - "omega/universal_peer_interop.py"
+      - "omega/interoperability.py"
       - "tools/iao_libp2p_federation_node.py"
       - "tests/test_native_peer_transports.py"
       - "tests/test_advanced_peer_transports.py"
