@@ -1,0 +1,167 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-26",
+  "project": "IAOGPT",
+  "permanent_principles": [
+    "decentralized",
+    "flexible",
+    "autonomous",
+    "self_evolving",
+    "immutable_non_regression"
+  ],
+  "mandatory_central_services": [],
+  "technologies": [
+    {
+      "id": "libp2p",
+      "layer": "network_transport",
+      "maturity": "implemented_in_code",
+      "core_required": true,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": ["pyproject.toml", "omega/libp2p_discovery.py", "mobile/rust/edge-core/Cargo.toml"]
+    },
+    {
+      "id": "kademlia_dht",
+      "layer": "peer_discovery",
+      "maturity": "implemented_in_code",
+      "core_required": true,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": ["omega/libp2p_discovery.py", "omega/dht_record_store.py", "mobile/rust/edge-core/src/dht_record_store.rs"]
+    },
+    {
+      "id": "gossipsub",
+      "layer": "event_dissemination",
+      "maturity": "implemented_in_code",
+      "core_required": true,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": ["omega/federation_gossipsub.py", "docs/architecture/signed-gossipsub-federation.md"]
+    },
+    {
+      "id": "autonat_circuit_relay_dcutr",
+      "layer": "nat_traversal",
+      "maturity": "implemented_in_code",
+      "core_required": true,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": ["mobile/rust/edge-core/Cargo.toml", "docs/operations/nat-traversal-relay.md"]
+    },
+    {
+      "id": "noise_quic_tls",
+      "layer": "secure_transport",
+      "maturity": "implemented_in_code",
+      "core_required": true,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": ["omega/advanced_peer_transports.py", "omega/native_peer_transports.py", "mobile/rust/edge-core/Cargo.toml"]
+    },
+    {
+      "id": "ed25519_bilateral_admission",
+      "layer": "peer_identity_and_consent",
+      "maturity": "implemented_in_code",
+      "core_required": true,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": ["omega/federation_identity.py", "docs/architecture/IAOGPT_SOVEREIGN_LIBP2P_TRANSPORT_INTEGRATION.md"]
+    },
+    {
+      "id": "ipfs_kubo_discovery",
+      "layer": "content_network_interop",
+      "maturity": "implemented_in_code",
+      "core_required": false,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": ["tests/test_federation_ipfs_discovery.py"]
+    },
+    {
+      "id": "bitswap_ipld_car",
+      "layer": "content_addressed_replication",
+      "maturity": "not_integrated",
+      "core_required": false,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": ["docs/architecture/IAOGPT_OPEN_P2P_FEDERATION_STACK.md"]
+    },
+    {
+      "id": "encrypted_replication_and_signed_receipts",
+      "layer": "durable_replication",
+      "maturity": "implemented_in_code",
+      "core_required": true,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": ["omega/durable_federated_backend.py", "docs/IAOGPT_DURABLE_FEDERATION_REPLICATION.md"]
+    },
+    {
+      "id": "a2a_agent_interoperability",
+      "layer": "agent_to_agent_interop",
+      "maturity": "not_integrated",
+      "core_required": false,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": []
+    },
+    {
+      "id": "mcp_tool_interoperability",
+      "layer": "agent_to_tool_interop",
+      "maturity": "optional_candidate",
+      "core_required": false,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": []
+    },
+    {
+      "id": "w3c_did_verifiable_credentials",
+      "layer": "portable_identity_credentials",
+      "maturity": "not_integrated",
+      "core_required": false,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": []
+    },
+    {
+      "id": "ucan_capability_delegation",
+      "layer": "portable_capability_authorization",
+      "maturity": "not_integrated",
+      "core_required": false,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": ["omega/federation_authorization.py"]
+    },
+    {
+      "id": "crdt_shared_state",
+      "layer": "multi_writer_state_convergence",
+      "maturity": "not_integrated",
+      "core_required": false,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": ["omega/durable_federated_backend.py"]
+    },
+    {
+      "id": "federated_learning_flower_openfl_hivemind",
+      "layer": "distributed_model_training",
+      "maturity": "optional_candidate",
+      "core_required": false,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": []
+    },
+    {
+      "id": "tor_onion_transport",
+      "layer": "privacy_transport",
+      "maturity": "implemented_in_code",
+      "core_required": false,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": ["Dockerfile.tor", "Dockerfile.peer-tor", "docs/IAOGPT_TOR_P2P_OPEN_NETWORK.md"]
+    }
+  ],
+  "external_deployment": {
+    "status": "prepared_not_activated",
+    "independent_public_peers_verified": 0,
+    "bilateral_operator_consents_verified": 0,
+    "remote_durable_replication_verified": false,
+    "source_loss_recovery_verified": false,
+    "public_runtime_24x7_verified": false
+  }
+}
