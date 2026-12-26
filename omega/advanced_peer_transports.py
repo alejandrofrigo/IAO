@@ -6,6 +6,8 @@ thread so the federation's Trio cycle remains isolated and non-blocking.
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import threading
 from dataclasses import dataclass
 from functools import partial
@@ -149,6 +151,47 @@ class _WebRTCChannel:
     messages: Any
 
 
+def _configured_webrtc_ice_servers() -> list[Any]:
+    """Load optional local STUN/TURN servers without inventing a central relay."""
+    raw = os.environ.get("IAO_WEBRTC_ICE_SERVERS_JSON", "[]")
+    try:
+        entries = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("WEBRTC_ICE_SERVER_CONFIG_INVALID") from exc
+    if not isinstance(entries, list) or len(entries) > 8:
+        raise ValueError("WEBRTC_ICE_SERVER_CONFIG_INVALID")
+    try:
+        from aiortc import RTCIceServer
+    except ImportError as exc:
+        raise RuntimeError("WEBRTC_OPTIONAL_DEPENDENCY_MISSING") from exc
+    result = []
+    for item in entries:
+        if not isinstance(item, dict):
+            raise ValueError("WEBRTC_ICE_SERVER_ENTRY_INVALID")
+        urls = item.get("urls")
+        if isinstance(urls, str):
+            urls = [urls]
+        if (not isinstance(urls, list) or not 1 <= len(urls) <= 4
+                or any(not isinstance(url, str) or len(url) > 512
+                       or not url.startswith(("stun:", "stuns:", "turn:", "turns:"))
+                       for url in urls)):
+            raise ValueError("WEBRTC_ICE_SERVER_URL_INVALID")
+        username = item.get("username")
+        credential = item.get("credential")
+        uses_turn = any(url.startswith(("turn:", "turns:")) for url in urls)
+        if uses_turn and (
+            not isinstance(username, str) or not username or len(username) > 256
+            or not isinstance(credential, str) or not credential or len(credential) > 512
+        ):
+            raise ValueError("WEBRTC_TURN_CREDENTIALS_REQUIRED")
+        if not uses_turn and (username is not None or credential is not None):
+            raise ValueError("WEBRTC_STUN_CREDENTIALS_UNEXPECTED")
+        result.append(RTCIceServer(
+            urls=urls, username=username, credential=credential,
+        ))
+    return result
+
+
 class WebRTCPeerTransportAdapter(_SignedAdapter):
     """WebRTC DataChannel transport using an HTTPS SDP signaling endpoint.
 
@@ -167,7 +210,7 @@ class WebRTCPeerTransportAdapter(_SignedAdapter):
     async def connect(self, endpoint: dict[str, Any]) -> _WebRTCChannel:
         try:
             import aiohttp
-            from aiortc import RTCPeerConnection, RTCSessionDescription
+            from aiortc import RTCPeerConnection, RTCSessionDescription, RTCConfiguration
         except ImportError as exc:
             raise RuntimeError("WEBRTC_OPTIONAL_DEPENDENCY_MISSING") from exc
         url = urlsplit(endpoint["signaling_url"])
@@ -178,7 +221,10 @@ class WebRTCPeerTransportAdapter(_SignedAdapter):
         runner = _AsyncioRunner()
 
         async def establish():
-            pc = RTCPeerConnection()
+            ice_servers = _configured_webrtc_ice_servers()
+            pc = RTCPeerConnection(
+                configuration=RTCConfiguration(iceServers=ice_servers),
+            )
             data_channel = pc.createDataChannel("iao-peer-interop", ordered=True)
             opened = asyncio.Event()
             messages = asyncio.Queue(maxsize=32)
