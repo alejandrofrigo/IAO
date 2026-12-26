@@ -1395,7 +1395,7 @@ async def _run():
                 # Exercise signed protocol/format negotiation on the same live
                 # peer mesh. Each attempt is bounded and isolated; a peer that
                 # lacks this optional protocol cannot interrupt the next cycle.
-                if CONSENT:
+                if CONSENT or BASIC_AUTO_ADMIT:
                     interop_batch, interop_cursor = _rotating_handshake_batch(
                         list(verified.items()), interop_cursor, limit=4,
                     )
@@ -1418,7 +1418,10 @@ async def _run():
                             },
                             registry=peer_transport_registry,
                             message={"type": "interop.hello"},
-                            local_consent=CONSENT,
+                            # BASIC consent permits only the signed, non-sensitive
+                            # interoperability hello; privileged scopes remain gated
+                            # by CONSENT and their separate bilateral grants.
+                            local_consent=bool(CONSENT or BASIC_AUTO_ADMIT),
                             max_attempts=4,
                             timeout_seconds=15,
                         )
@@ -1435,7 +1438,7 @@ async def _run():
                     interoperability_cycle = await run_interoperability_negotiation_cycle(
                         interop_candidates,
                         negotiate=negotiate_interop_candidate,
-                        consent=CONSENT,
+                        consent=bool(CONSENT or BASIC_AUTO_ADMIT),
                         limit=4,
                     )
 
