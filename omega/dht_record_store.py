@@ -9,6 +9,7 @@ import sqlite3
 import time
 from contextlib import closing
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
@@ -35,6 +36,45 @@ def _canonical(value: dict[str, Any]) -> bytes:
 def _node_id(public_raw: bytes) -> str:
     return hashlib.sha256(public_raw).hexdigest()[:16]
 
+
+def validate_native_endpoints(value: Any) -> list[dict[str, str]]:
+    """Validate bounded public TLS endpoint advertisements covered by peer signature."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > 16:
+        raise DHTRecordRejected("DHT_NATIVE_ENDPOINTS_INVALID")
+    allowed = {"http": ("https", "address"), "websocket": ("wss", "address"),
+               "mqtt": ("mqtts", "address"), "quic": ("quic", "address"),
+               "webrtc": ("https", "signaling_url")}
+    clean: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in value:
+        if not isinstance(item, dict) or item.get("transport") not in allowed:
+            raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_INVALID")
+        transport = item["transport"]
+        scheme, field = allowed[transport]
+        address = item.get(field)
+        if not isinstance(address, str) or not 1 <= len(address) <= 2048:
+            raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_ADDRESS_INVALID")
+        parsed = urlsplit(address)
+        if (parsed.scheme != scheme or not parsed.hostname or parsed.username
+                or parsed.password or parsed.fragment or parsed.hostname in
+                {"localhost", "127.0.0.1", "::1"}):
+            raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_NOT_PUBLIC_TLS")
+        if parsed.port is not None and not 1 <= parsed.port <= 65535:
+            raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_PORT_INVALID")
+        endpoint = {"transport": transport, field: address}
+        for optional in ("path", "server_name"):
+            candidate = item.get(optional)
+            if candidate is not None:
+                if not isinstance(candidate, str) or not candidate or len(candidate) > 256:
+                    raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_OPTION_INVALID")
+                endpoint[optional] = candidate
+        identity = (transport, address)
+        if identity not in seen:
+            seen.add(identity)
+            clean.append(endpoint)
+    return clean
 
 def validate_iao_peer_record(key: str, value: bytes, *, now: float | None = None) -> dict[str, Any]:
     if (not isinstance(key, str) or not re.fullmatch(r"/iao/peer/[0-9a-f]{16}", key)
@@ -71,6 +111,7 @@ def validate_iao_peer_record(key: str, value: bytes, *, now: float | None = None
     if (not isinstance(addresses, list) or len(addresses) > 16
             or any(not isinstance(x, str) or not x.startswith("/") or len(x) > 512 for x in addresses)):
         raise DHTRecordRejected("DHT_RECORD_ADDRESSES_INVALID")
+    validate_native_endpoints(body.get("native_endpoints", []))
     onion = body.get("onion_hostname")
     if onion is not None and (
         not isinstance(onion, str) or not re.fullmatch(r"[a-z2-7]{56}\.onion", onion)
@@ -99,6 +140,7 @@ def create_signed_peer_record(
     capabilities: list[str],
     ttl_seconds: int = 86_400,
     now: float | None = None,
+    native_endpoints: list[dict[str, Any]] | None = None,
 ) -> tuple[str, bytes]:
     if isinstance(ttl_seconds, bool) or not MIN_TTL_SECONDS <= ttl_seconds <= MAX_TTL_SECONDS:
         raise DHTRecordRejected("DHT_RECORD_TTL_INVALID")
@@ -117,6 +159,7 @@ def create_signed_peer_record(
         "listen_addresses": list(listen_addresses)[:16],
         "onion_hostname": onion_hostname,
         "capabilities": sorted(set(capabilities))[:32],
+        "native_endpoints": validate_native_endpoints(native_endpoints or []),
         "created_at": issued,
         "expires_at": issued + ttl_seconds,
     }
