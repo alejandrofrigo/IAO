@@ -38,7 +38,6 @@ def test_fastapi_service_activates_kernel_once(monkeypatch, tmp_path):
     monkeypatch.setenv("IAO_AUTONOMOUS_CORE_ENABLED", "true")
     monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path))
     monkeypatch.setattr(api, "_autonomous_kernel", None)
-    monkeypatch.setattr(api, "start_autonomous_core", getattr(api, "start_autonomous_core", None), raising=False)
     import omega.autonomous_kernel
     monkeypatch.setattr(omega.autonomous_kernel, "start_autonomous_kernel", start)
 
