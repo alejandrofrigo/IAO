@@ -34,6 +34,7 @@ from omega.release_distribution import (  # noqa: E402
 )
 from omega.mirror_receipts import MirrorReceiptGossipBus, MirrorReceiptValidator  # noqa: E402
 from omega.federation_autoprogrammer import build_admission_autoprogramming_plan  # noqa: E402
+from omega.federation_mesh_contract import symmetric_mesh_contract  # noqa: E402
 from omega.federation_growth_controller import FederationGrowthController  # noqa: E402
 from omega.remote_task_executor import RemoteTaskExecutor  # noqa: E402
 from omega.peer_protocol_bridge_runtime import PeerProtocolBridgeRuntime  # noqa: E402
@@ -1262,6 +1263,10 @@ async def _run():
                             "membership_tier": admission.get("membership_tier", "BASIC"),
                             "federation_member": True,
                             "node_role": "IAOGPT_FEDERATION_PEER",
+                            "mesh_topology": "SYMMETRIC_MESH",
+                            "mesh_authority": "NONE",
+                            "mesh_operational_roles": symmetric_mesh_contract()["operational_roles"],
+                            "mesh_role_assignment": "PER_OPERATION_NO_PERMANENT_PRIMARY_OR_SECONDARY",
                             "remote_capabilities_accepted": admission.get("remote_capabilities_accepted", []),
                             "local_capabilities_accepted_by_remote": admission.get("local_capabilities_accepted_by_remote", []),
                             "capabilities_granted_to_peer": admission.get("local_capabilities_accepted_by_remote", []),
