@@ -18,3 +18,17 @@ Cross-peer failover still requires independently operated peers, authenticated t
 This change does not keep a ChatGPT browser session alive, restart ChatGPT's hosted session, or grant IAO access to private ChatGPT internals. An authorized model adapter can resume a separate IAO agent from its own saved state when its provider is reachable and authorized. Provider availability, credentials, rate limits and platform policy remain external dependencies.
 
 No current workflow or schedule is disabled, no external peer consent is fabricated, and no paid infrastructure is introduced.
+
+## Runtime scheduling
+
+When omega.server starts, it starts the autonomous core worker by default and stops it gracefully with the HTTP runtime. The continuity supervisor and server share IAO_AUTONOMOUS_CORE_STATE; standalone server execution stores the core below OMEGA_STATE_DIR.
+
+The portable scheduler periodically queues only the existing read-only task allowlist:
+
+- self_check: every 1 hour by default.
+- capability_scan: every 6 hours by default.
+- improvement_plan: every 24 hours by default.
+
+Cadence can be overridden with IAO_AUTONOMOUS_SELF_CHECK_INTERVAL_SECONDS, IAO_AUTONOMOUS_CAPABILITY_SCAN_INTERVAL_SECONDS, and IAO_AUTONOMOUS_IMPROVEMENT_PLAN_INTERVAL_SECONDS (minimum 60 seconds). Set IAO_AUTONOMOUS_CORE_ENABLED=0 to disable the embedded worker, or set IAO_AUTONOMOUS_CORE_INTERVAL to change its polling interval.
+
+The scheduler does not authorize arbitrary code changes, deployments, spending, credential use, or external peer enrollment. Those remain behind explicit capability and trust boundaries.

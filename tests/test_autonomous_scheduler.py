@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from omega.autonomous_core import AutonomousCore
-from tools.iao_autonomous_worker import schedule_due_tasks
+from omega.autonomous_scheduler import schedule_due_tasks
 
 
 def test_scheduler_creates_initial_read_only_tasks(tmp_path):
@@ -93,3 +93,34 @@ def test_core_rejects_naive_created_at(tmp_path):
         assert str(exc) == "INVALID_CREATED_AT"
     else:
         raise AssertionError("Naive created_at unexpectedly accepted")
+
+
+
+def test_scheduler_intervals_are_configurable_and_validated():
+    from omega.autonomous_scheduler import load_schedule_intervals
+
+    values = load_schedule_intervals({
+        "IAO_AUTONOMOUS_SELF_CHECK_INTERVAL_SECONDS": "120",
+        "IAO_AUTONOMOUS_CAPABILITY_SCAN_INTERVAL_SECONDS": "600",
+        "IAO_AUTONOMOUS_IMPROVEMENT_PLAN_INTERVAL_SECONDS": "1800",
+    })
+    assert values == {
+        "self_check": 120,
+        "capability_scan": 600,
+        "improvement_plan": 1800,
+    }
+
+
+def test_scheduler_rejects_unsafe_or_invalid_interval_overrides():
+    from omega.autonomous_scheduler import load_schedule_intervals
+
+    import pytest
+
+    with pytest.raises(ValueError, match="INVALID_SCHEDULE_INTERVAL"):
+        load_schedule_intervals({
+            "IAO_AUTONOMOUS_SELF_CHECK_INTERVAL_SECONDS": "1",
+        })
+    with pytest.raises(ValueError, match="INVALID_SCHEDULE_INTERVAL"):
+        load_schedule_intervals({
+            "IAO_AUTONOMOUS_CAPABILITY_SCAN_INTERVAL_SECONDS": "not-an-int",
+        })
