@@ -92,7 +92,7 @@ class AutonomousKernel:
                 daemon=True,
             )
             self.thread.start()
-            if self.evolution_engine is not None:
+            if self.evolution_engine is not None or self.evolution_factory is not None:
                 self._start_evolution()
             self.started = True
             return self.status()
