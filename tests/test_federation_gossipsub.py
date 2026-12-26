@@ -93,7 +93,8 @@ def test_signed_peer_record_gossip_round_trips_native_endpoint_advertisements():
     assert entries[0]["record"]["native_endpoints"][0]["transport"] == "http"
     candidates = extract_native_endpoint_candidates(entries)
     assert len(candidates) == 1
-    assert candidates[0]["peer_id"] == entries[0]["record"]["libp2p_peer_id"]
+    assert candidates[0]["peer_id"] == entries[0]["record"]["node_id"]
+    assert candidates[0]["libp2p_peer_id"] == entries[0]["record"]["libp2p_peer_id"]
     assert candidates[0]["source"] == "ed25519-signed-dht-record-gossip"
     assert len(candidates[0]["endpoints"]) == 2
 
