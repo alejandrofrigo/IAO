@@ -1200,7 +1200,11 @@ fn build_swarm(
                 dht,
                 relay_client,
                 #[cfg(feature = "server-node")]
-                relay_server: Toggle::from(\n                    relay_hop_opt_in().then(|| {\n                        relay::Behaviour::new(local_peer_id, relay::Config::default())\n                    }),\n                ),
+                relay_server: Toggle::from(
+                    relay_hop_opt_in().then(|| {
+                        relay::Behaviour::new(local_peer_id, relay::Config::default())
+                    }),
+                ),
                 autonat: autonat::Behaviour::new(local_peer_id, Default::default()),
                 dcutr: dcutr::Behaviour::new(local_peer_id),
                 edge: request_response::Behaviour::with_codec(
