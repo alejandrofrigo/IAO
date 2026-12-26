@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
+from pathlib import Path
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
@@ -92,3 +94,86 @@ def verify_cycle_attestation(
     except (ValueError, TypeError, InvalidSignature) as exc:
         raise ValueError("FEDERATION_CYCLE_ATTESTATION_SIGNATURE_INVALID") from exc
     return body
+
+
+def persist_cycle_evidence(report: dict[str, Any], state_dir: str | Path) -> dict[str, Any]:
+    """Archive each cycle report immutably and index its verified signature.
+
+    The latest federation-report.json remains a convenient snapshot; this archive
+    preserves every cycle so later reports cannot erase earlier signed evidence.
+    """
+    if not isinstance(report, dict):
+        raise ValueError("FEDERATION_CYCLE_ARCHIVE_REPORT_INVALID")
+    cycle = report.get("cycle")
+    cycle_id = cycle.get("cycle_id") if isinstance(cycle, dict) else None
+    if not isinstance(cycle_id, str) or not cycle_id:
+        raise ValueError("FEDERATION_CYCLE_ARCHIVE_CYCLE_ID_MISSING")
+    root = Path(state_dir) / "federation" / "libp2p"
+    archive = root / "cycles"
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    archive.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if root.is_symlink() or archive.is_symlink():
+        raise ValueError("FEDERATION_CYCLE_ARCHIVE_PATH_SYMLINK")
+    filename = hashlib.sha256(cycle_id.encode("utf-8")).hexdigest() + ".json"
+    report_path = archive / filename
+    encoded_report = _canonical(report) + b"\\n"
+    if report_path.exists():
+        if report_path.is_symlink() or report_path.read_bytes() != encoded_report:
+            raise ValueError("FEDERATION_CYCLE_ARCHIVE_ID_CONFLICT")
+    else:
+        temporary = report_path.with_suffix(".tmp")
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(encoded_report)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, report_path)
+            os.chmod(report_path, 0o600)
+        finally:
+            if temporary.exists():
+                temporary.unlink()
+    attestation = report.get("cycle_attestation")
+    if not isinstance(attestation, dict):
+        return {"status": "ARCHIVED_UNSIGNED", "report_file": str(report_path)}
+    verified = verify_cycle_attestation(
+        report, attestation, expected_peer_id=attestation.get("peer_id"),
+    )
+    index_path = archive / "cycle-attestations.jsonl"
+    record = {
+        "schema": SCHEMA,
+        "cycle_id": cycle_id,
+        "report_file": filename,
+        "report_sha256": verified["report_sha256"],
+        "attestation": attestation,
+    }
+    encoded_record = _canonical(record) + b"\\n"
+    if index_path.exists():
+        if index_path.is_symlink():
+            raise ValueError("FEDERATION_CYCLE_ATTESTATION_INDEX_SYMLINK")
+        with index_path.open("rb") as stream:
+            for line in stream:
+                try:
+                    existing = json.loads(line)
+                except (ValueError, UnicodeDecodeError):
+                    continue
+                if isinstance(existing, dict) and existing.get("cycle_id") == cycle_id:
+                    if line.rstrip(b"\\r\\n") != encoded_record.rstrip(b"\\r\\n"):
+                        raise ValueError("FEDERATION_CYCLE_ATTESTATION_INDEX_CONFLICT")
+                    return {
+                        "status": "ARCHIVED_AND_ATTESTED",
+                        "report_file": str(report_path),
+                        "attestation_index": str(index_path),
+                    }
+    descriptor = os.open(index_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.write(descriptor, encoded_record)
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    os.chmod(index_path, 0o600)
+    return {
+        "status": "ARCHIVED_AND_ATTESTED",
+        "report_file": str(report_path),
+        "attestation_index": str(index_path),
+    }
