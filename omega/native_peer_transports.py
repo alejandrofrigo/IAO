@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import queue
 import secrets
-import socket
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -75,15 +74,18 @@ class _SignedAdapter:
         remote = await self._receive(channel)
         if expected_peer_id is None:
             raise ValueError("NATIVE_INTEROP_EXPECTED_PEER_ID_REQUIRED")
-        identity = verify_fn(
-            remote, expected_peer_id=expected_peer_id, expected_challenge=nonce,
-        )
+        identity = verify_fn(remote, expected_challenge=nonce)
+        if expected_peer_id not in {
+            identity.get("libp2p_peer_id"), identity.get("node_id"),
+        }:
+            raise ValueError("NATIVE_PEER_IDENTITY_MISMATCH")
         return {
             "authenticated": True,
             "peer_id": expected_peer_id,
             "public_key": identity["public_key"],
             "identity": identity,
-            "federation_consent_verified": identity.get("consent") is True,
+            "handshake_consent_verified": identity.get("consent") is True,
+            "federation_consent_verified": False,
         }
 
     async def exchange(self, channel: Any, message: dict[str, Any]) -> dict[str, Any]:
@@ -260,8 +262,17 @@ class MQTTPeerTransportAdapter(_SignedAdapter):
             except queue.Full:
                 pass
         client.on_message = on_message
+        connected = threading.Event()
+        client.on_connect = lambda *_args: connected.set()
         await trio.to_thread.run_sync(partial(client.connect, parsed.hostname, port, 30))
         client.loop_start()
+        is_connected = await trio.to_thread.run_sync(
+            partial(connected.wait, min(float(endpoint.get("timeout_seconds", DEFAULT_TIMEOUT)), 30.0))
+        )
+        if not is_connected:
+            client.loop_stop()
+            client.disconnect()
+            raise TimeoutError("MQTT_BROKER_CONNECT_TIMEOUT")
         result = await trio.to_thread.run_sync(
             partial(client.subscribe, response_topic, qos=1)
         )
