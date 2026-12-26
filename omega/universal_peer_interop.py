@@ -209,3 +209,111 @@ async def communicate_with_peer(
         "member": False,
         "results": attempts,
     }
+
+
+class Libp2pInteropAdapter:
+    """Native libp2p implementation of the generic transport adapter contract."""
+
+    transport_id = "libp2p"
+
+    def __init__(self, host: Any, signing_key: Any, format_registry: Any):
+        self.host = host
+        self.signing_key = signing_key
+        self.format_registry = format_registry
+
+    def supports(self, endpoint: dict[str, Any]) -> bool:
+        return endpoint.get("transport") == self.transport_id and endpoint.get("peer_handle") is not None
+
+    async def connect(self, endpoint: dict[str, Any]) -> Any:
+        from omega.interoperability import INTEROP_PROTOCOL_ID
+        return await self.host.new_stream(
+            endpoint["peer_handle"], [INTEROP_PROTOCOL_ID]
+        )
+
+    async def authenticate(
+        self, channel: Any, *, expected_peer_id: str | None
+    ) -> dict[str, Any]:
+        import secrets
+        from omega.interoperability import _hello
+        from omega.libp2p_federation import (
+            _peer_text, _read_frame, _verify_document, _write_frame,
+        )
+        local_peer = _peer_text(self.host.get_id())
+        remote_peer = _peer_text(channel.muxed_conn.peer_id)
+        if expected_peer_id is not None and remote_peer != expected_peer_id:
+            raise ValueError("PEER_DIALED_ID_MISMATCH")
+        nonce = secrets.token_hex(32)
+        await _write_frame(channel, _hello(
+            self.signing_key, local_peer, ["interop.negotiate"], nonce,
+            consent=True,
+        ))
+        remote_hello = await _read_frame(channel)
+        identity = _verify_document(
+            remote_hello, expected_peer_id=remote_peer,
+            expected_challenge=nonce,
+        )
+        return {
+            "authenticated": True,
+            "peer_id": remote_peer,
+            "public_key": identity["public_key"],
+            "identity": identity,
+            "federation_consent_verified": identity.get("consent") is True,
+        }
+
+    async def exchange(self, channel: Any, message: dict[str, Any]) -> dict[str, Any]:
+        from omega.interoperability import (
+            _signed_manifest, _verify_signed_manifest,
+            build_capability_manifest, negotiate_capabilities,
+        )
+        from omega.libp2p_federation import (
+            _peer_text, _read_frame, _write_frame,
+        )
+        remote_peer = _peer_text(channel.muxed_conn.peer_id)
+        local_peer = _peer_text(self.host.get_id())
+        remote_identity = getattr(channel, "_iaogpt_remote_identity", None)
+        if remote_identity is None:
+            # Channel implementations need not permit dynamic attributes; the
+            # identity is revalidated by the signed manifest's pinned key.
+            remote_identity = message.get("_authenticated_identity")
+        if not isinstance(remote_identity, dict):
+            raise ValueError("PEER_AUTHENTICATED_IDENTITY_MISSING")
+        local_manifest = build_capability_manifest(self.format_registry)
+        await _write_frame(channel, _signed_manifest(
+            self.signing_key, sender_peer_id=local_peer,
+            recipient_peer_id=remote_peer, manifest=local_manifest,
+        ))
+        response = await _read_frame(channel)
+        remote_manifest = _verify_signed_manifest(
+            response, remote_identity["public_key"],
+            expected_sender=remote_peer, expected_recipient=local_peer,
+        )
+        if remote_manifest.get("schema") != "IAOGPT_INTEROP_NEGOTIATION_V1":
+            raise ValueError("INTEROP_NEGOTIATION_SCHEMA_INVALID")
+        agreed = negotiate_capabilities(
+            local_manifest, remote_manifest.get("local", {})
+        )
+        if agreed != remote_manifest.get("agreed"):
+            raise ValueError("INTEROP_NEGOTIATION_RESULT_MISMATCH")
+        return {
+            "type": "iaogpt.interop.negotiated",
+            "agreed": agreed,
+            "remote_manifest": remote_manifest.get("local", {}),
+        }
+
+    async def close(self, channel: Any) -> None:
+        await channel.close()
+
+
+def register_libp2p_transport_adapter(
+    registry: PeerTransportRegistry,
+    *,
+    host: Any,
+    signing_key: Any,
+    format_registry: Any,
+    priority: int = 10,
+) -> None:
+    """Install the existing authenticated libp2p interop as one native driver."""
+    registry.register(
+        Libp2pInteropAdapter(host, signing_key, format_registry),
+        priority=priority,
+    )
