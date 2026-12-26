@@ -17,6 +17,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from omega.federation_identity import load_or_create_key, public_identity  # noqa: E402
+from omega.operator_control_identity import (  # noqa: E402
+    load_or_create_operator_control_key, operator_control_identity,
+)
 from omega.sovereign_peer_cycle import SovereignPeerLedger, identity as sovereign_identity  # noqa: E402
 from omega.sovereign_libp2p_transport import (  # noqa: E402
     SOVEREIGN_PROTOCOL_ID, register_sovereign_protocol,
@@ -362,6 +365,18 @@ async def _run():
         identity_path, create_identity_from_seed, load_identity, save_identity,
     )
     app_key = load_or_create_key(state_root / "federation-node-ed25519.key")
+    operator_control_key = None
+    local_operator_control_identity = None
+    operator_control_key_error = None
+    if CONSENT:
+        try:
+            operator_control_key = load_or_create_operator_control_key(state_root)
+            local_operator_control_identity = operator_control_identity(operator_control_key)
+        except (OSError, RuntimeError, ValueError) as operator_key_error:
+            # Optional operator proof setup must not interrupt discovery or P2P cycles.
+            operator_control_key = None
+            local_operator_control_identity = None
+            operator_control_key_error = type(operator_key_error).__name__
     encryption_key = load_or_create_encryption_key(
         state_root / "federation-node-x25519.key",
     )
@@ -2098,6 +2113,9 @@ async def _run():
                     ),
                     replication_journal_db_path=replication_journal.path,
                     persistent_peer_registry_path=p2p_state / "independent-peers.json",
+                    source_loss_proof_inbox_path=(
+                        state_root / "federation" / "source-loss-proof-inbox"
+                    ),
                     connected_peer_ids=connected_peer_ids,
                     cycle_timestamp=int(time.time()),
                 )
@@ -2125,6 +2143,16 @@ async def _run():
                             "accredited_peer_ids": cycle_evidence["accredited_independent_peer_ids"],
                             "required_minimum": cycle_evidence["minimum_independent_peers_per_cycle"],
                             "distinct_admitted_node_identities": cycle_evidence["gates"]["independent_peer_quorum"]["distinct_admitted_node_identities"],
+                            "operator_control_status": cycle_evidence["gates"]["independent_operator_control"]["status"],
+                            "verified_operator_control_keys": cycle_evidence["gates"]["independent_operator_control"]["verified_operator_control_keys"],
+                            "verified_source_loss_proofs": cycle_evidence["verified_source_loss_proof_count"],
+                            "operator_identity_scope": cycle_evidence["operator_control_identity_scope"],
+                            "local_operator_control_key_ready": local_operator_control_identity is not None,
+                            "local_operator_control_key_error": operator_control_key_error,
+                            "local_operator_control_key_id": (
+                                local_operator_control_identity["operator_id"]
+                                if local_operator_control_identity is not None else None
+                            ),
                             "reason": cycle_evidence["gates"]["independent_peer_quorum"]["reason"],
                         },
                         "successful": cycle_evidence["gates"]["independent_peer_quorum"]["status"] == "PASS",

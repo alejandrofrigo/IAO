@@ -19,6 +19,7 @@ MAX_PROOF_BYTES = 1_000_000
 
 def verify_source_loss_proof_inbox(
     inbox: str | Path, *, max_documents: int = MAX_PROOFS_PER_CYCLE,
+    now: int | None = None,
 ) -> dict[str, Any]:
     if (isinstance(max_documents, bool) or not isinstance(max_documents, int)
             or not 1 <= max_documents <= MAX_PROOFS_PER_CYCLE):
@@ -52,7 +53,7 @@ def verify_source_loss_proof_inbox(
                 raise ValueError("PROOF_FILE_TOO_LARGE")
             raw = path.read_bytes()
             document = json.loads(raw)
-            result = verify_document(document)
+            result = verify_document(document, now=now)
             proof_id = hashlib.sha256(raw).hexdigest()
             verified += 1
             entry.update({
@@ -60,6 +61,11 @@ def verify_source_loss_proof_inbox(
                 "proof_id": proof_id,
                 "source_peer_id": result["source_peer_id"],
                 "replica_peer_id": result["replica_peer_id"],
+                "source_peer_public_key": result["source_peer_public_key"],
+                "replica_peer_public_key": result["replica_peer_public_key"],
+                "source_operator_control_key_id": result["source_operator_control_key_id"],
+                "replica_operator_control_key_id": result["replica_operator_control_key_id"],
+                "operator_identity_scope": result["operator_identity_scope"],
                 "manifest_id": result["manifest_id"],
                 "recovered_plaintext_sha256": result["recovered_plaintext_sha256"],
             })
