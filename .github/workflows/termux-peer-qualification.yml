@@ -1,7 +1,7 @@
 name: IAOGPT Termux federation peer qualification
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     paths:
       - "tools/install_iaogpt_peer_termux.sh"
       - "tools/iao_peer_runtime.py"
