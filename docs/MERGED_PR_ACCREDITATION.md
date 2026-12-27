@@ -1,6 +1,6 @@
 # IAOGPT merged pull-request accreditation
 
-The recurring audit covers PR numbers 200 through 377, inclusive. It queries
+The recurring audit covers PR numbers 200 through 379, inclusive. It queries
 GitHub for each number and includes only PRs with a non-null merged_at value.
 
 ## What the auditor proves
