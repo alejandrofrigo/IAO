@@ -42,6 +42,8 @@ def test_peer_release_workflow_expands_github_commit_and_token_expressions():
 def test_termux_bootstrap_requires_local_consent_and_verifies_source_archive():
     source = (ROOT / "tools" / "install_iaogpt_peer_termux.sh").read_text(encoding="utf-8")
     assert "Authorize this device" in source
+    assert "TERMUX_ANDROID_AARCH64_REQUIRED" in source
+    assert "uname -m" in source
     assert "LOCAL_NETWORK_CONSENT_NOT_GRANTED" in source
     assert "IAOGPT_SOURCE_SHA256_MISMATCH" in source
     assert "iaogpt-peer-portable.zip" in source
