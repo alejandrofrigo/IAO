@@ -59,7 +59,7 @@ jobs:
           cd dist
           sha256sum iaogpt-peer-portable.zip > iaogpt-peer-portable.zip.sha256
           DIGEST="$(cut -d ' ' -f1 iaogpt-peer-portable.zip.sha256)"
-          VERSION="peer-\${GITHUB_SHA}"
+          VERSION="peer-${GITHUB_SHA}"
           printf '{"schema":"IAOGPT_PEER_PACKAGE_MANIFEST_V1","version":"%s","commit":"%s","sha256":"%s","asset":"iaogpt-peer-portable.zip","repository":"%s"}\n' "$VERSION" "$GITHUB_SHA" "$DIGEST" "$GITHUB_REPOSITORY" > iaogpt-peer-manifest.json
           test -s iaogpt-peer-portable.zip
           test -s iaogpt-peer-portable.zip.sha256
@@ -113,8 +113,8 @@ jobs:
           sha256sum iaogpt-peer-portable.zip > iaogpt-peer-portable.zip.sha256
           sha256sum iaogpt-edge-node-windows-x86_64.exe > iaogpt-edge-node-windows-x86_64.exe.sha256
           DIGEST="$(cut -d ' ' -f1 iaogpt-peer-portable.zip.sha256)"
-          COMMIT="\${GITHUB_SHA}"
-          VERSION="peer-\${GITHUB_SHA}"
+          COMMIT="${GITHUB_SHA}"
+          VERSION="peer-${GITHUB_SHA}"
           printf '{"schema":"IAOGPT_PEER_PACKAGE_MANIFEST_V1","version":"%s","commit":"%s","sha256":"%s","asset":"iaogpt-peer-portable.zip","repository":"%s"}\n' "$VERSION" "$COMMIT" "$DIGEST" "$GITHUB_REPOSITORY" > iaogpt-peer-manifest.json
           cp ../tools/install_iaogpt_peer_windows.ps1 .
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -128,8 +128,8 @@ jobs:
           subject-path: dist/iaogpt-edge-node-windows-x86_64.exe
       - name: Publish immutable release assets
         env:
-          GH_TOKEN: \${{ github.token }}
-          VERSION: \${{ steps.package.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
         run: |
           if ! gh release view "$VERSION" >/dev/null 2>&1; then
             gh release create "$VERSION" \
