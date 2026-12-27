@@ -4,6 +4,7 @@ const encoder = new TextEncoder();
 const statusEl = document.querySelector("#status");
 const acceptButton = document.querySelector("#accept");
 const declineButton = document.querySelector("#decline");
+const continueChat = document.querySelector("#continue-chat");
 const canonical = value => {
   if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
   if (value && typeof value === "object") return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
@@ -80,6 +81,7 @@ acceptButton.addEventListener("click", async () => {
     statusEl.textContent = "AUTORIZACIÓN LOCAL FIRMADA.\nPeer candidato: " + record.body.subjectPeerId +
       "\nAlcance: BASIC / federation.message\nMembresía federativa: PENDIENTE DE HANDSHAKE BILATERAL\nLa clave privada permanece en IndexedDB y no se exporta.";
     acceptButton.textContent = "Autorización guardada";
+    if (continueChat) continueChat.hidden = false;
   } catch (error) {
     statusEl.textContent = "No se pudo registrar la invitación: " + (error?.message || String(error));
     acceptButton.disabled = false;
