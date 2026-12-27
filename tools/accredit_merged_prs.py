@@ -56,21 +56,94 @@ def paged(path):
             return result
         page += 1
 
-def classify(check_runs, statuses):
-    conclusions = [c.get("conclusion") for c in check_runs]
-    states = [s.get("state") for s in statuses]
-    if any(x in ("failure", "cancelled", "timed_out", "action_required", "error") for x in conclusions):
-        return "FAILED"
-    if any(x in ("failure", "error") for x in states):
-        return "FAILED"
-    if any(c.get("status") != "completed" for c in check_runs) or "pending" in states:
-        return "PENDING"
-    if not check_runs and not statuses:
-        return "NO_CHECK_EVIDENCE"
-    if all(x == "success" for x in conclusions) and all(x == "success" for x in states):
-        return "PASS"
-    return "INCOMPLETE_OR_NON_SUCCESS"
+def _parse_timestamp(value):
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
+def _before_merge(value, merged_at):
+    observed = _parse_timestamp(value)
+    merged = _parse_timestamp(merged_at)
+    return observed is not None and merged is not None and observed <= merged
+
+def classify(check_runs, statuses, merged_at):
+    # Only evidence that existed by the merge timestamp can accredit the PR.
+    eligible_checks = [
+        c for c in check_runs
+        if _before_merge(c.get("completed_at") or c.get("started_at"), merged_at)
+    ]
+    # Cloudflare, Vercel and other GitHub Apps are recorded separately; they
+    # are not IAOGPT's internal test suite and must not block code accreditation.
+    internal_checks = [
+        c for c in eligible_checks
+        if (c.get("app") or {}).get("slug") == "github-actions"
+    ]
+    latest_by_name = {}
+    cancelled_names = set()
+    for check in sorted(
+        internal_checks,
+        key=lambda c: c.get("completed_at") or c.get("started_at") or "",
+        reverse=True,
+    ):
+        name = str(check.get("name") or "UNKNOWN_CHECK")
+        if check.get("conclusion") == "cancelled":
+            cancelled_names.add(name)
+            continue
+        latest_by_name.setdefault(name, check)
+
+    failed = False
+    pending = False
+    incomplete = False
+    successful_checks = 0
+    for check in latest_by_name.values():
+        if check.get("status") != "completed":
+            pending = True
+            continue
+        conclusion = check.get("conclusion")
+        if conclusion in ("failure", "timed_out", "action_required", "error"):
+            failed = True
+        elif conclusion == "success":
+            successful_checks += 1
+        elif conclusion in ("skipped", "neutral"):
+            incomplete = True
+        else:
+            pending = True
+
+    external_contexts = {"vercel", "cloudflare", "workers"}
+    latest_status_by_context = {}
+    for status in sorted(
+        (s for s in statuses if _before_merge(s.get("created_at"), merged_at)),
+        key=lambda s: s.get("created_at") or "",
+        reverse=True,
+    ):
+        context = str(status.get("context") or "").strip()
+        if context.lower() in external_contexts:
+            continue
+        latest_status_by_context.setdefault(context, status)
+
+    for status in latest_status_by_context.values():
+        state = status.get("state")
+        if state in ("failure", "error"):
+            failed = True
+        elif state == "pending":
+            pending = True
+        elif state == "success":
+            successful_checks += 1
+        else:
+            incomplete = True
+
+    if failed:
+        return "FAILED"
+    if pending:
+        return "PENDING"
+    if successful_checks == 0:
+        return "INCOMPLETE_OR_NON_SUCCESS" if incomplete or cancelled_names else "NO_CHECK_EVIDENCE"
+    if incomplete:
+        return "INCOMPLETE_OR_NON_SUCCESS"
+    return "PASS"
 def main():
     if START < 1 or END < START or END - START > 500:
         raise SystemExit("Invalid PR range")
@@ -92,7 +165,7 @@ def main():
         status_payload = api(f"commits/{head_sha}/status") or {}
         checks = checks_payload.get("check_runs", [])
         statuses = status_payload.get("statuses", [])
-        result = classify(checks, statuses)
+        result = classify(checks, statuses, pr.get("merged_at"))
         records.append({
             "number": number, "title": pr.get("title"), "state": "MERGED",
             "merged_at": pr.get("merged_at"), "url": pr.get("html_url"),
@@ -101,9 +174,32 @@ def main():
             "changed_files": [f.get("filename") for f in files],
             "check_evidence": {
                 "result": result, "check_run_count": len(checks),
+                "pre_merge_check_run_count": sum(
+                    _before_merge(c.get("completed_at") or c.get("started_at"), pr.get("merged_at"))
+                    for c in checks
+                ),
+                "internal_check_run_count": sum(
+                    _before_merge(c.get("completed_at") or c.get("started_at"), pr.get("merged_at"))
+                    and (c.get("app") or {}).get("slug") == "github-actions"
+                    for c in checks
+                ),
+                "external_check_run_count": sum(
+                    _before_merge(c.get("completed_at") or c.get("started_at"), pr.get("merged_at"))
+                    and (c.get("app") or {}).get("slug") != "github-actions"
+                    for c in checks
+                ),
                 "status_context_count": len(statuses), "tested_commit": head_sha,
-                "checks": [{"name": c.get("name"), "status": c.get("status"), "conclusion": c.get("conclusion"), "url": c.get("html_url")} for c in checks],
-                "statuses": [{"context": s.get("context"), "state": s.get("state"), "url": s.get("target_url")} for s in statuses],
+                "checks": [{
+                    "name": c.get("name"), "status": c.get("status"),
+                    "conclusion": c.get("conclusion"), "app": (c.get("app") or {}).get("slug"),
+                    "started_at": c.get("started_at"), "completed_at": c.get("completed_at"),
+                    "check_suite_id": (c.get("check_suite") or {}).get("id"),
+                    "url": c.get("html_url")
+                } for c in checks],
+                "statuses": [{
+                    "context": s.get("context"), "state": s.get("state"),
+                    "created_at": s.get("created_at"), "url": s.get("target_url")
+                } for s in statuses],
             },
             "code_integration": "MERGED_INTO_RECORDED_BASE",
             "runtime_accreditation": "NOT_ASSESSED_BY_MERGE_OR_CI",
