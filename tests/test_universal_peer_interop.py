@@ -24,6 +24,7 @@ class FakeAdapter:
     async def authenticate(self, channel, *, expected_peer_id):
         return {
             "authenticated": self.succeeds,
+            "key_binding_verified": self.succeeds,
             "peer_id": self.peer_id,
             "federation_consent_verified": False,
         }
