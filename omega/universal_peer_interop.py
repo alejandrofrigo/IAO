@@ -115,8 +115,9 @@ async def communicate_with_peer(
     local_consent: bool = False,
     max_attempts: int = 16,
     timeout_seconds: int = 10,
+    attempt_all_transports: bool = False,
 ) -> dict[str, Any]:
-    """Try every applicable installed adapter until an authenticated exchange.
+    """Try applicable installed adapters; optionally verify every transport.
 
     The initial exchange must be a non-sensitive protocol hello/negotiation.
     Application operations require their own capability consent. Success here
@@ -153,7 +154,11 @@ async def communicate_with_peer(
     ):
         raise ValueError("PEER_COMMUNICATION_LIMIT_INVALID")
 
+    if not isinstance(attempt_all_transports, bool):
+        raise ValueError("PEER_ATTEMPT_ALL_TRANSPORTS_INVALID")
+
     attempts = []
+    first_success = None
     for endpoint in endpoints:
         for registration in registry.adapters_for(endpoint):
             if len(attempts) >= max_attempts:
@@ -210,23 +215,27 @@ async def communicate_with_peer(
                     "nonce_challenge_verified": False,
                     "membership_lease_persisted": False,
                 })
-                return {
-                    "status": "AUTHENTICATED_EXCHANGE_VERIFIED",
-                    "peer_id": identity["peer_id"],
-                    "transport": registration.transport_id,
-                    "response": response,
-                    "attempted": len(attempts),
-                    "authenticated": True,
-                    "application_message_sent": False,
-                    "member": False,
-                    "local_membership_consent": local_consent,
-                    "negotiation_allowed_without_membership_consent": True,
-                    "accreditation": accreditation,
-                    "federation_consent_verified": (
-                        identity.get("federation_consent_verified") is True
-                    ),
-                    "results": attempts,
-                }
+                if first_success is None:
+                    first_success = {
+                        "status": "AUTHENTICATED_EXCHANGE_VERIFIED",
+                        "peer_id": identity["peer_id"],
+                        "transport": registration.transport_id,
+                        "response": response,
+                        "authenticated": True,
+                        "member": False,
+                        "local_membership_consent": local_consent,
+                        "negotiation_allowed_without_membership_consent": True,
+                        "accreditation": accreditation,
+                        "federation_consent_verified": (
+                            identity.get("federation_consent_verified") is True
+                        ),
+                    }
+                if not attempt_all_transports:
+                    first_success["attempted"] = len(attempts)
+                    first_success["application_message_sent"] = False
+                    first_success["results"] = attempts
+                    first_success["successful_transports"] = [registration.transport_id]
+                    return first_success
             except Exception as exc:
                 attempts.append({
                     "transport": registration.transport_id,
@@ -244,6 +253,19 @@ async def communicate_with_peer(
         if len(attempts) >= max_attempts:
             break
 
+    if first_success is not None:
+        first_success.update({
+            "attempted": len(attempts),
+            "application_message_sent": False,
+            "results": attempts,
+            "successful_transports": sorted({
+                item["transport"] for item in attempts
+                if item.get("status") == "AUTHENTICATED_EXCHANGE_VERIFIED"
+            }),
+            "transport_attempts": len(attempts),
+        })
+        return first_success
+
     return {
         "status": "NO_AUTHENTICATED_TRANSPORT_EXCHANGE",
         "attempted": len(attempts),
@@ -251,6 +273,8 @@ async def communicate_with_peer(
         "application_message_sent": False,
         "member": False,
         "results": attempts,
+        "successful_transports": [],
+        "transport_attempts": len(attempts),
     }
 
 
