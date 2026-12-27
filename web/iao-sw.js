@@ -1,6 +1,7 @@
 "use strict";
 const CACHE = "iaogpt-shell-v1";
-const SHELL = ["./", "./index.html", "./api-config.js", "./device-authority.js", "./operator-identity.js", "./hostless-node.js", "./federation-invitation.html", "./federation-invitation.js"];
+const SHELL = ["./", "./index.html", "./api-config.js", "./device-authority.js", "./operator-identity.js", "./hostless-node.js", "./federation-invitation.html", "./federation-invitation.js",
+  "./federation-invitation-prompt.js"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
 });
