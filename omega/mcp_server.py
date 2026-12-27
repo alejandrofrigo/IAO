@@ -20,7 +20,10 @@ MAX_REQUEST_BYTES = 64 * 1024
 TOOLS = [
     {
         "name": "iao.health.live",
-        "description": "Return the liveness state of this IAOGPT API process. This does not imply production readiness or peer connectivity.",
+        "description": (
+            "Return IAOGPT API liveness; this does not imply production readiness "
+            "or peer connectivity."
+        ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         "annotations": {
             "readOnlyHint": True,
@@ -54,7 +57,10 @@ def _tool_result(name: str, arguments: Any) -> dict[str, Any]:
     if not isinstance(arguments, dict) or arguments:
         raise ValueError("INVALID_TOOL_ARGUMENTS")
     payload = {"status": "live", "service": "iaogpt-api", "readiness": "not_asserted"}
-    return {"content": [{"type": "text", "text": json.dumps(payload, sort_keys=True)}], "isError": False}
+    return {
+        "content": [{"type": "text", "text": json.dumps(payload, sort_keys=True)}],
+        "isError": False,
+    }
 
 
 @router.post("/mcp")
@@ -94,12 +100,19 @@ async def mcp_streamable_http(request: Request):
 
     if method == "initialize":
         requested = params.get("protocolVersion")
-        version = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else SUPPORTED_PROTOCOL_VERSIONS[0]
+        version = (
+            requested
+            if requested in SUPPORTED_PROTOCOL_VERSIONS
+            else SUPPORTED_PROTOCOL_VERSIONS[0]
+        )
         return _result(request_id, {
             "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": SERVER_INFO,
-            "instructions": "IAOGPT exposes read-only liveness inspection only. Liveness is not production readiness.",
+            "instructions": (
+                "IAOGPT exposes read-only liveness inspection only. "
+                "Liveness is not production readiness."
+            ),
         })
     if method == "ping":
         return _result(request_id, {})
