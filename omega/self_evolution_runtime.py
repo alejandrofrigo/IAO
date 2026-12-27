@@ -141,10 +141,11 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
                     actions.append(EvolutionAction("peer_promotion_check",{"repair_id":repair_id}))
             except Exception:
                 continue
-        actions.append(EvolutionAction("github_auto_merge_scan",{}))
         if state.get("local_release_recovery",{}).get("status")=="RECOVERY_DEGRADED":
             actions.append(EvolutionAction("peer_recovery_check",{}))
-        return actions[:16]
+        actions = actions[:15]
+        actions.append(EvolutionAction("github_auto_merge_scan",{}))
+        return actions
     def self_check(payload): return {"observed":observe(),"scope":str(payload.get("scope","full"))[:80]}
     def capability_scan(_payload):
         s=observe()
