@@ -127,6 +127,7 @@ def test_scheduler_rejects_unsafe_or_invalid_interval_overrides():
 
 
 def test_peer_research_schedule_requires_explicit_opt_in_and_hourly_floor():
+    from omega.autonomous_scheduler import load_schedule_intervals
     env = {
         "IAO_OPENAI_AUTONOMOUS_PEER_RESEARCH": "true",
         "OPENAI_ENABLE_WEB_SEARCH": "true",
@@ -139,6 +140,7 @@ def test_peer_research_schedule_requires_explicit_opt_in_and_hourly_floor():
 
 
 def test_peer_research_schedule_rejects_high_frequency_calls():
+    from omega.autonomous_scheduler import load_schedule_intervals
     env = {
         "IAO_OPENAI_AUTONOMOUS_PEER_RESEARCH": "true",
         "OPENAI_ENABLE_WEB_SEARCH": "true",
