@@ -43,6 +43,9 @@ def test_external_only_evidence_is_not_internal_ci_evidence():
 def test_skipped_only_internal_checks_are_incomplete_not_pass():
     assert classify([gh(conclusion="skipped")], [], MERGED_AT) == "INCOMPLETE_OR_NON_SUCCESS"
 
+def test_skipped_optional_job_does_not_override_successful_tests():
+    assert classify([gh("tests"), gh("deploy", "skipped")], [], MERGED_AT) == "PASS"
+
 def test_internal_legacy_status_failure_blocks_accreditation():
     status = {"context": "internal-contract", "state": "failure",
               "created_at": "2026-12-27T01:00:00Z"}
