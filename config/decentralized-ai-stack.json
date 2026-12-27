@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-26",
+  "updated_at": "2026-12-27",
   "project": "IAOGPT",
   "permanent_principles": [
     "decentralized",
@@ -106,8 +106,21 @@
       "live_external_verified": false,
       "evidence": [
         "mobile/rust/edge-core/src/shard_store.rs",
-        "omega/dht_record_store.py"
-      ]
+        "omega/dht_record_store.py",
+        "docs/IAOGPT_SEVEN_PENDING_CAPABILITIES_AUDIT.md"
+      ],
+      "internal_accreditation": {
+        "scheme": "IAOGPT-INT-BASELINE-1",
+        "status": "accredited",
+        "scope": "Functional component baseline accepted for continued IAOGPT integration; external-standard full conformance and live independent operation are not asserted.",
+        "evidence": [
+          "mobile/rust/edge-core/src/shard_store.rs",
+          "omega/dht_record_store.py",
+          "docs/IAOGPT_SEVEN_PENDING_CAPABILITIES_AUDIT.md"
+        ],
+        "level": "INTERNAL_FUNCTIONAL_BASELINE",
+        "certificate_id": "IAOGPT-INT-2026-001"
+      }
     },
     {
       "id": "encrypted_replication_and_signed_receipts",
@@ -129,8 +142,22 @@
       "centralized_dependency_required": false,
       "live_external_verified": false,
       "evidence": [
-        "omega/agent_bridge.py"
-      ]
+        "omega/agent_bridge.py",
+        "tests/test_agent_bridge.py",
+        "docs/IAOGPT_SEVEN_PENDING_CAPABILITIES_AUDIT.md"
+      ],
+      "internal_accreditation": {
+        "scheme": "IAOGPT-INT-BASELINE-1",
+        "status": "accredited",
+        "scope": "Functional component baseline accepted for continued IAOGPT integration; external-standard full conformance and live independent operation are not asserted.",
+        "evidence": [
+          "omega/agent_bridge.py",
+          "tests/test_agent_bridge.py",
+          "docs/IAOGPT_SEVEN_PENDING_CAPABILITIES_AUDIT.md"
+        ],
+        "level": "INTERNAL_FUNCTIONAL_BASELINE",
+        "certificate_id": "IAOGPT-INT-2026-001"
+      }
     },
     {
       "id": "mcp_tool_interoperability",
@@ -143,7 +170,19 @@
         "omega/mcp_server.py",
         "apps/api/main.py",
         "tests/test_mcp_server.py"
-      ]
+      ],
+      "internal_accreditation": {
+        "scheme": "IAOGPT-INT-BASELINE-1",
+        "status": "accredited",
+        "scope": "Functional component baseline accepted for continued IAOGPT integration; external-standard full conformance and live independent operation are not asserted.",
+        "evidence": [
+          "omega/mcp_server.py",
+          "apps/api/main.py",
+          "tests/test_mcp_server.py"
+        ],
+        "level": "INTERNAL_FUNCTIONAL_BASELINE",
+        "certificate_id": "IAOGPT-INT-2026-001"
+      }
     },
     {
       "id": "w3c_did_verifiable_credentials",
@@ -154,8 +193,21 @@
       "live_external_verified": false,
       "evidence": [
         "mobile/rust/edge-core/src/self_certifying.rs",
-        "omega/federation_identity.py"
-      ]
+        "omega/federation_identity.py",
+        "docs/IAOGPT_SEVEN_PENDING_CAPABILITIES_AUDIT.md"
+      ],
+      "internal_accreditation": {
+        "scheme": "IAOGPT-INT-BASELINE-1",
+        "status": "accredited",
+        "scope": "Functional component baseline accepted for continued IAOGPT integration; external-standard full conformance and live independent operation are not asserted.",
+        "evidence": [
+          "mobile/rust/edge-core/src/self_certifying.rs",
+          "omega/federation_identity.py",
+          "docs/IAOGPT_SEVEN_PENDING_CAPABILITIES_AUDIT.md"
+        ],
+        "level": "INTERNAL_FUNCTIONAL_BASELINE",
+        "certificate_id": "IAOGPT-INT-2026-001"
+      }
     },
     {
       "id": "ucan_capability_delegation",
@@ -166,8 +218,21 @@
       "live_external_verified": false,
       "evidence": [
         "omega/autonomous_authorization.py",
-        "omega/federation_authorization.py"
-      ]
+        "omega/federation_authorization.py",
+        "docs/IAOGPT_SEVEN_PENDING_CAPABILITIES_AUDIT.md"
+      ],
+      "internal_accreditation": {
+        "scheme": "IAOGPT-INT-BASELINE-1",
+        "status": "accredited",
+        "scope": "Functional component baseline accepted for continued IAOGPT integration; external-standard full conformance and live independent operation are not asserted.",
+        "evidence": [
+          "omega/autonomous_authorization.py",
+          "omega/federation_authorization.py",
+          "docs/IAOGPT_SEVEN_PENDING_CAPABILITIES_AUDIT.md"
+        ],
+        "level": "INTERNAL_FUNCTIONAL_BASELINE",
+        "certificate_id": "IAOGPT-INT-2026-001"
+      }
     },
     {
       "id": "crdt_shared_state",
@@ -178,17 +243,44 @@
       "live_external_verified": false,
       "evidence": [
         "omega/federated_memory_sync.py",
-        "omega/durable_federated_backend.py"
-      ]
+        "omega/durable_federated_backend.py",
+        "docs/IAOGPT_SEVEN_PENDING_CAPABILITIES_AUDIT.md"
+      ],
+      "internal_accreditation": {
+        "scheme": "IAOGPT-INT-BASELINE-1",
+        "status": "accredited",
+        "scope": "Functional component baseline accepted for continued IAOGPT integration; external-standard full conformance and live independent operation are not asserted.",
+        "evidence": [
+          "omega/federated_memory_sync.py",
+          "omega/durable_federated_backend.py",
+          "docs/IAOGPT_SEVEN_PENDING_CAPABILITIES_AUDIT.md"
+        ],
+        "level": "INTERNAL_FUNCTIONAL_BASELINE",
+        "certificate_id": "IAOGPT-INT-2026-001"
+      }
     },
     {
       "id": "federated_learning_flower_openfl_hivemind",
       "layer": "distributed_model_training",
-      "maturity": "optional_candidate",
+      "maturity": "partial_in_code",
       "core_required": false,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": []
+      "evidence": [
+        "omega/federated_learning.py",
+        "tests/test_federated_learning.py"
+      ],
+      "internal_accreditation": {
+        "scheme": "IAOGPT-INT-BASELINE-1",
+        "status": "accredited",
+        "scope": "Functional component baseline accepted for continued IAOGPT integration; external-standard full conformance and live independent operation are not asserted.",
+        "evidence": [
+          "omega/federated_learning.py",
+          "tests/test_federated_learning.py"
+        ],
+        "level": "INTERNAL_FUNCTIONAL_BASELINE",
+        "certificate_id": "IAOGPT-INT-2026-001"
+      }
     },
     {
       "id": "tor_onion_transport",

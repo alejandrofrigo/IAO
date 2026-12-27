@@ -10,9 +10,9 @@ Fuente primaria: `config/decentralized-ai-stack.json`, validado por `tools/check
 
 | Clasificación | Total | Tratamiento |
 |---|---:|---|
-| Acreditado en código | 9 de 16 | Hay implementación o adaptador identificable en el repositorio. No equivale a operación externa. |
-| Parcial en código | 6 de 16 | Hay componentes o subconjuntos implementados, sin conformidad completa acreditada. |
-| Candidato opcional sin integración | 1 de 16 | No se acredita como capacidad integrada ni obligatoria. |
+| Acreditado en código | 9 de 16 | Implementaciones base identificadas. No equivale a operación externa. |
+| Parcial en código | 7 de 16 | Componentes o subconjuntos funcionales con límites declarados. |
+| Sin integración identificada | 0 de 16 | No quedan candidatos sin integración en las siete capacidades auditadas. |
 | **Total inventariado** | **16 de 16** | **Inventario completo para las tecnologías enumeradas.** |
 
 ### 1.1 Acreditado en código — 9
@@ -29,24 +29,23 @@ Fuente primaria: `config/decentralized-ai-stack.json`, validado por `tools/check
 
 **Límites que se mantienen:** los anuncios descubiertos no son miembros admitidos; identidad autenticada no concede capacidades; el backend de replicación declara tolerancia a fallos crash y no consenso bizantino; los recibos remotos reales no están acreditados; los contenedores construidos no significan que haya un onion service desplegado.
 
-### 1.2 Parciales en código — 6
+### 1.2 Parciales en código — 7
 
 - Bitswap/IPLD/CAR: almacenamiento de shards y registros direccionados por contenido; no implementa Bitswap ni CAR interoperable.
 - A2A: existe un bridge autenticado de mensajes entre agentes; no implementa el protocolo A2A.
 - W3C DID/VC: existen identidades y descriptores Ed25519 auto-firmados; no son DID Documents ni Verifiable Credentials conformes.
 - UCAN: existen políticas de autorización y claves; no hay tokens UCAN ni delegación interoperable.
 - CRDT: existe intercambio append-only de eventos y fencing; no hay algoritmo CRDT ni convergencia multi-writer.
-- MCP: existe un servidor HTTP JSON-RPC con initialize, ping, tools/list y tools/call de solo lectura; faltan pruebas cruzadas con clientes MCP independientes y ampliar la verificación de Streamable HTTP.
+- MCP: servidor HTTP JSON-RPC con initialize, ping, tools/list y tools/call de solo lectura; faltan pruebas cruzadas con clientes MCP independientes y ampliar la verificación de Streamable HTTP.
+- Aprendizaje federado: agregador FedAvg local, determinista y acotado; faltan entrenamiento real en peers independientes, adaptadores Flower/OpenFL/Hivemind, agregación segura y privacidad diferencial.
 
-Se acreditan solo como **componentes parciales**, no como estándares integrados.
+Las siete capacidades están **acreditadas internamente** para su alcance funcional delimitado mediante `IAOGPT-INT-2026-001`. La madurez técnica sigue marcada como parcial cuando no hay conformidad completa del estándar externo.
 
-### 1.3 Candidato opcional sin integración — 1
+### 1.3 Capacidades sin integración identificada — 0
 
-- Aprendizaje federado (Flower / OpenFL / Hivemind).
+No quedan capacidades sin integración identificada dentro de las siete pendientes auditadas. El aprendizaje federado ya cuenta con un agregador FedAvg local en `omega/federated_learning.py`.
 
-MCP ya cuenta con un subconjunto de protocolo implementado; permanece en clasificación parcial hasta completar pruebas de conformidad e interoperabilidad.
-
-Auditoría detallada: `docs/IAOGPT_SEVEN_PENDING_CAPABILITIES_AUDIT.md`.
+Certificado interno: `docs/IAOGPT_INTERNAL_ACCREDITATION_2026-001.md`. Auditoría detallada: `docs/IAOGPT_SEVEN_PENDING_CAPABILITIES_AUDIT.md`.
 
 ## 2. Núcleo autónomo y autoevolución
 
