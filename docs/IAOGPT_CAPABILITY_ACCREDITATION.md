@@ -29,22 +29,24 @@ Fuente primaria: `config/decentralized-ai-stack.json`, validado por `tools/check
 
 **Límites que se mantienen:** los anuncios descubiertos no son miembros admitidos; identidad autenticada no concede capacidades; el backend de replicación declara tolerancia a fallos crash y no consenso bizantino; los recibos remotos reales no están acreditados; los contenedores construidos no significan que haya un onion service desplegado.
 
-### 1.2 No integrado — 5
+### 1.2 Parciales en código — 5
 
-- Bitswap / IPLD / CAR.
-- Interoperabilidad A2A.
-- W3C DID / Verifiable Credentials.
-- UCAN como delegación interoperable de capacidades.
-- CRDT para convergencia de estado multi-escritor.
+- Bitswap/IPLD/CAR: almacenamiento de shards y registros direccionados por contenido; no implementa Bitswap ni CAR interoperable.
+- A2A: existe un bridge autenticado de mensajes entre agentes; no implementa el protocolo A2A.
+- W3C DID/VC: existen identidades y descriptores Ed25519 auto-firmados; no son DID Documents ni Verifiable Credentials conformes.
+- UCAN: existen políticas de autorización y claves; no hay tokens UCAN ni delegación interoperable.
+- CRDT: existe intercambio append-only de eventos y fencing; no hay algoritmo CRDT ni convergencia multi-writer.
 
-Aunque haya documentos, referencias o componentes reutilizables, el inventario no los considera integrados. Se mantienen **no acreditados**.
+Se acreditan solo como **componentes parciales**, no como estándares integrados.
 
-### 1.3 Candidatos opcionales — 2
+### 1.3 Sin integración identificada — 2
 
 - MCP como interoperabilidad de herramientas.
 - Aprendizaje federado (Flower / OpenFL / Hivemind).
 
-Se mantienen como candidatos; no se cuentan como capacidades instaladas.
+Ambos siguen sin integración identificada en el código revisado.
+
+Auditoría detallada: `docs/IAOGPT_SEVEN_PENDING_CAPABILITIES_AUDIT.md`.
 
 ## 2. Núcleo autónomo y autoevolución
 
