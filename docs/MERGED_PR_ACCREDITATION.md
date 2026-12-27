@@ -10,7 +10,11 @@ SHA, merge commit SHA, changed filenames, GitHub Check Runs, and legacy
 commit-status contexts for the exact PR head SHA.
 
 The CI classification is PASS, FAILED, PENDING, NO_CHECK_EVIDENCE, or
-INCOMPLETE_OR_NON_SUCCESS. The JSON report includes raw check names,
+INCOMPLETE_OR_NON_SUCCESS. It evaluates only evidence completed by the PR merge
+time, uses the latest non-cancelled result per internal GitHub Actions check,
+and records third-party GitHub Apps and Vercel/Cloudflare status contexts
+separately so external deployment quotas do not masquerade as IAOGPT test
+failures. The JSON report includes raw check names,
 conclusions, URLs and a SHA-256 digest. The Markdown report provides a
 per-PR inventory. GitHub Actions uploads both as a retained artifact.
 
