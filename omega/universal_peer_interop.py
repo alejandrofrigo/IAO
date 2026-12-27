@@ -28,7 +28,8 @@ class PeerTransportAdapter(Protocol):
     async def connect(self, endpoint: dict[str, Any]) -> Any: ...
 
     async def authenticate(
-        self, channel: Any, *, expected_peer_id: str | None
+        self, channel: Any, *, expected_peer_id: str | None,
+        local_membership_consent: bool = False,
     ) -> dict[str, Any]: ...
 
     async def exchange(self, channel: Any, message: dict[str, Any]) -> dict[str, Any]: ...
@@ -129,15 +130,8 @@ async def communicate_with_peer(
     endpoints = _validate_endpoints(peer.get("endpoints", []))
     if not isinstance(message, dict):
         raise ValueError("PEER_HELLO_INVALID")
-    if local_consent is not True:
-        return {
-            "status": "BLOCKED_LOCAL_CONSENT_REQUIRED",
-            "attempted": 0,
-            "authenticated": False,
-            "application_message_sent": False,
-            "member": False,
-            "results": [],
-        }
+    if not isinstance(local_consent, bool):
+        raise ValueError("PEER_LOCAL_CONSENT_INVALID")
     if (
         not isinstance(max_attempts, int) or isinstance(max_attempts, bool)
         or not 1 <= max_attempts <= MAX_ATTEMPTS
@@ -157,7 +151,8 @@ async def communicate_with_peer(
                     try:
                         channel = await registration.adapter.connect(endpoint)
                         identity = await registration.adapter.authenticate(
-                            channel, expected_peer_id=peer_id
+                            channel, expected_peer_id=peer_id,
+                            local_membership_consent=local_consent,
                         )
                         if (
                             not isinstance(identity, dict)
@@ -211,6 +206,8 @@ async def communicate_with_peer(
                     "authenticated": True,
                     "application_message_sent": False,
                     "member": False,
+                    "local_membership_consent": local_consent,
+                    "negotiation_allowed_without_membership_consent": True,
                     "accreditation": accreditation,
                     "federation_consent_verified": (
                         identity.get("federation_consent_verified") is True
@@ -264,7 +261,8 @@ class Libp2pInteropAdapter:
         )
 
     async def authenticate(
-        self, channel: Any, *, expected_peer_id: str | None
+        self, channel: Any, *, expected_peer_id: str | None,
+        local_membership_consent: bool = False,
     ) -> dict[str, Any]:
         import secrets
         from omega.interoperability import _hello
@@ -278,7 +276,7 @@ class Libp2pInteropAdapter:
         nonce = secrets.token_hex(32)
         await _write_frame(channel, _hello(
             self.signing_key, local_peer, ["interop.negotiate"], nonce,
-            consent=True,
+            consent=local_membership_consent,
         ))
         remote_hello = await _read_frame(channel)
         identity = _verify_document(
