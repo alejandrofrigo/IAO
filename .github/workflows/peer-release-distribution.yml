@@ -158,4 +158,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: peer-${{ github.sha }}
-        run: gh release upload "$VERSION" dist/iaogpt-edge-node-windows-x86_64.exe dist/iaogpt-edge-node-windows-x86_64.exe.sha256 dist/install_iaogpt_peer_windows.ps1
+        run: gh release upload "$VERSION" dist/iaogpt-edge-node-windows-x86_64.exe dist/iaogpt-edge-node-windows-x86_64.exe.sha256 dist/install_iaogpt_peer_windows.ps1 --clobber
