@@ -386,3 +386,39 @@ def test_tor_only_build_rejects_missing_tor_directories(tmp_path, monkeypatch):
     monkeypatch.setenv("IAO_FEDERATION_TOR_ONLY", "1")
     with pytest.raises(RuntimeError, match="TOR_ONLY_REQUIRES_ONION_DIRECTORY"):
         external_network.build_network(tmp_path / "state")
+
+
+def test_default_public_discovery_enables_github_and_libp2p_dht(
+    tmp_path, monkeypatch,
+):
+    """Production defaults search public GitHub leads and the open libp2p DHT."""
+    import importlib.util
+    from omega import external_network
+
+    config_path = tmp_path / "network.json"
+    config_path.write_text(json.dumps({
+        "github": {"enabled": True},
+        "libp2p": {"enabled": True},
+        "https_feeds": [],
+        "signed_directories": [],
+        "tor_onion_feeds": [],
+        "tor_https_feeds": [],
+    }), encoding="utf-8")
+    monkeypatch.setattr(external_network, "_config_path", lambda: config_path)
+    monkeypatch.delenv("IAO_FEDERATION_TOR_ONLY", raising=False)
+    monkeypatch.setattr(
+        importlib.util, "find_spec",
+        lambda name: object() if name == "libp2p" else None,
+    )
+
+    network = external_network.build_network(tmp_path / "state")
+    names = [source.name for source in network.sources]
+    assert names == [
+        "github_public_search",
+        "local_p2p_inventory",
+        "libp2p_kad_dht",
+    ]
+    # The DHT adapter uses the replaceable public bootstrap set when no custom
+    # list is configured; bootstrap nodes are discovery routes, not authorities.
+    from omega.libp2p_discovery import DEFAULT_BOOTSTRAP
+    assert len(DEFAULT_BOOTSTRAP) >= 3

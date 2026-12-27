@@ -1,4 +1,12 @@
 {
+  "github": {
+    "enabled": true
+  },
+  "libp2p": {
+    "enabled": true
+  },
+  "https_feeds": [],
+  "signed_directories": [],
   "tor_onion_feeds": [],
   "tor_https_feeds": []
 }
