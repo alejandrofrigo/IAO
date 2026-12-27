@@ -318,7 +318,7 @@ class Libp2pInteropAdapter:
         remote_hello = await _read_frame(channel)
         identity = _verify_document(
             remote_hello, expected_peer_id=remote_peer,
-            expected_challenge=nonce,
+            expected_challenge=nonce, require_consent=False,
         )
         return {
             "authenticated": True,
