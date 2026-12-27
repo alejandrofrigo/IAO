@@ -4,7 +4,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from omega.federation_autojoin import _auto_admit, run_cycle
+from omega.federation_autojoin import (
+    _auto_admit, _discovered_candidates, _origin, run_cycle,
+)
 
 
 class FakeNode:
@@ -23,14 +25,25 @@ class FakeNode:
         return 1000.0
 
     def _clean_grants(self, grants):
-        if grants != ["agents.catalog"]:
+        if grants not in ([], ["agents.catalog"]):
             raise ValueError("LOCAL_POLICY_REJECTED")
         return grants
 
     def enroll_verified_publication(self, publication, challenge, proof, *, granted_capabilities):
         self.grants_seen = granted_capabilities
         assert challenge["nonce"] == proof["nonce"]
+        self.peers[publication["node_id"]] = {
+            "granted_capabilities": granted_capabilities,
+        }
         return publication["node_id"]
+
+    def auto_enroll_open_publication(self, publication, challenge, proof):
+        if publication.get("consent") is not True:
+            raise ValueError("PEER_CONSENT_REQUIRED")
+        # Test double models the BASIC no-capability grant profile.
+        return self.enroll_verified_publication(
+            publication, challenge, proof, granted_capabilities=[],
+        )
 
 
 class AutomaticFederationAdmissionTests(unittest.TestCase):
@@ -64,17 +77,17 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
             "endpoint": "https://peer.example.test/fed/v1/message",
             "capabilities": ["agents.catalog"],
         }
-        proof = {"nonce": "a" * 64}
         candidate = {
             "id": "0123456789abcdef",
             "url": "https://peer.example.test",
             "auto_accept": True,
             "auto_grants": ["agents.catalog"],
         }
+        proof = {"nonce": "a" * 64}
         with patch("omega.federation_transport.get_public_federation_json",
                    return_value=(200, publication)), \
              patch("omega.federation_transport.post_public_federation_handshake",
-                   side_effect=lambda _url, challenge: (200, {"nonce": challenge["nonce"]})):
+                   side_effect=lambda _url, challenge, **_kwargs: (200, {**proof, "nonce": challenge["nonce"]})):
             accepted = _auto_admit(node, candidate, Path("."))
         self.assertEqual(accepted, "0123456789abcdef")
         self.assertEqual(node.grants_seen, ["agents.catalog"])
@@ -116,6 +129,119 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
                    return_value=(200, publication)):
             with self.assertRaisesRegex(ValueError, "LOCAL_POLICY_REJECTED"):
                 _auto_admit(node, candidate, Path("."))
+
+    def test_discovered_consenting_peer_is_auto_enrolled_without_pinned_config(self):
+        node = FakeNode()
+        publication = {
+            "signature_ok": True,
+            "consent": True,
+            "node_id": "0123456789abcdef",
+            "endpoint": "https://peer.example.test/fed/v1/message",
+            "capabilities": ["agents.catalog"],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            registry = root / "external-network" / "registry.json"
+            registry.parent.mkdir()
+            registry.write_text(json.dumps({
+                "schema": 1,
+                "candidates": {
+                    "candidate-1": {
+                        "node_id": "0123456789abcdef",
+                        "origin": "https://peer.example.test",
+                        "protocol_compatible": True,
+                        "status": "DISCOVERED_UNVERIFIED",
+                    },
+                },
+            }), encoding="utf-8")
+            config = {"status": "VALID", "nodes": []}
+            with patch("tools.iao_federation_agent.load_nodes", return_value=config), \
+                 patch("omega.federation_transport.get_public_federation_json",
+                       return_value=(200, publication)), \
+                 patch("omega.federation_transport.post_public_federation_handshake",
+                       side_effect=lambda _url, challenge, **_kwargs: (200, {
+                           "nonce": challenge["nonce"],
+                       })):
+                result = run_cycle(node, root)
+
+        self.assertEqual(result["discovered_attempted"], 1)
+        self.assertEqual(result["discovered_enrolled"], 1)
+        self.assertEqual(result["discovered_failed"], 0)
+        self.assertEqual(node.grants_seen, [])
+        self.assertEqual(node.peers["0123456789abcdef"]["granted_capabilities"], [])
+
+    def test_discovered_peer_without_consent_is_quarantined_not_enrolled(self):
+        node = FakeNode()
+        publication = {
+            "signature_ok": True,
+            "consent": False,
+            "node_id": "0123456789abcdef",
+            "endpoint": "https://peer.example.test/fed/v1/message",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            registry = root / "external-network" / "registry.json"
+            registry.parent.mkdir()
+            registry.write_text(json.dumps({
+                "schema": 1,
+                "candidates": {"one": {
+                    "node_id": "0123456789abcdef",
+                    "origin": "https://peer.example.test",
+                    "protocol_compatible": True,
+                }},
+            }), encoding="utf-8")
+            with patch("tools.iao_federation_agent.load_nodes",
+                       return_value={"status": "VALID", "nodes": []}), \
+                 patch("omega.federation_transport.get_public_federation_json",
+                       return_value=(200, publication)):
+                result = run_cycle(node, root)
+        self.assertEqual(result["discovered_enrolled"], 0)
+        self.assertEqual(result["discovered_failed"], 1)
+        self.assertNotIn("0123456789abcdef", node.peers)
+
+    def test_discovery_registry_filters_incompatible_and_malformed_candidates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            registry = root / "external-network" / "registry.json"
+            registry.parent.mkdir()
+            registry.write_text(json.dumps({
+                "schema": 1,
+                "candidates": {
+                    "valid": {
+                        "node_id": "0123456789abcdef",
+                        "origin": "https://peer.example.test",
+                        "protocol_compatible": True,
+                    },
+                    "wrong-protocol": {
+                        "node_id": "1123456789abcdef",
+                        "origin": "https://other.example.test",
+                        "protocol_compatible": False,
+                    },
+                    "bad-id": {
+                        "node_id": "not-a-peer",
+                        "origin": "https://bad.example.test",
+                        "protocol_compatible": True,
+                    },
+                },
+            }), encoding="utf-8")
+            result = _discovered_candidates(root)
+        self.assertEqual([item["id"] for item in result], ["0123456789abcdef"])
+
+    def test_discovered_admission_can_be_disabled_by_local_operator(self):
+        node = FakeNode()
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict("os.environ", {"IAO_FEDERATION_AUTOJOIN_DISCOVERED": "false"}), \
+                 patch("tools.iao_federation_agent.load_nodes",
+                       return_value={"status": "VALID", "nodes": []}):
+                result = run_cycle(node, Path(directory))
+        self.assertFalse(result["automatic_discovery_admission"])
+        self.assertEqual(result["discovered_attempted"], 0)
+
+    def test_onion_origin_is_supported_but_plain_http_is_rejected(self):
+        onion = "http://" + "a" * 56 + ".onion"
+        self.assertEqual(_origin({"origin": onion}), onion)
+        with self.assertRaisesRegex(ValueError, "NODE_ORIGIN_INVALID"):
+            _origin({"origin": "http://peer.example.test"})
 
 
 if __name__ == "__main__":
