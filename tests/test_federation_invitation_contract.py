@@ -6,7 +6,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_public_mobile_chat_exposes_the_federation_invitation():
     source = (ROOT / "web" / "local-chat.html").read_text(encoding="utf-8")
     assert "./federation-invitation.html" in source
-    assert "Este dispositivo puede ser candidato a peer BASIC" in source
+    prompt = (ROOT / "web" / "federation-invitation-prompt.js").read_text(encoding="utf-8")
+    assert "Este teléfono puede crear una identidad propia y solicitar admisión como peer BASIC" in prompt
 
 
 def test_invitation_requires_explicit_acceptance_and_supports_rejection():
