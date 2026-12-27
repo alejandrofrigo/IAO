@@ -12,10 +12,15 @@ commit-status contexts for the exact PR head SHA.
 Core CI classification is PASS, FAILED, PENDING, NO_CHECK_EVIDENCE, or
 INCOMPLETE_OR_NON_SUCCESS. Repeated check runs are reconciled by check name:
 a successful run satisfies that check even if a duplicate run was cancelled.
-Skipped deployment jobs are not treated as failed tests. Cloudflare Workers
-builds and the read-only self-review diagnostic are retained as optional
-checks, not core CI gates; third-party commit-status contexts (such as Vercel)
-are reported separately and do not block core CI accreditation. The JSON report
+Skipped-only, neutral-only, cancelled-only, or unknown required checks are
+INCOMPLETE_OR_NON_SUCCESS, never PASS. Duplicate runs are reconciled by check
+name: a successful rerun satisfies the check even if an earlier duplicate was
+cancelled. Cloudflare Workers, read-only self-review, persistent deployment,
+OCI publishing, Pages publishing, and the explicitly guarded Android workflow
+are retained as optional checks, not core CI gates; their skipped/failed states
+remain visible and do not masquerade as functional test passes. Administrative
+auto-merge actions are also optional. Third-party commit-status contexts (such
+as Vercel) are reported separately and do not block core CI accreditation. The JSON report
 includes raw check names, conclusions, optional checks, external status
 contexts, URLs and a SHA-256 digest. The Markdown report provides a
 per-PR inventory. GitHub Actions uploads both as a retained artifact.
