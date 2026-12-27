@@ -119,3 +119,43 @@ def test_extended_public_catalog_adapters_normalize_metadata(monkeypatch):
     assert model["url"] == "https://huggingface.co/org/model"
     assert model["license"] == "apache-2.0"
 
+
+
+def test_scout_derives_external_queries_from_live_federation_gaps(tmp_path):
+    from omega.resource_scout import derive_resource_needs
+
+    (tmp_path / "registry.json").write_text(json.dumps({
+        "schema": 1, "candidates": {}, "p2p_peers": {}, "members": {},
+    }))
+    report_dir = tmp_path.parent / "federation" / "libp2p"
+    report_dir.mkdir(parents=True)
+    (report_dir / "federation-report.json").write_text(json.dumps({
+        "peers": [], "persisted_peer_connections": 0,
+        "dht_persistence": {"enabled": False, "restart_recovery_e2e_verified": False},
+        "tor_onion_service": {"end_to_end_route_verified": False},
+    }))
+    needs = derive_resource_needs(tmp_path)
+    capabilities = {item["capability"] for item in needs}
+    assert "public_peer_discovery" in capabilities
+    assert "independent_federation_peers" in capabilities
+    assert "persistent_peer_connectivity" in capabilities
+    assert "durable_dht_recovery" in capabilities
+    assert "onion_peer_transport" in capabilities
+    assert "p2p_transport" in capabilities
+
+
+def test_scout_uses_dynamic_needs_by_default_and_records_search_query(tmp_path):
+    from omega.resource_scout import ResourceScout
+
+    class Source:
+        name = "test_registry"
+        def search(self, query):
+            return [{"project": "owner/project", "url": "https://code.example/project"}]
+
+    scout = ResourceScout(tmp_path, [Source()])
+    result = scout.run_cycle()
+    assert result["dynamic_need_count"] > 0
+    saved = json.loads((tmp_path / "resources.json").read_text())
+    item = next(iter(saved["resources"].values()))
+    assert item["search_query"]
+    assert item["capability_need"]
