@@ -69,6 +69,7 @@ def _open_chat_without_model_network(page, web_origin):
     page.route("https://cdn.jsdelivr.net/**", lambda route: route.abort())
     page.goto(web_origin + "/iaogpt-gpt.html", wait_until="domcontentloaded")
     page.locator("#new-chat").wait_for(state="visible")
+    page.locator(".history-empty").wait_for(state="visible")
 
 
 def test_mobile_chat_menu_exposes_new_chat_and_history(web_origin):
