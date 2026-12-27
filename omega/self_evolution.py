@@ -33,7 +33,7 @@ READ_ONLY_ACTIONS = frozenset({
 })
 # These patches are written only to a quarantined workspace, never deployed.
 STAGING_ACTIONS = frozenset({"stage_code_repair", "validate_code_repair", "rollback_code_repair", "run_isolated_repair_tests", "peer_promotion_check"})
-MUTATING_ACTIONS = frozenset({"recover_component", "optimize_runtime"})
+MUTATING_ACTIONS = frozenset({"recover_component", "optimize_runtime", "github_auto_merge_scan"})
 ALLOWED_ACTIONS = READ_ONLY_ACTIONS | STAGING_ACTIONS | MUTATING_ACTIONS
 
 Observer = Callable[[], Mapping[str, object]]

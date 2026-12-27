@@ -143,7 +143,9 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
                 continue
         if state.get("local_release_recovery",{}).get("status")=="RECOVERY_DEGRADED":
             actions.append(EvolutionAction("peer_recovery_check",{}))
-        return actions[:16]
+        actions = actions[:15]
+        actions.append(EvolutionAction("github_auto_merge_scan",{}))
+        return actions
     def self_check(payload): return {"observed":observe(),"scope":str(payload.get("scope","full"))[:80]}
     def capability_scan(_payload):
         s=observe()
@@ -225,6 +227,9 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
         return {**result,"authorization":{"mode":decision.mode,"reason":decision.reason},
           "activation_request":request_path,
           "live_activation":"SIGNED_REQUEST_QUEUED_FOR_LOCAL_ACTIVATION_SUPERVISOR" if request_path else "NOT_QUEUED"}
+    def github_auto_merge_scan(_payload):
+        from omega.github_auto_merge import run_cycle
+        return run_cycle()
     def peer_recovery_check(_payload):
         state=observe()
         return {"local_release_recovery":promotion.recovery_status(),
@@ -246,8 +251,17 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
       "stage_code_repair":stage_code_repair,"validate_code_repair":validate_code_repair,
       "rollback_code_repair":rollback_code_repair,"run_isolated_repair_tests":run_isolated_repair_tests,
       "peer_promotion_check":peer_promotion_check,"peer_recovery_check":peer_recovery_check,
+      "github_auto_merge_scan":github_auto_merge_scan,
     }
-    return SelfEvolutionEngine(state_dir/"self-evolution",observer=observe,planner=plan,handlers=handlers)
+    def authorize_evolution_action(kind, payload):
+        return autoauth.authorize(kind, payload).allowed
+    return SelfEvolutionEngine(
+        state_dir / "self-evolution",
+        observer=observe,
+        planner=plan,
+        handlers=handlers,
+        authority_verifier=authorize_evolution_action,
+    )
 
 def main():
     root=Path(__file__).resolve().parent.parent
