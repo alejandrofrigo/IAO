@@ -358,3 +358,33 @@ def register_libp2p_transport_adapter(
         Libp2pInteropAdapter(host, signing_key, format_registry),
         priority=priority,
     )
+
+
+def register_all_peer_transport_adapters(
+    registry: PeerTransportRegistry,
+    *,
+    host: Any,
+    local_peer_id: str,
+    signing_key: Any,
+    format_registry: Any,
+) -> PeerTransportRegistry:
+    """Install every in-tree transport driver into one shared negotiation registry.
+
+    Optional QUIC/WebRTC/MQTT dependencies are loaded only when their adapter
+    dials an endpoint. No remote code is loaded and no relay is introduced.
+    """
+    from omega.native_peer_transports import register_native_peer_transports
+    from omega.advanced_peer_transports import register_advanced_peer_transports
+
+    register_libp2p_transport_adapter(
+        registry, host=host, signing_key=signing_key,
+        format_registry=format_registry, priority=10,
+    )
+    common = {
+        "local_peer_id": local_peer_id,
+        "signing_key": signing_key,
+        "format_registry": format_registry,
+    }
+    register_native_peer_transports(registry, **common)
+    register_advanced_peer_transports(registry, **common)
+    return registry
