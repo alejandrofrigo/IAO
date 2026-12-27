@@ -69,7 +69,8 @@ def test_mcp_rejects_unknown_tools_and_invalid_arguments():
             "params": {"name": "shell.exec", "arguments": {}},
         },
     )
-    assert unknown.json()["error"]["code"] == -32602
+    assert unknown.json()["result"]["isError"] is True
+    assert unknown.json()["result"]["content"][0]["text"] == "Unknown tool"
 
     invalid = client.post(
         "/mcp",
@@ -80,7 +81,8 @@ def test_mcp_rejects_unknown_tools_and_invalid_arguments():
             "params": {"name": "iao.health.live", "arguments": {"command": "id"}},
         },
     )
-    assert invalid.json()["error"]["code"] == -32602
+    assert invalid.json()["result"]["isError"] is True
+    assert invalid.json()["result"]["content"][0]["text"] == "Invalid tool arguments"
 
 
 def test_mcp_notifications_return_no_jsonrpc_response():
