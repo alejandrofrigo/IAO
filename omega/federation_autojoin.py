@@ -293,7 +293,43 @@ def _persist_transport_accreditation(state_dir: Path, peer_key: str, record: dic
                 records = loaded["peers"]
         except (OSError, ValueError):
             records = {}
-    records[peer_key[:512]] = record
+    key = peer_key[:512]
+    previous = records.get(key, {})
+    if isinstance(previous, dict):
+        previous_accreditation = previous.get("accreditation", {})
+        current_accreditation = record.get("accreditation", {})
+        level_order = {
+            "UNSEEN": 0, "DISCOVERED": 1, "REACHABLE": 2,
+            "TRANSPORT_AUTHENTICATED": 3, "PROTOCOL_NEGOTIATED": 4,
+            "BASIC_MEMBER": 5, "SIGNED_MESSAGE_VERIFIED": 6,
+            "DURABLE_REPLICA_VERIFIED": 7,
+            "SOURCE_LOSS_RECOVERY_VERIFIED": 8,
+        }
+        if (isinstance(previous_accreditation, dict)
+                and isinstance(current_accreditation, dict)
+                and level_order.get(previous_accreditation.get("level"), -1)
+                    > level_order.get(current_accreditation.get("level"), -1)):
+            record["accreditation"] = previous_accreditation
+            record["member"] = previous.get("member") is True
+        old_results = previous.get("transport_results", [])
+        new_results = record.get("transport_results", [])
+        merged = {}
+        for item in [*(old_results if isinstance(old_results, list) else []),
+                     *(new_results if isinstance(new_results, list) else [])]:
+            if not isinstance(item, dict):
+                continue
+            result_key = (str(item.get("transport", "")),
+                          str(item.get("endpoint", "")))
+            current = merged.get(result_key)
+            # A verified result is durable evidence and is never replaced by a
+            # later transient failure for the same transport endpoint.
+            if (current is None
+                    or item.get("status") == "AUTHENTICATED_EXCHANGE_VERIFIED"
+                    or current.get("status") != "AUTHENTICATED_EXCHANGE_VERIFIED"):
+                merged[result_key] = item
+        record["transport_results"] = list(merged.values())[-256:]
+        record["history_preserved"] = True
+    records[key] = record
     temporary = path.with_suffix(".json.tmp")
     temporary.write_text(json.dumps({
         "schema": "IAOGPT_PEER_ACCREDITATION_LEDGER_V1",
