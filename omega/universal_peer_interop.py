@@ -163,6 +163,7 @@ async def communicate_with_peer(
                             not isinstance(identity, dict)
                             or identity.get("authenticated") is not True
                             or not isinstance(identity.get("peer_id"), str)
+                            or identity.get("key_binding_verified") is not True
                             or (peer_id is not None and identity["peer_id"] != peer_id)
                         ):
                             raise ValueError("PEER_IDENTITY_NOT_AUTHENTICATED")
@@ -194,7 +195,7 @@ async def communicate_with_peer(
                     "discovered": True,
                     "reachable": True,
                     "transport_authenticated": True,
-                    "identity_key_binding_verified": True,
+                    "identity_key_binding_verified": identity.get("key_binding_verified") is True,
                     "protocol_negotiated": response.get("protocol_negotiated") is True,
                     # A remote consent flag is not a bilateral signed admission.
                     "bilateral_consent_signed": False,
