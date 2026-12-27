@@ -222,6 +222,11 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
                         "origin": "https://bad.example.test",
                         "protocol_compatible": True,
                     },
+                    "libp2p-only": {
+                        "peer_id": "12D3KooWExternalPeer",
+                        "multiaddrs": ["/ip4/203.0.113.8/tcp/4001/p2p/12D3KooWExternalPeer"],
+                        "protocol_compatible": False,
+                    },
                 },
             }), encoding="utf-8")
             result = _discovered_candidates(root)
@@ -235,6 +240,12 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
             item for item in discovered if item["id"] == "1123456789abcdef"
         )
         self.assertFalse(incompatible["protocol_compatible_hint"])
+        transport_native = next(
+            item for item in result
+            if item.get("discovery_peer_id") == "12D3KooWExternalPeer"
+        )
+        self.assertTrue(transport_native["adapter_pending"])
+        self.assertEqual(len(transport_native["multiaddrs"]), 1)
         self.assertEqual(
             sum(item.get("source") == "openai_official_seed" for item in result), 2
         )
