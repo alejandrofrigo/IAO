@@ -1,6 +1,6 @@
 # IAOGPT merged pull-request accreditation
 
-The recurring audit covers PR numbers 200 through 377, inclusive. It queries
+The recurring audit covers PR numbers 200 through 378, inclusive. It queries
 GitHub for each number and includes only PRs with a non-null merged_at value.
 
 ## What the auditor proves
@@ -9,9 +9,15 @@ For every merged PR it records the PR URL, merge timestamp, base branch, head
 SHA, merge commit SHA, changed filenames, GitHub Check Runs, and legacy
 commit-status contexts for the exact PR head SHA.
 
-The CI classification is PASS, FAILED, PENDING, NO_CHECK_EVIDENCE, or
-INCOMPLETE_OR_NON_SUCCESS. The JSON report includes raw check names,
-conclusions, URLs and a SHA-256 digest. The Markdown report provides a
+Core CI classification is PASS, FAILED, PENDING, NO_CHECK_EVIDENCE, or
+INCOMPLETE_OR_NON_SUCCESS. Repeated check runs are reconciled by check name:
+a successful run satisfies that check even if a duplicate run was cancelled.
+Skipped deployment jobs are not treated as failed tests. Cloudflare Workers
+builds and the read-only self-review diagnostic are retained as optional
+checks, not core CI gates; third-party commit-status contexts (such as Vercel)
+are reported separately and do not block core CI accreditation. The JSON report
+includes raw check names, conclusions, optional checks, external status
+contexts, URLs and a SHA-256 digest. The Markdown report provides a
 per-PR inventory. GitHub Actions uploads both as a retained artifact.
 
 ## What it does not claim
