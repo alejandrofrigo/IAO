@@ -335,6 +335,7 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
         "discovered_attempted": discovered_attempted,
         "discovered_enrolled": discovered_enrolled,
         "discovered_failed": discovered_failed,
+        "discovered_adapter_pending": discovered_adapter_pending,
         "automatic_discovery_admission": enabled,
     }
     _record(state_dir, "AUTOJOIN_CYCLE_COMPLETED", **result)
