@@ -64,3 +64,10 @@ def test_peer_build_and_release_validation_run_on_feature_branch_pushes():
     assert 'branches: ["**"]' in workflow
     assert "github.ref != 'refs/heads/main'" in workflow
     assert "needs: [windows-peer-build, android-peer-build]" in workflow
+
+
+def test_android_cross_compile_configures_both_cargo_and_native_c_compilers():
+    workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
+    assert "CC_aarch64_linux_android" in workflow
+    assert "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER" in workflow
+    assert "AR_aarch64_linux_android" in workflow
