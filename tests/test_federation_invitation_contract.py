@@ -13,7 +13,7 @@ def test_invitation_requires_explicit_acceptance_and_supports_rejection():
     source = (ROOT / "web" / "federation-invitation.html").read_text(encoding="utf-8")
     assert "Aceptar invitación BASIC" in source
     assert "Rechazar" in source
-    assert "no envía una notificación push" in source
+    assert "No envía una notificación push" in source
 
 
 def test_invitation_signs_local_message_only_consent_and_denies_privileged_scopes():
