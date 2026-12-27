@@ -53,3 +53,4 @@ def test_service_worker_caches_invitation_assets():
     source = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     assert '"./federation-invitation.html"' in source
     assert '"./federation-invitation.js"' in source
+    assert '"./federation-invitation-prompt.js"' in source
