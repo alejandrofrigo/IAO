@@ -365,3 +365,51 @@ class OpenAIFirstPeerSeedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DiscoveredTransportAccreditationTests(unittest.TestCase):
+    def test_discovery_is_persisted_even_when_no_transport_adapter_is_installed(self):
+        from omega.federation_autojoin import _negotiate_discovered_transports
+        with tempfile.TemporaryDirectory() as directory:
+            result = _negotiate_discovered_transports(
+                FakeNode(),
+                {"discovery_peer_id": "12D3KooWExternal", "multiaddrs": ["/ip4/8.8.8.8/tcp/4001/p2p/12D3KooWExternal"]},
+                Path(directory),
+            )
+            ledger = json.loads((Path(directory) / "peer-accreditation" / "records.json").read_text())
+        self.assertEqual(result["accreditation"]["level"], "DISCOVERED")
+        self.assertFalse(result["member"])
+        self.assertIn("12D3KooWExternal", ledger["peers"])
+
+    def test_transport_endpoint_is_sent_to_shared_adapter_registry(self):
+        from omega.federation_autojoin import _negotiate_discovered_transports
+        from omega.universal_peer_interop import PeerTransportRegistry
+
+        class Adapter:
+            transport_id = "test-native"
+            closed = 0
+            def supports(self, endpoint): return endpoint.get("transport") == "test-native"
+            async def connect(self, endpoint): return object()
+            async def authenticate(self, channel, *, expected_peer_id, local_membership_consent=False):
+                self.local_consent = local_membership_consent
+                return {"authenticated": True, "key_binding_verified": True, "peer_id": expected_peer_id}
+            async def exchange(self, channel, message): return {"protocol_negotiated": True}
+            async def close(self, channel): self.closed += 1
+
+        node = FakeNode()
+        node.peer_transport_registry = PeerTransportRegistry()
+        adapter = Adapter()
+        node.peer_transport_registry.register(adapter)
+        with tempfile.TemporaryDirectory() as directory:
+            result = _negotiate_discovered_transports(
+                node,
+                {"discovery_peer_id": "external-peer", "endpoints": [
+                    {"transport": "test-native", "address": "native://external-peer"}
+                ]},
+                Path(directory),
+            )
+        self.assertTrue(result["authenticated"])
+        self.assertEqual(result["accreditation"]["level"], "TRANSPORT_AUTHENTICATED")
+        self.assertFalse(result["member"])
+        self.assertFalse(adapter.local_consent)
+        self.assertEqual(adapter.closed, 1)
