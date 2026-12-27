@@ -40,7 +40,7 @@ permissions:
   id-token: write
   attestations: write
 concurrency:
-  group: peer-release-distribution
+  group: peer-release-distribution-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   test:
