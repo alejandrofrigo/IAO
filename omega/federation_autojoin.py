@@ -361,6 +361,7 @@ def _negotiate_discovered_transports(fed_node, candidate: dict, state_dir: Path)
                 message={"type": "interop.hello", "schema": "IAOGPT_OPEN_PEER_NEGOTIATION_V1"},
                 local_consent=False,
                 max_attempts=32,
+                attempt_all_transports=True,
             )
         result = trio.run(negotiate)
         accreditation = result.get("accreditation", {
