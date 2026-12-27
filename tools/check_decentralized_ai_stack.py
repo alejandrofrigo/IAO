@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_PATH = ROOT / "config" / "decentralized-ai-stack.json"
 ALLOWED_MATURITY = {
     "implemented_in_code",
+    "partial_in_code",
     "not_integrated",
     "optional_candidate",
 }
