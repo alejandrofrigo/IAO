@@ -17,8 +17,7 @@ before claiming policy approval. It evaluates only evidence completed by the PR 
 time, uses the latest non-cancelled result per internal GitHub Actions check,
 and records third-party GitHub Apps and Vercel/Cloudflare status contexts
 separately so external deployment quotas do not masquerade as IAOGPT test
-failures. The JSON report includes raw check names,
-conclusions, URLs and a SHA-256 digest. The Markdown report provides a
+failures. The report also performs a retrospective path/workflow policy evaluation for every merged PR. It flags protected paths, unreviewed workflow files, deletions and renames, and statically checks allowlisted workflow files at the PR head SHA. This is not semantic code review or human approval. The historical self-review workflow signal is reported separately because a green workflow run can mean only that evaluation completed, not that its decision was APPROVED. The JSON report includes raw check names, conclusions, URLs and a SHA-256 digest. The Markdown report provides a
 per-PR inventory. GitHub Actions uploads both as a retained artifact.
 
 ## What it does not claim
