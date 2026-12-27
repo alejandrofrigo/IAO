@@ -11,8 +11,8 @@ Fuente primaria: `config/decentralized-ai-stack.json`, validado por `tools/check
 | Clasificación | Total | Tratamiento |
 |---|---:|---|
 | Acreditado en código | 9 de 16 | Hay implementación o adaptador identificable en el repositorio. No equivale a operación externa. |
-| No integrado | 5 de 16 | No se acredita como capacidad disponible. |
-| Candidato opcional | 2 de 16 | No se acredita como capacidad integrada ni obligatoria. |
+| Parcial en código | 6 de 16 | Hay componentes o subconjuntos implementados, sin conformidad completa acreditada. |
+| Candidato opcional sin integración | 1 de 16 | No se acredita como capacidad integrada ni obligatoria. |
 | **Total inventariado** | **16 de 16** | **Inventario completo para las tecnologías enumeradas.** |
 
 ### 1.1 Acreditado en código — 9
@@ -29,22 +29,22 @@ Fuente primaria: `config/decentralized-ai-stack.json`, validado por `tools/check
 
 **Límites que se mantienen:** los anuncios descubiertos no son miembros admitidos; identidad autenticada no concede capacidades; el backend de replicación declara tolerancia a fallos crash y no consenso bizantino; los recibos remotos reales no están acreditados; los contenedores construidos no significan que haya un onion service desplegado.
 
-### 1.2 Parciales en código — 5
+### 1.2 Parciales en código — 6
 
 - Bitswap/IPLD/CAR: almacenamiento de shards y registros direccionados por contenido; no implementa Bitswap ni CAR interoperable.
 - A2A: existe un bridge autenticado de mensajes entre agentes; no implementa el protocolo A2A.
 - W3C DID/VC: existen identidades y descriptores Ed25519 auto-firmados; no son DID Documents ni Verifiable Credentials conformes.
 - UCAN: existen políticas de autorización y claves; no hay tokens UCAN ni delegación interoperable.
 - CRDT: existe intercambio append-only de eventos y fencing; no hay algoritmo CRDT ni convergencia multi-writer.
+- MCP: existe un servidor HTTP JSON-RPC con initialize, ping, tools/list y tools/call de solo lectura; faltan pruebas cruzadas con clientes MCP independientes y ampliar la verificación de Streamable HTTP.
 
 Se acreditan solo como **componentes parciales**, no como estándares integrados.
 
-### 1.3 Sin integración identificada — 2
+### 1.3 Candidato opcional sin integración — 1
 
-- MCP como interoperabilidad de herramientas.
 - Aprendizaje federado (Flower / OpenFL / Hivemind).
 
-Ambos siguen sin integración identificada en el código revisado.
+MCP ya cuenta con un subconjunto de protocolo implementado; permanece en clasificación parcial hasta completar pruebas de conformidad e interoperabilidad.
 
 Auditoría detallada: `docs/IAOGPT_SEVEN_PENDING_CAPABILITIES_AUDIT.md`.
 
@@ -110,7 +110,7 @@ No se elevan estos estados por builds, pruebas loopback, anuncios de descubrimie
 
 ## 8. Resumen ejecutivo
 
-- **Código:** 9/16 tecnologías acreditadas en código; 5 no integradas; 2 opcionales.
+- **Código:** 9/16 tecnologías acreditadas en código; 6 parciales; 1 candidato opcional sin integración.
 - **Pruebas:** CI de código, compilación y contratos aprobados en el candidato revisado; 23/23 checks del ensayo local aprobados.
 - **Completo en su alcance:** inventario de las 16 tecnologías, cualificación de builds, paquete portable e informe de ensayo local.
 - **Pendiente:** auditoría global por PR ejecutada correctamente, aprobación del workflow protegido, publicación/despliegue persistente y evidencias de peers/consentimiento/replicación/recuperación reales.
