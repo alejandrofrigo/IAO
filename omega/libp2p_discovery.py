@@ -32,6 +32,12 @@ MAX_PEERS = 250
 CONNECT_TIMEOUT = 8.0
 DISCOVERY_TIMEOUT = 30.0
 
+
+def local_federation_consent_enabled() -> bool:
+    """Require an explicit local opt-in before sending federation handshakes."""
+    value = os.environ.get("IAO_LIBP2P_FEDERATION_CONSENT", "").strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
 def build_multi_transport_listen_multiaddrs(
     port: int, *, websocket_port: int | None = None,
 ) -> list[str]:
@@ -691,9 +697,7 @@ async def discover_peers(
                                         try:
                                             from base64 import b64encode
                                             from omega.libp2p_federation import open_verified_stream
-                                            local_consent = os.environ.get(
-                                                "IAO_LIBP2P_FEDERATION_CONSENT", "true"
-                                            ).strip().lower() not in {"0", "false", "no", "off"}
+                                            local_consent = local_federation_consent_enabled()
                                             if local_consent:
                                                 stream, attestation = await open_verified_stream(
                                                     host, info.peer_id, federation_node.key,
