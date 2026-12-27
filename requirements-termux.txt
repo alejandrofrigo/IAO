@@ -1,0 +1,15 @@
+# Minimal full-federation runtime for Termux (no PostgreSQL binary wheel or media codecs).
+fastapi==0.115.8
+pydantic==2.10.6
+pydantic-settings==2.7.1
+cryptography==48.0.0
+docker==7.1.0
+libp2p==0.8.3
+trio==0.30.0
+httpx==0.28.1
+trio-websocket==0.12.2
+paho-mqtt==2.1.0
+aioquic==1.9.1
+requests[socks]==2.32.3
+aiohttp==3.13.2
+dnspython==2.7.0

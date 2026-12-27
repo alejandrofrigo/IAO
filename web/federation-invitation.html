@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Invitación voluntaria para que este dispositivo participe como peer BASIC de la federación IAOGPT.">
+<title>Invitación federativa · IAOGPT</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#171717;color:#eee}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;padding:24px;background:#171717}
+main{max-width:680px;margin:6vh auto;background:#242424;border:1px solid #414141;border-radius:18px;padding:clamp(20px,5vw,36px)}
+h1{font-size:clamp(25px,5vw,34px);margin:0 0 12px}p,li{line-height:1.6;color:#d0d0d0}
+.kicker{color:#9bd3b2;font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+ul{padding-left:22px}.scope{border:1px solid #3e5b49;background:#1c2b22;border-radius:12px;padding:14px;margin:18px 0}
+.limits{border:1px solid #555;border-radius:12px;padding:14px;margin:18px 0}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+button,a.button{border:0;border-radius:10px;padding:12px 16px;font-weight:650;font-size:14px;cursor:pointer;text-decoration:none}
+#accept{background:#d8f5df;color:#14271a}#decline{background:#383838;color:#eee}
+#status{white-space:pre-wrap;overflow-wrap:anywhere;background:#1c1c1c;border-radius:10px;padding:12px;min-height:44px;margin-top:18px;font-size:13px}
+small{color:#aaa}.back{display:inline-block;margin-bottom:18px;color:#c6d6cc}
+button:disabled{opacity:.55;cursor:wait}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="./local-chat.html">← Volver a IAOGPT</a>
+<div class="kicker">Invitación abierta · Peer móvil</div>
+<h1>Este dispositivo puede participar en la federación IAOGPT</h1>
+<p>IAOGPT invita a este navegador a convertirse en un candidato a peer BASIC. La participación es voluntaria y empieza aquí con una autorización criptográfica local.</p>
+<div class="scope">
+<strong>Permisos BASIC propuestos</strong>
+<ul><li>Identidad criptográfica propia y persistida en este navegador.</li><li>Descubrimiento y negociación federativa.</li><li>Intercambio de mensajes federativos firmados, sujeto a aceptación bilateral.</li></ul>
+</div>
+<div class="limits">
+<strong>Esta invitación NO autoriza</strong>
+<ul><li>Leer tus archivos, contactos, fotos, ubicación o mensajes privados.</li><li>Ejecutar tareas remotas, instalar software, controlar el teléfono o activar el micrófono/cámara.</li><li>Usar almacenamiento, ancho de banda como relay o sincronizar memoria personal.</li><li>Instalar aplicaciones, cambiar ajustes Android o eludir restricciones de batería.</li></ul>
+</div>
+<p>Al aceptar, el navegador genera una clave Ed25519 no exportable y firma tu autorización BASIC, que queda guardada localmente. Esto registra tu consentimiento para negociar; <strong>no declara que ya seas miembro</strong>. La membresía requiere que otro peer independiente complete el handshake firmado y devuelva un recibo verificable.</p>
+<p><small>La invitación no detecta ni identifica el dispositivo fuera de esta página. No envía una notificación push. El navegador puede suspender procesos en segundo plano y no equivale a un servicio Android persistente.</small></p>
+<div class="actions">
+<button id="accept" type="button">Aceptar invitación BASIC</button>
+<button id="decline" type="button">Rechazar</button>
+</div>
+<pre id="status" role="status" aria-live="polite">Invitación pendiente de tu decisión.</pre>
+</main>
+<script type="module" src="./federation-invitation.js"></script>
+</body>
+</html>
