@@ -47,3 +47,13 @@ def test_termux_bootstrap_requires_consent_and_verifies_android_binary():
     assert "IAO_EDGE_STORAGE_CONSENT=false" in source
     assert "REMOTE_PEER_ADMISSION=NOT_YET_VERIFIED" in source
     assert "sv up iaogpt-peer" in source
+
+
+def test_android_peer_release_is_built_and_attested_for_termux():
+    workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
+    assert "android-peer-build:" in workflow
+    assert "aarch64-linux-android" in workflow
+    assert "iaogpt-edge-node-android-aarch64" in workflow
+    assert "needs: [windows-peer-build, android-peer-build]" in workflow
+    assert "Attest Android peer binary provenance" in workflow
+    assert "dist/install_iaogpt_peer_termux.sh" in workflow
