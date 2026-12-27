@@ -1,7 +1,5 @@
 const MODEL_ID = "onnx-community/Qwen2.5-0.5B-Instruct";
 const SYSTEM_PROMPT = "Eres IAOGPT, un asistente útil que responde en español salvo que el usuario pida otro idioma. Sé claro, honesto y práctico. No afirmes que tienes acceso a Internet, herramientas, cuentas, archivos o sistemas externos si no los has usado. Distingue hechos de incertidumbre. No inventes resultados ni acciones.";
-const statusEl = document.querySelector("#status");
-const activateButton = document.querySelector("#activate");
 const clearButton = document.querySelector("#clear");
 const form = document.querySelector("#composer");
 const promptEl = document.querySelector("#prompt");
@@ -14,9 +12,7 @@ let transformersRuntime = null;
 let busy = false;
 let history = [];
 
-function setStatus(message) {
-  statusEl.textContent = message;
-}
+function setStatus(_message) {}
 
 function addMessage(role, content) {
   const item = document.createElement("div");
@@ -58,7 +54,6 @@ async function createGenerator(device) {
 
 async function loadModel() {
   if (generator) return generator;
-  activateButton.disabled = true;
   try {
     await getTransformersRuntime();
     if (navigator.gpu) {
@@ -85,7 +80,6 @@ async function loadModel() {
     setStatus("No se pudo cargar el modelo local: " + message);
     throw error;
   } finally {
-    activateButton.disabled = Boolean(generator);
   }
 }
 
@@ -134,9 +128,6 @@ async function generateReply() {
   }
 }
 
-activateButton.addEventListener("click", () => {
-  loadModel().catch(() => {});
-});
 
 form.addEventListener("submit", async event => {
   event.preventDefault();
@@ -165,5 +156,7 @@ clearButton.addEventListener("click", () => {
 });
 
 window.addEventListener("error", event => {
-  if (event.message) setStatus("Error del navegador: " + event.message);
+  if (event.message) setStatus("");
 });
+
+loadModel().catch(() => {});
