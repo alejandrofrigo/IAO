@@ -37,3 +37,13 @@ def test_peer_release_workflow_expands_github_commit_and_token_expressions():
     assert "VERSION: ${{ steps.package.outputs.version }}" in workflow
     assert '\\${GITHUB_SHA}' not in workflow
     assert '\\${{ github.token }}' not in workflow
+
+
+def test_termux_bootstrap_requires_consent_and_verifies_android_binary():
+    source = (ROOT / "tools" / "install_iaogpt_peer_termux.sh").read_text(encoding="utf-8")
+    assert "Authorize this device" in source
+    assert "LOCAL_NETWORK_CONSENT_NOT_GRANTED" in source
+    assert "ANDROID_PEER_SHA256_MISMATCH" in source
+    assert "IAO_EDGE_STORAGE_CONSENT=false" in source
+    assert "REMOTE_PEER_ADMISSION=NOT_YET_VERIFIED" in source
+    assert "sv up iaogpt-peer" in source
