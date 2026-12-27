@@ -15,5 +15,7 @@
     "automatic_device_open": false,
     "peer_relay": "only through independently operated peers that explicitly subscribe and authorize relay"
   },
-  "updated_at": "2026-12-27"
+  "updated_at": "2026-12-27",
+  "consent_model": "EXPLICIT_CHAT_START_ACTION",
+  "consent_rule": "Starting chat participation authorizes BASIC peer enrollment only after the operator is shown the scope and affirmatively presses the authorization action; merely loading or viewing the page is not consent."
 }
