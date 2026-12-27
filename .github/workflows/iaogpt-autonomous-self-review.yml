@@ -78,7 +78,7 @@ jobs:
               metadata_errors.append("compare API head SHA does not match the reviewed SHA")
           if not comparison_base or not merge_base:
               metadata_errors.append("compare API did not identify both base and merge-base commits")
-          if comparison.get("status") not in {"ahead", "identical"}:
+          if comparison.get("status") not in {"ahead", "identical", "diverged"}:
               metadata_errors.append("compare API returned an unexpected comparison status")
           if len(files) >= 300:
               metadata_errors.append("changed-file count reached the GitHub compare API limit; complete enumeration cannot be guaranteed")
@@ -106,6 +106,7 @@ jobs:
 
           workflow_review_paths = {
               ".github/workflows/iaogpt-autonomous-self-review.yml",
+          ".github/workflows/merged-pr-accreditation.yml",
               ".github/workflows/p2p-public-discovery-evidence.yml",
           ".github/workflows/android-edge-client.yml",
           ".github/workflows/rust-mobile-edge-core.yml",
@@ -202,7 +203,7 @@ jobs:
                   summary.write("\n".join(f"- {reason}" for reason in reasons) + "\n")
 
           print(json.dumps(report, indent=2))
-          if evaluation != "COMPLETED":
+          if evaluation != "COMPLETED" or decision != "IAOGPT_SELF_REVIEW_APPROVED":
               raise SystemExit(2)
           PY
 
