@@ -61,7 +61,7 @@ def _tool_result(name: str, arguments: Any) -> dict[str, Any]:
 async def mcp_streamable_http(request: Request):
     """Handle one JSON-RPC message per Streamable HTTP POST."""
     media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if media_type not in {"application/json", "application/*+json"}:
+    if media_type != "application/json":
         return JSONResponse(status_code=415, content={"error": "CONTENT_TYPE_MUST_BE_JSON"})
     raw = await request.body()
     if len(raw) > MAX_REQUEST_BYTES:
@@ -78,7 +78,15 @@ async def mcp_streamable_http(request: Request):
     method = message.get("method")
     params = message.get("params", {})
     if not isinstance(method, str) or not isinstance(params, dict):
-        return Response(status_code=202) if is_notification else _error(request_id, -32600, "Invalid Request")
+        return (
+            Response(status_code=202)
+            if is_notification
+            else _error(request_id, -32600, "Invalid Request")
+        )
+    if not is_notification and (
+        isinstance(request_id, bool) or not isinstance(request_id, (str, int, float, type(None)))
+    ):
+        return _error(None, -32600, "Invalid Request")
 
     if is_notification:
         # MCP notifications (including notifications/initialized) have no JSON-RPC response.
@@ -105,7 +113,13 @@ async def mcp_streamable_http(request: Request):
         try:
             return _result(request_id, _tool_result(name, arguments))
         except KeyError:
-            return _error(request_id, -32602, "Unknown tool")
+            return _result(request_id, {
+                "content": [{"type": "text", "text": "Unknown tool"}],
+                "isError": True,
+            })
         except ValueError:
-            return _error(request_id, -32602, "Invalid tool arguments")
+            return _result(request_id, {
+                "content": [{"type": "text", "text": "Invalid tool arguments"}],
+                "isError": True,
+            })
     return _error(request_id, -32601, "Method not found")
