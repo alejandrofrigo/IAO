@@ -58,9 +58,16 @@ def test_invitation_requires_confirmation_and_supports_unsubscribe(
     unsubscribe_url = re.search(r"https://api\.example\.test/v1/public/invitations/unsubscribe\?token=([^\s]+)", body)
     assert confirm_url and unsubscribe_url
 
-    confirmed = client.get(
+    # A mail scanner's GET must not activate the subscription.
+    preview = client.get(
         "/v1/public/invitations/confirm",
         params={"token": confirm_url.group(1)},
+    )
+    assert preview.status_code == 200
+
+    confirmed = client.post(
+        "/v1/public/invitations/confirm",
+        data={"token": confirm_url.group(1)},
     )
     assert confirmed.status_code == 303
     assert confirmed.headers["location"] == "https://chat.example.test/iaogpt"
@@ -75,9 +82,14 @@ def test_invitation_requires_confirmation_and_supports_unsubscribe(
     finally:
         connection.close()
 
-    removed = client.get(
+    removed_preview = client.get(
         "/v1/public/invitations/unsubscribe",
         params={"token": unsubscribe_url.group(1)},
+    )
+    assert removed_preview.status_code == 200
+    removed = client.post(
+        "/v1/public/invitations/unsubscribe",
+        data={"token": unsubscribe_url.group(1)},
     )
     assert removed.status_code == 200
     assert "cancelado" in removed.text
@@ -107,5 +119,6 @@ def test_confirmation_token_is_single_use(monkeypatch, tmp_path) -> None:
         r"/confirm\?token=([^\s]+)", body
     ).group(1)
 
-    assert client.get("/v1/public/invitations/confirm", params={"token": token}).status_code == 303
-    assert client.get("/v1/public/invitations/confirm", params={"token": token}).status_code == 410
+    assert client.get("/v1/public/invitations/confirm", params={"token": token}).status_code == 200
+    assert client.post("/v1/public/invitations/confirm", data={"token": token}).status_code == 303
+    assert client.post("/v1/public/invitations/confirm", data={"token": token}).status_code == 410
