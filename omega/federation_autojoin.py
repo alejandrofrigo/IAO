@@ -134,9 +134,10 @@ def _verified_remote(fed_node, node: dict):
 
 def _auto_admit(fed_node, node: dict, state_dir: Path) -> str:
     """Auto-admit a locally pre-authorized pinned peer, retaining its grant policy."""
-    publication, challenge, proof = _verified_remote(fed_node, node)
+    # Reject local privilege escalation before making any outbound request.
     grants = node.get("auto_grants", [])
     clean_grants = fed_node._clean_grants(grants)
+    publication, challenge, proof = _verified_remote(fed_node, node)
     return fed_node.enroll_verified_publication(
         publication, challenge, proof, granted_capabilities=clean_grants,
     )
