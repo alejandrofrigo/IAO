@@ -79,7 +79,8 @@ def test_peer_build_and_release_validation_run_on_feature_branch_pushes():
     workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
     assert 'branches: ["**"]' in workflow
     assert "github.ref != 'refs/heads/main'" in workflow
-    assert "needs: windows-peer-build" in workflow
+    assert "needs: [windows-peer-build, publish-termux]" in workflow
+    assert "publish-termux:" in workflow
 
 
 def test_termux_shell_and_requirements_preflight_are_checked_in_ci():
@@ -94,3 +95,14 @@ def test_peer_distribution_concurrency_isolated_by_branch_ref():
     workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
     assert "group: peer-release-distribution-${{ github.ref }}" in workflow
     assert "cancel-in-progress: false" in workflow
+
+
+def test_termux_release_does_not_wait_for_windows_native_build():
+    workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
+    termux_job = workflow.split("  publish-termux:", 1)[1].split("  publish:", 1)[0]
+    assert "needs:" not in termux_job
+    assert "iaogpt-peer-portable.zip" in termux_job
+    assert "install_iaogpt_peer_termux.sh" in termux_job
+    windows_job = workflow.split("  publish:", 1)[1]
+    assert "needs: [windows-peer-build, publish-termux]" in windows_job
+    assert "gh release upload" in windows_job
