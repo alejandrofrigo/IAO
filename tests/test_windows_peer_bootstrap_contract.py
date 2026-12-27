@@ -46,13 +46,13 @@ def test_termux_bootstrap_requires_local_consent_and_verifies_source_archive():
     assert "IAOGPT_SOURCE_SHA256_MISMATCH" in source
     assert "iaogpt-peer-portable.zip" in source
     assert "tools/iao_peer_runtime.py" in source
-    assert "--run --consent" in source
+    assert "tools/iao_libp2p_federation_node.py" in source
     assert "sv up iaogpt-peer" in source
 
 
 def test_termux_bootstrap_uses_full_federation_discovery_and_least_privilege():
     source = (ROOT / "tools" / "install_iaogpt_peer_termux.sh").read_text(encoding="utf-8")
-    assert "IAO_LIBP2P_CONSENT=true" in source
+    assert "IAO_LIBP2P_CONSENT=false" in source
     assert "IAO_LIBP2P_FEDERATION_CONSENT=true" in source
     assert "IAO_LIBP2P_AUTO_ADMIT_BASIC=true" in source
     assert "IAO_EDGE_STORAGE_CONSENT=false" in source
