@@ -1,4 +1,4 @@
-from tools.accredit_merged_prs import classify, evaluate_policy, summarize_self_review
+from tools.accredit_merged_prs import classify, evaluate_policy, paged_object, summarize_self_review
 
 MERGED_AT = "2026-12-27T02:00:00Z"
 
@@ -103,3 +103,17 @@ def test_retrospective_policy_rejects_unpinned_workflow_actions(monkeypatch):
     result = evaluate_policy(pr, files)
     assert result["status"] == "BLOCKED"
     assert any("pinned to full commit SHAs" in reason for reason in result["reasons"])
+
+def test_paged_object_collects_all_pages(monkeypatch):
+    import tools.accredit_merged_prs as audit
+    calls = []
+    def fake_api(path):
+        calls.append(path)
+        if "page=1" in path:
+            return {"total_count": 101, "check_runs": [{"id": n} for n in range(100)]}
+        return {"total_count": 101, "check_runs": [{"id": 100}]}
+    monkeypatch.setattr(audit, "api", fake_api)
+    items, total = paged_object("commits/sha/check-runs", "check_runs")
+    assert total == 101
+    assert len(items) == 101
+    assert len(calls) == 2
