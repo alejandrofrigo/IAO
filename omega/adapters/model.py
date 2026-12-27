@@ -271,6 +271,100 @@ class OllamaModelAdapter:
         return answer.strip()[: self.limits.max_prompt_chars]
 
 
+
+class OpenAIResponsesAdapter:
+    """OpenAI Responses API adapter with opt-in hosted web search.
+
+    Remote MCP servers are deliberately not auto-registered: each server must
+    be reviewed and explicitly allowlisted by the operator before use.
+    """
+    def __init__(
+        self, model_id: str, api_key: str, limits: AdapterLimits | None = None,
+        enable_web_search: bool = False, transport: Transport = https_transport,
+    ) -> None:
+        if not _MODEL_ID_RE.fullmatch(model_id):
+            raise ValueError("MODEL_ID invalid")
+        if not api_key or any(c.isspace() for c in api_key):
+            raise ValueError("OPENAI_API_KEY missing or malformed")
+        self.model_id = model_id
+        self.limits = limits or AdapterLimits()
+        if not (0 < self.limits.timeout_seconds <= 120 and
+                0 < self.limits.max_output_tokens <= 8192):
+            raise ValueError("limits out of range")
+        self._key = api_key
+        self.enable_web_search = enable_web_search
+        self._transport = transport
+
+    def __repr__(self) -> str:
+        return f"OpenAIResponsesAdapter(model_id={self.model_id!r}, web_search={self.enable_web_search})"
+
+    def chat(self, messages: list[dict[str, str]]) -> str:
+        if (
+            not messages or messages[-1].get("role") != "user"
+            or len(messages) > self.limits.max_history_messages
+            or sum(len(item.get("content", "")) for item in messages)
+            > self.limits.max_prompt_chars
+        ):
+            raise ModelError("INVALID_PROMPT", 400)
+        payload: dict[str, Any] = {
+            "model": self.model_id,
+            "instructions": SYSTEM_PROMPT,
+            "input": [
+                {"role": item["role"], "content": [
+                    {"type": "input_text", "text": item["content"]}
+                ]}
+                for item in messages
+            ],
+            "max_output_tokens": self.limits.max_output_tokens,
+            "store": False,
+        }
+        if self.enable_web_search:
+            payload["tools"] = [{"type": "web_search"}]
+        try:
+            status, raw = self._transport(
+                "https://api.openai.com/v1/responses",
+                {"Content-Type": "application/json", "Authorization": "Bearer " + self._key},
+                json.dumps(payload).encode(),
+                self.limits.timeout_seconds,
+            )
+        except ModelError:
+            raise
+        except TimeoutError:
+            raise ModelError("PROVIDER_TIMEOUT", 504) from None
+        except (OSError, urllib.error.URLError):
+            raise ModelError("PROVIDER_UNREACHABLE", 502) from None
+        if len(raw) > MAX_RESPONSE_BYTES:
+            raise ModelError("PROVIDER_RESPONSE_TOO_LARGE")
+        if status == 401:
+            raise ModelError("PROVIDER_AUTH_REJECTED", 502)
+        if status == 403:
+            raise ModelError("PROVIDER_ACCESS_DENIED", 502)
+        if status == 429:
+            raise ModelError("PROVIDER_RATE_LIMITED", 503)
+        if status != 200:
+            raise ModelError("PROVIDER_ERROR")
+        try:
+            data = json.loads(raw)
+            if data.get("status") == "incomplete":
+                raise ModelError("PROVIDER_INCOMPLETE_OUTPUT")
+            answer = data.get("output_text")
+            if not isinstance(answer, str) or not answer.strip():
+                chunks = []
+                for item in data.get("output", []):
+                    if item.get("type") == "message":
+                        for part in item.get("content", []):
+                            if part.get("type") == "output_text":
+                                chunks.append(part.get("text", ""))
+                answer = "".join(chunks)
+        except ModelError:
+            raise
+        except (ValueError, AttributeError, TypeError):
+            raise ModelError("PROVIDER_INVALID_OUTPUT") from None
+        if not isinstance(answer, str) or not answer.strip():
+            raise ModelError("PROVIDER_EMPTY_OUTPUT")
+        return answer.replace(self._key, "[REDACTED]").strip()[:self.limits.max_prompt_chars]
+
+
 def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
     """Build the explicitly selected model adapter; never expose credentials."""
     mode = env.get("MODEL_ADAPTER", "").strip().lower()
@@ -279,8 +373,8 @@ def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
     if mode == "disabled":
         return None
     if mode:
-        if mode not in _PROVIDERS and mode != "ollama":
-            raise ValueError("MODEL_ADAPTER must be disabled, ollama, openai, anthropic, gemini, groq, or deepseek")
+        if mode not in _PROVIDERS and mode not in {"ollama", "openai-responses"}:
+            raise ValueError("MODEL_ADAPTER must be disabled, ollama, openai, openai-responses, anthropic, gemini, groq, or deepseek")
         if legacy_provider and legacy_provider != mode:
             raise ValueError("MODEL_ADAPTER and MODEL_PROVIDER must match")
         provider = mode
@@ -289,6 +383,16 @@ def adapter_from_env(env: dict[str, str]) -> ModelAdapter | None:
 
     if not provider or provider == "disabled":
         return None
+    if provider == "openai-responses":
+        return OpenAIResponsesAdapter(
+            env.get("MODEL_ID", ""),
+            env.get("OPENAI_API_KEY", env.get("MODEL_API_KEY", "")),
+            AdapterLimits(
+                timeout_seconds=float(env.get("MODEL_TIMEOUT_SECONDS", "30")),
+                max_output_tokens=int(env.get("MODEL_MAX_OUTPUT_TOKENS", "1024")),
+            ),
+            enable_web_search=env.get("OPENAI_ENABLE_WEB_SEARCH", "false").strip().lower() in {"1", "true", "yes"},
+        )
     if provider == "ollama":
         return OllamaModelAdapter(
             env.get("MODEL_ID", ""),
