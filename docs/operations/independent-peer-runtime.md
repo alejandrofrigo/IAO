@@ -125,3 +125,12 @@ failures from a short 20-second exponential base up to 15 minutes. A peer that
 explicitly declines admission is backed off for six hours, and invalid identity
 or signature evidence is not retried aggressively. These changes increase
 assimilation throughput without weakening identity binding or remote consent.
+
+
+## Current public invitation and release
+
+Independent operators can volunteer through the public [IAOGPT peer-operator invitation](https://github.com/alejandrofrigo/IAO/issues/370). The invitation asks for a persistent operator-owned endpoint, a public PeerID and multiaddress, and explicit willingness to complete a scoped bilateral test. Do not post private keys or recovery material. No reply or discovered address is treated as admission consent.
+
+The latest portable package is published at [the immutable peer release](https://github.com/alejandrofrigo/IAO/releases/latest). Verify its SHA-256 and GitHub/Sigstore build provenance before installation. The release is a distribution artifact, not a running peer.
+
+The latest inspected public-DHT observation found 153 routing candidates and 31 authenticated libp2p transport connections, but recorded zero IAOGPT admissions, zero application messages, zero granted capabilities, and zero persisted peer connections. These generic DHT peers remain untrusted candidates until each side signs and completes the bilateral IAOGPT admission exchange. See [the discovery run](https://github.com/alejandrofrigo/IAO/actions/runs/52124695811) and its public evidence artifact.
