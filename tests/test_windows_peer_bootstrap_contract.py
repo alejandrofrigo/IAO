@@ -1,0 +1,29 @@
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+INSTALLER = ROOT / "tools" / "install_iaogpt_peer_windows.ps1"
+
+
+def test_windows_bootstrap_requires_explicit_local_network_consent():
+    source = INSTALLER.read_text(encoding="utf-8")
+    assert "Authorize this computer" in source
+    assert "LOCAL_NETWORK_CONSENT_NOT_GRANTED" in source
+
+
+def test_windows_bootstrap_verifies_downloaded_binary_digest():
+    source = INSTALLER.read_text(encoding="utf-8")
+    assert "Get-FileHash -Algorithm SHA256" in source
+    assert "PEER_BINARY_SHA256_MISMATCH" in source
+
+
+def test_windows_bootstrap_keeps_storage_and_remote_admission_disabled_by_default():
+    source = INSTALLER.read_text(encoding="utf-8")
+    assert "IAO_EDGE_STORAGE_CONSENT=false" in source
+    assert "REMOTE_PEER_ADMISSION=NOT_YET_VERIFIED" in source
+
+
+def test_windows_bootstrap_uses_user_scoped_persistent_state_and_task():
+    source = INSTALLER.read_text(encoding="utf-8")
+    assert 'Join-Path $env:LOCALAPPDATA "IAOGPT\\peer-state"' in source
+    assert "Register-ScheduledTask" in source
+    assert "Start-ScheduledTask" in source
