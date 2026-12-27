@@ -1,11 +1,10 @@
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_hostless_browser_runtime_is_integrated_into_public_chat():
-    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    html = (ROOT / "web" / "local-chat.html").read_text(encoding="utf-8")
     assert 'id="hostless-node"' in html
     assert 'src="./hostless-node.js"' in html
     assert 'id="hostless-status"' in html
