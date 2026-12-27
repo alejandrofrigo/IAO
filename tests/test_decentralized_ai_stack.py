@@ -59,8 +59,14 @@ def test_partial_interop_entries_have_code_evidence_but_are_not_full_protocol_cl
         assert by_id[tech_id]["live_external_verified"] is False
 
 
-def test_mcp_and_federated_learning_remain_unintegrated_candidates():
+def test_mcp_is_partial_and_federated_learning_remains_optional():
     document = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     by_id = {item["id"]: item for item in document["technologies"]}
-    assert by_id["mcp_tool_interoperability"]["maturity"] == "optional_candidate"
+    assert by_id["mcp_tool_interoperability"]["maturity"] == "partial_in_code"
+    assert by_id["mcp_tool_interoperability"]["evidence"] == [
+        "omega/mcp_server.py",
+        "apps/api/main.py",
+        "tests/test_mcp_server.py",
+    ]
+    assert by_id["mcp_tool_interoperability"]["live_external_verified"] is False
     assert by_id["federated_learning_flower_openfl_hivemind"]["maturity"] == "optional_candidate"
