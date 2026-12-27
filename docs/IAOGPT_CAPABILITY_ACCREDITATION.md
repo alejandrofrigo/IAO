@@ -12,8 +12,7 @@ Fuente primaria: `config/decentralized-ai-stack.json`, validado por `tools/check
 |---|---:|---|
 | Acreditado en código | 9 de 16 | Hay implementación o adaptador identificable en el repositorio. No equivale a operación externa. |
 | Parcial en código | 6 de 16 | Hay componentes o subconjuntos implementados, sin conformidad completa acreditada. |
-| Sin integración identificada | 1 de 16 | No se acredita como capacidad disponible. |
-| Candidato opcional | 0 de 16 | No hay candidatos opcionales restantes en este inventario. |
+| Candidato opcional sin integración | 1 de 16 | No se acredita como capacidad integrada ni obligatoria. |
 | **Total inventariado** | **16 de 16** | **Inventario completo para las tecnologías enumeradas.** |
 
 ### 1.1 Acreditado en código — 9
@@ -41,7 +40,7 @@ Fuente primaria: `config/decentralized-ai-stack.json`, validado por `tools/check
 
 Se acreditan solo como **componentes parciales**, no como estándares integrados.
 
-### 1.3 Sin integración identificada — 1
+### 1.3 Candidato opcional sin integración — 1
 
 - Aprendizaje federado (Flower / OpenFL / Hivemind).
 
@@ -111,7 +110,7 @@ No se elevan estos estados por builds, pruebas loopback, anuncios de descubrimie
 
 ## 8. Resumen ejecutivo
 
-- **Código:** 9/16 tecnologías acreditadas en código; 6 parciales; 1 sin integración identificada.
+- **Código:** 9/16 tecnologías acreditadas en código; 6 parciales; 1 candidato opcional sin integración.
 - **Pruebas:** CI de código, compilación y contratos aprobados en el candidato revisado; 23/23 checks del ensayo local aprobados.
 - **Completo en su alcance:** inventario de las 16 tecnologías, cualificación de builds, paquete portable e informe de ensayo local.
 - **Pendiente:** auditoría global por PR ejecutada correctamente, aprobación del workflow protegido, publicación/despliegue persistente y evidencias de peers/consentimiento/replicación/recuperación reales.
