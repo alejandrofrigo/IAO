@@ -315,18 +315,18 @@ def _negotiate_discovered_transports(fed_node, candidate: dict, state_dir: Path)
     # (for example a libp2p PeerId + peer handle) into endpoint descriptors.
     normalized = [item for item in endpoints if isinstance(item, dict)]
     if isinstance(registry, object) and registry is not None and normalized:
-        result = trio.run if False else None
         # run_cycle is synchronous; use Trio's public runner for the async dialer.
         import trio
-        result = trio.run(
-            communicate_with_peer,
-            {"peer_id": candidate.get("discovery_peer_id") or candidate.get("id"),
-             "endpoints": normalized},
-            registry=registry,
-            message={"type": "interop.hello", "schema": "IAOGPT_OPEN_PEER_NEGOTIATION_V1"},
-            local_consent=False,
-            max_attempts=32,
-        )
+        async def negotiate():
+            return await communicate_with_peer(
+                {"peer_id": candidate.get("discovery_peer_id") or candidate.get("id"),
+                 "endpoints": normalized},
+                registry=registry,
+                message={"type": "interop.hello", "schema": "IAOGPT_OPEN_PEER_NEGOTIATION_V1"},
+                local_consent=False,
+                max_attempts=32,
+            )
+        result = trio.run(negotiate)
         accreditation = result.get("accreditation", {
             "schema": "IAOGPT_PEER_ACCREDITATION_V1",
             "level": "DISCOVERED" if result.get("authenticated") is not True else "TRANSPORT_AUTHENTICATED",
