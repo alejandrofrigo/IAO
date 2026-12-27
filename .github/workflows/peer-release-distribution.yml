@@ -1,7 +1,7 @@
 name: Publish verifiable IAOGPT peer distribution
 on:
   push:
-    branches: [main]
+    branches: ["**"]
     paths:
       - "tools/iao_peer_runtime.py"
       - "tools/iao_libp2p_federation_node.py"
@@ -44,7 +44,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   test:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -69,7 +69,6 @@ jobs:
           test -s iaogpt-peer-portable.zip.sha256
           test -s iaogpt-peer-manifest.json
   windows-peer-build:
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -90,7 +89,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   android-peer-build:
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
