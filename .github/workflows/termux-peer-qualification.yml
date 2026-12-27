@@ -1,0 +1,44 @@
+name: IAOGPT Termux federation peer qualification
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "tools/install_iaogpt_peer_termux.sh"
+      - "tools/iao_peer_runtime.py"
+      - "tools/iao_libp2p_federation_node.py"
+      - "omega/**"
+      - "requirements-termux.txt"
+      - "tests/test_windows_peer_bootstrap_contract.py"
+      - ".github/workflows/termux-peer-qualification.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "tools/install_iaogpt_peer_termux.sh"
+      - "tools/iao_peer_runtime.py"
+      - "tools/iao_libp2p_federation_node.py"
+      - "omega/**"
+      - "requirements-termux.txt"
+      - "tests/test_windows_peer_bootstrap_contract.py"
+      - ".github/workflows/termux-peer-qualification.yml"
+permissions:
+  contents: read
+jobs:
+  termux-runtime-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test and Termux runtime dependencies
+        run: |
+          python -m pip install pytest==8.3.4
+          python -m pip install -r requirements-termux.txt
+      - name: Validate Termux installer shell syntax
+        run: bash -n tools/install_iaogpt_peer_termux.sh
+      - name: Import complete federation runtime
+        run: python -c "import sys; sys.path.insert(0, 'tools'); import iao_libp2p_federation_node"
+      - name: Run local peer preflight without starting a network daemon
+        run: python tools/iao_peer_runtime.py --state-dir "$RUNNER_TEMP/iao-termux-preflight" --port 4001 --websocket-port 4002
+      - name: Run Termux bootstrap contract tests
+        run: pytest -q tests/test_windows_peer_bootstrap_contract.py
