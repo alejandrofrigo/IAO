@@ -1,0 +1,19 @@
+{
+  "schema": "IAOGPT_PUBLIC_INVITATION_FEED_V1",
+  "generated_for": "IAOGPT",
+  "purpose": "Public discovery and voluntary sharing of the new IAOGPT chat",
+  "chat_url": "https://alejandrofrigo.github.io/IAO/local-chat.html",
+  "invitation_url": "https://alejandrofrigo.github.io/IAO/federation-invitation.html",
+  "protocol": "iaogpt-federation-v1",
+  "membership_scope": "BASIC",
+  "consent_required": true,
+  "admission_requires": "bilateral cryptographic handshake and verifiable peer receipt",
+  "distribution": {
+    "public_indexing": true,
+    "browser_share": true,
+    "unsolicited_device_push": false,
+    "automatic_device_open": false,
+    "peer_relay": "only through independently operated peers that explicitly subscribe and authorize relay"
+  },
+  "updated_at": "2026-12-27"
+}
