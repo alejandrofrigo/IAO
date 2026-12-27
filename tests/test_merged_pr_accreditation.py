@@ -1,33 +1,49 @@
 from tools.accredit_merged_prs import classify
 
+MERGED_AT = "2026-12-27T02:00:00Z"
 
-def test_all_reported_checks_success_is_pass():
-    assert classify(
-        [{"status": "completed", "conclusion": "success"}],
-        [{"state": "success"}],
-    ) == "PASS"
+def gh(name="tests", conclusion="success", status="completed", completed_at="2026-12-27T01:00:00Z"):
+    return {"name": name, "status": status, "conclusion": conclusion,
+            "completed_at": completed_at, "started_at": "2026-12-27T00:59:00Z",
+            "app": {"slug": "github-actions"}}
 
+def test_all_internal_checks_success_is_pass():
+    assert classify([gh("tests")], [], MERGED_AT) == "PASS"
 
-def test_any_failed_check_blocks_accreditation():
-    assert classify(
-        [{"status": "completed", "conclusion": "failure"}],
-        [{"state": "success"}],
-    ) == "FAILED"
+def test_real_internal_failure_before_merge_blocks_accreditation():
+    assert classify([gh(conclusion="failure")], [], MERGED_AT) == "FAILED"
 
+def test_cancelled_retry_does_not_override_an_earlier_success():
+    assert classify([
+        gh(conclusion="cancelled", completed_at="2026-12-27T01:59:00Z"),
+        gh(conclusion="success", completed_at="2026-12-27T01:30:00Z"),
+    ], [], MERGED_AT) == "PASS"
 
-def test_running_check_is_pending():
-    assert classify(
-        [{"status": "in_progress", "conclusion": None}],
-        [],
-    ) == "PENDING"
+def test_external_cloudflare_and_vercel_failures_do_not_block_internal_ci():
+    cloudflare = {**gh("Workers Builds: iao", "failure"),
+                  "app": {"slug": "cloudflare-workers-and-pages"}}
+    vercel = {"context": "Vercel", "state": "failure",
+              "created_at": "2026-12-27T01:00:00Z"}
+    assert classify([gh(), cloudflare], [vercel], MERGED_AT) == "PASS"
 
+def test_post_merge_failure_does_not_rewrite_pre_merge_result():
+    assert classify([
+        gh(conclusion="success", completed_at="2026-12-27T01:00:00Z"),
+        gh(conclusion="failure", completed_at="2026-12-27T02:01:00Z"),
+    ], [], MERGED_AT) == "PASS"
 
-def test_missing_check_evidence_is_not_a_pass():
-    assert classify([], []) == "NO_CHECK_EVIDENCE"
+def test_pending_internal_check_remains_pending():
+    assert classify([gh(status="in_progress", conclusion=None)], [], MERGED_AT) == "PENDING"
 
+def test_external_only_evidence_is_not_internal_ci_evidence():
+    external = {**gh("Workers Builds: iao", "success"),
+                "app": {"slug": "cloudflare-workers-and-pages"}}
+    assert classify([external], [], MERGED_AT) == "NO_CHECK_EVIDENCE"
 
-def test_neutral_or_skipped_checks_are_not_misreported_as_pass():
-    assert classify(
-        [{"status": "completed", "conclusion": "neutral"}],
-        [],
-    ) == "INCOMPLETE_OR_NON_SUCCESS"
+def test_skipped_only_internal_checks_are_incomplete_not_pass():
+    assert classify([gh(conclusion="skipped")], [], MERGED_AT) == "INCOMPLETE_OR_NON_SUCCESS"
+
+def test_internal_legacy_status_failure_blocks_accreditation():
+    status = {"context": "internal-contract", "state": "failure",
+              "created_at": "2026-12-27T01:00:00Z"}
+    assert classify([], [status], MERGED_AT) == "FAILED"
