@@ -188,6 +188,19 @@ async def communicate_with_peer(
                     "endpoint": endpoint.get("address") or endpoint.get("signaling_url"),
                     "status": "AUTHENTICATED_EXCHANGE_VERIFIED",
                 })
+                from omega.peer_accreditation import evaluate_peer_accreditation
+
+                accreditation = evaluate_peer_accreditation({
+                    "discovered": True,
+                    "reachable": True,
+                    "transport_authenticated": True,
+                    "identity_key_binding_verified": True,
+                    "protocol_negotiated": response.get("protocol_negotiated") is True,
+                    # A remote consent flag is not a bilateral signed admission.
+                    "bilateral_consent_signed": False,
+                    "nonce_challenge_verified": False,
+                    "membership_lease_persisted": False,
+                })
                 return {
                     "status": "AUTHENTICATED_EXCHANGE_VERIFIED",
                     "peer_id": identity["peer_id"],
@@ -197,6 +210,7 @@ async def communicate_with_peer(
                     "authenticated": True,
                     "application_message_sent": False,
                     "member": False,
+                    "accreditation": accreditation,
                     "federation_consent_verified": (
                         identity.get("federation_consent_verified") is True
                     ),
