@@ -304,16 +304,15 @@ def make_interoperability_stream_handler(host: Any, key: Ed25519PrivateKey,
             with trio.fail_after(12):
                 remote_peer = _peer_text(stream.muxed_conn.peer_id)
                 hello = await _read_frame(stream)
-                remote_identity = _verify_document(hello, expected_peer_id=remote_peer)
-            if consent is not True:
-                await _write_frame(stream, {
-                    "type": "error", "code": "INTEROP_LOCAL_CONSENT_DISABLED"
-                })
-                return
+                # A signed hello is only a request to negotiate wire formats;
+                # it is not a membership grant or capability authorization.
+                remote_identity = _verify_document(
+                    hello, expected_peer_id=remote_peer, require_consent=False,
+                )
             challenge = secrets.token_hex(32)
             await _write_frame(stream, _hello(
                 key, local_peer, ["interop.negotiate"], challenge,
-                challenge=hello["nonce"], consent=True,
+                challenge=hello["nonce"], consent=bool(consent),
             ))
             with trio.fail_after(12):
                 request = await _read_frame(stream)
