@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from omega.federation_autonomy_policy import basic_federation_admission_enabled
+
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "tools" / "install_iaogpt_peer_windows.ps1"
 
@@ -107,3 +109,29 @@ def test_termux_release_does_not_wait_for_windows_native_build():
     windows_job = workflow.split("  publish:", 1)[1]
     assert "needs: [windows-peer-build, publish-termux]" in windows_job
     assert "gh release upload" in windows_job
+
+
+
+def test_basic_admission_is_disabled_without_explicit_local_federation_consent():
+    assert basic_federation_admission_enabled({
+        "IAO_LIBP2P_AUTO_ADMIT_BASIC": "true",
+    }) is False
+
+
+def test_basic_admission_runs_unattended_after_local_federation_consent():
+    assert basic_federation_admission_enabled({
+        "IAO_LIBP2P_FEDERATION_CONSENT": "true",
+    }) is True
+
+
+def test_broad_local_consent_also_authorizes_basic_federation_admission():
+    assert basic_federation_admission_enabled({
+        "IAO_LIBP2P_CONSENT": "true",
+    }) is True
+
+
+def test_explicit_basic_auto_admission_opt_out_is_respected():
+    assert basic_federation_admission_enabled({
+        "IAO_LIBP2P_FEDERATION_CONSENT": "true",
+        "IAO_LIBP2P_AUTO_ADMIT_BASIC": "false",
+    }) is False
