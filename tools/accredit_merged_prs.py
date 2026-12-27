@@ -18,7 +18,8 @@ START = int(os.environ.get("PR_RANGE_START", "1"))
 END = int(os.environ.get("PR_RANGE_END", "379"))
 OUT = Path(os.environ.get("ACCREDITATION_OUT", "artifacts/merged-pr-accreditation"))
 OUT.mkdir(parents=True, exist_ok=True)
-\ndef api(path):
+
+def api(path):
     url = path if path.startswith("https://") else f"https://api.github.com/repos/{OWNER}/{REPO}/{path.lstrip('/')}"
     headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "IAOGPT-merged-pr-accreditation"}
     if TOKEN:
