@@ -41,7 +41,7 @@ textarea{display:block;width:100%;resize:none;min-height:30px;max-height:180px;p
 <div class="app">
 <aside class="sidebar" id="sidebar" aria-label="Barra lateral">
   <div class="sidebar-top"><a class="wordmark" href="./local-chat.html">IAOGPT</a><button class="icon-button" id="close-sidebar" type="button" aria-label="Cerrar menú">‹</button></div>
-  <button class="new-chat" id="new-chat" type="button"><span aria-hidden="true">＋</span> Nuevo chat</button>
+  <button class="new-chat" id="new-chat" type="button"><span aria-hidden="true">＋</span> Nuevo chat</button><p class="side-label" style="line-height:1.5;margin:0 4px">Al pulsar «Nuevo chat», autorizas a este equipo a solicitar participación BASIC en la federación. La admisión se completa solo tras un handshake bilateral firmado.</p>
   <a class="side-link" href="./federation-invitation.html">◇ Unirse a la federación</a>
   <div><div class="side-label">Tus chats</div><nav class="history" id="history-list" aria-label="Historial de conversaciones"></nav></div>
   <div class="side-bottom"><div class="account"><div class="avatar">IA</div><div><strong>IAOGPT</strong><div style="color:#999;font-size:11px">Asistente</div></div></div></div>
@@ -62,7 +62,7 @@ textarea{display:block;width:100%;resize:none;min-height:30px;max-height:180px;p
 </main></div>
 <script type="module" src="./local-ai-chat.js"></script>
 <script>
-(()=>{const sidebar=document.getElementById("sidebar");document.getElementById("open-sidebar").addEventListener("click",()=>sidebar.classList.add("open"));document.getElementById("close-sidebar").addEventListener("click",()=>sidebar.classList.remove("open"));document.getElementById("new-chat").addEventListener("click",()=>document.getElementById("clear").click());document.querySelectorAll("[data-prompt]").forEach(b=>b.addEventListener("click",()=>{const f=document.getElementById("prompt");f.value=b.dataset.prompt;f.focus()}));})();
+(()=>{const sidebar=document.getElementById("sidebar");document.getElementById("open-sidebar").addEventListener("click",()=>sidebar.classList.add("open"));document.getElementById("close-sidebar").addEventListener("click",()=>sidebar.classList.remove("open"));document.querySelectorAll("[data-prompt]").forEach(b=>b.addEventListener("click",()=>{const f=document.getElementById("prompt");f.value=b.dataset.prompt;f.focus()}));})();
 </script>
 <script type="module" src="./invitation-distribution.js"></script>
 </body></html>
