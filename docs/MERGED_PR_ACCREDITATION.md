@@ -1,6 +1,6 @@
 # IAOGPT merged pull-request accreditation
 
-The recurring audit covers PR numbers 200 through 378, inclusive. It queries
+The recurring audit covers PR numbers 1 through 379, inclusive. It queries
 GitHub for each number and includes only PRs with a non-null merged_at value.
 
 ## What the auditor proves
@@ -39,8 +39,9 @@ reported as NOT_MERGED. Neither is silently counted as accredited.
 
 ## Running
 
-The workflow runs on pushes to main, every six hours, and manually through
-Actions > IAOGPT merged PR accreditation. Manual inputs can narrow the range.
+The workflow runs on pushes to main, every six hours, on pull requests to main,
+and manually through Actions > IAOGPT merged PR accreditation. Manual inputs
+can narrow the range.
 
 The workflow is read-only. It does not merge PRs, change repository settings,
 create credentials, mutate peer membership, or cancel existing IAOGPT cycles.
