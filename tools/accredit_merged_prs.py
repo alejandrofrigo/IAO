@@ -60,15 +60,25 @@ OPTIONAL_CHECK_NAMES = {
     # External deployment/provider integration; not a prerequisite for the
     # repository's portable core CI or sovereign runtime accreditation.
     "Workers Builds: iao",
-    # Read-only policy diagnostics are recorded separately; they are not
-    # functional build/test evidence and may be stale after a PR is merged.
     "IAOGPT self-review evidence (read-only)",
+    # Deploy/publish jobs may be skipped when this PR does not authorize or
+    # configure an external/persistent deployment. Record them, never count
+    # them as passing functional tests.
+    "Resilient deployment with SSH or standalone/local fallback",
+    "Build and publish production OCI images",
+    "deploy",
+    "publish",
+    # Administrative action and platform-specific workflow intentionally
+    # excluded by a branch guard on the native libp2p test PR.
+    "Request GitHub native auto-merge",
+    "android",
 }
 
 def classify(check_runs, statuses):
-    """Classify core GitHub Actions checks without treating stale cancellations,
-    skipped deployment jobs, or third-party status contexts as core CI failures.
-    A check name is satisfied when at least one run for that name succeeded.
+    """Classify core CI; skipped/neutral/cancelled-only checks are not passes.
+
+    A successful run for a check name satisfies that check even when duplicate
+    runs were cancelled. External status contexts are preserved separately.
     """
     required = {}
     for check in check_runs:
@@ -89,12 +99,9 @@ def classify(check_runs, statuses):
             pending.append(name)
         elif any(value in ("failure", "timed_out", "action_required", "error") for value in conclusions):
             failed.append(name)
-        elif any(value not in ("skipped", "neutral", None) for value in conclusions):
-            incomplete.append(name)
-        elif any(value is None for value in conclusions):
-            incomplete.append(name)
-        # cancelled/skipped-only jobs are non-evidence, not successful tests.
-        elif any(value == "cancelled" for value in conclusions):
+        else:
+            # Includes skipped-only, neutral-only, cancelled-only and unknown
+            # conclusions. None of these establishes a successful test.
             incomplete.append(name)
     if failed:
         return "FAILED"
