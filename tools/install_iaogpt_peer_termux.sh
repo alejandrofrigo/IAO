@@ -56,6 +56,9 @@ chmod 700 "$SERVICE_DIR/run"
 
 cat > "$HOME/.termux/boot/start-iaogpt-peer" <<'BOOT'
 #!/data/data/com.termux/files/usr/bin/sh
+if [ -f "$PREFIX/etc/profile.d/start-services.sh" ]; then
+  . "$PREFIX/etc/profile.d/start-services.sh"
+fi
 sv up iaogpt-peer
 BOOT
 chmod 700 "$HOME/.termux/boot/start-iaogpt-peer"
