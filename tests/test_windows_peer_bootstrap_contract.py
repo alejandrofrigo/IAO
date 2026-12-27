@@ -84,6 +84,7 @@ def test_termux_shell_and_requirements_preflight_are_checked_in_ci():
     workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
     assert "bash -n tools/install_iaogpt_peer_termux.sh" in workflow
     assert "pip install -r requirements-termux.txt" in workflow
+    assert "import iao_libp2p_federation_node" in workflow
     assert "iao_peer_runtime.py" in workflow
 
 
