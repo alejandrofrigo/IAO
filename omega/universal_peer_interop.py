@@ -388,3 +388,21 @@ def register_all_peer_transport_adapters(
     register_native_peer_transports(registry, **common)
     register_advanced_peer_transports(registry, **common)
     return registry
+
+
+def attach_peer_transport_registry(
+    federation_node: Any,
+    *,
+    host: Any,
+    local_peer_id: str,
+    signing_key: Any,
+    format_registry: Any,
+) -> PeerTransportRegistry:
+    """Attach the unified native transport registry to the live federation node."""
+    registry = PeerTransportRegistry()
+    register_all_peer_transport_adapters(
+        registry, host=host, local_peer_id=local_peer_id,
+        signing_key=signing_key, format_registry=format_registry,
+    )
+    federation_node.peer_transport_registry = registry
+    return registry
