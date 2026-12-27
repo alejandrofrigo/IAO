@@ -57,3 +57,10 @@ def test_android_peer_release_is_built_and_attested_for_termux():
     assert "needs: [windows-peer-build, android-peer-build]" in workflow
     assert "Attest Android peer binary provenance" in workflow
     assert "dist/install_iaogpt_peer_termux.sh" in workflow
+
+
+def test_peer_build_and_release_validation_run_on_feature_branch_pushes():
+    workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
+    assert 'branches: ["**"]' in workflow
+    assert "github.ref != 'refs/heads/main'" in workflow
+    assert "needs: [windows-peer-build, android-peer-build]" in workflow
