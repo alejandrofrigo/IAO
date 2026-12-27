@@ -2,11 +2,35 @@ name: Publish verifiable IAOGPT peer distribution
 on:
   push:
     branches: [main]
-    paths: ["tools/iao_peer_runtime.py","tools/iao_libp2p_federation_node.py","tools/iao_peer_package_mirror.py","tools/install_peer.*","omega/**","pyproject.toml","docs/INDEPENDENT_PEER_INSTALL.md",".github/workflows/peer-package.yml",".github/workflows/peer-release-distribution.yml"]
+    paths:
+      - "tools/iao_peer_runtime.py"
+      - "tools/iao_libp2p_federation_node.py"
+      - "tools/iao_peer_package_mirror.py"
+      - "tools/install_peer.*"
+      - "tools/install_iaogpt_peer_windows.ps1"
+      - "tests/test_windows_peer_bootstrap_contract.py"
+      - "omega/**"
+      - "mobile/rust/edge-core/**"
+      - "pyproject.toml"
+      - "docs/INDEPENDENT_PEER_INSTALL.md"
+      - ".github/workflows/peer-package.yml"
+      - ".github/workflows/peer-release-distribution.yml"
   workflow_dispatch:
   pull_request:
     branches: [main]
-    paths: ["tools/iao_peer_package_mirror.py","tools/iao_libp2p_federation_node.py","omega/**","tests/test_release_distribution.py","tests/test_peer_package_mirror.py","tests/test_mirror_receipts.py","pyproject.toml","docs/PEER_PACKAGE_DISTRIBUTION.md",".github/workflows/peer-release-distribution.yml"]
+    paths:
+      - "tools/iao_peer_package_mirror.py"
+      - "tools/iao_libp2p_federation_node.py"
+      - "tools/install_iaogpt_peer_windows.ps1"
+      - "tests/test_windows_peer_bootstrap_contract.py"
+      - "omega/**"
+      - "mobile/rust/edge-core/**"
+      - "tests/test_release_distribution.py"
+      - "tests/test_peer_package_mirror.py"
+      - "tests/test_mirror_receipts.py"
+      - "pyproject.toml"
+      - "docs/PEER_PACKAGE_DISTRIBUTION.md"
+      - ".github/workflows/peer-release-distribution.yml"
 permissions:
   contents: write
   id-token: write
@@ -26,8 +50,8 @@ jobs:
           python-version: "3.12"
       - name: Install focused test dependencies
         run: python -m pip install pytest==8.3.4 cryptography==48.0.0 "requests[socks]==2.32.3"
-      - name: Validate signed release and Tor mirror policy
-        run: pytest -q tests/test_release_distribution.py tests/test_peer_package_mirror.py tests/test_mirror_receipts.py
+      - name: Validate signed release and Windows bootstrap contracts
+        run: pytest -q tests/test_release_distribution.py tests/test_peer_package_mirror.py tests/test_mirror_receipts.py tests/test_windows_peer_bootstrap_contract.py
       - name: Smoke-test portable peer archive and manifest generation
         run: |
           mkdir -p dist
@@ -35,18 +59,44 @@ jobs:
           cd dist
           sha256sum iaogpt-peer-portable.zip > iaogpt-peer-portable.zip.sha256
           DIGEST="$(cut -d ' ' -f1 iaogpt-peer-portable.zip.sha256)"
-          VERSION="peer-${GITHUB_SHA}"
+          VERSION="peer-\${GITHUB_SHA}"
           printf '{"schema":"IAOGPT_PEER_PACKAGE_MANIFEST_V1","version":"%s","commit":"%s","sha256":"%s","asset":"iaogpt-peer-portable.zip","repository":"%s"}\n' "$VERSION" "$GITHUB_SHA" "$DIGEST" "$GITHUB_REPOSITORY" > iaogpt-peer-manifest.json
           test -s iaogpt-peer-portable.zip
           test -s iaogpt-peer-portable.zip.sha256
           test -s iaogpt-peer-manifest.json
+  windows-peer-build:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Build native Windows persistent peer
+        run: cargo build --release --manifest-path mobile/rust/edge-core/Cargo.toml --features server-node --bin iaogpt-edge-node --target x86_64-pc-windows-msvc
+      - name: Stage Windows peer binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item mobile/rust/edge-core/target/x86_64-pc-windows-msvc/release/iaogpt-edge-node.exe dist/iaogpt-edge-node-windows-x86_64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-edge-node-windows-x86_64
+          path: dist/iaogpt-edge-node-windows-x86_64.exe
+          if-no-files-found: error
+          retention-days: 30
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: windows-peer-build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: iaogpt-edge-node-windows-x86_64
+          path: dist
       - name: Select the supported package Python runtime
         uses: actions/setup-python@v5
         with:
@@ -55,27 +105,41 @@ jobs:
         run: |
           python -m pip install -e ".[dev]"
           pytest -q tests/test_release_distribution.py
-      - name: Build source package and manifest
+      - name: Build source package, Windows checksum, and manifest
         id: package
         run: |
-          mkdir -p dist
           git archive --format=zip --output=dist/iaogpt-peer-portable.zip HEAD
           cd dist
           sha256sum iaogpt-peer-portable.zip > iaogpt-peer-portable.zip.sha256
+          sha256sum iaogpt-edge-node-windows-x86_64.exe > iaogpt-edge-node-windows-x86_64.exe.sha256
           DIGEST="$(cut -d ' ' -f1 iaogpt-peer-portable.zip.sha256)"
-          COMMIT="${GITHUB_SHA}"
-          VERSION="peer-${GITHUB_SHA}"
+          COMMIT="\${GITHUB_SHA}"
+          VERSION="peer-\${GITHUB_SHA}"
           printf '{"schema":"IAOGPT_PEER_PACKAGE_MANIFEST_V1","version":"%s","commit":"%s","sha256":"%s","asset":"iaogpt-peer-portable.zip","repository":"%s"}\n' "$VERSION" "$COMMIT" "$DIGEST" "$GITHUB_REPOSITORY" > iaogpt-peer-manifest.json
+          cp ../tools/install_iaogpt_peer_windows.ps1 .
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-      - name: Attest package provenance
+      - name: Attest source package provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: dist/iaogpt-peer-portable.zip
+      - name: Attest Windows peer binary provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/iaogpt-edge-node-windows-x86_64.exe
       - name: Publish immutable release assets
         env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.package.outputs.version }}
+          GH_TOKEN: \${{ github.token }}
+          VERSION: \${{ steps.package.outputs.version }}
         run: |
           if ! gh release view "$VERSION" >/dev/null 2>&1; then
-            gh release create "$VERSION" dist/iaogpt-peer-portable.zip dist/iaogpt-peer-portable.zip.sha256 dist/iaogpt-peer-manifest.json --target "$GITHUB_SHA" --title "IAOGPT independent peer $VERSION" --notes "Verify SHA-256 and GitHub build provenance before installation. Publication is not federation admission."
+            gh release create "$VERSION" \
+              dist/iaogpt-peer-portable.zip \
+              dist/iaogpt-peer-portable.zip.sha256 \
+              dist/iaogpt-peer-manifest.json \
+              dist/iaogpt-edge-node-windows-x86_64.exe \
+              dist/iaogpt-edge-node-windows-x86_64.exe.sha256 \
+              dist/install_iaogpt_peer_windows.ps1 \
+              --target "$GITHUB_SHA" \
+              --title "IAOGPT independent peer $VERSION" \
+              --notes "Includes a Windows x86_64 peer bootstrap. Verify SHA-256 and GitHub build provenance before installation. Publication is not federation admission."
           fi
