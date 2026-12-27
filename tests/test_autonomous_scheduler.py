@@ -124,3 +124,32 @@ def test_scheduler_rejects_unsafe_or_invalid_interval_overrides():
         load_schedule_intervals({
             "IAO_AUTONOMOUS_CAPABILITY_SCAN_INTERVAL_SECONDS": "not-an-int",
         })
+
+
+def test_peer_research_schedule_requires_explicit_opt_in_and_hourly_floor():
+    from omega.autonomous_scheduler import load_schedule_intervals
+    env = {
+        "IAO_OPENAI_AUTONOMOUS_PEER_RESEARCH": "true",
+        "OPENAI_ENABLE_WEB_SEARCH": "true",
+        "OPENAI_API_KEY": "test-key",
+        "IAO_OPENAI_PEER_RESEARCH_INTERVAL_SECONDS": "3600",
+    }
+    assert load_schedule_intervals(env)["peer_discovery_research"] == 3600
+    env["IAO_OPENAI_AUTONOMOUS_PEER_RESEARCH"] = "false"
+    assert "peer_discovery_research" not in load_schedule_intervals(env)
+
+
+def test_peer_research_schedule_rejects_high_frequency_calls():
+    from omega.autonomous_scheduler import load_schedule_intervals
+    env = {
+        "IAO_OPENAI_AUTONOMOUS_PEER_RESEARCH": "true",
+        "OPENAI_ENABLE_WEB_SEARCH": "true",
+        "OPENAI_API_KEY": "test-key",
+        "IAO_OPENAI_PEER_RESEARCH_INTERVAL_SECONDS": "300",
+    }
+    try:
+        load_schedule_intervals(env)
+    except ValueError as exc:
+        assert "INVALID_SCHEDULE_INTERVAL" in str(exc)
+    else:
+        raise AssertionError("research interval below one hour accepted")
