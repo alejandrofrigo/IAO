@@ -92,3 +92,9 @@ def test_factory_selects_responses_adapter_and_search_defaults_off():
     })
     assert isinstance(searched, OpenAIResponsesAdapter)
     assert searched.enable_web_search is True
+
+
+def test_runtime_settings_accept_responses_adapter():
+    from omega.config import load_settings
+    settings = load_settings({"MODEL_ADAPTER": "openai-responses"})
+    assert settings.model_adapter == "openai-responses"
