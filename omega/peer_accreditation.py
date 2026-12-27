@@ -51,22 +51,8 @@ def evaluate_peer_accreditation(
     for key in _CHECKS:
         if key in evidence and not isinstance(evidence[key], bool):
             raise ValueError("PEER_ACCREDITATION_FLAG_INVALID")
-    level_index = 0
-    achieved = []
-    missing = []
-    for key, level in _CHECKS.items():
-        required_index = LEVELS.index(level)
-        if evidence.get(key) is True:
-            achieved.append(key)
-        else:
-            missing.append(key)
-        if evidence.get(key) is not True:
-            # A later fact cannot leapfrog a missing prerequisite.
-            break
-        level_index = max(level_index, required_index)
-
     # Multiple checks can map to one level; all checks for that level are
-    # prerequisites. Compute each level explicitly to avoid order ambiguity.
+    # prerequisites. A later fact cannot leapfrog a missing prerequisite.
     requirements = {
         "DISCOVERED": ("discovered",),
         "REACHABLE": ("discovered", "reachable"),
@@ -106,6 +92,10 @@ def evaluate_peer_accreditation(
         else:
             break
 
+    if (not isinstance(locally_allowed_capabilities, (list, tuple))
+            or any(not isinstance(x, str) or not x or len(x) > 128
+                   for x in locally_allowed_capabilities)):
+        raise ValueError("PEER_ACCREDITATION_CAPABILITIES_INVALID")
     allowed = set(locally_allowed_capabilities)
     remote = evidence.get("remote_signed_capabilities", [])
     local = evidence.get("local_signed_capabilities", [])
