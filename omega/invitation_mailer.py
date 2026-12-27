@@ -22,7 +22,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 router = APIRouter()
-_EMAIL_RE = re.compile(r"^[^\s@]{1,64}@[^^\s@.]+(?:\.[^\s@.]+)+$")
+_EMAIL_RE = re.compile(r"^[^\\s@]{1,64}@[^\\s@.]+(?:\\.[^\\s@.]+)+$")
 _TOKEN_BYTES = 32
 _RATE_WINDOW_SECONDS = 900
 _RATE_MAX = 5
