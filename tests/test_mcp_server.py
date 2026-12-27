@@ -76,3 +76,18 @@ def test_mcp_notifications_return_no_jsonrpc_response():
 def test_mcp_rejects_non_json_content_type():
     response = _client().post("/mcp", content="{}", headers={"content-type": "text/plain"})
     assert response.status_code == 415
+
+
+def test_mcp_unknown_tool_returns_tool_level_error():
+    response = _client().post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {"name": "unknown.tool", "arguments": {}},
+        },
+    )
+    payload = response.json()["result"]
+    assert payload["isError"] is True
+    assert payload["content"][0]["text"] == "Unknown tool"
