@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 router = APIRouter()
 _EMAIL_RE = re.compile(r"^[^\s@]{1,64}@[^\s@.]+(?:\.[^\s@.]+)+$")
@@ -281,7 +281,7 @@ def confirm_form(token: str = "") -> HTMLResponse:
 
 
 @router.post("/v1/public/invitations/confirm")
-async def confirm(request: Request) -> HTMLResponse | RedirectResponse:
+async def confirm(request: Request) -> Response:
     token = _posted_token(await request.body())
     if not token or len(token) > 256:
         return HTMLResponse("Enlace de confirmación no válido.", status_code=400)
