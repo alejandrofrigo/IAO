@@ -7,6 +7,7 @@ const form = document.querySelector("#composer");
 const promptEl = document.querySelector("#prompt");
 const sendButton = document.querySelector("#send");
 const messagesEl = document.querySelector("#messages");
+const welcomeEl = document.querySelector("#welcome");
 
 let generator = null;
 let transformersRuntime = null;
@@ -22,6 +23,7 @@ function addMessage(role, content) {
   item.className = "message " + role;
   item.textContent = content;
   messagesEl.append(item);
+  if (role === "user" && welcomeEl) welcomeEl.hidden = true;
   item.scrollIntoView({ block: "end", behavior: "smooth" });
 }
 
@@ -157,6 +159,7 @@ clearButton.addEventListener("click", () => {
   if (busy) return;
   history = [];
   messagesEl.replaceChildren();
+  if (welcomeEl) welcomeEl.hidden = false;
   addMessage("system", "Conversación limpiada. El modelo sigue cargado en memoria.");
   setStatus("IA local lista.");
 });
