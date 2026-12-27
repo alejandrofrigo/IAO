@@ -39,6 +39,16 @@ def test_invitation_does_not_claim_membership_before_bilateral_handshake():
     assert "PENDIENTE DE HANDSHAKE BILATERAL" in script
 
 
+def test_chat_entry_automatically_prompts_uninvited_mobile_visitors():
+    html = (ROOT / "web" / "local-chat.html").read_text(encoding="utf-8")
+    prompt = (ROOT / "web" / "federation-invitation-prompt.js").read_text(encoding="utf-8")
+    assert 'src="./federation-invitation-prompt.js"' in html
+    assert "presentInvitationPrompt()" in prompt
+    assert "CONSENT_SIGNED_CANDIDATE" in prompt
+    assert "DECLINED" in prompt
+    assert "Revisar y aceptar invitación" in prompt
+
+
 def test_service_worker_caches_invitation_assets():
     source = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     assert '"./federation-invitation.html"' in source
