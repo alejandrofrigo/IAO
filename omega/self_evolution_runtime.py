@@ -253,7 +253,7 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
       "peer_promotion_check":peer_promotion_check,"peer_recovery_check":peer_recovery_check,
       "github_auto_merge_scan":github_auto_merge_scan,
     }
-    return SelfEvolutionEngine(state_dir/"self-evolution",observer=observe,planner=plan,handlers=handlers)
+    def authorize_evolution_action(kind, payload):\n        return autoauth.authorize(kind, payload).allowed\n    return SelfEvolutionEngine(state_dir/"self-evolution",observer=observe,planner=plan,handlers=handlers,authority_verifier=authorize_evolution_action)
 
 def main():
     root=Path(__file__).resolve().parent.parent
