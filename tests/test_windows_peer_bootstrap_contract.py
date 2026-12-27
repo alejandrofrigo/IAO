@@ -71,3 +71,9 @@ def test_android_cross_compile_configures_both_cargo_and_native_c_compilers():
     assert "CC_aarch64_linux_android" in workflow
     assert "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER" in workflow
     assert "AR_aarch64_linux_android" in workflow
+
+
+def test_android_release_validates_shell_syntax_and_arm64_elf_architecture():
+    workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
+    assert "bash -n tools/install_iaogpt_peer_termux.sh" in workflow
+    assert 'readelf -h dist/iaogpt-edge-node-android-aarch64 | grep -q "Machine:.*AArch64"' in workflow
