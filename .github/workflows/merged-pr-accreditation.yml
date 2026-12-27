@@ -14,7 +14,7 @@ on:
       end:
         description: Last PR number
         required: false
-        default: "377"
+        default: "379"
 
 permissions:
   contents: read
