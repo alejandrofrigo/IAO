@@ -112,6 +112,7 @@ class _SignedAdapter:
             raise ValueError("NATIVE_PEER_IDENTITY_MISMATCH")
         return {
             "authenticated": True,
+            "key_binding_verified": True,
             "peer_id": expected_peer_id,
             "public_key": identity["public_key"],
             "identity": identity,
