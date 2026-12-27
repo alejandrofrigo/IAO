@@ -10,11 +10,11 @@ on:
       start:
         description: First PR number
         required: false
-        default: "200"
+        default: "391"
       end:
         description: Last PR number
         required: false
-        default: "377"
+        default: "394"
 
 permissions:
   contents: read
@@ -31,16 +31,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
-      GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-      GITHUB_REPOSITORY: \${{ github.repository }}
-      PR_RANGE_START: \${{ inputs.start || '200' }}
-      PR_RANGE_END: \${{ inputs.end || '377' }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      PR_RANGE_START: ${{ inputs.start || '391' }}
+      PR_RANGE_END: ${{ inputs.end || '394' }}
       ACCREDITATION_OUT: artifacts/merged-pr-accreditation
     steps:
       - name: Checkout exact triggering revision
         uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -51,7 +51,7 @@ jobs:
       - name: Upload accreditation report
         uses: actions/upload-artifact@v4
         with:
-          name: iaogpt-merged-pr-accreditation-\${{ github.run_id }}
+          name: iaogpt-merged-pr-accreditation-${{ github.run_id }}
           path: artifacts/merged-pr-accreditation/
           if-no-files-found: error
           retention-days: 90
