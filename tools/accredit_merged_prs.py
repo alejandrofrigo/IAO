@@ -14,12 +14,11 @@ from pathlib import Path
 REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "alejandrofrigo/IAO")
 OWNER, REPO = REPOSITORY.split("/", 1)
 TOKEN = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-START = int(os.environ.get("PR_RANGE_START", "200"))
-END = int(os.environ.get("PR_RANGE_END", "378"))
+START = int(os.environ.get("PR_RANGE_START", "1"))
+END = int(os.environ.get("PR_RANGE_END", "379"))
 OUT = Path(os.environ.get("ACCREDITATION_OUT", "artifacts/merged-pr-accreditation"))
 OUT.mkdir(parents=True, exist_ok=True)
-
-def api(path):
+\ndef api(path):
     url = path if path.startswith("https://") else f"https://api.github.com/repos/{OWNER}/{REPO}/{path.lstrip('/')}"
     headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "IAOGPT-merged-pr-accreditation"}
     if TOKEN:
@@ -57,40 +56,21 @@ def paged(path):
         page += 1
 
 OPTIONAL_CHECK_NAMES = {
-    # External deployment/provider integration; not a prerequisite for the
-    # repository's portable core CI or sovereign runtime accreditation.
-    "Workers Builds: iao",
-    "IAOGPT self-review evidence (read-only)",
-    # Deploy/publish jobs may be skipped when this PR does not authorize or
-    # configure an external/persistent deployment. Record them, never count
-    # them as passing functional tests.
+    "Workers Builds: iao", "IAOGPT self-review evidence (read-only)",
     "Resilient deployment with SSH or standalone/local fallback",
-    "Build and publish production OCI images",
-    "deploy",
-    "publish",
-    # Administrative action and platform-specific workflow intentionally
-    # excluded by a branch guard on the native libp2p test PR.
-    "Request GitHub native auto-merge",
-    "android",
+    "Build and publish production OCI images", "deploy", "publish",
+    "Request GitHub native auto-merge", "android",
 }
 
 def classify(check_runs, statuses):
-    """Classify core CI; skipped/neutral/cancelled-only checks are not passes.
-
-    A successful run for a check name satisfies that check even when duplicate
-    runs were cancelled. External status contexts are preserved separately.
-    """
     required = {}
     for check in check_runs:
         name = check.get("name") or "unnamed-check"
-        if name in OPTIONAL_CHECK_NAMES:
-            continue
-        required.setdefault(name, []).append(check)
+        if name not in OPTIONAL_CHECK_NAMES:
+            required.setdefault(name, []).append(check)
     if not required:
         return "NO_CHECK_EVIDENCE"
-    pending = []
-    incomplete = []
-    failed = []
+    pending, incomplete, failed = [], [], []
     for name, runs in required.items():
         conclusions = [run.get("conclusion") for run in runs]
         if "success" in conclusions:
@@ -100,8 +80,6 @@ def classify(check_runs, statuses):
         elif any(value in ("failure", "timed_out", "action_required", "error") for value in conclusions):
             failed.append(name)
         else:
-            # Includes skipped-only, neutral-only, cancelled-only and unknown
-            # conclusions. None of these establishes a successful test.
             incomplete.append(name)
     if failed:
         return "FAILED"
@@ -171,13 +149,10 @@ def main():
     raw = json.dumps(report, indent=2, sort_keys=True).encode("utf-8")
     digest = hashlib.sha256(raw).hexdigest()
     (OUT / "accreditation.json").write_bytes(raw)
-    lines = [
-        f"# IAOGPT merged PR accreditation: #{START}–#{END}", "",
-        f"- Repository: {REPOSITORY}",
-        f"- Generated: {report['generated_at']}",
-        f"- JSON SHA-256: {digest}", "",
-        "## Summary", "", "| Measure | Count |", "|---|---:|",
-    ]
+    lines = [f"# IAOGPT merged PR accreditation: #{START}–#{END}", "",
+             f"- Repository: {REPOSITORY}", f"- Generated: {report['generated_at']}",
+             f"- JSON SHA-256: {digest}", "", "## Summary", "",
+             "| Measure | Count |", "|---|---:|"]
     lines.extend(f"| {key} | {value} |" for key, value in counts.items())
     lines += ["", "## Per-PR evidence", "", "| PR | State | CI evidence | Changed files |", "|---:|---|---|---:|"]
     for r in records:
