@@ -153,10 +153,13 @@ def test_signed_record_candidate_reaches_authenticated_transport_without_members
         async def connect(self, endpoint):
             return {"endpoint": endpoint}
 
-        async def authenticate(self, channel, *, expected_peer_id):
+        async def authenticate(
+            self, channel, *, expected_peer_id, local_membership_consent=False,
+        ):
             return {
                 "authenticated": True,
                 "peer_id": expected_peer_id,
+                "key_binding_verified": True,
                 "federation_consent_verified": False,
             }
 
