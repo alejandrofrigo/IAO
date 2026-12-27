@@ -170,15 +170,25 @@ def _discovered_candidates(state_dir: Path) -> list[dict]:
         if not isinstance(candidates, dict):
             raise ValueError("DISCOVERY_REGISTRY_INVALID")
         for candidate in candidates.values():
-            if not isinstance(candidate, dict) or candidate.get("protocol_compatible") is not True:
+            # Discovery is a request to be found, not proof of IAOGPT protocol
+            # compatibility. Keep every well-formed, addressable peer as a
+            # candidate and attempt the public federation negotiation below.
+            # Unsupported peers remain candidates/quarantined; they are never
+            # silently discarded merely because their protocol is unfamiliar.
+            if not isinstance(candidate, dict):
                 continue
-            node_id = candidate.get("node_id")
-            origin = candidate.get("origin")
+            node_id = candidate.get("node_id") or candidate.get("peer_id")
+            origin = candidate.get("origin") or candidate.get("url") or candidate.get("endpoint")
             if (not isinstance(node_id, str) or len(node_id) != 16
                     or any(ch not in "0123456789abcdef" for ch in node_id)
                     or not isinstance(origin, str)):
                 continue
-            selected.append({"id": node_id, "origin": origin, "auto_grants": []})
+            selected.append({
+                "id": node_id, "origin": origin, "auto_grants": [],
+                "discovery_status": str(candidate.get("status") or "DISCOVERED"),
+                "protocol_compatible_hint": candidate.get("protocol_compatible"),
+                "negotiation_required": True,
+            })
     # OpenAI is a discovery seed, not a trusted peer. It is enrolled only if
     # its own origin publishes explicit signed consent and answers the nonce
     # challenge. The publication supplies its node ID; absence is a hard stop.
@@ -285,6 +295,8 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
     result = {
         "status": "COMPLETED" if total_failed == 0 else "COMPLETED_WITH_QUARANTINE",
         "enrolled": enrolled, "pending_policy": pending, "failed": failed,
+        "discovered_candidates": len(candidates) if enabled else 0,
+        "negotiation_attempted": discovered_attempted,
         "discovered_attempted": discovered_attempted,
         "discovered_enrolled": discovered_enrolled,
         "discovered_failed": discovered_failed,
