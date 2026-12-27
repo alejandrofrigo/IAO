@@ -89,7 +89,7 @@ exec env \
   OMEGA_STATE_DIR="$STATE_DIR" \
   IAO_LIBP2P_PORT=4001 \
   IAO_LIBP2P_WEBSOCKET_PORT=4002 \
-  IAO_LIBP2P_CONSENT=true \
+  IAO_LIBP2P_CONSENT=false \
   IAO_LIBP2P_FEDERATION_CONSENT=true \
   IAO_LIBP2P_AUTO_ADMIT_BASIC=true \
   IAO_LIBP2P_RELAY_HOP_OPT_IN=false \
@@ -101,7 +101,7 @@ exec env \
   IAO_PEER_INSTALL_ENABLED=false \
   IAO_REMOTE_TASK_EXECUTION_OPT_IN=false \
   IAO_FEDERATED_MEMORY_SYNC=false \
-  "$VENV_DIR/bin/python" "$SOURCE_DIR/tools/iao_peer_runtime.py" --state-dir "$STATE_DIR" --port 4001 --websocket-port 4002 --run --consent
+  "$VENV_DIR/bin/python" "$SOURCE_DIR/tools/iao_libp2p_federation_node.py"
 RUN
 cat > "$SERVICE_DIR/log/run" <<LOG
 #!/data/data/com.termux/files/usr/bin/sh
