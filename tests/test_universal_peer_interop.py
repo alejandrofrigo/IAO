@@ -128,3 +128,22 @@ def test_transport_negotiation_is_allowed_without_membership_consent():
         assert result["negotiation_allowed_without_membership_consent"] is True
         assert adapter.closed == 1
     trio.run(scenario)
+
+
+def test_application_operation_still_requires_membership_consent():
+    async def scenario():
+        registry = PeerTransportRegistry()
+        adapter = FakeAdapter()
+        registry.register(adapter)
+        result = await communicate_with_peer(
+            {
+                "peer_id": "peer-a",
+                "endpoints": [{"transport": "fake-native", "address": "native://peer-a"}],
+            },
+            registry=registry,
+            message={"type": "replica.write", "payload": "private"},
+        )
+        assert result["status"] == "MEMBERSHIP_CONSENT_REQUIRED_FOR_APPLICATION_OPERATION"
+        assert result["attempted"] == 0
+        assert adapter.closed == 0
+    trio.run(scenario)
