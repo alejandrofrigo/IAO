@@ -8,6 +8,11 @@ SOURCE_DIR="$BASE/source"
 VENV_DIR="$BASE/venv"
 SERVICE_DIR="$PREFIX/var/service/iaogpt-peer"
 
+if [ "$(uname -m)" != "aarch64" ]; then
+  echo "TERMUX_ANDROID_AARCH64_REQUIRED"
+  exit 1
+fi
+
 printf '%s\n' "IAOGPT Android federation peer (Termux)"
 printf '%s\n' "This installs the full Python federation runtime with public DHT discovery."
 printf '%s\n' "It does not grant storage, relay, remote execution, memory sync, or private-data access."
