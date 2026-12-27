@@ -1,4 +1,4 @@
-"""Mobile Chromium tests for the public IAOGPT federation invitation."""
+"""Mobile Chromium tests for the sole IAOGPT chat and its explicit BASIC consent."""
 from __future__ import annotations
 
 import threading
@@ -32,82 +32,112 @@ def web_origin():
         thread.join(timeout=2)
 
 
-def test_mobile_chromium_can_accept_and_persist_signed_basic_invitation(web_origin):
+def _read_identity(page):
+    return page.evaluate("""async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('iaogpt-federation-invitation-v1', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const tx = db.transaction('identity', 'readonly');
+      const get = key => new Promise((resolve, reject) => {
+        const request = tx.objectStore('identity').get(key);
+        request.onsuccess = () => resolve(request.result ?? null);
+        request.onerror = () => reject(request.error);
+      });
+      const [identity, consent, state] = await Promise.all([
+        get('ed25519'), get('basic-consent'), get('invitation-state')
+      ]);
+      db.close();
+      return {identity, consent, state};
+    }""") 
+
+
+def _open_chat_without_model_network(page, web_origin):
+    # The browser test validates UI and consent independently of downloading a 0.5B model.
+    page.route("https://cdn.jsdelivr.net/**", lambda route: route.abort())
+    page.goto(web_origin + "/iaogpt-gpt.html", wait_until="domcontentloaded")
+    page.locator("#new-chat").wait_for(state="visible")
+
+
+def test_mobile_chat_menu_exposes_new_chat_and_history(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         context = browser.new_context(**playwright.devices["Pixel 7"])
         page = context.new_page()
-        page.goto(web_origin + "/federation-invitation.html", wait_until="networkidle")
-        page.get_by_role("button", name="Aceptar invitación BASIC").click()
-        page.get_by_text("AUTORIZACIÓN LOCAL FIRMADA", exact=False).wait_for(timeout=15000)
-        stored = page.evaluate("""async () => {
-          const db = await new Promise((resolve, reject) => {
-            const request = indexedDB.open('iaogpt-federation-invitation-v1', 1);
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-          });
-          const tx = db.transaction('identity', 'readonly');
-          const identity = await new Promise((resolve, reject) => {
-            const request = tx.objectStore('identity').get('ed25519');
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-          });
-          const consent = await new Promise((resolve, reject) => {
-            const request = tx.objectStore('identity').get('basic-consent');
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-          });
-          const state = await new Promise((resolve, reject) => {
-            const request = tx.objectStore('identity').get('invitation-state');
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-          });
-          db.close();
-          return {
-            privateKeyPresent: Boolean(identity && identity.privateKey),
-            privateKeyExtractable: identity && identity.privateKey ? identity.privateKey.extractable : null,
-            publicKeyPresent: Boolean(identity && identity.publicKeyB64),
-            consentPresent: Boolean(consent && consent.signature && consent.body),
-            capabilities: consent && consent.body ? consent.body.capabilities : [],
-            state: state && state.status
-          };
-        }""")
-        assert stored["privateKeyPresent"], stored
-        assert stored["privateKeyExtractable"] is False, stored
-        assert stored["publicKeyPresent"], stored
-        assert stored["consentPresent"], stored
-        assert stored["capabilities"] == ["federation.message"], stored
-        assert stored["state"] == "CONSENT_SIGNED_CANDIDATE", stored
+        _open_chat_without_model_network(page, web_origin)
+        menu = page.get_by_role("button", name="Abrir menú")
+        assert menu.is_visible()
+        menu.click()
+        assert page.locator("#sidebar").evaluate("(el) => el.classList.contains('open')")
+        assert page.get_by_role("button", name="＋  Nuevo chat").is_visible()
+        assert page.get_by_role("navigation", name="Historial").is_visible()
+        page.get_by_role("button", name="Cerrar menú").click()
+        assert not page.locator("#sidebar").evaluate("(el) => el.classList.contains('open')")
         browser.close()
 
 
-def test_mobile_chromium_can_decline_without_creating_peer_identity(web_origin):
+def test_mobile_new_chat_signs_limited_basic_consent_only_after_explicit_action(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         context = browser.new_context(**playwright.devices["Pixel 7"])
         page = context.new_page()
-        page.goto(web_origin + "/federation-invitation.html", wait_until="networkidle")
-        page.get_by_role("button", name="Rechazar").click()
-        page.get_by_text("Invitación rechazada", exact=False).wait_for(timeout=5000)
-        state = page.evaluate("""async () => {
+        _open_chat_without_model_network(page, web_origin)
+
+        before = _read_identity(page)
+        assert before["identity"] is None
+        assert before["consent"] is None
+        assert before["state"] is None
+
+        page.get_by_role("button", name="Abrir menú").click()
+        page.locator("#new-chat").click()
+        page.get_by_text("Consentimiento BASIC firmado", exact=False).wait_for(timeout=15000)
+
+        stored = _read_identity(page)
+        identity, consent, state = stored["identity"], stored["consent"], stored["state"]
+        assert identity and identity["privateKey"], stored
+        assert identity["privateKey"]["extractable"] is False, stored
+        assert identity["publicKeyB64"], stored
+        assert consent and consent["signature"] and consent["body"], stored
+        assert consent["body"]["capabilities"] == ["federation.message"], stored
+        assert "remote.task.execute" in consent["body"]["deniedCapabilities"], stored
+        assert state and state["status"] == "CONSENT_SIGNED_CANDIDATE", stored
+        assert state["peerId"] == identity["peerId"], stored
+
+        verified = page.evaluate("""async () => {
           const db = await new Promise((resolve, reject) => {
             const request = indexedDB.open('iaogpt-federation-invitation-v1', 1);
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
           });
           const tx = db.transaction('identity', 'readonly');
-          const state = await new Promise((resolve, reject) => {
-            const request = tx.objectStore('identity').get('invitation-state');
+          const get = key => new Promise((resolve, reject) => {
+            const request = tx.objectStore('identity').get(key);
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
           });
-          const identity = await new Promise((resolve, reject) => {
-            const request = tx.objectStore('identity').get('ed25519');
-            request.onsuccess = () => resolve(request.result || null);
-            request.onerror = () => reject(request.error);
-          });
+          const [identity, consent] = await Promise.all([get('ed25519'), get('basic-consent')]);
           db.close();
-          return {state: state && state.status, identityCreated: Boolean(identity)};
+          const bytes = value => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+          const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']' :
+            value && typeof value === 'object' ? '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}' :
+            JSON.stringify(value);
+          const publicKey = await crypto.subtle.importKey('raw', bytes(identity.publicKeyB64), {name:'Ed25519'}, false, ['verify']);
+          return crypto.subtle.verify('Ed25519', publicKey, bytes(consent.signature), new TextEncoder().encode(canonical(consent.body)));
         }""")
-        assert state == {"state": "DECLINED", "identityCreated": False}, state
+        assert verified is True
+        browser.close()
+
+
+def test_mobile_chat_page_does_not_create_identity_without_new_chat_consent(web_origin):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        context = browser.new_context(**playwright.devices["Pixel 7"])
+        page = context.new_page()
+        _open_chat_without_model_network(page, web_origin)
+        page.wait_for_timeout(300)
+        stored = _read_identity(page)
+        assert stored["identity"] is None
+        assert stored["consent"] is None
+        assert stored["state"] is None
         browser.close()
