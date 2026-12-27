@@ -53,10 +53,8 @@ def derive_resource_needs(state_dir: str | Path) -> tuple[dict[str, str], ...]:
     report = _read_state_json(root.parent / "federation" / "libp2p" / "federation-report.json")
     candidates = registry.get("candidates", {})
     p2p_peers = registry.get("p2p_peers", {})
-    members = registry.get("members", {})
     candidates = candidates if isinstance(candidates, dict) else {}
     p2p_peers = p2p_peers if isinstance(p2p_peers, dict) else {}
-    members = members if isinstance(members, dict) else {}
     peers = report.get("peers", [])
     peers = peers if isinstance(peers, list) else []
     verified = [
