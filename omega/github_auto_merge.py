@@ -51,13 +51,21 @@ class GitHubAutoMerge:
                 results.append({"number":number,"status":"BLOCKED","reasons":["FILE_ENUMERATION_INCOMPLETE"]}); continue
             doc=self._request(f"/repos/{self.repository}/commits/{sha}/check-runs?per_page=100")
             checks=doc.get("check_runs",[]) if isinstance(doc,dict) else []
-            if not isinstance(checks,list) or doc.get("total_count",0)>100:
+            if not isinstance(doc,dict) or not isinstance(checks,list) or doc.get("total_count",0)>100:
                 results.append({"number":number,"status":"BLOCKED","reasons":["CHECK_ENUMERATION_INCOMPLETE"]}); continue
+            combined=self._request(f"/repos/{self.repository}/commits/{sha}/status")
+            if not isinstance(combined,dict) or combined.get("state")!="success":
+                results.append({"number":number,"status":"BLOCKED","reasons":["COMBINED_COMMIT_STATUS_NOT_SUCCESSFUL"],"head_sha":sha}); continue
             eligible,reasons=evaluate_candidate(pr,files,checks)
             if not eligible:
                 results.append({"number":number,"status":"BLOCKED","reasons":reasons,"head_sha":sha}); continue
+            latest=self._request(f"/repos/{self.repository}/pulls/{number}")
+            if (latest.get("head") or {}).get("sha")!=sha or latest.get("state")!="open" or latest.get("draft") is True:
+                results.append({"number":number,"status":"BLOCKED","reasons":["PR_CHANGED_DURING_AUTO_MERGE_REVIEW"],"head_sha":sha}); continue
             mutation=self._request("/graphql","POST",{"query":"mutation($id:ID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:SQUASH}){pullRequest{number autoMergeRequest{enabledAt}}}}","variables":{"id":pr["node_id"]}})
-            results.append({"number":number,"status":"AUTO_MERGE_ENABLED" if not mutation.get("errors") else "BLOCKED","reasons":[] if not mutation.get("errors") else ["GITHUB_AUTO_MERGE_MUTATION_REJECTED"],"head_sha":sha})
+            enabled=((mutation.get("data") or {}).get("enablePullRequestAutoMerge") or {}).get("pullRequest") or {}
+            success=enabled.get("number")==number and bool((enabled.get("autoMergeRequest") or {}).get("enabledAt"))
+            results.append({"number":number,"status":"AUTO_MERGE_ENABLED" if success else "BLOCKED","reasons":[] if success else ["GITHUB_AUTO_MERGE_MUTATION_REJECTED"],"head_sha":sha})
         return {"protocol":PROTOCOL,"repository":self.repository,"scanned":len(results),"results":results,"merge_mode":"GITHUB_AUTO_MERGE_ONLY","direct_merge":False,"branch_protection_bypass":False}
 
 def run_cycle()->dict[str,Any]:
