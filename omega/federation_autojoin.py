@@ -1,9 +1,10 @@
-"""Policy-driven automatic federation admission for explicitly opted-in nodes.
+"""Policy-driven admission of discovered, explicitly consenting federation peers.
 
-Discovery is not trust. A candidate is admitted automatically only when the
-local operator has enabled auto_accept for its pinned node ID and HTTPS origin,
-the remote publication is signed and explicitly consents, the endpoint matches,
-and a fresh Ed25519 challenge succeeds. Grants are local READ_ONLY allowlists.
+Discovery is never trust. Automatic BASIC admission requires a fresh signed
+publication, an exact endpoint binding, explicit remote consent and a nonce-
+bound Ed25519 proof of possession. Newly discovered peers receive only the
+locally configured READ_ONLY intersection; they never receive code execution,
+private-data access or write capabilities.
 """
 from __future__ import annotations
 
@@ -17,6 +18,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 INTERVAL_SECONDS = 300
+MAX_DISCOVERED_PER_CYCLE = 32
+MAX_REGISTRY_BYTES = 4 * 1024 * 1024
 _LOCK = threading.Lock()
 _STARTED = False
 
@@ -35,36 +38,70 @@ def _record(state_dir: Path, event: str, **details: object) -> None:
 
 
 def _origin(node: dict) -> str:
-    raw = node.get("url") or node.get("endpoint") or node.get("base_url")
-    if not isinstance(raw, str) or not raw:
+    raw = node.get("url") or node.get("origin") or node.get("endpoint") or node.get("base_url")
+    if not isinstance(raw, str) or not raw or len(raw) > 2048:
         raise ValueError("NODE_ORIGIN_MISSING")
     parsed = urlsplit(raw)
-    if (parsed.scheme != "https" or not parsed.hostname
-            or parsed.username or parsed.password
-            or parsed.port not in (None, 443)
-            or parsed.path not in ("", "/")
-            or parsed.query or parsed.fragment):
-        raise ValueError("NODE_ORIGIN_INVALID")
-    return "https://" + parsed.netloc
-
-
-def _auto_admit(fed_node, node: dict, state_dir: Path) -> str:
-    from omega.federation_transport import (
-        get_public_federation_json,
-        post_public_federation_handshake,
+    onion = (
+        parsed.scheme == "http" and isinstance(parsed.hostname, str)
+        and parsed.hostname.endswith(".onion")
+        and len(parsed.hostname) == 62
+        and all(ch in "abcdefghijklmnopqrstuvwxyz234567" for ch in parsed.hostname[:-6])
+        and parsed.port in (None, 80)
     )
+    https = (
+        parsed.scheme == "https" and bool(parsed.hostname)
+        and parsed.port in (None, 443)
+    )
+    if (not (https or onion) or parsed.username or parsed.password
+            or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+        raise ValueError("NODE_ORIGIN_INVALID")
+    return f"{parsed.scheme}://{parsed.netloc}"
 
+
+def _fetch_publication(origin: str, path: str, *, onion: bool, tor_only: bool):
+    url = origin + path
+    if onion:
+        from omega.federation_transport import fetch_onion_json
+        return 200, fetch_onion_json(url, timeout=12, max_bytes=65_536)
+    if tor_only:
+        from omega.federation_transport import fetch_tor_https_json
+        return 200, fetch_tor_https_json(url, timeout=12, max_bytes=65_536)
+    from omega.federation_transport import get_public_federation_json
+    return get_public_federation_json(url, timeout=8, max_bytes=65_536)
+
+
+def _post_challenge(origin: str, challenge: dict, *, onion: bool, tor_only: bool):
+    url = origin + "/fed/v1/handshake"
+    if onion:
+        from omega.federation_transport import post_onion_federation_json
+        return post_onion_federation_json(url, challenge, timeout=8, max_bytes=65_536)
+    if tor_only:
+        from omega.federation_transport import post_tor_https_json
+        return post_tor_https_json(url, challenge, timeout=8, max_bytes=65_536)
+    from omega.federation_transport import post_public_federation_handshake
+    return post_public_federation_handshake(url, challenge, timeout=8, max_bytes=65_536)
+
+
+def _verified_remote(fed_node, node: dict):
     origin = _origin(node)
     expected_id = node.get("id") or node.get("node_id") or node.get("peer_id")
     if (not isinstance(expected_id, str) or len(expected_id) != 16
             or any(ch not in "0123456789abcdef" for ch in expected_id)):
-        raise ValueError("PINNED_NODE_ID_REQUIRED")
+        raise ValueError("DISCOVERED_NODE_ID_INVALID")
 
+    parsed = urlsplit(origin)
+    onion = parsed.scheme == "http"
+    tor_only = os.environ.get("IAO_FEDERATION_TOR_ONLY", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
     publication = None
     errors = []
     for path in ("/.well-known/iao-federation.json", "/fed/v1/publication"):
         try:
-            status, value = get_public_federation_json(origin + path)
+            status, value = _fetch_publication(
+                origin, path, onion=onion, tor_only=tor_only,
+            )
             if status == 200 and isinstance(value, dict):
                 publication = value
                 break
@@ -78,73 +115,150 @@ def _auto_admit(fed_node, node: dict, state_dir: Path) -> str:
     if publication.get("consent") is not True:
         raise ValueError("REMOTE_OPERATOR_CONSENT_REQUIRED")
     if publication.get("node_id") != expected_id:
-        raise ValueError("PINNED_NODE_ID_MISMATCH")
+        raise ValueError("DISCOVERY_IDENTITY_MISMATCH")
     if publication.get("endpoint") != origin + "/fed/v1/message":
         raise ValueError("PUBLIC_ENDPOINT_MISMATCH")
 
-    grants = node.get("auto_grants", [])
-    # Local policy is authoritative; never accept remote-supplied grants.
-    clean_grants = fed_node._clean_grants(grants)
-    nonce = secrets.token_hex(32)
-    request_ts = fed_node.clock()
     challenge = {
         "v": 1, "protocol": "iao-federation",
         "from": fed_node.node_id, "to": expected_id,
-        "nonce": nonce, "ts": request_ts,
+        "nonce": secrets.token_hex(32), "ts": float(fed_node.clock()),
     }
-    status, proof = post_public_federation_handshake(
-        origin + "/fed/v1/handshake", challenge,
+    status, proof = _post_challenge(
+        origin, challenge, onion=onion, tor_only=tor_only,
     )
     if status != 200 or not isinstance(proof, dict):
         raise ValueError("REMOTE_CHALLENGE_FAILED")
-    enrolled_id = fed_node.enroll_verified_publication(
-        publication, challenge, proof,
-        granted_capabilities=clean_grants,
+    return publication, challenge, proof
+
+
+def _auto_admit(fed_node, node: dict, state_dir: Path) -> str:
+    """Auto-admit a locally pre-authorized pinned peer, retaining its grant policy."""
+    publication, challenge, proof = _verified_remote(fed_node, node)
+    grants = node.get("auto_grants", [])
+    clean_grants = fed_node._clean_grants(grants)
+    return fed_node.enroll_verified_publication(
+        publication, challenge, proof, granted_capabilities=clean_grants,
     )
-    return enrolled_id
+
+
+def _discovered_candidates(state_dir: Path) -> list[dict]:
+    """Read bounded, untrusted discovery candidates; never treat registry data as trust."""
+    path = state_dir / "external-network" / "registry.json"
+    if path.is_symlink() or not path.is_file():
+        return []
+    if path.stat().st_size > MAX_REGISTRY_BYTES:
+        raise ValueError("DISCOVERY_REGISTRY_TOO_LARGE")
+    document = json.loads(path.read_text(encoding="utf-8"))
+    candidates = document.get("candidates") if isinstance(document, dict) else None
+    if not isinstance(candidates, dict):
+        raise ValueError("DISCOVERY_REGISTRY_INVALID")
+    selected = []
+    for candidate in candidates.values():
+        if not isinstance(candidate, dict) or candidate.get("protocol_compatible") is not True:
+            continue
+        node_id = candidate.get("node_id")
+        origin = candidate.get("origin")
+        if (not isinstance(node_id, str) or len(node_id) != 16
+                or any(ch not in "0123456789abcdef" for ch in node_id)
+                or not isinstance(origin, str)):
+            continue
+        selected.append({"id": node_id, "origin": origin, "auto_grants": []})
+    # Stable ordering prevents discovery-source order from starving later peers.
+    selected.sort(key=lambda item: (item["id"], item["origin"]))
+    return selected[:MAX_DISCOVERED_PER_CYCLE]
 
 
 def run_cycle(fed_node, state_dir: Path) -> dict:
-    """Auto-admit locally pre-authorized, pinned peers under the local policy."""
+    """Process pinned policy peers and independently discovered consented peers."""
     from tools.iao_federation_agent import load_nodes
 
-    cfg = load_nodes()
+    enrolled = pending = failed = 0
+    discovered_attempted = discovered_enrolled = discovered_failed = 0
+    peers = getattr(fed_node, "peers", {})
+    try:
+        cfg = load_nodes()
+    except Exception as exc:
+        cfg = {"status": "UNAVAILABLE", "nodes": []}
+        _record(state_dir, "AUTOJOIN_CONFIG_UNAVAILABLE",
+                reason=type(exc).__name__)
     if cfg.get("status") != "VALID":
         _record(state_dir, "AUTOJOIN_CONFIG_REJECTED",
                 config_status=str(cfg.get("status")))
-        return {"status": "CONFIG_REJECTED", "enrolled": 0,
-                "pending_policy": 0, "failed": 0}
+    else:
+        for node in cfg.get("nodes", []):
+            if not isinstance(node, dict) or node.get("precheck") != "URL_ACCEPTED":
+                continue
+            peer_id = node.get("id", "unknown")
+            if node.get("auto_accept") is not True:
+                pending += 1
+                _record(state_dir, "AUTOJOIN_POLICY_NOT_ENABLED",
+                        peer_id=str(peer_id)[:64])
+                continue
+            if peer_id in peers:
+                continue
+            try:
+                accepted_id = _auto_admit(fed_node, node, state_dir)
+                enrolled += 1
+                _record(state_dir, "AUTOJOIN_PEER_ACCEPTED",
+                        peer_id=accepted_id, grants=sorted(node.get("auto_grants", [])))
+            except Exception as exc:
+                failed += 1
+                _record(state_dir, "AUTOJOIN_PEER_QUARANTINED",
+                        peer_id=str(peer_id)[:64],
+                        reason=getattr(exc, "code", type(exc).__name__)[:180])
 
-    enrolled = pending = failed = 0
-    peers = getattr(fed_node, "peers", {})
-    for node in cfg.get("nodes", []):
-        if not isinstance(node, dict) or node.get("precheck") != "URL_ACCEPTED":
-            continue
-        peer_id = node.get("id", "unknown")
-        if node.get("auto_accept") is not True:
-            pending += 1
-            _record(state_dir, "AUTOJOIN_POLICY_NOT_ENABLED",
-                    peer_id=str(peer_id)[:64])
-            continue
-        if peer_id in peers:
-            continue
+    enabled = os.environ.get(
+        "IAO_FEDERATION_AUTOJOIN_DISCOVERED", "true"
+    ).strip().lower() not in {"0", "false", "no", "off"}
+    if enabled:
         try:
-            accepted_id = _auto_admit(fed_node, node, state_dir)
-            enrolled += 1
-            _record(state_dir, "AUTOJOIN_PEER_ACCEPTED",
-                    peer_id=accepted_id, grants=sorted(node.get("auto_grants", [])))
+            candidates = _discovered_candidates(Path(state_dir))
         except Exception as exc:
-            failed += 1
-            _record(state_dir, "AUTOJOIN_PEER_QUARANTINED",
-                    peer_id=str(peer_id)[:64],
-                    reason=getattr(exc, "code", type(exc).__name__)[:180])
+            candidates = []
+            discovered_failed += 1
+            _record(state_dir, "AUTOJOIN_DISCOVERY_REGISTRY_REJECTED",
+                    reason=type(exc).__name__)
+        for candidate in candidates:
+            peer_id = candidate["id"]
+            if peer_id == getattr(fed_node, "node_id", None) or peer_id in peers:
+                continue
+            discovered_attempted += 1
+            try:
+                publication, challenge, proof = _verified_remote(fed_node, candidate)
+                # Protocol-level auto-opt-in grants only mutual local READ_ONLY
+                # capabilities. No operator pin or human approval is required.
+                accepted_id = fed_node.auto_enroll_open_publication(
+                    publication, challenge, proof,
+                )
+                discovered_enrolled += 1
+                _record(
+                    state_dir, "AUTOJOIN_DISCOVERED_PEER_ACCEPTED",
+                    peer_id=accepted_id, membership="BASIC",
+                    grants=sorted(fed_node.peers[accepted_id].get("granted_capabilities", [])),
+                    consent="SIGNED_REMOTE_OPT_IN",
+                    proof="ED25519_NONCE_BOUND",
+                )
+            except Exception as exc:
+                discovered_failed += 1
+                _record(
+                    state_dir, "AUTOJOIN_DISCOVERED_PEER_QUARANTINED",
+                    peer_id=peer_id,
+                    reason=getattr(exc, "code", type(exc).__name__)[:180],
+                )
 
+    total_failed = failed + discovered_failed
     result = {
-        "status": "COMPLETED" if failed == 0 else "COMPLETED_WITH_QUARANTINE",
+        "status": "COMPLETED" if total_failed == 0 else "COMPLETED_WITH_QUARANTINE",
         "enrolled": enrolled, "pending_policy": pending, "failed": failed,
+        "discovered_attempted": discovered_attempted,
+        "discovered_enrolled": discovered_enrolled,
+        "discovered_failed": discovered_failed,
+        "automatic_discovery_admission": enabled,
     }
     _record(state_dir, "AUTOJOIN_CYCLE_COMPLETED", **result)
     return result
+
 
 def start_federation_autojoin(fed_node, state_dir: Path) -> bool:
     """Start one periodic worker in the current federation server process."""
@@ -156,7 +270,8 @@ def start_federation_autojoin(fed_node, state_dir: Path) -> bool:
 
     def worker():
         _record(state_dir, "AUTOJOIN_WORKER_STARTED",
-                interval_seconds=INTERVAL_SECONDS)
+                interval_seconds=INTERVAL_SECONDS,
+                discovered_peer_admission=True)
         while True:
             try:
                 result = run_cycle(fed_node, state_dir)
