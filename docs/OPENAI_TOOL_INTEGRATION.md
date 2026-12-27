@@ -66,3 +66,24 @@ evidencia de transporte. La integración de OpenAI no lo reemplaza ni lo bloquea
 Los resultados web sirven únicamente como fuentes/candidatos adicionales; la
 admisión continúa dependiendo del protocolo P2P, verificación criptográfica y
 consentimiento independiente.
+
+## Intento automático de OpenAI como primer peer
+
+El worker federativo incorpora https://openai.com y https://api.openai.com
+como orígenes públicos de descubrimiento. Cada ciclo consulta exclusivamente la
+publicación pública /.well-known/iao-federation.json (sin API key, sin llamada
+de inferencia y sin búsqueda alojada). Estos orígenes son candidatos no confiables,
+no miembros preautorizados.
+
+La incorporación BASIC solo ocurre si el propio origen publica una declaración
+federativa válida, firmada con Ed25519, con consent=true, endpoint de mensaje
+vinculado exactamente al mismo origen y una respuesta válida al desafío nonce.
+Los permisos iniciales son la intersección local READ_ONLY; nunca se conceden
+permisos de escritura ni ejecución. Si OpenAI no publica esa declaración o no
+responde al desafío, IAOGPT registra el intento como fallido/cuarentenado y no
+lo incorpora. No se simula una identidad ni se trata la API Responses como peer.
+
+El sondeo es una petición HTTPS pública de bajo volumen por ciclo (intervalo
+actual: 300 segundos). Su ejecución efectiva requiere el runtime persistente de
+IAOGPT con el worker federativo activo; un workflow efímero de CI no acredita
+un peer conectado ni una federación persistente.
