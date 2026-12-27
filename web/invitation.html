@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Solicita recibir por correo tu invitación al chat de IAOGPT.">
+<title>Invitación por correo · IAOGPT</title>
+<style>
+:root{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:#eee;background:#171717;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px}
+main{width:min(100%,520px);border:1px solid #393939;border-radius:18px;background:#222;padding:28px}
+h1{font-size:28px;line-height:1.2;margin:0 0 12px}p{color:#bbb;line-height:1.6}
+label{display:block;margin:18px 0 8px;font-size:14px}
+input[type=email]{width:100%;padding:13px;border-radius:9px;border:1px solid #555;background:#171717;color:#fff;font:inherit}
+.consent{display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.5;color:#bbb}
+.consent input{margin-top:3px}
+button{width:100%;margin-top:18px;padding:13px;border:0;border-radius:9px;background:#eee;color:#111;font-weight:700;font-size:14px;cursor:pointer}
+button:disabled{opacity:.5;cursor:not-allowed}
+#status{min-height:24px;font-size:13px;color:#c9d8cf;margin-top:14px}
+a{color:#ddd}small{color:#888;line-height:1.5;display:block;margin-top:14px}
+</style>
+<script src="./api-config.js"></script>
+</head>
+<body>
+<main>
+<h1>Recibe tu invitación de IAOGPT</h1>
+<p>Solicita que IAOGPT te envíe por correo el acceso a su chat. Confirmaremos primero que la dirección te pertenece.</p>
+<form id="invite-form">
+<label for="email">Tu correo electrónico</label>
+<input id="email" name="email" type="email" maxlength="254" autocomplete="email" required placeholder="tu@correo.com">
+<label class="consent"><input id="consent" type="checkbox" required><span>Solicito recibir la invitación de IAOGPT en esta dirección. Entiendo que recibiré un correo de confirmación y puedo cancelar la solicitud mediante el enlace de baja.</span></label>
+<button id="submit" type="submit">SOLICITAR INVITACIÓN</button>
+</form>
+<div id="status" role="status" aria-live="polite"></div>
+<small>IAOGPT no envía invitaciones a direcciones obtenidas sin autorización. <a href="./iaogpt-gpt.html">Abrir el chat</a>.</small>
+</main>
+<script>
+const form=document.querySelector("#invite-form");
+const status=document.querySelector("#status");
+const submit=document.querySelector("#submit");
+form.addEventListener("submit",async event=>{
+ event.preventDefault();
+ if(!form.reportValidity())return;
+ submit.disabled=true;
+ status.textContent="Enviando solicitud…";
+ try{
+  if(typeof window.iaoApiUrl!=="function")throw new Error("El servicio de invitaciones todavía no está configurado.");
+  const response=await fetch(window.iaoApiUrl("v1/public/invitations/subscribe"),{
+   method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({email:document.querySelector("#email").value,consent:document.querySelector("#consent").checked})
+  });
+  const payload=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(payload.error==="INVITATION_EMAIL_DISABLED"||payload.error==="INVITATION_MAIL_TRANSPORT_NOT_CONFIGURED"?"El envío de correo todavía no está activado.":payload.error==="INVITATION_RATE_LIMITED"?"Demasiados intentos. Vuelve a intentarlo más tarde.":"No se pudo procesar la solicitud.");
+  status.textContent="Solicitud recibida. Revisa tu correo para confirmar la dirección.";
+  form.reset();
+ }catch(error){status.textContent=error.message||"No se pudo enviar la solicitud."}
+ finally{submit.disabled=false}
+});
+</script>
+</body>
+</html>
