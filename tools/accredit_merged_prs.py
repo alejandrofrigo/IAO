@@ -59,6 +59,23 @@ def paged(path):
             return result
         page += 1
 
+def paged_object(path, key):
+    result, page, total = [], 1, None
+    while True:
+        separator = "&" if "?" in path else "?"
+        payload = api(f"{path}{separator}per_page=100&page={page}") or {}
+        if not isinstance(payload, dict):
+            raise RuntimeError(f"Expected object response for {path}")
+        batch = payload.get(key, [])
+        if not isinstance(batch, list):
+            raise RuntimeError(f"Expected {key} list response for {path}")
+        if isinstance(payload.get("total_count"), int):
+            total = payload["total_count"]
+        result.extend(batch)
+        if not batch or (total is not None and len(result) >= total) or len(batch) < 100:
+            return result, total
+        page += 1
+
 def _parse_timestamp(value):
     if not value:
         return None
@@ -271,17 +288,21 @@ def main():
             continue
         if not pr.get("merged_at"):
             records.append({"number": number, "title": pr.get("title"), "state": pr.get("state", "unknown").upper(), "overall": "NOT_MERGED", "url": pr.get("html_url")})
+            if (number - START + 1) % 10 == 0 or number == END:
+                print(f"Accreditation scan progress: {number}/{END}", flush=True)
             continue
         head_sha = (pr.get("head") or {}).get("sha")
         merge_sha = pr.get("merge_commit_sha")
         if not head_sha or not merge_sha:
             raise RuntimeError(f"Merged PR #{number} lacks commit provenance")
         files = paged(f"pulls/{number}/files")
-        checks_payload = api(f"commits/{head_sha}/check-runs") or {}
-        status_payload = api(f"commits/{head_sha}/status") or {}
-        checks = checks_payload.get("check_runs", [])
-        statuses = status_payload.get("statuses", [])
+        checks, checks_total = paged_object(f"commits/{head_sha}/check-runs", "check_runs")
+        statuses, statuses_total = paged_object(f"commits/{head_sha}/status", "statuses")
+        checks_complete = checks_total is None or len(checks) >= checks_total
+        statuses_complete = statuses_total is None or len(statuses) >= statuses_total
         result = classify(checks, statuses, pr.get("merged_at"))
+        if (not checks_complete or not statuses_complete) and result == "PASS":
+            result = "INCOMPLETE_OR_NON_SUCCESS"
         records.append({
             "number": number, "title": pr.get("title"), "state": "MERGED",
             "merged_at": pr.get("merged_at"), "url": pr.get("html_url"),
@@ -292,6 +313,10 @@ def main():
             "policy_review": evaluate_policy(pr, files),
             "check_evidence": {
                 "result": result, "check_run_count": len(checks),
+                "check_run_total_count": checks_total,
+                "check_enumeration_complete": checks_complete,
+                "status_total_count": statuses_total,
+                "status_enumeration_complete": statuses_complete,
                 "pre_merge_check_run_count": sum(
                     _before_merge(c.get("completed_at") or c.get("started_at"), pr.get("merged_at"))
                     for c in checks
@@ -323,6 +348,8 @@ def main():
             "runtime_accreditation": "NOT_ASSESSED_BY_MERGE_OR_CI",
             "overall": "MERGED_AND_CI_PASS" if result == "PASS" else f"MERGED_CI_{result}",
         })
+        if (number - START + 1) % 10 == 0 or number == END:
+            print(f"Accreditation scan progress: {number}/{END}", flush=True)
     merged = [r for r in records if r["state"] == "MERGED"]
     counts = {
         "numbers_examined": len(records), "merged": len(merged),
