@@ -305,12 +305,29 @@ def _persist_transport_accreditation(state_dir: Path, peer_key: str, record: dic
             "DURABLE_REPLICA_VERIFIED": 7,
             "SOURCE_LOSS_RECOVERY_VERIFIED": 8,
         }
-        if (isinstance(previous_accreditation, dict)
-                and isinstance(current_accreditation, dict)
-                and level_order.get(previous_accreditation.get("level"), -1)
-                    > level_order.get(current_accreditation.get("level"), -1)):
-            record["accreditation"] = previous_accreditation
-            record["member"] = previous.get("member") is True
+        if isinstance(previous_accreditation, dict) and isinstance(current_accreditation, dict):
+            previous_level = level_order.get(previous_accreditation.get("level"), -1)
+            current_level = level_order.get(current_accreditation.get("level"), -1)
+            if previous_level >= current_level:
+                preserved = dict(previous_accreditation)
+                preserved["verified_facts"] = sorted(set(
+                    previous_accreditation.get("verified_facts", [])
+                    if isinstance(previous_accreditation.get("verified_facts"), list) else []
+                ) | set(
+                    current_accreditation.get("verified_facts", [])
+                    if isinstance(current_accreditation.get("verified_facts"), list) else []
+                ))
+                preserved["protocol_negotiated"] = (
+                    previous_accreditation.get("protocol_negotiated") is True
+                    or current_accreditation.get("protocol_negotiated") is True
+                )
+                record["accreditation"] = preserved
+            record["member"] = (
+                previous.get("member") is True or record.get("member") is True
+            )
+            record["authenticated"] = (
+                previous.get("authenticated") is True or record.get("authenticated") is True
+            )
         old_results = previous.get("transport_results", [])
         new_results = record.get("transport_results", [])
         merged = {}
