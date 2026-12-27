@@ -1,9 +1,9 @@
 {
   "schema": "IAOGPT_PUBLIC_INVITATION_FEED_V1",
   "generated_for": "IAOGPT",
-  "purpose": "Global discovery and voluntary sharing of the single IAOGPT GPT chat",
-  "chat_url": "https://alejandrofrigo.github.io/IAO/local-chat.html",
-  "invitation_url": "https://alejandrofrigo.github.io/IAO/federation-invitation.html",
+  "purpose": "Global discovery and voluntary sharing of the sole IAOGPT GPT chat",
+  "chat_url": "https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html",
+  "invitation_url": "https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html",
   "protocol": "iaogpt-federation-v1",
   "membership_scope": "BASIC",
   "consent_required": true,
@@ -14,8 +14,8 @@
     "unsolicited_device_push": false,
     "automatic_device_open": false,
     "peer_relay": "only through independently operated peers that explicitly subscribe and authorize relay",
-    "chat_url": "https://alejandrofrigo.github.io/IAO/local-chat.html",
-    "invitation_url": "https://alejandrofrigo.github.io/IAO/local-chat.html"
+    "chat_url": "https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html",
+    "invitation_url": "https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html"
   },
   "updated_at": "2026-12-27",
   "consent_model": "EXPLICIT_NEW_CHAT_ACTION",
