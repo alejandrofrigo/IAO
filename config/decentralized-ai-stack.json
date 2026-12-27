@@ -18,7 +18,11 @@
       "core_required": true,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": ["pyproject.toml", "omega/libp2p_discovery.py", "mobile/rust/edge-core/Cargo.toml"]
+      "evidence": [
+        "pyproject.toml",
+        "omega/libp2p_discovery.py",
+        "mobile/rust/edge-core/Cargo.toml"
+      ]
     },
     {
       "id": "kademlia_dht",
@@ -27,7 +31,11 @@
       "core_required": true,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": ["omega/libp2p_discovery.py", "omega/dht_record_store.py", "mobile/rust/edge-core/src/dht_record_store.rs"]
+      "evidence": [
+        "omega/libp2p_discovery.py",
+        "omega/dht_record_store.py",
+        "mobile/rust/edge-core/src/dht_record_store.rs"
+      ]
     },
     {
       "id": "gossipsub",
@@ -36,7 +44,10 @@
       "core_required": true,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": ["omega/federation_gossipsub.py", "docs/architecture/signed-gossipsub-federation.md"]
+      "evidence": [
+        "omega/federation_gossipsub.py",
+        "docs/architecture/signed-gossipsub-federation.md"
+      ]
     },
     {
       "id": "autonat_circuit_relay_dcutr",
@@ -45,7 +56,10 @@
       "core_required": true,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": ["mobile/rust/edge-core/Cargo.toml", "docs/operations/nat-traversal-relay.md"]
+      "evidence": [
+        "mobile/rust/edge-core/Cargo.toml",
+        "docs/operations/nat-traversal-relay.md"
+      ]
     },
     {
       "id": "noise_quic_tls",
@@ -54,7 +68,11 @@
       "core_required": true,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": ["omega/advanced_peer_transports.py", "omega/native_peer_transports.py", "mobile/rust/edge-core/Cargo.toml"]
+      "evidence": [
+        "omega/advanced_peer_transports.py",
+        "omega/native_peer_transports.py",
+        "mobile/rust/edge-core/Cargo.toml"
+      ]
     },
     {
       "id": "ed25519_bilateral_admission",
@@ -63,7 +81,10 @@
       "core_required": true,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": ["omega/federation_identity.py", "docs/architecture/IAOGPT_SOVEREIGN_LIBP2P_TRANSPORT_INTEGRATION.md"]
+      "evidence": [
+        "omega/federation_identity.py",
+        "docs/architecture/IAOGPT_SOVEREIGN_LIBP2P_TRANSPORT_INTEGRATION.md"
+      ]
     },
     {
       "id": "ipfs_kubo_discovery",
@@ -72,16 +93,21 @@
       "core_required": false,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": ["tests/test_federation_ipfs_discovery.py"]
+      "evidence": [
+        "tests/test_federation_ipfs_discovery.py"
+      ]
     },
     {
       "id": "bitswap_ipld_car",
       "layer": "content_addressed_replication",
-      "maturity": "not_integrated",
+      "maturity": "partial_in_code",
       "core_required": false,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": ["docs/architecture/IAOGPT_OPEN_P2P_FEDERATION_STACK.md"]
+      "evidence": [
+        "mobile/rust/edge-core/src/shard_store.rs",
+        "omega/dht_record_store.py"
+      ]
     },
     {
       "id": "encrypted_replication_and_signed_receipts",
@@ -90,16 +116,21 @@
       "core_required": true,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": ["omega/durable_federated_backend.py", "docs/IAOGPT_DURABLE_FEDERATION_REPLICATION.md"]
+      "evidence": [
+        "omega/durable_federated_backend.py",
+        "docs/IAOGPT_DURABLE_FEDERATION_REPLICATION.md"
+      ]
     },
     {
       "id": "a2a_agent_interoperability",
       "layer": "agent_to_agent_interop",
-      "maturity": "not_integrated",
+      "maturity": "partial_in_code",
       "core_required": false,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": []
+      "evidence": [
+        "omega/agent_bridge.py"
+      ]
     },
     {
       "id": "mcp_tool_interoperability",
@@ -113,29 +144,38 @@
     {
       "id": "w3c_did_verifiable_credentials",
       "layer": "portable_identity_credentials",
-      "maturity": "not_integrated",
+      "maturity": "partial_in_code",
       "core_required": false,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": []
+      "evidence": [
+        "mobile/rust/edge-core/src/self_certifying.rs",
+        "omega/federation_identity.py"
+      ]
     },
     {
       "id": "ucan_capability_delegation",
       "layer": "portable_capability_authorization",
-      "maturity": "not_integrated",
+      "maturity": "partial_in_code",
       "core_required": false,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": ["omega/federation_authorization.py"]
+      "evidence": [
+        "omega/autonomous_authorization.py",
+        "omega/federation_authorization.py"
+      ]
     },
     {
       "id": "crdt_shared_state",
       "layer": "multi_writer_state_convergence",
-      "maturity": "not_integrated",
+      "maturity": "partial_in_code",
       "core_required": false,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": ["omega/durable_federated_backend.py"]
+      "evidence": [
+        "omega/federated_memory_sync.py",
+        "omega/durable_federated_backend.py"
+      ]
     },
     {
       "id": "federated_learning_flower_openfl_hivemind",
@@ -153,7 +193,11 @@
       "core_required": false,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": ["Dockerfile.tor", "Dockerfile.peer-tor", "docs/IAOGPT_TOR_P2P_OPEN_NETWORK.md"]
+      "evidence": [
+        "Dockerfile.tor",
+        "Dockerfile.peer-tor",
+        "docs/IAOGPT_TOR_P2P_OPEN_NETWORK.md"
+      ]
     }
   ],
   "external_deployment": {
