@@ -62,3 +62,17 @@ def test_peer_record_discards_peer_when_all_multiaddrs_are_unserializable():
 
     peer_id = SimpleNamespace(pretty=lambda: "12D3KooWValidPeerIdentity123456789")
     assert libp2p_discovery._peer_record(peer_id, [BrokenMultiaddr()]) is None
+
+
+
+def test_federation_handshake_requires_explicit_local_consent(monkeypatch):
+    monkeypatch.delenv("IAO_LIBP2P_FEDERATION_CONSENT", raising=False)
+    assert libp2p_discovery.local_federation_consent_enabled() is False
+
+    for value in ("0", "false", "no", "off", "", "invalid"):
+        monkeypatch.setenv("IAO_LIBP2P_FEDERATION_CONSENT", value)
+        assert libp2p_discovery.local_federation_consent_enabled() is False
+
+    for value in ("1", "true", "yes", "on"):
+        monkeypatch.setenv("IAO_LIBP2P_FEDERATION_CONSENT", value)
+        assert libp2p_discovery.local_federation_consent_enabled() is True
