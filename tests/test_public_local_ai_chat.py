@@ -13,7 +13,7 @@ def test_local_chat_uses_browser_model_without_claiming_remote_backend():
     page = (ROOT / "web" / "local-chat.html").read_text(encoding="utf-8")
     script = (ROOT / "web" / "local-ai-chat.js").read_text(encoding="utf-8")
     assert 'type="module" src="./local-ai-chat.js"' in page
-    assert "Activar IA local" in page
+    assert "Activar IA local" not in page
     assert "Qwen2.5-0.5B-Instruct" in script
     assert "await import(" in script
     assert "getTransformersRuntime" in script
