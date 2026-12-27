@@ -49,6 +49,8 @@ Each cycle validates the feed schema, successful source-run provenance, commit f
 
 The feed is only a transitional discovery hint. Native libp2p DHT discovery and federation operation continue if GitHub is unavailable or the feed is disabled; GitHub is not a membership authority or replication data plane. The runtime report exposes the feed import status separately from onion discovery.
 
+Every well-formed discovered endpoint is retained as a CANDIDATE, even when its advertised protocol-compatibility hint is false or unknown. IAOGPT attempts the public federation publication/handshake negotiation instead of silently filtering the peer out. A peer that exposes a compatible signed IAOGPT publication with explicit consent and answers the fresh Ed25519 nonce challenge is automatically admitted at BASIC with only the mutually supported READ_ONLY capabilities (and no extra grant by default). Unsupported, unreachable, unsigned, or non-consenting peers remain quarantined candidates with a recorded reason. Discovery is treated as willingness to be found and contacted for negotiation; it is not treated as permission to grant storage, compute, private-data access, remote execution, or any capability the peer did not explicitly sign for.
+
 ## Start the independent peer
 
 ```sh
