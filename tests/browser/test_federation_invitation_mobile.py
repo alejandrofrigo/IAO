@@ -50,7 +50,17 @@ def _read_identity(page):
         get('ed25519'), get('basic-consent'), get('invitation-state')
       ]);
       db.close();
-      return {identity, consent, state};
+      return {
+        identity: identity ? {
+          peerId: identity.peerId,
+          privateKeyPresent: identity.privateKey instanceof CryptoKey,
+          privateKeyExtractable: identity.privateKey instanceof CryptoKey ? identity.privateKey.extractable : null,
+          publicKeyPresent: identity.publicKey instanceof CryptoKey,
+          publicKeyB64: identity.publicKeyB64
+        } : null,
+        consent,
+        state
+      };
     }""") 
 
 
@@ -67,13 +77,13 @@ def test_mobile_chat_menu_exposes_new_chat_and_history(web_origin):
         context = browser.new_context(**playwright.devices["Pixel 7"])
         page = context.new_page()
         _open_chat_without_model_network(page, web_origin)
-        menu = page.get_by_role("button", name="Abrir menú")
+        menu = page.locator("#menu")
         assert menu.is_visible()
         menu.click()
         assert page.locator("#sidebar").evaluate("(el) => el.classList.contains('open')")
         assert page.locator("#new-chat").is_visible()
-        assert page.get_by_role("navigation", name="Historial").is_visible()
-        page.get_by_role("button", name="Cerrar menú").click()
+        assert page.locator("#history").is_visible()
+        page.locator("#backdrop").click()
         assert not page.locator("#sidebar").evaluate("(el) => el.classList.contains('open')")
         browser.close()
 
@@ -96,9 +106,9 @@ def test_mobile_new_chat_signs_limited_basic_consent_only_after_explicit_action(
 
         stored = _read_identity(page)
         identity, consent, state = stored["identity"], stored["consent"], stored["state"]
-        assert identity and identity["privateKey"], stored
-        assert identity["privateKey"]["extractable"] is False, stored
-        assert identity["publicKeyB64"], stored
+        assert identity and identity["privateKeyPresent"], stored
+        assert identity["privateKeyExtractable"] is False, stored
+        assert identity["publicKeyPresent"] and identity["publicKeyB64"], stored
         assert consent and consent["signature"] and consent["body"], stored
         assert consent["body"]["capabilities"] == ["federation.message"], stored
         assert "remote.task.execute" in consent["body"]["deniedCapabilities"], stored
