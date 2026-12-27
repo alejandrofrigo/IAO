@@ -3,23 +3,33 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_public_chat_redirects_directly_to_chat_interface():
+def test_public_entry_redirects_to_the_single_approved_chat():
     page = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
-    assert 'url=./local-chat.html' in page
-    assert 'window.location.replace' in page
+    assert "./iaogpt-gpt.html" in page
+    assert "./local-chat.html" not in page
 
 
-def test_local_chat_uses_browser_model_without_claiming_remote_backend():
-    page = (ROOT / "web" / "local-chat.html").read_text(encoding="utf-8")
-    script = (ROOT / "web" / "local-ai-chat.js").read_text(encoding="utf-8")
-    assert 'type="module" src="./local-ai-chat.js"' in page
-    assert "Activar IA local" not in page
-    assert "Qwen2.5-0.5B-Instruct" in script
-    assert "await import(" in script
-    assert "getTransformersRuntime" in script
+def test_single_chat_uses_local_qwen_model_without_claiming_remote_inference():
+    page = (ROOT / "web" / "iaogpt-gpt.html").read_text(encoding="utf-8")
+    script = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    assert 'type="module" src="./iaogpt-gpt.js"' in page
+    assert "local-chat.html" not in page
+    assert "local-ai-chat.js" not in page
+    assert "onnx-community/Qwen2.5-0.5B-Instruct" in script
+    assert 'import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1")' in script
     assert 'pipeline("text-generation"' in script
-    assert 'createGenerator("webgpu")' in script
-    assert 'createGenerator("wasm")' in script
-    assert "fetch(" not in script
+    assert 'device:navigator.gpu?"webgpu":"wasm"' in script
+    assert 'device:"wasm"' in script
     assert "Authorization" not in script
-    assert "IAOGPT está generando una respuesta en este dispositivo" in script
+    assert "IAOGPT está listo. Modelo local Qwen 2.5." in script
+
+
+def test_chat_supports_mobile_safe_area_and_accessible_navigation():
+    page = (ROOT / "web" / "iaogpt-gpt.html").read_text(encoding="utf-8")
+    script = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    assert "env(safe-area-inset-bottom)" in page
+    assert 'aria-controls="sidebar"' in page
+    assert 'aria-expanded="false"' in page
+    assert 'addEventListener("keydown"' in script
+    assert 'e.key==="Escape"' in script
+    assert 'className="history-empty"' in script
