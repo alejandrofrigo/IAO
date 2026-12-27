@@ -90,9 +90,52 @@ jobs:
           path: dist/iaogpt-edge-node-windows-x86_64.exe
           if-no-files-found: error
           retention-days: 30
+  publish-termux:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Select the supported package Python runtime
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run signed source distribution tests
+        run: |
+          python -m pip install -e ".[dev]"
+          pytest -q tests/test_release_distribution.py
+      - name: Build source package, checksum, and manifest
+        id: package
+        run: |
+          mkdir -p dist
+          git archive --format=zip --output=dist/iaogpt-peer-portable.zip HEAD
+          cd dist
+          sha256sum iaogpt-peer-portable.zip > iaogpt-peer-portable.zip.sha256
+          DIGEST="$(cut -d ' ' -f1 iaogpt-peer-portable.zip.sha256)"
+          COMMIT="${GITHUB_SHA}"
+          VERSION="peer-${GITHUB_SHA}"
+          printf '{"schema":"IAOGPT_PEER_PACKAGE_MANIFEST_V1","version":"%s","commit":"%s","sha256":"%s","asset":"iaogpt-peer-portable.zip","repository":"%s"}\n' "$VERSION" "$COMMIT" "$DIGEST" "$GITHUB_REPOSITORY" > iaogpt-peer-manifest.json
+          cp ../tools/install_iaogpt_peer_termux.sh .
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Attest source package provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/iaogpt-peer-portable.zip
+      - name: Publish Termux source release immediately
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" dist/iaogpt-peer-portable.zip dist/iaogpt-peer-portable.zip.sha256 dist/iaogpt-peer-manifest.json dist/install_iaogpt_peer_termux.sh --clobber
+          else
+            gh release create "$VERSION" dist/iaogpt-peer-portable.zip dist/iaogpt-peer-portable.zip.sha256 dist/iaogpt-peer-manifest.json dist/install_iaogpt_peer_termux.sh --target "$GITHUB_SHA" --title "IAOGPT Termux federation source $VERSION" --notes "Termux source package and installer published. Windows edge binary is attached separately after its native build. Source publication is not federation admission."
+          fi
+
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: windows-peer-build
+    needs: [windows-peer-build, publish-termux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -102,51 +145,17 @@ jobs:
         with:
           name: iaogpt-edge-node-windows-x86_64
           path: dist
-      - name: Select the supported package Python runtime
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Run signed distribution tests
+      - name: Build Windows peer checksum
         run: |
-          python -m pip install -e ".[dev]"
-          pytest -q tests/test_release_distribution.py
-      - name: Build source package, peer checksums, and manifest
-        id: package
-        run: |
-          git archive --format=zip --output=dist/iaogpt-peer-portable.zip HEAD
           cd dist
-          sha256sum iaogpt-peer-portable.zip > iaogpt-peer-portable.zip.sha256
           sha256sum iaogpt-edge-node-windows-x86_64.exe > iaogpt-edge-node-windows-x86_64.exe.sha256
-          DIGEST="$(cut -d ' ' -f1 iaogpt-peer-portable.zip.sha256)"
-          COMMIT="${GITHUB_SHA}"
-          VERSION="peer-${GITHUB_SHA}"
-          printf '{"schema":"IAOGPT_PEER_PACKAGE_MANIFEST_V1","version":"%s","commit":"%s","sha256":"%s","asset":"iaogpt-peer-portable.zip","repository":"%s"}\n' "$VERSION" "$COMMIT" "$DIGEST" "$GITHUB_REPOSITORY" > iaogpt-peer-manifest.json
           cp ../tools/install_iaogpt_peer_windows.ps1 .
-          cp ../tools/install_iaogpt_peer_termux.sh .
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-      - name: Attest source package provenance
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: dist/iaogpt-peer-portable.zip
       - name: Attest Windows peer binary provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: dist/iaogpt-edge-node-windows-x86_64.exe
-      - name: Publish immutable release assets
+      - name: Attach Windows edge peer assets
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.package.outputs.version }}
-        run: |
-          if ! gh release view "$VERSION" >/dev/null 2>&1; then
-            gh release create "$VERSION" \
-              dist/iaogpt-peer-portable.zip \
-              dist/iaogpt-peer-portable.zip.sha256 \
-              dist/iaogpt-peer-manifest.json \
-              dist/iaogpt-edge-node-windows-x86_64.exe \
-              dist/iaogpt-edge-node-windows-x86_64.exe.sha256 \
-              dist/install_iaogpt_peer_windows.ps1 \
-              dist/install_iaogpt_peer_termux.sh \
-              --target "$GITHUB_SHA" \
-              --title "IAOGPT independent peer $VERSION" \
-              --notes "Includes a Windows x86_64 edge peer and the full Python federation source for Termux. Verify SHA-256 and GitHub build provenance before installation. Publication is not federation admission."
-          fi
+          VERSION: peer-${{ github.sha }}
+        run: gh release upload "$VERSION" dist/iaogpt-edge-node-windows-x86_64.exe dist/iaogpt-edge-node-windows-x86_64.exe.sha256 dist/install_iaogpt_peer_windows.ps1
