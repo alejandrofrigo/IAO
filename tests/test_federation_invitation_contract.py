@@ -19,7 +19,8 @@ def test_invitation_requires_explicit_acceptance_and_supports_rejection():
 def test_invitation_signs_local_message_only_consent_and_denies_privileged_scopes():
     source = (ROOT / "web" / "federation-invitation.js").read_text(encoding="utf-8")
     assert 'name:"Ed25519"' in source
-    assert "crypto.subtle.sign(" in source\n    assert "identity.privateKey" in source
+    assert "crypto.subtle.sign(" in source
+    assert "identity.privateKey" in source
     assert '"federation.message"' in source
     assert '"remote.task.execute"' in source
     assert '"storage.contribute"' in source
