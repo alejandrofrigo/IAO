@@ -225,8 +225,19 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
                 },
             }), encoding="utf-8")
             result = _discovered_candidates(root)
-        self.assertEqual([item["id"] for item in result if item.get("id")], ["0123456789abcdef"])
-        self.assertEqual(sum(item.get("source") == "openai_official_seed" for item in result), 2)
+        discovered = [item for item in result if item.get("id")]
+        self.assertEqual(
+            {item["id"] for item in discovered},
+            {"0123456789abcdef", "1123456789abcdef"},
+        )
+        self.assertTrue(all(item["negotiation_required"] for item in discovered))
+        incompatible = next(
+            item for item in discovered if item["id"] == "1123456789abcdef"
+        )
+        self.assertFalse(incompatible["protocol_compatible_hint"])
+        self.assertEqual(
+            sum(item.get("source") == "openai_official_seed" for item in result), 2
+        )
 
     def test_discovered_admission_can_be_disabled_by_local_operator(self):
         node = FakeNode()
