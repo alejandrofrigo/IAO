@@ -60,6 +60,11 @@ sv up iaogpt-peer
 BOOT
 chmod 700 "$HOME/.termux/boot/start-iaogpt-peer"
 
+# Start the runit supervisor in this shell if termux-services installed its hook.
+if [ -f "$PREFIX/etc/profile.d/start-services.sh" ]; then
+  . "$PREFIX/etc/profile.d/start-services.sh"
+fi
+
 if command -v sv-enable >/dev/null 2>&1; then
   sv-enable iaogpt-peer
 fi
