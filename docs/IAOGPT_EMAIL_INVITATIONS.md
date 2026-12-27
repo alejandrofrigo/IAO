@@ -7,8 +7,8 @@ addresses, import third-party contact lists, or send unsolicited bulk email.
 
 1. A person enters their own email address and explicitly requests an IAOGPT invitation.
 2. The API sends one confirmation email to that address.
-3. The single-use confirmation link records consent and redirects to the public IAOGPT chat.
-4. Every email includes a working unsubscribe link. Unsubscribed addresses are not eligible for future invitations.
+3. Opening the confirmation link displays a confirmation page; a deliberate POST records confirmation and redirects to the public IAOGPT chat. GET requests alone never change subscription state.
+4. Every email includes an unsubscribe link; opening it displays a confirmation page and a deliberate POST performs the cancellation. Unsubscribed addresses are not eligible for future invitations.
 
 Only SHA-256 digests of confirmation and unsubscribe tokens are stored. The subscriber address and consent timestamps are stored in the persistent invitation database. Rate limits apply per source IP and normalized email address.
 
