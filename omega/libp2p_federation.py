@@ -283,7 +283,8 @@ def verify_edge_revocation_receipt(
 
 
 def _verify_document(document: Any, *, expected_peer_id: str | None = None,
-                     expected_challenge: str | None = None) -> dict[str, Any]:
+                     expected_challenge: str | None = None,
+                     require_consent: bool = True) -> dict[str, Any]:
     if not isinstance(document, dict) or len(_canonical(document)) > MAX_FRAME:
         raise ValueError("P2P_HANDSHAKE_DOCUMENT_INVALID")
     signature = document.get("signature")
@@ -310,7 +311,10 @@ def _verify_document(document: Any, *, expected_peer_id: str | None = None,
         raise ValueError("P2P_CHALLENGE_MISMATCH")
     if document.get("protocol") != "iaogpt-federation" or document.get("version") != 1:
         raise ValueError("P2P_PROTOCOL_VERSION_UNSUPPORTED")
-    if document.get("consent") is not True:
+    consent = document.get("consent")
+    if not isinstance(consent, bool):
+        raise ValueError("P2P_HANDSHAKE_CONSENT_INVALID")
+    if require_consent and consent is not True:
         raise ValueError("P2P_REMOTE_CONSENT_MISSING")
     timestamp = document.get("timestamp")
     if (isinstance(timestamp, bool) or not isinstance(timestamp, (int, float))
@@ -325,7 +329,7 @@ def _verify_document(document: Any, *, expected_peer_id: str | None = None,
         "public_key": public_hex,
         "libp2p_peer_id": document["libp2p_peer_id"],
         "capabilities": capabilities,
-        "consent": True,
+        "consent": consent,
         "verified": True,
         "transport": "libp2p",
         "protocol": PROTOCOL_ID,

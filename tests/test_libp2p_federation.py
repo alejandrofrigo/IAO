@@ -54,6 +54,22 @@ def test_native_protocol_rejects_missing_consent():
         _verify_document(refusal, expected_peer_id="peer-1")
 
 
+def test_signed_transport_hello_can_be_verified_without_membership_consent():
+    key = Ed25519PrivateKey.generate()
+    hello = _hello(
+        key, "peer-1", ["interop.negotiate"], "d" * 64,
+        challenge="e" * 64, consent=False,
+    )
+    verified = _verify_document(
+        hello, expected_peer_id="peer-1", expected_challenge="e" * 64,
+        require_consent=False,
+    )
+    assert verified["verified"] is True
+    assert verified["consent"] is False
+    with pytest.raises(ValueError, match="P2P_REMOTE_CONSENT_MISSING"):
+        _verify_document(hello, expected_peer_id="peer-1")
+
+
 def test_native_protocol_rejects_wrong_challenge():
     key = Ed25519PrivateKey.generate()
     hello = _hello(key, "peer-1", [], "e" * 64, challenge="f" * 64)

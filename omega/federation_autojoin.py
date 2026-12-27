@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 INTERVAL_SECONDS = 300
-MAX_DISCOVERED_PER_CYCLE = 32
+MAX_DISCOVERED_PER_CYCLE = 128
 MAX_REGISTRY_BYTES = 4 * 1024 * 1024
 # Official OpenAI origins are probed only for the public, signed federation
 # publication. No API key, model request, or hosted tool call is involved.
@@ -88,15 +88,21 @@ def _post_challenge(origin: str, challenge: dict, *, onion: bool, tor_only: bool
 
 def _verified_remote(fed_node, node: dict):
     origin = _origin(node)
-    expected_id = node.get("id") or node.get("node_id") or node.get("peer_id")
+    expected_id = node.get("id") or node.get("node_id")
     openai_seed = (
         node.get("source") == "openai_official_seed"
         and origin in OPENAI_FEDERATION_SEED_ORIGINS
     )
-    if not openai_seed and (
+    # A libp2p PeerID or another transport-native identifier is not an
+    # IAOGPT application node ID. In that case the signed publication is the
+    # application identity authority; transport identity is verified by its
+    # own adapter and is never silently equated with the application key.
+    if expected_id is not None and (
         not isinstance(expected_id, str) or len(expected_id) != 16
         or any(ch not in "0123456789abcdef" for ch in expected_id)
     ):
+        expected_id = None
+    if not openai_seed and expected_id is None and not node.get("discovery_peer_id"):
         raise ValueError("DISCOVERED_NODE_ID_INVALID")
 
     parsed = urlsplit(origin)
@@ -127,8 +133,17 @@ def _verified_remote(fed_node, node: dict):
     if (not isinstance(published_id, str) or len(published_id) != 16
             or any(ch not in "0123456789abcdef" for ch in published_id)):
         raise ValueError("PUBLICATION_NODE_ID_INVALID")
-    if not openai_seed and published_id != expected_id:
+    if expected_id is not None and published_id != expected_id:
         raise ValueError("DISCOVERY_IDENTITY_MISMATCH")
+    discovery_peer_id = node.get("discovery_peer_id")
+    if discovery_peer_id and expected_id is None:
+        # A transport-native PeerID is not an IAOGPT application node ID.
+        # Auto-admission is allowed only when the remote's signed publication
+        # explicitly binds that transport identity to its application key.
+        bindings = publication.get("transport_identities", [])
+        if (not isinstance(bindings, list)
+                or discovery_peer_id not in bindings):
+            raise ValueError("DISCOVERY_TRANSPORT_ID_UNBOUND")
     if publication.get("endpoint") != origin + "/fed/v1/message":
         raise ValueError("PUBLIC_ENDPOINT_MISMATCH")
 
@@ -156,6 +171,46 @@ def _auto_admit(fed_node, node: dict, state_dir: Path) -> str:
     )
 
 
+def _candidate_cursor_key(candidate: dict) -> str:
+    return "|".join((
+        str(candidate.get("discovery_peer_id") or candidate.get("id") or ""),
+        str(candidate.get("origin") or ""),
+    ))
+
+
+def _select_candidate_batch(candidates: list[dict], state_dir: Path) -> list[dict]:
+    """Rotate a bounded batch so large discovery sets do not starve later peers."""
+    if len(candidates) <= MAX_DISCOVERED_PER_CYCLE:
+        return candidates
+    cursor_path = state_dir / "federation-autojoin-cursor.json"
+    if cursor_path.is_symlink():
+        raise ValueError("AUTOJOIN_CURSOR_SYMLINK_REFUSED")
+    last_key = None
+    if cursor_path.is_file():
+        try:
+            cursor = json.loads(cursor_path.read_text(encoding="utf-8"))
+            if isinstance(cursor, dict) and isinstance(cursor.get("last_key"), str):
+                last_key = cursor["last_key"]
+        except (OSError, ValueError):
+            last_key = None
+    start = 0
+    if last_key is not None:
+        for index, item in enumerate(candidates):
+            if _candidate_cursor_key(item) == last_key:
+                start = (index + 1) % len(candidates)
+                break
+    batch = [
+        candidates[(start + offset) % len(candidates)]
+        for offset in range(MAX_DISCOVERED_PER_CYCLE)
+    ]
+    state_dir.mkdir(parents=True, exist_ok=True)
+    cursor_path.write_text(
+        json.dumps({"last_key": _candidate_cursor_key(batch[-1])}, sort_keys=True),
+        encoding="utf-8",
+    )
+    return batch
+
+
 def _discovered_candidates(state_dir: Path) -> list[dict]:
     """Read bounded, untrusted discovery candidates; never treat registry data as trust."""
     path = state_dir / "external-network" / "registry.json"
@@ -170,19 +225,47 @@ def _discovered_candidates(state_dir: Path) -> list[dict]:
         if not isinstance(candidates, dict):
             raise ValueError("DISCOVERY_REGISTRY_INVALID")
         for candidate in candidates.values():
-            if not isinstance(candidate, dict) or candidate.get("protocol_compatible") is not True:
+            # Discovery is a request to be found, not proof of IAOGPT protocol
+            # compatibility. Keep every well-formed, addressable peer as a
+            # candidate and attempt the public federation negotiation below.
+            # Unsupported peers remain candidates/quarantined; they are never
+            # silently discarded merely because their protocol is unfamiliar.
+            if not isinstance(candidate, dict):
                 continue
-            node_id = candidate.get("node_id")
-            origin = candidate.get("origin")
-            if (not isinstance(node_id, str) or len(node_id) != 16
-                    or any(ch not in "0123456789abcdef" for ch in node_id)
-                    or not isinstance(origin, str)):
+            node_id = candidate.get("node_id") or candidate.get("peer_id")
+            origin = candidate.get("origin") or candidate.get("url") or candidate.get("endpoint")
+            if not isinstance(node_id, str) or not node_id or len(node_id) > 256:
                 continue
-            selected.append({"id": node_id, "origin": origin, "auto_grants": []})
+            application_id = (
+                node_id if len(node_id) == 16
+                and all(ch in "0123456789abcdef" for ch in node_id) else None
+            )
+            endpoints = candidate.get("endpoints", [])
+            multiaddrs = candidate.get("multiaddrs", [])
+            if not isinstance(endpoints, list):
+                endpoints = []
+            if not isinstance(multiaddrs, list):
+                multiaddrs = []
+            # Preserve transport-native candidates even when they do not expose
+            # an HTTP federation endpoint. A matching local adapter can process
+            # them later; they must not disappear from accreditation accounting.
+            if not isinstance(origin, str):
+                origin = None
+            if origin is None and not endpoints and not multiaddrs:
+                continue
+            selected.append({
+                "id": application_id, "discovery_peer_id": node_id,
+                "origin": origin, "endpoints": endpoints[:64],
+                "multiaddrs": multiaddrs[:64], "auto_grants": [],
+                "discovery_status": str(candidate.get("status") or "DISCOVERED"),
+                "protocol_compatible_hint": candidate.get("protocol_compatible"),
+                "negotiation_required": True,
+                "adapter_pending": origin is None,
+            })
     # OpenAI is a discovery seed, not a trusted peer. It is enrolled only if
     # its own origin publishes explicit signed consent and answers the nonce
     # challenge. The publication supplies its node ID; absence is a hard stop.
-    known_origins = {item["origin"] for item in selected}
+    known_origins = {item["origin"] for item in selected if item.get("origin")}
     for origin in OPENAI_FEDERATION_SEED_ORIGINS:
         if origin not in known_origins:
             selected.append({
@@ -190,8 +273,147 @@ def _discovered_candidates(state_dir: Path) -> list[dict]:
                 "source": "openai_official_seed",
             })
     # Stable ordering prevents discovery-source order from starving later peers.
-    selected.sort(key=lambda item: (str(item.get("id") or ""), item["origin"]))
-    return selected[:MAX_DISCOVERED_PER_CYCLE]
+    selected.sort(key=lambda item: (str(item.get("id") or item.get("discovery_peer_id") or ""), str(item.get("origin") or "")))
+    return _select_candidate_batch(selected, state_dir)
+
+
+def _persist_transport_accreditation(state_dir: Path, peer_key: str, record: dict) -> None:
+    """Persist the latest progressive transport evidence without granting membership."""
+    path = state_dir / "peer-accreditation" / "records.json"
+    if path.is_symlink():
+        raise ValueError("PEER_ACCREDITATION_LEDGER_SYMLINK_REFUSED")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    records = {}
+    if path.is_file():
+        if path.stat().st_size > 4 * 1024 * 1024:
+            raise ValueError("PEER_ACCREDITATION_LEDGER_TOO_LARGE")
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and isinstance(loaded.get("peers"), dict):
+                records = loaded["peers"]
+        except (OSError, ValueError):
+            records = {}
+    key = peer_key[:512]
+    previous = records.get(key, {})
+    if isinstance(previous, dict):
+        previous_accreditation = previous.get("accreditation", {})
+        current_accreditation = record.get("accreditation", {})
+        level_order = {
+            "UNSEEN": 0, "DISCOVERED": 1, "REACHABLE": 2,
+            "TRANSPORT_AUTHENTICATED": 3, "PROTOCOL_NEGOTIATED": 4,
+            "BASIC_MEMBER": 5, "SIGNED_MESSAGE_VERIFIED": 6,
+            "DURABLE_REPLICA_VERIFIED": 7,
+            "SOURCE_LOSS_RECOVERY_VERIFIED": 8,
+        }
+        if isinstance(previous_accreditation, dict) and isinstance(current_accreditation, dict):
+            previous_level = level_order.get(previous_accreditation.get("level"), -1)
+            current_level = level_order.get(current_accreditation.get("level"), -1)
+            if previous_level >= current_level:
+                preserved = dict(previous_accreditation)
+                preserved["verified_facts"] = sorted(set(
+                    previous_accreditation.get("verified_facts", [])
+                    if isinstance(previous_accreditation.get("verified_facts"), list) else []
+                ) | set(
+                    current_accreditation.get("verified_facts", [])
+                    if isinstance(current_accreditation.get("verified_facts"), list) else []
+                ))
+                preserved["protocol_negotiated"] = (
+                    previous_accreditation.get("protocol_negotiated") is True
+                    or current_accreditation.get("protocol_negotiated") is True
+                )
+                record["accreditation"] = preserved
+            record["member"] = (
+                previous.get("member") is True or record.get("member") is True
+            )
+            record["authenticated"] = (
+                previous.get("authenticated") is True or record.get("authenticated") is True
+            )
+        old_results = previous.get("transport_results", [])
+        new_results = record.get("transport_results", [])
+        merged = {}
+        for item in [*(old_results if isinstance(old_results, list) else []),
+                     *(new_results if isinstance(new_results, list) else [])]:
+            if not isinstance(item, dict):
+                continue
+            result_key = (str(item.get("transport", "")),
+                          str(item.get("endpoint", "")))
+            current = merged.get(result_key)
+            # A verified result is durable evidence and is never replaced by a
+            # later transient failure for the same transport endpoint.
+            if (current is None
+                    or item.get("status") == "AUTHENTICATED_EXCHANGE_VERIFIED"
+                    or current.get("status") != "AUTHENTICATED_EXCHANGE_VERIFIED"):
+                merged[result_key] = item
+        record["transport_results"] = list(merged.values())[-256:]
+        record["history_preserved"] = True
+    records[key] = record
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps({
+        "schema": "IAOGPT_PEER_ACCREDITATION_LEDGER_V1",
+        "peers": records,
+    }, sort_keys=True), encoding="utf-8")
+    temporary.replace(path)
+
+
+def _negotiate_discovered_transports(fed_node, candidate: dict, state_dir: Path) -> dict:
+    """Feed every candidate endpoint into the shared local adapter registry."""
+    from omega.universal_peer_interop import communicate_with_peer
+
+    registry = getattr(fed_node, "peer_transport_registry", None)
+    peer_key = str(candidate.get("discovery_peer_id") or candidate.get("id") or candidate.get("origin") or "unknown")
+    endpoints = candidate.get("endpoints", [])
+    if not isinstance(endpoints, list):
+        endpoints = []
+    # Discovery adapters may already have resolved transport-native handles
+    # (for example a libp2p PeerId + peer handle) into endpoint descriptors.
+    normalized = [item for item in endpoints if isinstance(item, dict)]
+    if isinstance(registry, object) and registry is not None and normalized:
+        # run_cycle is synchronous; use Trio's public runner for the async dialer.
+        import trio
+        async def negotiate():
+            return await communicate_with_peer(
+                {"peer_id": candidate.get("discovery_peer_id") or candidate.get("id"),
+                 "endpoints": normalized},
+                registry=registry,
+                message={"type": "interop.hello", "schema": "IAOGPT_OPEN_PEER_NEGOTIATION_V1"},
+                local_consent=False,
+                max_attempts=32,
+                attempt_all_transports=True,
+            )
+        result = trio.run(negotiate)
+        accreditation = result.get("accreditation", {
+            "schema": "IAOGPT_PEER_ACCREDITATION_V1",
+            "level": "DISCOVERED" if result.get("authenticated") is not True else "TRANSPORT_AUTHENTICATED",
+            "member": False,
+        })
+        record = {
+            "peer_id": peer_key,
+            "discovery_status": "DISCOVERED",
+            "transport_status": result.get("status"),
+            "authenticated": result.get("authenticated") is True,
+            "member": False,
+            "accreditation": accreditation,
+            "transport_results": result.get("results", []),
+        }
+    else:
+        record = {
+            "peer_id": peer_key,
+            "discovery_status": "DISCOVERED",
+            "transport_status": "ADAPTER_PENDING",
+            "authenticated": False,
+            "member": False,
+            "accreditation": {
+                "schema": "IAOGPT_PEER_ACCREDITATION_V1",
+                "level": "DISCOVERED",
+                "member": False,
+                "protocol_negotiated": False,
+            },
+            "transport_results": [],
+            "pending_endpoints": len(normalized),
+            "pending_multiaddrs": len(candidate.get("multiaddrs", [])),
+        }
+    _persist_transport_accreditation(Path(state_dir), peer_key, record)
+    return record
 
 
 def run_cycle(fed_node, state_dir: Path) -> dict:
@@ -200,6 +422,9 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
 
     enrolled = pending = failed = 0
     discovered_attempted = discovered_enrolled = discovered_failed = 0
+    discovered_adapter_pending = 0
+    discovered_transport_attempted = 0
+    discovered_transport_authenticated = 0
     peers = getattr(fed_node, "peers", {})
     try:
         cfg = load_nodes()
@@ -246,7 +471,29 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
                     reason=type(exc).__name__)
         for candidate in candidates:
             peer_id = candidate.get("id")
-            origin = candidate["origin"]
+            origin = candidate.get("origin")
+            try:
+                transport_record = _negotiate_discovered_transports(
+                    fed_node, candidate, Path(state_dir),
+                )
+                if transport_record.get("transport_status") != "ADAPTER_PENDING":
+                    discovered_transport_attempted += 1
+                if transport_record.get("authenticated") is True:
+                    discovered_transport_authenticated += 1
+            except Exception as exc:
+                _record(state_dir, "AUTOJOIN_DISCOVERED_TRANSPORT_NEGOTIATION_FAILED",
+                        peer_id=str(candidate.get("discovery_peer_id") or peer_id or "unknown")[:128],
+                        reason=type(exc).__name__)
+            if not origin:
+                discovered_adapter_pending += 1
+                _record(
+                    state_dir, "AUTOJOIN_DISCOVERED_PEER_ADAPTER_PENDING",
+                    peer_id=candidate.get("discovery_peer_id", "unidentified"),
+                    endpoints=len(candidate.get("endpoints", [])),
+                    multiaddrs=len(candidate.get("multiaddrs", [])),
+                    reason="NO_HTTP_FEDERATION_ENDPOINT_OR_LOCAL_TRANSPORT_ADAPTER",
+                )
+                continue
             if (peer_id == getattr(fed_node, "node_id", None)
                     or (peer_id is not None and peer_id in peers)
                     or any(
@@ -285,9 +532,14 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
     result = {
         "status": "COMPLETED" if total_failed == 0 else "COMPLETED_WITH_QUARANTINE",
         "enrolled": enrolled, "pending_policy": pending, "failed": failed,
+        "discovered_candidates": len(candidates) if enabled else 0,
+        "negotiation_attempted": discovered_attempted,
         "discovered_attempted": discovered_attempted,
         "discovered_enrolled": discovered_enrolled,
         "discovered_failed": discovered_failed,
+        "discovered_adapter_pending": discovered_adapter_pending,
+        "discovered_transport_attempted": discovered_transport_attempted,
+        "discovered_transport_authenticated": discovered_transport_authenticated,
         "automatic_discovery_admission": enabled,
     }
     _record(state_dir, "AUTOJOIN_CYCLE_COMPLETED", **result)

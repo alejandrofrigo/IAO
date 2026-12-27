@@ -5,7 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from omega.federation_autojoin import (
-    _auto_admit, _discovered_candidates, _origin, run_cycle,
+    _auto_admit, _discovered_candidates, _origin,
+    _persist_transport_accreditation, run_cycle,
 )
 
 
@@ -222,11 +223,55 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
                         "origin": "https://bad.example.test",
                         "protocol_compatible": True,
                     },
+                    "libp2p-only": {
+                        "peer_id": "12D3KooWExternalPeer",
+                        "multiaddrs": ["/ip4/203.0.113.8/tcp/4001/p2p/12D3KooWExternalPeer"],
+                        "protocol_compatible": False,
+                    },
                 },
             }), encoding="utf-8")
             result = _discovered_candidates(root)
-        self.assertEqual([item["id"] for item in result if item.get("id")], ["0123456789abcdef"])
-        self.assertEqual(sum(item.get("source") == "openai_official_seed" for item in result), 2)
+        discovered = [item for item in result if item.get("id")]
+        self.assertEqual(
+            {item["id"] for item in discovered},
+            {"0123456789abcdef", "1123456789abcdef"},
+        )
+        self.assertTrue(all(item["negotiation_required"] for item in discovered))
+        incompatible = next(
+            item for item in discovered if item["id"] == "1123456789abcdef"
+        )
+        self.assertFalse(incompatible["protocol_compatible_hint"])
+        transport_native = next(
+            item for item in result
+            if item.get("discovery_peer_id") == "12D3KooWExternalPeer"
+        )
+        self.assertTrue(transport_native["adapter_pending"])
+        self.assertEqual(len(transport_native["multiaddrs"]), 1)
+        self.assertEqual(
+            sum(item.get("source") == "openai_official_seed" for item in result), 2
+        )
+
+
+
+    def test_large_discovery_sets_rotate_bounded_batches_without_starvation(self):
+        from omega.federation_autojoin import _select_candidate_batch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidates = [
+                {"id": f"{index:016x}", "origin": f"https://peer-{index}.example.test"}
+                for index in range(130)
+            ]
+            first = _select_candidate_batch(candidates, root)
+            second = _select_candidate_batch(candidates, root)
+
+        self.assertEqual(len(first), 128)
+        self.assertEqual(len(second), 128)
+        self.assertEqual(len({item["id"] for item in first}), 128)
+        self.assertEqual(
+            {item["id"] for item in first + second},
+            {item["id"] for item in candidates},
+        )
 
     def test_discovered_admission_can_be_disabled_by_local_operator(self):
         node = FakeNode()
@@ -321,3 +366,99 @@ class OpenAIFirstPeerSeedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DiscoveredTransportAccreditationTests(unittest.TestCase):
+    def test_discovery_is_persisted_even_when_no_transport_adapter_is_installed(self):
+        from omega.federation_autojoin import _negotiate_discovered_transports
+        with tempfile.TemporaryDirectory() as directory:
+            result = _negotiate_discovered_transports(
+                FakeNode(),
+                {"discovery_peer_id": "12D3KooWExternal", "multiaddrs": ["/ip4/8.8.8.8/tcp/4001/p2p/12D3KooWExternal"]},
+                Path(directory),
+            )
+            ledger = json.loads((Path(directory) / "peer-accreditation" / "records.json").read_text())
+        self.assertEqual(result["accreditation"]["level"], "DISCOVERED")
+        self.assertFalse(result["member"])
+        self.assertIn("12D3KooWExternal", ledger["peers"])
+
+    def test_transport_endpoint_is_sent_to_shared_adapter_registry(self):
+        from omega.federation_autojoin import _negotiate_discovered_transports
+        from omega.universal_peer_interop import PeerTransportRegistry
+
+        class Adapter:
+            transport_id = "test-native"
+            closed = 0
+            def supports(self, endpoint): return endpoint.get("transport") == "test-native"
+            async def connect(self, endpoint): return object()
+            async def authenticate(self, channel, *, expected_peer_id, local_membership_consent=False):
+                self.local_consent = local_membership_consent
+                return {"authenticated": True, "key_binding_verified": True, "peer_id": expected_peer_id}
+            async def exchange(self, channel, message): return {"protocol_negotiated": True}
+            async def close(self, channel): self.closed += 1
+
+        node = FakeNode()
+        node.peer_transport_registry = PeerTransportRegistry()
+        adapter = Adapter()
+        node.peer_transport_registry.register(adapter)
+        with tempfile.TemporaryDirectory() as directory:
+            result = _negotiate_discovered_transports(
+                node,
+                {"discovery_peer_id": "external-peer", "endpoints": [
+                    {"transport": "test-native", "address": "native://external-peer"}
+                ]},
+                Path(directory),
+            )
+        self.assertTrue(result["authenticated"])
+        self.assertEqual(result["accreditation"]["level"], "TRANSPORT_AUTHENTICATED")
+        self.assertFalse(result["member"])
+        self.assertFalse(adapter.local_consent)
+        self.assertEqual(adapter.closed, 1)
+
+
+class PeerAccreditationPersistenceTests(unittest.TestCase):
+    def test_verified_transport_and_higher_accreditation_survive_later_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            _persist_transport_accreditation(state, "peer-a", {
+                "peer_id": "peer-a",
+                "transport_status": "AUTHENTICATED_EXCHANGE_VERIFIED",
+                "authenticated": True,
+                "member": True,
+                "accreditation": {
+                    "schema": "IAOGPT_PEER_ACCREDITATION_V1",
+                    "level": "BASIC_MEMBER", "member": True,
+                },
+                "transport_results": [{
+                    "transport": "websocket", "endpoint": "wss://peer.example",
+                    "status": "AUTHENTICATED_EXCHANGE_VERIFIED",
+                }],
+            })
+            _persist_transport_accreditation(state, "peer-a", {
+                "peer_id": "peer-a",
+                "transport_status": "NO_AUTHENTICATED_TRANSPORT_EXCHANGE",
+                "authenticated": False,
+                "member": False,
+                "accreditation": {
+                    "schema": "IAOGPT_PEER_ACCREDITATION_V1",
+                    "level": "DISCOVERED", "member": False,
+                },
+                "transport_results": [{
+                    "transport": "websocket", "endpoint": "wss://peer.example",
+                    "status": "FAILED", "reason": "temporary timeout",
+                }, {
+                    "transport": "mqtt", "endpoint": "mqtts://peer.example",
+                    "status": "FAILED", "reason": "unavailable",
+                }],
+            })
+            ledger = json.loads((state / "peer-accreditation" / "records.json").read_text())
+            record = ledger["peers"]["peer-a"]
+            self.assertEqual(record["accreditation"]["level"], "BASIC_MEMBER")
+            self.assertTrue(record["member"])
+            results = record["transport_results"]
+            self.assertTrue(any(item["transport"] == "websocket"
+                                and item["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"
+                                for item in results))
+            self.assertTrue(any(item["transport"] == "mqtt"
+                                and item["status"] == "FAILED"
+                                for item in results))

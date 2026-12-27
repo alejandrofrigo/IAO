@@ -21,9 +21,10 @@ class FakeAdapter:
             raise OSError("dial failed")
         return {"endpoint": endpoint}
 
-    async def authenticate(self, channel, *, expected_peer_id):
+    async def authenticate(self, channel, *, expected_peer_id, local_membership_consent=False):
         return {
             "authenticated": self.succeeds,
+            "key_binding_verified": self.succeeds,
             "peer_id": self.peer_id,
             "federation_consent_verified": False,
         }
@@ -53,6 +54,8 @@ def test_native_adapter_registry_performs_real_authenticated_exchange():
         assert result["authenticated"] is True
         assert result["member"] is False
         assert result["application_message_sent"] is False
+        assert result["accreditation"]["level"] == "TRANSPORT_AUTHENTICATED"
+        assert result["accreditation"]["granted_capabilities"] == []
         assert adapter.closed == 1
     trio.run(scenario)
 
@@ -104,7 +107,7 @@ def test_untrusted_or_mismatched_identity_is_never_reported_as_connected():
     trio.run(scenario)
 
 
-def test_no_transport_is_attempted_without_local_consent():
+def test_transport_negotiation_is_allowed_without_membership_consent():
     async def scenario():
         registry = PeerTransportRegistry()
         adapter = FakeAdapter()
@@ -118,6 +121,64 @@ def test_no_transport_is_attempted_without_local_consent():
             message={"type": "interop.hello"},
             local_consent=False,
         )
-        assert result["status"] == "BLOCKED_LOCAL_CONSENT_REQUIRED"
+        assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"
+        assert result["authenticated"] is True
+        assert result["member"] is False
+        assert result["local_membership_consent"] is False
+        assert result["negotiation_allowed_without_membership_consent"] is True
+        assert adapter.closed == 1
+    trio.run(scenario)
+
+
+def test_application_operation_still_requires_membership_consent():
+    async def scenario():
+        registry = PeerTransportRegistry()
+        adapter = FakeAdapter()
+        registry.register(adapter)
+        result = await communicate_with_peer(
+            {
+                "peer_id": "peer-a",
+                "endpoints": [{"transport": "fake-native", "address": "native://peer-a"}],
+            },
+            registry=registry,
+            message={"type": "replica.write", "payload": "private"},
+        )
+        assert result["status"] == "MEMBERSHIP_CONSENT_REQUIRED_FOR_APPLICATION_OPERATION"
+        assert result["attempted"] == 0
         assert adapter.closed == 0
+    trio.run(scenario)
+
+
+def test_attempt_all_transports_preserves_each_authenticated_result():
+    class SecondAdapter(FakeAdapter):
+        transport_id = "second-native"
+
+    async def scenario():
+        registry = PeerTransportRegistry()
+        first = FakeAdapter()
+        second = SecondAdapter()
+        registry.register(first, priority=1)
+        registry.register(second, priority=2)
+        result = await communicate_with_peer(
+            {
+                "peer_id": "peer-a",
+                "endpoints": [
+                    {"transport": "fake-native", "address": "native://first"},
+                    {"transport": "second-native", "address": "native://second"},
+                ],
+            },
+            registry=registry,
+            message={"type": "interop.hello"},
+            local_consent=False,
+            attempt_all_transports=True,
+        )
+        assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"
+        assert result["authenticated"] is True
+        assert result["member"] is False
+        assert result["successful_transports"] == ["fake-native", "second-native"]
+        assert result["transport_attempts"] == 2
+        assert len([item for item in result["results"]
+                    if item["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"]) == 2
+        assert first.closed == 1
+        assert second.closed == 1
     trio.run(scenario)

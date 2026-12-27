@@ -63,11 +63,9 @@ from omega.interoperability import (  # noqa: E402
     register_interoperability_protocol, run_interoperability_negotiation_cycle,
 )
 from omega.universal_peer_interop import (
-    PeerTransportRegistry, register_libp2p_transport_adapter,
+    PeerTransportRegistry, register_all_peer_transport_adapters,
     communicate_with_peer,
 )  # noqa: E402
-from omega.native_peer_transports import register_native_peer_transports  # noqa: E402
-from omega.advanced_peer_transports import register_advanced_peer_transports  # noqa: E402
 from omega.libp2p_nat_traversal import configure_nat_traversal  # noqa: E402
 from omega.onion_discovery import (  # noqa: E402
     build_onion_peer_multiaddr, build_peer_record_listen_addresses,
@@ -555,17 +553,11 @@ async def _run():
     )
     # Keep one local adapter registry; native transports are added here
     # without changing remote peers or disabling the sovereign protocol.
-    peer_transport_registry = PeerTransportRegistry()
-    register_libp2p_transport_adapter(
-        peer_transport_registry, host=host, signing_key=app_key,
-        format_registry=INTEROP_REGISTRY,
-    )
-    register_native_peer_transports(
-        peer_transport_registry, local_peer_id=str(host.get_id()),
-        signing_key=app_key, format_registry=INTEROP_REGISTRY,
-    )
-    register_advanced_peer_transports(
-        peer_transport_registry, local_peer_id=str(host.get_id()),
+    # Attach the complete local transport registry at the actual persistent
+    # libp2p runtime startup. All adapters share this host identity and signer;
+    # optional dependencies remain lazy and no remote code is loaded.
+    peer_transport_registry = register_all_peer_transport_adapters(
+        PeerTransportRegistry(), host=host, local_peer_id=str(host.get_id()),
         signing_key=app_key, format_registry=INTEROP_REGISTRY,
     )
     register_replication_protocol(
@@ -1556,8 +1548,9 @@ async def _run():
                                 registry=peer_transport_registry,
                                 message={"type": "interop.hello"},
                                 local_consent=bool(CONSENT or BASIC_AUTO_ADMIT),
-                                max_attempts=5,
+                                max_attempts=32,
                                 timeout_seconds=15,
+                                attempt_all_transports=True,
                             )
                             response = outcome.get("response", {})
                             if (
@@ -1567,13 +1560,40 @@ async def _run():
                             ):
                                 raise ValueError("NATIVE_ENDPOINT_EXCHANGE_NOT_VERIFIED")
                             native_endpoint_exchange_verified += 1
+                            transport_results = outcome.get("results", [])
                             native_endpoint_exchange_results.append({
                                 "peer_id": peer_text,
                                 "libp2p_peer_id": candidate.get("libp2p_peer_id"),
                                 "status": "SIGNED_NATIVE_INTEROP_VERIFIED",
                                 "transport": outcome.get("transport"),
+                                "successful_transports": outcome.get("successful_transports", []),
+                                "transport_results": transport_results,
                                 "member": False,
                             })
+                            # Keep the best accreditation and successful
+                            # transport receipts across cycles; a transient
+                            # failure on another adapter cannot downgrade it.
+                            try:
+                                from omega.federation_autojoin import _persist_transport_accreditation
+                                _persist_transport_accreditation(
+                                    state_root / "federation", peer_text, {
+                                        "peer_id": peer_text,
+                                        "discovery_status": "DISCOVERED",
+                                        "transport_status": "AUTHENTICATED_EXCHANGE_VERIFIED",
+                                        "authenticated": True,
+                                        "member": False,
+                                        "accreditation": outcome.get("accreditation", {
+                                            "schema": "IAOGPT_PEER_ACCREDITATION_V1",
+                                            "level": "TRANSPORT_AUTHENTICATED",
+                                            "member": False,
+                                        }),
+                                        "transport_results": transport_results,
+                                    },
+                                )
+                            except Exception:
+                                # Evidence persistence is isolated from the live
+                                # discovery and negotiation loop.
+                                pass
                         except Exception as native_exchange_error:
                             native_endpoint_exchange_failed += 1
                             native_endpoint_exchange_results.append({

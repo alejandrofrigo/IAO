@@ -28,7 +28,8 @@ class PeerTransportAdapter(Protocol):
     async def connect(self, endpoint: dict[str, Any]) -> Any: ...
 
     async def authenticate(
-        self, channel: Any, *, expected_peer_id: str | None
+        self, channel: Any, *, expected_peer_id: str | None,
+        local_membership_consent: bool = False,
     ) -> dict[str, Any]: ...
 
     async def exchange(self, channel: Any, message: dict[str, Any]) -> dict[str, Any]: ...
@@ -111,11 +112,12 @@ async def communicate_with_peer(
     *,
     registry: PeerTransportRegistry,
     message: dict[str, Any],
-    local_consent: bool,
+    local_consent: bool = False,
     max_attempts: int = 16,
     timeout_seconds: int = 10,
+    attempt_all_transports: bool = False,
 ) -> dict[str, Any]:
-    """Try every applicable installed adapter until an authenticated exchange.
+    """Try applicable installed adapters; optionally verify every transport.
 
     The initial exchange must be a non-sensitive protocol hello/negotiation.
     Application operations require their own capability consent. Success here
@@ -129,13 +131,19 @@ async def communicate_with_peer(
     endpoints = _validate_endpoints(peer.get("endpoints", []))
     if not isinstance(message, dict):
         raise ValueError("PEER_HELLO_INVALID")
-    if local_consent is not True:
+    if not isinstance(local_consent, bool):
+        raise ValueError("PEER_LOCAL_CONSENT_INVALID")
+    if not local_consent and message.get("type") not in {
+        "interop.hello", "peer.hello", "federation.hello",
+    }:
         return {
-            "status": "BLOCKED_LOCAL_CONSENT_REQUIRED",
+            "status": "MEMBERSHIP_CONSENT_REQUIRED_FOR_APPLICATION_OPERATION",
             "attempted": 0,
             "authenticated": False,
             "application_message_sent": False,
             "member": False,
+            "local_membership_consent": False,
+            "negotiation_allowed_without_membership_consent": True,
             "results": [],
         }
     if (
@@ -146,7 +154,11 @@ async def communicate_with_peer(
     ):
         raise ValueError("PEER_COMMUNICATION_LIMIT_INVALID")
 
+    if not isinstance(attempt_all_transports, bool):
+        raise ValueError("PEER_ATTEMPT_ALL_TRANSPORTS_INVALID")
+
     attempts = []
+    first_success = None
     for endpoint in endpoints:
         for registration in registry.adapters_for(endpoint):
             if len(attempts) >= max_attempts:
@@ -157,12 +169,14 @@ async def communicate_with_peer(
                     try:
                         channel = await registration.adapter.connect(endpoint)
                         identity = await registration.adapter.authenticate(
-                            channel, expected_peer_id=peer_id
+                            channel, expected_peer_id=peer_id,
+                            local_membership_consent=local_consent,
                         )
                         if (
                             not isinstance(identity, dict)
                             or identity.get("authenticated") is not True
                             or not isinstance(identity.get("peer_id"), str)
+                            or identity.get("key_binding_verified") is not True
                             or (peer_id is not None and identity["peer_id"] != peer_id)
                         ):
                             raise ValueError("PEER_IDENTITY_NOT_AUTHENTICATED")
@@ -188,20 +202,40 @@ async def communicate_with_peer(
                     "endpoint": endpoint.get("address") or endpoint.get("signaling_url"),
                     "status": "AUTHENTICATED_EXCHANGE_VERIFIED",
                 })
-                return {
-                    "status": "AUTHENTICATED_EXCHANGE_VERIFIED",
-                    "peer_id": identity["peer_id"],
-                    "transport": registration.transport_id,
-                    "response": response,
-                    "attempted": len(attempts),
-                    "authenticated": True,
-                    "application_message_sent": False,
-                    "member": False,
-                    "federation_consent_verified": (
-                        identity.get("federation_consent_verified") is True
-                    ),
-                    "results": attempts,
-                }
+                from omega.peer_accreditation import evaluate_peer_accreditation
+
+                accreditation = evaluate_peer_accreditation({
+                    "discovered": True,
+                    "reachable": True,
+                    "transport_authenticated": True,
+                    "identity_key_binding_verified": identity.get("key_binding_verified") is True,
+                    "protocol_negotiated": response.get("protocol_negotiated") is True,
+                    # A remote consent flag is not a bilateral signed admission.
+                    "bilateral_consent_signed": False,
+                    "nonce_challenge_verified": False,
+                    "membership_lease_persisted": False,
+                })
+                if first_success is None:
+                    first_success = {
+                        "status": "AUTHENTICATED_EXCHANGE_VERIFIED",
+                        "peer_id": identity["peer_id"],
+                        "transport": registration.transport_id,
+                        "response": response,
+                        "authenticated": True,
+                        "member": False,
+                        "local_membership_consent": local_consent,
+                        "negotiation_allowed_without_membership_consent": True,
+                        "accreditation": accreditation,
+                        "federation_consent_verified": (
+                            identity.get("federation_consent_verified") is True
+                        ),
+                    }
+                if not attempt_all_transports:
+                    first_success["attempted"] = len(attempts)
+                    first_success["application_message_sent"] = False
+                    first_success["results"] = attempts
+                    first_success["successful_transports"] = [registration.transport_id]
+                    return first_success
             except Exception as exc:
                 attempts.append({
                     "transport": registration.transport_id,
@@ -219,6 +253,19 @@ async def communicate_with_peer(
         if len(attempts) >= max_attempts:
             break
 
+    if first_success is not None:
+        first_success.update({
+            "attempted": len(attempts),
+            "application_message_sent": False,
+            "results": attempts,
+            "successful_transports": sorted({
+                item["transport"] for item in attempts
+                if item.get("status") == "AUTHENTICATED_EXCHANGE_VERIFIED"
+            }),
+            "transport_attempts": len(attempts),
+        })
+        return first_success
+
     return {
         "status": "NO_AUTHENTICATED_TRANSPORT_EXCHANGE",
         "attempted": len(attempts),
@@ -226,6 +273,8 @@ async def communicate_with_peer(
         "application_message_sent": False,
         "member": False,
         "results": attempts,
+        "successful_transports": [],
+        "transport_attempts": len(attempts),
     }
 
 
@@ -249,7 +298,8 @@ class Libp2pInteropAdapter:
         )
 
     async def authenticate(
-        self, channel: Any, *, expected_peer_id: str | None
+        self, channel: Any, *, expected_peer_id: str | None,
+        local_membership_consent: bool = False,
     ) -> dict[str, Any]:
         import secrets
         from omega.interoperability import _hello
@@ -263,15 +313,16 @@ class Libp2pInteropAdapter:
         nonce = secrets.token_hex(32)
         await _write_frame(channel, _hello(
             self.signing_key, local_peer, ["interop.negotiate"], nonce,
-            consent=True,
+            consent=local_membership_consent,
         ))
         remote_hello = await _read_frame(channel)
         identity = _verify_document(
             remote_hello, expected_peer_id=remote_peer,
-            expected_challenge=nonce,
+            expected_challenge=nonce, require_consent=False,
         )
         return {
             "authenticated": True,
+            "key_binding_verified": True,
             "peer_id": remote_peer,
             "public_key": identity["public_key"],
             "identity": identity,
@@ -309,6 +360,7 @@ class Libp2pInteropAdapter:
             raise ValueError("INTEROP_NEGOTIATION_RESULT_MISMATCH")
         return {
             "type": "iaogpt.interop.negotiated",
+            "protocol_negotiated": True,
             "agreed": agreed,
             "remote_manifest": remote_manifest.get("local", {}),
         }
@@ -330,3 +382,51 @@ def register_libp2p_transport_adapter(
         Libp2pInteropAdapter(host, signing_key, format_registry),
         priority=priority,
     )
+
+
+def register_all_peer_transport_adapters(
+    registry: PeerTransportRegistry,
+    *,
+    host: Any,
+    local_peer_id: str,
+    signing_key: Any,
+    format_registry: Any,
+) -> PeerTransportRegistry:
+    """Install every in-tree transport driver into one shared negotiation registry.
+
+    Optional QUIC/WebRTC/MQTT dependencies are loaded only when their adapter
+    dials an endpoint. No remote code is loaded and no relay is introduced.
+    """
+    from omega.native_peer_transports import register_native_peer_transports
+    from omega.advanced_peer_transports import register_advanced_peer_transports
+
+    register_libp2p_transport_adapter(
+        registry, host=host, signing_key=signing_key,
+        format_registry=format_registry, priority=10,
+    )
+    common = {
+        "local_peer_id": local_peer_id,
+        "signing_key": signing_key,
+        "format_registry": format_registry,
+    }
+    register_native_peer_transports(registry, **common)
+    register_advanced_peer_transports(registry, **common)
+    return registry
+
+
+def attach_peer_transport_registry(
+    federation_node: Any,
+    *,
+    host: Any,
+    local_peer_id: str,
+    signing_key: Any,
+    format_registry: Any,
+) -> PeerTransportRegistry:
+    """Attach the unified native transport registry to the live federation node."""
+    registry = PeerTransportRegistry()
+    register_all_peer_transport_adapters(
+        registry, host=host, local_peer_id=local_peer_id,
+        signing_key=signing_key, format_registry=format_registry,
+    )
+    federation_node.peer_transport_registry = registry
+    return registry

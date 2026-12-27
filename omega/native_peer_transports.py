@@ -92,23 +92,29 @@ class _SignedAdapter:
         self.signing_key = signing_key
         self.format_registry = format_registry
 
-    async def authenticate(self, channel: Any, *, expected_peer_id: str | None) -> dict[str, Any]:
+    async def authenticate(
+        self, channel: Any, *, expected_peer_id: str | None,
+        local_membership_consent: bool = False,
+    ) -> dict[str, Any]:
         hello_fn, verify_fn, *_ = _wire_helpers()
         nonce = secrets.token_hex(32)
         await self._send(channel, hello_fn(
             self.signing_key, self.local_peer_id, ["interop.negotiate"], nonce,
-            consent=True,
+            consent=local_membership_consent,
         ))
         remote = await self._receive(channel)
         if expected_peer_id is None:
             raise ValueError("NATIVE_INTEROP_EXPECTED_PEER_ID_REQUIRED")
-        identity = verify_fn(remote, expected_challenge=nonce)
+        identity = verify_fn(
+            remote, expected_challenge=nonce, require_consent=False,
+        )
         if expected_peer_id not in {
             identity.get("libp2p_peer_id"), identity.get("node_id"),
         }:
             raise ValueError("NATIVE_PEER_IDENTITY_MISMATCH")
         return {
             "authenticated": True,
+            "key_binding_verified": True,
             "peer_id": expected_peer_id,
             "public_key": identity["public_key"],
             "identity": identity,
