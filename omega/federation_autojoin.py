@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 INTERVAL_SECONDS = 300
-MAX_DISCOVERED_PER_CYCLE = 32
+MAX_DISCOVERED_PER_CYCLE = 128
 MAX_REGISTRY_BYTES = 4 * 1024 * 1024
 # Official OpenAI origins are probed only for the public, signed federation
 # publication. No API key, model request, or hosted tool call is involved.
@@ -88,15 +88,21 @@ def _post_challenge(origin: str, challenge: dict, *, onion: bool, tor_only: bool
 
 def _verified_remote(fed_node, node: dict):
     origin = _origin(node)
-    expected_id = node.get("id") or node.get("node_id") or node.get("peer_id")
+    expected_id = node.get("id") or node.get("node_id")
     openai_seed = (
         node.get("source") == "openai_official_seed"
         and origin in OPENAI_FEDERATION_SEED_ORIGINS
     )
-    if not openai_seed and (
+    # A libp2p PeerID or another transport-native identifier is not an
+    # IAOGPT application node ID. In that case the signed publication is the
+    # application identity authority; transport identity is verified by its
+    # own adapter and is never silently equated with the application key.
+    if expected_id is not None and (
         not isinstance(expected_id, str) or len(expected_id) != 16
         or any(ch not in "0123456789abcdef" for ch in expected_id)
     ):
+        expected_id = None
+    if not openai_seed and expected_id is None and not node.get("discovery_peer_id"):
         raise ValueError("DISCOVERED_NODE_ID_INVALID")
 
     parsed = urlsplit(origin)
@@ -179,20 +185,38 @@ def _discovered_candidates(state_dir: Path) -> list[dict]:
                 continue
             node_id = candidate.get("node_id") or candidate.get("peer_id")
             origin = candidate.get("origin") or candidate.get("url") or candidate.get("endpoint")
-            if (not isinstance(node_id, str) or len(node_id) != 16
-                    or any(ch not in "0123456789abcdef" for ch in node_id)
-                    or not isinstance(origin, str)):
+            if not isinstance(node_id, str) or not node_id or len(node_id) > 256:
+                continue
+            application_id = (
+                node_id if len(node_id) == 16
+                and all(ch in "0123456789abcdef" for ch in node_id) else None
+            )
+            endpoints = candidate.get("endpoints", [])
+            multiaddrs = candidate.get("multiaddrs", [])
+            if not isinstance(endpoints, list):
+                endpoints = []
+            if not isinstance(multiaddrs, list):
+                multiaddrs = []
+            # Preserve transport-native candidates even when they do not expose
+            # an HTTP federation endpoint. A matching local adapter can process
+            # them later; they must not disappear from accreditation accounting.
+            if not isinstance(origin, str):
+                origin = None
+            if origin is None and not endpoints and not multiaddrs:
                 continue
             selected.append({
-                "id": node_id, "origin": origin, "auto_grants": [],
+                "id": application_id, "discovery_peer_id": node_id,
+                "origin": origin, "endpoints": endpoints[:64],
+                "multiaddrs": multiaddrs[:64], "auto_grants": [],
                 "discovery_status": str(candidate.get("status") or "DISCOVERED"),
                 "protocol_compatible_hint": candidate.get("protocol_compatible"),
                 "negotiation_required": True,
+                "adapter_pending": origin is None,
             })
     # OpenAI is a discovery seed, not a trusted peer. It is enrolled only if
     # its own origin publishes explicit signed consent and answers the nonce
     # challenge. The publication supplies its node ID; absence is a hard stop.
-    known_origins = {item["origin"] for item in selected}
+    known_origins = {item["origin"] for item in selected if item.get("origin")}
     for origin in OPENAI_FEDERATION_SEED_ORIGINS:
         if origin not in known_origins:
             selected.append({
@@ -200,7 +224,7 @@ def _discovered_candidates(state_dir: Path) -> list[dict]:
                 "source": "openai_official_seed",
             })
     # Stable ordering prevents discovery-source order from starving later peers.
-    selected.sort(key=lambda item: (str(item.get("id") or ""), item["origin"]))
+    selected.sort(key=lambda item: (str(item.get("id") or item.get("discovery_peer_id") or ""), str(item.get("origin") or "")))
     return selected[:MAX_DISCOVERED_PER_CYCLE]
 
 
@@ -209,7 +233,7 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
     from tools.iao_federation_agent import load_nodes
 
     enrolled = pending = failed = 0
-    discovered_attempted = discovered_enrolled = discovered_failed = 0
+    discovered_attempted = discovered_enrolled = discovered_failed = 0\n    discovered_adapter_pending = 0
     peers = getattr(fed_node, "peers", {})
     try:
         cfg = load_nodes()
