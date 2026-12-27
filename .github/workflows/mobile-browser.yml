@@ -37,4 +37,4 @@ jobs:
         run: python -m playwright install chromium
 
       - name: Run mobile browser integration
-        run: python -m pytest -q tests/browser/test_operator_identity_mobile.py
+        run: python -m pytest -q tests/browser/test_operator_identity_mobile.py tests/browser/test_federation_invitation_mobile.py
