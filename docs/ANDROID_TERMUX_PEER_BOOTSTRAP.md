@@ -20,7 +20,7 @@ bash install-iaogpt-peer.sh
 
 The script asks for local network-participation consent, verifies the source archive SHA-256, installs the Python runtime dependencies, runs a local preflight, and registers a persistent runit service. It stores the peer identity and federation state in Termux's private home directory.
 
-The service enables public DHT discovery and automatic attempts at BASIC admission. Admission still requires the remote peer to return a valid signed bilateral response. The service does not enable storage contribution, relay hosting, remote task execution, peer installation, federated memory sync, or private-data access.
+The service enables public DHT discovery and automatic attempts at message-only BASIC admission. It keeps privileged local consent disabled; only the separate local federation-consent flag is enabled. Admission still requires the remote peer to return a valid signed bilateral response. The service does not enable storage contribution, relay hosting, remote task execution, peer installation, federated memory sync, or private-data access.
 
 ## Android background limits
 
