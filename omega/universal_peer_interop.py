@@ -287,6 +287,7 @@ class Libp2pInteropAdapter:
         )
         return {
             "authenticated": True,
+            "key_binding_verified": True,
             "peer_id": remote_peer,
             "public_key": identity["public_key"],
             "identity": identity,
@@ -324,6 +325,7 @@ class Libp2pInteropAdapter:
             raise ValueError("INTEROP_NEGOTIATION_RESULT_MISMATCH")
         return {
             "type": "iaogpt.interop.negotiated",
+            "protocol_negotiated": True,
             "agreed": agreed,
             "remote_manifest": remote_manifest.get("local", {}),
         }
