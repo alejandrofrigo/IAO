@@ -34,7 +34,7 @@ function addDistributionControl() {
       }
     } catch (error) {
       if (error?.name !== "AbortError") {
-        status.textContent = "No se pudo compartir automáticamente. Invitación: " + INVITATION_URL;
+        status.textContent = "No se pudo compartir automáticamente. Chat IAOGPT: " + CHAT_URL;
       }
     }
     window.setTimeout(() => { status.textContent = ""; }, 7000);
