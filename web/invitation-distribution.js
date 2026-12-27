@@ -26,7 +26,7 @@ function addDistributionControl() {
         await navigator.share(payload);
         status.textContent = "Invitación compartida desde este dispositivo.";
       } else if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(CHAT_URL);
+        await navigator.clipboard.writeText(INVITATION_URL);
         status.textContent = "Enlace de invitación de IAOGPT copiado.";
       } else {
         window.prompt("Copia y comparte esta invitación pública:", INVITATION_URL);
