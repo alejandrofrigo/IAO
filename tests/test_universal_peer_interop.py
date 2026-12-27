@@ -147,3 +147,38 @@ def test_application_operation_still_requires_membership_consent():
         assert result["attempted"] == 0
         assert adapter.closed == 0
     trio.run(scenario)
+
+
+def test_attempt_all_transports_preserves_each_authenticated_result():
+    class SecondAdapter(FakeAdapter):
+        transport_id = "second-native"
+
+    async def scenario():
+        registry = PeerTransportRegistry()
+        first = FakeAdapter()
+        second = SecondAdapter()
+        registry.register(first, priority=1)
+        registry.register(second, priority=2)
+        result = await communicate_with_peer(
+            {
+                "peer_id": "peer-a",
+                "endpoints": [
+                    {"transport": "fake-native", "address": "native://first"},
+                    {"transport": "second-native", "address": "native://second"},
+                ],
+            },
+            registry=registry,
+            message={"type": "interop.hello"},
+            local_consent=False,
+            attempt_all_transports=True,
+        )
+        assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"
+        assert result["authenticated"] is True
+        assert result["member"] is False
+        assert result["successful_transports"] == ["fake-native", "second-native"]
+        assert result["transport_attempts"] == 2
+        assert len([item for item in result["results"]
+                    if item["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"]) == 2
+        assert first.closed == 1
+        assert second.closed == 1
+    trio.run(scenario)
