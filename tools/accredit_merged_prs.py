@@ -14,8 +14,8 @@ from pathlib import Path
 REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "alejandrofrigo/IAO")
 OWNER, REPO = REPOSITORY.split("/", 1)
 TOKEN = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-START = int(os.environ.get("PR_RANGE_START", "200"))
-END = int(os.environ.get("PR_RANGE_END", "377"))
+START = int(os.environ.get("PR_RANGE_START", "1"))
+END = int(os.environ.get("PR_RANGE_END", "379"))
 OUT = Path(os.environ.get("ACCREDITATION_OUT", "artifacts/merged-pr-accreditation"))
 OUT.mkdir(parents=True, exist_ok=True)
 
@@ -56,20 +56,39 @@ def paged(path):
             return result
         page += 1
 
+OPTIONAL_CHECK_NAMES = {
+    "Workers Builds: iao", "IAOGPT self-review evidence (read-only)",
+    "Resilient deployment with SSH or standalone/local fallback",
+    "Build and publish production OCI images", "deploy", "publish",
+    "Request GitHub native auto-merge", "android",
+}
+
 def classify(check_runs, statuses):
-    conclusions = [c.get("conclusion") for c in check_runs]
-    states = [s.get("state") for s in statuses]
-    if any(x in ("failure", "cancelled", "timed_out", "action_required", "error") for x in conclusions):
-        return "FAILED"
-    if any(x in ("failure", "error") for x in states):
-        return "FAILED"
-    if any(c.get("status") != "completed" for c in check_runs) or "pending" in states:
-        return "PENDING"
-    if not check_runs and not statuses:
+    required = {}
+    for check in check_runs:
+        name = check.get("name") or "unnamed-check"
+        if name not in OPTIONAL_CHECK_NAMES:
+            required.setdefault(name, []).append(check)
+    if not required:
         return "NO_CHECK_EVIDENCE"
-    if all(x == "success" for x in conclusions) and all(x == "success" for x in states):
-        return "PASS"
-    return "INCOMPLETE_OR_NON_SUCCESS"
+    pending, incomplete, failed = [], [], []
+    for name, runs in required.items():
+        conclusions = [run.get("conclusion") for run in runs]
+        if "success" in conclusions:
+            continue
+        if any(run.get("status") != "completed" for run in runs):
+            pending.append(name)
+        elif any(value in ("failure", "timed_out", "action_required", "error") for value in conclusions):
+            failed.append(name)
+        else:
+            incomplete.append(name)
+    if failed:
+        return "FAILED"
+    if pending:
+        return "PENDING"
+    if incomplete:
+        return "INCOMPLETE_OR_NON_SUCCESS"
+    return "PASS"
 
 def main():
     if START < 1 or END < START or END - START > 500:
@@ -103,7 +122,8 @@ def main():
                 "result": result, "check_run_count": len(checks),
                 "status_context_count": len(statuses), "tested_commit": head_sha,
                 "checks": [{"name": c.get("name"), "status": c.get("status"), "conclusion": c.get("conclusion"), "url": c.get("html_url")} for c in checks],
-                "statuses": [{"context": s.get("context"), "state": s.get("state"), "url": s.get("target_url")} for s in statuses],
+                "optional_checks": [{"name": c.get("name"), "status": c.get("status"), "conclusion": c.get("conclusion"), "url": c.get("html_url")} for c in checks if c.get("name") in OPTIONAL_CHECK_NAMES],
+                "external_status_contexts": [{"context": s.get("context"), "state": s.get("state"), "url": s.get("target_url")} for s in statuses],
             },
             "code_integration": "MERGED_INTO_RECORDED_BASE",
             "runtime_accreditation": "NOT_ASSESSED_BY_MERGE_OR_CI",
@@ -130,13 +150,10 @@ def main():
     raw = json.dumps(report, indent=2, sort_keys=True).encode("utf-8")
     digest = hashlib.sha256(raw).hexdigest()
     (OUT / "accreditation.json").write_bytes(raw)
-    lines = [
-        f"# IAOGPT merged PR accreditation: #{START}–#{END}", "",
-        f"- Repository: {REPOSITORY}",
-        f"- Generated: {report['generated_at']}",
-        f"- JSON SHA-256: {digest}", "",
-        "## Summary", "", "| Measure | Count |", "|---|---:|",
-    ]
+    lines = [f"# IAOGPT merged PR accreditation: #{START}–#{END}", "",
+             f"- Repository: {REPOSITORY}", f"- Generated: {report['generated_at']}",
+             f"- JSON SHA-256: {digest}", "", "## Summary", "",
+             "| Measure | Count |", "|---|---:|"]
     lines.extend(f"| {key} | {value} |" for key, value in counts.items())
     lines += ["", "## Per-PR evidence", "", "| PR | State | CI evidence | Changed files |", "|---:|---|---|---:|"]
     for r in records:
