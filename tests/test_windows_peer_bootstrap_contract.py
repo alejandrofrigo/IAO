@@ -75,10 +75,10 @@ def test_termux_requirements_avoid_optional_media_and_postgres_binary_dependenci
     assert "av==" not in requirements
 
 
-def test_peer_build_and_release_validation_run_on_feature_branch_pushes():
+def test_peer_build_and_release_validation_run_for_pull_requests():
     workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
-    assert 'branches: ["**"]' in workflow
-    assert "github.ref != 'refs/heads/main'" in workflow
+    assert "pull_request:\\n    branches: [main]" in workflow
+    assert "github.event_name == 'pull_request'" in workflow
     assert "needs: [windows-peer-build, publish-termux]" in workflow
     assert "publish-termux:" in workflow
 
