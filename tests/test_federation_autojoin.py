@@ -244,10 +244,6 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
             _origin({"origin": "http://peer.example.test"})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class OpenAIFirstPeerSeedTests(unittest.TestCase):
     def test_official_openai_origins_are_untrusted_auto_join_seeds(self):
         from omega.federation_autojoin import OPENAI_FEDERATION_SEED_ORIGINS
@@ -321,3 +317,7 @@ class OpenAIFirstPeerSeedTests(unittest.TestCase):
         self.assertEqual(result["discovered_enrolled"], 0)
         self.assertEqual(result["discovered_failed"], 2)
         self.assertEqual(node.peers, {})
+
+
+if __name__ == "__main__":
+    unittest.main()
