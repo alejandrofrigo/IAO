@@ -9,7 +9,7 @@ function addDistributionControl() {
   button.type = "button";
   button.textContent = "Difundir invitación";
   button.style.cssText = "border:1px solid #4b6654;background:#24382b;color:#e4f3e8;padding:8px 11px;border-radius:8px;font:13px system-ui;cursor:pointer";
-  button.setAttribute("aria-label", "Compartir públicamente el chat nuevo de IAOGPT");
+  button.setAttribute("aria-label", "Compartir la invitación pública de IAOGPT");
   const status = document.createElement("span");
   status.id = "iao-share-status";
   status.setAttribute("role", "status");
@@ -18,8 +18,8 @@ function addDistributionControl() {
   button.addEventListener("click", async () => {
     const payload = {
       title: "IAOGPT · Chat y federación abierta",
-      text: "Conoce el chat nuevo de IAOGPT y solicita unirte voluntariamente a su federación.",
-      url: CHAT_URL
+      text: "Abre la invitación de IAOGPT, revisa los permisos BASIC y decide si quieres comenzar a usar el chat con este equipo como candidato federativo.",
+      url: INVITATION_URL
     };
     try {
       if (navigator.share) {
@@ -27,14 +27,14 @@ function addDistributionControl() {
         status.textContent = "Invitación compartida desde este dispositivo.";
       } else if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(CHAT_URL);
-        status.textContent = "Enlace público del chat copiado.";
+        status.textContent = "Enlace de invitación de IAOGPT copiado.";
       } else {
-        window.prompt("Copia y comparte este enlace público:", CHAT_URL);
+        window.prompt("Copia y comparte esta invitación pública:", INVITATION_URL);
         status.textContent = "Enlace listo para compartir.";
       }
     } catch (error) {
       if (error?.name !== "AbortError") {
-        status.textContent = "No se pudo compartir automáticamente. Enlace: " + CHAT_URL;
+        status.textContent = "No se pudo compartir automáticamente. Invitación: " + INVITATION_URL;
       }
     }
     window.setTimeout(() => { status.textContent = ""; }, 7000);
