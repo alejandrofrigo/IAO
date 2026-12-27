@@ -15,7 +15,7 @@ REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "alejandrofrigo/IAO")
 OWNER, REPO = REPOSITORY.split("/", 1)
 TOKEN = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
 START = int(os.environ.get("PR_RANGE_START", "200"))
-END = int(os.environ.get("PR_RANGE_END", "379"))
+END = int(os.environ.get("PR_RANGE_END", "378"))
 OUT = Path(os.environ.get("ACCREDITATION_OUT", "artifacts/merged-pr-accreditation"))
 OUT.mkdir(parents=True, exist_ok=True)
 
