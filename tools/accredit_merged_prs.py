@@ -57,19 +57,32 @@ def paged(path):
         page += 1
 
 def classify(check_runs, statuses):
-    conclusions = [c.get("conclusion") for c in check_runs]
-    states = [s.get("state") for s in statuses]
-    if any(x in ("failure", "cancelled", "timed_out", "action_required", "error") for x in conclusions):
-        return "FAILED"
-    if any(x in ("failure", "error") for x in states):
-        return "FAILED"
-    if any(c.get("status") != "completed" for c in check_runs) or "pending" in states:
-        return "PENDING"
-    if not check_runs and not statuses:
+    # GitHub commit statuses often include external deployment providers (for
+    # example Vercel). Keep them in the report, but do not mix them with Actions
+    # CI conclusions. A provider rate limit is not a failed code test.
+    if not check_runs:
         return "NO_CHECK_EVIDENCE"
-    if all(x == "success" for x in conclusions) and all(x == "success" for x in states):
-        return "PASS"
-    return "INCOMPLETE_OR_NON_SUCCESS"
+    conclusions = [c.get("conclusion") for c in check_runs]
+    if any(x in ("failure", "timed_out", "action_required", "error") for x in conclusions):
+        return "FAILED"
+    if any(c.get("status") != "completed" for c in check_runs):
+        return "PENDING"
+    # A workflow may be cancelled after merge while a duplicate run already
+    # passed, and conditional deploy/publish jobs may be skipped. Count each
+    # check name as covered when at least one run succeeded or was intentionally
+    # skipped; cancelled duplicates do not erase an earlier successful run.
+    by_name = {}
+    for check in check_runs:
+        by_name.setdefault(check.get("name") or "unnamed", []).append(check.get("conclusion"))
+    unresolved = [
+        name for name, values in by_name.items()
+        if not any(value in ("success", "skipped") for value in values)
+    ]
+    if unresolved:
+        return "PENDING" if all(value == "cancelled" for name in unresolved for value in by_name[name]) else "INCOMPLETE_OR_NON_SUCCESS"
+    if not any(value == "success" for value in conclusions):
+        return "NO_CHECK_EVIDENCE"
+    return "PASS"
 
 def main():
     if START < 1 or END < START or END - START > 500:
@@ -104,6 +117,7 @@ def main():
                 "status_context_count": len(statuses), "tested_commit": head_sha,
                 "checks": [{"name": c.get("name"), "status": c.get("status"), "conclusion": c.get("conclusion"), "url": c.get("html_url")} for c in checks],
                 "statuses": [{"context": s.get("context"), "state": s.get("state"), "url": s.get("target_url")} for s in statuses],
+                "external_status_failures": [{"context": s.get("context"), "state": s.get("state"), "url": s.get("target_url")} for s in statuses if s.get("state") in ("failure", "error")],
             },
             "code_integration": "MERGED_INTO_RECORDED_BASE",
             "runtime_accreditation": "NOT_ASSESSED_BY_MERGE_OR_CI",
@@ -124,7 +138,7 @@ def main():
         "repository": REPOSITORY, "range": {"start": START, "end": END},
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "counts": counts,
-        "scope_warning": "This report proves merge provenance and reported CI evidence only. It does not certify feature semantics, persistent deployment, independent operators, signed consent, live messaging, durable replication, source-loss recovery, or autonomous runtime behavior.",
+        "scope_warning": "This report proves merge provenance and GitHub Actions check evidence only. External commit statuses (such as deployment-provider previews) are recorded separately and are not treated as Actions CI. It does not certify feature semantics, persistent deployment, independent operators, signed consent, live messaging, durable replication, source-loss recovery, or autonomous runtime behavior.",
         "pull_requests": records,
     }
     raw = json.dumps(report, indent=2, sort_keys=True).encode("utf-8")
@@ -145,7 +159,7 @@ def main():
         else:
             lines.append(f"| #{r['number']} | {r['overall']} | — | — |")
     lines += ["", "## Evidence boundary", "", report["scope_warning"], "",
-              "A CI PASS applies to the reported PR head SHA. It is not proof that a feature is active in a persistent runtime. Runtime and federation claims require capability-specific tests and independently verifiable live artifacts.", ""]
+              "A CI PASS applies to the reported PR head SHA. Skipped conditional jobs and cancelled duplicate runs are not counted as failures when another run of that check passed. External deployment status failures are listed separately. A CI PASS is not proof that a feature is active in a persistent runtime. Runtime and federation claims require capability-specific tests and independently verifiable live artifacts.", ""]
     (OUT / "accreditation.md").write_text("\n".join(lines), encoding="utf-8")
     print(json.dumps({"counts": counts, "json": str(OUT / "accreditation.json"), "markdown": str(OUT / "accreditation.md"), "sha256": digest}, indent=2))
     if any(r["state"] == "MERGED" and r["check_evidence"]["result"] == "FAILED" for r in merged):
