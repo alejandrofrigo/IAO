@@ -92,12 +92,15 @@ class _SignedAdapter:
         self.signing_key = signing_key
         self.format_registry = format_registry
 
-    async def authenticate(self, channel: Any, *, expected_peer_id: str | None) -> dict[str, Any]:
+    async def authenticate(
+        self, channel: Any, *, expected_peer_id: str | None,
+        local_membership_consent: bool = False,
+    ) -> dict[str, Any]:
         hello_fn, verify_fn, *_ = _wire_helpers()
         nonce = secrets.token_hex(32)
         await self._send(channel, hello_fn(
             self.signing_key, self.local_peer_id, ["interop.negotiate"], nonce,
-            consent=True,
+            consent=local_membership_consent,
         ))
         remote = await self._receive(channel)
         if expected_peer_id is None:
