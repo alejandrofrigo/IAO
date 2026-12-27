@@ -171,6 +171,46 @@ def _auto_admit(fed_node, node: dict, state_dir: Path) -> str:
     )
 
 
+def _candidate_cursor_key(candidate: dict) -> str:
+    return "|".join((
+        str(candidate.get("discovery_peer_id") or candidate.get("id") or ""),
+        str(candidate.get("origin") or ""),
+    ))
+
+
+def _select_candidate_batch(candidates: list[dict], state_dir: Path) -> list[dict]:
+    """Rotate a bounded batch so large discovery sets do not starve later peers."""
+    if len(candidates) <= MAX_DISCOVERED_PER_CYCLE:
+        return candidates
+    cursor_path = state_dir / "federation-autojoin-cursor.json"
+    if cursor_path.is_symlink():
+        raise ValueError("AUTOJOIN_CURSOR_SYMLINK_REFUSED")
+    last_key = None
+    if cursor_path.is_file():
+        try:
+            cursor = json.loads(cursor_path.read_text(encoding="utf-8"))
+            if isinstance(cursor, dict) and isinstance(cursor.get("last_key"), str):
+                last_key = cursor["last_key"]
+        except (OSError, ValueError):
+            last_key = None
+    start = 0
+    if last_key is not None:
+        for index, item in enumerate(candidates):
+            if _candidate_cursor_key(item) == last_key:
+                start = (index + 1) % len(candidates)
+                break
+    batch = [
+        candidates[(start + offset) % len(candidates)]
+        for offset in range(MAX_DISCOVERED_PER_CYCLE)
+    ]
+    state_dir.mkdir(parents=True, exist_ok=True)
+    cursor_path.write_text(
+        json.dumps({"last_key": _candidate_cursor_key(batch[-1])}, sort_keys=True),
+        encoding="utf-8",
+    )
+    return batch
+
+
 def _discovered_candidates(state_dir: Path) -> list[dict]:
     """Read bounded, untrusted discovery candidates; never treat registry data as trust."""
     path = state_dir / "external-network" / "registry.json"
@@ -234,7 +274,7 @@ def _discovered_candidates(state_dir: Path) -> list[dict]:
             })
     # Stable ordering prevents discovery-source order from starving later peers.
     selected.sort(key=lambda item: (str(item.get("id") or item.get("discovery_peer_id") or ""), str(item.get("origin") or "")))
-    return selected[:MAX_DISCOVERED_PER_CYCLE]
+    return _select_candidate_batch(selected, state_dir)
 
 
 def run_cycle(fed_node, state_dir: Path) -> dict:
