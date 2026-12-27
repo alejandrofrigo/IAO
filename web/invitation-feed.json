@@ -1,7 +1,7 @@
 {
   "schema": "IAOGPT_PUBLIC_INVITATION_FEED_V1",
   "generated_for": "IAOGPT",
-  "purpose": "Public discovery and voluntary sharing of the new IAOGPT chat",
+  "purpose": "Global discovery and voluntary sharing of the single IAOGPT GPT chat",
   "chat_url": "https://alejandrofrigo.github.io/IAO/local-chat.html",
   "invitation_url": "https://alejandrofrigo.github.io/IAO/federation-invitation.html",
   "protocol": "iaogpt-federation-v1",
@@ -13,9 +13,11 @@
     "browser_share": true,
     "unsolicited_device_push": false,
     "automatic_device_open": false,
-    "peer_relay": "only through independently operated peers that explicitly subscribe and authorize relay"
+    "peer_relay": "only through independently operated peers that explicitly subscribe and authorize relay",
+    "chat_url": "https://alejandrofrigo.github.io/IAO/local-chat.html",
+    "invitation_url": "https://alejandrofrigo.github.io/IAO/local-chat.html"
   },
   "updated_at": "2026-12-27",
-  "consent_model": "EXPLICIT_CHAT_START_ACTION",
-  "consent_rule": "Starting chat participation authorizes BASIC peer enrollment only after the operator is shown the scope and affirmatively presses the authorization action; merely loading or viewing the page is not consent."
+  "consent_model": "EXPLICIT_NEW_CHAT_ACTION",
+  "consent_rule": "Before selecting New Chat, the interface clearly explains that this action signs local consent for BASIC federation messaging. The action creates a candidate identity; membership requires a bilateral cryptographic handshake and verifiable peer receipt."
 }
