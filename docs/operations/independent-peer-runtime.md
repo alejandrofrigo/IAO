@@ -167,8 +167,13 @@ bilateral consent or membership persistence.
 Transport and wire-format adapters are local, bounded, and failure-isolated.
 IAOGPT tries every registered adapter that supports an advertised endpoint,
 with bounded attempts and timeouts. Unknown transports remain visible as
-candidates and can be retried when a compatible local adapter is added. Remote
-peers never supply executable adapters or code.
+candidates and can be retried when a compatible local adapter is added. Discovery
+batches are capped per cycle and use a persistent round-robin cursor so peers
+beyond the current batch are not starved. Transport-native IDs (such as libp2p
+PeerIDs) are kept distinct from IAOGPT application IDs; automatic BASIC admission
+requires a signed publication to bind the transport identity to the application
+identity when both are present. Remote peers never supply executable adapters
+or code.
 
 Membership and capabilities are separate. A BASIC member receives no implied
 storage, compute, private-data, relay, or execution rights. Each capability is
