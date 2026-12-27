@@ -97,6 +97,7 @@ def classify(check_runs, statuses, merged_at):
     failed = False
     pending = False
     incomplete = False
+    skipped_checks = 0
     successful_checks = 0
     for check in latest_by_name.values():
         if check.get("status") != "completed":
@@ -108,7 +109,7 @@ def classify(check_runs, statuses, merged_at):
         elif conclusion == "success":
             successful_checks += 1
         elif conclusion in ("skipped", "neutral"):
-            incomplete = True
+            skipped_checks += 1
         else:
             pending = True
 
@@ -140,7 +141,7 @@ def classify(check_runs, statuses, merged_at):
     if pending:
         return "PENDING"
     if successful_checks == 0:
-        return "INCOMPLETE_OR_NON_SUCCESS" if incomplete or cancelled_names else "NO_CHECK_EVIDENCE"
+        return "INCOMPLETE_OR_NON_SUCCESS" if incomplete or cancelled_names or skipped_checks else "NO_CHECK_EVIDENCE"
     if incomplete:
         return "INCOMPLETE_OR_NON_SUCCESS"
     return "PASS"
