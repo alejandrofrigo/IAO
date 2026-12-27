@@ -289,12 +289,15 @@ class Libp2pDHTDiscovery:
     """Actively join the public Kademlia DHT in outbound-only client mode."""
     name = "libp2p_kad_dht"
 
-    def __init__(self, bootstrap_addrs: list[str] | None = None):
+    def __init__(self, bootstrap_addrs: list[str] | None = None, federation_node=None):
         self.bootstrap_addrs = bootstrap_addrs
+        self.federation_node = federation_node
 
     def discover(self) -> list[dict[str, Any]]:
         from omega.libp2p_discovery import discover_sync
-        result = discover_sync(self.bootstrap_addrs, timeout=25)
+        result = discover_sync(
+            self.bootstrap_addrs, timeout=25, federation_node=self.federation_node,
+        )
         peers = result.get("peers", []) if isinstance(result, dict) else []
         return [
             {"peer_id": peer.get("peer_id"), "multiaddr": peer.get("multiaddrs", [])}
@@ -560,7 +563,7 @@ class ExternalNetwork:
         }
 
 
-def build_network(state_dir: str | Path | None = None) -> ExternalNetwork:
+def build_network(state_dir: str | Path | None = None, fed_node=None) -> ExternalNetwork:
     state = Path(state_dir) if state_dir is not None else _state_dir()
     config_path = _config_path()
     config: dict[str, Any] = {}
@@ -622,7 +625,10 @@ def build_network(state_dir: str | Path | None = None) -> ExternalNetwork:
             available = False
         if available:
             bootstrap = p2p.get("bootstrap_addrs")
-            sources.append(Libp2pDHTDiscovery(bootstrap if isinstance(bootstrap, list) else None))
+            sources.append(Libp2pDHTDiscovery(
+                bootstrap if isinstance(bootstrap, list) else None,
+                federation_node=fed_node,
+            ))
     return ExternalNetwork(state, sources)
 
 
@@ -632,7 +638,7 @@ def start_external_network(state_dir: str | Path | None = None, fed_node=None) -
     with _LOCK:
         if _THREAD is not None and _THREAD.is_alive():
             return False
-        network = build_network(state_dir)
+        network = build_network(state_dir, fed_node=fed_node)
         interval = max(300, int(os.environ.get("IAO_EXTERNAL_NETWORK_INTERVAL", DEFAULT_INTERVAL)))
 
         def worker() -> None:
