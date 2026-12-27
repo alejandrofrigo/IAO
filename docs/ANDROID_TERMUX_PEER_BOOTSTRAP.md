@@ -1,20 +1,31 @@
-# Android / Termux independent peer bootstrap
+# Android / Termux autonomous federation peer
 
-This installer targets Android devices running Termux on **aarch64**. It is not an APK and does not require root.
+The Termux installer starts the **full Python federation runtime**, not only the low-level Rust edge/storage daemon. This runtime uses separate public-libp2p discovery and IAOGPT application DHT overlays, keeps discovery observations untrusted, and attempts signed bilateral IAOGPT admission.
+
+## Requirements
+
+- Android with Termux installed from the official F-Droid or GitHub distribution.
+- A 64-bit ARM device (aarch64) and sufficient free storage/RAM for Python and native dependencies.
+- Internet access. Mobile carrier NAT may prevent inbound reachability; outbound discovery can still run.
+- For automatic start after Android reboot, Termux:Boot must also be installed and enabled.
 
 ## Start
 
-After the Android peer asset has been published in an IAOGPT release, run the installer from Termux:
+After the Termux installer is included in an IAOGPT release, run:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/alejandrofrigo/IAO/main/tools/install_iaogpt_peer_termux.sh -o install-iaogpt-peer.sh
 bash install-iaogpt-peer.sh
 ```
 
-The installer asks for local network-participation consent before installing Termux packages or starting the daemon. It downloads the release binary and checksum, verifies SHA-256, stores identity/state under Termux home, and registers a runit service. If Termux:Boot is installed, it also creates a boot hook. Android battery-management settings may still stop background work; keep Termux unrestricted for continuous operation.
+The script asks for local network-participation consent, verifies the source archive SHA-256, installs the Python runtime dependencies, runs a local preflight, and registers a persistent runit service. It stores the peer identity and federation state in Termux's private home directory.
 
-Network participation is enabled only after the local prompt. Storage, relay, remote code execution, and private-data access remain disabled. The service binds its health endpoint to localhost.
+The service enables public DHT discovery and automatic attempts at BASIC admission. Admission still requires the remote peer to return a valid signed bilateral response. The service does not enable storage contribution, relay hosting, remote task execution, peer installation, federated memory sync, or private-data access.
+
+## Android background limits
+
+Android may suspend or kill Termux under battery-saving policies. Exempt Termux from battery optimization and allow background activity. Termux:Boot can start the service after reboot, but Android/OEM power management may still interrupt it.
 
 ## Evidence boundary
 
-`LOCAL_PEER_READY=true` proves only that the daemon is running locally. It does not prove public reachability, bilateral consent from another operator, BASIC membership, signed application messaging, durable remote replication, or source-loss recovery. Do not treat generic public libp2p nodes as IAOGPT members.
+The local process running is not external accreditation. A peer becomes a verified IAOGPT member only after a real remote signed admission exchange. Durable replication and source-loss recovery require a second independent, persistent operator and separate signed receipts. The installer never counts public libp2p bootstrap peers as IAOGPT members.
