@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Evidence-first audit of merged PRs in a bounded GitHub number range."""
 from __future__ import annotations
+import base64
 import hashlib
+import re
+import urllib.parse
 import json
 import os
 import sys
@@ -175,6 +178,88 @@ def summarize_self_review(check_runs, merged_at):
         "conclusion": latest.get("conclusion"), "url": latest.get("html_url"),
     }
 
+PROTECTED_PATHS = (
+    ".github/workflows/", "omega/auth", "omega/identity", "omega/authority",
+    "omega/security", "omega/secrets", "omega/permissions", "omega/capabilities",
+    "deploy/", "infra/", "Dockerfile", "pyproject.toml", "Cargo.toml",
+    "Cargo.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+)
+REVIEWED_WORKFLOWS = {
+    ".github/workflows/iaogpt-autonomous-self-review.yml",
+    ".github/workflows/merged-pr-accreditation.yml",
+    ".github/workflows/p2p-public-discovery-evidence.yml",
+    ".github/workflows/android-edge-client.yml",
+    ".github/workflows/rust-mobile-edge-core.yml",
+}
+
+def evaluate_policy(pr, files):
+    paths = [str(item.get("filename") or "") for item in files]
+    reasons = []
+    if not paths or any(not path or path.startswith("/") or ".." in Path(path).parts for path in paths):
+        reasons.append("changed-file metadata is empty or contains an unsafe path")
+    elevated = [
+        path for path in paths
+        if any(path == prefix or path.startswith(prefix) for prefix in PROTECTED_PATHS)
+        and path not in REVIEWED_WORKFLOWS
+    ]
+    unknown_workflows = [
+        path for path in paths
+        if path.startswith(".github/workflows/") and path not in REVIEWED_WORKFLOWS
+    ]
+    elevated.extend(unknown_workflows)
+    if elevated:
+        reasons.append(
+            "sensitive or unreviewed workflow paths require expanded review: "
+            + ", ".join(sorted(set(elevated))[:20])
+        )
+    deleted = [item.get("filename", "") for item in files if item.get("status") == "removed"]
+    renamed = [
+        item.get("filename", "") for item in files
+        if item.get("status") == "renamed" or item.get("previous_filename")
+    ]
+    if deleted:
+        reasons.append("deletions require expanded review: " + ", ".join(deleted[:20]))
+    if renamed:
+        reasons.append("renames require expanded review: " + ", ".join(renamed[:20]))
+
+    head_sha = (pr.get("head") or {}).get("sha")
+    for path in sorted(set(paths) & REVIEWED_WORKFLOWS):
+        if not head_sha:
+            reasons.append(f"{path}: reviewed PR head SHA is missing")
+            continue
+        payload = api(f"contents/{urllib.parse.quote(path, safe='/')}?ref={head_sha}")
+        if not isinstance(payload, dict) or not isinstance(payload.get("content"), str):
+            reasons.append(f"{path}: reviewed workflow content is unavailable")
+            continue
+        try:
+            content = base64.b64decode(payload["content"]).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            reasons.append(f"{path}: reviewed workflow content is invalid")
+            continue
+        if "pull_request_target:" in content:
+            reasons.append(f"{path}: privileged pull_request_target trigger is forbidden")
+        if re.search(r"(?m)^\s*(?:contents|pull-requests|actions|checks|id-token):\s*write\b", content):
+            reasons.append(f"{path}: write permissions are forbidden by the current review policy")
+        if re.search(r"(?m)^\s*uses:\s*[^#\s]+@(?![0-9a-f]{40}(?:\s|$))", content):
+            reasons.append(f"{path}: actions must be pinned to full commit SHAs")
+        if "timeout-minutes:" not in content:
+            reasons.append(f"{path}: job timeout is required")
+        if "actions/checkout@" in content and "persist-credentials: false" not in content:
+            reasons.append(f"{path}: checkout must disable persistent credentials")
+        if path.endswith("iaogpt-autonomous-self-review.yml"):
+            if "pull_request:" not in content or "pull-requests: read" not in content:
+                reasons.append(f"{path}: PR trigger and read-only PR permission are required")
+        if path.endswith("iaogpt-independent-ai-review.yml"):
+            for required in ("schedule:", "workflow_dispatch:", "contents: read"):
+                if required not in content:
+                    reasons.append(f"{path}: missing required trigger or permission {required!r}")
+
+    return {
+        "status": "BLOCKED" if reasons else "APPROVED_BY_RETROSPECTIVE_STATIC_POLICY",
+        "reasons": reasons,
+        "review_basis": "Retrospective path and workflow static-policy evaluation; not semantic correctness, human approval, or runtime proof.",
+    }
+
 def main():
     if START < 1 or END < START or END - START > 500:
         raise SystemExit("Invalid PR range")
@@ -203,7 +288,8 @@ def main():
             "base": (pr.get("base") or {}).get("ref"), "head_sha": head_sha,
             "merge_commit_sha": merge_sha, "changed_file_count": len(files),
             "changed_files": [f.get("filename") for f in files],
-            "policy_review": summarize_self_review(checks, pr.get("merged_at")),
+            "self_review_workflow_signal": summarize_self_review(checks, pr.get("merged_at")),
+            "policy_review": evaluate_policy(pr, files),
             "check_evidence": {
                 "result": result, "check_run_count": len(checks),
                 "pre_merge_check_run_count": sum(
@@ -246,16 +332,16 @@ def main():
         "merged_ci_failed": sum(r["overall"] == "MERGED_CI_FAILED" for r in merged),
         "merged_ci_pending": sum(r["overall"] == "MERGED_CI_PENDING" for r in merged),
         "merged_ci_missing_or_incomplete": sum(r["overall"] in ("MERGED_CI_NO_CHECK_EVIDENCE", "MERGED_CI_INCOMPLETE_OR_NON_SUCCESS") for r in merged),
-        "self_review_blocked_or_error": sum(
-            r.get("policy_review", {}).get("status") == "BLOCKED_OR_REVIEW_ERROR"
+        "policy_review_approved": sum(
+            r.get("policy_review", {}).get("status") == "APPROVED_BY_RETROSPECTIVE_STATIC_POLICY"
             for r in merged
         ),
-        "self_review_completed_decision_not_read": sum(
-            r.get("policy_review", {}).get("status") == "EVALUATION_COMPLETED_DECISION_REQUIRES_ARTIFACT"
+        "policy_review_blocked": sum(
+            r.get("policy_review", {}).get("status") == "BLOCKED"
             for r in merged
         ),
         "self_review_no_final_evidence": sum(
-            r.get("policy_review", {}).get("status") == "NO_FINAL_SELF_REVIEW_EVIDENCE"
+            r.get("self_review_workflow_signal", {}).get("status") == "NO_FINAL_SELF_REVIEW_EVIDENCE"
             for r in merged
         ),
         "live_runtime_accredited": 0,
@@ -278,12 +364,12 @@ def main():
         "## Summary", "", "| Measure | Count |", "|---|---:|",
     ]
     lines.extend(f"| {key} | {value} |" for key, value in counts.items())
-    lines += ["", "## Per-PR evidence", "", "| PR | State | CI evidence | Changed files |", "|---:|---|---|---:|"]
+    lines += ["", "## Per-PR evidence", "", "| PR | State | CI evidence | Policy review | Changed files |", "|---:|---|---|---|---:|"]
     for r in records:
         if r["state"] == "MERGED":
-            lines.append(f"| [#{r['number']}]({r['url']}) | MERGED | {r['check_evidence']['result']} | {r['changed_file_count']} |")
+            lines.append(f"| [#{r['number']}]({r['url']}) | MERGED | {r['check_evidence']['result']} | {r['policy_review']['status']} | {r['changed_file_count']} |")
         else:
-            lines.append(f"| #{r['number']} | {r['overall']} | — | — |")
+            lines.append(f"| #{r['number']} | {r['overall']} | — | — | — |")
     lines += ["", "## Evidence boundary", "", report["scope_warning"], "",
               "A CI PASS applies to the reported PR head SHA. It is not proof that a feature is active in a persistent runtime. Runtime and federation claims require capability-specific tests and independently verifiable live artifacts.", ""]
     (OUT / "accreditation.md").write_text("\n".join(lines), encoding="utf-8")
