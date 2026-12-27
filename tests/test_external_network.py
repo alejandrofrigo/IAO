@@ -422,3 +422,36 @@ def test_default_public_discovery_enables_github_and_libp2p_dht(
     # list is configured; bootstrap nodes are discovery routes, not authorities.
     from omega.libp2p_discovery import DEFAULT_BOOTSTRAP
     assert len(DEFAULT_BOOTSTRAP) >= 3
+
+
+def test_public_dht_adapter_passes_federation_node_to_native_handshake(
+    tmp_path, monkeypatch,
+):
+    import importlib.util
+    from omega import external_network, libp2p_discovery
+
+    config_path = tmp_path / "network.json"
+    config_path.write_text(json.dumps({
+        "github": {"enabled": False},
+        "libp2p": {"enabled": True},
+        "https_feeds": [],
+        "signed_directories": [],
+        "tor_onion_feeds": [],
+        "tor_https_feeds": [],
+    }), encoding="utf-8")
+    monkeypatch.setattr(external_network, "_config_path", lambda: config_path)
+    monkeypatch.delenv("IAO_FEDERATION_TOR_ONLY", raising=False)
+    monkeypatch.setattr(
+        importlib.util, "find_spec",
+        lambda name: object() if name == "libp2p" else None,
+    )
+    node = object()
+    network = external_network.build_network(tmp_path / "state", fed_node=node)
+    source = next(item for item in network.sources if item.name == "libp2p_kad_dht")
+    calls = []
+    monkeypatch.setattr(
+        libp2p_discovery, "discover_sync",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or {"peers": []},
+    )
+    assert source.discover() == []
+    assert calls[0][1]["federation_node"] is node
