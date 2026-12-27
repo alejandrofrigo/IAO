@@ -36,6 +36,7 @@ def _read_identity(page):
     return page.evaluate("""async () => {
       const db = await new Promise((resolve, reject) => {
         const request = indexedDB.open('iaogpt-federation-invitation-v1', 1);
+        request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains('identity')) request.result.createObjectStore('identity'); };
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
