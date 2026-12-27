@@ -1,7 +1,7 @@
 name: Publish verifiable IAOGPT peer distribution
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     paths:
       - "tools/iao_peer_runtime.py"
       - "tools/iao_libp2p_federation_node.py"
