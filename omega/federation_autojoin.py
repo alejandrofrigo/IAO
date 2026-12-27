@@ -159,25 +159,26 @@ def _auto_admit(fed_node, node: dict, state_dir: Path) -> str:
 def _discovered_candidates(state_dir: Path) -> list[dict]:
     """Read bounded, untrusted discovery candidates; never treat registry data as trust."""
     path = state_dir / "external-network" / "registry.json"
-    if path.is_symlink() or not path.is_file():
-        return []
-    if path.stat().st_size > MAX_REGISTRY_BYTES:
-        raise ValueError("DISCOVERY_REGISTRY_TOO_LARGE")
-    document = json.loads(path.read_text(encoding="utf-8"))
-    candidates = document.get("candidates") if isinstance(document, dict) else None
-    if not isinstance(candidates, dict):
-        raise ValueError("DISCOVERY_REGISTRY_INVALID")
+    if path.is_symlink():
+        raise ValueError("DISCOVERY_REGISTRY_SYMLINK_REFUSED")
     selected = []
-    for candidate in candidates.values():
-        if not isinstance(candidate, dict) or candidate.get("protocol_compatible") is not True:
-            continue
-        node_id = candidate.get("node_id")
-        origin = candidate.get("origin")
-        if (not isinstance(node_id, str) or len(node_id) != 16
-                or any(ch not in "0123456789abcdef" for ch in node_id)
-                or not isinstance(origin, str)):
-            continue
-        selected.append({"id": node_id, "origin": origin, "auto_grants": []})
+    if path.is_file():
+        if path.stat().st_size > MAX_REGISTRY_BYTES:
+            raise ValueError("DISCOVERY_REGISTRY_TOO_LARGE")
+        document = json.loads(path.read_text(encoding="utf-8"))
+        candidates = document.get("candidates") if isinstance(document, dict) else None
+        if not isinstance(candidates, dict):
+            raise ValueError("DISCOVERY_REGISTRY_INVALID")
+        for candidate in candidates.values():
+            if not isinstance(candidate, dict) or candidate.get("protocol_compatible") is not True:
+                continue
+            node_id = candidate.get("node_id")
+            origin = candidate.get("origin")
+            if (not isinstance(node_id, str) or len(node_id) != 16
+                    or any(ch not in "0123456789abcdef" for ch in node_id)
+                    or not isinstance(origin, str)):
+                continue
+            selected.append({"id": node_id, "origin": origin, "auto_grants": []})
     # OpenAI is a discovery seed, not a trusted peer. It is enrolled only if
     # its own origin publishes explicit signed consent and answers the nonce
     # challenge. The publication supplies its node ID; absence is a hard stop.
