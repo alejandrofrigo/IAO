@@ -5,7 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from omega.federation_autojoin import (
-    _auto_admit, _discovered_candidates, _origin, run_cycle,
+    _auto_admit, _discovered_candidates, _origin,
+    _persist_transport_accreditation, run_cycle,
 )
 
 
@@ -413,3 +414,51 @@ class DiscoveredTransportAccreditationTests(unittest.TestCase):
         self.assertFalse(result["member"])
         self.assertFalse(adapter.local_consent)
         self.assertEqual(adapter.closed, 1)
+
+
+class PeerAccreditationPersistenceTests(unittest.TestCase):
+    def test_verified_transport_and_higher_accreditation_survive_later_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            _persist_transport_accreditation(state, "peer-a", {
+                "peer_id": "peer-a",
+                "transport_status": "AUTHENTICATED_EXCHANGE_VERIFIED",
+                "authenticated": True,
+                "member": True,
+                "accreditation": {
+                    "schema": "IAOGPT_PEER_ACCREDITATION_V1",
+                    "level": "BASIC_MEMBER", "member": True,
+                },
+                "transport_results": [{
+                    "transport": "websocket", "endpoint": "wss://peer.example",
+                    "status": "AUTHENTICATED_EXCHANGE_VERIFIED",
+                }],
+            })
+            _persist_transport_accreditation(state, "peer-a", {
+                "peer_id": "peer-a",
+                "transport_status": "NO_AUTHENTICATED_TRANSPORT_EXCHANGE",
+                "authenticated": False,
+                "member": False,
+                "accreditation": {
+                    "schema": "IAOGPT_PEER_ACCREDITATION_V1",
+                    "level": "DISCOVERED", "member": False,
+                },
+                "transport_results": [{
+                    "transport": "websocket", "endpoint": "wss://peer.example",
+                    "status": "FAILED", "reason": "temporary timeout",
+                }, {
+                    "transport": "mqtt", "endpoint": "mqtts://peer.example",
+                    "status": "FAILED", "reason": "unavailable",
+                }],
+            })
+            ledger = json.loads((state / "peer-accreditation" / "records.json").read_text())
+            record = ledger["peers"]["peer-a"]
+            self.assertEqual(record["accreditation"]["level"], "BASIC_MEMBER")
+            self.assertTrue(record["member"])
+            results = record["transport_results"]
+            self.assertTrue(any(item["transport"] == "websocket"
+                                and item["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"
+                                for item in results))
+            self.assertTrue(any(item["transport"] == "mqtt"
+                                and item["status"] == "FAILED"
+                                for item in results))
