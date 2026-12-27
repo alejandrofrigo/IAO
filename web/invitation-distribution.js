@@ -17,19 +17,19 @@ function addDistributionControl() {
   status.style.cssText = "position:absolute;right:16px;top:58px;z-index:4;color:#cfe8d5;font:12px system-ui";
   button.addEventListener("click", async () => {
     const payload = {
-      title: "IAOGPT · Chat y federación abierta",
-      text: "Abre la invitación de IAOGPT, revisa los permisos BASIC y decide si quieres comenzar a usar el chat con este equipo como candidato federativo.",
-      url: INVITATION_URL
+      title: "IAOGPT · Chat GPT",
+      text: "Abre el chat de IAOGPT. Al elegir «Nuevo chat», puedes autorizar a este equipo a solicitar participación BASIC en la federación.",
+      url: CHAT_URL
     };
     try {
       if (navigator.share) {
         await navigator.share(payload);
         status.textContent = "Invitación compartida desde este dispositivo.";
       } else if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(INVITATION_URL);
+        await navigator.clipboard.writeText(CHAT_URL);
         status.textContent = "Enlace de invitación de IAOGPT copiado.";
       } else {
-        window.prompt("Copia y comparte esta invitación pública:", INVITATION_URL);
+        window.prompt("Copia y comparte el chat público de IAOGPT:", CHAT_URL);
         status.textContent = "Enlace listo para compartir.";
       }
     } catch (error) {
