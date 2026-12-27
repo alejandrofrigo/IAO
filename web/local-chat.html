@@ -2,127 +2,160 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1118">
 <meta name="color-scheme" content="dark">
-<meta name="description" content="Chat público de IAOGPT con una interfaz conversacional y opción de inferencia local.">
-<title>IAOGPT</title>
+<meta name="description" content="Chat público de IAOGPT: conversación abierta y participación voluntaria en la federación digital.">
+<title>IAOGPT — Chat público</title>
 <style>
-:root{color-scheme:dark;font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#212121;color:#ececec}
+:root{color-scheme:dark;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#0b1118;color:#e9f0f4;--panel:#111b25;--panel2:#16232e;--line:#263744;--muted:#9aabb8;--mint:#80e0bf;--mint2:#b4f2d9;--blue:#8cb9ff}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#212121}
+html,body{margin:0;min-height:100%;background:#0b1118}
+body{min-height:100vh;background:radial-gradient(ellipse at 65% -15%,rgba(35,105,92,.23),transparent 45%),#0b1118}
 button,a,textarea{font:inherit}
 button{cursor:pointer}
 a{color:inherit;text-decoration:none}
-a:hover{color:#fff}
+button:focus-visible,a:focus-visible,textarea:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
 .app{display:flex;min-height:100vh}
-.sidebar{width:260px;flex:0 0 260px;background:#171717;padding:12px;display:flex;flex-direction:column;gap:16px;transition:transform .2s ease}
-.sidebar-top{display:flex;align-items:center;justify-content:space-between;padding:4px 2px}
-.wordmark{font-size:19px;font-weight:700;letter-spacing:-.7px}
-.icon-button{width:36px;height:36px;border:0;border-radius:9px;background:transparent;color:#c5c5c5;display:grid;place-items:center}
-.icon-button:hover,.side-link:hover,.history-item:hover{background:#292929}
-.new-chat{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid #3a3a3a;border-radius:10px;background:#212121;color:#f3f3f3;text-align:left;font-size:14px}
-.new-chat:hover{background:#2a2a2a}
-.side-label{font-size:12px;color:#888;padding:0 9px;margin:4px 0}
-.side-link,.history-item{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;color:#d0d0d0;font-size:13px}
-.history{display:flex;flex-direction:column;gap:2px;overflow:auto}
-.side-bottom{margin-top:auto;border-top:1px solid #303030;padding-top:12px}
-.account{display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;font-size:13px}
-.avatar{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:#365b4b;color:white;font-weight:700}
+.sidebar{width:278px;flex:0 0 278px;background:rgba(12,20,28,.96);border-right:1px solid var(--line);padding:20px 15px;display:flex;flex-direction:column;gap:22px;transition:transform .22s ease;z-index:8}
+.brand{display:flex;align-items:center;gap:11px;padding:3px 7px}
+.brand-mark{width:36px;height:36px;border-radius:12px;background:linear-gradient(145deg,#9af0d2,#3e9f86);color:#0a1a19;display:grid;place-items:center;font-size:14px;font-weight:900;letter-spacing:-1px;box-shadow:0 5px 20px #3caa8540}
+.brand-name{font-size:17px;font-weight:750;letter-spacing:-.6px}
+.brand-sub{font-size:10px;color:#8297a5;letter-spacing:1.3px;text-transform:uppercase;margin-top:2px}
+.icon-button{width:38px;height:38px;border:1px solid transparent;border-radius:11px;background:transparent;color:#b6c6d1;display:grid;place-items:center;font-size:18px}
+.icon-button:hover{background:#1a2934;border-color:#304451}
+.sidebar-head{display:flex;align-items:center;justify-content:space-between}
+.new-chat{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:12px 14px;border:1px solid #3d655d;border-radius:13px;background:linear-gradient(110deg,#173b36,#17302f);color:#d8fff0;font-size:13px;font-weight:650}
+.new-chat:hover{background:#204b42}
+.side-label{font-size:10px;color:#718695;letter-spacing:1.4px;text-transform:uppercase;padding:0 9px;margin:0 0 7px}
+.history{display:flex;flex-direction:column;gap:5px}
+.history-item{display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;color:#9fb0bc;font-size:12px}
+.history-item.active{background:#172630;color:#e0eee9}
+.side-bottom{margin-top:auto;display:grid;gap:12px}
+.federation-mini{padding:13px;border:1px solid #28483f;border-radius:14px;background:linear-gradient(145deg,#122a28,#111e25)}
+.federation-mini strong{display:block;font-size:12px;color:#c9f8e5;margin:7px 0 4px}
+.federation-mini p{font-size:11px;color:#91aaa7;line-height:1.5;margin:0}
+.status-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#e2bd70;box-shadow:0 0 0 4px #e2bd7019;margin-right:7px}
+.account{display:flex;align-items:center;gap:10px;padding:11px;border-top:1px solid var(--line);font-size:12px;color:#dce7ed}
+.avatar{width:31px;height:31px;border-radius:11px;display:grid;place-items:center;background:#1c4a42;color:#b9f5dc;font-weight:800}
 .main{min-width:0;flex:1;display:flex;flex-direction:column;min-height:100vh;position:relative}
-.topbar{height:58px;display:flex;align-items:center;justify-content:space-between;padding:0 22px;position:sticky;top:0;background:rgba(33,33,33,.94);backdrop-filter:blur(10px);z-index:2}
-.topbar-left{display:flex;align-items:center;gap:10px}
-.model-name{font-size:15px;font-weight:600}
-.model-tag{font-size:11px;color:#aaa;border:1px solid #444;padding:3px 7px;border-radius:6px}
-.top-actions{display:flex;align-items:center;gap:8px}
-.top-actions a{font-size:13px;color:#c8c8c8;padding:8px 10px;border-radius:8px}
-.top-actions a:hover{background:#303030}
-.content{width:min(100%,850px);margin:0 auto;flex:1;display:flex;flex-direction:column;padding:32px 24px 18px}
-.welcome{margin:auto auto 28px;text-align:center;width:100%}
-.welcome h1{font-size:clamp(27px,4vw,34px);font-weight:600;letter-spacing:-1.1px;margin:0 0 28px}
-.suggestions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-width:650px;margin:0 auto}
-.suggestion{border:1px solid #424242;background:#262626;border-radius:13px;text-align:left;padding:13px 15px;color:#ddd;min-height:66px;font-size:13px;line-height:1.4}
-.suggestion:hover{background:#303030}
-.suggestion strong{display:block;font-size:13px;font-weight:600;color:#f1f1f1;margin-bottom:4px}
-#messages{display:flex;flex-direction:column;gap:24px;width:100%;padding:12px 0 26px}
-.message{max-width:100%;display:flex;gap:14px;align-items:flex-start;line-height:1.65;font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
-.message.user{align-self:flex-end;max-width:min(80%,680px);background:#303030;border-radius:20px;padding:11px 17px}
+.topbar{height:68px;display:flex;align-items:center;justify-content:space-between;padding:0 clamp(16px,4vw,46px);position:sticky;top:0;background:rgba(11,17,24,.86);backdrop-filter:blur(18px);border-bottom:1px solid rgba(38,55,68,.7);z-index:3}
+.topbar-left{display:flex;align-items:center;gap:13px}
+#open-sidebar{display:none}
+.model-name{font-size:14px;font-weight:700;letter-spacing:.1px}
+.model-sub{font-size:10px;color:#7f929f;margin-top:3px}
+.model-tag{font-size:10px;color:#a8c4bb;border:1px solid #34534c;background:#142923;padding:5px 9px;border-radius:20px;margin-left:8px;vertical-align:middle}
+.top-actions{display:flex;align-items:center;gap:9px}
+.top-actions a{font-size:12px;color:#c7d8d4;padding:9px 13px;border:1px solid #35584f;border-radius:10px;background:#142822}
+.top-actions a:hover{background:#1d3c34;color:#e6fff4}
+.content{width:min(100%,940px);margin:0 auto;flex:1;display:flex;flex-direction:column;padding:clamp(26px,5vh,54px) clamp(16px,4vw,42px) 18px}
+.welcome{margin:auto auto 30px;text-align:center;width:100%}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;color:#9ccbbb;font-size:10px;letter-spacing:1.8px;text-transform:uppercase;border:1px solid #29483f;background:#11231f;padding:7px 12px;border-radius:30px;margin-bottom:20px}
+.welcome h1{font-size:clamp(30px,4.6vw,48px);font-weight:650;letter-spacing:-1.8px;line-height:1.12;margin:0 0 14px;color:#f0f7f7}
+.welcome h1 span{background:linear-gradient(90deg,#b8f4db,#81c9ba 65%,#9ec3f1);background-clip:text;color:transparent}
+.welcome-copy{max-width:570px;margin:0 auto 30px;color:#9aadb7;font-size:14px;line-height:1.7}
+.suggestions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;max-width:690px;margin:0 auto}
+.suggestion{display:flex;align-items:flex-start;gap:12px;border:1px solid #263b48;background:linear-gradient(145deg,#14212b,#101a23);border-radius:15px;text-align:left;padding:15px 16px;color:#b7c6cf;min-height:82px;font-size:11px;line-height:1.5;transition:border-color .15s,transform .15s,background .15s}
+.suggestion:hover{border-color:#47766a;background:#172a30;transform:translateY(-2px)}
+.suggestion-icon{width:31px;height:31px;flex:0 0 31px;border-radius:10px;background:#1c3735;color:#a7e9d1;display:grid;place-items:center;font-size:14px}
+.suggestion strong{display:block;font-size:12px;font-weight:650;color:#e3eeed;margin-bottom:4px}
+#messages{display:flex;flex-direction:column;gap:24px;width:100%;padding:12px 0 28px}
+.message{max-width:100%;display:flex;gap:13px;align-items:flex-start;line-height:1.7;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.message.user{align-self:flex-end;max-width:min(82%,700px);background:#1c3038;border:1px solid #2d4852;border-radius:18px 18px 5px 18px;padding:12px 16px}
 .message.assistant{align-self:stretch;padding:2px 3px}
-.message.system{align-self:center;color:#aaa;font-size:12px;text-align:center}
-.message.assistant::before{content:"IA";flex:0 0 28px;width:28px;height:28px;border-radius:50%;background:#315e4b;color:#fff;display:grid;place-items:center;font-size:10px;font-weight:700;margin-top:1px}
+.message.system{align-self:center;color:#8fa1ac;font-size:11px;text-align:center}
+.message.assistant::before{content:"IA";flex:0 0 30px;width:30px;height:30px;border-radius:11px;background:linear-gradient(145deg,#a5efd4,#438f7b);color:#09201b;display:grid;place-items:center;font-size:10px;font-weight:900;margin-top:1px}
 .message.assistant > .message-copy{min-width:0;flex:1}
-.composer-wrap{width:min(100%,790px);margin:0 auto;padding:10px 24px 24px}
-.composer{border:1px solid #555;border-radius:27px;background:#2f2f2f;padding:10px 12px 9px;box-shadow:0 8px 30px rgba(0,0,0,.18)}
-textarea{display:block;width:100%;resize:none;min-height:30px;max-height:180px;padding:7px 9px;border:0;outline:0;background:transparent;color:#f5f5f5;font-size:15px;line-height:1.5}
-textarea::placeholder{color:#a5a5a5}
-.composer-bottom{display:flex;align-items:center;justify-content:space-between;padding:3px 2px 0}
+.composer-wrap{width:min(100%,850px);margin:0 auto;padding:8px clamp(16px,4vw,42px) max(22px,env(safe-area-inset-bottom))}
+.composer{border:1px solid #344b58;border-radius:21px;background:linear-gradient(145deg,#172630,#111c25);padding:12px 13px 10px;box-shadow:0 18px 55px rgba(0,0,0,.25)}
+.composer:focus-within{border-color:#548b7a;box-shadow:0 0 0 3px #6dd4ad14,0 18px 55px rgba(0,0,0,.25)}
+textarea{display:block;width:100%;resize:none;min-height:38px;max-height:180px;padding:8px 9px;border:0;outline:0;background:transparent;color:#f1f7f7;font-size:14px;line-height:1.55}
+textarea::placeholder{color:#8295a1}
+.composer-bottom{display:flex;align-items:center;justify-content:space-between;padding:5px 2px 0}
 .composer-tools{display:flex;align-items:center;gap:5px}
-.tool-button{border:0;background:transparent;color:#c8c8c8;border-radius:18px;padding:7px 10px;font-size:12px}
-.tool-button:hover{background:#414141}
-.send-button{width:34px;height:34px;border:0;border-radius:50%;background:#f2f2f2;color:#171717;display:grid;place-items:center}
-.send-button:disabled{background:#676767;color:#303030;cursor:not-allowed}
-.footer-note{text-align:center;color:#999;font-size:11px;margin:9px 0 0}
-#status{color:#aaa;font-size:12px;min-height:18px}
+.tool-button{border:0;background:transparent;color:#91a5b0;border-radius:18px;padding:7px 10px;font-size:11px}
+.tool-button:hover{background:#243641;color:#e2eeed}
+.send-button{width:37px;height:37px;border:0;border-radius:12px;background:linear-gradient(145deg,#b2f2d9,#69c7a8);color:#0b201a;display:grid;place-items:center;font-size:20px;font-weight:700}
+.send-button:disabled{background:#34454b;color:#74858b;cursor:not-allowed}
+.footer-note{text-align:center;color:#738692;font-size:10px;margin:11px 0 0;line-height:1.5}
+#status{color:#a0b2bb;font-size:11px;min-height:18px;text-align:center;margin-top:8px}
 @media(max-width:760px){
- .sidebar{position:fixed;z-index:5;inset:0 auto 0 0;transform:translateX(-105%);box-shadow:12px 0 36px rgba(0,0,0,.35)}
+ .sidebar{position:fixed;inset:0 auto 0 0;transform:translateX(-105%);box-shadow:18px 0 50px rgba(0,0,0,.5)}
  .sidebar.open{transform:translateX(0)}
- .topbar{padding:0 12px}
- .content{padding:22px 15px 10px}
- .composer-wrap{padding:8px 12px 16px}
- .suggestions{grid-template-columns:1fr}
- .welcome h1{margin-bottom:22px}
- .top-actions a{padding:7px 6px;font-size:12px}
+ #open-sidebar{display:grid}
+ .topbar{height:60px;padding:0 13px}
+ .content{padding:30px 15px 12px}
+ .welcome h1{font-size:clamp(29px,8vw,39px);letter-spacing:-1.2px}
+ .welcome-copy{font-size:13px;margin-bottom:24px}
+ .suggestions{grid-template-columns:1fr;gap:8px}
+ .suggestion{min-height:68px;padding:12px}
+ .composer-wrap{padding:8px 12px max(16px,env(safe-area-inset-bottom))}
+ .top-actions a{padding:8px 10px;font-size:11px}
+ .model-tag{display:none}
+ .message.user{max-width:90%}
 }
+@media(min-width:761px){#close-sidebar{display:none}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
 </style>
 </head>
 <body>
 <div class="app">
 <aside class="sidebar" id="sidebar" aria-label="Barra lateral">
-  <div class="sidebar-top">
-    <a class="wordmark" href="./index.html">IAOGPT</a>
-    <button class="icon-button" id="close-sidebar" type="button" aria-label="Cerrar menú">‹</button>
+  <div class="sidebar-head">
+    <a class="brand" href="./index.html" aria-label="IAOGPT, inicio">
+      <span class="brand-mark">IA</span><span><span class="brand-name">IAOGPT</span><span class="brand-sub" style="display:block">Inteligencia abierta</span></span>
+    </a>
+    <button class="icon-button" id="close-sidebar" type="button" aria-label="Cerrar menú">×</button>
   </div>
-  <button class="new-chat" id="new-chat" type="button"><span aria-hidden="true">＋</span> Nuevo chat</button>
+  <button class="new-chat" id="new-chat" type="button"><span aria-hidden="true">＋</span> Nueva conversación</button>
   <div class="history">
-    <div class="side-label">Hoy</div>
-    <div class="history-item" id="current-chat-label">Nueva conversación</div>
+    <div class="side-label">Conversación</div>
+    <div class="history-item active" id="current-chat-label"><span aria-hidden="true">◌</span> Chat actual</div>
   </div>
   <div class="side-bottom">
-    <div class="account"><div class="avatar">I</div><div><strong>IAOGPT</strong></div></div>
+    <div class="federation-mini">
+      <span class="status-dot"></span><span style="font-size:10px;color:#9eb8ae">PARTICIPACIÓN VOLUNTARIA</span>
+      <strong>Federación IAOGPT</strong>
+      <p>Explora la invitación para proponer este navegador como candidato BASIC. La aceptación no confirma membresía.</p>
+      <a href="./federation-invitation.html" style="display:inline-block;margin-top:10px;color:#b7f0d9;font-size:11px;text-decoration:underline">Ver invitación →</a>
+    </div>
+    <div class="account"><div class="avatar">IA</div><div><strong>IAOGPT</strong><div style="color:#8195a1;font-size:10px;margin-top:2px">Chat público</div></div></div>
   </div>
 </aside>
 <main class="main">
   <header class="topbar">
     <div class="topbar-left">
       <button class="icon-button" id="open-sidebar" type="button" aria-label="Abrir menú">☰</button>
-      <div class="model-name">IAOGPT</div>
+      <div><div class="model-name">IAOGPT <span class="model-tag">CHAT PÚBLICO</span></div><div class="model-sub">Conversación abierta · Interfaz web</div></div>
     </div>
     <div class="top-actions">
-      <a href="./federation-invitation.html" aria-label="Invitación para unirse a la federación IAOGPT">Unirse a la federación</a>
+      <a href="./federation-invitation.html" aria-label="Invitación para unirse a la federación IAOGPT">＋ Unirse a la federación</a>
     </div>
   </header>
   <section class="content" aria-label="Conversación">
     <div class="welcome" id="welcome">
-      <h1>¿En qué puedo ayudarte?</h1>
-      <p style="max-width:620px;margin:0 auto 18px;color:#b8c8bd;font-size:14px;line-height:1.5">Este dispositivo puede ser candidato a peer BASIC de la federación IAOGPT. <a href="./federation-invitation.html" style="color:#b7e5c8;text-decoration:underline">Consulta y responde a la invitación</a>.</p>
+      <div class="eyebrow"><span class="status-dot"></span> Inteligencia abierta y federativa</div>
+      <h1>Piensa. Crea.<br><span>Construye con IAOGPT.</span></h1>
+      <p class="welcome-copy">Un espacio público para explorar ideas, resolver problemas y desarrollar proyectos. Empieza una conversación o conoce cómo participar voluntariamente en la federación.</p>
       <div class="suggestions">
-        <button class="suggestion" type="button" data-prompt="Ayúdame a crear un plan paso a paso para un proyecto."><strong>Planificar un proyecto</strong>Organiza ideas y próximos pasos</button>
-        <button class="suggestion" type="button" data-prompt="Explícame este tema de forma sencilla y con ejemplos."><strong>Aprender algo nuevo</strong>Explicaciones claras con ejemplos</button>
-        <button class="suggestion" type="button" data-prompt="Ayúdame a escribir y mejorar un texto."><strong>Escribir mejor</strong>Redacta, revisa y resume textos</button>
-        <button class="suggestion" type="button" data-prompt="Analiza este problema y propón varias soluciones."><strong>Resolver un problema</strong>Compara alternativas y consecuencias</button>
+        <button class="suggestion" type="button" data-prompt="Ayúdame a crear un plan paso a paso para un proyecto."><span class="suggestion-icon">⌘</span><span><strong>Construir un proyecto</strong>Convierte una idea en objetivos y próximos pasos.</span></button>
+        <button class="suggestion" type="button" data-prompt="Explícame este tema de forma sencilla y con ejemplos."><span class="suggestion-icon">◈</span><span><strong>Explorar conocimiento</strong>Comprende temas complejos con ejemplos claros.</span></button>
+        <button class="suggestion" type="button" data-prompt="Ayúdame a escribir y mejorar un texto."><span class="suggestion-icon">✎</span><span><strong>Crear y comunicar</strong>Redacta, revisa y transforma tus textos.</span></button>
+        <button class="suggestion" type="button" data-prompt="Analiza este problema y propón varias soluciones."><span class="suggestion-icon">⌕</span><span><strong>Resolver un desafío</strong>Analiza opciones, riesgos y posibles soluciones.</span></button>
       </div>
     </div>
     <div id="messages" aria-live="polite"></div>
   </section>
   <section class="composer-wrap">
     <form id="composer" class="composer">
-      <textarea id="prompt" rows="1" maxlength="8000" placeholder="Pregunta lo que quieras…" aria-label="Mensaje" disabled></textarea>
+      <textarea id="prompt" rows="1" maxlength="8000" placeholder="Escribe tu mensaje para IAOGPT…" aria-label="Mensaje" disabled></textarea>
       <div class="composer-bottom">
-        <div class="composer-tools">
-          <button class="tool-button" id="clear" type="button">＋ Nueva conversación</button>
-        </div>
+        <div class="composer-tools"><button class="tool-button" id="clear" type="button">＋ Nueva conversación</button></div>
         <button class="send-button" id="send" type="submit" aria-label="Enviar mensaje" disabled>↑</button>
       </div>
     </form>
+    <p class="footer-note">IAOGPT puede cometer errores. Verifica la información importante.<br>La participación en la federación es voluntaria y requiere consentimiento explícito.</p>
+    <div id="status" aria-live="polite"></div>
   </section>
 </main>
 </div>
