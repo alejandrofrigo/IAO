@@ -53,6 +53,8 @@ def test_native_adapter_registry_performs_real_authenticated_exchange():
         assert result["authenticated"] is True
         assert result["member"] is False
         assert result["application_message_sent"] is False
+        assert result["accreditation"]["level"] == "TRANSPORT_AUTHENTICATED"
+        assert result["accreditation"]["granted_capabilities"] == []
         assert adapter.closed == 1
     trio.run(scenario)
 
