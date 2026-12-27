@@ -233,7 +233,8 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
     from tools.iao_federation_agent import load_nodes
 
     enrolled = pending = failed = 0
-    discovered_attempted = discovered_enrolled = discovered_failed = 0\n    discovered_adapter_pending = 0
+    discovered_attempted = discovered_enrolled = discovered_failed = 0
+    discovered_adapter_pending = 0
     peers = getattr(fed_node, "peers", {})
     try:
         cfg = load_nodes()
