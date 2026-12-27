@@ -21,7 +21,7 @@ class FakeAdapter:
             raise OSError("dial failed")
         return {"endpoint": endpoint}
 
-    async def authenticate(self, channel, *, expected_peer_id):
+    async def authenticate(self, channel, *, expected_peer_id, local_membership_consent=False):
         return {
             "authenticated": self.succeeds,
             "key_binding_verified": self.succeeds,
@@ -107,7 +107,7 @@ def test_untrusted_or_mismatched_identity_is_never_reported_as_connected():
     trio.run(scenario)
 
 
-def test_no_transport_is_attempted_without_local_consent():
+def test_transport_negotiation_is_allowed_without_membership_consent():
     async def scenario():
         registry = PeerTransportRegistry()
         adapter = FakeAdapter()
@@ -121,6 +121,10 @@ def test_no_transport_is_attempted_without_local_consent():
             message={"type": "interop.hello"},
             local_consent=False,
         )
-        assert result["status"] == "BLOCKED_LOCAL_CONSENT_REQUIRED"
-        assert adapter.closed == 0
+        assert result["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"
+        assert result["authenticated"] is True
+        assert result["member"] is False
+        assert result["local_membership_consent"] is False
+        assert result["negotiation_allowed_without_membership_consent"] is True
+        assert adapter.closed == 1
     trio.run(scenario)
