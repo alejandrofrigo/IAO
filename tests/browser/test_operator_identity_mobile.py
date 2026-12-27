@@ -120,7 +120,7 @@ def test_mobile_chromium_bootstrap_login_and_read_only_device_binding() -> None:
                       };
                     })();"""
                 )
-                page.goto(web_origin, wait_until="networkidle")
+                page.goto(web_origin + "/operator-console.html", wait_until="networkidle")
 
                 page.get_by_role("button", name="Entrar como visitante").click()
                 page.get_by_text(
