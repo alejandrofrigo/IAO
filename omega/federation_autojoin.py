@@ -277,6 +277,91 @@ def _discovered_candidates(state_dir: Path) -> list[dict]:
     return _select_candidate_batch(selected, state_dir)
 
 
+def _persist_transport_accreditation(state_dir: Path, peer_key: str, record: dict) -> None:
+    """Persist the latest progressive transport evidence without granting membership."""
+    path = state_dir / "peer-accreditation" / "records.json"
+    if path.is_symlink():
+        raise ValueError("PEER_ACCREDITATION_LEDGER_SYMLINK_REFUSED")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    records = {}
+    if path.is_file():
+        if path.stat().st_size > 4 * 1024 * 1024:
+            raise ValueError("PEER_ACCREDITATION_LEDGER_TOO_LARGE")
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and isinstance(loaded.get("peers"), dict):
+                records = loaded["peers"]
+        except (OSError, ValueError):
+            records = {}
+    records[peer_key[:512]] = record
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps({
+        "schema": "IAOGPT_PEER_ACCREDITATION_LEDGER_V1",
+        "peers": records,
+    }, sort_keys=True), encoding="utf-8")
+    temporary.replace(path)
+
+
+def _negotiate_discovered_transports(fed_node, candidate: dict, state_dir: Path) -> dict:
+    """Feed every candidate endpoint into the shared local adapter registry."""
+    from omega.universal_peer_interop import communicate_with_peer
+
+    registry = getattr(fed_node, "peer_transport_registry", None)
+    peer_key = str(candidate.get("discovery_peer_id") or candidate.get("id") or candidate.get("origin") or "unknown")
+    endpoints = candidate.get("endpoints", [])
+    if not isinstance(endpoints, list):
+        endpoints = []
+    # Discovery adapters may already have resolved transport-native handles
+    # (for example a libp2p PeerId + peer handle) into endpoint descriptors.
+    normalized = [item for item in endpoints if isinstance(item, dict)]
+    if isinstance(registry, object) and registry is not None and normalized:
+        result = trio.run if False else None
+        # run_cycle is synchronous; use Trio's public runner for the async dialer.
+        import trio
+        result = trio.run(
+            communicate_with_peer,
+            {"peer_id": candidate.get("discovery_peer_id") or candidate.get("id"),
+             "endpoints": normalized},
+            registry=registry,
+            message={"type": "interop.hello", "schema": "IAOGPT_OPEN_PEER_NEGOTIATION_V1"},
+            local_consent=False,
+            max_attempts=32,
+        )
+        accreditation = result.get("accreditation", {
+            "schema": "IAOGPT_PEER_ACCREDITATION_V1",
+            "level": "DISCOVERED" if result.get("authenticated") is not True else "TRANSPORT_AUTHENTICATED",
+            "member": False,
+        })
+        record = {
+            "peer_id": peer_key,
+            "discovery_status": "DISCOVERED",
+            "transport_status": result.get("status"),
+            "authenticated": result.get("authenticated") is True,
+            "member": False,
+            "accreditation": accreditation,
+            "transport_results": result.get("results", []),
+        }
+    else:
+        record = {
+            "peer_id": peer_key,
+            "discovery_status": "DISCOVERED",
+            "transport_status": "ADAPTER_PENDING",
+            "authenticated": False,
+            "member": False,
+            "accreditation": {
+                "schema": "IAOGPT_PEER_ACCREDITATION_V1",
+                "level": "DISCOVERED",
+                "member": False,
+                "protocol_negotiated": False,
+            },
+            "transport_results": [],
+            "pending_endpoints": len(normalized),
+            "pending_multiaddrs": len(candidate.get("multiaddrs", [])),
+        }
+    _persist_transport_accreditation(Path(state_dir), peer_key, record)
+    return record
+
+
 def run_cycle(fed_node, state_dir: Path) -> dict:
     """Process pinned policy peers and independently discovered consented peers."""
     from tools.iao_federation_agent import load_nodes
@@ -284,6 +369,8 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
     enrolled = pending = failed = 0
     discovered_attempted = discovered_enrolled = discovered_failed = 0
     discovered_adapter_pending = 0
+    discovered_transport_attempted = 0
+    discovered_transport_authenticated = 0
     peers = getattr(fed_node, "peers", {})
     try:
         cfg = load_nodes()
@@ -331,6 +418,18 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
         for candidate in candidates:
             peer_id = candidate.get("id")
             origin = candidate.get("origin")
+            try:
+                transport_record = _negotiate_discovered_transports(
+                    fed_node, candidate, Path(state_dir),
+                )
+                if transport_record.get("transport_status") != "ADAPTER_PENDING":
+                    discovered_transport_attempted += 1
+                if transport_record.get("authenticated") is True:
+                    discovered_transport_authenticated += 1
+            except Exception as exc:
+                _record(state_dir, "AUTOJOIN_DISCOVERED_TRANSPORT_NEGOTIATION_FAILED",
+                        peer_id=str(candidate.get("discovery_peer_id") or peer_id or "unknown")[:128],
+                        reason=type(exc).__name__)
             if not origin:
                 discovered_adapter_pending += 1
                 _record(
@@ -385,6 +484,8 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
         "discovered_enrolled": discovered_enrolled,
         "discovered_failed": discovered_failed,
         "discovered_adapter_pending": discovered_adapter_pending,
+        "discovered_transport_attempted": discovered_transport_attempted,
+        "discovered_transport_authenticated": discovered_transport_authenticated,
         "automatic_discovery_admission": enabled,
     }
     _record(state_dir, "AUTOJOIN_CYCLE_COMPLETED", **result)
