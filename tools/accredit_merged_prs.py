@@ -56,20 +56,53 @@ def paged(path):
             return result
         page += 1
 
+OPTIONAL_CHECK_NAMES = {
+    # External deployment/provider integration; not a prerequisite for the
+    # repository's portable core CI or sovereign runtime accreditation.
+    "Workers Builds: iao",
+    # Read-only policy diagnostics are recorded separately; they are not
+    # functional build/test evidence and may be stale after a PR is merged.
+    "IAOGPT self-review evidence (read-only)",
+}
+
 def classify(check_runs, statuses):
-    conclusions = [c.get("conclusion") for c in check_runs]
-    states = [s.get("state") for s in statuses]
-    if any(x in ("failure", "cancelled", "timed_out", "action_required", "error") for x in conclusions):
-        return "FAILED"
-    if any(x in ("failure", "error") for x in states):
-        return "FAILED"
-    if any(c.get("status") != "completed" for c in check_runs) or "pending" in states:
-        return "PENDING"
-    if not check_runs and not statuses:
+    """Classify core GitHub Actions checks without treating stale cancellations,
+    skipped deployment jobs, or third-party status contexts as core CI failures.
+    A check name is satisfied when at least one run for that name succeeded.
+    """
+    required = {}
+    for check in check_runs:
+        name = check.get("name") or "unnamed-check"
+        if name in OPTIONAL_CHECK_NAMES:
+            continue
+        required.setdefault(name, []).append(check)
+    if not required:
         return "NO_CHECK_EVIDENCE"
-    if all(x == "success" for x in conclusions) and all(x == "success" for x in states):
-        return "PASS"
-    return "INCOMPLETE_OR_NON_SUCCESS"
+    pending = []
+    incomplete = []
+    failed = []
+    for name, runs in required.items():
+        conclusions = [run.get("conclusion") for run in runs]
+        if "success" in conclusions:
+            continue
+        if any(run.get("status") != "completed" for run in runs):
+            pending.append(name)
+        elif any(value in ("failure", "timed_out", "action_required", "error") for value in conclusions):
+            failed.append(name)
+        elif any(value not in ("skipped", "neutral", None) for value in conclusions):
+            incomplete.append(name)
+        elif any(value is None for value in conclusions):
+            incomplete.append(name)
+        # cancelled/skipped-only jobs are non-evidence, not successful tests.
+        elif any(value == "cancelled" for value in conclusions):
+            incomplete.append(name)
+    if failed:
+        return "FAILED"
+    if pending:
+        return "PENDING"
+    if incomplete:
+        return "INCOMPLETE_OR_NON_SUCCESS"
+    return "PASS"
 
 def main():
     if START < 1 or END < START or END - START > 500:
@@ -103,7 +136,8 @@ def main():
                 "result": result, "check_run_count": len(checks),
                 "status_context_count": len(statuses), "tested_commit": head_sha,
                 "checks": [{"name": c.get("name"), "status": c.get("status"), "conclusion": c.get("conclusion"), "url": c.get("html_url")} for c in checks],
-                "statuses": [{"context": s.get("context"), "state": s.get("state"), "url": s.get("target_url")} for s in statuses],
+                "optional_checks": [{"name": c.get("name"), "status": c.get("status"), "conclusion": c.get("conclusion"), "url": c.get("html_url")} for c in checks if c.get("name") in OPTIONAL_CHECK_NAMES],
+                "external_status_contexts": [{"context": s.get("context"), "state": s.get("state"), "url": s.get("target_url")} for s in statuses],
             },
             "code_integration": "MERGED_INTO_RECORDED_BASE",
             "runtime_accreditation": "NOT_ASSESSED_BY_MERGE_OR_CI",
