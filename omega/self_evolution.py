@@ -29,11 +29,11 @@ READ_ONLY_ACTIONS = frozenset({
     "android_recovery", "identity_security", "resource_efficiency", "repair_proposal",
     "distributed_storage", "distributed_compute", "peer_discovery", "transport_failover",
     "capability_federation", "privacy_preserving", "dht_republication", "android_sync",
-    "zero_central_dependency", "peer_recovery_check", "github_auto_merge_scan",
+    "zero_central_dependency", "peer_recovery_check",
 })
 # These patches are written only to a quarantined workspace, never deployed.
 STAGING_ACTIONS = frozenset({"stage_code_repair", "validate_code_repair", "rollback_code_repair", "run_isolated_repair_tests", "peer_promotion_check"})
-MUTATING_ACTIONS = frozenset({"recover_component", "optimize_runtime"})
+MUTATING_ACTIONS = frozenset({"recover_component", "optimize_runtime", "github_auto_merge_scan"})
 ALLOWED_ACTIONS = READ_ONLY_ACTIONS | STAGING_ACTIONS | MUTATING_ACTIONS
 
 Observer = Callable[[], Mapping[str, object]]
