@@ -69,3 +69,21 @@ def test_neutral_only_required_check_is_incomplete():
         [{"name": "required", "status": "completed", "conclusion": "neutral"}],
         [],
     ) == "INCOMPLETE_OR_NON_SUCCESS"
+
+def test_skipped_only_required_check_is_incomplete_not_pass():
+    assert classify(
+        [{"name": "required", "status": "completed", "conclusion": "skipped"}],
+        [],
+    ) == "INCOMPLETE_OR_NON_SUCCESS"
+
+
+def test_optional_deployment_and_publish_jobs_are_not_core_ci_gates():
+    assert classify(
+        [
+            {"name": "Python 3.12", "status": "completed", "conclusion": "success"},
+            {"name": "deploy", "status": "completed", "conclusion": "skipped"},
+            {"name": "publish", "status": "completed", "conclusion": "skipped"},
+            {"name": "Build and publish production OCI images", "status": "completed", "conclusion": "skipped"},
+        ],
+        [],
+    ) == "PASS"
