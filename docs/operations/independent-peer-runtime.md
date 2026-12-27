@@ -136,3 +136,42 @@ Independent operators can volunteer through the public [IAOGPT peer-operator inv
 The latest portable package is published at [the immutable peer release](https://github.com/alejandrofrigo/IAO/releases/latest). Verify its SHA-256 and GitHub/Sigstore build provenance before installation. The release is a distribution artifact, not a running peer.
 
 The latest inspected public-DHT observation found 153 routing candidates and 31 authenticated libp2p transport connections, but recorded zero IAOGPT admissions, zero application messages, zero granted capabilities, and zero persisted peer connections. These generic DHT peers remain untrusted candidates until each side signs and completes the bilateral IAOGPT admission exchange. See [the discovery run](https://github.com/alejandrofrigo/IAO/actions/runs/52124695811) and its public evidence artifact.
+
+
+## Progressive external-peer accreditation
+
+IAOGPT evaluates every discovered external peer through progressive evidence
+levels rather than a single all-or-nothing protocol-compatibility gate:
+
+1. DISCOVERED — a public discovery source announced the peer.
+2. REACHABLE — an installed transport adapter completed a connection.
+3. TRANSPORT_AUTHENTICATED — the transport identity and its public-key binding
+   were verified.
+4. PROTOCOL_NEGOTIATED — a locally installed adapter completed a bounded,
+   non-sensitive protocol negotiation. Exact IAOGPT wire compatibility is not
+   required when a safe adapter exists.
+5. BASIC_MEMBER — both peers signed scoped consent, a fresh challenge was
+   verified, and the membership lease was persisted.
+6. SIGNED_MESSAGE_VERIFIED — a real signed application message was verified.
+7. DURABLE_REPLICA_VERIFIED — a durable replica and its signed receipt were
+   verified.
+8. SOURCE_LOSS_RECOVERY_VERIFIED — recovery was completed and verified after
+   loss of the original source.
+
+The evaluator consumes facts emitted by the corresponding verifiers; it does
+not turn a discovery record, transport connection, protocol banner, or remote
+claim into cryptographic proof. Missing evidence leaves the peer at the
+highest contiguous level actually established. A later-stage claim cannot skip
+bilateral consent or membership persistence.
+
+Transport and wire-format adapters are local, bounded, and failure-isolated.
+IAOGPT tries every registered adapter that supports an advertised endpoint,
+with bounded attempts and timeouts. Unknown transports remain visible as
+candidates and can be retried when a compatible local adapter is added. Remote
+peers never supply executable adapters or code.
+
+Membership and capabilities are separate. A BASIC member receives no implied
+storage, compute, private-data, relay, or execution rights. Each capability is
+granted only from the intersection of the remote signed offer, local signed
+offer, and local allowlist. Accreditation can therefore recognize useful
+external peers incrementally without overstating what they have proved.
