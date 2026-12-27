@@ -66,8 +66,6 @@ from omega.universal_peer_interop import (
     PeerTransportRegistry, register_all_peer_transport_adapters,
     communicate_with_peer,
 )  # noqa: E402
-from omega.native_peer_transports import register_native_peer_transports  # noqa: E402
-from omega.advanced_peer_transports import register_advanced_peer_transports  # noqa: E402
 from omega.libp2p_nat_traversal import configure_nat_traversal  # noqa: E402
 from omega.onion_discovery import (  # noqa: E402
     build_onion_peer_multiaddr, build_peer_record_listen_addresses,
