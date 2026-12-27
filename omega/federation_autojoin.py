@@ -280,7 +280,17 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
                     reason=type(exc).__name__)
         for candidate in candidates:
             peer_id = candidate.get("id")
-            origin = candidate["origin"]
+            origin = candidate.get("origin")
+            if not origin:
+                discovered_adapter_pending += 1
+                _record(
+                    state_dir, "AUTOJOIN_DISCOVERED_PEER_ADAPTER_PENDING",
+                    peer_id=candidate.get("discovery_peer_id", "unidentified"),
+                    endpoints=len(candidate.get("endpoints", [])),
+                    multiaddrs=len(candidate.get("multiaddrs", [])),
+                    reason="NO_HTTP_FEDERATION_ENDPOINT_OR_LOCAL_TRANSPORT_ADAPTER",
+                )
+                continue
             if (peer_id == getattr(fed_node, "node_id", None)
                     or (peer_id is not None and peer_id in peers)
                     or any(
