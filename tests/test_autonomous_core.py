@@ -65,3 +65,53 @@ def test_stale_worker_cannot_overwrite_recovered_task(tmp_path):
     assert result["id"] == task["id"]
     assert result["status"] == "QUEUED"
     assert result.get("result") is None
+
+
+def test_peer_discovery_research_is_read_only_and_requires_explicit_opt_in(tmp_path, monkeypatch):
+    import json
+    import omega.adapters.model as model
+
+    monkeypatch.setenv("IAO_OPENAI_AUTONOMOUS_PEER_RESEARCH", "true")
+    monkeypatch.setenv("OPENAI_ENABLE_WEB_SEARCH", "true")
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        seen.append((url, json.loads(body)))
+        return 200, json.dumps({"output_text": "Candidate: example peer; source: https://example.org"}).encode()
+
+    adapter = model.OpenAIResponsesAdapter(
+        "gpt-4.1-mini", "TESTKEY-IAO-NOT-REAL", enable_web_search=True,
+        transport=transport,
+    )
+    monkeypatch.setattr(model, "adapter_from_env", lambda _env: adapter)
+    core = AutonomousCore(tmp_path)
+    task = core.submit("peer_discovery_research", {"query": "public libp2p peers"})
+    result = core.run_one()
+    assert result["id"] == task["id"]
+    assert result["status"] == "COMPLETED"
+    assert result["result"]["classification"] == "UNTRUSTED_READ_ONLY_RESEARCH"
+    assert result["result"]["peer_admission_performed"] is False
+    assert result["result"]["network_dials_performed"] is False
+    assert result["result"]["federation_policy_changed"] is False
+    assert seen[0][0] == "https://api.openai.com/v1/responses"
+    assert seen[0][1]["tools"] == [{"type": "web_search"}]
+    assert seen[0][1]["store"] is False
+
+
+def test_peer_discovery_research_is_blocked_without_explicit_opt_in(tmp_path, monkeypatch):
+    monkeypatch.delenv("IAO_OPENAI_AUTONOMOUS_PEER_RESEARCH", raising=False)
+    core = AutonomousCore(tmp_path)
+    core.submit("peer_discovery_research", {"query": "independent peers"})
+    result = core.run_one()
+    assert result["status"] == "FAILED"
+    assert result["result"]["message"] == "OPENAI_AUTONOMOUS_PEER_RESEARCH_NOT_ENABLED"
+
+
+def test_peer_discovery_research_rejects_unbounded_queries(tmp_path):
+    core = AutonomousCore(tmp_path)
+    try:
+        core.submit("peer_discovery_research", {"query": "x" * 501})
+    except Exception as exc:
+        assert "INVALID_PEER_RESEARCH_QUERY" in str(exc)
+    else:
+        raise AssertionError("unbounded research query accepted")

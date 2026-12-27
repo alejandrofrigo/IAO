@@ -37,3 +37,32 @@ El adaptador es opcional. Los adaptadores existentes (OpenAI Chat Completions,
 Anthropic, Gemini, Groq, DeepSeek y Ollama) permanecen disponibles. Sin clave y
 selección explícita, el proveedor sigue desactivado. La federación no debe depender
 de este adaptador para descubrir, admitir, replicar o recuperarse de peers.
+
+## Integración con el motor autónomo
+
+El núcleo autónomo ofrece la tarea de solo lectura `peer_discovery_research`.
+Su ejecución requiere explícitamente:
+
+- `MODEL_ADAPTER=openai-responses`
+- `OPENAI_API_KEY`
+- `OPENAI_ENABLE_WEB_SEARCH=true`
+- `IAO_OPENAI_AUTONOMOUS_PEER_RESEARCH=true`
+
+La tarea devuelve investigación no confiable para revisión y planificación. No
+puede marcar candidatos como miembros, abrir conexiones P2P, firmar consentimientos,
+cambiar políticas, ejecutar código ni iniciar replicación.
+
+Para programarla periódicamente, añadir además
+`IAO_OPENAI_PEER_RESEARCH_INTERVAL_SECONDS` con un mínimo de 3600 segundos.
+Sin esa variable no se agenda ninguna llamada periódica. Las llamadas pueden
+generar costes de API y búsqueda; el operador debe habilitarlas en el gestor de
+secretos y aceptar el consumo correspondiente.
+
+## Descubrimiento P2P independiente
+
+El ciclo público existente `.github/workflows/p2p-public-discovery-evidence.yml`
+conserva su ejecución programada horaria contra la DHT pública de libp2p y su
+evidencia de transporte. La integración de OpenAI no lo reemplaza ni lo bloquea.
+Los resultados web sirven únicamente como fuentes/candidatos adicionales; la
+admisión continúa dependiendo del protocolo P2P, verificación criptográfica y
+consentimiento independiente.

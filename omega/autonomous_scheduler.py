@@ -32,6 +32,20 @@ def load_schedule_intervals(environ=None):
         if value < 60:
             raise ValueError("INVALID_SCHEDULE_INTERVAL:" + variable)
         result[kind] = value
+    research_enabled = (
+        source.get("IAO_OPENAI_AUTONOMOUS_PEER_RESEARCH", "").strip().lower() in {"1", "true", "yes"}
+        and source.get("OPENAI_ENABLE_WEB_SEARCH", "").strip().lower() in {"1", "true", "yes"}
+        and bool(source.get("OPENAI_API_KEY") or source.get("MODEL_API_KEY"))
+    )
+    if research_enabled and source.get("IAO_OPENAI_PEER_RESEARCH_INTERVAL_SECONDS"):
+        variable = "IAO_OPENAI_PEER_RESEARCH_INTERVAL_SECONDS"
+        try:
+            interval = int(source[variable])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("INVALID_SCHEDULE_INTERVAL:" + variable) from exc
+        if interval < 3600:
+            raise ValueError("INVALID_SCHEDULE_INTERVAL:" + variable)
+        result["peer_discovery_research"] = interval
     return result
 
 
@@ -53,7 +67,7 @@ def schedule_due_tasks(core, now=None, intervals=None):
     if not isinstance(selected, dict) or not selected:
         raise ValueError("INVALID_SCHEDULE_INTERVALS")
     for kind, seconds in selected.items():
-        if kind not in SCHEDULE_INTERVALS:
+        if kind not in SCHEDULE_INTERVALS and kind != "peer_discovery_research":
             raise ValueError("UNSUPPORTED_SCHEDULED_TASK")
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds < 60:
             raise ValueError("INVALID_SCHEDULE_INTERVAL")
