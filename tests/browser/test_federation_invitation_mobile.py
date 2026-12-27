@@ -70,7 +70,7 @@ def test_mobile_chat_menu_exposes_new_chat_and_history(web_origin):
         assert menu.is_visible()
         menu.click()
         assert page.locator("#sidebar").evaluate("(el) => el.classList.contains('open')")
-        assert page.get_by_role("button", name="＋  Nuevo chat").is_visible()
+        assert page.locator("#new-chat").is_visible()
         assert page.get_by_role("navigation", name="Historial").is_visible()
         page.get_by_role("button", name="Cerrar menú").click()
         assert not page.locator("#sidebar").evaluate("(el) => el.classList.contains('open')")
