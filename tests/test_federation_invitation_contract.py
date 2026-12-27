@@ -51,6 +51,10 @@ def test_federation_identity_uses_non_exportable_ed25519_private_key():
     assert 'crypto.subtle.exportKey("raw",pair.publicKey)' in CHAT_JS
 
 
-def test_service_worker_keeps_legacy_invitation_assets_out_of_the_single_chat_contract():
+def test_service_worker_caches_the_single_chat_shell_without_legacy_invitation_pages():
     source = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
+    assert "iaogpt-chat-shell-v2" in source
     assert '"./iaogpt-gpt.html"' in source
+    assert '"./iaogpt-gpt.js"' in source
+    assert "federation-invitation.html" not in source
+    assert "local-chat.html" not in source
