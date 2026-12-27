@@ -1,6 +1,8 @@
 name: IAOGPT merged PR accreditation
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
   schedule:
