@@ -20,7 +20,11 @@ def test_mcp_initialize_and_tools_list():
             "jsonrpc": "2.0",
             "id": 1,
             "method": "initialize",
-            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}},
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            },
         },
     )
     assert initialized.status_code == 200
@@ -37,7 +41,12 @@ def test_mcp_initialize_and_tools_list():
 def test_mcp_tool_call_is_read_only_and_does_not_claim_readiness():
     response = _client().post(
         "/mcp",
-        json={"jsonrpc": "2.0", "id": "call-1", "method": "tools/call", "params": {"name": "iao.health.live", "arguments": {}}},
+        json={
+            "jsonrpc": "2.0",
+            "id": "call-1",
+            "method": "tools/call",
+            "params": {"name": "iao.health.live", "arguments": {}},
+        },
     )
     result = response.json()["result"]
     payload = json.loads(result["content"][0]["text"])
@@ -53,13 +62,23 @@ def test_mcp_rejects_unknown_tools_and_invalid_arguments():
     client = _client()
     unknown = client.post(
         "/mcp",
-        json={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "shell.exec", "arguments": {}}},
+        json={
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "shell.exec", "arguments": {}},
+        },
     )
     assert unknown.json()["error"]["code"] == -32602
 
     invalid = client.post(
         "/mcp",
-        json={"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "iao.health.live", "arguments": {"command": "id"}}},
+        json={
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "iao.health.live", "arguments": {"command": "id"}},
+        },
     )
     assert invalid.json()["error"]["code"] == -32602
 
