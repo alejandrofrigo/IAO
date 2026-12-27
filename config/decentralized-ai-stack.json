@@ -135,11 +135,15 @@
     {
       "id": "mcp_tool_interoperability",
       "layer": "agent_to_tool_interop",
-      "maturity": "optional_candidate",
+      "maturity": "partial_in_code",
       "core_required": false,
       "centralized_dependency_required": false,
       "live_external_verified": false,
-      "evidence": []
+      "evidence": [
+        "omega/mcp_server.py",
+        "apps/api/main.py",
+        "tests/test_mcp_server.py"
+      ]
     },
     {
       "id": "w3c_did_verifiable_credentials",
