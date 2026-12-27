@@ -16,8 +16,8 @@ Corte: 2026-12-27. Este documento distingue componentes reutilizables de compati
 
 ## Totales
 
-- 5 de 7: **parciales en código**, con componentes locales relacionados.
-- 2 de 7: **sin integración identificada** (MCP y aprendizaje federado).
+- 6 de 7: **parciales en código**, con componentes locales relacionados.
+- 1 de 7: **sin integración identificada** (aprendizaje federado).
 - 0 de 7: acreditadas como implementaciones completas de sus estándares.
 - 0 de 7: acreditadas en funcionamiento con operadores externos independientes.
 
