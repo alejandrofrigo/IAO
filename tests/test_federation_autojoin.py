@@ -250,6 +250,28 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
             sum(item.get("source") == "openai_official_seed" for item in result), 2
         )
 
+
+
+    def test_large_discovery_sets_rotate_bounded_batches_without_starvation(self):
+        from omega.federation_autojoin import _select_candidate_batch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidates = [
+                {"id": f"{index:016x}", "origin": f"https://peer-{index}.example.test"}
+                for index in range(130)
+            ]
+            first = _select_candidate_batch(candidates, root)
+            second = _select_candidate_batch(candidates, root)
+
+        self.assertEqual(len(first), 128)
+        self.assertEqual(len(second), 128)
+        self.assertEqual(len({item["id"] for item in first}), 128)
+        self.assertEqual(
+            {item["id"] for item in first + second},
+            {item["id"] for item in candidates},
+        )
+
     def test_discovered_admission_can_be_disabled_by_local_operator(self):
         node = FakeNode()
         with tempfile.TemporaryDirectory() as directory:
