@@ -164,9 +164,9 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
                        })):
                 result = run_cycle(node, root)
 
-        self.assertEqual(result["discovered_attempted"], 1)
+        self.assertEqual(result["discovered_attempted"], 3)
         self.assertEqual(result["discovered_enrolled"], 1)
-        self.assertEqual(result["discovered_failed"], 0)
+        self.assertEqual(result["discovered_failed"], 2)
         self.assertEqual(node.grants_seen, [])
         self.assertEqual(node.peers["0123456789abcdef"]["granted_capabilities"], [])
 
@@ -196,7 +196,7 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
                        return_value=(200, publication)):
                 result = run_cycle(node, root)
         self.assertEqual(result["discovered_enrolled"], 0)
-        self.assertEqual(result["discovered_failed"], 1)
+        self.assertEqual(result["discovered_failed"], 3)
         self.assertNotIn("0123456789abcdef", node.peers)
 
     def test_discovery_registry_filters_incompatible_and_malformed_candidates(self):
@@ -225,7 +225,8 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
                 },
             }), encoding="utf-8")
             result = _discovered_candidates(root)
-        self.assertEqual([item["id"] for item in result], ["0123456789abcdef"])
+        self.assertEqual([item["id"] for item in result if item.get("id")], ["0123456789abcdef"])
+        self.assertEqual(sum(item.get("source") == "openai_official_seed" for item in result), 2)
 
     def test_discovered_admission_can_be_disabled_by_local_operator(self):
         node = FakeNode()
@@ -242,6 +243,80 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
         self.assertEqual(_origin({"origin": onion}), onion)
         with self.assertRaisesRegex(ValueError, "NODE_ORIGIN_INVALID"):
             _origin({"origin": "http://peer.example.test"})
+
+
+class OpenAIFirstPeerSeedTests(unittest.TestCase):
+    def test_official_openai_origins_are_untrusted_auto_join_seeds(self):
+        from omega.federation_autojoin import OPENAI_FEDERATION_SEED_ORIGINS
+
+        with tempfile.TemporaryDirectory() as directory:
+            candidates = _discovered_candidates(Path(directory))
+        seeds = [item for item in candidates if item.get("source") == "openai_official_seed"]
+        self.assertEqual({item["origin"] for item in seeds}, set(OPENAI_FEDERATION_SEED_ORIGINS))
+        self.assertTrue(all(item["id"] is None for item in seeds))
+        self.assertTrue(all(item["auto_grants"] == [] for item in seeds))
+
+    def test_openai_seed_is_enrolled_only_after_signed_consent_and_nonce_proof(self):
+        from omega.federation_autojoin import OPENAI_FEDERATION_SEED_ORIGINS
+
+        node = FakeNode()
+        publication = {
+            "signature_ok": True, "consent": True,
+            "node_id": "0123456789abcdef",
+            "endpoint": "https://openai.com/fed/v1/message",
+            "capabilities": [],
+        }
+
+        def get_publication(url, **_kwargs):
+            if url == "https://openai.com/.well-known/iao-federation.json":
+                return 200, publication
+            return 404, {"error": "NOT_FOUND"}
+
+        def post_challenge(_url, challenge, **_kwargs):
+            return 200, {"nonce": challenge["nonce"]}
+
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch("tools.iao_federation_agent.load_nodes",
+                      return_value={"status": "VALID", "nodes": []}),
+                patch("omega.federation_transport.get_public_federation_json",
+                      side_effect=get_publication),
+                patch("omega.federation_transport.post_public_federation_handshake",
+                      side_effect=post_challenge),
+            ):
+                result = run_cycle(node, Path(directory))
+
+        self.assertEqual(result["discovered_attempted"], len(OPENAI_FEDERATION_SEED_ORIGINS))
+        self.assertEqual(result["discovered_enrolled"], 1)
+        self.assertEqual(result["discovered_failed"], len(OPENAI_FEDERATION_SEED_ORIGINS) - 1)
+        self.assertEqual(node.peers["0123456789abcdef"]["granted_capabilities"], [])
+
+    def test_openai_seed_without_signed_consent_is_never_enrolled(self):
+        node = FakeNode()
+        publication = {
+            "signature_ok": True, "consent": False,
+            "node_id": "0123456789abcdef",
+            "endpoint": "https://openai.com/fed/v1/message",
+            "capabilities": [],
+        }
+
+        def get_publication(url, **_kwargs):
+            if url == "https://openai.com/.well-known/iao-federation.json":
+                return 200, publication
+            return 404, {"error": "NOT_FOUND"}
+
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch("tools.iao_federation_agent.load_nodes",
+                      return_value={"status": "VALID", "nodes": []}),
+                patch("omega.federation_transport.get_public_federation_json",
+                      side_effect=get_publication),
+            ):
+                result = run_cycle(node, Path(directory))
+
+        self.assertEqual(result["discovered_enrolled"], 0)
+        self.assertEqual(result["discovered_failed"], 2)
+        self.assertEqual(node.peers, {})
 
 
 if __name__ == "__main__":

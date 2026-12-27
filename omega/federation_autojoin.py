@@ -20,6 +20,9 @@ from urllib.parse import urlsplit
 INTERVAL_SECONDS = 300
 MAX_DISCOVERED_PER_CYCLE = 32
 MAX_REGISTRY_BYTES = 4 * 1024 * 1024
+# Official OpenAI origins are probed only for the public, signed federation
+# publication. No API key, model request, or hosted tool call is involved.
+OPENAI_FEDERATION_SEED_ORIGINS = ("https://openai.com", "https://api.openai.com")
 _LOCK = threading.Lock()
 _STARTED = False
 
@@ -86,8 +89,14 @@ def _post_challenge(origin: str, challenge: dict, *, onion: bool, tor_only: bool
 def _verified_remote(fed_node, node: dict):
     origin = _origin(node)
     expected_id = node.get("id") or node.get("node_id") or node.get("peer_id")
-    if (not isinstance(expected_id, str) or len(expected_id) != 16
-            or any(ch not in "0123456789abcdef" for ch in expected_id)):
+    openai_seed = (
+        node.get("source") == "openai_official_seed"
+        and origin in OPENAI_FEDERATION_SEED_ORIGINS
+    )
+    if not openai_seed and (
+        not isinstance(expected_id, str) or len(expected_id) != 16
+        or any(ch not in "0123456789abcdef" for ch in expected_id)
+    ):
         raise ValueError("DISCOVERED_NODE_ID_INVALID")
 
     parsed = urlsplit(origin)
@@ -114,14 +123,18 @@ def _verified_remote(fed_node, node: dict):
         raise ValueError("PUBLICATION_SIGNATURE_INVALID")
     if publication.get("consent") is not True:
         raise ValueError("REMOTE_OPERATOR_CONSENT_REQUIRED")
-    if publication.get("node_id") != expected_id:
+    published_id = publication.get("node_id")
+    if (not isinstance(published_id, str) or len(published_id) != 16
+            or any(ch not in "0123456789abcdef" for ch in published_id)):
+        raise ValueError("PUBLICATION_NODE_ID_INVALID")
+    if not openai_seed and published_id != expected_id:
         raise ValueError("DISCOVERY_IDENTITY_MISMATCH")
     if publication.get("endpoint") != origin + "/fed/v1/message":
         raise ValueError("PUBLIC_ENDPOINT_MISMATCH")
 
     challenge = {
         "v": 1, "protocol": "iao-federation",
-        "from": fed_node.node_id, "to": expected_id,
+        "from": fed_node.node_id, "to": published_id,
         "nonce": secrets.token_hex(32), "ts": float(fed_node.clock()),
     }
     status, proof = _post_challenge(
@@ -146,27 +159,38 @@ def _auto_admit(fed_node, node: dict, state_dir: Path) -> str:
 def _discovered_candidates(state_dir: Path) -> list[dict]:
     """Read bounded, untrusted discovery candidates; never treat registry data as trust."""
     path = state_dir / "external-network" / "registry.json"
-    if path.is_symlink() or not path.is_file():
-        return []
-    if path.stat().st_size > MAX_REGISTRY_BYTES:
-        raise ValueError("DISCOVERY_REGISTRY_TOO_LARGE")
-    document = json.loads(path.read_text(encoding="utf-8"))
-    candidates = document.get("candidates") if isinstance(document, dict) else None
-    if not isinstance(candidates, dict):
-        raise ValueError("DISCOVERY_REGISTRY_INVALID")
+    if path.is_symlink():
+        raise ValueError("DISCOVERY_REGISTRY_SYMLINK_REFUSED")
     selected = []
-    for candidate in candidates.values():
-        if not isinstance(candidate, dict) or candidate.get("protocol_compatible") is not True:
-            continue
-        node_id = candidate.get("node_id")
-        origin = candidate.get("origin")
-        if (not isinstance(node_id, str) or len(node_id) != 16
-                or any(ch not in "0123456789abcdef" for ch in node_id)
-                or not isinstance(origin, str)):
-            continue
-        selected.append({"id": node_id, "origin": origin, "auto_grants": []})
+    if path.is_file():
+        if path.stat().st_size > MAX_REGISTRY_BYTES:
+            raise ValueError("DISCOVERY_REGISTRY_TOO_LARGE")
+        document = json.loads(path.read_text(encoding="utf-8"))
+        candidates = document.get("candidates") if isinstance(document, dict) else None
+        if not isinstance(candidates, dict):
+            raise ValueError("DISCOVERY_REGISTRY_INVALID")
+        for candidate in candidates.values():
+            if not isinstance(candidate, dict) or candidate.get("protocol_compatible") is not True:
+                continue
+            node_id = candidate.get("node_id")
+            origin = candidate.get("origin")
+            if (not isinstance(node_id, str) or len(node_id) != 16
+                    or any(ch not in "0123456789abcdef" for ch in node_id)
+                    or not isinstance(origin, str)):
+                continue
+            selected.append({"id": node_id, "origin": origin, "auto_grants": []})
+    # OpenAI is a discovery seed, not a trusted peer. It is enrolled only if
+    # its own origin publishes explicit signed consent and answers the nonce
+    # challenge. The publication supplies its node ID; absence is a hard stop.
+    known_origins = {item["origin"] for item in selected}
+    for origin in OPENAI_FEDERATION_SEED_ORIGINS:
+        if origin not in known_origins:
+            selected.append({
+                "id": None, "origin": origin, "auto_grants": [],
+                "source": "openai_official_seed",
+            })
     # Stable ordering prevents discovery-source order from starving later peers.
-    selected.sort(key=lambda item: (item["id"], item["origin"]))
+    selected.sort(key=lambda item: (str(item.get("id") or ""), item["origin"]))
     return selected[:MAX_DISCOVERED_PER_CYCLE]
 
 
@@ -221,8 +245,16 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
             _record(state_dir, "AUTOJOIN_DISCOVERY_REGISTRY_REJECTED",
                     reason=type(exc).__name__)
         for candidate in candidates:
-            peer_id = candidate["id"]
-            if peer_id == getattr(fed_node, "node_id", None) or peer_id in peers:
+            peer_id = candidate.get("id")
+            origin = candidate["origin"]
+            if (peer_id == getattr(fed_node, "node_id", None)
+                    or (peer_id is not None and peer_id in peers)
+                    or any(
+                        isinstance(peer, dict)
+                        and peer.get("endpoint") == origin + "/fed/v1/message"
+                        and not peer.get("revoked", False)
+                        for peer in peers.values()
+                    )):
                 continue
             discovered_attempted += 1
             try:
@@ -244,7 +276,8 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
                 discovered_failed += 1
                 _record(
                     state_dir, "AUTOJOIN_DISCOVERED_PEER_QUARANTINED",
-                    peer_id=peer_id,
+                    peer_id=peer_id or "unidentified",
+                    origin=origin,
                     reason=getattr(exc, "code", type(exc).__name__)[:180],
                 )
 
