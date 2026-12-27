@@ -257,8 +257,20 @@ def evaluate_policy(pr, files):
             reasons.append(f"{path}: privileged pull_request_target trigger is forbidden")
         if re.search(r"(?m)^\s*(?:contents|pull-requests|actions|checks|id-token):\s*write\b", content):
             reasons.append(f"{path}: write permissions are forbidden by the current review policy")
-        if re.search(r"(?m)^\s*uses:\s*[^#\s]+@(?![0-9a-f]{40}(?:\s|$))", content):
-            reasons.append(f"{path}: actions must be pinned to full commit SHAs")
+        unpinned_actions = []
+        for line in content.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("- uses:"):
+                action_ref = stripped[len("- uses:"):].strip().split("#", 1)[0].strip()
+            elif stripped.startswith("uses:"):
+                action_ref = stripped[len("uses:"):].strip().split("#", 1)[0].strip()
+            else:
+                continue
+            action_sha = action_ref.rsplit("@", 1)[-1] if "@" in action_ref else ""
+            if len(action_sha) != 40 or any(ch not in "0123456789abcdef" for ch in action_sha.lower()):
+                unpinned_actions.append(action_ref)
+        if unpinned_actions:
+            reasons.append(f"{path}: actions must be pinned to full commit SHAs: " + ", ".join(unpinned_actions[:10]))
         if "timeout-minutes:" not in content:
             reasons.append(f"{path}: job timeout is required")
         if "actions/checkout@" in content and "persist-credentials: false" not in content:
