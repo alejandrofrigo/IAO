@@ -82,10 +82,10 @@ def test_retrospective_policy_checks_allowlisted_workflow_content(monkeypatch):
     pr = {"head": {"sha": "a" * 40}}
     files = [{"filename": ".github/workflows/merged-pr-accreditation.yml", "status": "modified"}]
     content = (
-        "on:\\n  pull_request:\\npermissions:\\n  contents: read\\n"
-        "jobs:\\n  audit:\\n    timeout-minutes: 5\\n    steps:\\n"
-        "      - uses: actions/checkout@" + "a" * 40 + "\\n"
-        "        with:\\n          persist-credentials: false\\n"
+        "on:\n  pull_request:\npermissions:\n  contents: read\n"
+        "jobs:\n  audit:\n    timeout-minutes: 5\n    steps:\n"
+        "      - uses: actions/checkout@" + "a" * 40 + "\n"
+        "        with:\n          persist-credentials: false\n"
     )
     payload = {"content": base64.b64encode(content.encode()).decode()}
     monkeypatch.setattr(audit, "api", lambda _path: payload)
@@ -97,7 +97,7 @@ def test_retrospective_policy_rejects_unpinned_workflow_actions(monkeypatch):
     import tools.accredit_merged_prs as audit
     pr = {"head": {"sha": "a" * 40}}
     files = [{"filename": ".github/workflows/merged-pr-accreditation.yml", "status": "modified"}]
-    content = "jobs:\\n  audit:\\n    timeout-minutes: 5\\n    steps:\\n      - uses: actions/checkout@v4\\n        with:\\n          persist-credentials: false\\n"
+    content = "jobs:\n  audit:\n    timeout-minutes: 5\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n"
     payload = {"content": base64.b64encode(content.encode()).decode()}
     monkeypatch.setattr(audit, "api", lambda _path: payload)
     result = evaluate_policy(pr, files)
@@ -109,7 +109,7 @@ def test_paged_object_collects_all_pages(monkeypatch):
     calls = []
     def fake_api(path):
         calls.append(path)
-        if "page=1" in path:
+        if path.endswith("page=1"):
             return {"total_count": 101, "check_runs": [{"id": n} for n in range(100)]}
         return {"total_count": 101, "check_runs": [{"id": 100}]}
     monkeypatch.setattr(audit, "api", fake_api)
