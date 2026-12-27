@@ -133,8 +133,17 @@ def _verified_remote(fed_node, node: dict):
     if (not isinstance(published_id, str) or len(published_id) != 16
             or any(ch not in "0123456789abcdef" for ch in published_id)):
         raise ValueError("PUBLICATION_NODE_ID_INVALID")
-    if not openai_seed and published_id != expected_id:
+    if expected_id is not None and published_id != expected_id:
         raise ValueError("DISCOVERY_IDENTITY_MISMATCH")
+    discovery_peer_id = node.get("discovery_peer_id")
+    if discovery_peer_id and expected_id is None:
+        # A transport-native PeerID is not an IAOGPT application node ID.
+        # Auto-admission is allowed only when the remote's signed publication
+        # explicitly binds that transport identity to its application key.
+        bindings = publication.get("transport_identities", [])
+        if (not isinstance(bindings, list)
+                or discovery_peer_id not in bindings):
+            raise ValueError("DISCOVERY_TRANSPORT_ID_UNBOUND")
     if publication.get("endpoint") != origin + "/fed/v1/message":
         raise ValueError("PUBLIC_ENDPOINT_MISMATCH")
 
