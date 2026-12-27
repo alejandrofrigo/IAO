@@ -1,4 +1,4 @@
-from tools.accredit_merged_prs import classify, summarize_self_review
+from tools.accredit_merged_prs import classify, evaluate_policy, summarize_self_review
 
 MERGED_AT = "2026-12-27T02:00:00Z"
 
@@ -59,3 +59,47 @@ def test_self_review_failure_is_recorded_separately_from_technical_ci():
 def test_self_review_success_is_not_misrepresented_as_approval():
     success = gh("IAOGPT self-review evidence (read-only)", "success")
     assert summarize_self_review([success], MERGED_AT)["status"] == "EVALUATION_COMPLETED_DECISION_REQUIRES_ARTIFACT"
+
+def test_retrospective_policy_blocks_unreviewed_workflow_changes():
+    pr = {"head": {"sha": "a" * 40}}
+    files = [{"filename": ".github/workflows/new-workflow.yml", "status": "added"}]
+    result = evaluate_policy(pr, files)
+    assert result["status"] == "BLOCKED"
+    assert "unreviewed workflow paths" in result["reasons"][0]
+
+def test_retrospective_policy_approves_ordinary_code_and_test_changes():
+    pr = {"head": {"sha": "a" * 40}}
+    files = [
+        {"filename": "omega/example.py", "status": "modified"},
+        {"filename": "tests/test_example.py", "status": "added"},
+    ]
+    result = evaluate_policy(pr, files)
+    assert result["status"] == "APPROVED_BY_RETROSPECTIVE_STATIC_POLICY"
+
+def test_retrospective_policy_checks_allowlisted_workflow_content(monkeypatch):
+    import base64
+    import tools.accredit_merged_prs as audit
+    pr = {"head": {"sha": "a" * 40}}
+    files = [{"filename": ".github/workflows/merged-pr-accreditation.yml", "status": "modified"}]
+    content = (
+        "on:\\n  pull_request:\\npermissions:\\n  contents: read\\n"
+        "jobs:\\n  audit:\\n    timeout-minutes: 5\\n    steps:\\n"
+        "      - uses: actions/checkout@" + "a" * 40 + "\\n"
+        "        with:\\n          persist-credentials: false\\n"
+    )
+    payload = {"content": base64.b64encode(content.encode()).decode()}
+    monkeypatch.setattr(audit, "api", lambda _path: payload)
+    result = evaluate_policy(pr, files)
+    assert result["status"] == "APPROVED_BY_RETROSPECTIVE_STATIC_POLICY"
+
+def test_retrospective_policy_rejects_unpinned_workflow_actions(monkeypatch):
+    import base64
+    import tools.accredit_merged_prs as audit
+    pr = {"head": {"sha": "a" * 40}}
+    files = [{"filename": ".github/workflows/merged-pr-accreditation.yml", "status": "modified"}]
+    content = "jobs:\\n  audit:\\n    timeout-minutes: 5\\n    steps:\\n      - uses: actions/checkout@v4\\n        with:\\n          persist-credentials: false\\n"
+    payload = {"content": base64.b64encode(content.encode()).decode()}
+    monkeypatch.setattr(audit, "api", lambda _path: payload)
+    result = evaluate_policy(pr, files)
+    assert result["status"] == "BLOCKED"
+    assert any("pinned to full commit SHAs" in reason for reason in result["reasons"])
