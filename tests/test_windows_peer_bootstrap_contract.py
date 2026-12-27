@@ -39,44 +39,52 @@ def test_peer_release_workflow_expands_github_commit_and_token_expressions():
     assert '\\${{ github.token }}' not in workflow
 
 
-def test_termux_bootstrap_requires_consent_and_verifies_android_binary():
+def test_termux_bootstrap_requires_local_consent_and_verifies_source_archive():
     source = (ROOT / "tools" / "install_iaogpt_peer_termux.sh").read_text(encoding="utf-8")
     assert "Authorize this device" in source
     assert "LOCAL_NETWORK_CONSENT_NOT_GRANTED" in source
-    assert "ANDROID_PEER_SHA256_MISMATCH" in source
-    assert "IAO_EDGE_STORAGE_CONSENT=false" in source
-    assert "REMOTE_PEER_ADMISSION=NOT_YET_VERIFIED" in source
+    assert "IAOGPT_SOURCE_SHA256_MISMATCH" in source
+    assert "iaogpt-peer-portable.zip" in source
+    assert "tools/iao_peer_runtime.py" in source
+    assert "--run --consent" in source
     assert "sv up iaogpt-peer" in source
 
 
-def test_android_peer_release_is_built_and_attested_for_termux():
-    workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
-    assert "android-peer-build:" in workflow
-    assert "aarch64-linux-android" in workflow
-    assert "iaogpt-edge-node-android-aarch64" in workflow
-    assert "needs: [windows-peer-build, android-peer-build]" in workflow
-    assert "Attest Android peer binary provenance" in workflow
-    assert "dist/install_iaogpt_peer_termux.sh" in workflow
+def test_termux_bootstrap_uses_full_federation_discovery_and_least_privilege():
+    source = (ROOT / "tools" / "install_iaogpt_peer_termux.sh").read_text(encoding="utf-8")
+    assert "IAO_LIBP2P_CONSENT=true" in source
+    assert "IAO_LIBP2P_FEDERATION_CONSENT=true" in source
+    assert "IAO_LIBP2P_AUTO_ADMIT_BASIC=true" in source
+    assert "IAO_EDGE_STORAGE_CONSENT=false" in source
+    assert "IAO_EDGE_REPLICATION_ENABLED=false" in source
+    assert "IAO_LIBP2P_RELAY_HOP_OPT_IN=false" in source
+    assert "IAO_REMOTE_TASK_EXECUTION_OPT_IN=false" in source
+    assert "IAO_FEDERATED_MEMORY_SYNC=false" in source
+    assert "REMOTE_PEER_ADMISSION=NOT_YET_VERIFIED" in source
+
+
+def test_termux_requirements_avoid_optional_media_and_postgres_binary_dependencies():
+    requirements = (ROOT / "requirements-termux.txt").read_text(encoding="utf-8")
+    assert "libp2p==0.8.3" in requirements
+    assert "trio==0.30.0" in requirements
+    assert "aioquic==1.9.1" in requirements
+    assert "psycopg" not in requirements
+    assert "aiortc" not in requirements
+    assert "av==" not in requirements
 
 
 def test_peer_build_and_release_validation_run_on_feature_branch_pushes():
     workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
     assert 'branches: ["**"]' in workflow
     assert "github.ref != 'refs/heads/main'" in workflow
-    assert "needs: [windows-peer-build, android-peer-build]" in workflow
+    assert "needs: windows-peer-build" in workflow
 
 
-def test_android_cross_compile_configures_both_cargo_and_native_c_compilers():
-    workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
-    assert "CC_aarch64_linux_android" in workflow
-    assert "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER" in workflow
-    assert "AR_aarch64_linux_android" in workflow
-
-
-def test_android_release_validates_shell_syntax_and_arm64_elf_architecture():
+def test_termux_shell_and_requirements_preflight_are_checked_in_ci():
     workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
     assert "bash -n tools/install_iaogpt_peer_termux.sh" in workflow
-    assert 'readelf -h dist/iaogpt-edge-node-android-aarch64 | grep -q "Machine:.*AArch64"' in workflow
+    assert "pip install -r requirements-termux.txt" in workflow
+    assert "iao_peer_runtime.py" in workflow
 
 
 def test_peer_distribution_concurrency_isolated_by_branch_ref():
