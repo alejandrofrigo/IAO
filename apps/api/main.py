@@ -20,6 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from omega.service import ApiError
 from omega.replica_server import create_replica_router
 from omega.agent_bridge import router as agent_bridge_router
+from omega.invitation_mailer import router as invitation_mailer_router
 
 _internet_pulse = None
 _autonomous_kernel = None
@@ -76,6 +77,7 @@ async def _runtime_lifespan(_app):
 app = FastAPI(title="IAO API", version="11.2.0", lifespan=_runtime_lifespan)
 app.include_router(create_replica_router())
 app.include_router(agent_bridge_router)
+app.include_router(invitation_mailer_router)
 _service = None
 _device_authority = None
 _federation_node = None
