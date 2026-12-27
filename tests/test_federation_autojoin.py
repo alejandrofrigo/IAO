@@ -87,7 +87,7 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
         with patch("omega.federation_transport.get_public_federation_json",
                    return_value=(200, publication)), \
              patch("omega.federation_transport.post_public_federation_handshake",
-                   side_effect=lambda _url, challenge: (200, {**proof, "nonce": challenge["nonce"]})):
+                   side_effect=lambda _url, challenge, **_kwargs: (200, {**proof, "nonce": challenge["nonce"]})):
             accepted = _auto_admit(node, candidate, Path("."))
         self.assertEqual(accepted, "0123456789abcdef")
         self.assertEqual(node.grants_seen, ["agents.catalog"])
@@ -159,7 +159,7 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
                  patch("omega.federation_transport.get_public_federation_json",
                        return_value=(200, publication)), \
                  patch("omega.federation_transport.post_public_federation_handshake",
-                       side_effect=lambda _url, challenge: (200, {
+                       side_effect=lambda _url, challenge, **_kwargs: (200, {
                            "nonce": challenge["nonce"],
                        })):
                 result = run_cycle(node, root)
