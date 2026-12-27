@@ -1,6 +1,8 @@
 name: IAOGPT merged PR accreditation
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
   schedule:
@@ -14,7 +16,7 @@ on:
       end:
         description: Last PR number
         required: false
-        default: "377"
+        default: "379"
 
 permissions:
   contents: read
@@ -31,27 +33,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
-      GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-      GITHUB_REPOSITORY: \${{ github.repository }}
-      PR_RANGE_START: \${{ inputs.start || '200' }}
-      PR_RANGE_END: \${{ inputs.end || '377' }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      PR_RANGE_START: ${{ inputs.start || '200' }}
+      PR_RANGE_END: ${{ inputs.end || '379' }}
       ACCREDITATION_OUT: artifacts/merged-pr-accreditation
     steps:
       - name: Checkout exact triggering revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.12"
       - name: Audit every PR number in range
         run: python tools/accredit_merged_prs.py
       - name: Upload accreditation report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: iaogpt-merged-pr-accreditation-\${{ github.run_id }}
+          name: iaogpt-merged-pr-accreditation-${{ github.run_id }}
           path: artifacts/merged-pr-accreditation/
           if-no-files-found: error
           retention-days: 90

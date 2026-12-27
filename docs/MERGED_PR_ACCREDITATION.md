@@ -1,6 +1,6 @@
 # IAOGPT merged pull-request accreditation
 
-The recurring audit covers PR numbers 200 through 377, inclusive. It queries
+The recurring audit covers PR numbers 200 through 379, inclusive. It queries
 GitHub for each number and includes only PRs with a non-null merged_at value.
 
 ## What the auditor proves
@@ -10,8 +10,14 @@ SHA, merge commit SHA, changed filenames, GitHub Check Runs, and legacy
 commit-status contexts for the exact PR head SHA.
 
 The CI classification is PASS, FAILED, PENDING, NO_CHECK_EVIDENCE, or
-INCOMPLETE_OR_NON_SUCCESS. The JSON report includes raw check names,
-conclusions, URLs and a SHA-256 digest. The Markdown report provides a
+INCOMPLETE_OR_NON_SUCCESS. The read-only self-review workflow is recorded separately. For historical runs
+before blocked decisions were made to fail the check, a green check may mean
+only that evaluation completed; the retained artifact's decision is authoritative.
+The current workflow exits nonzero unless the decision is APPROVED. It evaluates only evidence completed by the PR merge
+time, uses the latest non-cancelled result per internal GitHub Actions check,
+and records third-party GitHub Apps and Vercel/Cloudflare status contexts
+separately so external deployment quotas do not masquerade as IAOGPT test
+failures. The report also performs a retrospective path/workflow policy evaluation for every merged PR. It flags protected paths, unreviewed workflow files, deletions and renames, and statically checks allowlisted workflow files at the PR head SHA. This is not semantic code review or human approval. The historical self-review workflow signal is reported separately because a green workflow run can mean only that evaluation completed, not that its decision was APPROVED. The JSON report includes raw check names, conclusions, URLs and a SHA-256 digest. The Markdown report provides a
 per-PR inventory. GitHub Actions uploads both as a retained artifact.
 
 ## What it does not claim
