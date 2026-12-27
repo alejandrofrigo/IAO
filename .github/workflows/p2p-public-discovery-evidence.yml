@@ -71,6 +71,8 @@ on:
       - "omega/federation_replication.py"
       - "omega/federation_replication_transport.py"
       - "tools/iao_libp2p_federation_node.py"
+      - "tools/install_iaogpt_peer_windows.ps1"
+      - "tests/test_windows_peer_bootstrap_contract.py"
       - "omega/sovereign_libp2p_transport.py"
       - "tests/test_sovereign_libp2p_transport.py"
       - "tests/test_sovereign_shard_ledger_gate.py"
