@@ -1,57 +1,60 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+CHAT_HTML = (ROOT / "web" / "iaogpt-gpt.html").read_text(encoding="utf-8")
+CHAT_JS = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
 
 
-def test_public_mobile_chat_exposes_the_federation_invitation():
-    source = (ROOT / "web" / "local-chat.html").read_text(encoding="utf-8")
-    assert "./federation-invitation.html" in source
-    prompt = (ROOT / "web" / "federation-invitation-prompt.js").read_text(encoding="utf-8")
-    assert "Este teléfono puede crear una identidad propia y solicitar admisión como peer BASIC" in prompt
+def test_single_public_chat_explains_voluntary_basic_federation_consent():
+    assert 'id="new-chat"' in CHAT_HTML
+    assert "Al pulsar «Nuevo chat»" in CHAT_HTML
+    assert "handshake criptográfico bilateral" in CHAT_HTML
+    assert 'type="module" src="./iaogpt-gpt.js"' in CHAT_HTML
+    assert "federation-invitation.html" not in CHAT_HTML
 
 
-def test_invitation_requires_explicit_acceptance_and_supports_rejection():
-    source = (ROOT / "web" / "federation-invitation.html").read_text(encoding="utf-8")
-    assert "Aceptar invitación BASIC" in source
-    assert "Rechazar" in source
-    assert "No envía una notificación push" in source
+def test_new_chat_is_the_only_action_that_signs_limited_basic_consent():
+    assert 'addEventListener("click",newChat)' in CHAT_JS
+    assert 'name:"Ed25519"' in CHAT_JS
+    assert 'crypto.subtle.sign("Ed25519"' in CHAT_JS
+    assert 'consent:"EXPLICIT_NEW_CHAT_ACTION"' in CHAT_JS
+    assert 'capabilities:["federation.message"]' in CHAT_JS
+    for capability in (
+        "remote.task.execute",
+        "storage.contribute",
+        "relay.host",
+        "federated.memory.sync",
+        "device.control",
+        "private.data.read",
+    ):
+        assert capability in CHAT_JS
+    assert 'status:"CONSENT_SIGNED_CANDIDATE"' in CHAT_JS
 
 
-def test_invitation_signs_local_message_only_consent_and_denies_privileged_scopes():
-    source = (ROOT / "web" / "federation-invitation.js").read_text(encoding="utf-8")
-    assert 'name:"Ed25519"' in source
-    assert "crypto.subtle.sign(" in source
-    assert "identity.privateKey" in source
-    assert '"federation.message"' in source
-    assert '"remote.task.execute"' in source
-    assert '"storage.contribute"' in source
-    assert '"relay.host"' in source
-    assert '"federated.memory.sync"' in source
-    assert '"device.control"' in source
-    assert '"private.data.read"' in source
-    assert "CONSENT_SIGNED_CANDIDATE" in source
-    assert "basic-consent" in source
+def test_chat_does_not_claim_federation_membership_without_handshake():
+    assert "La admisión efectiva requiere handshake criptográfico bilateral." in CHAT_HTML
+    assert "Este equipo es candidato; la admisión requiere handshake bilateral." in CHAT_JS
+    assert "CONSENT_SIGNED_CANDIDATE" in CHAT_JS
+    assert "MEMBER" not in CHAT_JS
 
 
-def test_invitation_does_not_claim_membership_before_bilateral_handshake():
-    html = (ROOT / "web" / "federation-invitation.html").read_text(encoding="utf-8")
-    script = (ROOT / "web" / "federation-invitation.js").read_text(encoding="utf-8")
-    assert "no declara que ya seas miembro" in html
-    assert "PENDIENTE DE HANDSHAKE BILATERAL" in script
+def test_new_chat_does_not_create_identity_before_explicit_user_action():
+    assert "load();}" not in CHAT_JS
+    assert 'function newChat()' in CHAT_JS
+    assert 'consent().then(' in CHAT_JS
+    assert 'load();' in CHAT_JS
 
 
-def test_chat_entry_automatically_prompts_uninvited_mobile_visitors():
-    html = (ROOT / "web" / "local-chat.html").read_text(encoding="utf-8")
-    prompt = (ROOT / "web" / "federation-invitation-prompt.js").read_text(encoding="utf-8")
-    assert 'src="./federation-invitation-prompt.js"' in html
-    assert "presentInvitationPrompt()" in prompt
-    assert "CONSENT_SIGNED_CANDIDATE" in prompt
-    assert "DECLINED" in prompt
-    assert "Revisar y aceptar invitación" in prompt
+def test_federation_identity_uses_non_exportable_ed25519_private_key():
+    assert 'generateKey({name:"Ed25519"},false,["sign","verify"])' in CHAT_JS
+    assert 'privateKey:pair.privateKey' in CHAT_JS
+    assert 'crypto.subtle.exportKey("raw",pair.publicKey)' in CHAT_JS
 
 
-def test_service_worker_caches_invitation_assets():
+def test_service_worker_caches_the_single_chat_shell_without_legacy_invitation_pages():
     source = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
-    assert '"./federation-invitation.html"' in source
-    assert '"./federation-invitation.js"' in source
-    assert '"./federation-invitation-prompt.js"' in source
+    assert "iaogpt-chat-shell-v2" in source
+    assert '"./iaogpt-gpt.html"' in source
+    assert '"./iaogpt-gpt.js"' in source
+    assert "federation-invitation.html" not in source
+    assert "local-chat.html" not in source

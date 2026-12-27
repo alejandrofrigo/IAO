@@ -1,0 +1,11 @@
+{
+  "name": "IAOGPT · Chat federativo",
+  "short_name": "IAOGPT",
+  "description": "Chat público e invitación voluntaria a la federación IAOGPT.",
+  "start_url": "./iaogpt-gpt.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#212121",
+  "theme_color": "#212121",
+  "lang": "es"
+}

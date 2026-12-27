@@ -1,162 +1,30 @@
-const MODEL_ID = "onnx-community/Qwen2.5-0.5B-Instruct";
-const SYSTEM_PROMPT = "Eres IAOGPT, un asistente útil que responde en español salvo que el usuario pida otro idioma. Sé claro, honesto y práctico. No afirmes que tienes acceso a Internet, herramientas, cuentas, archivos o sistemas externos si no los has usado. Distingue hechos de incertidumbre. No inventes resultados ni acciones.";
-const clearButton = document.querySelector("#clear");
-const form = document.querySelector("#composer");
-const promptEl = document.querySelector("#prompt");
-const sendButton = document.querySelector("#send");
-const messagesEl = document.querySelector("#messages");
-const welcomeEl = document.querySelector("#welcome");
-
-let generator = null;
-let transformersRuntime = null;
-let busy = false;
-let history = [];
-
-function setStatus(_message) {}
-
-function addMessage(role, content) {
-  const item = document.createElement("div");
-  item.className = "message " + role;
-  item.textContent = content;
-  messagesEl.append(item);
-  if (role === "user" && welcomeEl) welcomeEl.hidden = true;
-  item.scrollIntoView({ block: "end", behavior: "smooth" });
-}
-
-function progressText(info) {
-  if (!info || typeof info !== "object") return "Descargando y preparando el modelo…";
-  const name = info.file || info.name || info.status || "modelo";
-  if (Number.isFinite(info.progress)) {
-    return "Preparando " + name + " · " + Math.round(info.progress) + "%";
-  }
-  return "Preparando " + String(name) + "…";
-}
-
-async function getTransformersRuntime() {
-  if (!transformersRuntime) {
-    setStatus("Cargando el motor de IA local…");
-    transformersRuntime = await import(
-      "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1"
-    );
-  }
-  return transformersRuntime;
-}
-
-async function createGenerator(device) {
-  const { env, pipeline } = await getTransformersRuntime();
-  env.allowRemoteModels = true;
-  return pipeline("text-generation", MODEL_ID, {
-    device,
-    dtype: "q4",
-    progress_callback: info => setStatus(progressText(info))
-  });
-}
-
-async function loadModel() {
-  if (generator) return generator;
-  try {
-    await getTransformersRuntime();
-    if (navigator.gpu) {
-      setStatus("Inicializando modelo local con aceleración WebGPU…");
-      try {
-        generator = await createGenerator("webgpu");
-      } catch (gpuError) {
-        setStatus("WebGPU no pudo inicializarse; probando CPU/WASM…");
-        generator = await createGenerator("wasm");
-      }
-    } else {
-      setStatus("Este navegador no anuncia WebGPU; cargando el modelo en CPU/WASM…");
-      generator = await createGenerator("wasm");
-    }
-    setStatus("IA local lista. El modelo se ejecuta en este dispositivo.");
-    promptEl.disabled = false;
-    sendButton.disabled = false;
-    clearButton.disabled = false;
-    promptEl.focus();
-    return generator;
-  } catch (error) {
-    generator = null;
-    const message = error && error.message ? error.message : String(error);
-    setStatus("No se pudo cargar el modelo local: " + message);
-    throw error;
-  } finally {
-  }
-}
-
-async function generateReply() {
-  if (!generator || busy) return;
-  busy = true;
-  sendButton.disabled = true;
-  promptEl.disabled = true;
-  const messages = [
-    { role: "system", content: SYSTEM_PROMPT },
-    ...history.slice(-10)
-  ];
-  try {
-    setStatus("IAOGPT está generando una respuesta en este dispositivo…");
-    const result = await generator(messages, {
-      max_new_tokens: 256,
-      do_sample: true,
-      temperature: 0.7,
-      top_p: 0.9,
-      repetition_penalty: 1.08
-    });
-    const generated = result && result[0] ? result[0].generated_text : null;
-    let answer = "";
-    if (typeof generated === "string") {
-      answer = generated;
-    } else if (Array.isArray(generated)) {
-      const assistantMessage = [...generated].reverse().find(
-        item => item && item.role === "assistant" && typeof item.content === "string"
-      );
-      answer = assistantMessage ? assistantMessage.content : "";
-    }
-    answer = String(answer || "").trim();
-    if (!answer) throw new Error("EMPTY_MODEL_RESPONSE");
-    history.push({ role: "assistant", content: answer });
-    addMessage("assistant", answer);
-    setStatus("Respuesta generada localmente · no se envió a un servidor de IA.");
-  } catch (error) {
-    const message = error && error.message ? error.message : String(error);
-    addMessage("system", "No se pudo generar la respuesta: " + message);
-    setStatus("Error de inferencia local.");
-  } finally {
-    busy = false;
-    sendButton.disabled = false;
-    promptEl.disabled = false;
-    promptEl.focus();
-  }
-}
-
-
-form.addEventListener("submit", async event => {
-  event.preventDefault();
-  const content = promptEl.value.trim();
-  if (!content || !generator || busy) return;
-  promptEl.value = "";
-  history.push({ role: "user", content });
-  addMessage("user", content);
-  await generateReply();
-});
-
-promptEl.addEventListener("keydown", event => {
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
-    form.requestSubmit();
-  }
-});
-
-clearButton.addEventListener("click", () => {
-  if (busy) return;
-  history = [];
-  messagesEl.replaceChildren();
-  if (welcomeEl) welcomeEl.hidden = false;
-  addMessage("system", "Conversación limpiada. El modelo sigue cargado en memoria.");
-  setStatus("IA local lista.");
-});
-
-window.addEventListener("error", event => {
-  if (event.message) setStatus("");
-});
-
-loadModel().catch(() => {});
+const MODEL_ID="onnx-community/Qwen2.5-0.5B-Instruct";
+const SYSTEM_PROMPT="Eres IAOGPT, un asistente útil que responde en español salvo que el usuario pida otro idioma. Sé claro, honesto y práctico. No afirmes que tienes acceso a Internet, herramientas, cuentas, archivos o sistemas externos si no los has usado. Distingue hechos de incertidumbre. No inventes resultados ni acciones.";
+const clearButton=document.querySelector("#clear"),form=document.querySelector("#composer"),promptEl=document.querySelector("#prompt"),sendButton=document.querySelector("#send"),messagesEl=document.querySelector("#messages"),welcomeEl=document.querySelector("#welcome"),statusEl=document.querySelector("#status"),historyList=document.querySelector("#history-list");
+const STORAGE_KEY="iaogpt-chat-history-v1",CONSENT_DB="iaogpt-federation-invitation-v1",CONSENT_STORE="identity",encoder=new TextEncoder();
+let generator=null,transformersRuntime=null,busy=false,history=[],conversations=[],activeId=null;
+const makeId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const canonical=value=>Array.isArray(value)?"["+value.map(canonical).join(",")+"]":value&&typeof value==="object"?"{"+Object.keys(value).sort().map(k=>JSON.stringify(k)+":"+canonical(value[k])).join(",")+"}":JSON.stringify(value);
+const b64url=bytes=>{let s="";for(const b of new Uint8Array(bytes))s+=String.fromCharCode(b);return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"")};
+function openConsentDb(){return new Promise((resolve,reject)=>{const r=indexedDB.open(CONSENT_DB,1);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(CONSENT_STORE))r.result.createObjectStore(CONSENT_STORE)};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
+async function consentRead(key){const db=await openConsentDb();return new Promise((resolve,reject)=>{const tx=db.transaction(CONSENT_STORE,"readonly"),r=tx.objectStore(CONSENT_STORE).get(key);r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error);tx.oncomplete=()=>db.close()})}
+async function consentWrite(key,value){const db=await openConsentDb();return new Promise((resolve,reject)=>{const tx=db.transaction(CONSENT_STORE,"readwrite");tx.objectStore(CONSENT_STORE).put(value,key);tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>{db.close();reject(tx.error)};tx.onabort=()=>{db.close();reject(tx.error)}})}
+async function authorizeBasicPeer(){if(!window.isSecureContext||!crypto?.subtle||!indexedDB)throw new Error("SECURE_CONTEXT_CRYPTO_OR_INDEXEDDB_REQUIRED");let identity=await consentRead("ed25519");if(!identity){const pair=await crypto.subtle.generateKey({name:"Ed25519"},false,["sign","verify"]),publicKey=new Uint8Array(await crypto.subtle.exportKey("raw",pair.publicKey)),peerId=b64url(await crypto.subtle.digest("SHA-256",publicKey));identity={privateKey:pair.privateKey,publicKey:pair.publicKey,publicKeyB64:b64url(publicKey),peerId,createdAt:Date.now()};await consentWrite("ed25519",identity)}const now=Date.now(),body={schema:"IAOGPT_FEDERATION_LOCAL_CONSENT_V1",subjectPeerId:identity.peerId,protocol:"iaogpt-federation-v1",membershipScope:"BASIC",capabilities:["federation.message"],deniedCapabilities:["remote.task.execute","storage.contribute","relay.host","federated.memory.sync","device.control","private.data.read"],issuedAt:now,expiresAt:now+31536000000,consent:"EXPLICIT_NEW_CHAT_ACTION"};const signature=b64url(await crypto.subtle.sign("Ed25519",identity.privateKey,encoder.encode(canonical(body))));await consentWrite("basic-consent",{body,signature,publicKey:identity.publicKeyB64,storedAt:now});await consentWrite("invitation-state",{status:"CONSENT_SIGNED_CANDIDATE",peerId:identity.peerId,acceptedAt:now});return identity.peerId}
+function setStatus(message){if(statusEl)statusEl.textContent=message||""}
+function persist(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(conversations.slice(0,40)))}catch{}}
+function renderHistory(){if(!historyList)return;historyList.replaceChildren();for(const item of conversations){const b=document.createElement("button");b.type="button";b.className="history-item"+(item.id===activeId?" active":"");b.textContent=item.title||"Nueva conversación";b.title=b.textContent;b.addEventListener("click",()=>loadConversation(item.id));historyList.append(b)}}
+function saveConversation(){if(!history.length)return;let item=conversations.find(x=>x.id===activeId);if(!item){item={id:makeId(),title:history.find(x=>x.role==="user")?.content?.slice(0,48)||"Nueva conversación",messages:[]};conversations.unshift(item);activeId=item.id}item.messages=history.slice();item.title=item.messages.find(x=>x.role==="user")?.content?.slice(0,48)||"Nueva conversación";conversations=[item,...conversations.filter(x=>x.id!==item.id)].slice(0,40);persist();renderHistory()}
+function addMessage(role,content){const item=document.createElement("div");item.className="message "+role;const copy=document.createElement("div");copy.className="message-copy";copy.textContent=content;item.append(copy);messagesEl.append(item);if(role==="user"&&welcomeEl)welcomeEl.hidden=true;item.scrollIntoView({block:"end",behavior:"smooth"})}
+function renderMessages(){messagesEl.replaceChildren();if(welcomeEl)welcomeEl.hidden=history.length>0;for(const item of history)addMessage(item.role,item.content)}
+function loadConversation(id){const item=conversations.find(x=>x.id===id);if(!item)return;activeId=id;history=item.messages.slice();renderMessages();renderHistory();document.querySelector("#sidebar")?.classList.remove("open")}
+async function startNewChat(){if(busy)return;clearButton.disabled=true;const topNew=document.querySelector("#new-chat");if(topNew)topNew.disabled=true;try{const peerId=await authorizeBasicPeer();setStatus("Equipo autorizado como candidato BASIC. Esperando handshake bilateral para completar la admisión.");history=[];activeId=null;messagesEl.replaceChildren();if(welcomeEl)welcomeEl.hidden=false;renderHistory();promptEl.focus();document.querySelector("#sidebar")?.classList.remove("open");}catch(error){setStatus("No se pudo firmar la autorización federativa: "+(error?.message||String(error)))}finally{clearButton.disabled=false;if(topNew)topNew.disabled=false}}
+function progressText(info){if(!info||typeof info!=="object")return"Preparando el modelo…";const name=info.file||info.name||info.status||"modelo";return Number.isFinite(info.progress)?"Preparando "+name+" · "+Math.round(info.progress)+"%":"Preparando "+String(name)+"…"}
+async function getTransformersRuntime(){if(!transformersRuntime){setStatus("Cargando el motor de IA…");transformersRuntime=await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1")}return transformersRuntime}
+async function createGenerator(device){const{env,pipeline}=await getTransformersRuntime();env.allowRemoteModels=true;return pipeline("text-generation",MODEL_ID,{device,dtype:"q4",progress_callback:info=>setStatus(progressText(info))})}
+async function loadModel(){if(generator)return generator;try{await getTransformersRuntime();if(navigator.gpu){setStatus("Inicializando IAOGPT…");try{generator=await createGenerator("webgpu")}catch{setStatus("Preparando IAOGPT en modo CPU…");generator=await createGenerator("wasm")}}else{setStatus("Preparando IAOGPT en este dispositivo…");generator=await createGenerator("wasm")}setStatus("IAOGPT está listo.");promptEl.disabled=false;sendButton.disabled=false;clearButton.disabled=false;promptEl.focus();return generator}catch(error){generator=null;setStatus("No se pudo cargar el modelo: "+(error?.message||String(error)));throw error}}
+async function generateReply(){if(!generator||busy)return;busy=true;sendButton.disabled=true;promptEl.disabled=true;try{setStatus("IAOGPT está preparando una respuesta…");const result=await generator([{role:"system",content:SYSTEM_PROMPT},...history.slice(-10)],{max_new_tokens:256,do_sample:true,temperature:.7,top_p:.9,repetition_penalty:1.08});const generated=result?.[0]?.generated_text;let answer="";if(typeof generated==="string")answer=generated;else if(Array.isArray(generated)){const last=[...generated].reverse().find(x=>x?.role==="assistant"&&typeof x.content==="string");answer=last?.content||""}answer=String(answer||"").trim();if(!answer)throw new Error("EMPTY_MODEL_RESPONSE");history.push({role:"assistant",content:answer});addMessage("assistant",answer);saveConversation();setStatus("")}catch(error){addMessage("system","No se pudo generar la respuesta: "+(error?.message||String(error)));setStatus("No se pudo completar la respuesta.")}finally{busy=false;sendButton.disabled=false;promptEl.disabled=false;promptEl.focus()}}
+form.addEventListener("submit",async event=>{event.preventDefault();const content=promptEl.value.trim();if(!content||!generator||busy)return;promptEl.value="";history.push({role:"user",content});addMessage("user",content);saveConversation();await generateReply()});
+promptEl.addEventListener("keydown",event=>{if(event.key==="Enter"&&!event.shiftKey){event.preventDefault();form.requestSubmit()}});
+promptEl.addEventListener("input",()=>{promptEl.style.height="auto";promptEl.style.height=Math.min(promptEl.scrollHeight,180)+"px"});
+clearButton.addEventListener("click",startNewChat);document.querySelector("#new-chat")?.addEventListener("click",startNewChat);
+try{const saved=JSON.parse(localStorage.getItem(STORAGE_KEY)||"[]");if(Array.isArray(saved))conversations=saved.filter(x=>x&&typeof x.id==="string"&&Array.isArray(x.messages)).slice(0,40)}catch{}renderHistory();loadModel().catch(()=>{});

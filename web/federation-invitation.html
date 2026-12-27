@@ -4,7 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta name="description" content="Invitación voluntaria para que este dispositivo participe como peer BASIC de la federación IAOGPT.">
+<meta name="description" content="Invitación pública de IAOGPT: revisa los permisos y decide si autorizas a este equipo a solicitar participación BASIC en la federación.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Invitación abierta a IAOGPT">
+<meta property="og:description" content="Conoce el chat IAOGPT, revisa el alcance BASIC y decide voluntariamente si autorizas a este equipo a solicitar admisión federativa.">
+<meta property="og:url" content="https://alejandrofrigo.github.io/IAO/federation-invitation.html">
+<meta name="twitter:card" content="summary">
 <title>Invitación federativa · IAOGPT</title>
 <style>
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#171717;color:#eee}
@@ -24,10 +29,10 @@ button:disabled{opacity:.55;cursor:wait}
 </head>
 <body>
 <main>
-<a class="back" href="./local-chat.html">← Volver a IAOGPT</a>
+<a class="back" href="./iaogpt-gpt.html">← Volver a IAOGPT</a>
 <div class="kicker">Invitación abierta · Peer móvil</div>
 <h1>Este dispositivo puede participar en la federación IAOGPT</h1>
-<p>IAOGPT invita a este navegador a convertirse en un candidato a peer BASIC. La participación es voluntaria y empieza aquí con una autorización criptográfica local.</p>
+<p>IAOGPT invita a este equipo a utilizar el chat y participar como peer BASIC. Al pulsar “Autorizar y comenzar”, el operador confirma expresamente que desea iniciar el uso del chat con este equipo inscrito como candidato federativo. La carga o visita de la página por sí sola no concede autorización.</p>
 <div class="scope">
 <strong>Permisos BASIC propuestos</strong>
 <ul><li>Identidad criptográfica propia y persistida en este navegador.</li><li>Descubrimiento y negociación federativa.</li><li>Intercambio de mensajes federativos firmados, sujeto a aceptación bilateral.</li></ul>
@@ -39,10 +44,12 @@ button:disabled{opacity:.55;cursor:wait}
 <p>Al aceptar, el navegador genera una clave Ed25519 no exportable y firma tu autorización BASIC, que queda guardada localmente. Esto registra tu consentimiento para negociar; <strong>no declara que ya seas miembro</strong>. La membresía requiere que otro peer independiente complete el handshake firmado y devuelva un recibo verificable.</p>
 <p><small>La invitación no detecta ni identifica el dispositivo fuera de esta página. No envía una notificación push. El navegador puede suspender procesos en segundo plano y no equivale a un servicio Android persistente.</small></p>
 <div class="actions">
-<button id="accept" type="button">Aceptar invitación BASIC</button>
-<button id="decline" type="button">Rechazar</button>
+<button id="accept" type="button">Autorizar y comenzar a usar IAOGPT</button>
+<button id="decline" type="button">Usar chat sin unirme</button>
 </div>
-<pre id="status" role="status" aria-live="polite">Invitación pendiente de tu decisión.</pre>
+<p><a class="back" href="./iaogpt-gpt.html">Usar el chat sin unirme a la federación</a></p>
+<p><a id="continue-chat" class="back" href="./iaogpt-gpt.html" hidden>Entrar al chat IAOGPT con este equipo autorizado</a></p>
+<pre id="status" role="status" aria-live="polite">Al autorizar, se firmará el consentimiento BASIC de este equipo. Puedes volver al chat sin unirte.</pre>
 </main>
 <script type="module" src="./federation-invitation.js"></script>
 </body>

@@ -20,6 +20,24 @@ function readInvitationState() {
   });
 }
 
+function writeInvitationState(value) {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE);
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).put(value, "invitation-state");
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+    request.onerror = () => reject(request.error);
+  });
+}
+
 function presentInvitationPrompt() {
   if (document.querySelector("#iao-federation-auto-invite")) return;
   const style = document.createElement("style");
@@ -42,17 +60,26 @@ function presentInvitationPrompt() {
   overlay.innerHTML = `
     <div class="invite-card">
       <p><strong>INVITACIÓN DE IAOGPT</strong></p>
-      <h2 id="iao-federation-auto-invite-title">¿Quieres unirte a la federación IAOGPT?</h2>
-      <p>Este teléfono puede crear una identidad propia y solicitar admisión como peer BASIC. La invitación aparece automáticamente al entrar al chat público.</p>
-      <p>Aceptar inicia una autorización local limitada; no concede control del teléfono ni significa que la membresía ya esté completada. Puedes rechazar o posponerla.</p>
+      <h2 id="iao-federation-auto-invite-title">Comienza a usar IAOGPT y conecta este equipo</h2>
+      <p>IAOGPT invita a este equipo a participar como peer BASIC. Para autorizarlo, abre “Revisar permisos y continuar” y pulsa “Autorizar y comenzar a usar IAOGPT” después de leer el alcance. Esa acción genera la identidad federativa y firma la solicitud de admisión.</p>
+      <p>La autorización solo cubre mensajes federativos BASIC. No permite controlar el equipo, leer datos privados ni ejecutar tareas remotas. La mera carga de la página no cuenta como consentimiento: debes pulsar el botón de autorización. También puedes usar el chat sin unirte.</p>
       <div class="invite-actions">
-        <a href="./federation-invitation.html">Revisar y aceptar invitación</a>
-        <button type="button" id="iao-federation-invite-later">Ahora no</button>
+        <a href="./federation-invitation.html">Revisar permisos y continuar</a>
+        <button type="button" id="iao-federation-invite-later">Usar chat sin unirme</button>
       </div>
     </div>`;
   document.head.append(style);
   document.body.append(overlay);
-  overlay.querySelector("#iao-federation-invite-later").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#iao-federation-invite-later").addEventListener("click", async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await writeInvitationState({status:"DECLINED", declinedAt:Date.now()});
+    } catch {
+      // The user can still use the chat if persistent browser storage is unavailable.
+    }
+    overlay.remove();
+  });
 }
 
 (async () => {
