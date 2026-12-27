@@ -1,4 +1,4 @@
-from tools.accredit_merged_prs import classify
+from tools.accredit_merged_prs import classify, summarize_self_review
 
 MERGED_AT = "2026-12-27T02:00:00Z"
 
@@ -50,3 +50,12 @@ def test_internal_legacy_status_failure_blocks_accreditation():
     status = {"context": "internal-contract", "state": "failure",
               "created_at": "2026-12-27T01:00:00Z"}
     assert classify([], [status], MERGED_AT) == "FAILED"
+
+def test_self_review_failure_is_recorded_separately_from_technical_ci():
+    blocked = gh("IAOGPT self-review evidence (read-only)", "failure")
+    assert classify([gh("tests"), blocked], [], MERGED_AT) == "PASS"
+    assert summarize_self_review([blocked], MERGED_AT)["status"] == "BLOCKED_OR_REVIEW_ERROR"
+
+def test_self_review_success_is_not_misrepresented_as_approval():
+    success = gh("IAOGPT self-review evidence (read-only)", "success")
+    assert summarize_self_review([success], MERGED_AT)["status"] == "EVALUATION_COMPLETED_DECISION_REQUIRES_ARTIFACT"
