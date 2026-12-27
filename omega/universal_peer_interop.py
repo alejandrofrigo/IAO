@@ -112,7 +112,7 @@ async def communicate_with_peer(
     *,
     registry: PeerTransportRegistry,
     message: dict[str, Any],
-    local_consent: bool,
+    local_consent: bool = False,
     max_attempts: int = 16,
     timeout_seconds: int = 10,
 ) -> dict[str, Any]:
@@ -132,6 +132,19 @@ async def communicate_with_peer(
         raise ValueError("PEER_HELLO_INVALID")
     if not isinstance(local_consent, bool):
         raise ValueError("PEER_LOCAL_CONSENT_INVALID")
+    if not local_consent and message.get("type") not in {
+        "interop.hello", "peer.hello", "federation.hello",
+    }:
+        return {
+            "status": "MEMBERSHIP_CONSENT_REQUIRED_FOR_APPLICATION_OPERATION",
+            "attempted": 0,
+            "authenticated": False,
+            "application_message_sent": False,
+            "member": False,
+            "local_membership_consent": False,
+            "negotiation_allowed_without_membership_consent": True,
+            "results": [],
+        }
     if (
         not isinstance(max_attempts, int) or isinstance(max_attempts, bool)
         or not 1 <= max_attempts <= MAX_ATTEMPTS
