@@ -20,6 +20,7 @@ READ_ONLY = frozenset({
 })
 QUARANTINE = frozenset({"stage_code_repair", "validate_code_repair", "rollback_code_repair", "run_isolated_repair_tests"})
 PROMOTION = "peer_promotion_check"
+GITHUB_AUTOMATION = frozenset({"github_auto_merge_scan"})
 LIVE_ACTIVATION = frozenset({"activate_release", "switch_active_release", "restart_with_release"})
 
 
@@ -62,6 +63,8 @@ class AutonomousAuthorizationPolicy:
             if resolved == self.source_root or self.source_root in resolved.parents:
                 return AuthorizationDecision(False, "DENY", "QUARANTINE_INSIDE_ACTIVE_SOURCE")
             return AuthorizationDecision(True, "AUTOMATIC_BOUNDED", "QUARANTINED_REVERSIBLE_ACTION")
+        if action in GITHUB_AUTOMATION:
+            return AuthorizationDecision(True, "AUTOMATIC_BOUNDED", "FAIL_CLOSED_GITHUB_AUTO_MERGE_POLICY")
         if action == PROMOTION:
             return AuthorizationDecision(
                 True, "AUTOMATIC_PEER_QUORUM",
