@@ -105,7 +105,9 @@ class _SignedAdapter:
         remote = await self._receive(channel)
         if expected_peer_id is None:
             raise ValueError("NATIVE_INTEROP_EXPECTED_PEER_ID_REQUIRED")
-        identity = verify_fn(remote, expected_challenge=nonce)
+        identity = verify_fn(
+            remote, expected_challenge=nonce, require_consent=False,
+        )
         if expected_peer_id not in {
             identity.get("libp2p_peer_id"), identity.get("node_id"),
         }:
