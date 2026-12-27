@@ -10,6 +10,7 @@ on:
       - "tools/install_iaogpt_peer_windows.ps1"
       - "tools/install_iaogpt_peer_termux.sh"
       - "docs/ANDROID_TERMUX_PEER_BOOTSTRAP.md"
+      - "requirements-termux.txt"
       - "tests/test_windows_peer_bootstrap_contract.py"
       - "omega/**"
       - "mobile/rust/edge-core/**"
@@ -26,6 +27,7 @@ on:
       - "tools/install_iaogpt_peer_windows.ps1"
       - "tools/install_iaogpt_peer_termux.sh"
       - "docs/ANDROID_TERMUX_PEER_BOOTSTRAP.md"
+      - "requirements-termux.txt"
       - "tests/test_windows_peer_bootstrap_contract.py"
       - "omega/**"
       - "mobile/rust/edge-core/**"
@@ -56,6 +58,10 @@ jobs:
         run: python -m pip install pytest==8.3.4 cryptography==48.0.0 "requests[socks]==2.32.3"
       - name: Validate Termux installer shell syntax
         run: bash -n tools/install_iaogpt_peer_termux.sh
+      - name: Install Termux federation runtime dependency set on Linux
+        run: python -m pip install -r requirements-termux.txt
+      - name: Run Termux peer local preflight contract
+        run: python tools/iao_peer_runtime.py --state-dir "$RUNNER_TEMP/iao-termux-preflight" --port 4001 --websocket-port 4002
       - name: Validate signed release and desktop/mobile bootstrap contracts
         run: pytest -q tests/test_release_distribution.py tests/test_peer_package_mirror.py tests/test_mirror_receipts.py tests/test_windows_peer_bootstrap_contract.py
       - name: Smoke-test portable peer archive and manifest generation
@@ -90,38 +96,9 @@ jobs:
           path: dist/iaogpt-edge-node-windows-x86_64.exe
           if-no-files-found: error
           retention-days: 30
-  android-peer-build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-      - name: Verify Android NDK toolchain
-        run: |
-          test -n "$ANDROID_NDK_LATEST_HOME"
-          test -x "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
-      - name: Build native Android aarch64 persistent peer
-        run: |
-          ANDROID_CLANG="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
-          export CC_aarch64_linux_android="$ANDROID_CLANG"
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_CLANG"
-          export AR_aarch64_linux_android="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
-          cargo build --release --manifest-path mobile/rust/edge-core/Cargo.toml --features server-node --bin iaogpt-edge-node --target aarch64-linux-android
-      - name: Stage Android peer binary
-        run: |
-          mkdir -p dist
-          cp mobile/rust/edge-core/target/aarch64-linux-android/release/iaogpt-edge-node dist/iaogpt-edge-node-android-aarch64
-          readelf -h dist/iaogpt-edge-node-android-aarch64 | grep -q "Machine:.*AArch64"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: iaogpt-edge-node-android-aarch64
-          path: dist/iaogpt-edge-node-android-aarch64
-          if-no-files-found: error
-          retention-days: 30
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [windows-peer-build, android-peer-build]
+    needs: windows-peer-build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -130,10 +107,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: iaogpt-edge-node-windows-x86_64
-          path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: iaogpt-edge-node-android-aarch64
           path: dist
       - name: Select the supported package Python runtime
         uses: actions/setup-python@v5
@@ -150,7 +123,6 @@ jobs:
           cd dist
           sha256sum iaogpt-peer-portable.zip > iaogpt-peer-portable.zip.sha256
           sha256sum iaogpt-edge-node-windows-x86_64.exe > iaogpt-edge-node-windows-x86_64.exe.sha256
-          sha256sum iaogpt-edge-node-android-aarch64 > iaogpt-edge-node-android-aarch64.sha256
           DIGEST="$(cut -d ' ' -f1 iaogpt-peer-portable.zip.sha256)"
           COMMIT="${GITHUB_SHA}"
           VERSION="peer-${GITHUB_SHA}"
@@ -166,10 +138,6 @@ jobs:
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: dist/iaogpt-edge-node-windows-x86_64.exe
-      - name: Attest Android peer binary provenance
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: dist/iaogpt-edge-node-android-aarch64
       - name: Publish immutable release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -182,11 +150,9 @@ jobs:
               dist/iaogpt-peer-manifest.json \
               dist/iaogpt-edge-node-windows-x86_64.exe \
               dist/iaogpt-edge-node-windows-x86_64.exe.sha256 \
-              dist/iaogpt-edge-node-android-aarch64 \
-              dist/iaogpt-edge-node-android-aarch64.sha256 \
               dist/install_iaogpt_peer_windows.ps1 \
               dist/install_iaogpt_peer_termux.sh \
               --target "$GITHUB_SHA" \
               --title "IAOGPT independent peer $VERSION" \
-              --notes "Includes Windows x86_64 and Android aarch64 peer bootstraps. Verify SHA-256 and GitHub build provenance before installation. Publication is not federation admission."
+              --notes "Includes a Windows x86_64 edge peer and the full Python federation source for Termux. Verify SHA-256 and GitHub build provenance before installation. Publication is not federation admission."
           fi
