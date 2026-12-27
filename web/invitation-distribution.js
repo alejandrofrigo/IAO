@@ -1,5 +1,5 @@
-const CHAT_URL = "https://alejandrofrigo.github.io/IAO/local-chat.html";
-const INVITATION_URL = "https://alejandrofrigo.github.io/IAO/federation-invitation.html";
+const CHAT_URL = "https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html";
+const INVITATION_URL = "https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html";
 
 function addDistributionControl() {
   const actions = document.querySelector(".top-actions");
