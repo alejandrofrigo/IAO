@@ -80,6 +80,7 @@ def classify(check_runs, statuses, merged_at):
     internal_checks = [
         c for c in eligible_checks
         if (c.get("app") or {}).get("slug") == "github-actions"
+        and c.get("name") != "IAOGPT self-review evidence (read-only)"
     ]
     latest_by_name = {}
     cancelled_names = set()
@@ -145,6 +146,35 @@ def classify(check_runs, statuses, merged_at):
     if incomplete:
         return "INCOMPLETE_OR_NON_SUCCESS"
     return "PASS"
+def summarize_self_review(check_runs, merged_at):
+    candidates = [
+        c for c in check_runs
+        if c.get("name") == "IAOGPT self-review evidence (read-only)"
+        and (c.get("app") or {}).get("slug") == "github-actions"
+        and _before_merge(c.get("completed_at") or c.get("started_at"), merged_at)
+    ]
+    candidates.sort(
+        key=lambda c: c.get("completed_at") or c.get("started_at") or "",
+        reverse=True,
+    )
+    latest = next((c for c in candidates if c.get("conclusion") != "cancelled"), None)
+    if latest is None:
+        return {"status": "NO_FINAL_SELF_REVIEW_EVIDENCE", "url": None}
+    if latest.get("conclusion") == "success":
+        return {
+            "status": "EVALUATION_COMPLETED_DECISION_REQUIRES_ARTIFACT",
+            "conclusion": "success", "url": latest.get("html_url"),
+        }
+    if latest.get("conclusion") in ("failure", "timed_out", "action_required", "error"):
+        return {
+            "status": "BLOCKED_OR_REVIEW_ERROR",
+            "conclusion": latest.get("conclusion"), "url": latest.get("html_url"),
+        }
+    return {
+        "status": "SELF_REVIEW_NOT_FINAL",
+        "conclusion": latest.get("conclusion"), "url": latest.get("html_url"),
+    }
+
 def main():
     if START < 1 or END < START or END - START > 500:
         raise SystemExit("Invalid PR range")
@@ -173,6 +203,7 @@ def main():
             "base": (pr.get("base") or {}).get("ref"), "head_sha": head_sha,
             "merge_commit_sha": merge_sha, "changed_file_count": len(files),
             "changed_files": [f.get("filename") for f in files],
+            "policy_review": summarize_self_review(checks, pr.get("merged_at")),
             "check_evidence": {
                 "result": result, "check_run_count": len(checks),
                 "pre_merge_check_run_count": sum(
@@ -215,6 +246,18 @@ def main():
         "merged_ci_failed": sum(r["overall"] == "MERGED_CI_FAILED" for r in merged),
         "merged_ci_pending": sum(r["overall"] == "MERGED_CI_PENDING" for r in merged),
         "merged_ci_missing_or_incomplete": sum(r["overall"] in ("MERGED_CI_NO_CHECK_EVIDENCE", "MERGED_CI_INCOMPLETE_OR_NON_SUCCESS") for r in merged),
+        "self_review_blocked_or_error": sum(
+            r.get("policy_review", {}).get("status") == "BLOCKED_OR_REVIEW_ERROR"
+            for r in merged
+        ),
+        "self_review_completed_decision_not_read": sum(
+            r.get("policy_review", {}).get("status") == "EVALUATION_COMPLETED_DECISION_REQUIRES_ARTIFACT"
+            for r in merged
+        ),
+        "self_review_no_final_evidence": sum(
+            r.get("policy_review", {}).get("status") == "NO_FINAL_SELF_REVIEW_EVIDENCE"
+            for r in merged
+        ),
         "live_runtime_accredited": 0,
     }
     report = {
