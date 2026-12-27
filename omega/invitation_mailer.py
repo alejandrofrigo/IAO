@@ -99,31 +99,6 @@ def _smtp_settings() -> dict:
     }
 
 
-def _send_email(recipient: str, subject: str, body: str) -> None:
-    settings = _smtp_settings()
-    message = EmailMessage()
-    message["From"] = settings["sender"]
-    message["To"] = recipient
-    message["Subject"] = subject
-    message["List-Unsubscribe"] = "<" + body.rsplit("Unsubscribe: ", 1)[-1].splitlines()[0] + ">"
-    message.set_content(body)
-    context = ssl.create_default_context()
-    if settings["use_ssl"]:
-        with smtplib.SMTP_SSL(settings["host"], settings["port"], context=context, timeout=20) as server:
-            if settings["username"]:
-                server.login(settings["username"], settings["password"])
-            server.send_message(message)
-    else:
-        with smtplib.SMTP(settings["host"], settings["port"], timeout=20) as server:
-            server.ehlo()
-            if settings["use_starttls"]:
-                server.starttls(context=context)
-                server.ehlo()
-            if settings["username"]:
-                server.login(settings["username"], settings["password"])
-            server.send_message(message)
-
-
 def _rate_limit(request: Request, email: str) -> bool:
     address = request.client.host if request.client else "unknown"
     ip_bucket = "ip:" + hashlib.sha256(address.encode()).hexdigest()
@@ -152,10 +127,6 @@ def _rate_limit(request: Request, email: str) -> bool:
     finally:
         connection.close()
 
-
-def _public_link(path: str, token: str) -> str:
-    base = _smtp_settings()["base_url"]
-    return f"{base}/v1/public/invitations/{path}?token={quote(token)}"
 
 
 @router.post("/v1/public/invitations/subscribe")
