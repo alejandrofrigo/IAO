@@ -62,9 +62,6 @@ textarea::placeholder{color:#a5a5a5}
 .send-button:disabled{background:#676767;color:#303030;cursor:not-allowed}
 .footer-note{text-align:center;color:#999;font-size:11px;margin:9px 0 0}
 #status{color:#aaa;font-size:12px;min-height:18px}
-.activate{border:1px solid #555;background:#292929;color:#eee;border-radius:9px;padding:8px 11px;font-size:12px}
-.activate:hover{background:#383838}
-.activate:disabled{opacity:.55;cursor:default}
 @media(max-width:760px){
  .sidebar{position:fixed;z-index:5;inset:0 auto 0 0;transform:translateX(-105%);box-shadow:12px 0 36px rgba(0,0,0,.35)}
  .sidebar.open{transform:translateX(0)}
@@ -85,19 +82,12 @@ textarea::placeholder{color:#a5a5a5}
     <button class="icon-button" id="close-sidebar" type="button" aria-label="Cerrar menú">‹</button>
   </div>
   <button class="new-chat" id="new-chat" type="button"><span aria-hidden="true">＋</span> Nuevo chat</button>
-  <div>
-    <div class="side-label">Espacios</div>
-    <a class="side-link" href="./task-desk.html"><span>▦</span> Centro de tareas</a>
-    <a class="side-link" href="./services.html"><span>◇</span> Servicios IAOGPT</a>
-    <a class="side-link" href="./federated-participant.html"><span>⌘</span> Participar como nodo</a>
-  </div>
   <div class="history">
     <div class="side-label">Hoy</div>
     <div class="history-item" id="current-chat-label">Nueva conversación</div>
   </div>
   <div class="side-bottom">
-    <a class="side-link" href="https://github.com/alejandrofrigo/IAO" target="_blank" rel="noopener noreferrer">↗ Repositorio IAOGPT</a>
-    <div class="account"><div class="avatar">I</div><div><strong>IAOGPT</strong><div style="color:#999;font-size:11px">Asistente digital</div></div></div>
+    <div class="account"><div class="avatar">I</div><div><strong>IAOGPT</strong></div></div>
   </div>
 </aside>
 <main class="main">
@@ -107,8 +97,6 @@ textarea::placeholder{color:#a5a5a5}
       <div class="model-name">IAOGPT</div>
     </div>
     <div class="top-actions">
-      <span id="status" role="status" aria-live="polite"></span>
-      <button id="activate" class="activate" type="button">Activar IA local</button>
     </div>
   </header>
   <section class="content" aria-label="Conversación">
@@ -129,12 +117,10 @@ textarea::placeholder{color:#a5a5a5}
       <div class="composer-bottom">
         <div class="composer-tools">
           <button class="tool-button" id="clear" type="button">＋ Nueva conversación</button>
-          <span class="tool-button" aria-hidden="true">IA local</span>
         </div>
         <button class="send-button" id="send" type="submit" aria-label="Enviar mensaje" disabled>↑</button>
       </div>
     </form>
-    
   </section>
 </main>
 </div>
