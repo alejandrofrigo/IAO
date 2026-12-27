@@ -77,3 +77,9 @@ def test_android_release_validates_shell_syntax_and_arm64_elf_architecture():
     workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
     assert "bash -n tools/install_iaogpt_peer_termux.sh" in workflow
     assert 'readelf -h dist/iaogpt-edge-node-android-aarch64 | grep -q "Machine:.*AArch64"' in workflow
+
+
+def test_peer_distribution_concurrency_isolated_by_branch_ref():
+    workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
+    assert "group: peer-release-distribution-${{ github.ref }}" in workflow
+    assert "cancel-in-progress: false" in workflow
