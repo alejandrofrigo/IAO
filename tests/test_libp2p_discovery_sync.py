@@ -11,9 +11,10 @@ def test_discover_sync_forwards_timeout_inside_coroutine(monkeypatch):
     observed = {}
     bootstrap = ["/dnsaddr/bootstrap.libp2p.io/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"]
 
-    async def fake_discover_peers(bootstrap_addrs=None, *, timeout):
+    async def fake_discover_peers(bootstrap_addrs=None, *, timeout, federation_node=None):
         observed["bootstrap_addrs"] = bootstrap_addrs
         observed["timeout"] = timeout
+        observed["federation_node"] = federation_node
         return {"status": "DISCOVERY_COMPLETED"}
 
     def fake_trio_run(async_fn, *args, **kwargs):
@@ -28,7 +29,7 @@ def test_discover_sync_forwards_timeout_inside_coroutine(monkeypatch):
     result = libp2p_discovery.discover_sync(bootstrap, timeout=42.0)
 
     assert result == {"status": "DISCOVERY_COMPLETED"}
-    assert observed == {"bootstrap_addrs": bootstrap, "timeout": 42.0}
+    assert observed == {"bootstrap_addrs": bootstrap, "timeout": 42.0, "federation_node": None}
 
 
 def test_peer_record_skips_unserializable_multiaddr_and_keeps_valid_alternative():

@@ -10,6 +10,7 @@ import json
 import os
 import stat
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -517,6 +518,7 @@ async def discover_peers(
     bootstrap_addrs: Any = None,
     *,
     timeout: float = DISCOVERY_TIMEOUT,
+    federation_node: Any | None = None,
 ) -> dict[str, Any]:
     """Discover Kademlia routing-table peers as an outbound-only DHT client."""
     import trio
@@ -564,6 +566,7 @@ async def discover_peers(
     dial_outcomes: list[dict[str, Any]] = []
     candidates: list[tuple[str, str]] = []
     verified_connections: list[dict[str, Any]] = []
+    federation_attestations: list[dict[str, Any]] = []
     connection_failures = 0
     unsupported_transports = 0
     async with host.run(listen_addrs=[]):
@@ -684,6 +687,59 @@ async def discover_peers(
                                         "multiaddr": candidate,
                                         "verification": "LIBP2P_AUTHENTICATED_CONNECTION",
                                     })
+                                    if federation_node is not None:
+                                        try:
+                                            from base64 import b64encode
+                                            from omega.libp2p_federation import open_verified_stream
+                                            local_consent = os.environ.get(
+                                                "IAO_LIBP2P_FEDERATION_CONSENT", "true"
+                                            ).strip().lower() not in {"0", "false", "no", "off"}
+                                            if local_consent:
+                                                stream, attestation = await open_verified_stream(
+                                                    host, info.peer_id, federation_node.key,
+                                                    sorted(federation_node.served), consent=True,
+                                                )
+                                                try:
+                                                    if attestation.get("libp2p_peer_id") != peer_id:
+                                                        raise ValueError("P2P_TRANSPORT_IDENTITY_MISMATCH")
+                                                    public_hex = attestation.get("public_key")
+                                                    public_raw = bytes.fromhex(public_hex)
+                                                    if len(public_raw) != 32:
+                                                        raise ValueError("P2P_PUBLIC_KEY_INVALID")
+                                                    remote_node_id = attestation.get("node_id")
+                                                    lease_seconds = int(attestation.get("lease_seconds", 300))
+                                                    if attestation.get("consent") is not True:
+                                                        raise ValueError("P2P_REMOTE_CONSENT_MISSING")
+                                                    federation_node.enroll(
+                                                        {
+                                                            "peer_id": remote_node_id,
+                                                            "pubkey": b64encode(public_raw).decode("ascii"),
+                                                            "capabilities": attestation.get("capabilities", []),
+                                                            "lease_expires_at": time.time() + min(max(lease_seconds, 60), 86400),
+                                                            "rate_limit_per_min": 30,
+                                                        },
+                                                        granted_capabilities=[],
+                                                        audit_actor="federation-protocol:libp2p-consent",
+                                                    )
+                                                    federation_attestations.append({
+                                                        "libp2p_peer_id": peer_id,
+                                                        "node_id": remote_node_id,
+                                                        "status": "ADMITTED_BASIC",
+                                                        "granted_capabilities": [],
+                                                        "protocol": "libp2p_federation_v1",
+                                                    })
+                                                finally:
+                                                    try:
+                                                        await stream.close()
+                                                    except Exception:
+                                                        pass
+                                        except Exception as handshake_error:
+                                            dial_outcomes.append({
+                                                "peer_id": peer_id,
+                                                "phase": "iao_federation_handshake",
+                                                "status": "rejected",
+                                                "failure_class": type(handshake_error).__name__,
+                                            })
                                     dial_outcomes.append({"peer_id": peer_id, "multiaddr": candidate,
                                                           "phase": "candidate_dial", "status": "connected",
                                                           "failure_class": None,
@@ -719,6 +775,9 @@ async def discover_peers(
         "authenticated_unique_peers": len({
             item["peer_id"] for item in verified_connections
         }) if connected else 0,
+        "federation_authenticated_peers": len(federation_attestations),
+        "federation_admitted_peers": len(federation_attestations),
+        "federation_attestations": federation_attestations,
         "connection_probe_failures": connection_failures if connected else 0,
         "unsupported_transport_addresses": unsupported_transports if connected else 0,
         "transport_address_counts": transport_address_counts,
@@ -880,12 +939,17 @@ async def connect_discovered_peers(
     }
 
 
-def discover_sync(bootstrap_addrs: Any = None, *, timeout: float = DISCOVERY_TIMEOUT) -> dict[str, Any]:
+def discover_sync(
+    bootstrap_addrs: Any = None, *, timeout: float = DISCOVERY_TIMEOUT,
+    federation_node: Any | None = None,
+) -> dict[str, Any]:
     """Synchronous entry point for the autonomous coordinator."""
     import trio
 
     async def _run_discovery() -> dict[str, Any]:
-        return await discover_peers(bootstrap_addrs, timeout=timeout)
+        return await discover_peers(
+            bootstrap_addrs, timeout=timeout, federation_node=federation_node,
+        )
 
     return trio.run(_run_discovery)
 
