@@ -10,7 +10,10 @@ SHA, merge commit SHA, changed filenames, GitHub Check Runs, and legacy
 commit-status contexts for the exact PR head SHA.
 
 The CI classification is PASS, FAILED, PENDING, NO_CHECK_EVIDENCE, or
-INCOMPLETE_OR_NON_SUCCESS. It evaluates only evidence completed by the PR merge
+INCOMPLETE_OR_NON_SUCCESS. The read-only self-review workflow is recorded as a
+separate policy-review signal: a green check means evaluation completed, not
+that the policy decision was APPROVED. Its review artifact must be inspected
+before claiming policy approval. It evaluates only evidence completed by the PR merge
 time, uses the latest non-cancelled result per internal GitHub Actions check,
 and records third-party GitHub Apps and Vercel/Cloudflare status contexts
 separately so external deployment quotas do not masquerade as IAOGPT test
