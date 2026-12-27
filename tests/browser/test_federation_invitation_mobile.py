@@ -83,6 +83,13 @@ def test_mobile_chat_menu_exposes_new_chat_and_history(web_origin):
         assert page.locator("#sidebar").evaluate("(el) => el.classList.contains('open')")
         assert page.locator("#new-chat").is_visible()
         assert page.locator("#history").is_visible()
+        assert "Tus conversaciones aparecerán aquí." in page.locator("#history").inner_text()
+        assert page.locator("#menu").get_attribute("aria-expanded") == "true"
+        page.keyboard.press("Escape")
+        assert not page.locator("#sidebar").evaluate("(el) => el.classList.contains('open')")
+        assert page.locator("#menu").get_attribute("aria-expanded") == "false"
+        assert page.locator("#menu").evaluate("(el) => el === document.activeElement")
+        menu.click()
         page.locator("#backdrop").click()
         assert not page.locator("#sidebar").evaluate("(el) => el.classList.contains('open')")
         browser.close()
