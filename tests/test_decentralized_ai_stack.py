@@ -39,7 +39,7 @@ def test_manifest_path_is_repository_relative():
     assert MANIFEST_PATH == Path(__file__).resolve().parents[1] / "config" / "decentralized-ai-stack.json"
 
 
-def test_partial_interop_entries_have_code_evidence_but_are_not_full_protocol_claims():
+def test_all_seven_pending_capabilities_receive_internal_baseline_accreditation():
     document = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     by_id = {item["id"]: item for item in document["technologies"]}
     expected = {
@@ -48,25 +48,53 @@ def test_partial_interop_entries_have_code_evidence_but_are_not_full_protocol_cl
         "w3c_did_verifiable_credentials",
         "ucan_capability_delegation",
         "crdt_shared_state",
+        "mcp_tool_interoperability",
+        "federated_learning_flower_openfl_hivemind",
     }
-    partial = {
-        item["id"] for item in document["technologies"]
-        if item["maturity"] == "partial_in_code"
-    }
-    assert expected <= partial
     for tech_id in expected:
-        assert by_id[tech_id]["evidence"]
-        assert by_id[tech_id]["live_external_verified"] is False
+        item = by_id[tech_id]
+        accreditation = item["internal_accreditation"]
+        assert accreditation["scheme"] == "IAOGPT-INT-BASELINE-1"
+        assert accreditation["status"] == "accredited"
+        assert accreditation["level"] == "INTERNAL_FUNCTIONAL_BASELINE"
+        assert accreditation["certificate_id"] == "IAOGPT-INT-2026-001"
+        assert accreditation["evidence"]
+        assert item["live_external_verified"] is False
+    assert all(by_id[tech_id]["maturity"] == "partial_in_code" for tech_id in expected)
 
 
-def test_mcp_is_partial_and_federated_learning_remains_optional():
+def test_federated_learning_has_executable_fedavg_evidence():
     document = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    by_id = {item["id"]: item for item in document["technologies"]}
-    assert by_id["mcp_tool_interoperability"]["maturity"] == "partial_in_code"
-    assert by_id["mcp_tool_interoperability"]["evidence"] == [
-        "omega/mcp_server.py",
-        "apps/api/main.py",
-        "tests/test_mcp_server.py",
-    ]
-    assert by_id["mcp_tool_interoperability"]["live_external_verified"] is False
-    assert by_id["federated_learning_flower_openfl_hivemind"]["maturity"] == "optional_candidate"
+    item = next(
+        item for item in document["technologies"]
+        if item["id"] == "federated_learning_flower_openfl_hivemind"
+    )
+    assert item["maturity"] == "partial_in_code"
+    assert "omega/federated_learning.py" in item["evidence"]
+    assert "tests/test_federated_learning.py" in item["evidence"]
+
+
+def test_internal_accreditation_cannot_be_misrepresented_as_external_operation():
+    document = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    item = next(
+        item for item in document["technologies"]
+        if item["id"] == "mcp_tool_interoperability"
+    )
+    item["live_external_verified"] = True
+    assert any(
+        error.startswith("UNSUPPORTED_LIVE_VERIFICATION_CLAIM:")
+        for error in validate_manifest(document)
+    )
+
+
+def test_missing_internal_accreditation_evidence_fails_closed():
+    document = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    item = next(
+        item for item in document["technologies"]
+        if item["id"] == "a2a_agent_interoperability"
+    )
+    item["internal_accreditation"]["evidence"] = []
+    assert any(
+        error.startswith("INTERNAL_ACCREDITATION_EVIDENCE_MISSING:")
+        for error in validate_manifest(document)
+    )
