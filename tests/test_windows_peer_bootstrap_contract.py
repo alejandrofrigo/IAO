@@ -27,3 +27,13 @@ def test_windows_bootstrap_uses_user_scoped_persistent_state_and_task():
     assert 'Join-Path $env:LOCALAPPDATA "IAOGPT\\peer-state"' in source
     assert "Register-ScheduledTask" in source
     assert "Start-ScheduledTask" in source
+
+
+def test_peer_release_workflow_expands_github_commit_and_token_expressions():
+    workflow = (ROOT / ".github" / "workflows" / "peer-release-distribution.yml").read_text(encoding="utf-8")
+    assert 'VERSION="peer-${GITHUB_SHA}"' in workflow
+    assert 'COMMIT="${GITHUB_SHA}"' in workflow
+    assert "GH_TOKEN: ${{ github.token }}" in workflow
+    assert "VERSION: ${{ steps.package.outputs.version }}" in workflow
+    assert '\\${GITHUB_SHA}' not in workflow
+    assert '\\${{ github.token }}' not in workflow
