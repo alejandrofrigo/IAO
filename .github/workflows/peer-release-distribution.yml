@@ -60,6 +60,8 @@ jobs:
         run: bash -n tools/install_iaogpt_peer_termux.sh
       - name: Install Termux federation runtime dependency set on Linux
         run: python -m pip install -r requirements-termux.txt
+      - name: Import full federated P2P runtime
+        run: python -c "import sys; sys.path.insert(0, 'tools'); import iao_libp2p_federation_node"
       - name: Run Termux peer local preflight contract
         run: python tools/iao_peer_runtime.py --state-dir "$RUNNER_TEMP/iao-termux-preflight" --port 4001 --websocket-port 4002
       - name: Validate signed release and desktop/mobile bootstrap contracts
