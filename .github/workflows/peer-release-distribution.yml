@@ -24,6 +24,8 @@ on:
       - "tools/iao_peer_package_mirror.py"
       - "tools/iao_libp2p_federation_node.py"
       - "tools/install_iaogpt_peer_windows.ps1"
+      - "tools/install_iaogpt_peer_termux.sh"
+      - "docs/ANDROID_TERMUX_PEER_BOOTSTRAP.md"
       - "tests/test_windows_peer_bootstrap_contract.py"
       - "omega/**"
       - "mobile/rust/edge-core/**"
@@ -46,17 +48,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: iaogpt-edge-node-android-aarch64
-          path: dist
       - name: Select the supported package Python runtime
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install focused test dependencies
         run: python -m pip install pytest==8.3.4 cryptography==48.0.0 "requests[socks]==2.32.3"
-      - name: Validate signed release and Windows bootstrap contracts
+      - name: Validate signed release and desktop/mobile bootstrap contracts
         run: pytest -q tests/test_release_distribution.py tests/test_peer_package_mirror.py tests/test_mirror_receipts.py tests/test_windows_peer_bootstrap_contract.py
       - name: Smoke-test portable peer archive and manifest generation
         run: |
@@ -129,6 +127,10 @@ jobs:
         with:
           name: iaogpt-edge-node-windows-x86_64
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: iaogpt-edge-node-android-aarch64
+          path: dist
       - name: Select the supported package Python runtime
         uses: actions/setup-python@v5
         with:
@@ -137,7 +139,7 @@ jobs:
         run: |
           python -m pip install -e ".[dev]"
           pytest -q tests/test_release_distribution.py
-      - name: Build source package, Windows checksum, and manifest
+      - name: Build source package, peer checksums, and manifest
         id: package
         run: |
           git archive --format=zip --output=dist/iaogpt-peer-portable.zip HEAD
