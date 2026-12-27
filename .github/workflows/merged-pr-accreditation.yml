@@ -3,6 +3,8 @@ name: IAOGPT merged PR accreditation
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   schedule:
     - cron: "17 */6 * * *"
   workflow_dispatch:
