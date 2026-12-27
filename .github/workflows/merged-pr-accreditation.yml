@@ -12,11 +12,11 @@ on:
       start:
         description: First PR number
         required: false
-        default: "200"
+        default: "1"
       end:
         description: Last PR number
         required: false
-        default: "378"
+        default: "379"
 
 permissions:
   contents: read
@@ -35,8 +35,8 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GITHUB_REPOSITORY: ${{ github.repository }}
-      PR_RANGE_START: ${{ inputs.start || '200' }}
-      PR_RANGE_END: ${{ inputs.end || '378' }}
+      PR_RANGE_START: ${{ inputs.start || '1' }}
+      PR_RANGE_END: ${{ inputs.end || '379' }}
       ACCREDITATION_OUT: artifacts/merged-pr-accreditation
     steps:
       - name: Checkout triggering revision
