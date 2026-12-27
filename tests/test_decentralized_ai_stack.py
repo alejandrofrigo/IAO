@@ -37,3 +37,30 @@ def test_ci_evidence_cannot_be_promoted_to_live_peer_proof():
 
 def test_manifest_path_is_repository_relative():
     assert MANIFEST_PATH == Path(__file__).resolve().parents[1] / "config" / "decentralized-ai-stack.json"
+
+
+def test_partial_interop_entries_have_code_evidence_but_are_not_full_protocol_claims():
+    document = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    by_id = {item["id"]: item for item in document["technologies"]}
+    expected = {
+        "bitswap_ipld_car",
+        "a2a_agent_interoperability",
+        "w3c_did_verifiable_credentials",
+        "ucan_capability_delegation",
+        "crdt_shared_state",
+    }
+    partial = {
+        item["id"] for item in document["technologies"]
+        if item["maturity"] == "partial_in_code"
+    }
+    assert expected <= partial
+    for tech_id in expected:
+        assert by_id[tech_id]["evidence"]
+        assert by_id[tech_id]["live_external_verified"] is False
+
+
+def test_mcp_and_federated_learning_remain_unintegrated_candidates():
+    document = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    by_id = {item["id"]: item for item in document["technologies"]}
+    assert by_id["mcp_tool_interoperability"]["maturity"] == "optional_candidate"
+    assert by_id["federated_learning_flower_openfl_hivemind"]["maturity"] == "optional_candidate"
