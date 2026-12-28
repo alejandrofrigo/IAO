@@ -58,7 +58,7 @@
         import("https://esm.sh/jsr/@nostr/tools@2.27.0/pure"),
         import("https://esm.sh/jsr/@nostr/tools@2.27.0/nip44")
       ]);
-      const nip44 = nip44Module.nip44 || nip44Module.default?.nip44 || nip44Module;
+      const nip44 = [nip44Module.nip44, nip44Module.default?.nip44, nip44Module.default, nip44Module].find(value => typeof value?.v2?.encrypt === "function");
       if (typeof poolModule.SimplePool !== "function" ||
           typeof pureModule.generateSecretKey !== "function" ||
           typeof pureModule.finalizeEvent !== "function" ||
