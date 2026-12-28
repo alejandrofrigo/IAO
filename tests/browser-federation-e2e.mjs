@@ -118,6 +118,17 @@ try {
   const mutualAuth = await Promise.all(peers.map((peer, index) => peer.page.evaluate(remoteId =>
     window.__node.authenticatedPeers.has(remoteId), peers[1 - index].peerId)));
   if (!mutualAuth.every(Boolean)) throw new Error("MUTUAL_SIGNED_PEER_AUTHENTICATION_MISSING");
+  const consentEvidence = await Promise.all(peers.map((peer, index) => peer.page.evaluate(async remoteId => {
+    const event = window.__events.find(item => item.type === "status" && item.status.state === "PEER_AUTHENTICATED" && item.status.peerId === remoteId);
+    if (!event?.status?.consentRecord || !event.status.handshake || !event.status.signature || !event.status.publicKey) return false;
+    const consentValid = await window.__node.verifyConsentRecord(event.status.consentRecord, remoteId, event.status.publicKey);
+    const normalized = value => value.replace(/-/g, "+").replace(/_/g, "/");
+    const decode = value => Uint8Array.from(atob(normalized(value) + "=".repeat((4-normalized(value).length%4)%4)), c => c.charCodeAt(0));
+    const key = await crypto.subtle.importKey("raw", decode(event.status.publicKey), {name:"Ed25519"}, false, ["verify"]);
+    const handshakeValid = await crypto.subtle.verify("Ed25519", key, decode(event.status.signature), new TextEncoder().encode(JSON.stringify(event.status.handshake)));
+    return consentValid && handshakeValid;
+  }, peers[1 - index].peerId)));
+  if (!consentEvidence.every(Boolean)) throw new Error("MUTUAL_SIGNED_CONSENT_EVIDENCE_INVALID");
   await peers[0].page.evaluate(id => {
     const channel = window.__node.peers.get(id)._iaoChannel;
     const originalSend = channel.send.bind(channel);
