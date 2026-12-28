@@ -6,10 +6,21 @@ compute, or execution capabilities.
 """
 from __future__ import annotations
 
-import trio
+try:
+    import trio as _TRIO
+except ImportError:  # Keep the optional P2P module importable without libp2p extras.
+    _TRIO = None
 
 from dataclasses import dataclass, field
 from typing import Any, cast
+
+
+def _trio_runtime():
+    """Resolve Trio lazily while retaining the imported module across test doubles."""
+    if _TRIO is not None:
+        return _TRIO
+    import importlib
+    return importlib.import_module("trio")
 
 RELAY_DURATION_SECONDS = 3600
 RELAY_DATA_BYTES = 64 * 1024 * 1024
@@ -68,6 +79,7 @@ class NATTraversalRuntime:
     async def check_reachability(
         self, peer_ids: list[Any], *, max_servers: int | None = None
     ) -> int:
+        trio = _trio_runtime()
         """Ask distinct connected PeerIDs for AutoNAT dial-back verdicts.
 
         At least two distinct authenticated PeerIDs are required. PeerID uniqueness
@@ -162,6 +174,7 @@ class NATTraversalRuntime:
             return self.autonat.get_status()
 
     async def discover_relay_paths(self) -> int:
+        trio = _trio_runtime()
         """Probe connected peers concurrently, then reserve a bounded relay set.
 
         The stock RelayDiscovery.run() starts before bootstrap dials and its
