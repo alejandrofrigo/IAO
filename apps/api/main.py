@@ -753,9 +753,14 @@ async def federation_browser_challenge(request: Request):
     if not _browser_admission_allowed(request):
         return _federation_json(404, {"error": "BROWSER_ADMISSION_NOT_OFFERED"})
     try:
-        body, error = await _federation_body(request)
+        raw, error = await _federation_body(request)
         if error is not None:
             return error
+        import json
+        try:
+            body = json.loads(raw)
+        except (TypeError, ValueError, UnicodeDecodeError):
+            return _federation_json(400, {"error": "INVALID_BROWSER_CHALLENGE"})
         if not isinstance(body, dict):
             return _federation_json(400, {"error": "INVALID_BROWSER_CHALLENGE"})
         peer_id = body.get("peer_id")
@@ -801,9 +806,14 @@ async def federation_browser_admission(request: Request):
     if not _browser_admission_allowed(request):
         return _federation_json(404, {"error": "BROWSER_ADMISSION_NOT_OFFERED"})
     try:
-        body, error = await _federation_body(request)
+        raw, error = await _federation_body(request)
         if error is not None:
             return error
+        import json
+        try:
+            body = json.loads(raw)
+        except (TypeError, ValueError, UnicodeDecodeError):
+            return _federation_json(400, {"error": "INVALID_BROWSER_ADMISSION"})
         if not isinstance(body, dict):
             return _federation_json(400, {"error": "INVALID_BROWSER_ADMISSION"})
         publication = body.get("publication")
@@ -935,9 +945,14 @@ async def federation_browser_message(request: Request):
     if not _browser_admission_allowed(request):
         return _federation_json(404, {"error": "BROWSER_ADMISSION_NOT_OFFERED"})
     try:
-        body, error = await _federation_body(request)
+        raw, error = await _federation_body(request)
         if error is not None:
             return error
+        import json
+        try:
+            body = json.loads(raw)
+        except (TypeError, ValueError, UnicodeDecodeError):
+            return _federation_json(400, {"error": "INVALID_BROWSER_MESSAGE"})
         if not isinstance(body, dict):
             return _federation_json(400, {"error": "INVALID_BROWSER_MESSAGE"})
         node = _get_federation_node()
