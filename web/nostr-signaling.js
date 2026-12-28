@@ -53,22 +53,26 @@
     }
 
     async loadTools() {
+      const valid = value => Boolean(value &&
+        typeof value.SimplePool === "function" &&
+        typeof value.generateSecretKey === "function" &&
+        typeof value.getPublicKey === "function" &&
+        typeof value.finalizeEvent === "function" &&
+        typeof value.verifyEvent === "function" &&
+        typeof value.nip44?.v2?.encrypt === "function" &&
+        typeof value.nip44?.v2?.decrypt === "function" &&
+        typeof value.nip44?.v2?.utils?.getConversationKey === "function");
+      if (valid(window.IAOGPT_NOSTR_TOOLS)) return window.IAOGPT_NOSTR_TOOLS;
+      try { await import("./nostr-tools.bundle.js"); } catch (_) {}
+      if (valid(window.IAOGPT_NOSTR_TOOLS)) return window.IAOGPT_NOSTR_TOOLS;
       const [poolModule, pureModule, nip44Module] = await Promise.all([
-        import("https://esm.sh/jsr/@nostr/tools@2.27.0/pool"),
-        import("https://esm.sh/jsr/@nostr/tools@2.27.0/pure"),
-        import("https://esm.sh/jsr/@nostr/tools@2.27.0/nip44")
+        import("https://esm.sh/nostr-tools@2.27.0/pool"),
+        import("https://esm.sh/nostr-tools@2.27.0/pure"),
+        import("https://esm.sh/nostr-tools@2.27.0/nip44")
       ]);
-      const nip44 = [nip44Module.nip44, nip44Module.default?.nip44, nip44Module.default, nip44Module].find(value => typeof value?.v2?.encrypt === "function");
-      if (typeof poolModule.SimplePool !== "function" ||
-          typeof pureModule.generateSecretKey !== "function" ||
-          typeof pureModule.finalizeEvent !== "function" ||
-          typeof pureModule.verifyEvent !== "function" ||
-          typeof nip44?.v2?.encrypt !== "function" ||
-          typeof nip44?.v2?.decrypt !== "function" ||
-          typeof nip44?.v2?.utils?.getConversationKey !== "function") {
-        throw new Error("NOSTR_TOOLS_API_UNAVAILABLE");
-      }
-      return {
+      const nip44 = [nip44Module.nip44, nip44Module.default?.nip44, nip44Module.default, nip44Module]
+        .find(value => typeof value?.v2?.encrypt === "function");
+      const tools = {
         SimplePool: poolModule.SimplePool,
         generateSecretKey: pureModule.generateSecretKey,
         getPublicKey: pureModule.getPublicKey,
@@ -76,6 +80,8 @@
         verifyEvent: pureModule.verifyEvent,
         nip44
       };
+      if (!valid(tools)) throw new Error("NOSTR_TOOLS_API_UNAVAILABLE");
+      return tools;
     }
 
     async start(identity, peerId, consentRecord) {
