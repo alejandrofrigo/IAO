@@ -80,6 +80,23 @@ def _verify_signed_join(join: object) -> tuple[str, str] | None:
     return peer_id, nonce
 
 
+def _consume_join_nonce(nonce: str, now: float | None = None) -> str | None:
+    """Consume a fresh join nonce or return a stable fail-closed reason."""
+    current = time.time() if now is None else now
+    while _JOIN_NONCE_ORDER and _JOIN_NONCE_ORDER[0][1] <= current:
+        expired_nonce, expired_at = _JOIN_NONCE_ORDER.popleft()
+        if _JOIN_NONCES.get(expired_nonce) == expired_at:
+            _JOIN_NONCES.pop(expired_nonce, None)
+    if nonce in _JOIN_NONCES:
+        return "JOIN_NONCE_REPLAYED"
+    if len(_JOIN_NONCES) >= _MAX_JOIN_NONCES:
+        return "JOIN_REPLAY_CACHE_CAPACITY"
+    expires_at = current + _JOIN_NONCE_TTL_SECONDS
+    _JOIN_NONCES[nonce] = expires_at
+    _JOIN_NONCE_ORDER.append((nonce, expires_at))
+    return None
+
+
 @router.websocket("/v1/browser-signaling/{room_id}")
 async def browser_signaling_relay(websocket: WebSocket, room_id: str) -> None:
     """Forward bounded WebRTC signaling envelopes for one opt-in room."""
@@ -116,20 +133,13 @@ async def browser_signaling_relay(websocket: WebSocket, room_id: str) -> None:
 
         peer_id, nonce = verified_join
         async with _rooms_lock:
-            now = time.time()
-            while _JOIN_NONCE_ORDER and _JOIN_NONCE_ORDER[0][1] <= now:
-                expired_nonce, expired_at = _JOIN_NONCE_ORDER.popleft()
-                if _JOIN_NONCES.get(expired_nonce) == expired_at:
-                    _JOIN_NONCES.pop(expired_nonce, None)
-            if nonce in _JOIN_NONCES:
-                await websocket.close(code=1008, reason="JOIN_NONCE_REPLAYED")
+            nonce_error = _consume_join_nonce(nonce)
+            if nonce_error == "JOIN_NONCE_REPLAYED":
+                await websocket.close(code=1008, reason=nonce_error)
                 return
-            if len(_JOIN_NONCES) >= _MAX_JOIN_NONCES:
-                await websocket.close(code=1013, reason="JOIN_REPLAY_CACHE_CAPACITY")
+            if nonce_error == "JOIN_REPLAY_CACHE_CAPACITY":
+                await websocket.close(code=1013, reason=nonce_error)
                 return
-            expires_at = now + _JOIN_NONCE_TTL_SECONDS
-            _JOIN_NONCES[nonce] = expires_at
-            _JOIN_NONCE_ORDER.append((nonce, expires_at))
             members = _rooms.setdefault(room_id, {})
             if peer_id in members:
                 await websocket.close(code=1008, reason="PEER_ALREADY_JOINED")
