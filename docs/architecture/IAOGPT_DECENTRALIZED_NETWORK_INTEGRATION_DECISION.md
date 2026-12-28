@@ -42,6 +42,18 @@ The browser bridge is a session-admission path. It does not turn a suspended bro
 7. Recovery must fetch from a different admitted peer after the source is made unreachable. The recovered bytes, manifest, signer, shard digest and recovery challenge must all verify.
 8. Every node runs bounded retry, route refresh, replication repair and recovery checks locally. No permanent coordinator or leader is required. Temporary task coordination must be fenced by signed epochs/leases and cannot become federation-wide authority.
 
+## Browser identity interoperability rule
+
+Browser signaling identities must use the canonical libp2p Peer ID derived from the Ed25519 public key protobuf and identity multihash, not an application-specific digest of the base64 text of that key. The signaling relay verifies proof of possession and checks that the advertised Peer ID is the canonical derivation. This keeps browser identity values interoperable with native libp2p identity handling and prevents two incompatible notions of "peer ID" from being conflated.
+
+The browser signaling room identifier is not an admission credential. A signed join authenticates control of a key for signaling only; bilateral BASIC admission still requires the separate fresh challenge, consent offer/acceptance, scoped capability grant and durable evidence.
+
+## Browser-to-native transport qualification
+
+The current libp2p implementation matrix identifies Rust WebRTC Direct as supported for browser-to-public-node connectivity. WebRTC Direct is the preferred transport to qualify for browser-to-native connectivity because it does not require the browser to exchange SDP through the WSS signaling relay. It still requires a publicly reachable native listener that advertises its WebRTC Direct multiaddress and certificate hash. The Rust WebRTC transport crate has had alpha status in the upstream release history, so the exact crate/version/API must be pinned and qualified in CI before adoption. Browser-to-browser WebRTC remains a different path and continues to require signaling/relay coordination.
+
+Do not infer that enabling a Rust dependency alone creates an Internet-reachable node: the listener, advertised address, firewall/NAT path, certificate binding, transport handshake and independent-network E2E must all be verified.
+
 ## Browser signaling rule
 
 The browser WebRTC signaling relay is not the native libp2p transport. One reachable WSS signaling relay is sufficient for room discovery and offer/answer/ICE exchange; additional independently operated relays improve availability. A relay only forwards bounded signaling envelopes and cannot admit peers or read end-to-end application payloads.
