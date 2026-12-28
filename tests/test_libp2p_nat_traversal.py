@@ -308,9 +308,8 @@ def test_autonat_queries_servers_concurrently_and_ignores_unreachable_peers():
             self.dial_results = {}
             self.status = 0
 
-        @staticmethod
-        def get_status(self=None):
-            return self.status if self is not None else 0
+        def get_status(self):
+            return self.status
 
         async def query_server(self, peer_id, *, timeout):
             assert timeout > 0
@@ -334,7 +333,10 @@ def test_autonat_queries_servers_concurrently_and_ignores_unreachable_peers():
         allow_hop=False,
     )
     peers = ["peer-" + str(index) for index in range(8)]
-    status = trio.run(runtime.check_reachability, peers, max_servers=8)
+    async def run_check():
+        return await runtime.check_reachability(peers, max_servers=8)
+
+    status = trio.run(run_check)
     assert status == 1
     assert autonat.maximum_active > 1
     assert runtime.last_attempted == 8
