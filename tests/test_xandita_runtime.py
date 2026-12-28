@@ -61,3 +61,106 @@ def test_xandita_status_is_persisted_atomically_without_private_key(tmp_path):
     assert verify_signed_status(status, now=1_800_000_000) is True
     assert "private_key" not in path.read_text(encoding="utf-8")
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_xandita_bilateral_consent_is_reciprocal_and_message_only(tmp_path):
+    import hashlib
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from omega.xandita_runtime import (
+        create_scoped_consent, persist_bilateral_consent_lease,
+        verify_bilateral_consent,
+    )
+
+    left = Ed25519PrivateKey.generate()
+    right = Ed25519PrivateKey.generate()
+    left_public = left.public_key().public_bytes_raw()
+    right_public = right.public_key().public_bytes_raw()
+    left_id = hashlib.sha256(left_public).hexdigest()[:16]
+    right_id = hashlib.sha256(right_public).hexdigest()[:16]
+    issued, expires = 1_800_000_000, 1_800_003_600
+    lease_id = "a" * 32
+    first = create_scoped_consent(
+        left, remote_node_id=right_id, remote_public_key=right_public.hex(),
+        local_peer_id="peer-left", remote_peer_id="peer-right",
+        lease_id=lease_id, issued_at=issued, expires_at=expires,
+    )
+    second = create_scoped_consent(
+        right, remote_node_id=left_id, remote_public_key=left_public.hex(),
+        local_peer_id="peer-right", remote_peer_id="peer-left",
+        lease_id=lease_id, issued_at=issued, expires_at=expires,
+    )
+
+    lease = verify_bilateral_consent(
+        [first, second], expected_peer_ids=("peer-left", "peer-right"),
+        now=issued,
+    )
+    assert lease["capabilities"] == ["federation.message"]
+    assert lease["consent_status"] == "BILATERAL_VERIFIED"
+    assert lease["membership_status"] == "NOT_ADMITTED"
+
+    path = tmp_path / "private" / "consent-lease.json"
+    persisted = persist_bilateral_consent_lease(
+        path, [first, second], expected_peer_ids=("peer-left", "peer-right"),
+        now=issued,
+    )
+    assert persisted == lease
+    assert path.exists()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_xandita_bilateral_consent_rejects_missing_or_modified_signature():
+    import pytest
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from omega.xandita_runtime import create_scoped_consent, verify_bilateral_consent
+
+    left, right = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    lp, rp = left.public_key().public_bytes_raw(), right.public_key().public_bytes_raw()
+    import hashlib
+    li, ri = hashlib.sha256(lp).hexdigest()[:16], hashlib.sha256(rp).hexdigest()[:16]
+    a = create_scoped_consent(
+        left, remote_node_id=ri, remote_public_key=rp.hex(),
+        local_peer_id="left", remote_peer_id="right",
+        lease_id="b" * 32, issued_at=1000, expires_at=2000,
+    )
+    b = create_scoped_consent(
+        right, remote_node_id=li, remote_public_key=lp.hex(),
+        local_peer_id="right", remote_peer_id="left",
+        lease_id="b" * 32, issued_at=1000, expires_at=2000,
+    )
+    altered = dict(b)
+    altered["capabilities"] = ["federation.message", "device.admin"]
+    with pytest.raises(ValueError, match="XANDITA_CONSENT_SIGNATURE_INVALID"):
+        verify_bilateral_consent(
+            [a, altered], expected_peer_ids=("left", "right"), now=1000,
+        )
+    with pytest.raises(ValueError, match="XANDITA_BILATERAL_CONSENT_REQUIRED"):
+        verify_bilateral_consent([a], expected_peer_ids=("left", "right"), now=1000)
+
+
+def test_xandita_bilateral_consent_rejects_expired_or_wrong_peer_binding():
+    import pytest
+    import hashlib
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from omega.xandita_runtime import create_scoped_consent, verify_bilateral_consent
+
+    left, right = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    lp, rp = left.public_key().public_bytes_raw(), right.public_key().public_bytes_raw()
+    li, ri = hashlib.sha256(lp).hexdigest()[:16], hashlib.sha256(rp).hexdigest()[:16]
+    a = create_scoped_consent(
+        left, remote_node_id=ri, remote_public_key=rp.hex(),
+        local_peer_id="left", remote_peer_id="right",
+        lease_id="c" * 32, issued_at=1000, expires_at=2000,
+    )
+    b = create_scoped_consent(
+        right, remote_node_id=li, remote_public_key=lp.hex(),
+        local_peer_id="right", remote_peer_id="left",
+        lease_id="c" * 32, issued_at=1000, expires_at=2000,
+    )
+    with pytest.raises(ValueError, match="XANDITA_CONSENT_SCOPE_OR_EXPIRY_INVALID"):
+        verify_bilateral_consent(
+            [a, b], expected_peer_ids=("left", "right"), now=2000,
+        )
+    with pytest.raises(ValueError, match="XANDITA_CONSENT_RECIPROCITY_INVALID"):
+        verify_bilateral_consent(
+            [a, b], expected_peer_ids=("left", "other"), now=1000,
+        )
