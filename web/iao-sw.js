@@ -53,7 +53,13 @@ async function staleWhileRevalidate(request) {
     }
     return response;
   }).catch(() => null);
-  return cached || update || Promise.reject(new Error("IAOGPT_ASSET_UNAVAILABLE"));
+  if (cached) {
+    update.catch(() => {});
+    return cached;
+  }
+  const response = await update;
+  if (response) return response;
+  throw new Error("IAOGPT_ASSET_UNAVAILABLE");
 }
 
 self.addEventListener("fetch", event => {
