@@ -107,9 +107,11 @@ jobs:
           workflow_review_paths = {
               ".github/workflows/iaogpt-autonomous-self-review.yml",
               ".github/workflows/p2p-public-discovery-evidence.yml",
+              ".github/workflows/container-build.yml",
           ".github/workflows/android-edge-client.yml",
           ".github/workflows/rust-mobile-edge-core.yml",
           }
+          infrastructure_review_paths = {"Dockerfile"}
           workflow_findings = []
           for path in sorted(set(paths) & workflow_review_paths):
               source = pathlib.Path(path)
@@ -135,10 +137,32 @@ jobs:
                       if required not in content:
                           workflow_findings.append(f"{path}: missing trigger or read-only permission {required!r}")
 
+          infrastructure_findings = []
+          for path in sorted(set(paths) & infrastructure_review_paths):
+              content = pathlib.Path(path).read_text(encoding="utf-8")
+              if not re.search(r"(?m)^USER\s+iao\s*$", content):
+                  infrastructure_findings.append(f"{path}: dedicated non-root iao user is required")
+              if "COPY tools ./tools" not in content:
+                  infrastructure_findings.append(f"{path}: federation autojoin tool package must be included")
+              for required_asset in (
+                  "COPY web/iaogpt-gpt.html ./public/iaogpt-gpt.html",
+                  "COPY web/iaogpt-gpt.js ./public/iaogpt-gpt.js",
+                  "COPY web/hostless-federation.js ./public/hostless-federation.js",
+              ):
+                  if required_asset not in content:
+                      infrastructure_findings.append(f"{path}: new IAOGPT chat asset missing: {required_asset}")
+              if 'VOLUME ["/var/lib/iao"]' not in content or "IAO_STATE_DIR=/var/lib/iao" not in content:
+                  infrastructure_findings.append(f"{path}: persistent state volume and IAO_STATE_DIR must match")
+              if "--privileged" in content or re.search(r"(?i)(?:curl|wget)[^\n]*\|\s*(?:sh|bash)", content):
+                  infrastructure_findings.append(f"{path}: privileged or piped remote shell execution is forbidden")
+              if re.search(r"(?im)^\s*(?:ARG|ENV)\s+\S*(?:TOKEN|SECRET|PASSWORD|PRIVATE_KEY)\s*=", content):
+                  infrastructure_findings.append(f"{path}: secret material must not be baked into the image")
+          reasons.extend(infrastructure_findings)
+
           elevated = [
               path for path in paths
               if any(path == item or path.startswith(item) for item in protected)
-              and path not in workflow_review_paths
+              and path not in (workflow_review_paths | infrastructure_review_paths)
           ]
           unknown_workflows = [
               path for path in paths
@@ -182,7 +206,7 @@ jobs:
               "changed_files": len(files),
               "paths": paths,
               "reasons": reasons,
-              "review_boundary": "Read-only review of GitHub changed-file metadata plus static security checks of the two allowlisted workflow files. It does not execute PR code, invoke an AI model, submit a GitHub APPROVE review, or attest semantic correctness; the separate PR technical-gate workflow runs dependency, lint, compile, YAML, and full test checks. Repository merge protections remain mandatory.",
+              "review_boundary": "Read-only review of GitHub changed-file metadata plus static security checks of allowlisted workflow files and the API container Dockerfile. It does not execute PR code, invoke an AI model, submit a GitHub APPROVE review, or attest semantic correctness; the separate PR technical-gate workflow runs dependency, lint, compile, YAML, and full test checks. Repository merge protections remain mandatory.",
           }
 
           pathlib.Path("artifacts/iaogpt-self-review/review.json").write_text(
