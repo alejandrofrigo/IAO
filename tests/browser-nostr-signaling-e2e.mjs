@@ -7,11 +7,13 @@ const cert = fs.readFileSync(process.env.IAO_TEST_TLS_CERT || "/tmp/iao-test-cer
 const key = fs.readFileSync(process.env.IAO_TEST_TLS_KEY || "/tmp/iao-test-key.pem");
 const hostless = fs.readFileSync("web/hostless-federation.js");
 const nostr = fs.readFileSync("web/nostr-signaling.js");
-const html = "<!doctype html><html><head><meta charset='utf-8'></head><body><script src='/nostr-signaling.js'></script><script src='/hostless-federation.js'></script></body></html>";
+const nostrBundle = fs.readFileSync("web/nostr-tools.bundle.js");
+const html = "<!doctype html><html><head><meta charset='utf-8'></head><body><script src='/nostr-tools.bundle.js'></script><script src='/nostr-signaling.js'></script><script src='/hostless-federation.js'></script></body></html>";
 const server = https.createServer({ cert, key }, (request, response) => {
   const path = new URL(request.url, "https://127.0.0.1").pathname;
   response.writeHead(200, { "content-type": path.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8", "cache-control": "no-store" });
-  if (path === "/nostr-signaling.js") response.end(nostr);
+  if (path === "/nostr-tools.bundle.js") response.end(nostrBundle);
+  else if (path === "/nostr-signaling.js") response.end(nostr);
   else if (path === "/hostless-federation.js") response.end(hostless);
   else response.end(html);
 });
