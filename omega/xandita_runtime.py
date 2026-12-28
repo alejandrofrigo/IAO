@@ -274,7 +274,7 @@ def verify_bilateral_consent(
     issued_at, expires_at = first["issued_at"], first["expires_at"]
     current = int(time.time()) if now is None else int(now)
     if (
-        first["schema"] != CONSENT_SCHEMA or first["version"] != 1
+        first["schema"] != CONSENT_SCHEMA or isinstance(first["version"], bool) or first["version"] != 1
         or not isinstance(first["lease_id"], str)
         or not re.fullmatch(r"[0-9a-f]{32}", first["lease_id"])
         or isinstance(issued_at, bool) or not isinstance(issued_at, int)
@@ -316,7 +316,7 @@ def persist_bilateral_consent_lease(
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump({"lease": lease, "statements": list(statements)},
                       stream, sort_keys=True, separators=(",", ":"))
-            stream.write("\\n")
+            stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, target)
