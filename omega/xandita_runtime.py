@@ -32,6 +32,75 @@ CONSENT_DOMAIN = b"IAOGPT_XANDITA_BILATERAL_CONSENT_V1\x00"
 MAX_CONSENT_LEASE_SECONDS = 86400
 
 
+TRANSPORT_BINDING_SCHEMA = "IAOGPT_XANDITA_TRANSPORT_BINDING_V1"
+TRANSPORT_BINDING_DOMAIN = b"IAOGPT_XANDITA_TRANSPORT_BINDING_V1\x00"
+
+
+def _peer_id_embedded_public_key(peer_id: str) -> bytes:
+    """Return the public key embedded in an identity-multihash libp2p PeerID."""
+    from libp2p.peer.id import ID
+
+    parsed = ID.from_base58(peer_id)
+    public = parsed.extract_public_key()
+    if public is None:
+        raise ValueError("XANDITA_TRANSPORT_PEER_ID_KEY_NOT_EMBEDDED")
+    return public.serialize()
+
+
+def create_transport_identity_binding(
+    signing_key: Ed25519PrivateKey, *, peer_id: str,
+    transport_public_key: bytes, created_at: int | None = None,
+) -> dict[str, Any]:
+    """Bind Xandita's app identity to the public key cryptographically encoded in PeerID."""
+    if not isinstance(transport_public_key, bytes) or not transport_public_key:
+        raise ValueError("XANDITA_TRANSPORT_PUBLIC_KEY_INVALID")
+    if _peer_id_embedded_public_key(peer_id) != transport_public_key:
+        raise ValueError("XANDITA_TRANSPORT_PEER_ID_KEY_MISMATCH")
+    identity = _public_identity(signing_key)
+    body = {
+        "schema": TRANSPORT_BINDING_SCHEMA,
+        **identity,
+        "libp2p_peer_id": peer_id,
+        "transport_public_key": transport_public_key.hex(),
+        "created_at": int(time.time()) if created_at is None else created_at,
+    }
+    return {**body, "signature": signing_key.sign(
+        TRANSPORT_BINDING_DOMAIN + _canonical(body)
+    ).hex()}
+
+
+def verify_transport_identity_binding(
+    document: Any, *, now: int | None = None,
+) -> bool:
+    required = {
+        "schema", "node_id", "public_key", "libp2p_peer_id",
+        "transport_public_key", "created_at", "signature",
+    }
+    if not isinstance(document, dict) or set(document) != required:
+        return False
+    if document.get("schema") != TRANSPORT_BINDING_SCHEMA:
+        return False
+    try:
+        public = bytes.fromhex(document["public_key"])
+        transport_public = bytes.fromhex(document["transport_public_key"])
+        signature = bytes.fromhex(document["signature"])
+        created_at = document["created_at"]
+        if len(public) != 32 or not transport_public:
+            return False
+        if (isinstance(created_at, bool) or not isinstance(created_at, int)
+                or abs((int(time.time()) if now is None else int(now)) - created_at) > 86400):
+            return False
+        if hashlib.sha256(public).hexdigest()[:16] != document["node_id"]:
+            return False
+        body = {key: value for key, value in document.items() if key != "signature"}
+        Ed25519PublicKey.from_public_bytes(public).verify(
+            signature, TRANSPORT_BINDING_DOMAIN + _canonical(body),
+        )
+        return _peer_id_embedded_public_key(document["libp2p_peer_id"]) == transport_public
+    except (InvalidSignature, TypeError, ValueError, KeyError):
+        return False
+
+
 def _state_dir() -> Path:
     configured = os.environ.get("IAO_STATE_DIR")
     root = Path(configured).expanduser() if configured else Path.home() / ".iao"
@@ -112,6 +181,7 @@ def _canonical(document: dict[str, Any]) -> bytes:
 def create_signed_status(
     key: Ed25519PrivateKey, *, peer_id: str, runtime_state: str,
     listen_addresses: list[str], updated_at: float | None = None,
+    transport_identity_binding: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a public status that explicitly cannot be mistaken for admission."""
     identity = _public_identity(key)
@@ -129,6 +199,15 @@ def create_signed_status(
         "granted_capabilities": [],
         "chatgpt_session_dependency": False,
     }
+    if transport_identity_binding is not None:
+        if (not verify_transport_identity_binding(
+                transport_identity_binding,
+                now=int(time.time() if updated_at is None else updated_at),
+            )
+                or transport_identity_binding.get("libp2p_peer_id") != peer_id
+                or transport_identity_binding.get("node_id") != identity["node_id"]):
+            raise ValueError("XANDITA_TRANSPORT_BINDING_INVALID")
+        document["transport_identity_binding"] = transport_identity_binding
     document["signature"] = key.sign(STATUS_DOMAIN + _canonical(document)).hex()
     return document
 
@@ -163,6 +242,18 @@ def verify_signed_status(document: Any, *, now: float | None = None) -> bool:
         and document.get("consent_status") == "NOT_ESTABLISHED"
         and document.get("granted_capabilities") == []
         and document.get("chatgpt_session_dependency") is False
+        and (
+            "transport_identity_binding" not in document
+            or (
+                verify_transport_identity_binding(
+                    document["transport_identity_binding"], now=int(current),
+                )
+                and document["transport_identity_binding"].get("libp2p_peer_id")
+                    == document.get("libp2p_peer_id")
+                and document["transport_identity_binding"].get("node_id")
+                    == document.get("node_id")
+            )
+        )
     )
 
 
@@ -394,9 +485,15 @@ async def run_xandita() -> None:
     status_path = state / "runtime-status.json"
     async with host.run(listen_addrs=listen_addresses):
         peer_id = str(host.get_id())
+        transport_public_key = host.get_public_key().serialize()
+        binding = create_transport_identity_binding(
+            signing_key, peer_id=peer_id,
+            transport_public_key=transport_public_key,
+        )
         status = create_signed_status(
             signing_key, peer_id=peer_id, runtime_state="RUNNING",
             listen_addresses=listen_addresses,
+            transport_identity_binding=binding,
         )
         write_signed_status(status_path, status)
         try:
@@ -405,6 +502,7 @@ async def run_xandita() -> None:
             stopped = create_signed_status(
                 signing_key, peer_id=peer_id, runtime_state="STOPPING",
                 listen_addresses=listen_addresses,
+                transport_identity_binding=binding,
             )
             write_signed_status(status_path, stopped)
 
