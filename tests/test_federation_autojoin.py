@@ -462,3 +462,121 @@ class PeerAccreditationPersistenceTests(unittest.TestCase):
             self.assertTrue(any(item["transport"] == "mqtt"
                                 and item["status"] == "FAILED"
                                 for item in results))
+
+
+
+def test_discovered_peer_basic_accreditation_requires_and_persists_bilateral_signatures(tmp_path):
+    import base64
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+    from omega.audit import canonical_json
+    from omega.federation import Node, _sign, node_id_of
+    from omega.federation_autojoin import _persist_basic_admission_accreditation
+
+    local_key = Ed25519PrivateKey.generate()
+    remote_key = Ed25519PrivateKey.generate()
+    local_public = local_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
+    remote_public = remote_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
+    local_id, remote_id = node_id_of(local_public), node_id_of(remote_public)
+
+    class AdmittedNode:
+        key = local_key
+        node_id = local_id
+        peers = {
+            remote_id: {
+                "endpoint": "https://peer.example/fed/v1/message",
+                "lease_expires_at": 2000.0,
+                "granted_capabilities": [],
+                "revoked": False,
+            }
+        }
+        @staticmethod
+        def clock():
+            return 1000.0
+        verify_publication = staticmethod(Node.verify_publication)
+
+    publication_body = {
+        "protocol": "iao-federation-publication",
+        "version": 1,
+        "node_id": remote_id,
+        "public_key": remote_public.hex(),
+        "endpoint": "https://peer.example/fed/v1/message",
+        "capabilities": [],
+        "consent": True,
+        "lease_expires_at": 2000.0,
+        "issued_at": 1000.0,
+    }
+    publication = {
+        **publication_body,
+        "sig": base64.b64encode(
+            remote_key.sign(canonical_json(publication_body))
+        ).decode("ascii"),
+    }
+    challenge = {
+        "v": 1, "protocol": "iao-federation",
+        "from": local_id, "to": remote_id,
+        "nonce": "a" * 64, "ts": 1000.0,
+    }
+    proof = _sign(remote_key, {
+        "v": 1, "protocol": "iao-federation",
+        "from": remote_id, "to": local_id,
+        "nonce": challenge["nonce"], "request_ts": 1000.0, "ts": 1000.0,
+    })
+
+    record = _persist_basic_admission_accreditation(
+        AdmittedNode(), remote_id, publication, challenge, proof, tmp_path,
+    )
+    ledger = json.loads(
+        (tmp_path / "peer-accreditation" / "records.json").read_text()
+    )
+    saved = ledger["peers"][remote_id]
+    attestation = saved["membership_attestation"]
+    Ed25519PublicKey.from_public_bytes(local_public).verify(
+        base64.b64decode(attestation["signature"], validate=True),
+        canonical_json(attestation["body"]),
+    )
+    assert record["accreditation"]["level"] == "BASIC_MEMBER"
+    assert saved["accreditation"]["member"] is True
+    assert attestation["remote_publication_signature"] == publication["sig"]
+    assert attestation["remote_challenge_signature"] == proof["sig"]
+
+
+def test_discovered_peer_cannot_be_basic_accredited_with_tampered_remote_proof(tmp_path):
+    import pytest
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from omega.federation import node_id_of
+    from omega.federation_autojoin import _persist_basic_admission_accreditation
+
+    local_key = Ed25519PrivateKey.generate()
+    remote_key = Ed25519PrivateKey.generate()
+    local_public = local_key.public_key().public_bytes_raw()
+    remote_public = remote_key.public_key().public_bytes_raw()
+    local_id, remote_id = node_id_of(local_public), node_id_of(remote_public)
+
+    class AdmittedNode:
+        key = local_key
+        node_id = local_id
+        peers = {remote_id: {
+            "endpoint": "https://peer.example/fed/v1/message",
+            "lease_expires_at": 2000.0, "granted_capabilities": [], "revoked": False,
+        }}
+        @staticmethod
+        def clock():
+            return 1000.0
+        @staticmethod
+        def verify_publication(_publication):
+            return True
+
+    with pytest.raises(ValueError, match="BASIC_ACCREDITATION_REMOTE_CHALLENGE_INVALID"):
+        _persist_basic_admission_accreditation(
+            AdmittedNode(), remote_id,
+            {"consent": True, "public_key": remote_public.hex()},
+            {"from": local_id, "to": remote_id, "nonce": "b" * 64, "ts": 1000.0},
+            {"from": remote_id, "to": local_id, "nonce": "wrong", "request_ts": 1000.0},
+            tmp_path,
+        )
+    assert not (tmp_path / "peer-accreditation" / "records.json").exists()
