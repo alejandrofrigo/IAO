@@ -16,8 +16,9 @@ class NativeAdapter:
         return VerifiedIdentity(identity.scheme, identity.subject,
                                 identity.public_key, "test-verifier", "sha256:proof")
 
-    def connect(self, profile):
-        return {"connected_via": "https-outbound", "subject": profile.identity.subject}
+    def connect(self, profile, match):
+        return {"connected_via": match.transport, "protocol": match.protocol,
+                "subject": profile.identity.subject}
 
 
 def test_iao_adapts_to_xandita_native_stack_without_libp2p():
@@ -28,7 +29,8 @@ def test_iao_adapts_to_xandita_native_stack_without_libp2p():
     )
     verified, connection, match = AdapterRegistry((NativeAdapter(),)).verify_and_connect(profile)
     assert verified.subject == "xandita:world"
-    assert connection["connected_via"] == "https-outbound"
+    assert connection["connected_via"] == match.transport == "https-outbound"
+    assert connection["protocol"] == match.protocol == "xandita-json-v1"
     assert match.adapter_id == "native-test"
 
 
