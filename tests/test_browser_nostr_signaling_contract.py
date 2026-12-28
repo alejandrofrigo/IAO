@@ -60,3 +60,12 @@ def test_chat_loads_signaling_before_transport_and_service_worker_caches_it():
     chat = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
     assert 'fetch("./federation-bootstrap.json"' in chat
     assert "signalingRelays:Array.isArray(bootstrap.signal_relays)" in chat
+
+
+def test_public_relay_probe_is_read_only_and_uses_configured_pool():
+    source = (ROOT / "tests" / "nostr-public-relay-probe.mjs").read_text(encoding="utf-8")
+    assert '"REQ"' in source
+    assert '"EOSE"' in source
+    assert '"EVENT"' not in source
+    assert '"published_events": 0' in source
+    assert "config.signal_relays.map(probe)" in source
