@@ -42,6 +42,7 @@ def test_chat_does_not_claim_federation_membership_without_handshake():
     assert "CONSENT_SIGNED_CANDIDATE" in CHAT_JS
     assert "CONSENT_SIGNED_CANDIDATE" in CHAT_JS
     assert "MEMBER" not in CHAT_JS
+    assert "body.expiresAt<=now" in CHAT_JS
 
 
 def test_new_chat_does_not_create_identity_before_explicit_user_action():
@@ -103,3 +104,11 @@ def test_authenticated_federation_chat_messages_are_rendered_without_remote_exec
     assert 'add("peer",payload.content)' in CHAT_JS
     assert 'federationStatus.textContent="Federación: mensaje firmado y verificado recibido de "' in CHAT_JS
     assert '.message.peer{' in CHAT_HTML
+
+
+def test_browser_federation_peers_must_present_signed_basic_consent():
+    e2e = (ROOT / "tests" / "browser-federation-e2e.mjs").read_text(encoding="utf-8")
+    assert "missingConsentRejected" in e2e
+    assert "FEDERATION_STARTED_WITHOUT_SIGNED_CONSENT" in e2e
+    assert "node.start(identity, consentRecord)" in e2e
+    assert "mutualSignedConsent: true" in e2e
