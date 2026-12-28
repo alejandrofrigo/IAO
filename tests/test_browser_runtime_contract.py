@@ -8,6 +8,9 @@ def test_chat_uses_the_iaogpt_owned_transformers_bundle():
     html = (ROOT / "web" / "iaogpt-gpt.html").read_text(encoding="utf-8")
     assert "window.IAOGPTTransformers" in chat
     assert "IAOGPT_TRANSFORMERS_BUNDLE_UNAVAILABLE" in chat
+    assert "env.fetch=async(input,init)" in chat
+    assert "library.verifyModelResponse(response,artifact.sha256)" in chat
+    assert "MODEL_ARTIFACT_STREAMING_VERIFIER_UNAVAILABLE" in chat
     assert "https://cdn.jsdelivr.net/npm/@huggingface/transformers" not in chat
     assert "https://esm.sh/@huggingface/transformers" not in chat
     assert 'src="./iao-transformers.bundle.js"' in html
@@ -19,6 +22,11 @@ def test_onnx_runtime_is_self_hosted_and_offline_cached():
     worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     builder = (ROOT / "tools" / "build_browser_runtime.mjs").read_text(encoding="utf-8")
     assert 'env.backends.onnx.wasm.wasmPaths = "./onnxruntime/"' in entry
+    assert 'import { verifyModelResponse } from "./iao-model-integrity.mjs"' in entry
+    integrity = (ROOT / "web" / "iao-model-integrity.mjs").read_text(encoding="utf-8")
+    assert "sha256.create()" in integrity
+    assert "MODEL_ARTIFACT_SHA256_MISMATCH" in integrity
+    assert "TransformStream" in integrity
     assert '"./iao-transformers.bundle.js"' in worker
     assert '"./onnxruntime/manifest.json"' in worker
     assert 'cache.addAll(manifest.files)' in worker
@@ -49,6 +57,7 @@ def test_model_manifest_pins_an_immutable_q8_artifact_revision():
     assert len(manifest["model"]["revision"]) == 40
     artifact = next(item for item in manifest["artifacts"] if item["path"] == "onnx/model_quantized.onnx")
     assert len(artifact["sha256"]) == 64
+    assert manifest["distribution"]["integrity_enforcement"] == "RUNTIME_STREAMING_SHA256_VERIFICATION"
     assert "revision:modelManifest.model.revision" in chat
     assert "IAOGPT_MODEL_MANIFEST_INVALID" in chat
     assert '"./iaogpt-model-manifest.json"' in worker
