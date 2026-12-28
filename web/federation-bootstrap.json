@@ -2,10 +2,10 @@
   "schema": "IAOGPT_FEDERATION_BOOTSTRAP_V1",
   "protocol": "NIP-01_KIND_20000_EPHEMERAL_ENCRYPTED_WEBRTC_SIGNALING",
   "signal_relays": [
-    "wss://relay.damus.io",
+    "wss://relay.primal.net",
     "wss://nos.lol",
-    "wss://relay.nostr.band",
-    "wss://relay.primal.net"
+    "wss://relay.nostr.net",
+    "wss://relay.snort.social"
   ],
   "ice_servers": [
     {
