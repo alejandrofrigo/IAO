@@ -159,6 +159,7 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         assert state and state["status"] == "CONSENT_SIGNED_CANDIDATE", stored
         assert state["trigger"] == "FIRST_CHAT_SEND", stored
         assert state["peerId"] == identity["peerId"], stored
+        assert "esperando peer" in page.locator("#federation-status").inner_text().lower()
 
         transport_identity = page.evaluate("""async () => {
           const db = await new Promise((resolve, reject) => {
