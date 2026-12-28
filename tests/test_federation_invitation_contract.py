@@ -57,8 +57,23 @@ def test_federation_identity_uses_non_exportable_ed25519_private_key():
 def test_service_worker_caches_the_single_chat_shell_without_legacy_invitation_pages():
     source = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     assert 'const CACHE_PREFIX = "iaogpt-chat-shell-"' in source
-    assert 'const CACHE = CACHE_PREFIX + "v6"' in source
+    assert 'const CACHE = CACHE_PREFIX + "v7"' in source
     assert '"./iaogpt-gpt.html"' in source
     assert '"./iaogpt-gpt.js"' in source
     assert "federation-invitation.html" not in source
     assert "local-chat.html" not in source
+
+
+def test_first_send_starts_the_federation_transport_with_the_consent_identity():
+    transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
+    assert '<script src="./hostless-federation.js"></script>' in CHAT_HTML
+    assert 'consent().then(async authorization=>{firstSendConsentReady=true;await startFederation(authorization.identity);return true})' in CHAT_JS
+    assert 'async function startFederation(identity)' in CHAT_JS
+    assert 'new Transport({signalingUrls:[]' in CHAT_JS
+    assert 'async start(providedIdentity)' in transport
+    assert 'this.identity = await this.loadIdentity(providedIdentity)' in transport
+    assert 'FEDERATION_IDENTITY_KEYPAIR_INVALID' in transport
+    assert 'await digest(b64ToBytes(msg.publicKey))' in transport
+    assert '"./hostless-federation.js"' in worker
+    assert 'const CACHE = CACHE_PREFIX + "v7"' in worker
