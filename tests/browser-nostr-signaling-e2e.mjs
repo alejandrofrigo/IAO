@@ -29,8 +29,16 @@ const runnerOS = process.env.RUNNER_OS || process.platform;
 if (!room || !slot) throw new Error("NOSTR_E2E_COORDINATION_ENV_MISSING");
 
 try {
-  await page.goto("http://localhost:" + server.address().port);
+  await page.goto("http://127.0.0.1:" + server.address().port);
   await page.evaluate(() => { window.__events = []; });
+  const bundleStatus = await page.evaluate(() => ({
+    toolsLoaded: Boolean(window.IAOGPT_NOSTR_TOOLS),
+    toolNames: Object.keys(window.IAOGPT_NOSTR_TOOLS || {}),
+    hasNip44V2: typeof window.IAOGPT_NOSTR_TOOLS?.nip44?.v2?.encrypt === "function",
+    hasSimplePool: typeof window.IAOGPT_NOSTR_TOOLS?.SimplePool === "function",
+    signalingClassLoaded: typeof window.IAOGPTNostrSignaling === "function"
+  }));
+  logs.push({type:"bundle-status", bundleStatus});
   const started = await page.evaluate(async roomId => {
     const identity = await crypto.subtle.generateKey({name:"Ed25519"}, false, ["sign","verify"]);
     const publicBytes = new Uint8Array(await crypto.subtle.exportKey("raw", identity.publicKey));
