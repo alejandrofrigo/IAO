@@ -960,6 +960,20 @@ async def federation_browser_message(request: Request):
                 "payload BLOB NOT NULL, signature TEXT NOT NULL, received_at REAL NOT NULL, "
                 "PRIMARY KEY(peer_id, nonce))"
             )
+            received_now = time.time()
+            recent_count = db.execute(
+                "SELECT COUNT(*) FROM browser_messages WHERE peer_id = ? AND received_at >= ?",
+                (peer_id, received_now - 60),
+            ).fetchone()[0]
+            if recent_count >= 60:
+                return _federation_json(429, {"error": "BROWSER_MESSAGE_RATE_LIMITED"})
+            db.execute(
+                "DELETE FROM browser_messages WHERE received_at < ?",
+                (received_now - 30 * 86400,),
+            )
+            if (not isinstance(message.get("id"), str) or not message["id"]
+                    or len(message["id"]) > 128):
+                return _federation_json(400, {"error": "BROWSER_MESSAGE_ID_INVALID"})
             try:
                 db.execute(
                     "INSERT INTO browser_messages(peer_id,nonce,message_id,payload,signature,received_at) "
