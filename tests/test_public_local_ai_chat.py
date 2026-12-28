@@ -62,7 +62,7 @@ def test_chat_supports_mobile_safe_area_and_accessible_navigation():
 def test_service_worker_cache_update_reloads_the_public_chat_without_losing_draft():
     worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     script = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
-    assert 'const CACHE = CACHE_PREFIX + "v8"' in worker
+    assert 'const CACHE = CACHE_PREFIX + "v9"' in worker
     assert 'addEventListener("controllerchange"' in script
     assert 'iaogpt-sw-refresh-v5' in script
     assert 'iaogpt-sw-pending-draft-v5' in script
