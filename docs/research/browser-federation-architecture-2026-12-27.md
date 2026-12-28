@@ -117,3 +117,10 @@
 **Nota de verificación:** son referencias técnicas públicas, no pruebas de que los servicios o nodos descritos estén disponibles para IAOGPT ni autorización para utilizarlos. La compatibilidad final debe probarse en los navegadores y redes objetivo.
 
 | 49 | Chrome Developers | https://developer.chrome.com/release-notes/147?hl=en | Restricciones Local Network Access para WebSockets/WebTransport y permisos de acceso local |
+
+
+## Implementación posterior en PR #402
+
+La investigación condujo a un puente HTTPS directo con el API nativo IAOGPT. El navegador obtiene identidad nativa, solicita un challenge firmado de un solo uso, presenta publicación y consentimiento BASIC Ed25519 y responde al challenge. El nodo nativo persiste el peer con oferta `federation.message`, pero no concede ejecución ni acceso a herramientas. Después recibe un probe firmado, lo almacena en SQLite con `synchronous=FULL` y devuelve un recibo firmado. El registro de consentimiento y los challenges también se persisten en SQLite para tolerar varios workers.
+
+La ruta WSS browser-to-browser ya no exige dos orígenes distintos; basta uno disponible para señalización. La configuración pública sigue sin endpoints nativos ni relays autorizados, por lo que la implementación no está conectada a un peer externo todavía. El resultado de admisión del navegador se etiqueta `BROWSER_SESSION_PEER`, no `PERSISTENT_NODE`.
