@@ -1,0 +1,41 @@
+{
+  "schema": "IAOGPT_BROWSER_FEDERATION_BOOTSTRAP_V1",
+  "updated_at": "2026-12-28T23:15:00Z",
+  "room_id": "iaogpt-global-federation-v1",
+  "nostr_relays": [
+    "wss://relay.damus.io",
+    "wss://relay.primal.net",
+    "wss://relay.snort.social",
+    "wss://relay.nostr.net"
+  ],
+  "signaling_urls": [],
+  "ice_servers": [
+    {
+      "urls": [
+        "stun:stun.l.google.com:19302"
+      ]
+    },
+    {
+      "urls": [
+        "stun:stun.sipgate.net:3478"
+      ]
+    }
+  ],
+  "native_endpoints": [],
+  "policy": {
+    "relay_role": "encrypted_ephemeral_signaling_only",
+    "application_messages": "direct_webrtc_datachannel",
+    "membership_authority": "bilateral_ed25519_handshake",
+    "basic_capabilities": [
+      "federation.message"
+    ],
+    "denied_capabilities": [
+      "remote.task.execute",
+      "storage.contribute",
+      "relay.host",
+      "federated.memory.sync",
+      "device.control",
+      "private.data.read"
+    ]
+  }
+}

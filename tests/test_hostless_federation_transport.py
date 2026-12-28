@@ -100,3 +100,18 @@ def test_browser_peer_dialer_uses_locale_independent_order_and_reports_attempts(
     assert "localeCompare(peer.peerId)" not in source
     assert 'state: "PEER_DIALING"' in source
     assert 'state: "PEER_OFFER_SENT"' in source
+
+
+def test_browser_federation_bootstrap_uses_replaceable_multi_relay_and_stun_config():
+    import json
+
+    bootstrap = json.loads((ROOT / "web" / "federation-bootstrap.json").read_text(encoding="utf-8"))
+    assert bootstrap["schema"] == "IAOGPT_BROWSER_FEDERATION_BOOTSTRAP_V1"
+    assert len(bootstrap["nostr_relays"]) >= 3
+    assert all(url.startswith("wss://") for url in bootstrap["nostr_relays"])
+    assert not any("cloudflare" in url for url in bootstrap["nostr_relays"])
+    assert len(bootstrap["ice_servers"]) >= 2
+    chat = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    assert "async function loadFederationBootstrap()" in chat
+    assert "window.IAOGPT_NOSTR_RELAYS=relays" in chat
+    assert "iceServers:bootstrap?.ice_servers" in chat
