@@ -46,7 +46,12 @@
       this.urls = [];
       await super.start();
       this.urls = configuredRelays;
-      await this.createLocalConsent();
+      if (!this.localConsent) await this.createLocalConsent();
+      // Retry from a clean signaling set; do not accumulate stale sockets.
+      for (const socket of this.sockets) {
+        try { socket.close(); } catch (_) {}
+      }
+      this.sockets = [];
 
       const uniqueRelays = [...new Set(configuredRelays)];
       if (uniqueRelays.some(url => !/^wss:\/\//.test(url))) {
@@ -84,6 +89,11 @@
         }
       }));
       const relayCount = this.sockets.filter(socket => socket.readyState === WebSocket.OPEN).length;
+      if (relayCount < 2) {
+        for (const socket of this.sockets) {
+          try { socket.close(); } catch (_) {}
+        }
+      }
       const result = {
         state: relayCount >= 2 ? "AUTOMATIC_DISCOVERY_ACTIVE" : "BLOCKED_TWO_RELAY_ORIGINS_UNAVAILABLE",
         peerId: this.peerId,
