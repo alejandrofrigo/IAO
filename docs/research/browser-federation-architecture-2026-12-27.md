@@ -16,6 +16,7 @@
 8. **No usar Push como canal de federación.** Web Push requiere permiso explícito, suscripción, claves VAPID y un sender/backend. Es un mecanismo de notificación. No sustituye a DHT, libp2p, WebRTC ni a un peer persistente.
 9. **El consentimiento del clic tiene alcance local y limitado.** «Nuevo chat» puede autorizar al navegador actual a solicitar BASIC para ese dispositivo/sesión. No autoriza control del dispositivo, lectura privada, relay, almacenamiento de terceros, ejecución remota ni alta automática de otros equipos. Cada peer remoto debe presentar su propio consentimiento verificable.
 10. **No existe incorporación mágica de equipos arbitrarios.** Un equipo externo solo puede participar si ejecuta un cliente/adaptador compatible o expone un protocolo interoperable y su operador lo autoriza. La mera visita a una web no permite convertir un dispositivo ajeno en peer.
+11. **No escanear redes locales desde el navegador.** Los controles modernos de Local Network Access pueden exigir permiso explícito para conexiones de sitios públicos hacia WebSockets/WebTransport en direcciones locales. La federación debe descubrir peers anunciados voluntariamente, no sondear dispositivos de la LAN.
 
 ## Arquitectura objetivo recomendada
 
@@ -112,3 +113,5 @@
 | 48 | Chromium Blink Developers (Google Groups) | https://groups.google.com/a/chromium.org/g/blink-dev/c/N_iiKpOb4DQ | Estado de implementación y compatibilidad de WebTransport |
 
 **Nota de verificación:** son referencias técnicas públicas, no pruebas de que los servicios o nodos descritos estén disponibles para IAOGPT ni autorización para utilizarlos. La compatibilidad final debe probarse en los navegadores y redes objetivo.
+
+| 49 | Chrome Developers | https://developer.chrome.com/release-notes/147?hl=en | Restricciones Local Network Access para WebSockets/WebTransport y permisos de acceso local |
