@@ -84,8 +84,10 @@ def test_new_chat_starts_federation_and_first_send_remains_a_fallback():
     assert 'firstSendOptIn=consent("FIRST_CHAT_SEND").then(async authorization=>{await startFederation(authorization.identity,authorization.consentRecord);firstSendConsentReady=true;updatePeerPairingControls();await sendFederatedMessage(text);return true})' in CHAT_JS
     assert 'async function startFederation(identity,consentRecord)' in CHAT_JS
     assert 'await instance.start(identity,consentRecord)' in CHAT_JS
-    assert 'new Transport({signalingUrls:bootstrap?.signaling_urls||[]' in CHAT_JS
+    assert 'new Transport({signalingUrls:bootstrap?.signaling_urls||[],roomId:bootstrap?.room_id,nostrRelays:bootstrap?.nostr_relays?.length?bootstrap.nostr_relays:undefined' in CHAT_JS
     assert 'async start(providedIdentity, providedConsentRecord)' in transport
+    assert 'this.nostrRelays = Array.isArray(nostrRelays)' in transport
+    assert 'if (this.nostrRelays) nostrOptions.relays = this.nostrRelays' in transport
     assert 'this.identity = await this.loadIdentity(providedIdentity)' in transport
     assert 'verifyConsentRecord(this.consentRecord, this.peerId, publicKey)' in transport
     assert 'verifyConsentRecord(msg.consent, peerId, msg.publicKey)' in transport
