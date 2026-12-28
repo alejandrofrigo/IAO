@@ -5,10 +5,10 @@
 (() => {
   "use strict";
   const DEFAULT_RELAYS = [
-    "wss://relay.damus.io",
+    "wss://relay.primal.net",
     "wss://nos.lol",
-    "wss://relay.nostr.band",
-    "wss://relay.primal.net"
+    "wss://relay.nostr.net",
+    "wss://relay.snort.social"
   ];
   const TOPIC = "iaogpt-federation-v1";
   const MAX_EVENT_BYTES = 96 * 1024;
