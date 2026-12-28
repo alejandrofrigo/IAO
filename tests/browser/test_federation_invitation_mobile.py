@@ -257,8 +257,10 @@ def test_mobile_new_chat_does_not_sign_consent_before_first_send(web_origin):
         browser = playwright.chromium.launch(headless=True)
         context = browser.new_context(**playwright.devices["Pixel 7"])
         page = context.new_page()
+        page.emulate_media(reduced_motion="reduce")
         _open_chat_without_model_network(page, web_origin)
         page.get_by_role("button", name="Abrir menú").click()
+        page.wait_for_function("document.querySelector('#sidebar').classList.contains('open')")
         page.locator("#new-chat").click()
         stored = _read_identity(page)
         assert stored["identity"] is None
