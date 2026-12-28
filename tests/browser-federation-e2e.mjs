@@ -217,8 +217,7 @@ try {
   ), "BILATERAL_BASIC_ADMISSION");
   const admittedRecords = await Promise.all(admissionPeers.map((peer, index) =>
     peer.page.evaluate(remoteIndex => {
-      const remoteId = window.__admissionNode.peerId === window.__admissionNode.peers.keys().next().value
-        ? null : [...window.__admissionNode.authenticatedPeers][0];
+      const remoteId = [...window.__admissionNode.authenticatedPeers][0] || null;
       const record = remoteId ? window.__admissionNode.admissionResults.get(remoteId) : null;
       return {
         localPeerId: window.__admissionNode.peerId,
