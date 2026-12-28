@@ -15,6 +15,25 @@
   const b64ToBytes = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
   const canonical = value => JSON.stringify(value);
   const digest = async value => bytesToB64(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
+  const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  function libp2pEd25519PeerId(publicKeyBytes) {
+    if (!(publicKeyBytes instanceof Uint8Array) || publicKeyBytes.length !== 32) throw new Error("INVALID_ED25519_PUBLIC_KEY");
+    // libp2p protobuf PublicKey: Type=Ed25519, Data=32-byte raw key.
+    const protobuf = new Uint8Array([0x08, 0x01, 0x12, 0x20, ...publicKeyBytes]);
+    // A 36-byte protobuf key uses the identity multihash (0x00, length, key).
+    const multihash = new Uint8Array([0x00, protobuf.length, ...protobuf]);
+    let value = 0n;
+    for (const byte of multihash) value = (value << 8n) | BigInt(byte);
+    let encoded = "";
+    while (value > 0n) {
+      const remainder = Number(value % 58n);
+      value /= 58n;
+      encoded = BASE58[remainder] + encoded;
+    }
+    let leadingZeroes = 0;
+    while (leadingZeroes < multihash.length && multihash[leadingZeroes] === 0) leadingZeroes++;
+    return "1".repeat(leadingZeroes) + encoded;
+  }
 
   class HostlessFederation {
     constructor({ signalingUrls = [], roomId, iceServers = [], onMessage = () => {}, onStatus = () => {} }) {
@@ -44,7 +63,7 @@
     async start() {
       this.db = await this.openDb();
       this.identity = await this.loadIdentity();
-      this.peerId = await digest(bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey)));
+      this.peerId = libp2pEd25519PeerId(new Uint8Array(await crypto.subtle.exportKey("raw", this.identity.publicKey)));
       const relayResults = await Promise.allSettled(this.urls.map(url => this.connectRelay(url)));
       const relayCount = this.sockets.filter(s => s.readyState === WebSocket.OPEN).length;
       this.onStatus({ state: relayCount ? "SIGNALING_CONNECTED" : "AWAITING_PEER_INVITATION", peerId: this.peerId, relayCount, relayFailures: relayResults.filter(r => r.status === "rejected").length });
