@@ -12,14 +12,15 @@ def test_browser_libp2p_bootstrap_is_discovery_only_and_expiring():
     assert manifest["browserVerified"] is False
     assert manifest["enrollmentPerformed"] is False
     assert manifest["applicationMessagesSent"] is False
-    assert manifest["source"]["runId"] == "52403593854"
-    assert manifest["source"]["reportSha256"] == "766b73b77e5371fafaca3583f151bc3a3d8318979495f848ae3e90ef0cec51ca"
+    assert manifest["source"]["runId"] == "52410393874"
+    assert manifest["source"]["reportSha256"] == "f754dc1400905b9c161e9e838b21806785ed2aa8bcd635dcf481f7007994b689"
     assert manifest["expiresAt"] > manifest["source"]["observedAt"]
     assert len(manifest["candidates"]) >= 1
     for peer in manifest["candidates"]:
         assert peer["transport"] == "webtransport"
         assert "/quic-v1/webtransport/certhash/" in peer["multiaddr"]
         assert peer["multiaddr"].endswith("/p2p/" + peer["peerId"])
+        assert peer["multiaddr"].startswith("/ip4/")
 
 
 def test_browser_libp2p_runtime_uses_native_webtransport_without_granting_membership():
