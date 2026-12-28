@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import time
+from collections import deque
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -12,6 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from omega import browser_signaling_relay as relay
 from omega.browser_signaling_relay import router
 
 
@@ -158,3 +160,16 @@ def test_browser_signaling_relay_rejects_missing_origin(monkeypatch) -> None:
         with pytest.raises(WebSocketDisconnect):
             with client.websocket_connect("/v1/browser-signaling/test-room"):
                 pass
+
+
+def test_join_nonce_cache_is_replay_safe_bounded_and_expires(monkeypatch) -> None:
+    monkeypatch.setattr(relay, "_JOIN_NONCES", {})
+    monkeypatch.setattr(relay, "_JOIN_NONCE_ORDER", deque())
+    monkeypatch.setattr(relay, "_MAX_JOIN_NONCES", 1)
+    monkeypatch.setattr(relay, "_JOIN_NONCE_TTL_SECONDS", 120.0)
+
+    assert relay._consume_join_nonce("nonce-a", now=100.0) is None
+    assert relay._consume_join_nonce("nonce-a", now=101.0) == "JOIN_NONCE_REPLAYED"
+    assert relay._consume_join_nonce("nonce-b", now=102.0) == "JOIN_REPLAY_CACHE_CAPACITY"
+    assert relay._consume_join_nonce("nonce-b", now=221.0) is None
+    assert len(relay._JOIN_NONCES) == 1
