@@ -58,6 +58,8 @@ def test_browser_federation_uses_multi_relay_encrypted_global_signaling():
     assert 'ANNOUNCEMENT_SCHEMA' in source
     assert 'this.peersById.set(peer.peerId, peer)' in source
     assert 'this.pool.publish(this.relays, event)' in source
+    assert "enableReconnect: true" in source
+    assert "this.pool?.close(this.relays)" in source
 
 
 def test_browser_federation_uses_nostr_as_signaling_only_not_message_relay():
