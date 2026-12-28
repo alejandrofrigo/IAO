@@ -63,6 +63,7 @@ function scheduleAdmissionRetry(){
     }
   },delay);
 }
+// Federation admission is invoked only by the explicit operator action below.
 async function newChat(){
   if(busy)return;
   const button=$("#new-chat");button.disabled=true;
