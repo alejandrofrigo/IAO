@@ -50,8 +50,10 @@ def normalize_candidate(metadata: Mapping[str, Any]) -> dict[str, Any]:
     raw_class = metadata.get("device_class", "unknown")
     if isinstance(raw_class, str):
         raw_class = raw_class.strip().lower().replace(" ", "-")
-    device_class = _CLASS_ALIASES.get(raw_class, raw_class)
-    device_class = _token(device_class, DEVICE_CLASSES, "unknown")
+        raw_class = _CLASS_ALIASES.get(raw_class, raw_class)
+    else:
+        raw_class = "unknown"
+    device_class = _token(raw_class, DEVICE_CLASSES, "unknown")
 
     raw_transports = metadata.get("transports", [])
     transports: list[str] = []
