@@ -24,6 +24,12 @@ def test_single_chat_uses_local_qwen_model_with_explicit_cpu_wasm_backend():
     assert "Sigue primero la instrucción concreta del usuario" in script
     assert "devuelve solo esa cadena" in script
     assert "do_sample:false" in script
+    assert "get_chat_template()" in script
+    assert "apply_chat_template(messages,{tokenize:false,add_generation_prompt:true})" in script
+    assert '"<|im_start|>assistant"' in script
+    assert "return_full_text:false" in script
+    assert "QWEN_CHAT_TEMPLATE_UNAVAILABLE" in script
+    assert "QWEN_CHAT_TEMPLATE_INVALID" in script
     assert "do_sample:true" not in script
     assert "CPU/WASM compatible" in script
     assert "Authorization" not in script
