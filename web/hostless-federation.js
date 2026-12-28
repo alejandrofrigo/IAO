@@ -60,8 +60,10 @@
           this.nostrSignaling = new window.IAOGPTNostrSignaling({
             room: this.room,
             onPeer: peer => {
-              this.onStatus({ state: "PEER_DISCOVERED", peerId: peer.peerId, source: "nostr-multi-relay" });
-              if (this.autoDiscover && this.peerId.localeCompare(peer.peerId) < 0 && !this.peers.has(peer.peerId)) {
+              const shouldDial = this.autoDiscover && this.peerId < peer.peerId && !this.peers.has(peer.peerId);
+              this.onStatus({ state: "PEER_DISCOVERED", peerId: peer.peerId, source: "nostr-multi-relay", shouldDial });
+              if (shouldDial) {
+                this.onStatus({ state: "PEER_DIALING", peerId: peer.peerId, strategy: "binary-peer-id-order" });
                 this.connectPeer(peer.peerId).catch(error =>
                   this.onStatus({ state: "PEER_DIAL_FAILED", peerId: peer.peerId, reason: error?.message || String(error) })
                 );
@@ -186,7 +188,8 @@
       if (msg.type === "peer_join") {
         if (msg.room !== this.room || typeof msg.peerId !== "string" || msg.peerId === this.peerId) return;
         // Deterministic dialer prevents both peers racing to create offers.
-        if (this.autoDiscover && this.peerId.localeCompare(msg.peerId) < 0 && !this.peers.has(msg.peerId)) {
+        if (this.autoDiscover && this.peerId < msg.peerId && !this.peers.has(msg.peerId)) {
+          this.onStatus({ state: "PEER_DIALING", peerId: msg.peerId, strategy: "binary-peer-id-order" });
           this.connectPeer(msg.peerId).catch(error => this.onStatus({ state: "PEER_DIAL_FAILED", peerId: msg.peerId, reason: error.message }));
         }
         return;
@@ -279,9 +282,18 @@
       if (!peerId || peerId === this.peerId) throw new Error("INVALID_REMOTE_PEER");
       if (this.peers.has(peerId)) return;
       const pc = this.createPeer(peerId, true);
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      await this.broadcastSignal(peerId, { kind: "offer", description: pc.localDescription });
+      this.onStatus({ state: "PEER_CONNECTION_CREATED", peerId });
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await this.broadcastSignal(peerId, { kind: "offer", description: pc.localDescription });
+        this.onStatus({ state: "PEER_OFFER_SENT", peerId });
+      } catch (error) {
+        pc.close();
+        this.peers.delete(peerId);
+        this.pendingIce.delete(peerId);
+        throw error;
+      }
     }
 
     async createPeerCard() {
