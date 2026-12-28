@@ -66,7 +66,7 @@ def _read_identity(page):
 
 def _open_chat_without_model_network(page, web_origin):
     # The browser test validates UI and consent independently of downloading a 0.5B model.
-    page.route("https://cdn.jsdelivr.net/**", lambda route: route.abort())
+    page.route("https://**/*", lambda route: route.abort())
     page.goto(web_origin + "/iaogpt-gpt.html", wait_until="domcontentloaded")
     page.locator("#new-chat").wait_for(state="visible")
     page.locator(".history-empty").wait_for(state="visible")

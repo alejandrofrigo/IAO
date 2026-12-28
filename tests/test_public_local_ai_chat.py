@@ -16,12 +16,13 @@ def test_single_chat_uses_local_qwen_model_without_claiming_remote_inference():
     assert "local-chat.html" not in page
     assert "local-ai-chat.js" not in page
     assert "onnx-community/Qwen2.5-0.5B-Instruct" in script
-    assert 'import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1")' in script
+    assert 'importModuleWithTimeout("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1")' in script
+    assert 'importModuleWithTimeout("https://esm.sh/@huggingface/transformers@3.8.1")' in script
     assert 'pipeline("text-generation"' in script
-    assert 'device:navigator.gpu?"webgpu":"wasm"' in script
+    assert 'const preferredDevice=navigator.gpu?"webgpu":"wasm"' in script
     assert 'device:"wasm"' in script
     assert "Authorization" not in script
-    assert "IAOGPT está listo. Modelo local Qwen 2.5." in script
+    assert "IAOGPT está listo. Modelo Qwen 2.5 ejecutándose en este dispositivo." in script
 
 
 def test_chat_supports_mobile_safe_area_and_accessible_navigation():
