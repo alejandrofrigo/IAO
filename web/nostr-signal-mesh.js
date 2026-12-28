@@ -76,11 +76,10 @@
         relayFailures: results.filter(result => result.status === "rejected").length,
         signalingOnly: true
       });
-      if (connected) {
-        await this.publishPresence();
-        this.ensureMaintenance();
-      }
-      return { relayCount: connected, protocol: "NIP-01_KIND_20000_EPHEMERAL", peerId: this.peerId };
+      const presenceAcceptedRelays = connected ? await this.publishPresence() : 0;
+      if (connected) this.ensureMaintenance();
+      this.onStatus({ state: presenceAcceptedRelays ? "NOSTR_PRESENCE_ACCEPTED" : "NOSTR_PRESENCE_UNCONFIRMED", presenceAcceptedRelays, connectedRelays: connected, signalingOnly: true });
+      return { relayCount: connected, presenceAcceptedRelays, automaticDiscovery: presenceAcceptedRelays > 0, protocol: "NIP-01_KIND_20000_EPHEMERAL", peerId: this.peerId };
     }
 
     get relayCount() {
