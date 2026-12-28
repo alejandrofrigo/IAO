@@ -510,3 +510,58 @@ def test_relay_discovery_probes_concurrently_and_reserves_at_most_two():
     assert runtime.last_relay_reservation_attempted == 2
     assert runtime.last_relay_reservation_succeeded == 1
     assert runtime.report()["active_relay_reservations"] == 1
+
+
+def test_relay_refresh_preserves_existing_active_reservations():
+    class FakeHost:
+        @staticmethod
+        def get_connected_peers():
+            return ["relay-existing"]
+
+        @staticmethod
+        def get_id():
+            return "self"
+
+    existing_info = SimpleNamespace(
+        peer_id="relay-existing", last_seen=1, has_reservation=True, addrs=["/ip4/203.0.113.5/tcp/4001/p2p/relay-existing"]
+    )
+
+    class FakeDiscovery:
+        def __init__(self):
+            self.host = FakeHost()
+            self.peer_protocol_timeout = 2
+            self.max_relays = 8
+            self._discovered_relays = {"relay-existing": existing_info}
+            self.add_calls = 0
+
+        async def _supports_relay_protocol(self, _peer_id):
+            return True
+
+        async def _add_relay(self, peer_id):
+            self.add_calls += 1
+            self._discovered_relays[peer_id] = SimpleNamespace(
+                peer_id=peer_id, last_seen=2, has_reservation=False, addrs=[]
+            )
+
+        def get_relays(self):
+            return list(self._discovered_relays)
+
+        def get_relay_info(self, peer_id):
+            return self._discovered_relays[peer_id]
+
+        async def make_reservation(self, _peer_id):
+            raise AssertionError("existing reservation must not be requested again")
+
+    discovery = FakeDiscovery()
+    runtime = NATTraversalRuntime(
+        autonat=SimpleNamespace(get_status=lambda: 0),
+        relay_protocol=object(),
+        relay_transport=SimpleNamespace(discovery=discovery),
+        dcutr=object(),
+        allow_hop=False,
+    )
+
+    assert trio.run(runtime.discover_relay_paths) == 1
+    assert discovery.add_calls == 0
+    assert discovery._discovered_relays["relay-existing"].has_reservation is True
+    assert runtime.last_relay_reservation_attempted == 0
