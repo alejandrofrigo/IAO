@@ -53,7 +53,8 @@ def test_federation_identity_uses_non_exportable_ed25519_private_key():
 
 def test_service_worker_caches_the_single_chat_shell_without_legacy_invitation_pages():
     source = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
-    assert "iaogpt-chat-shell-v2" in source
+    assert 'const CACHE_PREFIX = "iaogpt-chat-shell-"' in source
+    assert 'const CACHE = CACHE_PREFIX + "v3"' in source
     assert '"./iaogpt-gpt.html"' in source
     assert '"./iaogpt-gpt.js"' in source
     assert "federation-invitation.html" not in source
