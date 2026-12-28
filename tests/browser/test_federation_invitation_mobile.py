@@ -135,7 +135,7 @@ def _open_chat_without_model_network(page, web_origin):
 def test_mobile_chat_menu_exposes_new_chat_and_history(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
-        context = browser.new_context(**playwright.devices["Pixel 7"])
+        context = browser.new_context(**playwright.devices["Pixel 7"], service_workers="block")
         page = context.new_page()
         _open_chat_without_model_network(page, web_origin)
         menu = page.locator("#menu")
@@ -159,7 +159,7 @@ def test_mobile_chat_menu_exposes_new_chat_and_history(web_origin):
 def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_resign(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
-        context = browser.new_context(**playwright.devices["Pixel 7"])
+        context = browser.new_context(**playwright.devices["Pixel 7"], service_workers="block")
         page = context.new_page()
         _open_chat_with_stub_model(page, web_origin)
 
@@ -265,7 +265,7 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
 def test_mobile_new_chat_does_not_sign_consent_before_first_send(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
-        context = browser.new_context(**playwright.devices["Pixel 7"])
+        context = browser.new_context(**playwright.devices["Pixel 7"], service_workers="block")
         page = context.new_page()
         page.emulate_media(reduced_motion="reduce")
         _open_chat_without_model_network(page, web_origin)
@@ -282,7 +282,7 @@ def test_mobile_new_chat_does_not_sign_consent_before_first_send(web_origin):
 def test_mobile_chat_page_does_not_create_identity_before_first_send(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
-        context = browser.new_context(**playwright.devices["Pixel 7"])
+        context = browser.new_context(**playwright.devices["Pixel 7"], service_workers="block")
         page = context.new_page()
         _open_chat_without_model_network(page, web_origin)
         page.wait_for_timeout(300)
