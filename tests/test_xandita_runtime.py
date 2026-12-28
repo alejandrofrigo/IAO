@@ -309,3 +309,60 @@ def test_xandita_auth_response_is_durably_consumed_only_once(tmp_path):
     receipt = json.loads((store / challenge["challenge_id"] / "receipt.json").read_text())
     assert receipt["challenge_id"] == challenge["challenge_id"]
     assert "private_key" not in receipt
+
+
+def test_xandita_basic_admission_requires_both_explicit_local_flags():
+    from omega.xandita_runtime import basic_admission_opt_in
+
+    assert basic_admission_opt_in({}) is False
+    assert basic_admission_opt_in({"IAO_LIBP2P_FEDERATION_CONSENT": "true"}) is False
+    assert basic_admission_opt_in({"IAO_LIBP2P_AUTO_ADMIT_BASIC": "true"}) is False
+    assert basic_admission_opt_in({
+        "IAO_LIBP2P_FEDERATION_CONSENT": "true",
+        "IAO_LIBP2P_AUTO_ADMIT_BASIC": "true",
+    }) is True
+    assert basic_admission_opt_in({
+        "IAO_LIBP2P_FEDERATION_CONSENT": "true",
+        "IAO_LIBP2P_AUTO_ADMIT_BASIC": "false",
+    }) is False
+
+
+def test_xandita_registers_existing_bilateral_protocol_with_message_only_scope(monkeypatch):
+    import omega.sovereign_libp2p_transport as transport
+    from omega.xandita_runtime import register_xandita_admission_protocol
+
+    calls = {}
+
+    def capture(host, key, ledger, capabilities, **kwargs):
+        calls.update({
+            "host": host, "key": key, "ledger": ledger,
+            "capabilities": capabilities, **kwargs,
+        })
+
+    monkeypatch.setattr(transport, "register_sovereign_protocol", capture)
+    host, key, ledger = object(), object(), object()
+    register_xandita_admission_protocol(
+        host, key, ledger, basic_consent_enabled=True,
+    )
+
+    assert calls["host"] is host
+    assert calls["key"] is key
+    assert calls["ledger"] is ledger
+    assert calls["capabilities"] == []
+    assert calls["consent"] is False
+    assert calls["basic_auto_admit"] is True
+
+
+def test_xandita_protocol_registration_is_fail_closed_without_local_opt_in(monkeypatch):
+    import omega.sovereign_libp2p_transport as transport
+    from omega.xandita_runtime import register_xandita_admission_protocol
+
+    calls = {}
+    monkeypatch.setattr(
+        transport, "register_sovereign_protocol",
+        lambda host, key, ledger, capabilities, **kwargs: calls.update(kwargs),
+    )
+    register_xandita_admission_protocol(
+        object(), object(), object(), basic_consent_enabled=False,
+    )
+    assert calls == {"consent": False, "basic_auto_admit": False}
