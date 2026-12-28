@@ -51,7 +51,7 @@ def test_browser_federation_uses_multi_relay_encrypted_global_signaling():
     source = (ROOT / "web" / "nostr-signaling.js").read_text(encoding="utf-8")
     assert 'const EVENT_KIND = 20000' in source
     assert 'import("./nostr-tools.bundle.js")' in source
-    assert 'import("https://esm.sh/nostr-tools@2.27.0/pool")' in source
+    assert 'import("https://esm.sh/jsr/@nostr/tools@2.27.0/pool")' in source
     assert 'this.tools.nip44.v2.encrypt' in source
     assert 'this.tools.nip44.v2.decrypt' in source
     assert 'await this.verifyConsent(body.consentRecord, body.peerId, body.publicKey)' in source
@@ -84,8 +84,8 @@ def test_nostr_crypto_is_bundled_for_same_origin_delivery():
     entry = (ROOT / "web" / "nostr-tools-entry.mjs").read_text(encoding="utf-8")
     pages = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
     service_worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
-    assert 'from "nostr-tools/pool"' in entry
-    assert 'from "nostr-tools/pure"' in entry
-    assert 'from "nostr-tools/nip44"' in entry
+    assert 'from "@nostr/tools/pool"' in entry
+    assert 'from "@nostr/tools/pure"' in entry
+    assert 'from "@nostr/tools/nip44"' in entry
     assert "outfile=_site/nostr-tools.bundle.js" in pages
     assert '"./nostr-tools.bundle.js"' in service_worker
