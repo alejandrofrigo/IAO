@@ -298,3 +298,102 @@ def test_autonat_probe_cap_is_explicit_and_included_in_report():
     assert autonat.queried == peers[:8]
     assert runtime.last_checked == 8
     assert runtime.report()["autonat_maximum_servers_per_cycle"] == 8
+
+
+def test_autonat_queries_servers_concurrently_and_ignores_unreachable_peers():
+    class FakeAutoNAT:
+        def __init__(self):
+            self.active = 0
+            self.maximum_active = 0
+            self.dial_results = {}
+            self.status = 0
+
+        @staticmethod
+        def get_status(self=None):
+            return self.status if self is not None else 0
+
+        async def query_server(self, peer_id, *, timeout):
+            assert timeout > 0
+            self.active += 1
+            self.maximum_active = max(self.maximum_active, self.active)
+            await trio.sleep(0.02)
+            self.dial_results[peer_id] = True
+            self.active -= 1
+
+        def update_status(self):
+            self.status = 1 if sum(self.dial_results.values()) >= 4 else 0
+
+    autonat = FakeAutoNAT()
+    runtime = NATTraversalRuntime(
+        autonat=autonat,
+        relay_protocol=object(),
+        relay_transport=SimpleNamespace(discovery=SimpleNamespace(
+            get_relays=lambda: [], get_relay_info=lambda _peer: None,
+        )),
+        dcutr=object(),
+        allow_hop=False,
+    )
+    peers = ["peer-" + str(index) for index in range(8)]
+    status = trio.run(runtime.check_reachability, peers, max_servers=8)
+    assert status == 1
+    assert autonat.maximum_active > 1
+    assert runtime.last_attempted == 8
+    assert runtime.last_checked == 8
+    assert runtime.last_query_failures == []
+
+
+def test_autonat_does_not_turn_unsupported_peers_into_negative_reachability_verdicts():
+    class FakeAutoNAT:
+        def __init__(self):
+            self.dial_results = {}
+            self.status = 0
+
+        def get_status(self):
+            return self.status
+
+        async def query_server(self, peer_id, *, timeout):
+            raise RuntimeError("protocol not supported")
+
+        def update_status(self):
+            self.status = 2 if len(self.dial_results) >= 4 and not any(self.dial_results.values()) else 0
+
+    autonat = FakeAutoNAT()
+    runtime = NATTraversalRuntime(
+        autonat=autonat,
+        relay_protocol=object(),
+        relay_transport=SimpleNamespace(discovery=SimpleNamespace(
+            get_relays=lambda: [], get_relay_info=lambda _peer: None,
+        )),
+        dcutr=object(),
+        allow_hop=False,
+    )
+    status = trio.run(runtime.check_reachability, ["peer-a", "peer-b", "peer-c", "peer-d"])
+    assert status == 0
+    assert runtime.last_checked == 0
+    assert runtime.last_attempted == 4
+    assert len(runtime.last_query_failures) == 4
+
+
+def test_relay_discovery_can_be_refreshed_after_bootstrap_peers_connect():
+    class FakeDiscovery:
+        def __init__(self):
+            self.scans = 0
+
+        async def discover_relays(self):
+            self.scans += 1
+
+        def get_relays(self):
+            return ["relay-peer"] if self.scans else []
+
+    discovery = FakeDiscovery()
+    runtime = NATTraversalRuntime(
+        autonat=SimpleNamespace(get_status=lambda: 0),
+        relay_protocol=object(),
+        relay_transport=SimpleNamespace(discovery=discovery),
+        dcutr=object(),
+        allow_hop=False,
+    )
+    count = trio.run(runtime.discover_relay_paths)
+    assert count == 1
+    assert discovery.scans == 1
+    assert runtime.last_relay_discovery_error is None
