@@ -24,7 +24,8 @@ def test_new_chat_and_first_send_are_explicit_limited_basic_consent_actions():
     assert 'firstSendOptIn=consent("FIRST_CHAT_SEND").then(async authorization=>{await startFederation(authorization.identity,authorization.consentRecord);firstSendConsentReady=true;updatePeerPairingControls();await sendFederatedMessage(text);return true})' in CHAT_JS
     assert 'consent("NEW_CHAT_CLICK")' in CHAT_JS
     assert 'consent:isNewChat?"EXPLICIT_NEW_CHAT_ACTION":"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN"' in CHAT_JS
-    assert 'trigger:"NEW_CHAT_CLICK"' in CHAT_JS
+    assert 'expiresAt:now+31536000000,consent:isNewChat?"EXPLICIT_NEW_CHAT_ACTION":"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN",trigger}' in CHAT_JS
+    assert 'body?.trigger==="NEW_CHAT_CLICK"' in CHAT_JS
     assert 'consent:"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN"' in CHAT_JS
     assert 'trigger:"FIRST_CHAT_SEND"' in CHAT_JS
     assert 'crypto.subtle.sign("Ed25519"' in CHAT_JS
