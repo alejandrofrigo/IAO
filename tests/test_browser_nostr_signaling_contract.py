@@ -75,6 +75,8 @@ def test_public_relay_probe_is_read_only_and_uses_configured_pool():
     source = (ROOT / "tests" / "nostr-public-relay-probe.mjs").read_text(encoding="utf-8")
     assert '"REQ"' in source
     assert '"EOSE"' in source
-    assert '"EVENT"' not in source
-    assert '"published_events": 0' in source
+    assert '"EVENT"' in source
+    assert '"published_events": 1' in source
+    assert 'from "@noble/curves/secp256k1"' in source
+    assert '"probe_event_ephemeral": true' in source
     assert "config.signal_relays.map(probe)" in source
