@@ -75,7 +75,7 @@ def test_network_research_is_applied_without_adding_a_parallel_mandatory_stack()
     assert "omega/federation_replication_transport.py" in decision
     assert "omega/independent_peer_recovery_transport.py" in decision
     assert "AutoNAT, Circuit Relay v2 and DCUtR" in decision
-    assert "one reachable WSS signaling relay" in decision
+    assert "one reachable WSS signaling relay" in decision.lower()
     assert "at least two independent WSS signaling relays" not in transport_doc
     assert "Automatic room discovery requires at least one reachable WSS origin" in transport_doc
     assert '"relay"' in cargo and '"autonat"' in cargo and '"dcutr"' in cargo
