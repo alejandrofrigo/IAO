@@ -258,7 +258,10 @@ class NATTraversalRuntime:
         if isinstance(discovered, dict) and len(discovered) > maximum:
             ordered = sorted(
                 discovered.items(),
-                key=lambda item: getattr(item[1], "last_seen", 0),
+                key=lambda item: (
+                    bool(getattr(item[1], "has_reservation", False)),
+                    getattr(item[1], "last_seen", 0),
+                ),
                 reverse=True,
             )
             for peer_id, _info in ordered[maximum:]:
