@@ -12,6 +12,14 @@
   ];
   const TOPIC = "iaogpt-federation-v1";
   const MAX_EVENT_BYTES = 96 * 1024;
+  const MAX_RELAY_CONNECTIONS = 12;
+  const MAX_PEER_RELAY_HINTS = 8;
+  const validRelay = value => {
+    try {
+      const url = new URL(value);
+      return url.protocol === "wss:" && Boolean(url.hostname) && !url.username && !url.password && value.length <= 512;
+    } catch (_) { return false; }
+  };
   const encoder = new TextEncoder();
   const hex = bytes => Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
   const unhex = value => {
@@ -37,7 +45,7 @@
       this.identityPublicKey = identityPublicKey;
       this.identityPrivateKey = identityPrivateKey;
       if (!identityPrivateKey) throw new Error("NOSTR_ED25519_SIGNING_KEY_REQUIRED");
-      this.urls = [...new Set(relays.filter(url => typeof url === "string" && /^wss:\/\//.test(url)))].slice(0, 12);
+      this.urls = [...new Set(relays.filter(validRelay))].slice(0, MAX_RELAY_CONNECTIONS);
       if (!this.urls.length) throw new Error("NOSTR_RELAY_LIST_EMPTY");
       this.onPeer = onPeer;
       this.onSignal = onSignal;
@@ -115,6 +123,22 @@
         since: Math.floor(Date.now() / 1000) - 30,
         limit: 200
       }]));
+    }
+
+    async connectPeerRelays(peerId, relayUrls = []) {
+      const selected = [...new Set(relayUrls.filter(validRelay))].slice(0, MAX_PEER_RELAY_HINTS);
+      const tasks = [];
+      for (const url of selected) {
+        if (!this.urls.includes(url)) {
+          if (this.urls.length >= MAX_RELAY_CONNECTIONS) break;
+          this.urls.push(url);
+        }
+        if (!this.sockets.has(url)) tasks.push(this.connect(url).catch(() => null));
+      }
+      const results = await Promise.allSettled(tasks);
+      const connected = selected.filter(url => this.sockets.get(url)?.readyState === WebSocket.OPEN).length;
+      this.onStatus({ state: "PEER_RELAY_HINTS_APPLIED", peerId, connectedPeerRelays: connected, requestedPeerRelays: selected.length });
+      return connected;
     }
 
     ensureMaintenance() {
@@ -198,6 +222,8 @@
         if (payload.binding.peerId !== payload.peerId ||
             payload.binding.identityPublicKey !== payload.identityPublicKey ||
             payload.binding.ecdhPublicKey !== payload.ecdhPublicKey ||
+            !Array.isArray(payload.binding.relayUrls) || payload.binding.relayUrls.length > MAX_PEER_RELAY_HINTS ||
+            !payload.binding.relayUrls.every(validRelay) ||
             payload.binding.nostrPublicKey !== event.pubkey ||
             payload.binding.expiresAt !== payload.expiresAt) return;
         try {
@@ -211,8 +237,10 @@
           nostrPublicKey: event.pubkey,
           ecdhPublicKey: payload.ecdhPublicKey,
           identityPublicKey: payload.identityPublicKey,
+          relays: payload.binding.relayUrls,
           expiresAt: payload.expiresAt
         });
+        this.connectPeerRelays(payload.peerId, payload.binding.relayUrls).catch(() => {});
         if (first) this.onPeer(payload.peerId);
         return;
       }
@@ -221,6 +249,8 @@
           !payload.iv || !payload.ciphertext) return;
       const binding = payload.binding;
       if (!binding || !payload.bindingSignature || binding.peerId !== payload.from ||
+          !Array.isArray(binding.relayUrls) || binding.relayUrls.length > MAX_PEER_RELAY_HINTS ||
+          !binding.relayUrls.every(validRelay) ||
           binding.nostrPublicKey !== event.pubkey || binding.expiresAt <= Date.now() ||
           binding.expiresAt > Date.now() + 90000 ||
           b64(await digest(unb64(binding.identityPublicKey))) !== payload.from) return;
@@ -231,9 +261,11 @@
           nostrPublicKey: binding.nostrPublicKey,
           ecdhPublicKey: binding.ecdhPublicKey,
           identityPublicKey: binding.identityPublicKey,
+          relays: binding.relayUrls,
           expiresAt: binding.expiresAt
         };
         this.peers.set(payload.from, remote);
+        this.connectPeerRelays(payload.from, binding.relayUrls).catch(() => {});
         const plaintext = await this.decrypt(remote.ecdhPublicKey, payload.iv, payload.ciphertext);
         const signal = JSON.parse(new TextDecoder().decode(plaintext));
         await this.onSignal(payload.from, signal, event.id);
@@ -268,6 +300,7 @@
         identityPublicKey: this.identityPublicKey,
         ecdhPublicKey: this.ecdhPublicKey,
         nostrPublicKey: this.nostrPublicKey,
+        relayUrls: this.urls.slice(0, MAX_PEER_RELAY_HINTS),
         expiresAt
       };
       const signature = b64(await crypto.subtle.sign("Ed25519", this.identityPrivateKey, encoder.encode(JSON.stringify(binding))));
@@ -278,6 +311,7 @@
     async sendSignal(peerId, payload) {
       const remote = this.peers.get(peerId);
       if (!remote || remote.expiresAt <= Date.now()) throw new Error("NOSTR_REMOTE_PEER_NOT_DISCOVERED");
+      await this.connectPeerRelays(peerId, remote.relays || []);
       const encrypted = await this.encrypt(remote.ecdhPublicKey, payload);
       const binding = {
         peerId: this.peerId,
