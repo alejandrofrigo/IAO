@@ -547,14 +547,19 @@ def test_discovered_peer_basic_accreditation_requires_and_persists_bilateral_sig
 
 def test_discovered_peer_cannot_be_basic_accredited_with_tampered_remote_proof(tmp_path):
     import pytest
+    from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from omega.federation import node_id_of
     from omega.federation_autojoin import _persist_basic_admission_accreditation
 
     local_key = Ed25519PrivateKey.generate()
     remote_key = Ed25519PrivateKey.generate()
-    local_public = local_key.public_key().public_bytes_raw()
-    remote_public = remote_key.public_key().public_bytes_raw()
+    local_public = local_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
+    remote_public = remote_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
     local_id, remote_id = node_id_of(local_public), node_id_of(remote_public)
 
     class AdmittedNode:
