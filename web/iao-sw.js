@@ -36,11 +36,11 @@ async function networkFirst(request, fallbackUrl) {
   try {
     const response = await fetch(request);
     if (response.ok && response.type === "basic") {
-      await cache.put(request, response.clone());
+      await cache.put(new Request(request.url), response.clone());
     }
     return response;
   } catch (error) {
-    return (await cache.match(request)) ||
+    return (await cache.match(new Request(request.url))) ||
       (fallbackUrl ? await cache.match(fallbackUrl) : null) ||
       Promise.reject(error);
   }
