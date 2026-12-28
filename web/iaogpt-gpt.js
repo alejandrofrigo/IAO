@@ -14,8 +14,8 @@ function admissionStatus(event){
   else if(event.state==="SIGNED_MESSAGE_RECEIPT_VERIFIED")status.textContent="Recibo de mensaje firmado verificado desde "+event.peerId+".";
   else if(event.state==="SIGNED_APPLICATION_MESSAGE_RECEIVED")status.textContent="Mensaje de aplicación firmado recibido desde "+event.peerId+".";
   else if(event.state==="AUTOMATIC_DISCOVERY_ACTIVE")status.textContent="Descubrimiento automático activo. Esperando peers BASIC con consentimiento bilateral.";
-  else if(event.state==="BLOCKED_TWO_RELAY_ORIGINS_REQUIRED")status.textContent="Consentimiento BASIC firmado. Bloqueo: faltan dos orígenes WSS de señalización; no hay descubrimiento automático.";
-  else if(event.state==="BLOCKED_TWO_RELAY_ORIGINS_UNAVAILABLE")status.textContent="Consentimiento BASIC firmado. Bloqueo: no están disponibles dos orígenes WSS de señalización.";
+  else if(event.state==="BLOCKED_NO_NATIVE_ENDPOINT_OR_SIGNALING")status.textContent="Consentimiento BASIC firmado. Bloqueo: no hay endpoint nativo ni relay WSS autorizado configurado.";
+  else if(event.state==="BLOCKED_SIGNALING_RELAYS_UNAVAILABLE")status.textContent="Consentimiento BASIC firmado. Los relays WSS configurados no están disponibles.";
   else if(event.state==="REMOTE_BASIC_CONSENT_VERIFIED")status.textContent="Consentimiento BASIC remoto verificado; completando recibo bilateral con "+event.peerId+".";
   else if(event.state==="PEER_DISCONNECTED")status.textContent="Peer desconectado; la cola local permanece guardada y se reintentará la conexión.";
   else if(event.state==="SIGNALING_RELAY_LOST"){status.textContent="Se perdió un canal de descubrimiento; reintentando automáticamente.";scheduleAdmissionRetry();}
@@ -30,6 +30,7 @@ async function startAutomaticAdmission(){
     if(!window.IAOGPTAutomaticAdmission)throw new Error("BROWSER_ADMISSION_MODULE_UNAVAILABLE");
     automaticAdmissionNode=new window.IAOGPTAutomaticAdmission({
       signalingUrls:Array.isArray(config.signaling_urls)?config.signaling_urls:[],
+      nativeEndpoints:Array.isArray(config.native_endpoints)?config.native_endpoints:[],
       roomId:config.room_id,
       iceServers:Array.isArray(config.ice_servers)?config.ice_servers:[],
       onMessage:message=>{
@@ -40,6 +41,7 @@ async function startAutomaticAdmission(){
     window.iaoAutomaticAdmissionNode=automaticAdmissionNode;
   }else{
     automaticAdmissionNode.urls=Array.isArray(config.signaling_urls)?config.signaling_urls:[];
+    automaticAdmissionNode.nativeEndpoints=Array.isArray(config.native_endpoints)?config.native_endpoints:[];
     automaticAdmissionNode.room=config.room_id;
     automaticAdmissionNode.iceServers=Array.isArray(config.ice_servers)?config.ice_servers:[];
   }
@@ -53,7 +55,7 @@ function scheduleAdmissionRetry(){
     admissionRetryTimer=null;
     try{
       const result=await startAutomaticAdmission();
-      if(result.state==="AUTOMATIC_DISCOVERY_ACTIVE"){
+      if(result.state==="AUTOMATIC_DISCOVERY_ACTIVE"||result.state==="NATIVE_BROWSER_SESSION_ADMITTED"){
         admissionRetryAttempt=0;
         if(admissionRetryTimer){clearTimeout(admissionRetryTimer);admissionRetryTimer=null;}
       }else scheduleAdmissionRetry();
@@ -69,7 +71,7 @@ async function newChat(){
   const button=$("#new-chat");button.disabled=true;
   try{
     const result=await startAutomaticAdmission();
-    if(result.state==="AUTOMATIC_DISCOVERY_ACTIVE"){
+    if(result.state==="AUTOMATIC_DISCOVERY_ACTIVE"||result.state==="NATIVE_BROWSER_SESSION_ADMITTED"){
       admissionRetryAttempt=0;
       if(admissionRetryTimer){clearTimeout(admissionRetryTimer);admissionRetryTimer=null;}
       status.textContent="Consentimiento BASIC firmado. Descubrimiento automático activo; esperando un peer compatible.";
