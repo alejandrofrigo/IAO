@@ -406,3 +406,41 @@ def test_relay_discovery_can_be_refreshed_after_bootstrap_peers_connect():
     assert count == 1
     assert discovery.scans == 1
     assert runtime.last_relay_discovery_error is None
+
+
+def test_autonat_clears_stale_verdicts_before_current_cycle():
+    class FakeAutoNAT:
+        def __init__(self):
+            self.dial_results = {"stale-a": True, "stale-b": True, "stale-c": True, "stale-d": True}
+            self.status = 1
+
+        def get_status(self):
+            return self.status
+
+        async def query_server(self, peer_id, *, timeout):
+            raise RuntimeError("AutoNAT protocol unavailable")
+
+        def update_status(self):
+            if not self.dial_results:
+                self.status = 0
+            elif sum(self.dial_results.values()) >= 4:
+                self.status = 1
+            elif len(self.dial_results) - sum(self.dial_results.values()) >= 4:
+                self.status = 2
+
+    autonat = FakeAutoNAT()
+    runtime = NATTraversalRuntime(
+        autonat=autonat,
+        relay_protocol=object(),
+        relay_transport=SimpleNamespace(discovery=SimpleNamespace(
+            get_relays=lambda: [], get_relay_info=lambda _peer: None,
+        )),
+        dcutr=object(),
+        allow_hop=False,
+    )
+
+    status = trio.run(runtime.check_reachability, ["current-a", "current-b", "current-c", "current-d"])
+    assert status == 0
+    assert autonat.dial_results == {}
+    assert runtime.last_checked == 0
+    assert runtime.last_attempted == 4
