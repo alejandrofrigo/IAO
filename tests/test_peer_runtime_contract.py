@@ -12,6 +12,8 @@ def test_standalone_peer_runtime_has_its_own_durable_lifecycle():
     assert "restart: unless-stopped" in compose
     assert "peer-state:/var/lib/iao" in compose
     assert "4001:4001/tcp" in compose
+    assert "IAO_LIBP2P_FEDERATION_CONSENT:-false" in compose
+    assert "IAO_LIBP2P_AUTO_ADMIT_BASIC:-true" in compose
     assert "IAO_LIBP2P_CONSENT:-false" in compose
     assert "IAO_LIBP2P_RELAY_HOP_OPT_IN:-false" in compose
     assert "IAO_EDGE_ADMISSION_ENABLED:-true" in compose
@@ -37,6 +39,13 @@ def test_standalone_runtime_automatically_joins_with_least_privilege():
     assert "if CONSENT and EDGE_REPLICATION_OPT_IN:" in daemon
     assert "create_resource_offer" in daemon
     assert "federation-report.json" in compose
+
+
+def test_peer_launcher_consent_is_basic_only_and_never_enables_privileged_scopes():
+    launcher = (ROOT / "tools/iao_peer_runtime.py").read_text(encoding="utf-8")
+    assert 'os.environ["IAO_LIBP2P_FEDERATION_CONSENT"] = "true"' in launcher
+    assert 'os.environ["IAO_LIBP2P_AUTO_ADMIT_BASIC"] = "true"' in launcher
+    assert 'os.environ["IAO_LIBP2P_CONSENT"] = "false"' in launcher
 
 
 def test_production_peer_enables_replication_without_auto_offering_storage():
