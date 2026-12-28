@@ -166,6 +166,9 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         assert before["consent"] is None
         assert before["state"] is None
 
+        assert page.locator("#peer-card").is_disabled()
+        assert page.locator("#peer-offer").is_disabled()
+
         page.locator("#prompt").fill("Primer mensaje de prueba")
         page.locator("#send").click()
         page.wait_for_function("document.querySelector('#messages').children.length >= 2", timeout=15000)
@@ -186,6 +189,11 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         assert state["trigger"] == "FIRST_CHAT_SEND", stored
         assert state["peerId"] == identity["peerId"], stored
         assert "esperando peer" in page.locator("#federation-status").inner_text().lower()
+        assert page.locator("#peer-card").is_enabled()
+        page.locator("#peer-card").click()
+        page.wait_for_function("document.querySelector('#peer-output').value.length > 0")
+        peer_card = page.locator("#peer-output").input_value()
+        assert json.loads(peer_card)["peerId"] == identity["peerId"]
 
         first_outbox = _read_outbox(page)
         first_packet = next(row for row in first_outbox if row["payload"].get("content") == "Primer mensaje de prueba")
