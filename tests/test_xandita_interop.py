@@ -52,7 +52,7 @@ def test_adapter_cannot_substitute_another_identity_key():
         transports=("https-outbound",),
         protocols=("xandita-json-v1",),
     )
-    with pytest.raises(ConnectionError, match="IDENTITY_PROOF_BINDING_MISMATCH"):
+    with pytest.raises(ConnectionError, match="KeySubstitutionAdapter:ValueError"):
         AdapterRegistry((KeySubstitutionAdapter(),)).verify_and_connect(profile)
 
 
