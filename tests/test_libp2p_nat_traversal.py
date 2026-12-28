@@ -506,7 +506,7 @@ def test_relay_discovery_probes_concurrently_and_reserves_at_most_two():
     assert runtime.last_relay_discovery_attempted == 6
     assert runtime.last_relay_discovery_probed == 6
     assert runtime.last_relay_discovery_supported == 2
-    assert discovery.reservation_attempts == ["relay-a", "relay-b"]
+    assert sorted(discovery.reservation_attempts) == ["relay-a", "relay-b"]
     assert runtime.last_relay_reservation_attempted == 2
     assert runtime.last_relay_reservation_succeeded == 1
     assert runtime.report()["active_relay_reservations"] == 1
