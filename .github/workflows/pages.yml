@@ -22,8 +22,9 @@ jobs:
       - uses: actions/configure-pages@v5
       - name: Build self-hosted Nostr cryptography bundle
         run: |
-          npm install --no-save --no-audit --no-fund @noble/curves@1.8.1 esbuild@0.28.2
+          npm install --no-save --no-audit --no-fund @noble/curves@1.8.1 esbuild@0.28.2 @huggingface/transformers@3.8.1
           npx esbuild web/nostr-curves-entry.mjs --bundle --format=iife --target=es2022 --outfile=web/nostr-curves.bundle.js
+          node tools/build_browser_runtime.mjs
       - name: Prepare site
         run: |
           test -f web/index.html
