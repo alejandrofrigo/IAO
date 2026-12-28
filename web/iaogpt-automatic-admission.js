@@ -11,10 +11,24 @@
   const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
   const unb64 = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
   const canonical = value => JSON.stringify(value);
-  // Match the PeerID derivation used by hostless-federation.js: hash the
-  // UTF-8 base64 representation of the raw Ed25519 public key.
-  const peerIdFromPublicKey = async value =>
-    b64(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
+  const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  function peerIdFromPublicKey(value) {
+    const raw = unb64(value);
+    if (raw.length !== 32) throw new Error("INVALID_ED25519_PUBLIC_KEY");
+    const protobuf = new Uint8Array([0x08, 0x01, 0x12, 0x20, ...raw]);
+    const multihash = new Uint8Array([0x00, protobuf.length, ...protobuf]);
+    let number = 0n;
+    for (const byte of multihash) number = (number << 8n) | BigInt(byte);
+    let encoded = "";
+    while (number > 0n) {
+      const remainder = Number(number % 58n);
+      number /= 58n;
+      encoded = BASE58[remainder] + encoded;
+    }
+    let leadingZeroes = 0;
+    while (leadingZeroes < multihash.length && multihash[leadingZeroes] === 0) leadingZeroes++;
+    return "1".repeat(leadingZeroes) + encoded;
+  }
 
   const stableCanonical = value => {
     if (Array.isArray(value)) return "[" + value.map(stableCanonical).join(",") + "]";
