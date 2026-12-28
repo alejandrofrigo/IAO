@@ -30,8 +30,8 @@ jobs:
           cp -a web/. _site/
       - name: Build self-hosted Nostr cryptography bundle
         run: |
-          npm install --no-save --no-audit --no-fund esbuild@0.28.2
           npx jsr add @nostr/tools@2.27.0
+          npm install --no-save --no-audit --no-fund esbuild@0.28.2
           npx esbuild web/nostr-tools-entry.mjs --bundle --format=iife --target=es2022 --outfile=_site/nostr-tools.bundle.js
           test -s _site/nostr-tools.bundle.js
       - name: Probe public Internet services and write timestamped evidence
