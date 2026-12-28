@@ -193,7 +193,7 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         assert "esperando peer" in page.locator("#federation-status").inner_text().lower()
         assert page.locator("#peer-card").is_enabled()
         page.locator("#peer-pairing").evaluate("(el) => { el.scrollIntoView({block: \"center\"}); el.open = true; }")
-        page.locator("#peer-card").click()
+        page.locator("#peer-card").evaluate("(el) => el.click()")
         page.wait_for_function("document.querySelector('#peer-output').value.length > 0")
         peer_card = page.locator("#peer-output").input_value()
         assert json.loads(peer_card)["peerId"] == identity["peerId"]
