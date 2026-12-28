@@ -321,7 +321,7 @@
       const msg = JSON.parse(raw);
       if (msg.type === "hello") {
         const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
-        const derivedId = await digest(msg.publicKey);
+        const derivedId = libp2pEd25519PeerId(b64ToBytes(msg.publicKey));
         if (derivedId !== peerId || msg.body.peerId !== peerId ||
             msg.body.protocol !== "iaogpt-federation-v1" ||
             typeof msg.body.challenge !== "string" || msg.body.challenge.length < 16 ||
@@ -342,7 +342,7 @@
         if (!msg.body || typeof msg.body.id !== "string" || typeof msg.body.payload !== "string" ||
             msg.body.origin !== peerId || !msg.signature || !msg.publicKey) return;
         const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
-        if (await digest(msg.publicKey) !== peerId ||
+        if (libp2pEd25519PeerId(b64ToBytes(msg.publicKey)) !== peerId ||
             !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
         const claimed = await this.claimSeen(msg.body.id, peerId);
         if (claimed) {
