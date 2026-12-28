@@ -143,6 +143,10 @@ class NATTraversalRuntime:
             except Exception as exc:
                 self.last_checked = len(responded)
                 self.last_check_error = f"{type(exc).__name__}:{exc}"[:160]
+                try:
+                    update_status()
+                except Exception:
+                    pass
                 return self.autonat.get_status()
 
         # Compatibility path for small test doubles and alternate AutoNAT
@@ -168,6 +172,14 @@ class NATTraversalRuntime:
         """
         import trio
 
+        self.last_relay_discovery_error = None
+        self.last_relay_discovery_attempted = 0
+        self.last_relay_discovery_probed = 0
+        self.last_relay_discovery_supported = 0
+        self.last_relay_discovery_failures = []
+        self.last_relay_reservation_attempted = 0
+        self.last_relay_reservation_succeeded = 0
+        self.last_relay_reservation_failures = []
         discovery = getattr(self.relay_transport, "discovery", None)
         get_relays = getattr(discovery, "get_relays", None)
         host = getattr(discovery, "host", None)
