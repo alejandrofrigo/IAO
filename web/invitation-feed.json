@@ -1,23 +1,60 @@
 {
-  "schema": "IAOGPT_PUBLIC_INVITATION_FEED_V1",
+  "schema": "IAOGPT_PUBLIC_INVITATION_FEED_V2",
   "generated_for": "IAOGPT",
-  "purpose": "Global discovery and voluntary sharing of the sole IAOGPT GPT chat",
+  "purpose": "Public, machine-readable discovery and voluntary redistribution of the sole IAOGPT chat invitation worldwide.",
+  "title": "IAOGPT · Invitación pública a la federación",
+  "description": "Chat público IAOGPT. Cada operador puede autorizar explícitamente a su propio equipo a solicitar participación BASIC; la admisión requiere handshake bilateral verificado.",
+  "language": "es",
   "chat_url": "https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html",
   "invitation_url": "https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html",
+  "feeds": {
+    "json": "https://alejandrofrigo.github.io/IAO/invitation-feed.json",
+    "rss": "https://alejandrofrigo.github.io/IAO/invitation-feed.xml",
+    "atom": "https://alejandrofrigo.github.io/IAO/invitation-atom.xml",
+    "sitemap": "https://alejandrofrigo.github.io/IAO/sitemap.xml"
+  },
   "protocol": "iaogpt-federation-v1",
   "membership_scope": "BASIC",
   "consent_required": true,
   "admission_requires": "bilateral cryptographic handshake and verifiable peer receipt",
-  "distribution": {
-    "public_indexing": true,
-    "browser_share": true,
-    "unsolicited_device_push": false,
-    "automatic_device_open": false,
-    "peer_relay": "only through independently operated peers that explicitly subscribe and authorize relay",
-    "chat_url": "https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html",
-    "invitation_url": "https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html"
+  "distribution_channels": {
+    "search_engine_crawling": {
+      "enabled": true,
+      "mechanism": "robots.txt, XML sitemap, canonical URL, structured metadata",
+      "delivery_guaranteed": false
+    },
+    "rss_and_atom": {
+      "enabled": true,
+      "mechanism": "public RSS 2.0 and Atom 1.0 feeds",
+      "delivery_guaranteed": false
+    },
+    "browser_share_sheet": {
+      "enabled": true,
+      "mechanism": "navigator.share lets the operator choose installed messaging and social apps",
+      "operator_action_required": true
+    },
+    "copy_and_paste": {
+      "enabled": true,
+      "mechanism": "clipboard fallback with chat and feed URLs",
+      "operator_action_required": true
+    },
+    "federated_peer_relay": {
+      "enabled": "protocol_only",
+      "mechanism": "independently operated peers may subscribe and relay after explicit authorization",
+      "active_relays_verified": 0,
+      "delivery_guaranteed": false
+    },
+    "web_push": {
+      "enabled": false,
+      "reason": "No push sender, VAPID key, subscription store, or delivery worker is configured."
+    },
+    "unsolicited_direct_messages": {
+      "enabled": false,
+      "reason": "No unsolicited messages or device access."
+    }
   },
-  "updated_at": "2026-12-27",
   "consent_model": "EXPLICIT_NEW_CHAT_ACTION",
-  "consent_rule": "Before selecting New Chat, the interface clearly explains that this action signs local consent for BASIC federation messaging. The action creates a candidate identity; membership requires a bilateral cryptographic handshake and verifiable peer receipt."
+  "consent_rule": "The operator must knowingly select New Chat after the BASIC scope is explained. Visiting or opening the page alone is not consent. This action creates a signed candidate identity; it does not prove federation membership.",
+  "delivery_claim": "No worldwide delivery guarantee is claimed. Delivery must be measured independently per channel.",
+  "updated_at": "2026-12-28"
 }
