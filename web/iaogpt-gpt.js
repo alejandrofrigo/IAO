@@ -18,6 +18,8 @@ function admissionStatus(event){
   else if(event.state==="BLOCKED_TWO_RELAY_ORIGINS_UNAVAILABLE")status.textContent="Consentimiento local firmado. Bloqueo: no están disponibles dos orígenes WSS de señalización.";
   else if(event.state==="REMOTE_BASIC_CONSENT_VERIFIED")status.textContent="Consentimiento BASIC remoto verificado; completando recibo bilateral con "+event.peerId+".";
   else if(event.state==="PEER_DISCONNECTED")status.textContent="Peer desconectado; la cola local permanece guardada y se reintentará la conexión.";
+  else if(event.state==="SIGNALING_RELAY_LOST"){status.textContent="Se perdió un canal de descubrimiento; reintentando automáticamente.";scheduleAdmissionRetry();}
+  else if(event.state==="PEER_RECONNECT_EXHAUSTED"){status.textContent="Se agotó el reintento de conexión al peer; se reiniciará el descubrimiento.";scheduleAdmissionRetry();}
 }
 async function startAutomaticAdmission(){
   const response=await fetch("./federation-bootstrap.json",{cache:"no-store"});
@@ -51,8 +53,10 @@ function scheduleAdmissionRetry(){
     admissionRetryTimer=null;
     try{
       const result=await startAutomaticAdmission();
-      if(result.state==="AUTOMATIC_DISCOVERY_ACTIVE")admissionRetryAttempt=0;
-      else scheduleAdmissionRetry();
+      if(result.state==="AUTOMATIC_DISCOVERY_ACTIVE"){
+        admissionRetryAttempt=0;
+        if(admissionRetryTimer){clearTimeout(admissionRetryTimer);admissionRetryTimer=null;}
+      }else scheduleAdmissionRetry();
     }catch(error){
       status.textContent="Reintento de incorporación bloqueado: "+(error?.message||String(error));
       scheduleAdmissionRetry();
