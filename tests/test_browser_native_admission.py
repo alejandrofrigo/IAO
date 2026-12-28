@@ -9,6 +9,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from apps.api import main as api_main
@@ -76,8 +77,12 @@ class FakeFederationNode:
         }), encoding="utf-8")
 
 
-def _signed(key, body):
-    return _sign(key, body)
+def _client() -> TestClient:
+    app = FastAPI()
+    app.add_api_route("/fed/v1/browser/challenge", api_main.federation_browser_challenge, methods=["POST"])
+    app.add_api_route("/fed/v1/browser/admission", api_main.federation_browser_admission, methods=["POST"])
+    app.add_api_route("/fed/v1/browser/message", api_main.federation_browser_message, methods=["POST"])
+    return TestClient(app)
 
 
 def _browser_payload(native, browser_key, challenge):
@@ -149,7 +154,7 @@ def test_browser_native_admission_and_durable_message_receipt(monkeypatch, tmp_p
     )
     peer_id = hashlib.sha256(public_raw).hexdigest()[:16]
 
-    with TestClient(api_main.app) as client:
+    with _client() as client:
         challenge_response = client.post(
             "/fed/v1/browser/challenge",
             headers={"origin": "https://chat.example"},
