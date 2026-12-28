@@ -37,6 +37,7 @@ def test_browser_transport_prefers_automatic_mesh_and_keeps_manual_fallback():
     source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     assert "IAOGPTNostrSignalMesh" in source
     assert "this.signalingMesh.sendSignal(to, payload)" in source
+    assert 'event?.state === "PEER_AUTHENTICATED"' in source
     assert "automaticDiscovery:" in source
     assert "presenceAcceptedRelays" in source
     assert "manualFirstContactAvailable: true" in source
