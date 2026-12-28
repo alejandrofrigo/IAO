@@ -17,13 +17,14 @@
   const digest = async bytes => bytesToB64(await crypto.subtle.digest("SHA-256", bytes));
 
   class HostlessFederation {
-    constructor({ signalingUrls = [], roomId, iceServers = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.sipgate.net:3478"] }], onMessage = () => {}, onStatus = () => {}, consentRecord = null, enableNostrDiscovery = true }) {
+    constructor({ signalingUrls = [], roomId, nostrRelays, iceServers = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.sipgate.net:3478"] }], onMessage = () => {}, onStatus = () => {}, consentRecord = null, enableNostrDiscovery = true }) {
       if (!Array.isArray(signalingUrls) || signalingUrls.some(url => !/^wss:\/\//.test(url))) throw new Error("INVALID_SIGNALING_URLS");
       if (signalingUrls.length && (!roomId || typeof roomId !== "string")) throw new Error("ROOM_ID_REQUIRED");
       if (!Array.isArray(iceServers)) throw new Error("INVALID_ICE_SERVERS");
       this.urls = [...new Set(signalingUrls)];
       this.iceServers = iceServers;
       this.room = roomId || "iaogpt-global-federation-v1";
+      this.nostrRelays = Array.isArray(nostrRelays) && nostrRelays.length ? [...new Set(nostrRelays)].slice(0, 8) : null;
       this.enableNostrDiscovery = enableNostrDiscovery === true;
       this.nostrSignaling = null;
       this.onMessage = onMessage;
@@ -57,7 +58,7 @@
       let nostrResult = { relayCount: 0, acceptedRelays: 0 };
       if (this.enableNostrDiscovery && typeof window.IAOGPTNostrSignaling === "function") {
         try {
-          this.nostrSignaling = new window.IAOGPTNostrSignaling({
+          const nostrOptions = {
             room: this.room,
             onPeer: peer => {
               const shouldDial = this.autoDiscover && this.peerId < peer.peerId && !this.peers.has(peer.peerId);
@@ -73,7 +74,9 @@
               this.onStatus({ state: "NOSTR_SIGNAL_REJECTED", reason: error?.message || String(error) })
             ),
             onStatus: event => this.onStatus(event)
-          });
+          };
+          if (this.nostrRelays) nostrOptions.relays = this.nostrRelays;
+          this.nostrSignaling = new window.IAOGPTNostrSignaling(nostrOptions);
           nostrResult = await this.nostrSignaling.start(this.identity, this.peerId, this.consentRecord);
         } catch (error) {
           this.nostrSignaling?.close();
