@@ -110,3 +110,25 @@ def test_chat_has_retry_and_public_availability_monitor() -> None:
     assert 'cron: "*/15 * * * *"' in workflow
     assert "iaogpt-gpt.html" in workflow
     assert "federation-bootstrap.json" in workflow
+
+
+def test_all_browser_peer_identity_paths_use_canonical_libp2p_peer_ids() -> None:
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    admission = (ROOT / "web" / "iaogpt-automatic-admission.js").read_text(encoding="utf-8")
+
+    assert "libp2pEd25519PeerId(b64ToBytes(card.publicKey))" in hostless
+    assert "const BASE58 =" in admission
+    assert "const peerIdFromPublicKey = async value" not in admission
+    assert "await peerIdFromPublicKey(message.publicKey)" in admission
+
+
+def test_explicit_new_chat_persists_basic_consent_when_bootstrap_is_unavailable() -> None:
+    source = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+
+    assert 'async function startAutomaticAdmission()' in source
+    assert 'let bootstrapFailure=null' in source
+    assert 'await automaticAdmissionNode.startWithBasicConsent()' in source
+    assert 'Consentimiento BASIC firmado y guardado en este equipo.' in source
+    assert 'EXPLICIT_NEW_CHAT_ACTION' in (
+        ROOT / "web" / "iaogpt-automatic-admission.js"
+    ).read_text(encoding="utf-8")
