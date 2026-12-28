@@ -58,6 +58,19 @@ Consecuencia para IAOGPT: no basta con activar DCUtR. El ciclo debe medir por se
 
 El runtime Python del repositorio configura `RelayDiscovery(auto_reserve=True)`; el core Rust móvil permite una reserva a través de una dirección relay explícita, pero no tiene todavía descubrimiento automático de voluntarios relay ni una política automática de reserva/rotación. Ese es un siguiente bloqueo de código, no una razón para habilitar HOP en dispositivos sin consentimiento.
 
+
+## Android: límite del peer persistente en el teléfono
+
+La documentación oficial de Android distingue entre trabajo persistente programado y un socket P2P continuo:
+
+- WorkManager persiste trabajos y los reprograma después de reinicios, pero ejecuta tareas dentro de ventanas y cuotas del sistema; no es un proceso de red permanente.
+- Un foreground service mantiene trabajo largo visible mediante una notificación y sigue sujeto a los tipos y restricciones de Android.
+- Para aplicaciones que apuntan a Android 15 o superior, los servicios foreground de tipo `dataSync` tienen un máximo total de seis horas por cada período de 24 horas en segundo plano. Android 12+ también limita iniciar foreground services desde segundo plano salvo excepciones.
+
+Por tanto, la arquitectura correcta del teléfono no debe depender de una conexión libp2p ininterrumpida. El peer móvil debe ser un **peer persistente en identidad y estado, pero intermitente en conectividad**: guardar identidad, ledger, journal y leases en almacenamiento privado; mantener el swarm durante sesiones foreground/foreground-service permitidas; programar con WorkManager la reconciliación y reconexión cuando el sistema lo permita; reanudar desde el último cursor y solicitar recuperación a otros peers cuando vuelva a conectarse. El sistema no puede prometer que Android mantendrá un socket abierto permanentemente.
+
+La implementación de este módulo Android aún no está presente en el árbol del repositorio. El core Rust compartido no es, por sí solo, una app Android ni acredita un servicio en segundo plano. Se necesita un módulo Android real, permisos/notificación visibles, integración UniFFI/JNI, pruebas en dispositivo físico y evidencias de reinicio/Doze/batería. La disponibilidad del teléfono debe medirse como disponibilidad oportunista, no como nodo 24/7 garantizado.
+
 ## Replicación y disponibilidad de contenido
 
 IPFS permite verificar contenido por CID, pero la disponibilidad depende de que al menos un peer conserve los bloques. IPFS Cluster automatiza pinning y asignación de copias entre daemons; necesita varios daemons persistentes y operadores. IAOGPT ya dispone de:
