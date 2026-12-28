@@ -905,7 +905,6 @@ async def federation_browser_admission(request: Request):
             "lease_expires_at": float(publication["lease_expires_at"]),
         }
         receipt = _sign(node.key, receipt_body)
-        import sqlite3
         from omega.audit import canonical_json
         state_path = _browser_admission_state_path(node)
         with sqlite3.connect(state_path, timeout=10) as db:
