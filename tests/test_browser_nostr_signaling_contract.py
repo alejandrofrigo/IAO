@@ -26,6 +26,8 @@ def test_browser_signaling_encrypts_sdp_and_binds_presence_to_ed25519():
     assert 'subtle.verify("Ed25519", identityKey' in source
     assert "payload.binding.nostrPublicKey !== event.pubkey" in source
     assert "payload.to !== this.peerId" in source
+    assert "payload.bindingSignature" in source
+    assert "this.peers.set(payload.from, remote)" in source
 
 
 def test_browser_transport_prefers_automatic_mesh_and_keeps_manual_fallback():
