@@ -1,5 +1,5 @@
 const MODEL="onnx-community/Qwen2.5-0.5B-Instruct",SYSTEM="Eres IAOGPT, un asistente útil. Responde en español salvo que se solicite otro idioma. Sé claro, honesto y práctico. No inventes capacidades, acciones ni fuentes.";
-const $=s=>document.querySelector(s),prompt=$("#prompt"),messagesEl=$("#messages"),welcome=$("#welcome"),status=$("#status"),send=$("#send"),historyEl=$("#history"),sidebar=$("#sidebar"),backdrop=$("#backdrop");
+const $=s=>document.querySelector(s),retryModel=$("#retry-model"),prompt=$("#prompt"),messagesEl=$("#messages"),welcome=$("#welcome"),status=$("#status"),send=$("#send"),historyEl=$("#history"),sidebar=$("#sidebar"),backdrop=$("#backdrop");
 const CHAT_KEY="iaogpt-gpt-conversations-v1";let model=null,modelLoading=false,busy=false,turns=[],chats=[],active=null;
 let automaticAdmissionNode=null,admissionRetryTimer=null,admissionRetryAttempt=0;
 const id=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
@@ -152,6 +152,7 @@ async function loadModel(){
 async function load(){
   if(model||modelLoading)return;
   modelLoading=true;
+  if(retryModel)retryModel.hidden=true;
   try{
     await prepareOfflineSupport();
     try{
@@ -173,10 +174,12 @@ async function load(){
   }catch(error){
     prompt.disabled=true;
     send.disabled=true;
-    status.textContent="La interfaz del chat está disponible, pero no se pudo preparar el modelo. Conéctate para descargarlo o vuelve a intentarlo. Detalle: "+(error?.message||String(error));
+    if(retryModel)retryModel.hidden=false;
+    status.textContent="La interfaz del chat está disponible, pero no se pudo preparar el modelo. Conéctate para descargarlo o pulsa Reintentar. Detalle: "+(error?.message||String(error));
   }finally{
     modelLoading=false;
   }
 }
 $("#composer").addEventListener("submit",async e=>{e.preventDefault();const text=prompt.value.trim();if(!text||!model||busy)return;prompt.value="";prompt.style.height="auto";turns.push({role:"user",content:text});welcome.hidden=true;add("user",text);save();busy=true;prompt.disabled=true;send.disabled=true;try{status.textContent="IAOGPT está generando una respuesta…";const out=await model([{role:"system",content:SYSTEM},...turns.slice(-12)],{max_new_tokens:300,do_sample:true,temperature:.7,top_p:.9});const generated=out?.[0]?.generated_text;let answer=typeof generated==="string"?generated:Array.isArray(generated)?[...generated].reverse().find(x=>x?.role==="assistant")?.content:"";if(typeof answer!=="string"||!answer.trim())throw Error("El modelo devolvió una respuesta vacía.");answer=answer.trim();turns.push({role:"assistant",content:answer});add("assistant",answer);save();status.textContent="IAOGPT está listo."}catch(err){turns.pop();add("notice","No se pudo generar una respuesta. "+(err?.message||String(err)));status.textContent="Error al generar respuesta; puedes intentarlo otra vez."}finally{busy=false;prompt.disabled=false;send.disabled=false;prompt.focus()}});
+retryModel?.addEventListener("click",load);
 prompt.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("#composer").requestSubmit()}});prompt.addEventListener("input",()=>{prompt.style.height="auto";prompt.style.height=Math.min(prompt.scrollHeight,180)+"px"});load();
