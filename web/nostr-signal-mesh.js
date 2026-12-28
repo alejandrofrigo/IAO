@@ -318,6 +318,7 @@
         identityPublicKey: this.identityPublicKey,
         ecdhPublicKey: this.ecdhPublicKey,
         nostrPublicKey: this.nostrPublicKey,
+        relayUrls: this.urls.slice(0, MAX_PEER_RELAY_HINTS),
         expiresAt: Date.now() + 60000
       };
       const bindingSignature = b64(await crypto.subtle.sign("Ed25519", this.identityPrivateKey, encoder.encode(JSON.stringify(binding))));
