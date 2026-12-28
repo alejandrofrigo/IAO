@@ -119,8 +119,6 @@ def main() -> int:
         for marker in REQUIRED_MARKERS:
             if marker not in html:
                 failures.append("missing_html_marker:" + marker)
-        if failures:
-            pass
 
     parser_html = AssetParser()
     parser_html.feed(html)
@@ -143,6 +141,10 @@ def main() -> int:
     if not model_probe["ok"]:
         failures.append("huggingface_model_config_unreachable")
 
+    marker_checks_passed = sum(1 for marker in REQUIRED_MARKERS if marker in html)
+    checks_total = len(results) + len(REQUIRED_MARKERS)
+    checks_passed = sum(1 for item in results if item["ok"]) + marker_checks_passed
+
     report = {
         "schema": "IAOGPT_PUBLIC_CHAT_AVAILABILITY_V1",
         "checked_at": started_at,
@@ -151,8 +153,8 @@ def main() -> int:
         "commit": os.environ.get("GITHUB_SHA"),
         "workflow_run": os.environ.get("GITHUB_RUN_ID"),
         "status": "UP" if not failures else "DEGRADED",
-        "checks_passed": len(results) - len(failures),
-        "checks_total": len(results),
+        "checks_passed": checks_passed,
+        "checks_total": checks_total,
         "failures": failures,
         "probes": results,
         "limitations": [
@@ -173,7 +175,7 @@ def main() -> int:
         f"- **Status:** {report['status']}",
         f"- **Checked:** {started_at}",
         f"- **Target:** {args.url}",
-        f"- **Checks:** {len(results) - len(failures)}/{len(results)} passed",
+        f"- **Checks:** {checks_passed}/{checks_total} passed",
         f"- **Runner:** {sys.platform}",
         "",
         "## Probe results",
