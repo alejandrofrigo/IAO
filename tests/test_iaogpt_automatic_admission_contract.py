@@ -79,3 +79,34 @@ def test_network_research_is_applied_without_adding_a_parallel_mandatory_stack()
     assert "at least two independent WSS signaling relays" not in transport_doc
     assert "Automatic room discovery requires at least one reachable WSS origin" in transport_doc
     assert '"relay"' in cargo and '"autonat"' in cargo and '"dcutr"' in cargo
+
+
+def test_chat_registers_offline_shell_without_deleting_transformers_model_cache() -> None:
+    html = (ROOT / "web" / "iaogpt-gpt.html").read_text(encoding="utf-8")
+    source = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
+    manifest = json.loads((ROOT / "web" / "manifest.webmanifest").read_text(encoding="utf-8"))
+
+    assert '<link rel="manifest" href="./manifest.webmanifest">' in html
+    assert 'navigator.serviceWorker.register("./iao-sw.js"' in source
+    assert "env.useBrowserCache=true" in source
+    assert 'CACHE_PREFIX = "iaogpt-chat-shell-"' in worker
+    assert 'key.startsWith(CACHE_PREFIX)' in worker
+    assert 'key !== CACHE' in worker
+    assert 'keys.filter(key => key !== CACHE)' not in worker
+    assert manifest["start_url"] == "./iaogpt-gpt.html"
+    assert manifest["display"] == "standalone"
+
+
+def test_chat_has_retry_and_public_availability_monitor() -> None:
+    html = (ROOT / "web" / "iaogpt-gpt.html").read_text(encoding="utf-8")
+    source = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "chat-web-availability.yml").read_text(encoding="utf-8")
+
+    assert 'id="retry-model"' in html
+    assert 'retryModel?.addEventListener("click",load)' in source
+    assert 'window.addEventListener("online"' in source
+    assert 'window.addEventListener("offline"' in source
+    assert 'cron: "*/15 * * * *"' in workflow
+    assert "iaogpt-gpt.html" in workflow
+    assert "federation-bootstrap.json" in workflow
