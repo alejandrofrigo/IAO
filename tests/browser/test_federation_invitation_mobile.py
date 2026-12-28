@@ -160,6 +160,27 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         assert state["trigger"] == "FIRST_CHAT_SEND", stored
         assert state["peerId"] == identity["peerId"], stored
 
+        transport_identity = page.evaluate("""async () => {
+          const db = await new Promise((resolve, reject) => {
+            const request = indexedDB.open('iaogpt-federation-v1', 1);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          const pair = await new Promise((resolve, reject) => {
+            const tx = db.transaction('identity', 'readonly');
+            const request = tx.objectStore('identity').get('ed25519');
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          db.close();
+          const publicBytes = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+          const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', publicBytes));
+          const b64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+          return { peerId: b64(digest), publicKeyB64: b64(publicBytes) };
+        }""")
+        assert transport_identity["peerId"] == identity["peerId"], transport_identity
+        assert transport_identity["publicKeyB64"] == identity["publicKeyB64"], transport_identity
+
         verified = page.evaluate("""async () => {
           const db = await new Promise((resolve, reject) => {
             const request = indexedDB.open('iaogpt-federation-invitation-v1', 1);
