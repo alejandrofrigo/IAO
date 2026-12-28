@@ -127,4 +127,21 @@ jobs:
             exit 1
           fi
 
+          # The API's autonomous federation worker must complete its first cycle.
+          for attempt in $(seq 1 10); do
+            if docker logs iao-api-qualification 2>&1 | grep -q 'IAO_FEDERATION_AUTOJOIN '; then
+              break
+            fi
+            sleep 1
+          done
+          if docker logs iao-api-qualification 2>&1 | grep -q 'IAO_FEDERATION_AUTOJOIN_ERROR'; then
+            echo "Federation autojoin worker failed during startup"
+            diagnose_container
+            exit 1
+          fi
+          if ! docker logs iao-api-qualification 2>&1 | grep -q 'IAO_FEDERATION_AUTOJOIN '; then
+            echo "Federation autojoin worker did not complete its first cycle"
+            diagnose_container
+            exit 1
+          fi
           docker logs iao-api-qualification
