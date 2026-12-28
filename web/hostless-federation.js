@@ -92,7 +92,13 @@
       });
       socket.onmessage = event => this.onSignal(event.data).catch(() => {});
       socket.onclose = () => this.onStatus({ state: "SIGNALING_RELAY_LOST", url });
-      socket.send(JSON.stringify({ type: "join", room: this.room, peerId: this.peerId, protocol: "iaogpt-federation-v1" }));
+      const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
+      const join = {
+        type: "join", room: this.room, peerId: this.peerId,
+        protocol: "iaogpt-federation-v1", publicKey,
+        nonce: crypto.randomUUID(), issuedAt: Date.now()
+      };
+      socket.send(JSON.stringify({ ...join, signature: await this.sign(join) }));
     }
 
     broadcastSignal(to, payload) {
