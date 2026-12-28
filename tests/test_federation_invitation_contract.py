@@ -74,8 +74,13 @@ def test_first_send_starts_the_federation_transport_with_the_consent_identity():
     assert 'consent().then(async authorization=>{await startFederation(authorization.identity);firstSendConsentReady=true;await sendFederatedMessage(text);return true})' in CHAT_JS
     assert 'async function startFederation(identity)' in CHAT_JS
     assert 'new Transport({signalingUrls:[]' in CHAT_JS
-    assert 'async start(providedIdentity)' in transport
+    assert 'async start(providedIdentity, providedConsentRecord)' in transport
     assert 'this.identity = await this.loadIdentity(providedIdentity)' in transport
+    assert 'verifyConsentRecord(this.consentRecord, this.peerId, publicKey)' in transport
+    assert 'verifyConsentRecord(msg.consent, peerId, msg.publicKey)' in transport
+    assert 'consent: this.consentRecord' in transport
+    assert 'SIGNED_FEDERATION_CONSENT_INVALID' in transport
+    assert 'LOCAL_FEDERATION_CONSENT_INVALID' in transport
     assert 'FEDERATION_IDENTITY_KEYPAIR_INVALID' in transport
     assert 'await digest(b64ToBytes(msg.publicKey))' in transport
     assert 'this.peerId = await digest(await crypto.subtle.exportKey("raw", this.identity.publicKey))' in transport
