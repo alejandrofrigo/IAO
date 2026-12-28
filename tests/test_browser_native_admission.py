@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 
 from apps.api import main as api_main
 from omega.audit import canonical_json
-from omega.federation import _sign
 
 
 class FakeFederationNode:
@@ -126,7 +125,6 @@ def _browser_payload(native, browser_key, challenge):
         **publication_body,
         "sig": base64.b64encode(browser_key.sign(canonical_json(publication_body))).decode(),
     }
-    challenge_body = {key: value for key, value in challenge.items() if key != "sig"}
     response_body = {
         "v": 1,
         "protocol": "iao-federation",
