@@ -89,11 +89,15 @@ class NATTraversalRuntime:
             2: "PRIVATE_OR_FIREWALLED",
             0: "UNKNOWN",
         }.get(status_value, "UNKNOWN")
+        relay_peer_ids: list[str] = []
+        reserved_peer_ids: list[str] = []
+        relay_count = 0
+        reservations = 0
         try:
             relays = self.relay_transport.discovery.get_relays()
-            relay_count = len(relays)
-            reservations = sum(
-                1
+            relay_peer_ids = sorted(str(peer_id) for peer_id in relays)
+            reserved_peer_ids = sorted(
+                str(peer_id)
                 for peer_id in relays
                 if bool(
                     getattr(
@@ -103,7 +107,11 @@ class NATTraversalRuntime:
                     )
                 )
             )
+            relay_count = len(relays)
+            reservations = len(reserved_peer_ids)
         except Exception:
+            relay_peer_ids = []
+            reserved_peer_ids = []
             relay_count = 0
             reservations = 0
         return {
@@ -115,7 +123,9 @@ class NATTraversalRuntime:
             "autonat_error": self.last_check_error,
             "relay_discovery_enabled": True,
             "relay_candidates_known": relay_count,
+            "relay_peer_ids": relay_peer_ids if relay_count else [],
             "active_relay_reservations": reservations,
+            "reserved_relay_peer_ids": reserved_peer_ids if reservations else [],
             "circuit_relay_client_enabled": True,
             "circuit_relay_stop_enabled": True,
             "circuit_relay_hop_enabled": self.allow_hop,
