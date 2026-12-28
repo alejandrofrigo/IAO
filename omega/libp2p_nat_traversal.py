@@ -32,6 +32,7 @@ AUTONAT_QUERY_TIMEOUT_SECONDS = 10.0
 RELAY_DISCOVERY_CHECK_TIMEOUT_SECONDS = 15.0
 RELAY_DISCOVERY_CONCURRENCY = 16
 RELAY_RESERVATIONS_PER_CYCLE = 2
+RELAY_RESERVATION_CANDIDATES_PER_CYCLE = 8
 RELAY_RESERVATION_TIMEOUT_SECONDS = 8.0
 
 
@@ -288,9 +289,13 @@ class NATTraversalRuntime:
                 info = get_info(peer_id) if callable(get_info) else None
                 if not bool(getattr(info, "has_reservation", False)):
                     pending.append(peer_id)
-            pending.sort(key=str)
-            selected = pending[:RELAY_RESERVATIONS_PER_CYCLE]
-            self.last_relay_reservation_attempted = len(selected)
+            pending.sort(
+                key=lambda peer_id: (
+                    -float(getattr(get_info(peer_id), "last_seen", 0) or 0),
+                    str(peer_id),
+                )
+            )
+            candidates = pending[:RELAY_RESERVATION_CANDIDATES_PER_CYCLE]
 
             async def reserve(peer_id: Any) -> None:
                 try:
@@ -311,10 +316,19 @@ class NATTraversalRuntime:
                         f"{str(peer_id)}:{type(exc).__name__}"[:160]
                     )
 
-            with trio.move_on_after(RELAY_RESERVATION_TIMEOUT_SECONDS + 1):
-                async with trio.open_nursery() as nursery:
-                    for peer_id in selected:
-                        nursery.start_soon(reserve, peer_id)
+            # Public relay peers often advertise HOP support while their
+            # reservation slots are full. Try bounded pairs until two slots
+            # are actually reserved, rather than giving up after the first
+            # two candidates. The successful reservation count stays capped.
+            for offset in range(0, len(candidates), RELAY_RESERVATIONS_PER_CYCLE):
+                if self.last_relay_reservation_succeeded >= RELAY_RESERVATIONS_PER_CYCLE:
+                    break
+                selected = candidates[offset:offset + RELAY_RESERVATIONS_PER_CYCLE]
+                self.last_relay_reservation_attempted += len(selected)
+                with trio.move_on_after(RELAY_RESERVATION_TIMEOUT_SECONDS + 1):
+                    async with trio.open_nursery() as nursery:
+                        for peer_id in selected:
+                            nursery.start_soon(reserve, peer_id)
 
         relays = list(get_relays())
         if self.last_relay_discovery_failures:
