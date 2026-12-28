@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import os
 import stat
-
-import pytest
 
 from omega.xandita_runtime import (
     create_signed_status,
@@ -26,7 +23,6 @@ def test_xandita_signing_identity_survives_runtime_restarts(tmp_path):
 
 
 def test_xandita_status_is_signed_and_does_not_claim_membership():
-    key = load_or_create_signing_key  # keep the test independent of filesystem defaults
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     signing_key = Ed25519PrivateKey.generate()
