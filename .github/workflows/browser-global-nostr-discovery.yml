@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "web/nostr-signaling.js"
+      - "web/nostr-tools-entry.mjs"
+      - "web/iao-sw.js"
       - "web/hostless-federation.js"
       - "tests/browser-nostr-signaling-e2e.mjs"
       - ".github/workflows/browser-global-nostr-discovery.yml"
