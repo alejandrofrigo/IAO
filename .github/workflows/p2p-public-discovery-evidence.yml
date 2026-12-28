@@ -103,6 +103,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: iaogpt-public-p2p-evidence-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   public-dht-discovery:
     runs-on: ubuntu-latest
