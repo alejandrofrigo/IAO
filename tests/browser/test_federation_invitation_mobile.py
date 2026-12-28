@@ -1,6 +1,8 @@
 """Mobile Chromium tests for the sole IAOGPT chat and its explicit BASIC consent."""
 from __future__ import annotations
 
+import json
+
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
