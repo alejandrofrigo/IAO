@@ -654,6 +654,34 @@ def persist_bilateral_consent_lease(
         raise
     return lease
 
+
+def basic_admission_opt_in(environ: dict[str, str] | None = None) -> bool:
+    """Require two explicit local flags before enabling BASIC inbound admission."""
+    values = os.environ if environ is None else environ
+    truthy = {"1", "true", "yes", "on"}
+    federation = values.get("IAO_LIBP2P_FEDERATION_CONSENT", "").strip().lower()
+    basic = values.get("IAO_LIBP2P_AUTO_ADMIT_BASIC", "").strip().lower()
+    return federation in truthy and basic in truthy
+
+
+def register_xandita_admission_protocol(
+    host: Any, signing_key: Ed25519PrivateKey, ledger: Any, *,
+    basic_consent_enabled: bool,
+) -> None:
+    """Attach the existing bilateral sovereign protocol with BASIC-only scope.
+
+    The handler rejects admission unless the local operator enabled both
+    BASIC consent flags. No storage, relay, compute, or task capabilities are
+    advertised by this Xandita runtime.
+    """
+    from omega.sovereign_libp2p_transport import register_sovereign_protocol
+
+    register_sovereign_protocol(
+        host, signing_key, ledger, [], consent=False,
+        basic_auto_admit=basic_consent_enabled,
+    )
+
+
 def write_signed_status(path: str | Path, document: dict[str, Any]) -> None:
     """Atomically publish a signed, secret-free status document."""
     target = Path(path)
@@ -679,9 +707,10 @@ def write_signed_status(path: str | Path, document: dict[str, Any]) -> None:
 
 
 async def run_xandita() -> None:
-    """Run a persistent transport host; admission is intentionally not enabled."""
+    """Run Xandita transport and a fail-closed, operator-opt-in BASIC handler."""
     import trio
     from libp2p import new_host
+    from omega.sovereign_peer_cycle import SovereignPeerLedger
     from libp2p.identity_utils import (
         create_identity_from_seed, load_identity, save_identity,
     )
@@ -714,6 +743,13 @@ async def run_xandita() -> None:
         enable_tcp=True,
         enable_quic=True,
         enable_websocket=True,
+    )
+    # Reuse the repository's tested bilateral admission/message protocol.
+    # A disabled local opt-in still registers a handler that rejects admission.
+    sovereign_ledger = SovereignPeerLedger(state / "sovereign-peer-ledger.sqlite3")
+    register_xandita_admission_protocol(
+        host, signing_key, sovereign_ledger,
+        basic_consent_enabled=basic_admission_opt_in(),
     )
     status_path = state / "runtime-status.json"
     async with host.run(listen_addrs=listen_addresses):
