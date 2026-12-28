@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -34,14 +36,14 @@ jobs:
           python - <<'PY'
           import re
           from pathlib import Path
-          html = Path("web/index.html").read_text(encoding="utf-8")
-          scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.DOTALL)
-          assert len(scripts) == 1, "expected exactly one inline application script"
-          Path("/tmp/iao-index-inline.js").write_text(scripts[0], encoding="utf-8")
+          html = Path("web/iaogpt-gpt.html").read_text(encoding="utf-8")
+          assert '<script src="./hostless-federation.js"></script>' in html
+          assert '<script type="module" src="./iaogpt-gpt.js"></script>' in html
+          assert 'id="send"' in html and 'id="prompt"' in html
           PY
-          node --check /tmp/iao-index-inline.js
-          node --check web/device-authority.js
-          node --check web/operator-identity.js
+          node --check web/hostless-federation.js
+          node --check web/iaogpt-gpt.js
+          node --check web/iao-sw.js
       - name: Run production API and worker identity tests
         run: python -m pytest -q
 
