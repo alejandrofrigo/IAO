@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     str::FromStr,
     sync::{
@@ -31,7 +31,10 @@ struct EdgeBehaviour {
     mdns: mdns::tokio::Behaviour,
     ping: ping::Behaviour,
     edge: request_response::Behaviour<EdgeCodec>,
+    // Application DHT: only peers advertising the IAOGPT protocol are admitted.
     dht: kad::Behaviour<DurableRecordStore>,
+    // Public IPFS DHT is a replaceable first-contact discovery overlay only.
+    discovery_dht: kad::Behaviour<kad::store::MemoryStore>,
     relay_client: relay::client::Behaviour,
     // Only the standalone server-node binary offers Circuit Relay v2 service.
     // Android remains a relay client and never exposes the phone as a relay.
@@ -951,6 +954,25 @@ fn canonical_bootstrap_address(raw: &str) -> Option<String> {
 }
 
 const MAX_CACHED_BOOTSTRAP_PEERS: usize = 32;
+const PUBLIC_DISCOVERY_DHT_PROTOCOL: &str = "/ipfs/kad/1.0.0";
+const IAOGPT_DHT_PROTOCOL: &str = "/iaogpt/kad/1.0.0";
+const MAX_DISCOVERY_DIALS_PER_SWEEP: usize = 8;
+
+// Replaceable public libp2p bootstrap hints: discovery only, never authority.
+const DEFAULT_DISCOVERY_BOOTSTRAP: [&str; 5] = [
+    "/dnsaddr/sg1.bootstrap.libp2p.io/p2p/QmcZf59bWwK5XFi76CZX8cbJ4BhTzzA3gU1ZjYZcYW3dwt",
+    "/dnsaddr/sv15.bootstrap.libp2p.io/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN",
+    "/dnsaddr/am6.bootstrap.libp2p.io/p2p/QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb",
+    "/dnsaddr/ny5.bootstrap.libp2p.io/p2p/QmQCU2EcMqAqQPR2i9bChDtGNJchTbq5TbXJJ16u19uLTa",
+    "/dnsaddr/va1.bootstrap.libp2p.io/p2p/12D3KooWKnDdG3iXw9eTFijk3EWSunZcFi54Zka4wmtqtt6rPxc8",
+];
+
+fn default_discovery_bootstrap_addresses() -> Vec<String> {
+    DEFAULT_DISCOVERY_BOOTSTRAP
+        .iter()
+        .filter_map(|address| canonical_bootstrap_address(address))
+        .collect()
+}
 
 // Loopback addresses are valid for one-shot transports (including the local
 // Tor SOCKS bridge) but are never useful after process restart.
@@ -1177,6 +1199,15 @@ fn build_swarm(
                 .set_provider_record_ttl(Some(DHT_RECORD_TTL))
                 .set_provider_publication_interval(Some(DHT_PROVIDER_PUBLICATION_INTERVAL));
             let mut dht = kad::Behaviour::with_config(local_peer_id, record_store, dht_config);
+            let mut discovery_config =
+                kad::Config::new(StreamProtocol::new(PUBLIC_DISCOVERY_DHT_PROTOCOL));
+            discovery_config.set_query_timeout(Duration::from_secs(30));
+            let mut discovery_dht = kad::Behaviour::with_config(
+                local_peer_id,
+                kad::store::MemoryStore::new(local_peer_id),
+                discovery_config,
+            );
+            discovery_dht.set_mode(Some(kad::Mode::Client));
 
             // Only the separately operated server-node binary participates as
             // a DHT server. Mobile devices remain in libp2p's automatic/client
@@ -1194,6 +1225,7 @@ fn build_swarm(
                 mdns,
                 ping: ping::Behaviour::default(),
                 dht,
+                discovery_dht,
                 relay_client,
                 #[cfg(feature = "server-node")]
                 relay_server: Toggle::from(
@@ -1398,14 +1430,20 @@ async fn run_swarm(
             }
         }
     }
+    let mut discovery_bootstrap_addresses = default_discovery_bootstrap_addresses();
+    for address in &bootstrap_addresses {
+        if !discovery_bootstrap_addresses.contains(address) {
+            discovery_bootstrap_addresses.push(address.clone());
+        }
+    }
     for cached in &bootstrap_addresses {
         if let Some((peer, _)) = cached.rsplit_once("/p2p/") {
             if let Some(peer_component) = cached.rsplit('/').next() {
                 if let (Ok(peer_id), Ok(peer_addr)) =
                     (PeerId::from_str(peer_component), Multiaddr::from_str(peer))
                 {
-                    swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
-                    let _ = swarm.behaviour_mut().dht.bootstrap();
+                    swarm.behaviour_mut().discovery_dht.add_address(&peer_id, peer_addr);
+                    let _ = swarm.behaviour_mut().discovery_dht.bootstrap();
                 }
             }
         }
@@ -1413,17 +1451,41 @@ async fn run_swarm(
             let _ = swarm.dial(address);
         }
     }
+    for seed in &discovery_bootstrap_addresses {
+        if let Ok(address) = Multiaddr::from_str(seed) {
+            if let Some((transport, _)) = seed.rsplit_once("/p2p/") {
+                if let (Some(peer_component), Ok(peer_addr)) =
+                    (seed.rsplit('/').next(), Multiaddr::from_str(transport))
+                {
+                    if let Ok(peer_id) = PeerId::from_str(peer_component) {
+                        swarm.behaviour_mut().discovery_dht.add_address(&peer_id, peer_addr);
+                    }
+                }
+            }
+            let _ = swarm.dial(address);
+        }
+    }
+    let _ = swarm.behaviour_mut().discovery_dht.bootstrap();
     let _ = ready_tx.send(Ok((peer_id, listen_address)));
     let mut bootstrap_retry_tick = tokio::time::interval(Duration::from_secs(5 * 60));
+    let mut discovery_tick = tokio::time::interval(Duration::from_secs(90));
+    let mut discovery_dialed = HashSet::new();
     let mut reannounce_tick = tokio::time::interval(Duration::from_secs(12 * 60 * 60));
 
     loop {
         tokio::select! {
             _ = bootstrap_retry_tick.tick() => {
-                for cached in &bootstrap_addresses {
-                    if let Ok(address) = Multiaddr::from_str(cached) { let _ = swarm.dial(address); }
+                for seed in &discovery_bootstrap_addresses {
+                    if let Ok(address) = Multiaddr::from_str(seed) { let _ = swarm.dial(address); }
                 }
+                let _ = swarm.behaviour_mut().discovery_dht.bootstrap();
                 let _ = swarm.behaviour_mut().dht.bootstrap();
+                discovery_dialed.clear();
+            }
+            _ = discovery_tick.tick() => {
+                // Public DHT random walks yield transport candidates only.
+                // Identify must prove the IAOGPT DHT protocol before application routing.
+                let _ = swarm.behaviour_mut().discovery_dht.get_closest_peers(PeerId::random());
             }
             _ = reannounce_tick.tick() => {
                 let config = storage.lock().ok().and_then(|guard| guard.clone());
@@ -1457,8 +1519,8 @@ async fn run_swarm(
                                 if let Some(peer_component) = canonical.rsplit('/').next() {
                                     if let Ok(peer_id) = PeerId::from_str(peer_component) {
                                         if let Ok(peer_addr) = Multiaddr::from_str(peer) {
-                                            swarm.behaviour_mut().dht.add_address(&peer_id, peer_addr);
-                                            let _ = swarm.behaviour_mut().dht.bootstrap();
+                                            swarm.behaviour_mut().discovery_dht.add_address(&peer_id, peer_addr);
+                                            let _ = swarm.behaviour_mut().discovery_dht.bootstrap();
                                         }
                                     }
                                 }
@@ -1568,25 +1630,50 @@ async fn run_swarm(
                     })) => {
                         if let Some((reply, _)) = provider_queries.remove(&id) { let _ = reply.send(Err(())); }
                     }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::DiscoveryDht(kad::Event::OutboundQueryProgressed {
+                        result: kad::QueryResult::GetClosestPeers(Ok(found)), ..
+                    })) => {
+                        for candidate in found.peers.into_iter().take(MAX_DISCOVERY_DIALS_PER_SWEEP) {
+                            if candidate.peer_id == local_peer_id
+                                || swarm.is_connected(&candidate.peer_id)
+                                || !discovery_dialed.insert(candidate.peer_id)
+                            {
+                                continue;
+                            }
+                            for advertised in candidate.addrs.into_iter().take(2) {
+                                if let Some(canonical) = discovered_peer_address(&advertised, &candidate.peer_id) {
+                                    if let Ok(address) = Multiaddr::from_str(&canonical) {
+                                        let _ = swarm.dial(address);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. })) => {
-                        // Only addresses advertised on an authenticated Identify
-                        // stream are eligible for durable discovery persistence.
+                        let supports_public_discovery = info.protocols.iter()
+                            .any(|protocol| protocol.as_ref() == PUBLIC_DISCOVERY_DHT_PROTOCOL);
+                        let supports_iaogpt_dht = info.protocols.iter()
+                            .any(|protocol| protocol.as_ref() == IAOGPT_DHT_PROTOCOL);
+                        // Authenticated addresses enter only the DHT protocol the
+                        // remote peer explicitly advertises.
                         for advertised in info.listen_addrs {
                             let Some(authenticated) =
                                 authenticated_peer_address(&advertised, &peer_id)
                             else {
                                 continue;
                             };
-                            // Kademlia must know the authenticated address even
-                            // when it is loopback/private. Filtering those hints
-                            // before add_address left isolated test/LAN meshes
-                            // connected at transport level but absent from DHT.
                             if let Some((transport, _)) = authenticated.rsplit_once("/p2p/") {
                                 if let Ok(transport_address) = Multiaddr::from_str(transport) {
-                                    swarm.behaviour_mut().dht.add_address(&peer_id, transport_address);
+                                    if supports_public_discovery {
+                                        swarm.behaviour_mut().discovery_dht.add_address(&peer_id, transport_address.clone());
+                                    }
+                                    if supports_iaogpt_dht {
+                                        swarm.behaviour_mut().dht.add_address(&peer_id, transport_address);
+                                    }
                                 }
                             }
-                            // Only publicly routable addresses are restart seeds.
+                            // Persist only authenticated, public IAOGPT peers.
+                            if supports_iaogpt_dht {
                             if let Some(canonical) = discovered_peer_address(&advertised, &peer_id) {
                                 if !bootstrap_addresses.contains(&canonical)
                                     && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS
@@ -1597,10 +1684,14 @@ async fn run_swarm(
                                     }
                                 }
                             }
+                            }
                         }
-                        // Identify supplies the authenticated peer's reachable
-                        // addresses; bootstrap now that Kademlia can route to it.
-                        let _ = swarm.behaviour_mut().dht.bootstrap();
+                        if supports_public_discovery {
+                            let _ = swarm.behaviour_mut().discovery_dht.bootstrap();
+                        }
+                        if supports_iaogpt_dht {
+                            let _ = swarm.behaviour_mut().dht.bootstrap();
+                        }
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, .. } => {
                         if let Ok(mut peers) = connected_peer_ids.lock() {
@@ -1608,10 +1699,9 @@ async fn run_swarm(
                             if !peers.contains(&peer) { peers.push(peer); }
                         }
                         active_connections.fetch_add(1, Ordering::SeqCst);
-                        // A newly authenticated peer may be the first reachable
-                        // DHT seed. Bootstrap opportunistically; no fixed server
-                        // or rendezvous endpoint is required.
-                        let _ = swarm.behaviour_mut().dht.bootstrap();
+                        // Any connection can improve public discovery routing.
+                        // App routing is bootstrapped only after Identify confirms IAOGPT.
+                        let _ = swarm.behaviour_mut().discovery_dht.bootstrap();
                         // Re-announce only shards whose persisted ciphertext still
                         // matches their signed manifest metadata after a restart.
                         let config = storage.lock().ok().and_then(|guard| guard.clone());
