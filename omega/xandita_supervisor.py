@@ -128,6 +128,14 @@ class XanditaRuntimeSupervisor:
             self.max_backoff_seconds, 2.0 ** exponent,
         )
 
+    def _record_spawn_failure(self, spec: RuntimeSpec) -> None:
+        self.last_exit_code[spec.name] = -1
+        self.restart_count[spec.name] += 1
+        exponent = min(self.restart_count[spec.name] - 1, 10)
+        self.next_start_at[spec.name] = self.clock() + min(
+            self.max_backoff_seconds, 2.0 ** exponent,
+        )
+
     def snapshot(self) -> dict[str, Any]:
         now = self.clock()
         runtimes = []
@@ -180,7 +188,11 @@ class XanditaRuntimeSupervisor:
                 if code is not None:
                     self._record_exit(spec, int(code))
             if spec.name not in self.children and now >= self.next_start_at[spec.name]:
-                self._spawn(spec)
+                try:
+                    self._spawn(spec)
+                except OSError:
+                    # One broken launch must not take down the other runtime.
+                    self._record_spawn_failure(spec)
         self.write_status()
 
     def run_forever(self) -> None:
