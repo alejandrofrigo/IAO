@@ -35,6 +35,7 @@ def test_browser_transport_prefers_automatic_mesh_and_keeps_manual_fallback():
     assert "IAOGPTNostrSignalMesh" in source
     assert "this.signalingMesh.sendSignal(to, payload)" in source
     assert "automaticDiscovery:" in source
+    assert "presenceAcceptedRelays" in source
     assert "manualFirstContactAvailable: true" in source
     assert "stun:stun.l.google.com:19302" in source
     assert "SIGNED_HANDSHAKE_INVALID" in source
