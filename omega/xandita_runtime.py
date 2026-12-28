@@ -271,6 +271,69 @@ def verify_auth_response(
     except (InvalidSignature, TypeError, ValueError, KeyError):
         return False
 
+
+def consume_auth_response_once(
+    receipt_directory: str | Path, challenge: Any, response: Any, *,
+    expected_responder_node_id: str, expected_responder_peer_id: str,
+    now: int | None = None,
+) -> bool:
+    """Verify and durably consume a challenge ID exactly once on this state store.
+
+    Atomic directory creation prevents two concurrent local callers from
+    accepting the same challenge. A separate store is required per peer
+    identity; this is not a distributed consensus or cross-host replay guard.
+    """
+    current = int(time.time()) if now is None else int(now)
+    if not verify_auth_response(
+        challenge, response,
+        expected_responder_node_id=expected_responder_node_id,
+        expected_responder_peer_id=expected_responder_peer_id,
+        now=current,
+    ):
+        return False
+    challenge_id = challenge["challenge_id"]
+    root = Path(receipt_directory)
+    _ensure_private_dir(root)
+    receipt_dir = root / challenge_id
+    try:
+        os.mkdir(receipt_dir, 0o700)
+    except FileExistsError:
+        return False
+    except OSError as exc:
+        raise RuntimeError("XANDITA_AUTH_REPLAY_STORE_UNAVAILABLE") from exc
+    try:
+        os.chmod(receipt_dir, 0o700)
+        record = {
+            "schema": "IAOGPT_XANDITA_AUTH_RECEIPT_V1",
+            "challenge_id": challenge_id,
+            "challenge_hash": hashlib.sha256(
+                _canonical({k: v for k, v in challenge.items() if k != "signature"})
+            ).hexdigest(),
+            "response_hash": hashlib.sha256(_canonical(response)).hexdigest(),
+            "consumed_at": current,
+        }
+        path = receipt_dir / "receipt.json"
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(record, stream, sort_keys=True, separators=(",", ":"))
+            stream.write("\\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        dir_fd = os.open(receipt_dir, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+        return True
+    except Exception:
+        try:
+            (receipt_dir / "receipt.json").unlink(missing_ok=True)
+            receipt_dir.rmdir()
+        except OSError:
+            pass
+        raise
+
 def _state_dir() -> Path:
     configured = os.environ.get("IAO_STATE_DIR")
     root = Path(configured).expanduser() if configured else Path.home() / ".iao"
