@@ -51,6 +51,22 @@ def build_manifest(report_path: Path) -> dict[str, Any]:
         raise ValueError("P2P_NAT_RELAY_PEER_IDS_INVALID")
     if not isinstance(reserved_relay_peer_ids, list) or not all(isinstance(item, str) for item in reserved_relay_peer_ids):
         raise ValueError("P2P_NAT_RESERVED_RELAY_PEER_IDS_INVALID")
+    relay_multiaddrs = nat_report.get("relay_multiaddrs", {})
+    if not isinstance(relay_multiaddrs, dict) or not all(
+        isinstance(peer_id, str)
+        and isinstance(addrs, list)
+        and all(isinstance(addr, str) for addr in addrs)
+        for peer_id, addrs in relay_multiaddrs.items()
+    ):
+        raise ValueError("P2P_NAT_RELAY_MULTIADDRS_INVALID")
+    browser_endpoints = nat_report.get("browser_compatible_relay_endpoints", [])
+    if not isinstance(browser_endpoints, list) or not all(
+        isinstance(item, dict)
+        and isinstance(item.get("peer_id"), str)
+        and isinstance(item.get("multiaddr"), str)
+        for item in browser_endpoints
+    ):
+        raise ValueError("P2P_NAT_BROWSER_RELAY_ENDPOINTS_INVALID")
     nat_summary = {
         "enabled": nat_report.get("enabled") is True,
         "autonat_status": nat_report.get("autonat_status", "UNKNOWN"),
@@ -58,6 +74,8 @@ def build_manifest(report_path: Path) -> dict[str, Any]:
         "autonat_maximum_servers_per_cycle": nat_report.get("autonat_maximum_servers_per_cycle"),
         "relay_candidates_known": nat_count("relay_candidates_known"),
         "relay_peer_ids": relay_peer_ids,
+        "relay_multiaddrs": relay_multiaddrs,
+        "browser_compatible_relay_endpoints": browser_endpoints,
         "active_relay_reservations": nat_count("active_relay_reservations"),
         "reserved_relay_peer_ids": reserved_relay_peer_ids,
         "services_started": nat_count("services_started"),
