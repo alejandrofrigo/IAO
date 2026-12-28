@@ -775,6 +775,7 @@ async def federation_browser_challenge(request: Request):
         }
         signed = _sign(node.key, challenge)
         import sqlite3
+        now = time.time()
         state_path = _browser_admission_state_path(node)
         state_path.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(state_path, timeout=10) as db:
