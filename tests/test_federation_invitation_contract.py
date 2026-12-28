@@ -41,7 +41,7 @@ def test_chat_only_reports_membership_after_verified_bilateral_admission():
     assert "La admisión efectiva requiere handshake criptográfico bilateral." in CHAT_HTML
     assert 'event.state==="ADMITTED_SCOPED"' in CHAT_JS
     assert "SIGNED_MESSAGE_RECEIPT_VERIFIED" in CHAT_JS
-    assert "BLOCKED_TWO_RELAY_ORIGINS_REQUIRED" in CHAT_JS
+    assert "NATIVE_BROWSER_SESSION_ADMITTED" in CHAT_JS
     assert "MEMBER" not in CHAT_JS
 
 
@@ -59,15 +59,17 @@ def test_federation_identity_uses_non_exportable_persistent_ed25519_key():
     assert 'crypto.subtle.exportKey("raw", this.identity.publicKey)' in HOSTLESS_JS
 
 
-def test_bootstrap_fails_closed_without_two_operator_verified_relays():
+def test_bootstrap_allows_native_endpoint_or_one_optional_signaling_relay():
     import json
 
     config = json.loads((ROOT / "web" / "federation-bootstrap.json").read_text(encoding="utf-8"))
     assert config["signaling_urls"] == []
     assert config["active_signaling_relays_verified"] == 0
-    assert config["required_distinct_relay_origins"] == 2
+    assert config["native_endpoints"] == []
     assert "do not substitute public third-party relays" in config["note"]
-    assert "BLOCKED_TWO_RELAY_ORIGINS_REQUIRED" in ADMISSION_JS
+    assert "BLOCKED_NO_NATIVE_ENDPOINT_OR_SIGNALING" in ADMISSION_JS
+    assert "BLOCKED_TWO_RELAY_ORIGINS_REQUIRED" not in ADMISSION_JS
+    assert "state: relayCount >= 1 ? \"AUTOMATIC_DISCOVERY_ACTIVE\"" in ADMISSION_JS
 
 
 def test_service_worker_caches_only_the_new_chat_shell():
