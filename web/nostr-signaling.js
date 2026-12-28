@@ -66,9 +66,9 @@
       try { await import("./nostr-tools.bundle.js"); } catch (_) {}
       if (valid(window.IAOGPT_NOSTR_TOOLS)) return window.IAOGPT_NOSTR_TOOLS;
       const [poolModule, pureModule, nip44Module] = await Promise.all([
-        import("https://esm.sh/nostr-tools@2.27.0/pool"),
-        import("https://esm.sh/nostr-tools@2.27.0/pure"),
-        import("https://esm.sh/nostr-tools@2.27.0/nip44")
+        import("https://esm.sh/jsr/@nostr/tools@2.27.0/pool"),
+        import("https://esm.sh/jsr/@nostr/tools@2.27.0/pure"),
+        import("https://esm.sh/jsr/@nostr/tools@2.27.0/nip44")
       ]);
       const nip44 = [nip44Module.nip44, nip44Module.default?.nip44, nip44Module.default, nip44Module]
         .find(value => typeof value?.v2?.encrypt === "function");
