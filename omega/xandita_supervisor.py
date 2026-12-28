@@ -137,7 +137,7 @@ class XanditaRuntimeSupervisor:
             runtimes.append({
                 "runtime": spec.name,
                 "process_id": child.pid if alive else None,
-                "process_state": "RUNNING" if alive else "RESTART_PENDING",
+                "process_state": ("PROCESS_ALIVE" if alive else ("STOPPED" if self.stopping else "RESTART_PENDING")),
                 "state_directory": str(spec.state_dir),
                 "listen_port": spec.listen_port,
                 "restart_count": self.restart_count[spec.name],
