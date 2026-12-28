@@ -111,7 +111,7 @@ def _open_chat_with_stub_model(page, web_origin):
           };
           return generator;
         }
-        return { env, pipeline };
+        return { env, pipeline, verifyModelResponse: response => response };
       })();
     """
     page.route("**/iao-transformers.bundle.js", lambda route: route.fulfill(
