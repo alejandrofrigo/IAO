@@ -344,7 +344,7 @@
         const reconnectTimer = this.reconnectTimers.get(peerId);
         if (reconnectTimer) clearTimeout(reconnectTimer);
         this.reconnectTimers.delete(peerId);
-        this.onStatus({ state: "PEER_AUTHENTICATED", peerId });
+        this.onStatus({ state: "PEER_AUTHENTICATED", peerId, consentRecord: msg.consent, handshake: msg.body, signature: msg.signature, publicKey: msg.publicKey });
         return;
       }
       if (msg.type === "data") {
