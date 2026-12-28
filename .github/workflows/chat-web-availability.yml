@@ -46,6 +46,7 @@ jobs:
     timeout-minutes: 8
     steps:
       - name: Probe complete static delivery paths and model dependencies
+        shell: bash
         env:
           CHAT_URL: https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html
           MIRROR_BASE: https://cdn.jsdelivr.net/gh/alejandrofrigo/IAO@6797b30ca81993b2b6e87e3a5cb462bf43970202/web/
