@@ -135,7 +135,15 @@ def test_nat_report_counts_actual_relay_reservations_without_granting_membership
 
         @staticmethod
         def get_relay_info(peer_id):
-            return SimpleNamespace(has_reservation=peer_id == "peer-a")
+            addrs = (
+                ["/ip4/192.0.2.10/tcp/4001/ws/p2p/peer-a"]
+                if peer_id == "peer-a"
+                else ["/ip4/192.0.2.11/tcp/4001/p2p/peer-b"]
+            )
+            return SimpleNamespace(
+                has_reservation=peer_id == "peer-a",
+                addrs=addrs,
+            )
 
     runtime = NATTraversalRuntime(
         autonat=FakeAutoNAT(),
@@ -147,6 +155,10 @@ def test_nat_report_counts_actual_relay_reservations_without_granting_membership
     report = runtime.report()
     assert report["relay_candidates_known"] == 2
     assert report["relay_peer_ids"] == ["peer-a", "peer-b"]
+    assert report["relay_multiaddrs"]["peer-a"] == ["/ip4/192.0.2.10/tcp/4001/ws/p2p/peer-a"]
+    assert report["browser_compatible_relay_endpoints"] == [
+        {"peer_id": "peer-a", "multiaddr": "/ip4/192.0.2.10/tcp/4001/ws/p2p/peer-a"}
+    ]
     assert report["active_relay_reservations"] == 1
     assert report["reserved_relay_peer_ids"] == ["peer-a"]
     assert report["circuit_relay_hop_enabled"] is False
