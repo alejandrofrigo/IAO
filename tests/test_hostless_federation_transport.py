@@ -89,3 +89,12 @@ def test_nostr_crypto_is_bundled_for_same_origin_delivery():
     assert 'from "@nostr/tools/nip44"' in entry
     assert "outfile=_site/nostr-tools.bundle.js" in pages
     assert '"./nostr-tools.bundle.js"' in service_worker
+
+
+def test_browser_peer_dialer_uses_locale_independent_order_and_reports_attempts():
+    source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "this.peerId < peer.peerId" in source
+    assert "this.peerId < msg.peerId" in source
+    assert "localeCompare(peer.peerId)" not in source
+    assert 'state: "PEER_DIALING"' in source
+    assert 'state: "PEER_OFFER_SENT"' in source
