@@ -253,8 +253,8 @@ def configure_nat_traversal(host: Any, *, allow_hop: bool = False) -> NATTravers
         auto_reserve=True,
         discovery_interval=60,
         max_relays=8,
-        stream_timeout=5,
-        peer_protocol_timeout=2,
+        stream_timeout=3,
+        peer_protocol_timeout=0.5,
     )
     relay_transport.discovery = discovery
     network = host.get_network()
