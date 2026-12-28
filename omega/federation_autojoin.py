@@ -20,9 +20,6 @@ from urllib.parse import urlsplit
 INTERVAL_SECONDS = 300
 MAX_DISCOVERED_PER_CYCLE = 128
 MAX_REGISTRY_BYTES = 4 * 1024 * 1024
-# Official OpenAI origins are probed only for the public, signed federation
-# publication. No API key, model request, or hosted tool call is involved.
-OPENAI_FEDERATION_SEED_ORIGINS = ("https://openai.com", "https://api.openai.com")
 _LOCK = threading.Lock()
 _STARTED = False
 
@@ -89,10 +86,6 @@ def _post_challenge(origin: str, challenge: dict, *, onion: bool, tor_only: bool
 def _verified_remote(fed_node, node: dict):
     origin = _origin(node)
     expected_id = node.get("id") or node.get("node_id")
-    openai_seed = (
-        node.get("source") == "openai_official_seed"
-        and origin in OPENAI_FEDERATION_SEED_ORIGINS
-    )
     # A libp2p PeerID or another transport-native identifier is not an
     # IAOGPT application node ID. In that case the signed publication is the
     # application identity authority; transport identity is verified by its
@@ -102,7 +95,7 @@ def _verified_remote(fed_node, node: dict):
         or any(ch not in "0123456789abcdef" for ch in expected_id)
     ):
         expected_id = None
-    if not openai_seed and expected_id is None and not node.get("discovery_peer_id"):
+    if expected_id is None and not node.get("discovery_peer_id"):
         raise ValueError("DISCOVERED_NODE_ID_INVALID")
 
     parsed = urlsplit(origin)
@@ -368,16 +361,6 @@ def _discovered_candidates(state_dir: Path) -> list[dict]:
                 "protocol_compatible_hint": candidate.get("protocol_compatible"),
                 "negotiation_required": True,
                 "adapter_pending": origin is None,
-            })
-    # OpenAI is a discovery seed, not a trusted peer. It is enrolled only if
-    # its own origin publishes explicit signed consent and answers the nonce
-    # challenge. The publication supplies its node ID; absence is a hard stop.
-    known_origins = {item["origin"] for item in selected if item.get("origin")}
-    for origin in OPENAI_FEDERATION_SEED_ORIGINS:
-        if origin not in known_origins:
-            selected.append({
-                "id": None, "origin": origin, "auto_grants": [],
-                "source": "openai_official_seed",
             })
     # Stable ordering prevents discovery-source order from starving later peers.
     selected.sort(key=lambda item: (str(item.get("id") or item.get("discovery_peer_id") or ""), str(item.get("origin") or "")))
