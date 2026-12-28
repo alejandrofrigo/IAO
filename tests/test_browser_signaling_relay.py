@@ -102,16 +102,28 @@ def test_browser_signaling_relay_rejects_forged_peer_id(monkeypatch) -> None:
 def test_browser_signaling_relay_rejects_replayed_join_nonce(monkeypatch) -> None:
     monkeypatch.setenv("IAO_BROWSER_SIGNALING_RELAY_ENABLED", "true")
     join = _join("test-room", b"peer-a")
+    observer_join = _join("test-room", b"peer-observer")
 
     with _client() as client:
-        with pytest.raises(WebSocketDisconnect):
-            with client.websocket_connect("/v1/browser-signaling/test-room") as socket:
-                socket.send_json(join)
-                socket.close()
-        with pytest.raises(WebSocketDisconnect):
-            with client.websocket_connect("/v1/browser-signaling/test-room") as socket:
-                socket.send_json(join)
-                socket.receive_json()
+        with client.websocket_connect("/v1/browser-signaling/test-room") as original:
+            original.send_json(join)
+            # A second member's peer_join notification proves the server has
+            # processed and recorded the original nonce before replaying it.
+            with client.websocket_connect("/v1/browser-signaling/test-room") as observer:
+                observer.send_json(observer_join)
+                assert original.receive_json() == {
+                    "type": "peer_join", "room": "test-room",
+                    "peerId": observer_join["peerId"],
+                }
+                assert observer.receive_json() == {
+                    "type": "peer_join", "room": "test-room",
+                    "peerId": join["peerId"],
+                }
+
+            with pytest.raises(WebSocketDisconnect):
+                with client.websocket_connect("/v1/browser-signaling/test-room") as replay:
+                    replay.send_json(join)
+                    replay.receive_json()
 
 
 def test_browser_signaling_relay_rejects_unapproved_origin(monkeypatch) -> None:
