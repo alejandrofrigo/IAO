@@ -35,10 +35,29 @@ from offline/online transitions, and (5) continuously measure the public URL.
   connectivity returns. A visible retry control is provided after startup
   failure.
 
+## Secondary web delivery path
+
+The chat exposes a second static delivery URL through jsDelivr's GitHub CDN,
+pinned to an immutable repository commit:
+
+`https://cdn.jsdelivr.net/gh/alejandrofrigo/IAO@f45f58d3a3d50dfb543e06475ab43b2cebb93fba/web/iaogpt-gpt.html`
+
+The new chat header and share action expose this fallback. It serves a pinned
+snapshot of the same repository, so relative scripts and assets resolve from
+the CDN path without a separate application backend. The snapshot is
+deliberately immutable for reproducibility; update the pinned SHA after a
+reviewed release.
+
+This is a separate delivery hostname and CDN network, not an independent source
+of truth: it still depends on the public GitHub repository being available to
+jsDelivr, and it does not create a second inference backend or federation node.
+The primary Pages URL remains canonical. Do not claim global 100% uptime.
+
 ## Monitoring
 
-`.github/workflows/chat-web-availability.yml` probes the public chat HTML,
-runtime, service worker, manifest and federation bootstrap every 15 minutes
+`.github/workflows/chat-web-availability.yml` probes the public Pages HTML, runtime, service worker, manifest and federation
+bootstrap, plus the pinned CDN mirror's HTML, runtime, federation scripts and
+service worker, every 15 minutes
 after the workflow is present on the default branch. It retries transient HTTP
 failures and fails the run if any required resource is unavailable or
 incomplete.
