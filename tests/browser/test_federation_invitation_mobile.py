@@ -1,6 +1,8 @@
 """Mobile Chromium tests for the sole IAOGPT chat and its explicit BASIC consent."""
 from __future__ import annotations
 
+import json
+
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -133,7 +135,7 @@ def _open_chat_without_model_network(page, web_origin):
 def test_mobile_chat_menu_exposes_new_chat_and_history(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
-        context = browser.new_context(**playwright.devices["Pixel 7"])
+        context = browser.new_context(**playwright.devices["Pixel 7"], service_workers="block")
         page = context.new_page()
         _open_chat_without_model_network(page, web_origin)
         menu = page.locator("#menu")
@@ -157,7 +159,7 @@ def test_mobile_chat_menu_exposes_new_chat_and_history(web_origin):
 def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_resign(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
-        context = browser.new_context(**playwright.devices["Pixel 7"])
+        context = browser.new_context(**playwright.devices["Pixel 7"], service_workers="block")
         page = context.new_page()
         _open_chat_with_stub_model(page, web_origin)
 
@@ -165,6 +167,9 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         assert before["identity"] is None
         assert before["consent"] is None
         assert before["state"] is None
+
+        assert page.locator("#peer-card").is_disabled()
+        assert page.locator("#peer-offer").is_disabled()
 
         page.locator("#prompt").fill("Primer mensaje de prueba")
         page.locator("#send").click()
@@ -186,6 +191,12 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         assert state["trigger"] == "FIRST_CHAT_SEND", stored
         assert state["peerId"] == identity["peerId"], stored
         assert "esperando peer" in page.locator("#federation-status").inner_text().lower()
+        assert page.locator("#peer-card").is_enabled()
+        page.locator("#peer-pairing summary").click()
+        page.locator("#peer-card").click()
+        page.wait_for_function("document.querySelector('#peer-output').value.length > 0")
+        peer_card = page.locator("#peer-output").input_value()
+        assert json.loads(peer_card)["peerId"] == identity["peerId"]
 
         first_outbox = _read_outbox(page)
         first_packet = next(row for row in first_outbox if row["payload"].get("content") == "Primer mensaje de prueba")
@@ -255,7 +266,7 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
 def test_mobile_new_chat_does_not_sign_consent_before_first_send(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
-        context = browser.new_context(**playwright.devices["Pixel 7"])
+        context = browser.new_context(**playwright.devices["Pixel 7"], service_workers="block")
         page = context.new_page()
         page.emulate_media(reduced_motion="reduce")
         _open_chat_without_model_network(page, web_origin)
@@ -272,7 +283,7 @@ def test_mobile_new_chat_does_not_sign_consent_before_first_send(web_origin):
 def test_mobile_chat_page_does_not_create_identity_before_first_send(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
-        context = browser.new_context(**playwright.devices["Pixel 7"])
+        context = browser.new_context(**playwright.devices["Pixel 7"], service_workers="block")
         page = context.new_page()
         _open_chat_without_model_network(page, web_origin)
         page.wait_for_timeout(300)
