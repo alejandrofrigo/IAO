@@ -145,7 +145,9 @@ def test_nat_report_counts_actual_relay_reservations_without_granting_membership
     )
     report = runtime.report()
     assert report["relay_candidates_known"] == 2
+    assert report["relay_peer_ids"] == ["peer-a", "peer-b"]
     assert report["active_relay_reservations"] == 1
+    assert report["reserved_relay_peer_ids"] == ["peer-a"]
     assert report["circuit_relay_hop_enabled"] is False
     assert report["membership_granted_by_connectivity"] is False
 
