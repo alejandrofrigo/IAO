@@ -372,12 +372,21 @@ class NATTraversalRuntime:
                 for peer_id, info in relay_infos.items()
                 if bool(getattr(info, "has_reservation", False))
             )
-            relay_multiaddrs = {
-                str(peer_id): sorted(
-                    str(addr) for addr in (getattr(info, "addrs", None) or [])
-                )
-                for peer_id, info in relay_infos.items()
-            }
+            discovery_host = getattr(self.relay_transport.discovery, "host", None)
+            get_peerstore = getattr(discovery_host, "get_peerstore", None)
+            peerstore = get_peerstore() if callable(get_peerstore) else None
+            peerstore_addrs = getattr(peerstore, "addrs", None)
+            relay_multiaddrs = {}
+            for peer_id, info in relay_infos.items():
+                addrs = None
+                if callable(peerstore_addrs):
+                    try:
+                        addrs = peerstore_addrs(peer_id)
+                    except Exception:
+                        addrs = None
+                if addrs is None:
+                    addrs = getattr(info, "addrs", None) or []
+                relay_multiaddrs[str(peer_id)] = sorted(str(addr) for addr in addrs)
             browser_compatible_relay_endpoints = sorted(
                 (
                     {"peer_id": peer_id, "multiaddr": addr}
