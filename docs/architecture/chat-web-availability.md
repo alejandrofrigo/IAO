@@ -1,105 +1,136 @@
 # IAOGPT public web chat availability
 
-## Objective and truthful service boundary
+## Objective and honest guarantee boundary
 
 The public chat is a static web application at
 `https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html`. The page shell is
-served by GitHub Pages. Text generation is performed locally in each visitor's
-browser with Transformers.js and the quantized
+served by GitHub Pages. Text generation runs locally in each visitor's browser
+with Transformers.js and the quantized
 `onnx-community/Qwen2.5-0.5B-Instruct` model. This is not a hosted inference
-API and does not require a central chat server.
+API and is not a persistent federation peer.
 
-No single static host, browser, CDN, model repository, DNS provider, or Internet
-connection can guarantee 100% global availability. The honest target is:
-(1) make the static shell resilient, (2) load the model through more than one
-runtime CDN, (3) retain the downloaded model in browser storage, (4) recover
-from offline/online transitions, and (5) continuously measure the public URL.
+No application can guarantee 100% global availability across arbitrary
+Internet, DNS, hosting, device, browser, storage and model-provider failures.
+The engineering objective is to remove avoidable single points of failure,
+degrade gracefully, measure independent delivery paths, and publish evidence
+without overstating what a probe proves.
 
-## Implemented in the web client
+## Implemented client resilience
 
 - The chat links its web manifest and registers `iao-sw.js` over HTTPS.
-- The service worker precaches the chat shell and its first-party scripts.
-- Navigation uses network-first with the cached chat page as an offline fallback.
+- The service worker precaches the chat shell and first-party scripts.
+- Navigation uses network-first with a cached chat page as an offline fallback.
 - Static first-party scripts use stale-while-revalidate.
 - The federation bootstrap is network-first so stale relay or endpoint settings
   are not silently treated as current.
-- Service-worker activation deletes only old caches with the
-  `iaogpt-chat-shell-` prefix. It deliberately preserves unrelated Cache API
-  stores, including Transformers.js model cache.
-- Transformers.js browser caching is explicitly enabled. The browser is asked
-  for persistent storage where supported; the browser may decline or later
-  evict storage.
-- The model runtime tries jsDelivr first and esm.sh as a secondary module CDN.
-- WebGPU is attempted when exposed by the browser; WASM is the CPU fallback.
-- Online/offline events update the status and retry model initialization when
-  connectivity returns. A visible retry control is provided after startup
-  failure.
+- Service-worker activation deletes only caches with the
+  `iaogpt-chat-shell-` prefix and preserves unrelated model caches.
+- Transformers.js browser caching is enabled. The browser is asked for
+  persistent storage where supported; this request can be denied and stored
+  data can later be evicted.
+- The model runtime has two module-CDN paths: jsDelivr and esm.sh, each bounded
+  by a timeout. WebGPU is attempted when available; WASM is the CPU fallback.
+- Online/offline transitions update the status and retry model initialization
+  when connectivity returns. A visible retry control is provided after failure.
+- After the model runtime and required model assets are cached, local inference
+  may continue offline on that device. A first-time visitor still needs network
+  access to download them.
 
-## Secondary web delivery path
+## Static delivery fallback
 
-The chat exposes a second static delivery URL through jsDelivr's GitHub CDN,
-pinned to an immutable repository commit:
+The canonical page is GitHub Pages. The chat also exposes an immutable jsDelivr
+snapshot as a manually selectable fallback:
 
-`https://cdn.jsdelivr.net/gh/alejandrofrigo/IAO@f45f58d3a3d50dfb543e06475ab43b2cebb93fba/web/iaogpt-gpt.html`
+`https://cdn.jsdelivr.net/gh/alejandrofrigo/IAO@6797b30ca81993b2b6e87e3a5cb462bf43970202/web/iaogpt-gpt.html`
 
-The new chat header and share action expose this fallback. It serves a pinned
-snapshot of the same repository, so relative scripts and assets resolve from
-the CDN path without a separate application backend. The snapshot is
-deliberately immutable for reproducibility; update the pinned SHA after a
-reviewed release.
+The fallback is pinned to a commit rather than a moving branch so its contents
+are reproducible. It serves the same repository snapshot through a different
+delivery hostname and CDN path. It is not an independent source of truth:
+both paths ultimately depend on GitHub repository content. It is also not an
+independent inference backend or federation node. Refresh the pin only after a
+reviewed release and successful public probes.
 
-This is a separate delivery hostname and CDN network, not an independent source
-of truth: it still depends on the public GitHub repository being available to
-jsDelivr, and it does not create a second inference backend or federation node.
-The primary Pages URL remains canonical. Do not claim global 100% uptime.
+## Improved public dependency probes
 
-## Monitoring
+`.github/workflows/chat-web-availability.yml` now:
 
-`.github/workflows/chat-web-availability.yml` probes the public Pages HTML, runtime, service worker, manifest and federation
-bootstrap, plus the pinned CDN mirror's HTML, runtime, federation scripts and
-service worker, every 15 minutes
-after the workflow is present on the default branch. It retries transient HTTP
-failures and fails the run if any required resource is unavailable or
-incomplete.
+- runs on pull requests affecting the chat, on pushes to the default branch,
+  on manual dispatch, and on the existing 15-minute schedule after the
+  workflow is present on the default branch;
+- executes a probe matrix on Linux, Windows and macOS GitHub-hosted runners;
+- checks the complete critical asset set (HTML, runtime, service worker,
+  manifest and federation bootstrap) on both GitHub Pages and the pinned
+  jsDelivr fallback;
+- considers static delivery healthy when at least one complete origin serves
+  the whole asset set, rather than declaring total outage merely because one
+  of the two paths failed;
+- checks both Transformers.js module-CDN routes and the Hugging Face model
+  repository metadata endpoint, retrying transient failures.
 
-This is external synthetic monitoring, not an uptime guarantee. GitHub Actions
-scheduled runs can be delayed, and a passing probe only proves those HTTP
-resources answered from that runner at that time. It does not prove model
-inference on every device, federation connectivity, or 24/7 execution.
+The runner-platform matrix provides different operating-system environments,
+not a guarantee of geographically independent regions or networks. GitHub may
+place runners in the same or changing locations. A successful run proves only
+that the tested URLs answered from that runner at that time. It does not prove
+a full model-weight download, successful inference on every device, offline
+persistence, 24/7 execution, or external federation connectivity.
 
-## Known limits and operational risks
+The immutable CDN snapshot is a last-known-good release path. It may not
+contain unmerged pull-request changes. The Pages path likewise reflects the
+published site, not an unmerged branch.
 
-- A first-time visitor needs network access to fetch the JavaScript runtime and
-  model weights. Browser inference can work offline only after the runtime and
-  required model assets are present in that browser's caches.
-- Browser storage is quota-managed and may be evicted. The persistent-storage
-  request is advisory, not a guarantee.
-- WebGPU support varies by browser/device; WASM is the compatibility fallback
-  but may be slow or exceed memory limits on low-end phones.
-- GitHub Pages is a static host, not an inference backend or persistent peer.
-  Its published-site limits include a 1 GB site-size ceiling, a soft 100 GB
-  monthly bandwidth limit and possible rate limiting. GitHub also states Pages
-  is not intended as free hosting for a site primarily providing commercial
-  SaaS. Confirm the project's intended use against current GitHub terms.
-- The current public federation bootstrap intentionally contains no authorized
-  native API endpoints and no WSS signaling relay. This does not prevent local
-  chat inference, but it prevents automatic external peer discovery/admission.
-- A service worker cannot make an unavailable origin globally reachable. True
-  multi-origin availability requires independently operated mirrors and
-  integrity-checked release artifacts; no mirror should be enabled without
-  authorization and verification.
+## What remains necessary for stronger availability
 
-## Evidence required before claiming full availability
+1. **Independent hosting origins:** publish the same reviewed release to at
+   least two independently operated hosting systems, with separate control
+   planes and origin storage. A CDN hostname backed by the same Git repository
+   does not satisfy this condition.
+2. **Automatic routing and failover:** use health-checked active-active or
+   active-passive routing across those origins, with measured DNS/client
+   convergence and tested failback. This requires a domain and an authorized
+   routing/DNS operator; no paid provider or Cloudflare dependency is enabled
+   by this change.
+3. **Independent content persistence:** for an IPFS release, pin the same
+   content-addressed release on multiple independently operated, continuously
+   reachable peers. IPFS content addressing alone does not guarantee persistence;
+   unpinned content can be garbage-collected.
+4. **Browser-level evidence:** test first-run downloads and actual inference on
+   Android Chrome, desktop Chromium, Firefox and Safari where supported;
+   test WebGPU failure, WASM fallback, low-memory behavior, storage eviction,
+   and offline reload/inference after successful caching.
+5. **Federation availability:** publish only authorized native endpoints or
+   signaling relays. Demonstrate external connectivity from independent
+   networks, two persistent independent operators, signed bilateral admission,
+   durable replication, and recovery after loss of the original peer. A browser
+   session or an ephemeral CI runner is not a persistent peer.
 
-1. A successful deployment of this exact commit to the public Pages URL.
-2. Repeated independent HTTP probes from multiple networks and regions.
-3. Browser tests on Android Chrome, desktop Chromium, Firefox and Safari where
-   supported, including WebGPU failure and WASM fallback.
-4. A first-run model download test and a subsequent offline reload/inference
-   test on the same device.
-5. Storage-eviction and low-memory tests.
-6. A documented recovery procedure for Pages/CDN/model-host outages.
-7. Separate external peer tests before making any federation claims.
+## Current external blockers
 
-Until all seven are evidenced, report the chat as resiliently served and locally
-inferencing where supported, not "100% active worldwide".
+- The federation bootstrap intentionally has empty `native_endpoints` and
+  `signaling_urls`. No public native endpoint or WSS relay has been authorized
+  and verified. The new chat therefore cannot claim automatic external peer
+  admission.
+- No independently operated secondary origin with a separate source of truth
+  has been authorized or provisioned.
+- No multi-operator IPFS pin set or persistent peer set has been evidenced.
+- No real phone-native persistent peer, independent replicated quorum, or
+  recovery after loss of the source peer has been accredited.
+- GitHub Pages is a static host, not a persistent runtime or inference server.
+  Its documented usage limits and service terms must be checked against the
+  intended deployment; this design does not treat Pages as an SLA-backed
+  commercial SaaS host.
+
+## Reporting rule
+
+Report each dimension separately:
+
+- **Static shell:** at least one complete delivery origin passes the probe.
+- **Model readiness:** at least one runtime CDN and model metadata endpoint
+  respond; actual model download and inference require browser tests.
+- **Offline readiness:** only evidenced for a device after cached assets and
+  offline inference have been tested there.
+- **Federation:** only evidenced by real independent peers and signed external
+  protocol exchanges.
+
+Until the independent-origin, browser, and federation evidence exists, report
+IAOGPT as having improved fallback paths and monitored dependencies, never as
+"100% active worldwide".
