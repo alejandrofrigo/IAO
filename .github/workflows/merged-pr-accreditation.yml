@@ -5,6 +5,8 @@ on:
     branches: [main]
   schedule:
     - cron: "17 */6 * * *"
+  pull_request:
+    types: [closed]
   workflow_dispatch:
     inputs:
       start:
@@ -15,6 +17,10 @@ on:
         description: Last PR number
         required: false
         default: "395"
+      pr_number:
+        description: Additional PR number to accredit
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -28,6 +34,7 @@ concurrency:
 
 jobs:
   accredit:
+    if: github.event_name != 'pull_request' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -35,6 +42,7 @@ jobs:
       GITHUB_REPOSITORY: ${{ github.repository }}
       PR_RANGE_START: ${{ inputs.start || '391' }}
       PR_RANGE_END: ${{ inputs.end || '395' }}
+      PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number || '' }}
       ACCREDITATION_OUT: artifacts/merged-pr-accreditation
     steps:
       - name: Checkout exact triggering revision
@@ -46,7 +54,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Audit every PR number in range
+      - name: Audit configured range and triggering merged PR
         run: python tools/accredit_merged_prs.py
       - name: Upload accreditation report
         uses: actions/upload-artifact@v4
