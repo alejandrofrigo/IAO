@@ -820,6 +820,7 @@ async def federation_browser_admission(request: Request):
         if (_browser_peer_id(public_key) != peer_id
                 or publication.get("consent") is not True
                 or publication.get("capabilities") != ["federation.message"]
+                or publication.get("endpoint") is not None
                 or not isinstance(consent, dict)
                 or consent.get("schema") != "IAOGPT_BROWSER_BASIC_CONSENT_V1"
                 or consent.get("peerId") != peer_id
