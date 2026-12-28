@@ -1,0 +1,37 @@
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_chat_uses_the_iaogpt_owned_transformers_bundle():
+    chat = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    html = (ROOT / "web" / "iaogpt-gpt.html").read_text(encoding="utf-8")
+    assert "window.IAOGPTTransformers" in chat
+    assert "IAOGPT_TRANSFORMERS_BUNDLE_UNAVAILABLE" in chat
+    assert "https://cdn.jsdelivr.net/npm/@huggingface/transformers" not in chat
+    assert "https://esm.sh/@huggingface/transformers" not in chat
+    assert 'src="./iao-transformers.bundle.js"' in html
+    assert html.index('src="./iao-transformers.bundle.js"') < html.index('src="./iaogpt-gpt.js"')
+
+
+def test_onnx_runtime_is_self_hosted_and_offline_cached():
+    entry = (ROOT / "web" / "iao-transformers-entry.mjs").read_text(encoding="utf-8")
+    worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
+    builder = (ROOT / "tools" / "build_browser_runtime.mjs").read_text(encoding="utf-8")
+    assert 'env.backends.onnx.wasm.wasmPaths = "./onnxruntime/"' in entry
+    assert '"./iao-transformers.bundle.js"' in worker
+    assert '"./onnxruntime/manifest.json"' in worker
+    assert 'cache.addAll(manifest.files)' in worker
+    assert "IAOGPT_ONNX_RUNTIME_MANIFEST_INVALID" in worker
+    assert "ort-wasm" in builder
+    assert "ONNX_RUNTIME_WASM_ASSETS_INCOMPLETE" in builder
+    assert "IAOGPT_ONNX_RUNTIME_ASSETS_V1" in builder
+
+
+def test_pages_and_browser_ci_build_the_same_runtime():
+    pages = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+    browser = (ROOT / ".github" / "workflows" / "browser-federation-e2e.yml").read_text(encoding="utf-8")
+    assert "@huggingface/transformers@3.8.1" in pages
+    assert "node tools/build_browser_runtime.mjs" in pages
+    assert "@huggingface/transformers@3.8.1" in browser
+    assert "node tools/build_browser_runtime.mjs" in browser
