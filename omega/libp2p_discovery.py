@@ -770,8 +770,8 @@ async def discover_peers(
         if nat_traversal is not None:
             try:
                 live_connections = host.get_network().connections
-                nat_servers = list(live_connections.keys())[:8] if isinstance(live_connections, dict) else []
-                await nat_traversal.check_reachability(nat_servers)
+                nat_servers = list(live_connections.keys()) if isinstance(live_connections, dict) else []
+                await nat_traversal.check_reachability(nat_servers, max_servers=8)
             except Exception as exc:
                 nat_traversal.last_check_error = str(type(exc).__name__) + ":" + str(exc)[:120]
             nat_traversal_report = {
