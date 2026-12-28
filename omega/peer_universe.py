@@ -91,8 +91,18 @@ def normalize_candidate(metadata: Mapping[str, Any]) -> dict[str, Any]:
         "integration_strategy": "ADAPT_TO_EXISTING_DEVICE_OR_AUTHORIZED_GATEWAY",
         "native_iaogpt_runtime_required_on_device": False,
         "adapter_must_be_locally_reviewed": True,
+        # Retain every lawfully observed endpoint, even without direct consent capability.
         "discovery_status": "CANDIDATE",
-        "accreditation_level": "DISCOVERED",
+        "inventory_inclusion": "AUTOMATIC_PASSIVE_OBSERVATION",
+        "accreditation_level": "DISCOVERED_UNVERIFIED",
+        "consent_capability": (
+            "DEVICE_CAN_SIGN" if metadata.get("can_issue_consent") is True
+            else "DELEGATED_AUTHORITY_REQUIRED"
+            if metadata.get("can_issue_consent") is False
+            else "UNKNOWN"
+        ),
+        "consent_status": "NOT_ESTABLISHED",
+        "active_membership_eligible": False,
         "membership_established": False,
         "consent_inferred": False,
         "remote_code_execution": False,
