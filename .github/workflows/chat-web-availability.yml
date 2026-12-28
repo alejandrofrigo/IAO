@@ -8,6 +8,8 @@ on:
     paths:
       - "web/iaogpt-gpt.html"
       - "web/iaogpt-gpt.js"
+      - "web/hostless-federation.js"
+      - "web/iaogpt-automatic-admission.js"
       - "web/iao-sw.js"
       - "web/manifest.webmanifest"
       - "web/federation-bootstrap.json"
@@ -34,16 +36,21 @@ jobs:
           import urllib.request
 
           base = os.environ["CHAT_URL"].rsplit("/", 1)[0] + "/"
+          mirror = "https://cdn.jsdelivr.net/gh/alejandrofrigo/IAO@f45f58d3a3d50dfb543e06475ab43b2cebb93fba/web/"
           checks = {
-              "chat html": ("iaogpt-gpt.html", b"IAOGPT"),
-              "chat runtime": ("iaogpt-gpt.js", b"Qwen2.5-0.5B-Instruct"),
-              "service worker": ("iao-sw.js", b"skipWaiting"),
-              "PWA manifest": ("manifest.webmanifest", b'"start_url"'),
-              "federation bootstrap": ("federation-bootstrap.json", b"IAOGPT_BROWSER_FEDERATION_BOOTSTRAP_V1"),
+              "chat html": (base + "iaogpt-gpt.html", b"IAOGPT"),
+              "chat runtime": (base + "iaogpt-gpt.js", b"Qwen2.5-0.5B-Instruct"),
+              "service worker": (base + "iao-sw.js", b"skipWaiting"),
+              "PWA manifest": (base + "manifest.webmanifest", b'"start_url"'),
+              "federation bootstrap": (base + "federation-bootstrap.json", b"IAOGPT_BROWSER_FEDERATION_BOOTSTRAP_V1"),
+              "CDN mirror html": (mirror + "iaogpt-gpt.html", b"IAOGPT"),
+              "CDN mirror runtime": (mirror + "iaogpt-gpt.js", b"Qwen2.5-0.5B-Instruct"),
+              "CDN mirror federation": (mirror + "iaogpt-automatic-admission.js", b"IAOGPT_BROWSER_BASIC_CONSENT_V1"),
+              "CDN mirror transport": (mirror + "hostless-federation.js", b"libp2pEd25519PeerId"),
+              "CDN mirror service worker": (mirror + "iao-sw.js", b"skipWaiting"),
           }
           failures = []
-          for label, (path, marker) in checks.items():
-              url = base + path
+          for label, (url, marker) in checks.items():
               last_error = None
               for attempt in range(3):
                   try:
