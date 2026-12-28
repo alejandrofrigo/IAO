@@ -41,9 +41,14 @@ Discovery records are untrusted leads. A discovered candidate is not an
 authenticated federation member. Automatic BASIC admission requires a valid
 signed IAO publication, exact identity and endpoint binding, explicit remote
 operator consent, a fresh nonce-bound Ed25519 proof of possession, and the
-local capability policy. BASIC grants no inbound tools by default. No
-unverified peer can execute code, access private data, write local state, or
-receive model/private resources.
+local capability policy. After the peer lease is durably stored, the local
+node signs an admission acceptance bound to the remote publication and
+challenge proof. The progressive accreditation ledger records BASIC_MEMBER
+only after both signatures, the nonce proof, and the persisted lease are
+verified. Ledger-write failures are reported as pending evidence and do not
+rewrite the underlying membership result. BASIC grants no inbound tools by
+default. No unverified peer can execute code, access private data, write local
+state, or receive model/private resources.
 
 The system does not scan arbitrary IP ranges, enumerate unrelated private
 networks, bypass access controls, or treat every Internet host as a willing
@@ -56,10 +61,21 @@ contacts only advertised public endpoints using bounded protocol requests.
 |---|---|---|
 | Public discovery orchestration | GitHub leads + libp2p DHT + pluggable HTTPS/Tor directories; periodic runtime worker | **Internal functional accreditation** |
 | Candidate inventory | Bounded, deduplicated, persistent, untrusted records with source and freshness metadata | **Internal functional accreditation** |
-| Automatic BASIC admission | Signed publication + consent + endpoint binding + nonce challenge + least privilege | **Pending PR #386 checks** |
+| Automatic BASIC admission | Signed remote publication/consent + signed local acceptance + nonce proof + persisted lease + least privilege | **Implemented; runtime evidence remains deployment-dependent** |
 | Independent external peer operation | Live bilateral exchange with a separately operated peer | **Not externally accredited** |
 | Persistent decentralized replication | Remote durable receipt, independent replica, source-loss recovery | **Not externally accredited** |
 | Full standards interoperability | A2A, MCP, DID/VC, UCAN, CRDT, Bitswap/IPLD/CAR and distributed training conformance | **Not fully accredited** |
+
+## Automatic progressive accreditation ledger
+
+The runtime writes `peer-accreditation/records.json` for peers that complete
+verified admission. A BASIC record contains the remote publication signature,
+remote nonce-challenge signature, a locally generated Ed25519 acceptance
+signature, the signed document hashes, the lease expiry, and the evaluator's
+verified facts. A discovery record or authenticated transport observation
+cannot be promoted to BASIC by itself. Signed application messaging, durable
+replica receipts, and source-loss recovery remain separate higher levels and
+are not inferred from membership.
 
 ## Evidence required for external accreditation
 
