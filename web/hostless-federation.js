@@ -32,6 +32,7 @@
       this.seenMemory = new Set();
       this.seenSignals = new Set();
       this.authenticatedPeers = new Set();
+      this.localHandshakes = new Map();
       this.db = null;
       this.identity = null;
       this.consentRecord = consentRecord;
@@ -309,7 +310,10 @@
         const challenge = crypto.randomUUID();
         const body = { protocol: "iaogpt-federation-v1", peerId: this.peerId, challenge, issuedAt: Date.now() };
         const signature = await crypto.subtle.sign("Ed25519", this.identity.privateKey, encoder.encode(canonical(body)));
-        channel.send(JSON.stringify({ type: "hello", body, publicKey: bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey)), signature: bytesToB64(signature), consent: this.consentRecord }));
+        const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
+        const signedHello = { body, publicKey, signature: bytesToB64(signature) };
+        this.localHandshakes.set(peerId, signedHello);
+        channel.send(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }));
         await this.retransmit(channel);
       };
       channel.onmessage = event => this.receive(peerId, channel, event.data).catch(() => {});
@@ -344,7 +348,7 @@
         const reconnectTimer = this.reconnectTimers.get(peerId);
         if (reconnectTimer) clearTimeout(reconnectTimer);
         this.reconnectTimers.delete(peerId);
-        this.onStatus({ state: "PEER_AUTHENTICATED", peerId, consentRecord: msg.consent, handshake: msg.body, signature: msg.signature, publicKey: msg.publicKey });
+        this.onStatus({ state: "PEER_AUTHENTICATED", peerId, consentRecord: msg.consent, handshake: msg.body, signature: msg.signature, publicKey: msg.publicKey, localHandshake: this.localHandshakes.get(peerId) });
         return;
       }
       if (msg.type === "data") {
