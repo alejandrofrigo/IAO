@@ -143,6 +143,10 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
                 continue
         if state.get("local_release_recovery",{}).get("status")=="RECOVERY_DEGRADED":
             actions.append(EvolutionAction("peer_recovery_check",{}))
+        # Run the bounded peer-exchange stage every cycle. It remains fail-closed
+        # unless the operator attests a persistent runtime.
+        if not any(action.kind == "peer_discovery" for action in actions):
+            actions.append(EvolutionAction("peer_discovery", {}))
         actions = actions[:15]
         actions.append(EvolutionAction("github_auto_merge_scan",{}))
         return actions
@@ -167,9 +171,16 @@ def build_engine(state_dir: Path, service: Any, tor_state_dir: Path) -> SelfEvol
           "execution":"NODE_LOCAL_REPUBLICATION_SCHEDULED"}
     def peer_discovery(_payload):
         state=observe()
+        discovery_path=state_dir/"federation"/"libp2p"/"federation-report.json"
+        discovery=_read_json(discovery_path)
+        network_env=dict(os.environ)
+        network_env.setdefault("IAO_STATE_DIR",str(state_dir))
+        from omega.sovereign_cycle_network import execute_network_stage
+        network_stage=execute_network_stage(discovery,environ=network_env)
         return {"verified_peers":state["libp2p"]["verified_consenting_peer_count"],
           "persisted_peer_records":state["libp2p"]["persisted_peer_records"],
-          "persisted_peer_connections":state["libp2p"]["persisted_peer_connections"]}
+          "persisted_peer_connections":state["libp2p"]["persisted_peer_connections"],
+          "network_stage":network_stage}
     def peer_resilience(_payload):
         state=observe()
         return {"worker_heartbeat":state["worker"],
