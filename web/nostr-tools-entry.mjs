@@ -1,11 +1,11 @@
-import { SimplePool } from "nostr-tools/pool";
+import { SimplePool } from "@nostr/tools/pool";
 import {
   finalizeEvent,
   generateSecretKey,
   getPublicKey,
   verifyEvent
-} from "nostr-tools/pure";
-import * as nip44Module from "nostr-tools/nip44";
+} from "@nostr/tools/pure";
+import * as nip44Module from "@nostr/tools/nip44";
 
 const nip44 = [
   nip44Module.nip44,
