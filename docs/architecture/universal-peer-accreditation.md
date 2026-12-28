@@ -1,118 +1,118 @@
-# Universal device and system peer discovery
+# Universal adaptive interoperability and peer accreditation
 
-## Objective
+## Governing principle: IAOGPT adapts to the device
 
-IAOGPT treats every compatible digital system as a potential peer candidate:
-automobiles and vehicle computers, embedded controllers, IoT and smart-home
-devices, industrial systems, phones, tablets, desktops, browsers, servers,
-routers, wearables, appliances, gateways, and future device classes.
+The federation must not require every candidate to become a miniature copy of
+the IAOGPT reference runtime. IAOGPT adapts its integration boundary to the
+existing device, operating system, hardware, protocol, power budget, network
+policy, and availability profile.
 
-This is a universal compatibility objective, not a claim that every physical
-device already runs an IAOGPT adapter. An unsupported device remains visible as
-an unknown candidate and can be reconsidered when a safe adapter becomes
-available. No device is excluded merely because it lacks a public IP address,
-inbound listener, stable power, or continuous connectivity.
+A candidate may participate through (a) a native IAOGPT runtime, (b) a locally
+installed adapter, (c) an owner-authorized gateway/companion, or (d) a protocol
+bridge operated by the device owner or manufacturer. The device itself need
+not run Python, Linux, Docker, a browser, or any single IAOGPT implementation.
+Adapters translate the common federation protocol to the device's supported
+interfaces; they do not require replacing its native software stack.
 
-## Two independent axes
+The objective is broad compatibility across automobiles and vehicle computers,
+embedded controllers, IoT and smart-home devices, industrial systems, phones,
+tablets, desktops, browsers, servers, routers, wearables, appliances, gateways,
+and future digital components. Unknown device classes and protocols remain
+visible as candidates so the adapter ecosystem can evolve without changing the
+federation's trust model.
 
-1. **Reachability:** bidirectional, outbound-only, relay-only, intermittent,
-   or currently unknown.
-2. **Trust and authorization:** discovered, reachable, transport-authenticated,
-   adapter-negotiated, bilateral-consent-verified, BASIC member, signed-message
-   verified, durable-replica verified, and source-loss-recovery verified.
+## Integration modes
 
-A device can be a useful candidate even when it is outbound-only or intermittent.
-Reachability never grants trust; trust never grants unrequested capabilities.
+1. **Native runtime:** device runs a compatible IAOGPT peer implementation.
+2. **Local adapter:** a reviewed adapter speaks the device's existing API or
+   protocol and the IAOGPT federation protocol.
+3. **Authorized gateway:** an owner/OEM-controlled gateway represents a device
+   that cannot host the federation protocol itself. The gateway identity and
+   represented-device identity must be explicit; do not misrepresent them as
+   the same cryptographic principal.
+4. **Intermittent bridge:** a device with short online windows exchanges signed
+   messages through bounded queues and reconnects later.
+5. **Future/unknown integration:** retain published metadata and protocol hints,
+   then qualify a new adapter without discarding the candidate.
 
-## Candidate and adapter contract
+No remote candidate may upload or execute an adapter. Adapters are installed,
+reviewed, sandboxed where possible, and constrained by a local policy. A
+protocol hint is not proof that a compatible adapter exists.
 
-Discovery sources and locally installed adapters normalize candidate metadata
-to `IAOGPT_UNIVERSAL_PEER_CANDIDATE_V1`. The first implementation is in
-`omega/peer_universe.py`. It accepts declared device class, runtime,
-connectivity profile, and bounded transport hints. Unknown classes and
-transports are retained rather than silently filtered.
+## Universal candidate model
 
-Adapters are local, reviewed, bounded implementations. A remote candidate
-cannot upload executable adapters or code. Adapters must expose only the
-minimum operations needed for discovery, transport authentication, and
-protocol negotiation; they must not read vehicle controls, private files,
-sensors, or industrial control interfaces as a side effect of discovery.
+The implementation in `omega/peer_universe.py` normalizes declared metadata
+into `IAOGPT_UNIVERSAL_PEER_CANDIDATE_V1`. It preserves unknown transport
+hints separately from supported transports, bounds untrusted strings, and
+never treats discovery metadata as consent or accreditation. Outbound-only,
+relay-only, intermittent, and currently unknown connectivity are valid
+candidate states, not exclusion reasons.
 
-Initial adapter families to qualify independently:
+Candidate discovery and accreditation are separate dimensions:
 
-- Native libp2p for desktop, server, gateway, embedded Linux/RTOS bridges.
-- Browser libp2p over WebRTC, WebSocket, or WebTransport where supported.
-- Vehicle gateway adapters using an OEM-approved application, telematics
-  gateway, or explicitly installed companion runtime.
-- IoT adapters for explicitly enabled Matter, MQTT, and CoAP endpoints.
-- Industrial adapters for explicitly configured OPC UA or MQTT gateways.
-- Intermittent/low-bandwidth adapters that queue signed messages and resume
-  after reconnection.
-
-The presence of a protocol hint is not proof that an adapter is installed or
-that the endpoint is safe to use. Unsupported transports stay in the candidate
-inventory with a reason and retry status.
+- Discovery asks whether a device or gateway might be interoperable.
+- Reachability asks whether a supported route works now.
+- Authentication asks which cryptographic identity controls the endpoint.
+- Negotiation asks whether a reviewed adapter can safely translate the protocol.
+- Admission asks whether both independent endpoints signed fresh scoped consent.
+- Functional qualification asks for real signed messages, durable replication,
+  and recovery after source loss.
 
 ## Automotive example
 
-A connected car can become an IAOGPT peer through an authorized in-vehicle
-application, telematics unit, or owner-controlled gateway that runs a compatible
-adapter and holds its own persistent cryptographic identity. The vehicle or
-gateway must complete bilateral signed BASIC admission. The initial scope is
-message exchange only.
+A car may join through an OEM-approved in-vehicle application, telematics unit,
+or owner-controlled gateway. The adapter may use a manufacturer-supported API
+or a documented, explicitly enabled interface. The vehicle need not run the
+IAOGPT reference runtime. The gateway must clearly declare whether its identity
+represents only itself or a specific vehicle endpoint.
 
-Discovery does not grant access to CAN/LIN/Ethernet vehicle buses, steering,
-braking, propulsion, charging, location history, microphones, cameras, or
-occupant data. Any later capability would require a separate, explicit,
-narrowly scoped authorization and a safety-reviewed adapter. No remote control
-or OTA update is part of BASIC membership.
+BASIC membership is message-only. Discovery does not grant access to CAN/LIN/
+vehicle Ethernet, steering, braking, propulsion, charging, location history,
+microphones, cameras, occupant data, or OTA updates. Any future vehicle
+capability requires separate explicit authorization and a safety-reviewed
+adapter; it is never implied by peer membership.
 
-## Accreditation gates
+## Progressive accreditation evidence
 
-`evaluate_accreditation` reports the highest contiguous evidence stage. Its
-input must come from local verifiers, not remote self-assertions:
+`evaluate_accreditation` reports the highest contiguous stage, using only
+results from local cryptographic and runtime verifiers:
 
-1. DISCOVERED — a discovery source yielded a candidate record.
-2. REACHABLE — a supported adapter completed a bounded connection.
-3. TRANSPORT_AUTHENTICATED — the transport identity and key binding verified.
-4. PROTOCOL_NEGOTIATED — a locally installed adapter completed safe negotiation.
-5. BILATERAL_CONSENT_VERIFIED — both sides signed fresh, scoped consent.
-6. BASIC_MEMBER — the signed membership lease was persisted locally.
-7. SIGNED_MESSAGE_VERIFIED — a real signed application message was verified.
+1. DISCOVERED — a source yielded a candidate record.
+2. REACHABLE — a supported route completed a bounded connection.
+3. TRANSPORT_AUTHENTICATED — identity and key binding verified.
+4. PROTOCOL_NEGOTIATED — a reviewed adapter completed safe negotiation.
+5. BILATERAL_CONSENT_VERIFIED — both endpoints signed fresh, scoped consent.
+6. BASIC_MEMBER — the signed membership lease was persisted.
+7. SIGNED_MESSAGE_VERIFIED — a real application message signature verified.
 8. DURABLE_REPLICA_VERIFIED — a remote durable copy and signed receipt verified.
-9. SOURCE_LOSS_RECOVERY_VERIFIED — content was recovered after source loss.
+9. SOURCE_LOSS_RECOVERY_VERIFIED — data was recovered after source loss.
 
-Only BASIC membership grants `federation.message`. Storage, relay service,
-compute, remote tasks, private-data access, vehicle control, and device
-administration remain separate opt-in capabilities. A later-stage claim cannot
-skip a missing earlier stage.
+Only BASIC grants `federation.message`. Storage, relay service, compute, remote
+tasks, private-data access, vehicle control, and device administration remain
+separate opt-in capabilities. Discovery or a public endpoint is never consent.
 
-## Discovery scope and safety
+## Discovery and network adaptation
 
-Expand discovery through public DHTs, signed peer records, protocol-specific
-opt-in registries, manufacturer/operator-published endpoints, local network
-discovery where the owner enables it, and peer referrals. Keep discovery
-round-robin, bounded, persistent, and failure-isolated so candidates beyond a
-single batch are not starved.
+Expand candidate sources through public DHTs, signed peer records,
+manufacturer/operator-published endpoints, protocol-specific opt-in registries,
+owner-enabled local discovery, and peer referrals. Use bounded, persistent,
+round-robin scheduling with failure isolation.
 
-Do not perform indiscriminate Internet-wide port scans, exploit probes, default
-credential attempts, device fingerprinting beyond published metadata, or
-unauthorized access. A publicly reachable endpoint is not an invitation to
-join. An advertised endpoint can be contacted only through a supported,
-rate-limited negotiation path; it is not admitted without bilateral signed
-consent.
+For NAT/CGNAT, restricted inbound ports, and intermittent connectivity, use
+outbound dialing, AutoNAT, Circuit Relay v2, DCUtR/hole punching, WebRTC,
+store-and-forward queues, and reconnection where the installed adapter supports
+them. A relay transports encrypted traffic but has no membership authority.
+Do not classify a browser tab or ephemeral CI runner as a persistent peer.
 
-For NAT/CGNAT and restricted networks, prefer outbound dialing, AutoNAT,
-Circuit Relay v2, DCUtR/hole punching, WebRTC, and store-and-forward queues
-where the installed adapter supports them. A relay forwards encrypted traffic;
-it does not become a membership authority. Browser tabs and ephemeral CI
-runners are not represented as persistent peers.
+Do not perform indiscriminate Internet port scans, exploit probes, default
+credential attempts, or unauthorized access. Contact only published or
+otherwise authorized endpoints through rate-limited negotiation.
 
 ## Evidence boundary
 
-The module and tests establish classification and fail-closed accreditation
-logic only. They do not establish that vehicle, Matter, MQTT, CoAP, OPC UA,
-browser, or arbitrary embedded adapters have been implemented or connected.
-Each adapter requires separate compatibility, security, and live external
-qualification evidence. A real federation claim still requires independent
-operators, signed messages, durable replication, and source-loss recovery.
+This implementation provides candidate normalization and fail-closed
+accreditation logic. It does not claim that adapters for all vehicles, OEMs,
+Matter, MQTT, CoAP, OPC UA, browsers, or embedded platforms are implemented or
+live. Each adapter needs compatibility tests, security review, and live
+external qualification. Worldwide interoperability is a design objective, not
+a current deployment claim.
