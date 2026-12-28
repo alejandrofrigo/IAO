@@ -57,34 +57,14 @@ async function prepareOfflineSupport(){
       :"Sin conexión. El chat se abrirá desde caché; la IA estará disponible si el modelo ya se descargó en este dispositivo.";
   });
 }
-async function importModuleWithTimeout(url,timeoutMs=15000){
-  let timer;
-  try{
-    return await Promise.race([
-      import(url),
-      new Promise((_,reject)=>{
-        timer=setTimeout(()=>reject(new Error("CDN_MODULE_LOAD_TIMEOUT")),timeoutMs);
-      })
-    ]);
-  }finally{
-    if(timer)clearTimeout(timer);
-  }
-}
 async function loadModel(){
-  let library;
-  try{
-    library=await importModuleWithTimeout("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1");
-  }catch(firstError){
-    try{
-      library=await importModuleWithTimeout("https://esm.sh/@huggingface/transformers@3.8.1");
-    }catch(secondError){
-      throw new Error("No se pudo cargar el motor de IA desde los CDN disponibles: "+(secondError?.message||firstError?.message||"sin detalle"));
-    }
-  }
+  const library=window.IAOGPTTransformers;
+  if(!library?.pipeline||!library?.env)throw new Error("IAOGPT_TRANSFORMERS_BUNDLE_UNAVAILABLE");
   const {pipeline,env}=library;
   env.allowRemoteModels=true;
   env.allowLocalModels=true;
   env.useBrowserCache=true;
+  env.backends.onnx.wasm.wasmPaths="./onnxruntime/";
   const opts={progress_callback:p=>{
     if(p?.progress!=null)status.textContent="Descargando modelo local · "+Math.round(p.progress)+"%";
     else status.textContent="Preparando modelo local…";
