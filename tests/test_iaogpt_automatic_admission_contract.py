@@ -89,6 +89,8 @@ def test_chat_registers_offline_shell_without_deleting_transformers_model_cache(
 
     assert '<link rel="manifest" href="./manifest.webmanifest">' in html
     assert 'navigator.serviceWorker.register("./iao-sw.js"' in source
+    assert "async function importModuleWithTimeout(url,timeoutMs=15000)" in source
+    assert "Promise.race([" in source
     assert "env.useBrowserCache=true" in source
     assert 'CACHE_PREFIX = "iaogpt-chat-shell-"' in worker
     assert 'key.startsWith(CACHE_PREFIX)' in worker
