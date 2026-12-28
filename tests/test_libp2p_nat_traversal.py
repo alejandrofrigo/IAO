@@ -259,13 +259,13 @@ def test_nat_traversal_enables_automatic_client_relay_reservations(monkeypatch):
     host = FakeHost()
     runtime = nat.configure_nat_traversal(host, allow_hop=False)
 
-    assert runtime.relay_transport.discovery.auto_reserve is True
+    assert runtime.relay_transport.discovery.auto_reserve is False
     assert runtime.relay_transport.discovery.host is host
     assert runtime.relay_transport.discovery.options == {
         "discovery_interval": 60,
         "max_relays": 8,
         "stream_timeout": 3,
-        "peer_protocol_timeout": 0.5,
+        "peer_protocol_timeout": 2,
     }
     assert runtime.allow_hop is False
     assert len(host.added) == 1
@@ -444,3 +444,69 @@ def test_autonat_clears_stale_verdicts_before_current_cycle():
     assert autonat.dial_results == {}
     assert runtime.last_checked == 0
     assert runtime.last_attempted == 4
+
+
+def test_relay_discovery_probes_concurrently_and_reserves_at_most_two():
+    class FakeHost:
+        @staticmethod
+        def get_connected_peers():
+            return ["relay-b", "peer-x", "relay-a", "peer-y", "peer-z", "peer-q"]
+
+        @staticmethod
+        def get_id():
+            return "self"
+
+    class FakeDiscovery:
+        def __init__(self):
+            self.host = FakeHost()
+            self.peer_protocol_timeout = 2
+            self.max_relays = 8
+            self._discovered_relays = {}
+            self.active = 0
+            self.maximum_active = 0
+            self.reservation_attempts = []
+
+        async def _supports_relay_protocol(self, peer_id):
+            self.active += 1
+            self.maximum_active = max(self.maximum_active, self.active)
+            await trio.sleep(0.02)
+            self.active -= 1
+            return peer_id in {"relay-a", "relay-b"}
+
+        async def _add_relay(self, peer_id):
+            self._discovered_relays[peer_id] = SimpleNamespace(
+                peer_id=peer_id, last_seen=1, has_reservation=False, addrs=[]
+            )
+
+        def get_relays(self):
+            return list(self._discovered_relays)
+
+        def get_relay_info(self, peer_id):
+            return self._discovered_relays[peer_id]
+
+        async def make_reservation(self, peer_id):
+            self.reservation_attempts.append(peer_id)
+            if peer_id == "relay-a":
+                self._discovered_relays[peer_id].has_reservation = True
+                return True
+            return False
+
+    discovery = FakeDiscovery()
+    runtime = NATTraversalRuntime(
+        autonat=SimpleNamespace(get_status=lambda: 0),
+        relay_protocol=object(),
+        relay_transport=SimpleNamespace(discovery=discovery),
+        dcutr=object(),
+        allow_hop=False,
+    )
+
+    count = trio.run(runtime.discover_relay_paths)
+    assert count == 2
+    assert discovery.maximum_active > 1
+    assert runtime.last_relay_discovery_attempted == 6
+    assert runtime.last_relay_discovery_probed == 6
+    assert runtime.last_relay_discovery_supported == 2
+    assert discovery.reservation_attempts == ["relay-a", "relay-b"]
+    assert runtime.last_relay_reservation_attempted == 2
+    assert runtime.last_relay_reservation_succeeded == 1
+    assert runtime.report()["active_relay_reservations"] == 1
