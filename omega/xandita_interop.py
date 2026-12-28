@@ -161,6 +161,26 @@ class AdapterRegistry:
                 failures.append(f"{match.adapter_id}:{type(exc).__name__}")
         raise ConnectionError("XANDITA_ADAPTER_ATTEMPTS_FAILED:" + ",".join(failures))
 
+    def verify_connect_and_assess(
+        self, profile: XanditaProfile,
+    ) -> tuple[VerifiedIdentity, object, AdapterMatch, dict[str, object]]:
+        """Feed verified adapter evidence into the progressive accreditation evaluator.
+
+        A successful adapter connection establishes only the contiguous stages
+        through protocol negotiation. Consent, membership and later capabilities
+        remain false until their independent evidence is supplied.
+        """
+        verified, connection, match = self.verify_and_connect(profile)
+        from omega.peer_universe import evaluate_accreditation
+
+        assessment = evaluate_accreditation({
+            "discovered": True,
+            "transport_reachable": True,
+            "transport_identity_verified": True,
+            "adapter_negotiated": True,
+        })
+        return verified, connection, match, assessment
+
 
 def describe_accreditation_boundary() -> dict[str, object]:
     """Machine-readable guardrails for callers and evidence producers."""
