@@ -961,6 +961,7 @@ async def connect_discovered_peers(
 def discover_sync(
     bootstrap_addrs: Any = None, *, timeout: float = DISCOVERY_TIMEOUT,
     federation_node: Any | None = None,
+    enable_nat_traversal: bool = False,
 ) -> dict[str, Any]:
     """Synchronous entry point for the autonomous coordinator."""
     import trio
@@ -968,6 +969,7 @@ def discover_sync(
     async def _run_discovery() -> dict[str, Any]:
         return await discover_peers(
             bootstrap_addrs, timeout=timeout, federation_node=federation_node,
+            enable_nat_traversal=enable_nat_traversal,
         )
 
     return trio.run(_run_discovery)
