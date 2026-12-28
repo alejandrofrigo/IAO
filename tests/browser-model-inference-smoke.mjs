@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 const root = path.resolve("web");
@@ -73,7 +72,7 @@ try {
   await page.waitForFunction(() => {
     const status = document.querySelector("#status")?.textContent || "";
     return status.includes("Modelo Qwen 2.5 ejecutándose en este dispositivo.");
-  }, { timeout: 900000 });
+  }, undefined, { timeout: 900000 });
 
   const readyStatus = await page.locator("#status").innerText();
   assert.equal(await page.locator("#send").isDisabled(), false);
