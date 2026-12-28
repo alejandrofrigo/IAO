@@ -264,9 +264,17 @@ def _auto_admit(fed_node, node: dict, state_dir: Path) -> str:
     accepted_id = fed_node.enroll_verified_publication(
         publication, challenge, proof, granted_capabilities=clean_grants,
     )
-    _persist_basic_admission_accreditation(
-        fed_node, accepted_id, publication, challenge, proof, state_dir,
-    )
+    if getattr(fed_node, "key", None) is not None:
+        try:
+            _persist_basic_admission_accreditation(
+                fed_node, accepted_id, publication, challenge, proof, state_dir,
+            )
+        except Exception as exc:
+            _record(state_dir, "AUTOJOIN_BASIC_ACCREDITATION_PENDING",
+                    peer_id=accepted_id, reason=type(exc).__name__)
+    else:
+        _record(state_dir, "AUTOJOIN_BASIC_ACCREDITATION_PENDING",
+                peer_id=accepted_id, reason="LOCAL_SIGNING_KEY_UNAVAILABLE")
     return accepted_id
 
 
@@ -610,9 +618,21 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
                 accepted_id = fed_node.auto_enroll_open_publication(
                     publication, challenge, proof,
                 )
-                _persist_basic_admission_accreditation(
-                    fed_node, accepted_id, publication, challenge, proof, Path(state_dir),
-                )
+                if getattr(fed_node, "key", None) is not None:
+                    try:
+                        _persist_basic_admission_accreditation(
+                            fed_node, accepted_id, publication, challenge, proof, Path(state_dir),
+                        )
+                    except Exception as exc:
+                        _record(
+                            state_dir, "AUTOJOIN_BASIC_ACCREDITATION_PENDING",
+                            peer_id=accepted_id, reason=type(exc).__name__,
+                        )
+                else:
+                    _record(
+                        state_dir, "AUTOJOIN_BASIC_ACCREDITATION_PENDING",
+                        peer_id=accepted_id, reason="LOCAL_SIGNING_KEY_UNAVAILABLE",
+                    )
                 discovered_enrolled += 1
                 _record(
                     state_dir, "AUTOJOIN_DISCOVERED_PEER_ACCEPTED",
