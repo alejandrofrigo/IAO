@@ -70,6 +70,8 @@ class NATTraversalRuntime:
             raise ValueError("AUTONAT_MAX_SERVERS_INVALID")
         self.last_maximum_servers_per_cycle = max_servers
         self.last_checked = 0
+        self.last_attempted = 0
+        self.last_query_failures = []
         unique: list[Any] = []
         seen: set[str] = set()
         for peer_id in peer_ids:
@@ -84,6 +86,7 @@ class NATTraversalRuntime:
             self.last_checked = 0
             self.last_check_error = "AUTONAT_NEEDS_TWO_DISTINCT_CONNECTED_PEERS"
             return self.autonat.get_status()
+        self.last_attempted = len(unique)
         query_server = getattr(self.autonat, "query_server", None)
         update_status = getattr(self.autonat, "update_status", None)
         if callable(query_server) and callable(update_status):
@@ -136,6 +139,33 @@ class NATTraversalRuntime:
             self.last_check_error = f"{type(exc).__name__}:{exc}"[:160]
             return self.autonat.get_status()
 
+    async def discover_relay_paths(self) -> int:
+        """Refresh Circuit Relay v2 discovery after bootstrap peers are connected.
+
+        The background discovery service may have scanned before the host had
+        useful connections. This bounded refresh avoids waiting for its normal
+        interval while keeping relay HOP disabled and membership unchanged.
+        """
+        import trio
+
+        discovery = getattr(self.relay_transport, "discovery", None)
+        discover = getattr(discovery, "discover_relays", None)
+        get_relays = getattr(discovery, "get_relays", None)
+        if not callable(discover) or not callable(get_relays):
+            self.last_relay_discovery_error = "RELAY_DISCOVERY_API_UNAVAILABLE"
+            return 0
+        try:
+            with trio.fail_after(RELAY_DISCOVERY_CHECK_TIMEOUT_SECONDS):
+                await discover()
+            self.last_relay_discovery_error = None
+            return len(get_relays())
+        except Exception as exc:
+            self.last_relay_discovery_error = f"{type(exc).__name__}:{exc}"[:160]
+            try:
+                return len(get_relays())
+            except Exception:
+                return 0
+
     def report(self) -> dict[str, Any]:
         """Return measured status without inferring reachability from a local bind."""
         # AutoNAT v1 status values are stable wire-level integers:
@@ -151,6 +181,8 @@ class NATTraversalRuntime:
         reserved_peer_ids: list[str] = []
         relay_count = 0
         reservations = 0
+        relay_multiaddrs: dict[str, list[str]] = {}
+        browser_compatible_relay_endpoints: list[dict[str, str]] = []
         try:
             relays = self.relay_transport.discovery.get_relays()
             relay_infos = {
