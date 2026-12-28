@@ -729,8 +729,10 @@ def federation_revoke_peer(peer_id: str, request: Request):
         return _federation_json(503, {"error": "FEDERATION_REVOCATION_UNAVAILABLE"})
 
 
-_browser_admission_challenges: dict[str, tuple[str, float]] = {}
-_browser_admission_challenges_lock = threading.Lock()
+def _browser_admission_state_path(node) -> Path:
+    if node.peer_store_path is not None:
+        return Path(node.peer_store_path).with_name("browser-admission-state.sqlite3")
+    return Path(os.environ.get("IAO_STATE_DIR", ".state")) / "federation" / "browser-admission-state.sqlite3"
 
 
 def _browser_admission_allowed(request: Request) -> bool:
@@ -772,15 +774,21 @@ async def federation_browser_challenge(request: Request):
             "ts": time.time(),
         }
         signed = _sign(node.key, challenge)
-        now = time.time()
-        with _browser_admission_challenges_lock:
-            expired = [nonce for nonce, (_, expires) in _browser_admission_challenges.items() if expires <= now]
-            for nonce in expired:
-                _browser_admission_challenges.pop(nonce, None)
-            if len(_browser_admission_challenges) >= 4096:
-                oldest = min(_browser_admission_challenges, key=lambda nonce: _browser_admission_challenges[nonce][1])
-                _browser_admission_challenges.pop(oldest, None)
-            _browser_admission_challenges[challenge["nonce"]] = (peer_id, now + 120)
+        import sqlite3
+        state_path = _browser_admission_state_path(node)
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(state_path, timeout=10) as db:
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS browser_challenges ("
+                "nonce TEXT PRIMARY KEY, peer_id TEXT NOT NULL, expires_at REAL NOT NULL)"
+            )
+            db.execute("DELETE FROM browser_challenges WHERE expires_at <= ?", (now,))
+            db.execute(
+                "INSERT INTO browser_challenges(nonce,peer_id,expires_at) VALUES(?,?,?)",
+                (challenge["nonce"], peer_id, now + 120),
+            )
+            db.commit()
         return _federation_json(200, {"challenge": signed, "identity": node.identity_document()})
     except Exception:
         return _federation_json(503, {"error": "BROWSER_CHALLENGE_UNAVAILABLE"})
@@ -858,10 +866,21 @@ async def federation_browser_admission(request: Request):
                 or not isinstance(challenge.get("ts"), (int, float))
                 or abs(now - float(challenge["ts"])) > 120):
             return _federation_json(400, {"error": "NATIVE_CHALLENGE_INVALID"})
-        with _browser_admission_challenges_lock:
-            issued = _browser_admission_challenges.get(nonce)
+        import sqlite3
+        state_path = _browser_admission_state_path(node)
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(state_path, timeout=10) as db:
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("BEGIN IMMEDIATE")
+            issued = db.execute(
+                "SELECT peer_id, expires_at FROM browser_challenges WHERE nonce = ?",
+                (nonce,),
+            ).fetchone()
             if not issued or issued[0] != peer_id or issued[1] <= now:
+                db.rollback()
                 return _federation_json(409, {"error": "NATIVE_CHALLENGE_UNKNOWN_OR_REPLAYED"})
+            db.execute("DELETE FROM browser_challenges WHERE nonce = ?", (nonce,))
+            db.commit()
 
         try:
             node.auto_enroll_open_publication(
@@ -869,9 +888,6 @@ async def federation_browser_admission(request: Request):
             )
         except ValueError as exc:
             return _federation_json(400, {"error": str(exc)[:96]})
-
-        with _browser_admission_challenges_lock:
-            _browser_admission_challenges.pop(nonce, None)
         receipt_body = {
             "protocol": "iao-browser-native-admission-receipt-v1",
             "from": node.node_id,
