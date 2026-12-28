@@ -88,7 +88,7 @@ async function loadModel(){
   }
 
   // En Transformers.js el backend WASM es el predeterminado.
-  // No pasar device:"wasm": el selector device está reservado para WebGPU.
+  // No especificar un dispositivo WASM: Transformers.js lo selecciona por defecto.
   return await pipeline("text-generation",MODEL,{...opts,dtype:"q8"});
 }
 async function load(){
