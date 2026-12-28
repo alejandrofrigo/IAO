@@ -106,17 +106,30 @@ class NATTraversalRuntime:
         reservations = 0
         try:
             relays = self.relay_transport.discovery.get_relays()
+            relay_infos = {
+                peer_id: self.relay_transport.discovery.get_relay_info(peer_id)
+                for peer_id in relays
+            }
             relay_peer_ids = sorted(str(peer_id) for peer_id in relays)
             reserved_peer_ids = sorted(
                 str(peer_id)
-                for peer_id in relays
-                if bool(
-                    getattr(
-                        self.relay_transport.discovery.get_relay_info(peer_id),
-                        "has_reservation",
-                        False,
-                    )
+                for peer_id, info in relay_infos.items()
+                if bool(getattr(info, "has_reservation", False))
+            )
+            relay_multiaddrs = {
+                str(peer_id): sorted(
+                    str(addr) for addr in (getattr(info, "addrs", None) or [])
                 )
+                for peer_id, info in relay_infos.items()
+            }
+            browser_compatible_relay_endpoints = sorted(
+                (
+                    {"peer_id": peer_id, "multiaddr": addr}
+                    for peer_id, addrs in relay_multiaddrs.items()
+                    for addr in addrs
+                    if any(token in addr for token in ("/ws", "/wss", "/webtransport"))
+                ),
+                key=lambda item: (item["peer_id"], item["multiaddr"]),
             )
             relay_count = len(relays)
             reservations = len(reserved_peer_ids)
@@ -135,6 +148,8 @@ class NATTraversalRuntime:
             "relay_discovery_enabled": True,
             "relay_candidates_known": relay_count,
             "relay_peer_ids": relay_peer_ids if relay_count else [],
+            "relay_multiaddrs": relay_multiaddrs if relay_count else {},
+            "browser_compatible_relay_endpoints": browser_compatible_relay_endpoints if relay_count else [],
             "active_relay_reservations": reservations,
             "reserved_relay_peer_ids": reserved_peer_ids if reservations else [],
             "circuit_relay_client_enabled": True,
