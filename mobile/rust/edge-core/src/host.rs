@@ -2680,7 +2680,6 @@ mod peer_admission_tests {
     }
 }
 
-
 #[cfg(test)]
 mod public_discovery_tests {
     use super::*;
@@ -2690,8 +2689,7 @@ mod public_discovery_tests {
         let addresses = default_discovery_bootstrap_addresses();
         assert!(addresses.len() >= 3);
         assert!(addresses.iter().all(|address| {
-            canonical_bootstrap_address(address).is_some()
-                && address.contains("/p2p/")
+            canonical_bootstrap_address(address).is_some() && address.contains("/p2p/")
         }));
         let mut unique = addresses.clone();
         unique.sort();
