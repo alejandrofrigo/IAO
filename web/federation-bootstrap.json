@@ -1,0 +1,12 @@
+{
+  "schema": "IAOGPT_BROWSER_FEDERATION_BOOTSTRAP_V1",
+  "protocol": "iaogpt-federation-v1",
+  "room_id": "iaogpt-public-v1",
+  "signaling_urls": [],
+  "ice_servers": [],
+  "required_distinct_relay_origins": 2,
+  "active_signaling_relays_verified": 0,
+  "automatic_discovery": true,
+  "consent_required_on_new_chat": true,
+  "note": "No signaling relay endpoints are currently provisioned or verified. Automatic discovery remains blocked until two distinct, operator-authorized WSS relay origins are published here. Empty configuration is intentional; do not substitute public third-party relays or claim admission."
+}
