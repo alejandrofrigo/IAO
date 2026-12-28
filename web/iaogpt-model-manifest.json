@@ -1,0 +1,23 @@
+{
+  "schema": "IAOGPT_MODEL_ARTIFACT_MANIFEST_V1",
+  "model": {
+    "id": "onnx-community/Qwen2.5-0.5B-Instruct",
+    "revision": "cc5cc01a65cc3ff17bdb73a7de33d879f62599b0",
+    "task": "text-generation",
+    "dtype": "q8",
+    "device": "wasm"
+  },
+  "artifacts": [
+    {
+      "path": "onnx/model_quantized.onnx",
+      "sha256": "41834041ab1b29eff9fc592f1a29a1844133aea35832ea9fa91682be13016100",
+      "source": "https://huggingface.co/onnx-community/Qwen2.5-0.5B-Instruct/resolve/cc5cc01a65cc3ff17bdb73a7de33d879f62599b0/onnx/model_quantized.onnx"
+    }
+  ],
+  "distribution": {
+    "strategy": "content-addressed-peer-retrieval",
+    "status": "NOT_YET_IMPLEMENTED",
+    "integrity_enforcement": "MANIFEST_ONLY_RUNTIME_HASH_VERIFICATION_PENDING",
+    "fallback": "pinned-origin"
+  }
+}
