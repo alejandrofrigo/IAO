@@ -67,10 +67,8 @@
 
     async start() {
       if (!crypto?.subtle || !globalThis.WebSocket) throw new Error("NOSTR_BROWSER_CRYPTO_OR_WEBSOCKET_UNAVAILABLE");
-      let library;
-      try { library = await import("https://esm.sh/@noble/curves@1.8.1/secp256k1?bundle"); }
-      catch (_) { library = await import("https://cdn.jsdelivr.net/npm/@noble/curves@1.8.1/secp256k1.js/+esm"); }
-      if (!library.schnorr || !library.secp256k1) throw new Error("NOSTR_SCHNORR_LIBRARY_UNAVAILABLE");
+      const library = globalThis.IAOGPTNobleCurves;
+      if (!library?.schnorr || !library?.secp256k1) throw new Error("NOSTR_CRYPTO_BUNDLE_UNAVAILABLE");
       this.curves = library;
       this.secretKey = library.schnorr.utils.randomPrivateKey();
       this.nostrPublicKey = hex(library.schnorr.getPublicKey(this.secretKey));

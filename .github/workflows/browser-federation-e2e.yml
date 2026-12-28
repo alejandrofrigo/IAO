@@ -34,7 +34,9 @@ jobs:
         with:
           node-version: "22"
       - name: Install browser test dependencies
-        run: npm install --no-save playwright ws @noble/curves@1.8.1
+        run: npm install --no-save playwright ws @noble/curves@1.8.1 esbuild@0.28.2
+      - name: Build self-hosted Nostr cryptography bundle
+        run: npx esbuild web/nostr-curves-entry.mjs --bundle --format=iife --target=es2022 --outfile=web/nostr-curves.bundle.js
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Create ephemeral test TLS certificate

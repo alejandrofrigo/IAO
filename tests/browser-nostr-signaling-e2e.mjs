@@ -66,6 +66,7 @@ try {
     page.on("pageerror", error => logs[index].push(String(error)));
     await page.goto("https://127.0.0.1:" + server.address().port);
     await page.evaluate(() => { window.__events = []; });
+    await page.addScriptTag({ path: "web/nostr-curves.bundle.js" });
     await page.addScriptTag({ path: "web/nostr-signal-mesh.js" });
     await page.addScriptTag({ path: "web/hostless-federation.js" });
     await page.addScriptTag({ content: helper });
