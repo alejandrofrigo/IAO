@@ -64,6 +64,34 @@ def _read_identity(page):
     }""") 
 
 
+def _read_outbox(page):
+    return page.evaluate("""async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('iaogpt-federation-v1', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const rows = await new Promise((resolve, reject) => {
+        const tx = db.transaction('outbox', 'readonly');
+        const request = tx.objectStore('outbox').getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      const decode = value => {
+        const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+        return Uint8Array.from(atob(normalized + '='.repeat((4-normalized.length%4)%4)), c => c.charCodeAt(0));
+      };
+      const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']' :
+        value && typeof value === 'object' ? '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}' :
+        JSON.stringify(value);
+      return Promise.all(rows.map(async row => {
+        const key = await crypto.subtle.importKey('raw', decode(row.publicKey), {name:'Ed25519'}, false, ['verify']);
+        const verified = await crypto.subtle.verify('Ed25519', key, decode(row.signature), new TextEncoder().encode(canonical(row.body)));
+        return { body: row.body, signature: row.signature, publicKey: row.publicKey, payload: JSON.parse(row.body.payload), verified };
+      }));
+    }""")
+
 def _open_chat_with_stub_model(page, web_origin):
     module = """
       export const env = {};
@@ -161,6 +189,12 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         assert state["peerId"] == identity["peerId"], stored
         assert "esperando peer" in page.locator("#federation-status").inner_text().lower()
 
+        first_outbox = _read_outbox(page)
+        first_packet = next(row for row in first_outbox if row["payload"].get("content") == "Primer mensaje de prueba")
+        assert first_packet["body"]["origin"] == identity["peerId"], first_packet
+        assert first_packet["publicKey"] == identity["publicKeyB64"], first_packet
+        assert first_packet["verified"] is True, first_packet
+
         transport_identity = page.evaluate("""async () => {
           const db = await new Promise((resolve, reject) => {
             const request = indexedDB.open('iaogpt-federation-v1', 1);
@@ -214,6 +248,9 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         after_second_send = _read_identity(page)
         assert after_second_send["consent"]["signature"] == original_signature
         assert after_second_send["consent"]["storedAt"] == original_timestamp
+        second_outbox = _read_outbox(page)
+        second_packet = next(row for row in second_outbox if row["payload"].get("content") == "Segundo mensaje de prueba")
+        assert second_packet["verified"] is True, second_packet
         browser.close()
 
 
