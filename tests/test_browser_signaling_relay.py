@@ -32,7 +32,7 @@ def _join(room: str, seed: bytes) -> dict[str, str | int]:
     body = {
         "type": "join",
         "room": room,
-        "peerId": base64.b64encode(hashlib.sha256(public_key.encode("ascii")).digest()).decode("ascii"),
+        "peerId": relay._libp2p_ed25519_peer_id(base64.b64decode(public_key)),
         "protocol": "iaogpt-federation-v1",
         "publicKey": public_key,
         "nonce": hashlib.sha256(seed + str(time.time_ns()).encode()).hexdigest(),
@@ -173,3 +173,15 @@ def test_join_nonce_cache_is_replay_safe_bounded_and_expires(monkeypatch) -> Non
     assert relay._consume_join_nonce("nonce-b", now=102.0) == "JOIN_REPLAY_CACHE_CAPACITY"
     assert relay._consume_join_nonce("nonce-b", now=221.0) is None
     assert len(relay._JOIN_NONCES) == 1
+
+
+def test_browser_identity_uses_canonical_libp2p_ed25519_peer_id() -> None:
+    key = Ed25519PrivateKey.from_private_bytes(hashlib.sha256(b"peer-a").digest())
+    raw_public = key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    peer_id = relay._libp2p_ed25519_peer_id(raw_public)
+    assert peer_id.startswith("1")
+    assert all(character in "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz" for character in peer_id)
+    assert len(peer_id) >= 40
