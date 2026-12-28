@@ -11,8 +11,10 @@
   const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
   const unb64 = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
   const canonical = value => JSON.stringify(value);
+  // Match the PeerID derivation used by hostless-federation.js: hash the
+  // UTF-8 base64 representation of the raw Ed25519 public key.
   const peerIdFromPublicKey = async value =>
-    b64(await crypto.subtle.digest("SHA-256", unb64(value)));
+    b64(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
 
   class IAOGPTAutomaticAdmission extends window.IAOGPTHostlessFederation {
     constructor(options = {}) {
@@ -44,7 +46,7 @@
       const configuredRelays = this.urls.slice();
       // Create identity and consent before joining any discovery room.
       this.urls = [];
-      await super.start();
+      if (!this.db || !this.identity || !this.peerId) await super.start();
       this.urls = configuredRelays;
       if (!this.localConsent) await this.createLocalConsent();
       // Retry from a clean signaling set; do not accumulate stale sockets.
@@ -81,7 +83,7 @@
             })
           ]);
         } catch (error) {
-          const socket = this.sockets.slice(socketStart).find(item => item.url === url);
+          const socket = this.sockets.slice(socketStart).find(item => item.readyState !== WebSocket.CLOSED);
           if (socket) socket.close();
           throw error;
         } finally {
@@ -262,7 +264,7 @@
         to: peerId,
         issuedAt: Date.now()
       });
-      if (result && result.id) this.pendingProbes.set(result.id, peerId);
+      if (result && result.id) this.pendingProbes.set(result.id, new Set(this.authenticatedPeers));
       if (!result || result.delivered < 1) {
         this.onStatus({ state: "ADMISSION_PROBE_QUEUED", peerId, messageId: result && result.id });
       }
@@ -324,7 +326,8 @@
         return;
       }
 
-      if (message.type === "ack" && message.body && this.pendingProbes.has(message.body.id)) {
+      if (message.type === "ack" && message.body && this.pendingProbes.has(message.body.id) &&
+          this.pendingProbes.get(message.body.id).has(peerId)) {
         const remoteHello = this.remoteHellos.get(peerId);
         if (!remoteHello || message.publicKey !== remoteHello.publicKey ||
             message.body.from !== peerId ||
@@ -337,7 +340,9 @@
         );
         if (!valid) throw new Error("SIGNED_ADMISSION_RECEIPT_SIGNATURE_INVALID");
         await super.receive(peerId, channel, raw);
-        this.pendingProbes.delete(message.body.id);
+        const pendingPeers = this.pendingProbes.get(message.body.id);
+        pendingPeers.delete(peerId);
+        if (pendingPeers.size === 0) this.pendingProbes.delete(message.body.id);
         this.onStatus({
           state: "SIGNED_MESSAGE_RECEIPT_VERIFIED",
           peerId,
