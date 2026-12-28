@@ -14,8 +14,8 @@ function admissionStatus(event){
   else if(event.state==="SIGNED_MESSAGE_RECEIPT_VERIFIED")status.textContent="Recibo de mensaje firmado verificado desde "+event.peerId+".";
   else if(event.state==="SIGNED_APPLICATION_MESSAGE_RECEIVED")status.textContent="Mensaje de aplicación firmado recibido desde "+event.peerId+".";
   else if(event.state==="AUTOMATIC_DISCOVERY_ACTIVE")status.textContent="Descubrimiento automático activo. Esperando peers BASIC con consentimiento bilateral.";
-  else if(event.state==="BLOCKED_TWO_RELAY_ORIGINS_REQUIRED")status.textContent="Consentimiento local firmado. Bloqueo: faltan dos orígenes WSS de señalización; no hay descubrimiento automático.";
-  else if(event.state==="BLOCKED_TWO_RELAY_ORIGINS_UNAVAILABLE")status.textContent="Consentimiento local firmado. Bloqueo: no están disponibles dos orígenes WSS de señalización.";
+  else if(event.state==="BLOCKED_TWO_RELAY_ORIGINS_REQUIRED")status.textContent="Consentimiento BASIC firmado. Bloqueo: faltan dos orígenes WSS de señalización; no hay descubrimiento automático.";
+  else if(event.state==="BLOCKED_TWO_RELAY_ORIGINS_UNAVAILABLE")status.textContent="Consentimiento BASIC firmado. Bloqueo: no están disponibles dos orígenes WSS de señalización.";
   else if(event.state==="REMOTE_BASIC_CONSENT_VERIFIED")status.textContent="Consentimiento BASIC remoto verificado; completando recibo bilateral con "+event.peerId+".";
   else if(event.state==="PEER_DISCONNECTED")status.textContent="Peer desconectado; la cola local permanece guardada y se reintentará la conexión.";
   else if(event.state==="SIGNALING_RELAY_LOST"){status.textContent="Se perdió un canal de descubrimiento; reintentando automáticamente.";scheduleAdmissionRetry();}
