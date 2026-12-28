@@ -36,6 +36,10 @@ services:
       IAO_TOR_SOCKS_HOST: peer-tor
       IAO_TOR_SOCKS_PORT: "9050"
       IAO_TOR_ONION_HOSTNAME_FILE: /var/lib/tor/iao-p2p/hostname
+      # BASIC membership is a one-time local opt-in; it grants messaging only.
+      IAO_LIBP2P_FEDERATION_CONSENT: "${IAO_LIBP2P_FEDERATION_CONSENT:-false}"
+      IAO_LIBP2P_AUTO_ADMIT_BASIC: "${IAO_LIBP2P_AUTO_ADMIT_BASIC:-true}"
+      # Broader scopes remain separately disabled by default.
       IAO_LIBP2P_CONSENT: "${IAO_LIBP2P_CONSENT:-false}"
       # Relay service consumes bandwidth; forward only an explicit operator opt-in.
       IAO_LIBP2P_RELAY_HOP_OPT_IN: "${IAO_LIBP2P_RELAY_HOP_OPT_IN:-false}"
