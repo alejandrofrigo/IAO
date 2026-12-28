@@ -5,8 +5,13 @@ grant consent, or imply federation membership.
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
+from math import isfinite
 from typing import Protocol, runtime_checkable
+
+
+MAX_IDENTITY_PROOF_AGE_SECONDS = 120
 
 
 @dataclass(frozen=True)
@@ -37,11 +42,15 @@ class AdapterMatch:
 
 @dataclass(frozen=True)
 class VerifiedIdentity:
+    """Adapter-verified native identity proof tied to one live connection."""
     scheme: str
     subject: str
     public_key: str | None
     verifier: str
     proof_digest: str
+    challenge_id: str
+    verified_at: float
+    connection_binding: str
 
 
 @runtime_checkable
@@ -53,12 +62,20 @@ class XanditaAdapter(Protocol):
     supported_transports: frozenset[str]
     supported_protocols: frozenset[str]
 
-    def verify_identity(self, identity: XanditaIdentity) -> VerifiedIdentity:
-        """Cryptographically verify native identity evidence and freshness."""
+    def connect(self, profile: XanditaProfile, match: AdapterMatch) -> object:
+        """Open this exact negotiated transport/protocol; do not admit or grant scopes."""
         ...
 
-    def connect(self, profile: XanditaProfile, match: AdapterMatch) -> object:
-        """Use this exact negotiated transport/protocol; never admit or grant scopes."""
+    def verify_identity(
+        self, identity: XanditaIdentity, connection: object, match: AdapterMatch,
+    ) -> VerifiedIdentity:
+        """Verify a fresh native challenge over this live connection.
+
+        The returned proof must cryptographically bind the native identity,
+        challenge nonce/ID, selected transport/protocol and this connection.
+        The adapter implementation is local trusted code and owns the
+        protocol-specific cryptographic verification.
+        """
         ...
 
 
@@ -95,25 +112,52 @@ class AdapterRegistry:
                                        item[0].transport, item[0].protocol))
         return tuple(matches)
 
+    @staticmethod
+    def _validate_verified_identity(
+        identity: XanditaIdentity, verified: VerifiedIdentity, *, now: float,
+    ) -> None:
+        verified_at = verified.verified_at
+        if (
+            verified.scheme != identity.scheme
+            or verified.subject != identity.subject
+            or verified.public_key != identity.public_key
+            or not verified.verifier.strip()
+            or not verified.proof_digest.strip()
+            or not verified.challenge_id.strip()
+            or not verified.connection_binding.strip()
+            or isinstance(verified_at, bool)
+            or not isinstance(verified_at, (int, float))
+            or not isfinite(float(verified_at))
+            or abs(now - float(verified_at)) > MAX_IDENTITY_PROOF_AGE_SECONDS
+        ):
+            raise ValueError("XANDITA_IDENTITY_PROOF_BINDING_OR_FRESHNESS_INVALID")
+
+    @staticmethod
+    def _close_failed_connection(connection: object | None) -> None:
+        close = getattr(connection, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
+
     def verify_and_connect(self, profile: XanditaProfile) -> tuple[VerifiedIdentity, object, AdapterMatch]:
+        """Connect first, then authenticate the native identity on that same channel."""
         candidates = self.candidates(profile)
         if not candidates:
             raise LookupError("XANDITA_NO_COMPATIBLE_LOCAL_ADAPTER")
         failures: list[str] = []
         for match, adapter in candidates:
+            connection: object | None = None
             try:
-                verified = adapter.verify_identity(profile.identity)
-                if (
-                    verified.scheme != profile.identity.scheme
-                    or verified.subject != profile.identity.subject
-                    or verified.public_key != profile.identity.public_key
-                    or not verified.verifier.strip()
-                    or not verified.proof_digest.strip()
-                ):
-                    raise ValueError("XANDITA_IDENTITY_PROOF_BINDING_MISMATCH")
                 connection = adapter.connect(profile, match)
+                verified = adapter.verify_identity(profile.identity, connection, match)
+                self._validate_verified_identity(
+                    profile.identity, verified, now=time.time(),
+                )
                 return verified, connection, match
             except Exception as exc:
+                self._close_failed_connection(connection)
                 failures.append(f"{match.adapter_id}:{type(exc).__name__}")
         raise ConnectionError("XANDITA_ADAPTER_ATTEMPTS_FAILED:" + ",".join(failures))
 
@@ -128,6 +172,8 @@ def describe_accreditation_boundary() -> dict[str, object]:
         "discovery_implies_identity": False,
         "connection_implies_consent": False,
         "consent_implies_membership": False,
+        "identity_proof_requires_live_channel_binding": True,
+        "identity_proof_max_age_seconds": MAX_IDENTITY_PROOF_AGE_SECONDS,
         "basic_scope": ["federation.message"],
         "identity_and_transport_are_adapter_specific": True,
     }
