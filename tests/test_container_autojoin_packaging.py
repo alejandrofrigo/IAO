@@ -38,4 +38,7 @@ def test_container_workflow_actions_are_sha_pinned_and_jobs_are_bounded():
         "actions/checkout", "actions/setup-python"
     }
     assert workflow.count("timeout-minutes:") >= 2
-    assert "persist-credentials: false" in workflow
+    assert workflow.count("persist-credentials: false") == 2
+    assert 'Path("web/iaogpt-gpt.html")' in workflow
+    assert 'node --check web/iaogpt-gpt.js' in workflow
+    assert 'Path("web/index.html")' not in workflow
