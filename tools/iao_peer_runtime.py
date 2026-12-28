@@ -146,7 +146,11 @@ def main() -> int:
     os.environ["OMEGA_STATE_DIR"] = os.environ["IAO_STATE_DIR"]
     os.environ["IAO_LIBP2P_PORT"] = str(args.port)
     os.environ["IAO_LIBP2P_WEBSOCKET_PORT"] = str(args.websocket_port)
-    os.environ["IAO_LIBP2P_CONSENT"] = "true"
+    # --consent authorizes only message-level BASIC membership. Keep all
+    # optional/privileged scopes disabled unless separately configured.
+    os.environ["IAO_LIBP2P_FEDERATION_CONSENT"] = "true"
+    os.environ["IAO_LIBP2P_AUTO_ADMIT_BASIC"] = "true"
+    os.environ["IAO_LIBP2P_CONSENT"] = "false"
     sys.path.insert(0, str(ROOT / "tools"))
     from iao_libp2p_federation_node import main as run_peer
     return run_peer()
