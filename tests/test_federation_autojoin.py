@@ -167,7 +167,7 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
 
         self.assertEqual(result["discovered_attempted"], 1)
         self.assertEqual(result["discovered_enrolled"], 1)
-        self.assertEqual(result["discovered_failed"], 2)
+        self.assertEqual(result["discovered_failed"], 0)
         self.assertEqual(node.grants_seen, [])
         self.assertEqual(node.peers["0123456789abcdef"]["granted_capabilities"], [])
 
@@ -301,3 +301,222 @@ class NoOpenAIExternalPeerSeedTests(unittest.TestCase):
         self.assertFalse(
             any(item.get("source") == "openai_official_seed" for item in candidates)
         )
+
+
+class DiscoveredTransportAccreditationTests(unittest.TestCase):
+    def test_discovery_is_persisted_even_when_no_transport_adapter_is_installed(self):
+        from omega.federation_autojoin import _negotiate_discovered_transports
+        with tempfile.TemporaryDirectory() as directory:
+            result = _negotiate_discovered_transports(
+                FakeNode(),
+                {"discovery_peer_id": "12D3KooWExternal", "multiaddrs": ["/ip4/8.8.8.8/tcp/4001/p2p/12D3KooWExternal"]},
+                Path(directory),
+            )
+            ledger = json.loads((Path(directory) / "peer-accreditation" / "records.json").read_text())
+        self.assertEqual(result["accreditation"]["level"], "DISCOVERED")
+        self.assertFalse(result["member"])
+        self.assertIn("12D3KooWExternal", ledger["peers"])
+
+    def test_transport_endpoint_is_sent_to_shared_adapter_registry(self):
+        from omega.federation_autojoin import _negotiate_discovered_transports
+        from omega.universal_peer_interop import PeerTransportRegistry
+
+        class Adapter:
+            transport_id = "test-native"
+            closed = 0
+            def supports(self, endpoint): return endpoint.get("transport") == "test-native"
+            async def connect(self, endpoint): return object()
+            async def authenticate(self, channel, *, expected_peer_id, local_membership_consent=False):
+                self.local_consent = local_membership_consent
+                return {"authenticated": True, "key_binding_verified": True, "peer_id": expected_peer_id}
+            async def exchange(self, channel, message): return {"protocol_negotiated": True}
+            async def close(self, channel): self.closed += 1
+
+        node = FakeNode()
+        node.peer_transport_registry = PeerTransportRegistry()
+        adapter = Adapter()
+        node.peer_transport_registry.register(adapter)
+        with tempfile.TemporaryDirectory() as directory:
+            result = _negotiate_discovered_transports(
+                node,
+                {"discovery_peer_id": "external-peer", "endpoints": [
+                    {"transport": "test-native", "address": "native://external-peer"}
+                ]},
+                Path(directory),
+            )
+        self.assertTrue(result["authenticated"])
+        self.assertEqual(result["accreditation"]["level"], "TRANSPORT_AUTHENTICATED")
+        self.assertFalse(result["member"])
+        self.assertFalse(adapter.local_consent)
+        self.assertEqual(adapter.closed, 1)
+
+
+class PeerAccreditationPersistenceTests(unittest.TestCase):
+    def test_verified_transport_and_higher_accreditation_survive_later_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            _persist_transport_accreditation(state, "peer-a", {
+                "peer_id": "peer-a",
+                "transport_status": "AUTHENTICATED_EXCHANGE_VERIFIED",
+                "authenticated": True,
+                "member": True,
+                "accreditation": {
+                    "schema": "IAOGPT_PEER_ACCREDITATION_V1",
+                    "level": "BASIC_MEMBER", "member": True,
+                },
+                "transport_results": [{
+                    "transport": "websocket", "endpoint": "wss://peer.example",
+                    "status": "AUTHENTICATED_EXCHANGE_VERIFIED",
+                }],
+            })
+            _persist_transport_accreditation(state, "peer-a", {
+                "peer_id": "peer-a",
+                "transport_status": "NO_AUTHENTICATED_TRANSPORT_EXCHANGE",
+                "authenticated": False,
+                "member": False,
+                "accreditation": {
+                    "schema": "IAOGPT_PEER_ACCREDITATION_V1",
+                    "level": "DISCOVERED", "member": False,
+                },
+                "transport_results": [{
+                    "transport": "websocket", "endpoint": "wss://peer.example",
+                    "status": "FAILED", "reason": "temporary timeout",
+                }, {
+                    "transport": "mqtt", "endpoint": "mqtts://peer.example",
+                    "status": "FAILED", "reason": "unavailable",
+                }],
+            })
+            ledger = json.loads((state / "peer-accreditation" / "records.json").read_text())
+            record = ledger["peers"]["peer-a"]
+            self.assertEqual(record["accreditation"]["level"], "BASIC_MEMBER")
+            self.assertTrue(record["member"])
+            results = record["transport_results"]
+            self.assertTrue(any(item["transport"] == "websocket"
+                                and item["status"] == "AUTHENTICATED_EXCHANGE_VERIFIED"
+                                for item in results))
+            self.assertTrue(any(item["transport"] == "mqtt"
+                                and item["status"] == "FAILED"
+                                for item in results))
+
+
+
+def test_discovered_peer_basic_accreditation_requires_and_persists_bilateral_signatures(tmp_path):
+    import base64
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+    from omega.audit import canonical_json
+    from omega.federation import Node, _sign, node_id_of
+    from omega.federation_autojoin import _persist_basic_admission_accreditation
+
+    local_key = Ed25519PrivateKey.generate()
+    remote_key = Ed25519PrivateKey.generate()
+    local_public = local_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
+    remote_public = remote_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
+    local_id, remote_id = node_id_of(local_public), node_id_of(remote_public)
+
+    class AdmittedNode:
+        key = local_key
+        node_id = local_id
+        peers = {
+            remote_id: {
+                "endpoint": "https://peer.example/fed/v1/message",
+                "lease_expires_at": 2000.0,
+                "granted_capabilities": [],
+                "revoked": False,
+            }
+        }
+        @staticmethod
+        def clock():
+            return 1000.0
+        verify_publication = staticmethod(Node.verify_publication)
+
+    publication_body = {
+        "protocol": "iao-federation-publication",
+        "version": 1,
+        "node_id": remote_id,
+        "public_key": remote_public.hex(),
+        "endpoint": "https://peer.example/fed/v1/message",
+        "capabilities": [],
+        "consent": True,
+        "lease_expires_at": 2000.0,
+        "issued_at": 1000.0,
+    }
+    publication = {
+        **publication_body,
+        "sig": base64.b64encode(
+            remote_key.sign(canonical_json(publication_body))
+        ).decode("ascii"),
+    }
+    challenge = {
+        "v": 1, "protocol": "iao-federation",
+        "from": local_id, "to": remote_id,
+        "nonce": "a" * 64, "ts": 1000.0,
+    }
+    proof = _sign(remote_key, {
+        "v": 1, "protocol": "iao-federation",
+        "from": remote_id, "to": local_id,
+        "nonce": challenge["nonce"], "request_ts": 1000.0, "ts": 1000.0,
+    })
+
+    record = _persist_basic_admission_accreditation(
+        AdmittedNode(), remote_id, publication, challenge, proof, tmp_path,
+    )
+    ledger = json.loads(
+        (tmp_path / "peer-accreditation" / "records.json").read_text()
+    )
+    saved = ledger["peers"][remote_id]
+    attestation = saved["membership_attestation"]
+    Ed25519PublicKey.from_public_bytes(local_public).verify(
+        base64.b64decode(attestation["signature"], validate=True),
+        canonical_json(attestation["body"]),
+    )
+    assert record["accreditation"]["level"] == "BASIC_MEMBER"
+    assert saved["accreditation"]["member"] is True
+    assert attestation["remote_publication_signature"] == publication["sig"]
+    assert attestation["remote_challenge_signature"] == proof["sig"]
+
+
+def test_discovered_peer_cannot_be_basic_accredited_with_tampered_remote_proof(tmp_path):
+    import pytest
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from omega.federation import node_id_of
+    from omega.federation_autojoin import _persist_basic_admission_accreditation
+
+    local_key = Ed25519PrivateKey.generate()
+    remote_key = Ed25519PrivateKey.generate()
+    local_public = local_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
+    remote_public = remote_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
+    local_id, remote_id = node_id_of(local_public), node_id_of(remote_public)
+
+    class AdmittedNode:
+        key = local_key
+        node_id = local_id
+        peers = {remote_id: {
+            "endpoint": "https://peer.example/fed/v1/message",
+            "lease_expires_at": 2000.0, "granted_capabilities": [], "revoked": False,
+        }}
+        @staticmethod
+        def clock():
+            return 1000.0
+        @staticmethod
+        def verify_publication(_publication):
+            return True
+
+    with pytest.raises(ValueError, match="BASIC_ACCREDITATION_REMOTE_CHALLENGE_INVALID"):
+        _persist_basic_admission_accreditation(
+            AdmittedNode(), remote_id,
+            {"consent": True, "public_key": remote_public.hex()},
+            {"from": local_id, "to": remote_id, "nonce": "b" * 64, "ts": 1000.0},
+            {"from": remote_id, "to": local_id, "nonce": "wrong", "request_ts": 1000.0},
+            tmp_path,
+        )
+    assert not (tmp_path / "peer-accreditation" / "records.json").exists()
