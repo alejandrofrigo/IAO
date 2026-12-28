@@ -42,3 +42,20 @@ def test_container_workflow_actions_are_sha_pinned_and_jobs_are_bounded():
     assert 'Path("web/iaogpt-gpt.html")' in workflow
     assert 'node --check web/iaogpt-gpt.js' in workflow
     assert 'Path("web/index.html")' not in workflow
+
+
+def test_root_page_redirects_to_the_new_iaogpt_chat():
+    index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    assert 'window.location.replace("./iaogpt-gpt.html"' in index
+    assert 'href="./iaogpt-gpt.html"' in index
+    assert "legacy" not in index.lower()
+
+
+def test_public_shell_and_api_image_package_only_the_new_chat_entrypoint():
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    service_worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
+    assert "COPY web/iaogpt-gpt.html ./public/iaogpt-gpt.html" in dockerfile
+    assert "COPY web/iaogpt-gpt.js ./public/iaogpt-gpt.js" in dockerfile
+    assert "COPY web/hostless-federation.js ./public/hostless-federation.js" in dockerfile
+    assert '"./index.html"' not in service_worker
+    assert '"./iaogpt-gpt.html"' in service_worker
