@@ -27,7 +27,9 @@ _MAX_SIGNAL_BYTES = 256 * 1024
 _MAX_SIGNALS_PER_WINDOW = 120
 _RATE_WINDOW_SECONDS = 10.0
 _JOIN_NONCE_TTL_SECONDS = 120.0
+_MAX_JOIN_NONCES = 100_000
 _JOIN_NONCES: dict[str, float] = {}
+_JOIN_NONCE_ORDER: Deque[tuple[str, float]] = deque()
 
 
 def _enabled() -> bool:
@@ -89,7 +91,7 @@ async def browser_signaling_relay(websocket: WebSocket, room_id: str) -> None:
         return
 
     origin = websocket.headers.get("origin", "").rstrip("/")
-    if origin and origin not in _allowed_origins():
+    if origin not in _allowed_origins():
         await websocket.close(code=1008, reason="ORIGIN_NOT_ALLOWED")
         return
 
@@ -115,13 +117,19 @@ async def browser_signaling_relay(websocket: WebSocket, room_id: str) -> None:
         peer_id, nonce = verified_join
         async with _rooms_lock:
             now = time.time()
-            expired = [value for value, expires in _JOIN_NONCES.items() if expires <= now]
-            for value in expired:
-                _JOIN_NONCES.pop(value, None)
+            while _JOIN_NONCE_ORDER and _JOIN_NONCE_ORDER[0][1] <= now:
+                expired_nonce, expired_at = _JOIN_NONCE_ORDER.popleft()
+                if _JOIN_NONCES.get(expired_nonce) == expired_at:
+                    _JOIN_NONCES.pop(expired_nonce, None)
             if nonce in _JOIN_NONCES:
                 await websocket.close(code=1008, reason="JOIN_NONCE_REPLAYED")
                 return
-            _JOIN_NONCES[nonce] = now + _JOIN_NONCE_TTL_SECONDS
+            if len(_JOIN_NONCES) >= _MAX_JOIN_NONCES:
+                await websocket.close(code=1013, reason="JOIN_REPLAY_CACHE_CAPACITY")
+                return
+            expires_at = now + _JOIN_NONCE_TTL_SECONDS
+            _JOIN_NONCES[nonce] = expires_at
+            _JOIN_NONCE_ORDER.append((nonce, expires_at))
             members = _rooms.setdefault(room_id, {})
             if peer_id in members:
                 await websocket.close(code=1008, reason="PEER_ALREADY_JOINED")
