@@ -49,6 +49,9 @@ def test_browser_bootstrap_is_multi_relay_and_does_not_grant_membership():
     config = json.loads((ROOT / "web" / "federation-bootstrap.json").read_text(encoding="utf-8"))
     assert config["protocol"] == "NIP-01_KIND_20000_EPHEMERAL_ENCRYPTED_WEBRTC_SIGNALING"
     assert len(config["signal_relays"]) >= 3
+    assert "wss://relay.nostr.net" in config["signal_relays"]
+    assert "wss://relay.damus.io" not in config["signal_relays"]
+    assert "wss://relay.nostr.band" not in config["signal_relays"]
     assert config["policies"]["relay_is_authority"] is False
     assert config["policies"]["relay_can_admit_peers"] is False
     assert config["policies"]["sdp_and_ice_encrypted_end_to_end"] is True
