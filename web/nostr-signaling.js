@@ -195,18 +195,42 @@
         await this.receiveAnnouncement(event, message);
         return;
       }
-      if (message?.type !== "signal" || typeof message.to !== "string" || message.to !== this.peerId ||
-          typeof message.content !== "string" || message.content.length > 256 * 1024 ||
-          !event.tags.some(tag => Array.isArray(tag) && tag[0] === "p" && tag[1] === this.pubkey)) return;
+      if (message?.type !== "signal") return;
+      this.onStatus({ state: "NOSTR_SIGNAL_EVENT_RECEIVED", eventId: event.id, toPeerId: message.to });
+      if (typeof message.to !== "string" || message.to !== this.peerId) {
+        this.onStatus({ state: "NOSTR_SIGNAL_DROPPED", reason: "recipient_mismatch", eventId: event.id });
+        return;
+      }
+      if (typeof message.content !== "string" || message.content.length > 256 * 1024) {
+        this.onStatus({ state: "NOSTR_SIGNAL_DROPPED", reason: "invalid_encrypted_payload", eventId: event.id });
+        return;
+      }
+      if (!event.tags.some(tag => Array.isArray(tag) && tag[0] === "p" && tag[1] === this.pubkey)) {
+        this.onStatus({ state: "NOSTR_SIGNAL_DROPPED", reason: "recipient_tag_mismatch", eventId: event.id });
+        return;
+      }
       const remote = [...this.peersById.values()].find(peer => peer.nostrPubkey === event.pubkey);
-      if (!remote || remote.expiresAt <= Date.now()) return;
-      const key = this.tools.nip44.v2.utils.getConversationKey(this.secretKey, event.pubkey);
-      const plaintext = this.tools.nip44.v2.decrypt(message.content, key);
-      const envelope = JSON.parse(plaintext);
+      if (!remote || remote.expiresAt <= Date.now()) {
+        this.onStatus({ state: "NOSTR_SIGNAL_DROPPED", reason: "sender_not_discovered_or_expired", eventId: event.id });
+        return;
+      }
+      let envelope;
+      try {
+        const key = this.tools.nip44.v2.utils.getConversationKey(this.secretKey, event.pubkey);
+        envelope = JSON.parse(this.tools.nip44.v2.decrypt(message.content, key));
+      } catch (error) {
+        this.onStatus({ state: "NOSTR_SIGNAL_DROPPED", reason: "nip44_decryption_failed", eventId: event.id, detail: error?.message || String(error) });
+        return;
+      }
       if (envelope?.type !== "signal" || envelope.room !== this.room ||
           envelope.from !== remote.peerId || envelope.to !== this.peerId ||
-          typeof envelope.signalId !== "string" || !envelope.payload) return;
+          typeof envelope.signalId !== "string" || !envelope.payload) {
+        this.onStatus({ state: "NOSTR_SIGNAL_DROPPED", reason: "decrypted_envelope_invalid", eventId: event.id });
+        return;
+      }
+      this.onStatus({ state: "NOSTR_SIGNAL_DECRYPTED", fromPeerId: remote.peerId, signalKind: envelope.payload.kind });
       await this.onSignal(envelope);
+      this.onStatus({ state: "NOSTR_SIGNAL_DELIVERED", fromPeerId: remote.peerId, signalKind: envelope.payload.kind });
     }
 
     async receiveAnnouncement(event, message) {
@@ -253,7 +277,9 @@
       }, this.secretKey);
       if (event.content.length > 256 * 1024) throw new Error("NOSTR_SIGNAL_TOO_LARGE");
       const results = await Promise.allSettled(this.pool.publish(this.relays, event));
-      return results.some(result => result.status === "fulfilled");
+      const acceptedRelays = results.filter(result => result.status === "fulfilled").length;
+      this.onStatus({ state: "NOSTR_SIGNAL_PUBLISHED", toPeerId: peerId, acceptedRelays, relayCount: this.relays.length });
+      return acceptedRelays > 0;
     }
 
     close() {
