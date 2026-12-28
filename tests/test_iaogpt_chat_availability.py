@@ -34,3 +34,9 @@ class AvailabilityProbeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_public_chat_availability_checks_nostr_signaling_dependencies():
+    source = (ROOT / "scripts" / "check_iaogpt_chat_availability.py").read_text(encoding="utf-8")
+    assert "NOSTR_MODULE_URLS" in source
+    assert "nostr_signaling_module_unreachable:" in source
