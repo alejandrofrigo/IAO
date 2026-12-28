@@ -220,3 +220,59 @@ def test_xandita_signed_runtime_status_covers_transport_binding():
     tampered["transport_identity_binding"] = tampered_binding
     assert verify_signed_status(tampered, now=1_800_000_000) is False
 
+
+
+def test_xandita_nonce_challenge_authenticates_expected_peer_and_rejects_replay_tampering():
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from omega.xandita_runtime import (
+        create_auth_challenge, create_auth_response, verify_auth_response,
+    )
+
+    initiator = Ed25519PrivateKey.generate()
+    responder = Ed25519PrivateKey.generate()
+    responder_public = responder.public_key().public_bytes_raw()
+    responder_id = __import__("hashlib").sha256(responder_public).hexdigest()[:16]
+    challenge = create_auth_challenge(
+        initiator, local_peer_id="peer-initiator",
+        remote_node_id=responder_id, remote_public_key=responder_public.hex(),
+        remote_peer_id="peer-responder", issued_at=1_800_000_000,
+        lifetime_seconds=60,
+    )
+    response = create_auth_response(
+        responder, challenge, local_peer_id="peer-responder", now=1_800_000_030,
+    )
+    assert verify_auth_response(
+        challenge, response, expected_responder_node_id=responder_id,
+        expected_responder_peer_id="peer-responder", now=1_800_000_030,
+    )
+    assert not verify_auth_response(
+        challenge, response, expected_responder_node_id=responder_id,
+        expected_responder_peer_id="peer-impostor", now=1_800_000_030,
+    )
+    altered = dict(response)
+    altered["nonce"] = "0" * 64
+    assert not verify_auth_response(
+        challenge, altered, expected_responder_node_id=responder_id,
+        expected_responder_peer_id="peer-responder", now=1_800_000_030,
+    )
+
+
+def test_xandita_nonce_challenge_rejects_wrong_recipient_and_expiry():
+    import pytest
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from omega.xandita_runtime import create_auth_challenge, create_auth_response
+
+    initiator = Ed25519PrivateKey.generate()
+    responder = Ed25519PrivateKey.generate()
+    wrong = Ed25519PrivateKey.generate()
+    responder_public = responder.public_key().public_bytes_raw()
+    responder_id = __import__("hashlib").sha256(responder_public).hexdigest()[:16]
+    challenge = create_auth_challenge(
+        initiator, local_peer_id="peer-a", remote_node_id=responder_id,
+        remote_public_key=responder_public.hex(), remote_peer_id="peer-b",
+        issued_at=1_800_000_000,
+    )
+    with pytest.raises(ValueError, match="XANDITA_AUTH_CHALLENGE_NOT_FOR_THIS_PEER"):
+        create_auth_response(wrong, challenge, local_peer_id="peer-b", now=1_800_000_010)
+    with pytest.raises(ValueError, match="XANDITA_AUTH_CHALLENGE_EXPIRED_OR_INVALID"):
+        create_auth_response(responder, challenge, local_peer_id="peer-b", now=1_800_000_061)
