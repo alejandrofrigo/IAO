@@ -109,6 +109,7 @@ jobs:
               ".github/workflows/p2p-public-discovery-evidence.yml",
           ".github/workflows/android-edge-client.yml",
           ".github/workflows/rust-mobile-edge-core.yml",
+              ".github/workflows/browser-federation-e2e.yml",
           }
           workflow_findings = []
           for path in sorted(set(paths) & workflow_review_paths):
