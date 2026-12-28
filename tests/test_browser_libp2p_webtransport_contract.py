@@ -1,0 +1,34 @@
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_browser_libp2p_bootstrap_is_discovery_only_and_expiring():
+    manifest = json.loads((ROOT / "web" / "libp2p-browser-bootstrap.json").read_text(encoding="utf-8"))
+    assert manifest["schema"] == "IAOGPT_LIBP2P_BROWSER_BOOTSTRAP_CANDIDATES_V1"
+    assert manifest["discoveryOnly"] is True
+    assert manifest["candidateOnly"] is True
+    assert manifest["browserVerified"] is False
+    assert manifest["enrollmentPerformed"] is False
+    assert manifest["applicationMessagesSent"] is False
+    assert manifest["source"]["runId"] == "52403593854"
+    assert manifest["source"]["reportSha256"] == "766b73b77e5371fafaca3583f151bc3a3d8318979495f848ae3e90ef0cec51ca"
+    assert manifest["expiresAt"] > manifest["source"]["observedAt"]
+    assert len(manifest["candidates"]) >= 1
+    for peer in manifest["candidates"]:
+        assert peer["transport"] == "webtransport"
+        assert "/quic-v1/webtransport/certhash/" in peer["multiaddr"]
+        assert peer["multiaddr"].endswith("/p2p/" + peer["peerId"])
+
+
+def test_browser_libp2p_runtime_uses_native_webtransport_without_granting_membership():
+    entry = (ROOT / "web" / "libp2p-browser-entry.mjs").read_text(encoding="utf-8")
+    probe = (ROOT / "web" / "libp2p-browser-probe.js").read_text(encoding="utf-8")
+    assert 'from "@libp2p/webtransport"' in entry
+    assert 'from "libp2p"' in entry
+    assert "window.IAOGPT_LIBP2P_BROWSER" in entry
+    assert "window.IAOGPTBrowserLibp2pProbe" in probe
+    test = (ROOT / "tests" / "browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
+    assert "applicationMessagesSent:false" in test
+    assert ".send(" not in probe
