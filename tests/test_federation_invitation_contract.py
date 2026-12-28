@@ -68,12 +68,14 @@ def test_first_send_starts_the_federation_transport_with_the_consent_identity():
     transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     assert '<script src="./hostless-federation.js"></script>' in CHAT_HTML
-    assert 'consent().then(async authorization=>{firstSendConsentReady=true;await startFederation(authorization.identity);return true})' in CHAT_JS
+    assert 'consent().then(async authorization=>{await startFederation(authorization.identity);firstSendConsentReady=true;return true})' in CHAT_JS
     assert 'async function startFederation(identity)' in CHAT_JS
     assert 'new Transport({signalingUrls:[]' in CHAT_JS
     assert 'async start(providedIdentity)' in transport
     assert 'this.identity = await this.loadIdentity(providedIdentity)' in transport
     assert 'FEDERATION_IDENTITY_KEYPAIR_INVALID' in transport
     assert 'await digest(b64ToBytes(msg.publicKey))' in transport
+    assert 'this.peerId = await digest(await crypto.subtle.exportKey("raw", this.identity.publicKey))' in transport
+    assert 'await digest(b64ToBytes(card.publicKey))' in transport
     assert '"./hostless-federation.js"' in worker
     assert 'const CACHE = CACHE_PREFIX + "v7"' in worker
