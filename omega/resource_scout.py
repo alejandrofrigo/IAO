@@ -30,6 +30,84 @@ _LOCK = threading.RLock()
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
+def _read_state_json(path: Path) -> dict[str, Any]:
+    """Read bounded runtime evidence without following symlinks."""
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 2_000_000:
+            return {}
+        value = json.loads(path.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def derive_resource_needs(state_dir: str | Path) -> tuple[dict[str, str], ...]:
+    """Turn current external-network/federation evidence into bounded search needs.
+
+    Missing evidence is treated as an unmet capability, never as proof of failure.
+    The fixed baseline remains included so discovery continues across restarts.
+    """
+    root = Path(state_dir)
+    needs = list(DEFAULT_NEEDS)
+    registry = _read_state_json(root / "registry.json")
+    report = _read_state_json(root.parent / "federation" / "libp2p" / "federation-report.json")
+    candidates = registry.get("candidates", {})
+    p2p_peers = registry.get("p2p_peers", {})
+    candidates = candidates if isinstance(candidates, dict) else {}
+    p2p_peers = p2p_peers if isinstance(p2p_peers, dict) else {}
+    peers = report.get("peers", [])
+    peers = peers if isinstance(peers, list) else []
+    verified = [
+        peer for peer in peers
+        if isinstance(peer, dict)
+        and peer.get("status") == "PROTOCOL_VERIFIED"
+        and peer.get("consent") is True
+    ]
+    connections = report.get("persisted_peer_connections", 0)
+    try:
+        connections = max(0, int(connections))
+    except (TypeError, ValueError):
+        connections = 0
+    dht = report.get("dht_persistence", {})
+    dht = dht if isinstance(dht, dict) else {}
+    tor = report.get("tor_onion_service", {})
+    tor = tor if isinstance(tor, dict) else {}
+
+    if not candidates and not p2p_peers:
+        needs.append({
+            "capability": "public_peer_discovery",
+            "query": "public libp2p Kademlia DHT peer discovery independent bootstrap alternatives",
+        })
+    if not verified:
+        needs.append({
+            "capability": "independent_federation_peers",
+            "query": "open peer to peer federation implementations signed peer identity explicit consent",
+        })
+    if connections == 0:
+        needs.append({
+            "capability": "persistent_peer_connectivity",
+            "query": "libp2p persistent peer connections reconnect peerstore recovery",
+        })
+    if dht.get("enabled") is not True or dht.get("restart_recovery_e2e_verified") is not True:
+        needs.append({
+            "capability": "durable_dht_recovery",
+            "query": "libp2p Kademlia DHT durable routing table peerstore restart recovery",
+        })
+    if tor.get("end_to_end_route_verified") is not True:
+        needs.append({
+            "capability": "onion_peer_transport",
+            "query": "Tor onion service peer to peer libp2p transport interoperability",
+        })
+
+    # Keep deterministic order, unique capability/query pairs, and a strict budget.
+    unique: dict[tuple[str, str], dict[str, str]] = {}
+    for item in needs:
+        capability, query = item.get("capability"), item.get("query")
+        if (isinstance(capability, str) and isinstance(query, str)
+                and capability and query and len(query) <= 240):
+            unique[(capability, query)] = {"capability": capability[:80], "query": query}
+    return tuple(list(unique.values())[:12])
+
 
 def _fetch_json(url: str) -> Any:
     # Reuse IAO's pinned-DNS, public-address, TLS and no-redirect transport.
@@ -237,8 +315,10 @@ class ResourceScout:
         finally:
             os.close(fd)
 
-    def run_cycle(self, needs: tuple[dict[str, str], ...] = DEFAULT_NEEDS) -> dict[str, Any]:
+    def run_cycle(self, needs: tuple[dict[str, str], ...] | None = None) -> dict[str, Any]:
         self.state_dir.mkdir(parents=True, exist_ok=True)
+        needs = derive_resource_needs(self.state_dir) if needs is None else needs
+        needs = tuple(needs[:12])
         with _LOCK:
             registry = self._load()
             resources = registry["resources"]
@@ -281,6 +361,7 @@ class ResourceScout:
                             record = {
                                 "resource_id": resource_id,
                                 "capability_need": need["capability"],
+                                "search_query": need["query"][:240],
                                 **evidence,
                                 "metadata_sha256": digest,
                                 "first_seen": previous.get("first_seen", _now()) if previous else _now(),
@@ -310,6 +391,8 @@ class ResourceScout:
             registry["updated_at"] = _now()
             self._save(registry)
             totals["inventory_size"] = len(resources)
+            totals["needs"] = [{"capability": item["capability"], "query": item["query"]} for item in needs]
+            totals["dynamic_need_count"] = sum(item["capability"] not in {base["capability"] for base in DEFAULT_NEEDS} for item in needs)
             totals["activation_boundary"] = "DISCOVERY_ONLY_REVIEW_REQUIRED_NO_INSTALL_EXECUTION_OR_DEPLOYMENT"
             self._event("RESOURCE_SCOUT_CYCLE_COMPLETED", **totals)
             return totals
