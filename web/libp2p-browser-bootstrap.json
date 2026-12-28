@@ -15,12 +15,6 @@
   "applicationMessagesSent": false,
   "candidates": [
     {
-      "peerId": "12D3KooWEja9effvbfwyuf4xVuLLpRL9fFYXG7cTyWnkgtgoGQm3",
-      "multiaddr": "/ip4/140.235.158.66/udp/4001/quic-v1/webtransport/certhash/uEiCdvDVYMw3Ey-pa5iCtxVv4QX3nNnpNNyNJ9y07fNQ/certhash/uEiBH_t4Kdwz8C6gRccL815rqmaaedZUbsbvj-SuxpeHUkg/p2p/12D3KooWEja9effvbfwyuf4xVuLLpRL9fFYXG7cTyWnkgtgoGQm3",
-      "transport": "webtransport",
-      "source": "public-dht-discovery"
-    },
-    {
       "peerId": "12D3KooWRJWDQzgSQmF6RfYxNyAACzrf2SKof6adUghZZqmF56Hq",
       "multiaddr": "/ip6/2600:4041:5dd9:9000:642:1aff:fe04:60f6/udp/4001/quic-v1/webtransport/certhash/uEiCpystwVsLUgDeYPCcM4Z5LCU64nRV9mY7OGTs26o3q4Q/certhash/uEiDWOrFGQXgvxwdhKsXpVJsZGO6DZM2_eU08rHeugsliXw/p2p/12D3KooWRJWDQzgSQmF6RfYxNyAACzrf2SKof6adUghZZqmF56Hq",
       "transport": "webtransport",
