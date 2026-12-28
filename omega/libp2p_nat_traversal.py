@@ -232,6 +232,10 @@ class NATTraversalRuntime:
                         return
                     self.last_relay_discovery_probed += 1
                     if supported:
+                        existing = getattr(discovery, "_discovered_relays", None)
+                        if isinstance(existing, dict) and peer_id in existing:
+                            self.last_relay_discovery_supported += 1
+                            return
                         await add_relay(peer_id)
                         self.last_relay_discovery_supported += 1
                 except Exception as exc:
