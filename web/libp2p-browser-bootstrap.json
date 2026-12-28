@@ -2,12 +2,12 @@
   "schema": "IAOGPT_LIBP2P_BROWSER_BOOTSTRAP_CANDIDATES_V1",
   "source": {
     "workflow": "IAOGPT public P2P discovery evidence",
-    "runId": "52403593854",
-    "commit": "98f6883b3cc656da435a3faa17cf24f7a05360a0",
-    "reportSha256": "766b73b77e5371fafaca3583f151bc3a3d8318979495f848ae3e90ef0cec51ca",
-    "observedAt": "2026-12-28T22:59:19.791614+00:00"
+    "runId": "52410393874",
+    "commit": "91672d9719e3a8fb9af8b3c99741f3bd944d76a0",
+    "reportSha256": "f754dc1400905b9c161e9e838b21806785ed2aa8bcd635dcf481f7007994b689",
+    "observedAt": "2026-12-28T23:45:52.304015+00:00"
   },
-  "expiresAt": "2026-12-29T22:59:19.791614+00:00",
+  "expiresAt": "2026-12-29T23:45:52.304015+00:00",
   "discoveryOnly": true,
   "candidateOnly": true,
   "browserVerified": false,
@@ -15,10 +15,10 @@
   "applicationMessagesSent": false,
   "candidates": [
     {
-      "peerId": "12D3KooWRJWDQzgSQmF6RfYxNyAACzrf2SKof6adUghZZqmF56Hq",
-      "multiaddr": "/ip6/2600:4041:5dd9:9000:642:1aff:fe04:60f6/udp/4001/quic-v1/webtransport/certhash/uEiCpystwVsLUgDeYPCcM4Z5LCU64nRV9mY7OGTs26o3q4Q/certhash/uEiDWOrFGQXgvxwdhKsXpVJsZGO6DZM2_eU08rHeugsliXw/p2p/12D3KooWRJWDQzgSQmF6RfYxNyAACzrf2SKof6adUghZZqmF56Hq",
+      "peerId": "12D3KooWMHHx5D7SnLwiZREviDP84pAc1jFESqgp1uwmoWvU8UVu",
+      "multiaddr": "/ip4/152.53.65.116/udp/4002/quic-v1/webtransport/certhash/uEiBn2KE1QVbfYBBDl-FlwIrKG_MIYoLZ_aduMv7fXygCkA/certhash/uEiBPFx3WbQ9tgAmwuNagVl7oVaoFbzHIW27O181SDPIQ8g/p2p/12D3KooWMHHx5D7SnLwiZREviDP84pAc1jFESqgp1uwmoWvU8UVu",
       "transport": "webtransport",
-      "source": "public-dht-discovery"
+      "source": "public-dht-discovery-authenticated-peer"
     }
   ]
 }
