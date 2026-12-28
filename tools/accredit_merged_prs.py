@@ -16,6 +16,7 @@ OWNER, REPO = REPOSITORY.split("/", 1)
 TOKEN = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
 START = int(os.environ.get("PR_RANGE_START", "200"))
 END = int(os.environ.get("PR_RANGE_END", "377"))
+TARGET_PR = os.environ.get("PR_NUMBER", "").strip()
 OUT = Path(os.environ.get("ACCREDITATION_OUT", "artifacts/merged-pr-accreditation"))
 OUT.mkdir(parents=True, exist_ok=True)
 
@@ -87,8 +88,19 @@ def classify(check_runs, statuses):
 def main():
     if START < 1 or END < START or END - START > 500:
         raise SystemExit("Invalid PR range")
+    additional_prs = []
+    if TARGET_PR:
+        try:
+            target_number = int(TARGET_PR)
+        except ValueError as exc:
+            raise SystemExit("PR_NUMBER must be an integer") from exc
+        if target_number < 1:
+            raise SystemExit("PR_NUMBER must be positive")
+        if not START <= target_number <= END:
+            additional_prs.append(target_number)
+    numbers = sorted(set(range(START, END + 1)) | set(additional_prs))
     records = []
-    for number in range(START, END + 1):
+    for number in numbers:
         pr = api(f"pulls/{number}")
         if pr is None:
             records.append({"number": number, "state": "NOT_FOUND", "overall": "OUT_OF_SCOPE"})
@@ -135,7 +147,7 @@ def main():
         "live_runtime_accredited": 0,
     }
     report = {
-        "repository": REPOSITORY, "range": {"start": START, "end": END},
+        "repository": REPOSITORY, "range": {"start": START, "end": END, "additional_prs": additional_prs},
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "counts": counts,
         "scope_warning": "This report proves merge provenance and GitHub Actions check evidence only. External commit statuses (such as deployment-provider previews) are recorded separately and are not treated as Actions CI. It does not certify feature semantics, persistent deployment, independent operators, signed consent, live messaging, durable replication, source-loss recovery, or autonomous runtime behavior.",
@@ -144,8 +156,9 @@ def main():
     raw = json.dumps(report, indent=2, sort_keys=True).encode("utf-8")
     digest = hashlib.sha256(raw).hexdigest()
     (OUT / "accreditation.json").write_bytes(raw)
+    title_suffix = " + " + ", ".join(f"#{number}" for number in additional_prs) if additional_prs else ""
     lines = [
-        f"# IAOGPT merged PR accreditation: #{START}–#{END}", "",
+        f"# IAOGPT merged PR accreditation: #{START}–#{END}{title_suffix}", "",
         f"- Repository: {REPOSITORY}",
         f"- Generated: {report['generated_at']}",
         f"- JSON SHA-256: {digest}", "",
