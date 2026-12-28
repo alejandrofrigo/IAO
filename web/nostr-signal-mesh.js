@@ -64,12 +64,10 @@
       catch (_) { library = await import("https://cdn.jsdelivr.net/npm/@noble/curves@1.8.1/secp256k1.js/+esm"); }
       if (!library.schnorr || !library.secp256k1) throw new Error("NOSTR_SCHNORR_LIBRARY_UNAVAILABLE");
       this.curves = library;
-      const pair = library.schnorr.keygen();
-      this.secretKey = pair.secretKey;
-      this.nostrPublicKey = hex(pair.publicKey);
-      const ecdhPair = library.secp256k1.keygen();
-      this.ecdhSecretKey = ecdhPair.secretKey;
-      this.ecdhPublicKey = hex(ecdhPair.publicKey);
+      this.secretKey = library.schnorr.utils.randomPrivateKey();
+      this.nostrPublicKey = hex(library.schnorr.getPublicKey(this.secretKey));
+      this.ecdhSecretKey = library.secp256k1.utils.randomPrivateKey();
+      this.ecdhPublicKey = hex(library.secp256k1.getPublicKey(this.ecdhSecretKey, true));
       const results = await Promise.allSettled(this.urls.map(url => this.connect(url)));
       const connected = [...this.sockets.values()].filter(socket => socket.readyState === WebSocket.OPEN).length;
       this.onStatus({
