@@ -10,7 +10,9 @@ function renderMessages(){messagesEl.replaceChildren();welcome.hidden=turns.leng
 function closeMenu({restoreFocus=false}={}){sidebar.classList.remove("open");backdrop.classList.remove("visible");$("#menu").setAttribute("aria-expanded","false");if(restoreFocus)$("#menu").focus()}
 function admissionStatus(event){
   if(!event||typeof event.state!=="string")return;
-  if(event.state==="ADMITTED_SCOPED")status.textContent="Equipo admitido con consentimiento bilateral firmado: "+event.peerId+" · BASIC · navegador WebRTC.";
+  if(event.state==="ADMITTED_SCOPED")status.textContent="Peer de navegador admitido con consentimiento bilateral firmado: "+event.peerId+" · BASIC.";
+  else if(event.state==="NATIVE_BROWSER_SESSION_ADMITTED")status.textContent="Peer de sesión admitido por nodo nativo IAOGPT: "+event.nativePeerId+" · BASIC · registro nativo persistido y recibo durable verificado. El navegador no es un nodo 24/7.";
+  else if(event.state==="NATIVE_ENDPOINTS_UNAVAILABLE")status.textContent="No se pudo alcanzar ningún endpoint nativo autorizado; se intentará señalización WebRTC opcional.";
   else if(event.state==="SIGNED_MESSAGE_RECEIPT_VERIFIED")status.textContent="Recibo de mensaje firmado verificado desde "+event.peerId+".";
   else if(event.state==="SIGNED_APPLICATION_MESSAGE_RECEIVED")status.textContent="Mensaje de aplicación firmado recibido desde "+event.peerId+".";
   else if(event.state==="AUTOMATIC_DISCOVERY_ACTIVE")status.textContent="Descubrimiento automático activo. Esperando peers BASIC con consentimiento bilateral.";
@@ -74,7 +76,9 @@ async function newChat(){
     if(result.state==="AUTOMATIC_DISCOVERY_ACTIVE"||result.state==="NATIVE_BROWSER_SESSION_ADMITTED"){
       admissionRetryAttempt=0;
       if(admissionRetryTimer){clearTimeout(admissionRetryTimer);admissionRetryTimer=null;}
-      status.textContent="Consentimiento BASIC firmado. Descubrimiento automático activo; esperando un peer compatible.";
+      status.textContent=result.state==="NATIVE_BROWSER_SESSION_ADMITTED"
+        ?"Peer de sesión admitido por nodo nativo IAOGPT: "+result.nativePeerId+" · BASIC · registro nativo persistido y recibo durable verificado. El navegador no es un nodo 24/7."
+        :"Consentimiento BASIC firmado. Descubrimiento automático activo; esperando peers compatibles.";
     }else{
       scheduleAdmissionRetry();
     }
