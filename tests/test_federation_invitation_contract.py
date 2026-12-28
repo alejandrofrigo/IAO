@@ -7,7 +7,7 @@ CHAT_JS = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
 
 def test_single_public_chat_explains_first_send_basic_federation_opt_in():
     assert 'id="new-chat"' in CHAT_HTML
-    assert "Al pulsar «Enviar» por primera vez" in CHAT_HTML
+    assert "Al pulsar «Nuevo chat»" in CHAT_HTML
     assert "envío del mensaje y la incorporación BASIC" in CHAT_HTML
     assert "handshake criptográfico bilateral" in CHAT_HTML
     assert "puede transmitirse a peers autenticados" in CHAT_HTML
@@ -17,9 +17,14 @@ def test_single_public_chat_explains_first_send_basic_federation_opt_in():
     assert "federation-invitation.html" not in CHAT_HTML
 
 
-def test_first_send_is_the_only_action_that_signs_limited_basic_consent():
+def test_new_chat_and_first_send_are_explicit_limited_basic_consent_actions():
     assert 'function newChat(){if(busy)return;turns=[];' in CHAT_JS
-    assert 'firstSendOptIn=consent().then(async authorization=>{await startFederation(authorization.identity,authorization.consentRecord);firstSendConsentReady=true;updatePeerPairingControls();await sendFederatedMessage(text);return true})' in CHAT_JS
+    assert 'await startFederation(authorization.identity,authorization.consentRecord)' in CHAT_JS
+    assert 'consent("NEW_CHAT_CLICK")' in CHAT_JS
+    assert 'firstSendOptIn=consent("FIRST_CHAT_SEND").then(async authorization=>{await startFederation(authorization.identity,authorization.consentRecord);firstSendConsentReady=true;updatePeerPairingControls();await sendFederatedMessage(text);return true})' in CHAT_JS
+    assert 'consent("NEW_CHAT_CLICK")' in CHAT_JS
+    assert 'consent:"EXPLICIT_NEW_CHAT_ACTION"' in CHAT_JS
+    assert 'trigger:"NEW_CHAT_CLICK"' in CHAT_JS
     assert 'consent:"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN"' in CHAT_JS
     assert 'trigger:"FIRST_CHAT_SEND"' in CHAT_JS
     assert 'crypto.subtle.sign("Ed25519"' in CHAT_JS
@@ -48,7 +53,7 @@ def test_chat_does_not_claim_federation_membership_without_handshake():
 def test_new_chat_does_not_create_identity_before_explicit_user_action():
     assert "load();}" not in CHAT_JS
     assert 'function newChat()' in CHAT_JS
-    assert 'consent().then(' in CHAT_JS
+    assert 'consent("NEW_CHAT_CLICK")' in CHAT_JS
     assert 'load();' in CHAT_JS
 
 
@@ -70,7 +75,7 @@ def test_service_worker_caches_the_single_chat_shell_without_legacy_invitation_p
     assert '"./"' not in source
 
 
-def test_first_send_starts_the_federation_transport_with_the_consent_identity():
+def test_new_chat_starts_federation_and_first_send_remains_a_fallback():
     transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     assert '<script src="./hostless-federation.js"></script>' in CHAT_HTML
