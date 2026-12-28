@@ -50,7 +50,7 @@ def test_duplicate_delivery_uses_atomic_persistent_claim():
 def test_browser_federation_uses_multi_relay_encrypted_global_signaling():
     source = (ROOT / "web" / "nostr-signaling.js").read_text(encoding="utf-8")
     assert 'const EVENT_KIND = 20000' in source
-    assert 'import("https://esm.sh/@nostr/tools@2.27.0/pool")' in source
+    assert 'import("https://esm.sh/jsr/@nostr/tools@2.27.0/pool")' in source
     assert 'this.tools.nip44.v2.encrypt' in source
     assert 'this.tools.nip44.v2.decrypt' in source
     assert 'await this.verifyConsent(body.consentRecord, body.peerId, body.publicKey)' in source
