@@ -6,7 +6,7 @@ compute, or execution capabilities.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, cast
 
 RELAY_DURATION_SECONDS = 3600
@@ -15,6 +15,8 @@ RELAY_MAX_CIRCUIT_CONNECTIONS = 8
 RELAY_MAX_RESERVATIONS = 4
 MIN_AUTONAT_SERVERS_PER_CHECK = 2
 AUTONAT_CHECK_TIMEOUT_SECONDS = 20.0
+AUTONAT_QUERY_TIMEOUT_SECONDS = 10.0
+RELAY_DISCOVERY_CHECK_TIMEOUT_SECONDS = 15.0
 
 
 def relay_policy(*, allow_hop: bool = False) -> dict[str, Any]:
@@ -42,6 +44,9 @@ class NATTraversalRuntime:
     last_checked: int = 0
     last_check_error: str | None = None
     last_maximum_servers_per_cycle: int | None = None
+    last_attempted: int = 0
+    last_query_failures: list[str] = field(default_factory=list)
+    last_relay_discovery_error: str | None = None
 
     @property
     def services(self) -> tuple[Any, Any, Any]:
@@ -79,6 +84,48 @@ class NATTraversalRuntime:
             self.last_checked = 0
             self.last_check_error = "AUTONAT_NEEDS_TWO_DISTINCT_CONNECTED_PEERS"
             return self.autonat.get_status()
+        query_server = getattr(self.autonat, "query_server", None)
+        update_status = getattr(self.autonat, "update_status", None)
+        if callable(query_server) and callable(update_status):
+            # py-libp2p's check_reachability queries servers sequentially. Its
+            # per-server default timeout is 30s, so a bounded 8-peer probe
+            # would otherwise exceed the entire CI/runtime discovery cycle.
+            # Query independently connected peers concurrently and count only
+            # actual AutoNAT responses; unsupported/unreachable peers are not
+            # treated as a negative reachability verdict.
+            responded: list[Any] = []
+
+            async def query(peer_id: Any) -> None:
+                try:
+                    await query_server(peer_id, timeout=AUTONAT_QUERY_TIMEOUT_SECONDS)
+                    responded.append(peer_id)
+                except Exception as exc:
+                    self.last_query_failures.append(
+                        f"{str(peer_id)}:{type(exc).__name__}"[:160]
+                    )
+                    results = getattr(self.autonat, "dial_results", None)
+                    if isinstance(results, dict):
+                        results.pop(peer_id, None)
+
+            try:
+                with trio.fail_after(AUTONAT_CHECK_TIMEOUT_SECONDS):
+                    async with trio.open_nursery() as nursery:
+                        for peer_id in unique:
+                            nursery.start_soon(query, peer_id)
+                update_status()
+                self.last_checked = len(responded)
+                self.last_check_error = (
+                    f"AUTONAT_PARTIAL_QUERY_FAILURES:{len(self.last_query_failures)}"
+                    if self.last_query_failures else None
+                )
+                return self.autonat.get_status()
+            except Exception as exc:
+                self.last_checked = len(responded)
+                self.last_check_error = f"{type(exc).__name__}:{exc}"[:160]
+                return self.autonat.get_status()
+
+        # Compatibility path for small test doubles and alternate AutoNAT
+        # implementations exposing only the aggregate API.
         try:
             with trio.fail_after(AUTONAT_CHECK_TIMEOUT_SECONDS):
                 status = await self.autonat.check_reachability(unique)
@@ -142,10 +189,13 @@ class NATTraversalRuntime:
             "enabled": True,
             "autonat_status": status_name,
             "autonat_servers_queried_this_cycle": self.last_checked,
+            "autonat_servers_attempted_this_cycle": self.last_attempted,
+            "autonat_query_failures": self.last_query_failures,
             "autonat_minimum_distinct_peer_ids": MIN_AUTONAT_SERVERS_PER_CHECK,
             "autonat_maximum_servers_per_cycle": self.last_maximum_servers_per_cycle,
             "autonat_error": self.last_check_error,
             "relay_discovery_enabled": True,
+            "relay_discovery_error": self.last_relay_discovery_error,
             "relay_candidates_known": relay_count,
             "relay_peer_ids": relay_peer_ids if relay_count else [],
             "relay_multiaddrs": relay_multiaddrs if relay_count else {},
@@ -198,7 +248,14 @@ def configure_nat_traversal(host: Any, *, allow_hop: bool = False) -> NATTravers
     # Discovery alone is insufficient for inbound reachability: reserve a
     # relay slot and keep it refreshed so the peer can advertise a circuit
     # address to remote dialers. This is a client action and does not enable HOP.
-    discovery = RelayDiscovery(host, auto_reserve=True)
+    discovery = RelayDiscovery(
+        host,
+        auto_reserve=True,
+        discovery_interval=60,
+        max_relays=8,
+        stream_timeout=5,
+        peer_protocol_timeout=2,
+    )
     relay_transport.discovery = discovery
     network = host.get_network()
     transport_manager = getattr(network, "transport_manager", None)
