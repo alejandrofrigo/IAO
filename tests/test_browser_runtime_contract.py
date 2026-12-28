@@ -35,3 +35,20 @@ def test_pages_and_browser_ci_build_the_same_runtime():
     assert "node tools/build_browser_runtime.mjs" in pages
     assert "@huggingface/transformers@3.8.1" in browser
     assert "node tools/build_browser_runtime.mjs" in browser
+
+
+
+def test_model_manifest_pins_an_immutable_q8_artifact_revision():
+    import json
+
+    manifest = json.loads((ROOT / "web" / "iaogpt-model-manifest.json").read_text(encoding="utf-8"))
+    chat = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
+    assert manifest["schema"] == "IAOGPT_MODEL_ARTIFACT_MANIFEST_V1"
+    assert manifest["model"]["id"] == "onnx-community/Qwen2.5-0.5B-Instruct"
+    assert len(manifest["model"]["revision"]) == 40
+    artifact = next(item for item in manifest["artifacts"] if item["path"] == "onnx/model_quantized.onnx")
+    assert len(artifact["sha256"]) == 64
+    assert "revision:modelManifest.model.revision" in chat
+    assert "IAOGPT_MODEL_MANIFEST_INVALID" in chat
+    assert '"./iaogpt-model-manifest.json"' in worker
