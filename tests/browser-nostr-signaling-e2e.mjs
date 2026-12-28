@@ -8,7 +8,7 @@ const nostr = fs.readFileSync("web/nostr-signaling.js");
 const nostrBundle = fs.readFileSync("web/nostr-tools.bundle.js");
 const html = "<!doctype html><html><head><meta charset='utf-8'></head><body><script src='/nostr-tools.bundle.js'></script><script src='/nostr-signaling.js'></script><script src='/hostless-federation.js'></script></body></html>";
 const server = http.createServer((request, response) => {
-  const path = new URL(request.url, "http://localhost").pathname;
+  const path = new URL(request.url, "http://127.0.0.1").pathname;
   response.writeHead(200, { "content-type": path.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8", "cache-control": "no-store" });
   if (path === "/nostr-tools.bundle.js") response.end(nostrBundle);
   else if (path === "/nostr-signaling.js") response.end(nostr);
@@ -94,7 +94,7 @@ try {
     peerId:started.peerId,
     remotePeerId,
     nostrRelayCount:started.result.nostrRelayCount,
-    acceptedRelays:started.result.nostrRelayCount,
+    acceptedRelays:started.result.nostrAcceptedRelays,
     globalDiscoveryActive:started.result.globalDiscoveryActive,
     mutualEd25519Authentication:true,
     bilateralBasicConsent:true,
