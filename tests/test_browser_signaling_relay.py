@@ -1,6 +1,13 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
+import time
+
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -14,13 +21,23 @@ def _client() -> TestClient:
     return TestClient(app)
 
 
-def _join(room: str, peer_id: str) -> dict[str, str]:
-    return {
+def _join(room: str, seed: bytes) -> dict[str, str | int]:
+    private_key = Ed25519PrivateKey.from_private_bytes(hashlib.sha256(seed).digest())
+    public_key = base64.b64encode(private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )).decode("ascii")
+    body = {
         "type": "join",
         "room": room,
-        "peerId": peer_id,
+        "peerId": base64.b64encode(hashlib.sha256(public_key.encode("ascii")).digest()).decode("ascii"),
         "protocol": "iaogpt-federation-v1",
+        "publicKey": public_key,
+        "nonce": hashlib.sha256(seed + str(time.time_ns()).encode()).hexdigest(),
+        "issuedAt": int(time.time() * 1000),
     }
+    signature = private_key.sign(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    return {**body, "signature": base64.b64encode(signature).decode("ascii")}
 
 
 def test_browser_signaling_relay_is_disabled_by_default(monkeypatch) -> None:
@@ -35,20 +52,22 @@ def test_browser_signaling_relay_forwards_only_targeted_webrtc_envelopes(monkeyp
     monkeypatch.setenv("IAO_BROWSER_SIGNALING_RELAY_ENABLED", "true")
     monkeypatch.setenv("IAO_CORS_ORIGINS", "https://alejandrofrigo.github.io")
     room = "test-room"
-    peer_a = "peer-a-01234567890123456789"
-    peer_b = "peer-b-01234567890123456789"
+    join_a = _join(room, b"peer-a")
+    join_b = _join(room, b"peer-b")
+    peer_a = str(join_a["peerId"])
+    peer_b = str(join_b["peerId"])
 
     with _client() as client:
         with client.websocket_connect(
             f"/v1/browser-signaling/{room}",
             headers={"origin": "https://alejandrofrigo.github.io"},
         ) as a:
-            a.send_json(_join(room, peer_a))
+            a.send_json(join_a)
             with client.websocket_connect(
                 f"/v1/browser-signaling/{room}",
                 headers={"origin": "https://alejandrofrigo.github.io"},
             ) as b:
-                b.send_json(_join(room, peer_b))
+                b.send_json(join_b)
                 assert a.receive_json() == {
                     "type": "peer_join", "room": room, "peerId": peer_b
                 }
@@ -66,6 +85,33 @@ def test_browser_signaling_relay_forwards_only_targeted_webrtc_envelopes(monkeyp
                 }
                 a.send_json(envelope)
                 assert b.receive_json() == envelope
+
+
+def test_browser_signaling_relay_rejects_forged_peer_id(monkeypatch) -> None:
+    monkeypatch.setenv("IAO_BROWSER_SIGNALING_RELAY_ENABLED", "true")
+    join = _join("test-room", b"peer-a")
+    join["peerId"] = "forged-peer-id-0123456789"
+
+    with _client() as client:
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect("/v1/browser-signaling/test-room") as socket:
+                socket.send_json(join)
+                socket.receive_json()
+
+
+def test_browser_signaling_relay_rejects_replayed_join_nonce(monkeypatch) -> None:
+    monkeypatch.setenv("IAO_BROWSER_SIGNALING_RELAY_ENABLED", "true")
+    join = _join("test-room", b"peer-a")
+
+    with _client() as client:
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect("/v1/browser-signaling/test-room") as socket:
+                socket.send_json(join)
+                socket.close()
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect("/v1/browser-signaling/test-room") as socket:
+                socket.send_json(join)
+                socket.receive_json()
 
 
 def test_browser_signaling_relay_rejects_unapproved_origin(monkeypatch) -> None:
