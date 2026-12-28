@@ -286,6 +286,21 @@
       return record;
     }
 
+    async retransmit(channel) {
+      const entry = [...this.peers.entries()].find(([, connection]) => connection._iaoChannel === channel);
+      if (!entry) return;
+      const peerId = entry[0];
+      for (const row of await this.allOutbox()) {
+        if (row.targetPeerId !== peerId) continue;
+        channel.send(JSON.stringify({
+          type: "data",
+          body: row.body,
+          signature: row.signature,
+          publicKey: row.publicKey
+        }));
+      }
+    }
+
     async sendAdmissionProbe(peerId, channel) {
       if (this.probeSent.has(peerId)) return;
       this.probeSent.add(peerId);
@@ -301,21 +316,19 @@
           issuedAt: Date.now()
         })
       };
+      const signature = await this.sign(body);
+      const publicKey = b64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
       await this.putOutbox({
         id: body.id,
+        targetPeerId: peerId,
         body,
-        signature: await this.sign(body),
-        publicKey: b64(await crypto.subtle.exportKey("raw", this.identity.publicKey)),
+        signature,
+        publicKey,
         state: "PENDING"
       });
       this.pendingProbes.set(body.id, new Set([peerId]));
       if (channel.readyState === "open") {
-        channel.send(JSON.stringify({
-          type: "data",
-          body,
-          signature: await this.sign(body),
-          publicKey: b64(await crypto.subtle.exportKey("raw", this.identity.publicKey))
-        }));
+        channel.send(JSON.stringify({ type: "data", body, signature, publicKey }));
       } else {
         this.onStatus({ state: "ADMISSION_PROBE_QUEUED", peerId, messageId: body.id });
       }
