@@ -28,7 +28,8 @@
     "presence_and_signals_ephemeral": true,
     "peer_admission_requires_existing_ed25519_bilateral_consent": true,
     "direct_webrtc_preferred": true,
-    "manual_offer_answer_fallback": true
+    "manual_offer_answer_fallback": true,
+    "peer_advertised_relay_urls": true
   },
   "discovery_interval_seconds": 20,
   "presence_ttl_seconds": 60,
