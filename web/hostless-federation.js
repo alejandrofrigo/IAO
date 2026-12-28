@@ -17,16 +17,19 @@
   const digest = async bytes => bytesToB64(await crypto.subtle.digest("SHA-256", bytes));
 
   class HostlessFederation {
-    constructor({ signalingUrls = [], roomId, iceServers = [], onMessage = () => {}, onStatus = () => {}, consentRecord = null }) {
+    constructor({ signalingUrls = [], signalingRelays = [], roomId, iceServers = null, onMessage = () => {}, onStatus = () => {}, consentRecord = null }) {
       if (!Array.isArray(signalingUrls) || signalingUrls.some(url => !/^wss:\/\//.test(url))) throw new Error("INVALID_SIGNALING_URLS");
       if (signalingUrls.length && (!roomId || typeof roomId !== "string")) throw new Error("ROOM_ID_REQUIRED");
-      if (!Array.isArray(iceServers)) throw new Error("INVALID_ICE_SERVERS");
+      if (iceServers !== null && !Array.isArray(iceServers)) throw new Error("INVALID_ICE_SERVERS");
       this.urls = [...new Set(signalingUrls)];
-      this.iceServers = iceServers;
+      this.signalingRelays = [...new Set(signalingRelays)];
+      this.iceServers = Array.isArray(iceServers) ? iceServers : [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }, { urls: ["stun:stun.nextcloud.com:443"] }];
       this.room = roomId;
       this.onMessage = onMessage;
       this.onStatus = onStatus;
       this.sockets = [];
+      this.signalingMesh = null;
+      this.room = roomId || "iaogpt-federation-v1";
       this.peers = new Map();
       this.pendingIce = new Map();
       this.seenMemory = new Set();
@@ -50,10 +53,21 @@
       this.peerId = await digest(b64ToBytes(publicKey));
       this.consentRecord = providedConsentRecord || this.consentRecord;
       if (!await this.verifyConsentRecord(this.consentRecord, this.peerId, publicKey)) throw new Error("LOCAL_FEDERATION_CONSENT_INVALID");
+      let meshResult = { relayCount: 0 };
+      if (typeof window.IAOGPTNostrSignalMesh === "function") {
+        this.signalingMesh = new window.IAOGPTNostrSignalMesh({
+          peerId: this.peerId, identityPublicKey: publicKey, identityPrivateKey: this.identity.privateKey, relays: this.signalingRelays,
+          onPeer: peerId => this.onSignal(JSON.stringify({ type: "peer_join", room: this.room, peerId })),
+          onSignal: (from, payload, signalId) => this.onSignal(JSON.stringify({ type: "signal", signalId, room: this.room, from, to: this.peerId, payload })),
+          onStatus: event => this.onStatus(event)
+        });
+        try { meshResult = await this.signalingMesh.start(); }
+        catch (error) { this.onStatus({ state: "NOSTR_SIGNALING_START_FAILED", reason: error?.message || String(error) }); }
+      }
       const relayResults = await Promise.allSettled(this.urls.map(url => this.connectRelay(url)));
-      const relayCount = this.sockets.filter(s => s.readyState === WebSocket.OPEN).length;
-      this.onStatus({ state: relayCount ? "SIGNALING_CONNECTED" : "AWAITING_PEER_INVITATION", peerId: this.peerId, relayCount, relayFailures: relayResults.filter(r => r.status === "rejected").length });
-      return { peerId: this.peerId, relayCount, manualFirstContactAvailable: true };
+      const relayCount = this.sockets.filter(s => s.readyState === WebSocket.OPEN).length + (meshResult.relayCount || 0);
+      this.onStatus({ state: relayCount ? "SIGNALING_CONNECTED" : "AWAITING_PEER_INVITATION", peerId: this.peerId, relayCount, relayFailures: relayResults.filter(r => r.status === "rejected").length, encryptedNostrSignaling: (meshResult.relayCount || 0) > 0 });
+      return { peerId: this.peerId, relayCount, manualFirstContactAvailable: true, automaticDiscovery: (meshResult.relayCount || 0) > 0 };
     }
 
     openDb() {
@@ -128,13 +142,16 @@
       socket.send(JSON.stringify({ type: "join", room: this.room, peerId: this.peerId, protocol: "iaogpt-federation-v1" }));
     }
 
-    broadcastSignal(to, payload) {
+    async broadcastSignal(to, payload) {
       const envelope = JSON.stringify({ type: "signal", signalId: crypto.randomUUID(), room: this.room, from: this.peerId, to, payload });
       let sent = 0;
-      for (const socket of this.sockets) if (socket.readyState === WebSocket.OPEN) {
-        socket.send(envelope); sent++;
+      for (const socket of this.sockets) if (socket.readyState === WebSocket.OPEN) { socket.send(envelope); sent++; }
+      if (this.signalingMesh) {
+        try { sent += await this.signalingMesh.sendSignal(to, payload); }
+        catch (error) { if (!sent) throw error; }
       }
       if (!sent) throw new Error("NO_SIGNALING_RELAY_AVAILABLE");
+      return sent;
     }
 
     async onSignal(raw) {
@@ -165,7 +182,7 @@
         await pc.setRemoteDescription(payload.description);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        this.broadcastSignal(from, { kind: "answer", description: pc.localDescription });
+        await this.broadcastSignal(from, { kind: "answer", description: pc.localDescription });
         await this.flushIce(from);
       } else if (payload.kind === "answer" && pc.signalingState === "have-local-offer") {
         await pc.setRemoteDescription(payload.description);
@@ -186,7 +203,7 @@
       const pc = new RTCPeerConnection({ iceServers: this.iceServers });
       this.peers.set(peerId, pc);
       pc.onicecandidate = event => {
-        if (event.candidate && this.sockets.some(socket => socket.readyState === WebSocket.OPEN)) this.broadcastSignal(peerId, { kind: "ice", candidate: event.candidate });
+        if (event.candidate) this.broadcastSignal(peerId, { kind: "ice", candidate: event.candidate }).catch(error => this.onStatus({ state: "SIGNALING_SEND_FAILED", peerId, reason: error?.message || String(error) }));
       };
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === "closed" || pc.connectionState === "failed") {
@@ -238,7 +255,7 @@
       const pc = this.createPeer(peerId, true);
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      this.broadcastSignal(peerId, { kind: "offer", description: pc.localDescription });
+      await this.broadcastSignal(peerId, { kind: "offer", description: pc.localDescription });
     }
 
     async createPeerCard() {
@@ -436,6 +453,7 @@
     }
     close() {
       this.closed = true;
+      if (this.signalingMesh) this.signalingMesh.close();
       for (const timer of this.reconnectTimers.values()) clearTimeout(timer);
       this.reconnectTimers.clear();
       for (const socket of this.sockets) socket.close();
