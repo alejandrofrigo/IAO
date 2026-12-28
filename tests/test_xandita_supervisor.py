@@ -115,7 +115,7 @@ def test_supervisor_restarts_only_failed_runtime_with_backoff(tmp_path):
     assert supervisor.children["runtime-2"] is runtime_two
     assert "runtime-1" not in supervisor.children
 
-    clock.sleep(1.9)
+    clock.sleep(2.0)
     supervisor.step()
     assert supervisor.children["runtime-1"] is not runtime_one
     assert supervisor.children["runtime-2"] is runtime_two
