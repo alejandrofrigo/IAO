@@ -104,7 +104,7 @@ def _browser_payload(native, browser_key, challenge):
         "version": 1,
         "node_id": peer_id,
         "public_key": public_raw.hex(),
-        "endpoint": "https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html",
+        "endpoint": None,
         "capabilities": ["federation.message"],
         "consent": True,
         "lease_expires_at": now + 86400,
