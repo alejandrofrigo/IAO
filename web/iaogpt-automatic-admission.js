@@ -218,7 +218,7 @@
         issuedAt: nowMs,
         expiresAt: nowMs + 31536000000
       };
-      const consentSignature = b64(await signNative(consent));
+      const consentSignature = await signNative(consent);
       const challengeResponse = await requestJson("/fed/v1/browser/challenge", {
         peer_id: browserPeerId
       });
@@ -248,7 +248,7 @@
       };
       const publication = {
         ...publicationBody,
-        sig: b64(await signNative(publicationBody))
+        sig: await signNative(publicationBody)
       };
       const challengeRequest = { ...challenge };
       const challengeResponseBody = {
@@ -262,7 +262,7 @@
       };
       const signedChallengeResponse = {
         ...challengeResponseBody,
-        sig: b64(await signNative(challengeResponseBody))
+        sig: await signNative(challengeResponseBody)
       };
       const admission = await requestJson("/fed/v1/browser/admission", {
         publication,
@@ -301,7 +301,7 @@
       };
       const messageEnvelope = {
         ...messageEnvelopeBody,
-        sig: b64(await signNative(messageEnvelopeBody))
+        sig: await signNative(messageEnvelopeBody)
       };
       const messageResponse = await requestJson("/fed/v1/browser/message", messageEnvelope);
       const messageReceipt = messageResponse.receipt;
