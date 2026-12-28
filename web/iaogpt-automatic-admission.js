@@ -166,6 +166,14 @@
         );
       };
       channel.onclose = () => {
+        this.localChallenges.delete(peerId);
+        this.remoteHellos.delete(peerId);
+        this.authenticatedPeers.delete(peerId);
+        this.probeSent.delete(peerId);
+        for (const [messageId, pendingPeers] of this.pendingProbes) {
+          pendingPeers.delete(peerId);
+          if (pendingPeers.size === 0) this.pendingProbes.delete(messageId);
+        }
         this.onStatus({ state: "PEER_DISCONNECTED", peerId, queued: true });
         this.scheduleReconnect(peerId);
       };
@@ -196,6 +204,7 @@
           !["device.control", "private.data.read", "remote.task.execute", "storage.contribute", "relay.host"].every(
             capability => consent.deniedCapabilities.includes(capability)
           ) ||
+          !consent.deniedCapabilities.includes("federated.memory.sync") ||
           !Number.isFinite(consent.issuedAt) || !Number.isFinite(consent.expiresAt) ||
           consent.issuedAt > Date.now() + 120000 || consent.expiresAt <= Date.now() ||
           consent.expiresAt > consent.issuedAt + 366 * 86400000) {
