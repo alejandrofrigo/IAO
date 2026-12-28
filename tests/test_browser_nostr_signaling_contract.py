@@ -71,7 +71,7 @@ def test_chat_loads_signaling_before_transport_and_service_worker_caches_it():
     assert "signalingRelays:Array.isArray(bootstrap.signal_relays)" in chat
 
 
-def test_public_relay_probe_is_read_only_and_uses_configured_pool():
+def test_public_relay_probe_is_ephemeral_and_contains_no_user_data():
     source = (ROOT / "tests" / "nostr-public-relay-probe.mjs").read_text(encoding="utf-8")
     assert '"REQ"' in source
     assert '"EOSE"' in source
@@ -79,4 +79,5 @@ def test_public_relay_probe_is_read_only_and_uses_configured_pool():
     assert "published_events: 1" in source
     assert 'from "@noble/curves/secp256k1"' in source
     assert "probe_event_ephemeral: true" in source
+    assert "probe_event_contains_user_data: false" in source
     assert "config.signal_relays.map(probe)" in source
