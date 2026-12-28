@@ -904,7 +904,27 @@ async def federation_browser_admission(request: Request):
             "issued_at": time.time(),
             "lease_expires_at": float(publication["lease_expires_at"]),
         }
-        return _federation_json(201, {"receipt": _sign(node.key, receipt_body)})
+        receipt = _sign(node.key, receipt_body)
+        import sqlite3
+        from omega.audit import canonical_json
+        state_path = _browser_admission_state_path(node)
+        with sqlite3.connect(state_path, timeout=10) as db:
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS browser_peer_admissions ("
+                "peer_id TEXT PRIMARY KEY, consent_payload BLOB NOT NULL, "
+                "consent_signature TEXT NOT NULL, publication_payload BLOB NOT NULL, "
+                "receipt_payload BLOB NOT NULL, admitted_at REAL NOT NULL, lease_expires_at REAL NOT NULL)"
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO browser_peer_admissions("
+                "peer_id,consent_payload,consent_signature,publication_payload,receipt_payload,admitted_at,lease_expires_at"
+                ") VALUES(?,?,?,?,?,?,?)",
+                (peer_id, canonical_json(consent), consent_signature, canonical_json(publication),
+                 canonical_json(receipt), receipt_body["issued_at"], receipt_body["lease_expires_at"]),
+            )
+            db.commit()
+        return _federation_json(201, {"receipt": receipt})
     except Exception:
         return _federation_json(503, {"error": "BROWSER_ADMISSION_UNAVAILABLE"})
 
@@ -932,6 +952,21 @@ async def federation_browser_message(request: Request):
                 or float(peer.get("lease_expires_at", 0)) <= time.time()
                 or "federation.message" not in peer.get("capabilities", [])):
             return _federation_json(403, {"error": "BROWSER_PEER_NOT_ADMITTED"})
+        import json
+        state_path = _browser_admission_state_path(node)
+        with sqlite3.connect(state_path, timeout=10) as db:
+            admission = db.execute(
+                "SELECT consent_payload,consent_signature,lease_expires_at "
+                "FROM browser_peer_admissions WHERE peer_id = ?",
+                (peer_id,),
+            ).fetchone()
+        if not admission or admission[2] <= time.time():
+            return _federation_json(403, {"error": "BROWSER_CONSENT_RECORD_MISSING_OR_EXPIRED"})
+        consent = json.loads(admission[0])
+        if (consent.get("expiresAt", 0) <= time.time() * 1000
+                or consent.get("capabilities") != ["federation.message"]
+                or not _verify(peer["pub"], {**consent, "sig": admission[1]})):
+            return _federation_json(403, {"error": "BROWSER_CONSENT_INVALID_OR_EXPIRED"})
         nonce = body.get("nonce")
         timestamp = body.get("ts")
         if (body.get("v") != 1 or body.get("to") != node.node_id
