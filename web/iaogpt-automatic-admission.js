@@ -16,9 +16,22 @@
   const peerIdFromPublicKey = async value =>
     b64(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
 
+  const stableCanonical = value => {
+    if (Array.isArray(value)) return "[" + value.map(stableCanonical).join(",") + "]";
+    if (value && typeof value === "object") {
+      return "{" + Object.keys(value).sort().map(key =>
+        JSON.stringify(key) + ":" + stableCanonical(value[key])
+      ).join(",") + "}";
+    }
+    return JSON.stringify(value);
+  };
+  const hex = bytes => [...new Uint8Array(bytes)].map(value => value.toString(16).padStart(2, "0")).join("");
+  const unhex = value => Uint8Array.from(value.match(/.{2}/g) || [], item => parseInt(item, 16));
+
   class IAOGPTAutomaticAdmission extends window.IAOGPTHostlessFederation {
     constructor(options = {}) {
       super(options);
+      this.nativeEndpoints = Array.isArray(options.nativeEndpoints) ? [...new Set(options.nativeEndpoints)] : [];
       this.localConsent = null;
       this.localChallenges = new Map();
       this.remoteHellos = new Map();
@@ -48,34 +61,63 @@
 
     async startWithBasicConsent() {
       const configuredRelays = this.urls.slice();
-      // Create identity and consent before joining any discovery room.
+      const configuredNativeEndpoints = this.nativeEndpoints.slice();
+      // Initialize the local identity without joining any discovery room.
       this.urls = [];
       if (!this.db || !this.identity || !this.peerId) await super.start();
       this.urls = configuredRelays;
       if (!this.localConsent) await this.createLocalConsent();
-      // Retry from a clean signaling set; do not accumulate stale sockets.
-      for (const socket of this.sockets) {
-        try { socket.close(); } catch (_) {}
-      }
-      this.sockets = [];
 
-      const uniqueRelays = [...new Set(configuredRelays)];
-      if (uniqueRelays.some(url => !/^wss:\/\//.test(url))) {
-        throw new Error("SIGNALING_RELAY_MUST_USE_WSS");
-      }
-      const origins = uniqueRelays.map(url => new URL(url).origin);
-      if (new Set(origins).size < 2) {
+      // Prefer a directly reachable, operator-consented native IAOGPT node.
+      // This path does not require a browser-to-browser signaling relay.
+      const nativeResults = await Promise.allSettled(configuredNativeEndpoints.map(
+        endpoint => this.connectNativeEndpoint(endpoint)
+      ));
+      const admittedNative = nativeResults.find(item =>
+        item.status === "fulfilled" && item.value && item.value.status === "ADMITTED_SCOPED"
+      );
+      if (admittedNative) {
         const result = {
-          state: "BLOCKED_TWO_RELAY_ORIGINS_REQUIRED",
+          state: "NATIVE_BROWSER_SESSION_ADMITTED",
           peerId: this.peerId,
-          relayCount: 0,
-          requiredDistinctRelayOrigins: 2,
-          configuredRelayOrigins: new Set(origins).size
+          nativePeerId: admittedNative.value.peerId,
+          nativeEndpoint: admittedNative.value.endpoint,
+          scope: "BASIC",
+          persistentNativeRegistry: true,
+          browserPeerPersistent: false,
+          messageReceiptVerified: true
         };
         this.onStatus(result);
         return result;
       }
+      if (configuredNativeEndpoints.length) {
+        this.onStatus({
+          state: "NATIVE_ENDPOINTS_UNAVAILABLE",
+          attempted: configuredNativeEndpoints.length,
+          failures: nativeResults.filter(item => item.status === "rejected").length
+        });
+      }
 
+      // Browser-to-browser signaling needs one reachable WSS relay, not two
+      // unrelated hostnames. The relay never grants membership or trust.
+      for (const socket of this.sockets) {
+        try { socket.close(); } catch (_) {}
+      }
+      this.sockets = [];
+      const uniqueRelays = [...new Set(configuredRelays)];
+      if (uniqueRelays.some(url => !/^wss:\/\//.test(url))) {
+        throw new Error("SIGNALING_RELAY_MUST_USE_WSS");
+      }
+      if (!uniqueRelays.length) {
+        const result = {
+          state: "BLOCKED_NO_NATIVE_ENDPOINT_OR_SIGNALING",
+          peerId: this.peerId,
+          nativeEndpointsConfigured: configuredNativeEndpoints.length,
+          signalingRelaysConfigured: 0
+        };
+        this.onStatus(result);
+        return result;
+      }
       const relayResults = await Promise.allSettled(uniqueRelays.map(async url => {
         const socketStart = this.sockets.length;
         let timer;
@@ -95,22 +137,207 @@
         }
       }));
       const relayCount = this.sockets.filter(socket => socket.readyState === WebSocket.OPEN).length;
-      if (relayCount < 2) {
-        for (const socket of this.sockets) {
-          try { socket.close(); } catch (_) {}
-        }
-      }
       const result = {
-        state: relayCount >= 2 ? "AUTOMATIC_DISCOVERY_ACTIVE" : "BLOCKED_TWO_RELAY_ORIGINS_UNAVAILABLE",
+        state: relayCount >= 1 ? "AUTOMATIC_DISCOVERY_ACTIVE" : "BLOCKED_SIGNALING_RELAYS_UNAVAILABLE",
         peerId: this.peerId,
         relayCount,
-        requiredDistinctRelayOrigins: 2,
+        configuredRelays: uniqueRelays.length,
         failedRelays: relayResults.filter(item => item.status === "rejected").length
       };
       this.onStatus(result);
       return result;
     }
 
+    async connectNativeEndpoint(rawEndpoint) {
+      const endpoint = String(rawEndpoint || "").replace(/\/+$/, "");
+      const parsed = new URL(endpoint);
+      if (parsed.protocol !== "https:" &&
+          !(parsed.protocol === "http:" && ["localhost", "127.0.0.1"].includes(parsed.hostname))) {
+        throw new Error("NATIVE_ENDPOINT_MUST_USE_HTTPS");
+      }
+      if (parsed.pathname !== "" || parsed.search || parsed.hash || parsed.username || parsed.password) {
+        throw new Error("NATIVE_ENDPOINT_MUST_BE_ORIGIN_ONLY");
+      }
+      const requestJson = async (path, body) => {
+        const response = await fetch(endpoint + path, {
+          method: "POST",
+          mode: "cors",
+          credentials: "omit",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        });
+        const value = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(value.error || "NATIVE_HTTP_" + response.status);
+        return value;
+      };
+      const identityResponse = await fetch(endpoint + "/fed/v1/identity", {
+        mode: "cors", credentials: "omit", cache: "no-store"
+      });
+      if (!identityResponse.ok) throw new Error("NATIVE_IDENTITY_HTTP_" + identityResponse.status);
+      const nativeIdentity = await identityResponse.json();
+      if (nativeIdentity.protocol !== "iao-federation" ||
+          typeof nativeIdentity.node_id !== "string" ||
+          typeof nativeIdentity.public_key !== "string") throw new Error("NATIVE_IDENTITY_INVALID");
+      const nativePublicRaw = unhex(nativeIdentity.public_key);
+      if (nativePublicRaw.length !== 32 ||
+          hex((await crypto.subtle.digest("SHA-256", nativePublicRaw))).slice(0, 16) !== nativeIdentity.node_id) {
+        throw new Error("NATIVE_IDENTITY_KEY_MISMATCH");
+      }
+      const nativePublicKey = await crypto.subtle.importKey(
+        "raw", nativePublicRaw, { name: "Ed25519" }, false, ["verify"]
+      );
+      const verifyNative = async envelope => {
+        if (!envelope || typeof envelope.sig !== "string") return false;
+        const unsigned = { ...envelope };
+        delete unsigned.sig;
+        return crypto.subtle.verify(
+          "Ed25519", nativePublicKey, unb64(envelope.sig),
+          encoder.encode(stableCanonical(unsigned))
+        );
+      };
+      const publicRaw = new Uint8Array(await crypto.subtle.exportKey("raw", this.identity.publicKey));
+      const browserPeerId = hex(await crypto.subtle.digest("SHA-256", publicRaw)).slice(0, 16);
+      const publicKeyHex = hex(publicRaw);
+      const nowMs = Date.now();
+      const nowSeconds = nowMs / 1000;
+      const consent = {
+        schema: "IAOGPT_BROWSER_BASIC_CONSENT_V1",
+        peerId: browserPeerId,
+        protocol: "iao-federation",
+        scope: "BASIC",
+        capabilities: ["federation.message"],
+        deniedCapabilities: [
+          "device.control", "private.data.read", "remote.task.execute",
+          "storage.contribute", "relay.host", "federated.memory.sync"
+        ],
+        action: "EXPLICIT_NEW_CHAT_ACTION",
+        issuedAt: nowMs,
+        expiresAt: nowMs + 31536000000
+      };
+      const consentSignature = b64(await this.sign(consent));
+      const challengeResponse = await requestJson("/fed/v1/browser/challenge", {
+        peer_id: browserPeerId
+      });
+      const challenge = challengeResponse.challenge;
+      if (!await verifyNative(challenge) ||
+          challenge.protocol !== "iao-federation" ||
+          challenge.from !== nativeIdentity.node_id ||
+          challenge.to !== browserPeerId ||
+          typeof challenge.nonce !== "string" ||
+          !/^[0-9a-f]{64}$/.test(challenge.nonce) ||
+          !Number.isFinite(challenge.ts) ||
+          Math.abs(nowSeconds - challenge.ts) > 120) {
+        throw new Error("NATIVE_CHALLENGE_SIGNATURE_OR_BINDING_INVALID");
+      }
+      const publicationBody = {
+        protocol: "iao-federation-publication",
+        version: 1,
+        node_id: browserPeerId,
+        public_key: publicKeyHex,
+        endpoint: "https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html",
+        capabilities: ["federation.message"],
+        consent: true,
+        lease_expires_at: nowSeconds + 86400,
+        issued_at: nowSeconds,
+        browser_consent: consent,
+        browser_consent_signature: consentSignature
+      };
+      const publication = {
+        ...publicationBody,
+        sig: b64(await this.sign(publicationBody))
+      };
+      const challengeRequest = { ...challenge };
+      const challengeResponseBody = {
+        v: 1,
+        protocol: "iao-federation",
+        from: browserPeerId,
+        to: nativeIdentity.node_id,
+        nonce: challenge.nonce,
+        request_ts: challenge.ts,
+        ts: Date.now() / 1000
+      };
+      const signedChallengeResponse = {
+        ...challengeResponseBody,
+        sig: b64(await this.sign(challengeResponseBody))
+      };
+      const admission = await requestJson("/fed/v1/browser/admission", {
+        publication,
+        challenge_request: challengeRequest,
+        challenge_response: signedChallengeResponse
+      });
+      const receipt = admission.receipt;
+      if (!await verifyNative(receipt) ||
+          receipt.protocol !== "iao-browser-native-admission-receipt-v1" ||
+          receipt.from !== nativeIdentity.node_id ||
+          receipt.to !== browserPeerId ||
+          receipt.challenge !== challenge.nonce ||
+          receipt.status !== "ADMITTED_SCOPED" ||
+          receipt.peer_class !== "BROWSER_SESSION_PEER" ||
+          receipt.scope !== "BASIC" ||
+          receipt.native_peer_registry_persisted !== true) {
+        throw new Error("NATIVE_ADMISSION_RECEIPT_INVALID");
+      }
+
+      const messageBody = {
+        id: crypto.randomUUID(),
+        kind: "iaogpt.admission.probe",
+        scope: "BASIC",
+        from: browserPeerId,
+        to: nativeIdentity.node_id,
+        issuedAt: Date.now()
+      };
+      const messageEnvelopeBody = {
+        v: 1,
+        from: browserPeerId,
+        to: nativeIdentity.node_id,
+        ts: Date.now() / 1000,
+        nonce: hex(crypto.getRandomValues(new Uint8Array(16))),
+        capability: "federation.message",
+        body: messageBody
+      };
+      const messageEnvelope = {
+        ...messageEnvelopeBody,
+        sig: b64(await this.sign(messageEnvelopeBody))
+      };
+      const messageResponse = await requestJson("/fed/v1/browser/message", messageEnvelope);
+      const messageReceipt = messageResponse.receipt;
+      if (!await verifyNative(messageReceipt) ||
+          messageReceipt.protocol !== "iao-browser-native-message-receipt-v1" ||
+          messageReceipt.from !== nativeIdentity.node_id ||
+          messageReceipt.to !== browserPeerId ||
+          messageReceipt.nonce !== messageEnvelope.nonce ||
+          messageReceipt.message_id !== messageBody.id ||
+          messageReceipt.status !== "DURABLY_STORED") {
+        throw new Error("NATIVE_MESSAGE_RECEIPT_INVALID");
+      }
+      const record = {
+        peerId: nativeIdentity.node_id,
+        localPeerId: browserPeerId,
+        status: "ADMITTED_SCOPED",
+        peerClass: "BROWSER_SESSION_PEER",
+        scope: "BASIC",
+        transport: "https-native-federation-bridge",
+        nativeEndpoint: endpoint,
+        nativeConsentReceipt: receipt,
+        applicationMessageReceipt: messageReceipt,
+        nativeRegistryPersisted: true,
+        browserPersistentNode: false,
+        admittedAt: Date.now()
+      };
+      await this.storeRequest("admissions", "put", record);
+      this.onStatus({
+        state: "NATIVE_BROWSER_SESSION_ADMITTED",
+        peerId: browserPeerId,
+        nativePeerId: nativeIdentity.node_id,
+        endpoint,
+        scope: "BASIC",
+        persistentNativeRegistry: true,
+        browserPeerPersistent: false,
+        messageReceiptVerified: true
+      });
+      return { status: "ADMITTED_SCOPED", peerId: nativeIdentity.node_id, endpoint, record };
+    }
     async createLocalConsent() {
       const issuedAt = Date.now();
       const body = {
