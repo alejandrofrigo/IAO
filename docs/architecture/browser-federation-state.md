@@ -1,5 +1,11 @@
 # Browser federation and replicated state contract
 
+## Signed signaling-room identity
+
+The WSS relay now requires each browser to prove possession of its Ed25519 identity before joining a room. The signed join binds the room, protocol version, peer ID, public key, fresh random nonce and issue time. The relay derives the expected peer ID from the supplied public key, verifies the signature and rejects stale or replayed join nonces.
+
+This is only signaling-room admission: the relay does not grant federation membership, BASIC capabilities or access to application data. The bilateral data-channel handshake, scoped consent and native/browser admission receipts remain separate. The relay's short-lived replay cache is process-local; deployments with multiple relay instances still need connection affinity or a shared replay store before claiming cross-instance replay protection or room continuity. One reachable relay remains sufficient for signaling; additional independently operated relays improve availability, not authority.
+
 ## Current transport module
 
 `web/hostless-federation.js` adds a browser WebRTC DataChannel transport. Two independent browser contexts can use it when the operator supplies **at least one reachable WSS signaling relay** implementing the relay envelope documented below. Additional relays improve availability but are not a protocol requirement. Relays are discovery/signaling only; application payloads are sent over WebRTC and authenticated with Ed25519 signatures.
