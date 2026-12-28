@@ -90,6 +90,14 @@ class NATTraversalRuntime:
         query_server = getattr(self.autonat, "query_server", None)
         update_status = getattr(self.autonat, "update_status", None)
         if callable(query_server) and callable(update_status):
+            # AutoNATService retains verdicts between calls. Clear the previous
+            # cycle and reset its status so disconnected or unsupported peers
+            # cannot keep an old PUBLIC/PRIVATE result alive.
+            dial_results = getattr(self.autonat, "dial_results", None)
+            if isinstance(dial_results, dict):
+                dial_results.clear()
+            current_status = getattr(self.autonat, "status", 0)
+            self.autonat.status = getattr(type(current_status), "UNKNOWN", 0)
             # py-libp2p's check_reachability queries servers sequentially. Its
             # per-server default timeout is 30s, so a bounded 8-peer probe
             # would otherwise exceed the entire CI/runtime discovery cycle.
