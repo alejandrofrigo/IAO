@@ -175,7 +175,7 @@ def test_xandita_transport_peer_id_is_bound_to_application_identity():
         verify_transport_identity_binding,
     )
 
-    transport_key = create_identity_from_seed(b"xandita-transport-seed-00000000")
+    transport_key = create_identity_from_seed(b"xandita-transport-seed-000000000")
     peer_id = str(libp2p.generate_peer_id_from(transport_key))
     transport_public = transport_key.public_key.serialize()
     app_key = Ed25519PrivateKey.generate()
@@ -200,7 +200,7 @@ def test_xandita_signed_runtime_status_covers_transport_binding():
         verify_signed_status,
     )
 
-    transport_key = create_identity_from_seed(b"xandita-status-seed-0000000000")
+    transport_key = create_identity_from_seed(b"xandita-status-seed-000000000000")
     peer_id = str(libp2p.generate_peer_id_from(transport_key))
     app_key = Ed25519PrivateKey.generate()
     binding = create_transport_identity_binding(
