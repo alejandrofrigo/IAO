@@ -75,7 +75,7 @@ def _open_chat_without_model_network(page, web_origin):
 def test_mobile_chat_menu_exposes_new_chat_and_history(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
-        context = browser.new_context(**playwright.devices["Pixel 7"])
+        context = browser.new_context(**playwright.devices["Pixel 7"], reduced_motion="reduce")
         page = context.new_page()
         _open_chat_without_model_network(page, web_origin)
         menu = page.locator("#menu")
@@ -99,7 +99,7 @@ def test_mobile_chat_menu_exposes_new_chat_and_history(web_origin):
 def test_mobile_new_chat_signs_limited_basic_consent_only_after_explicit_action(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
-        context = browser.new_context(**playwright.devices["Pixel 7"])
+        context = browser.new_context(**playwright.devices["Pixel 7"], reduced_motion="reduce")
         page = context.new_page()
         _open_chat_without_model_network(page, web_origin)
 
@@ -151,7 +151,7 @@ def test_mobile_new_chat_signs_limited_basic_consent_only_after_explicit_action(
 def test_mobile_chat_page_does_not_create_identity_without_new_chat_consent(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
-        context = browser.new_context(**playwright.devices["Pixel 7"])
+        context = browser.new_context(**playwright.devices["Pixel 7"], reduced_motion="reduce")
         page = context.new_page()
         _open_chat_without_model_network(page, web_origin)
         page.wait_for_timeout(300)
