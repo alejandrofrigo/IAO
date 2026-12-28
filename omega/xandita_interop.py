@@ -54,11 +54,11 @@ class XanditaAdapter(Protocol):
     supported_protocols: frozenset[str]
 
     def verify_identity(self, identity: XanditaIdentity) -> VerifiedIdentity:
-        """Verify native identity evidence without requiring a libp2p PeerID."""
+        """Cryptographically verify native identity evidence and freshness."""
         ...
 
     def connect(self, profile: XanditaProfile) -> object:
-        """Establish only the transport connection; must not admit or grant scopes."""
+        """Connect using the selected native transport; never admit or grant scopes."""
         ...
 
 
@@ -88,7 +88,6 @@ class AdapterRegistry:
             protocols = sorted(set(profile.protocols) & adapter.supported_protocols)
             for transport in transports:
                 for protocol in protocols:
-                    # Prefer adapters with the broadest native overlap, not a fixed stack.
                     score = len(set(profile.transports) & adapter.supported_transports)
                     score += len(set(profile.protocols) & adapter.supported_protocols)
                     matches.append((AdapterMatch(adapter.adapter_id, transport, protocol, score), adapter))
@@ -104,9 +103,13 @@ class AdapterRegistry:
         for match, adapter in candidates:
             try:
                 verified = adapter.verify_identity(profile.identity)
-                if (verified.scheme != profile.identity.scheme
-                        or verified.subject != profile.identity.subject
-                        or not verified.proof_digest):
+                if (
+                    verified.scheme != profile.identity.scheme
+                    or verified.subject != profile.identity.subject
+                    or verified.public_key != profile.identity.public_key
+                    or not verified.verifier.strip()
+                    or not verified.proof_digest.strip()
+                ):
                     raise ValueError("XANDITA_IDENTITY_PROOF_BINDING_MISMATCH")
                 connection = adapter.connect(profile)
                 return verified, connection, match
