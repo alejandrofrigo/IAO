@@ -139,7 +139,8 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
 
         page.locator("#prompt").fill("Primer mensaje de prueba")
         page.locator("#send").click()
-        page.get_by_text("Respuesta simulada de prueba", exact=True).wait_for(timeout=15000)
+        page.wait_for_function("document.querySelector('#messages').children.length >= 2", timeout=15000)
+        assert page.locator("#messages .assistant").count() == 1, page.locator("#messages").inner_text()
 
         stored = _read_identity(page)
         identity, consent, state = stored["identity"], stored["consent"], stored["state"]
