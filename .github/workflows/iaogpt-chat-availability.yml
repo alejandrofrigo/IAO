@@ -4,6 +4,14 @@ on:
   schedule:
     - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
+  pull_request:
+    paths:
+      - "web/iaogpt-gpt.html"
+      - "web/iaogpt-gpt.js"
+      - "web/iao-sw.js"
+      - "web/manifest.webmanifest"
+      - "scripts/check_iaogpt_chat_availability.py"
+      - ".github/workflows/iaogpt-chat-availability.yml"
   push:
     paths:
       - "web/iaogpt-gpt.html"
@@ -37,6 +45,9 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Run availability probe unit tests
+        run: python -m unittest tests/test_iaogpt_chat_availability.py
 
       - name: Probe public chat and runtime dependencies
         id: probe
