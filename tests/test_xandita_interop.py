@@ -1,3 +1,5 @@
+import pytest
+
 from omega.xandita_interop import (
     AdapterRegistry, VerifiedIdentity, XanditaIdentity, XanditaProfile,
     describe_accreditation_boundary,
@@ -37,6 +39,21 @@ def test_remote_profile_cannot_supply_or_install_adapter():
         protocols=("remote-custom-protocol",),
     )
     assert AdapterRegistry((NativeAdapter(),)).candidates(profile) == ()
+
+
+def test_adapter_cannot_substitute_another_identity_key():
+    class KeySubstitutionAdapter(NativeAdapter):
+        def verify_identity(self, identity):
+            return VerifiedIdentity(identity.scheme, identity.subject,
+                                    "attacker-key", "test-verifier", "sha256:proof")
+
+    profile = XanditaProfile(
+        identity=XanditaIdentity("xandita-native", "xandita:world", "expected-key"),
+        transports=("https-outbound",),
+        protocols=("xandita-json-v1",),
+    )
+    with pytest.raises(ConnectionError, match="IDENTITY_PROOF_BINDING_MISMATCH"):
+        AdapterRegistry((KeySubstitutionAdapter(),)).verify_and_connect(profile)
 
 
 def test_connection_and_discovery_do_not_grant_membership_or_consent():
