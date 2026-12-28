@@ -160,15 +160,114 @@ def _verified_remote(fed_node, node: dict):
     return publication, challenge, proof
 
 
+def _persist_basic_admission_accreditation(
+    fed_node, peer_id: str, publication: dict, challenge: dict, proof: dict,
+    state_dir: Path,
+) -> dict:
+    """Persist BASIC accreditation only after both sides' signed consent and proof verify."""
+    import base64
+    import hashlib
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from omega.audit import canonical_json
+    from omega.federation import _verify, node_id_of
+    from omega.peer_accreditation import evaluate_peer_accreditation
+
+    if not fed_node.verify_publication(publication) or publication.get("consent") is not True:
+        raise ValueError("BASIC_ACCREDITATION_REMOTE_CONSENT_INVALID")
+    remote_public = bytes.fromhex(publication["public_key"])
+    if len(remote_public) != 32 or node_id_of(remote_public) != peer_id:
+        raise ValueError("BASIC_ACCREDITATION_REMOTE_IDENTITY_INVALID")
+    nonce = challenge.get("nonce") if isinstance(challenge, dict) else None
+    if (challenge.get("from") != fed_node.node_id or challenge.get("to") != peer_id
+            or not isinstance(nonce, str) or len(nonce) != 64
+            or proof.get("from") != peer_id or proof.get("to") != fed_node.node_id
+            or proof.get("nonce") != nonce
+            or proof.get("request_ts") != float(challenge.get("ts", -1))
+            or not _verify(remote_public, proof)):
+        raise ValueError("BASIC_ACCREDITATION_REMOTE_CHALLENGE_INVALID")
+
+    peer = getattr(fed_node, "peers", {}).get(peer_id)
+    if not isinstance(peer, dict) or peer.get("revoked") is True:
+        raise ValueError("BASIC_ACCREDITATION_MEMBERSHIP_NOT_PERSISTED")
+    lease_expires_at = peer.get("lease_expires_at")
+    if (not isinstance(lease_expires_at, (int, float)) or isinstance(lease_expires_at, bool)
+            or float(lease_expires_at) <= float(fed_node.clock())):
+        raise ValueError("BASIC_ACCREDITATION_MEMBERSHIP_LEASE_INVALID")
+
+    local_public = fed_node.key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
+    if node_id_of(local_public) != fed_node.node_id:
+        raise ValueError("BASIC_ACCREDITATION_LOCAL_IDENTITY_INVALID")
+    acceptance_body = {
+        "schema": "IAOGPT_BILATERAL_BASIC_ADMISSION_V1",
+        "protocol": "iao-federation",
+        "from": fed_node.node_id,
+        "to": peer_id,
+        "accepted_at": float(fed_node.clock()),
+        "lease_expires_at": float(lease_expires_at),
+        "remote_publication_sha256": hashlib.sha256(canonical_json(publication)).hexdigest(),
+        "remote_challenge_proof_sha256": hashlib.sha256(canonical_json(proof)).hexdigest(),
+        "challenge_nonce_sha256": hashlib.sha256(nonce.encode("ascii")).hexdigest(),
+        "granted_capabilities": sorted(peer.get("granted_capabilities", [])),
+    }
+    local_signature = base64.b64encode(
+        fed_node.key.sign(canonical_json(acceptance_body))
+    ).decode("ascii")
+    Ed25519PublicKey.from_public_bytes(local_public).verify(
+        base64.b64decode(local_signature, validate=True),
+        canonical_json(acceptance_body),
+    )
+    attestation = {
+        "body": acceptance_body,
+        "public_key": local_public.hex(),
+        "signature": local_signature,
+        "remote_publication_signature": publication.get("sig"),
+        "remote_challenge_signature": proof.get("sig"),
+    }
+    accreditation = evaluate_peer_accreditation({
+        "discovered": True,
+        "reachable": True,
+        "transport_authenticated": True,
+        "identity_key_binding_verified": True,
+        "bilateral_consent_signed": True,
+        "nonce_challenge_verified": True,
+        "membership_lease_persisted": True,
+    })
+    if accreditation.get("level") != "BASIC_MEMBER":
+        raise ValueError("BASIC_ACCREDITATION_EVALUATION_FAILED")
+    record = {
+        "peer_id": peer_id,
+        "discovery_status": "DISCOVERED",
+        "transport_status": "BILATERAL_ADMISSION_VERIFIED",
+        "authenticated": True,
+        "member": True,
+        "accreditation": accreditation,
+        "membership_attestation": attestation,
+        "transport_results": [{
+            "transport": "https_or_tor_federation",
+            "endpoint": peer.get("endpoint"),
+            "status": "BILATERAL_ADMISSION_VERIFIED",
+        }],
+    }
+    _persist_transport_accreditation(Path(state_dir), peer_id, record)
+    return record
+
+
 def _auto_admit(fed_node, node: dict, state_dir: Path) -> str:
     """Auto-admit a locally pre-authorized pinned peer, retaining its grant policy."""
     # Reject local privilege escalation before making any outbound request.
     grants = node.get("auto_grants", [])
     clean_grants = fed_node._clean_grants(grants)
     publication, challenge, proof = _verified_remote(fed_node, node)
-    return fed_node.enroll_verified_publication(
+    accepted_id = fed_node.enroll_verified_publication(
         publication, challenge, proof, granted_capabilities=clean_grants,
     )
+    _persist_basic_admission_accreditation(
+        fed_node, accepted_id, publication, challenge, proof, state_dir,
+    )
+    return accepted_id
 
 
 def _candidate_cursor_key(candidate: dict) -> str:
@@ -510,6 +609,9 @@ def run_cycle(fed_node, state_dir: Path) -> dict:
                 # capabilities. No operator pin or human approval is required.
                 accepted_id = fed_node.auto_enroll_open_publication(
                     publication, challenge, proof,
+                )
+                _persist_basic_admission_accreditation(
+                    fed_node, accepted_id, publication, challenge, proof, Path(state_dir),
                 )
                 discovered_enrolled += 1
                 _record(
