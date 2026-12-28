@@ -52,6 +52,7 @@ for (let i = 0; i < 2; i++) {
 const urls = servers.map(server => `wss://127.0.0.1:${server.address().port}`);
 const browser = await chromium.launch({ headless: true, args: ["--ignore-certificate-errors", "--disable-features=WebRtcHideLocalIpsWithMdns"] });
 const contexts = [await browser.newContext(), await browser.newContext()];
+const extraContexts = [];
 const peers = [];
 const logs = [[], []];
 const evidenceDir = "artifacts/browser-ab";
@@ -169,6 +170,88 @@ try {
     mutualSignedHandshake: true, signedMessageDelivered: true
   }, null, 2));
   await Promise.all(offlinePeers.map(peer => peer.page.close()));
+  // Automatic BASIC admission: the two browser peers must each sign local
+  // consent, verify the other's signed consent, exchange nonce-bound ACKs,
+  // persist ADMITTED_SCOPED, and complete a signed application-message receipt.
+  const admissionContexts = [await browser.newContext(), await browser.newContext()];
+  extraContexts.push(...admissionContexts);
+  const admissionPeers = [];
+  const admissionRoom = "basic-admission-" + crypto.randomUUID();
+  for (let i = 0; i < 2; i++) {
+    const page = await admissionContexts[i].newPage();
+    await page.goto("https://127.0.0.1:" + servers[0].address().port);
+    await page.evaluate(() => { window.__admissionEvents = []; });
+    await page.addScriptTag({ path: "web/hostless-federation.js" });
+    await page.addScriptTag({ path: "web/iaogpt-automatic-admission.js" });
+    admissionPeers.push({ page, index: i });
+  }
+  const admissionStarts = await Promise.all(admissionPeers.map(peer => peer.page.evaluate(
+    async ({ urls, room }) => {
+      const node = new window.IAOGPTAutomaticAdmission({
+        signalingUrls: urls,
+        roomId: room,
+        iceServers: [],
+        onMessage: message => window.__admissionEvents.push({ type: "message", message }),
+        onStatus: status => window.__admissionEvents.push({ type: "status", status })
+      });
+      window.__admissionNode = node;
+      return node.startWithBasicConsent();
+    },
+    { urls, room: admissionRoom }
+  )));
+  if (admissionStarts.some(result => result.state !== "AUTOMATIC_DISCOVERY_ACTIVE" || result.relayCount !== 2)) {
+    throw new Error("AUTOMATIC_ADMISSION_DISCOVERY_NOT_ACTIVE:" + JSON.stringify(admissionStarts));
+  }
+  const waitAdmission = async (predicate, label, timeout = 25000) => {
+    const start = Date.now();
+    while (Date.now() - start < timeout) {
+      const events = await Promise.all(admissionPeers.map(peer => peer.page.evaluate(() => window.__admissionEvents)));
+      if (predicate(events)) return events;
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+    throw new Error("TIMEOUT_AUTOMATIC_ADMISSION_" + label + ":" +
+      JSON.stringify(await Promise.all(admissionPeers.map(peer => peer.page.evaluate(() => window.__admissionEvents)))));
+  };
+  await waitAdmission(events => events.every(list =>
+    list.some(event => event.type === "status" && event.status.state === "ADMITTED_SCOPED")
+  ), "BILATERAL_BASIC_ADMISSION");
+  const admittedRecords = await Promise.all(admissionPeers.map((peer, index) =>
+    peer.page.evaluate(remoteIndex => {
+      const remoteId = [...window.__admissionNode.authenticatedPeers][0] || null;
+      const record = remoteId ? window.__admissionNode.admissionResults.get(remoteId) : null;
+      return {
+        localPeerId: window.__admissionNode.peerId,
+        remotePeerId: remoteId,
+        authenticated: Boolean(remoteId && window.__admissionNode.authenticatedPeers.has(remoteId)),
+        status: record && record.status,
+        scope: record && record.scope
+      };
+    }, 1 - index)
+  ));
+  if (admittedRecords.some(record => !record.authenticated || record.status !== "ADMITTED_SCOPED" || record.scope !== "BASIC")) {
+    throw new Error("AUTOMATIC_ADMISSION_NOT_PERSISTED:" + JSON.stringify(admittedRecords));
+  }
+  await waitAdmission(events => events.every(list =>
+    list.some(event => event.type === "status" && event.status.state === "SIGNED_MESSAGE_RECEIPT_VERIFIED")
+  ), "SIGNED_APPLICATION_RECEIPT");
+  const admissionLogs = await Promise.all(admissionPeers.map(peer =>
+    peer.page.evaluate(() => window.__admissionEvents)
+  ));
+  fs.writeFileSync(`${evidenceDir}/automatic-admission-peer-A.json`, JSON.stringify(admissionLogs[0], null, 2));
+  fs.writeFileSync(`${evidenceDir}/automatic-admission-peer-B.json`, JSON.stringify(admissionLogs[1], null, 2));
+  fs.writeFileSync(`${evidenceDir}/automatic-admission-summary.json`, JSON.stringify({
+    result: "PASS",
+    environment: "two isolated Chromium contexts with two loopback WSS relays",
+    admission: "ADMITTED_SCOPED",
+    scope: "BASIC",
+    mutualSignedConsent: true,
+    nonceBoundBilateralAcknowledgements: true,
+    localAdmissionRecordsPersisted: true,
+    signedApplicationMessageReceipt: true,
+    peerA: admittedRecords[0].localPeerId,
+    peerB: admittedRecords[1].localPeerId
+  }, null, 2));
+  await Promise.all(admissionContexts.map(context => context.close()));
   console.log("IAOGPT_BROWSER_AB_E2E_PASS");
 } catch (error) {
   fs.mkdirSync(evidenceDir, { recursive: true });
@@ -179,7 +262,7 @@ try {
   fs.writeFileSync(`${evidenceDir}/failure.txt`, String(error?.stack || error));
   throw error;
 } finally {
-  await Promise.all(contexts.map(context => context.close()));
+  await Promise.all([...contexts, ...extraContexts].map(context => context.close()));
   await browser.close();
   for (const relay of relays) {
     for (const socket of relay.clients) socket.close();

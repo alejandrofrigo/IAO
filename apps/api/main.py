@@ -20,6 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from omega.service import ApiError
 from omega.replica_server import create_replica_router
 from omega.agent_bridge import router as agent_bridge_router
+from omega.browser_signaling_relay import router as browser_signaling_relay_router
 
 _internet_pulse = None
 _autonomous_kernel = None
@@ -76,6 +77,7 @@ async def _runtime_lifespan(_app):
 app = FastAPI(title="IAO API", version="11.2.0", lifespan=_runtime_lifespan)
 app.include_router(create_replica_router())
 app.include_router(agent_bridge_router)
+app.include_router(browser_signaling_relay_router)
 _service = None
 _device_authority = None
 _federation_node = None
@@ -725,6 +727,333 @@ def federation_revoke_peer(peer_id: str, request: Request):
         return _federation_json(exc.status, {"error": exc.code})
     except Exception:
         return _federation_json(503, {"error": "FEDERATION_REVOCATION_UNAVAILABLE"})
+
+
+def _browser_admission_state_path(node) -> Path:
+    if node.peer_store_path is not None:
+        return Path(node.peer_store_path).with_name("browser-admission-state.sqlite3")
+    return Path(os.environ.get("IAO_STATE_DIR", ".state")) / "federation" / "browser-admission-state.sqlite3"
+
+
+def _browser_admission_allowed(request: Request) -> bool:
+    if os.environ.get("IAO_FEDERATION_BROWSER_AUTO_ADMISSION", "").strip().lower() != "true":
+        return False
+    origin = request.headers.get("origin", "").strip().rstrip("/")
+    return bool(origin and origin in _allowed_origins)
+
+
+def _browser_peer_id(public_key: bytes) -> str:
+    import hashlib
+    return hashlib.sha256(public_key).hexdigest()[:16]
+
+
+@app.post("/fed/v1/browser/challenge")
+async def federation_browser_challenge(request: Request):
+    """Issue a one-time native-node challenge to a browser BASIC candidate."""
+    if not _browser_admission_allowed(request):
+        return _federation_json(404, {"error": "BROWSER_ADMISSION_NOT_OFFERED"})
+    try:
+        raw, error = await _federation_body(request)
+        if error is not None:
+            return error
+        import json
+        try:
+            body = json.loads(raw)
+        except (TypeError, ValueError, UnicodeDecodeError):
+            return _federation_json(400, {"error": "INVALID_BROWSER_CHALLENGE"})
+        if not isinstance(body, dict):
+            return _federation_json(400, {"error": "INVALID_BROWSER_CHALLENGE"})
+        peer_id = body.get("peer_id")
+        if (not isinstance(peer_id, str) or len(peer_id) != 16
+                or any(char not in "0123456789abcdef" for char in peer_id)):
+            return _federation_json(400, {"error": "INVALID_BROWSER_PEER_ID"})
+        node = _get_federation_node()
+        import secrets
+        from omega.federation import _sign
+        challenge = {
+            "v": 1,
+            "protocol": "iao-federation",
+            "from": node.node_id,
+            "to": peer_id,
+            "nonce": secrets.token_hex(32),
+            "ts": time.time(),
+        }
+        signed = _sign(node.key, challenge)
+        import sqlite3
+        now = time.time()
+        state_path = _browser_admission_state_path(node)
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(state_path, timeout=10) as db:
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS browser_challenges ("
+                "nonce TEXT PRIMARY KEY, peer_id TEXT NOT NULL, expires_at REAL NOT NULL)"
+            )
+            db.execute("DELETE FROM browser_challenges WHERE expires_at <= ?", (now,))
+            db.execute(
+                "INSERT INTO browser_challenges(nonce,peer_id,expires_at) VALUES(?,?,?)",
+                (challenge["nonce"], peer_id, now + 120),
+            )
+            db.commit()
+        return _federation_json(200, {"challenge": signed, "identity": node.identity_document()})
+    except Exception:
+        return _federation_json(503, {"error": "BROWSER_CHALLENGE_UNAVAILABLE"})
+
+
+@app.post("/fed/v1/browser/admission")
+async def federation_browser_admission(request: Request):
+    """Persist a least-privilege browser-session peer after signed bilateral proof."""
+    if not _browser_admission_allowed(request):
+        return _federation_json(404, {"error": "BROWSER_ADMISSION_NOT_OFFERED"})
+    try:
+        raw, error = await _federation_body(request)
+        if error is not None:
+            return error
+        import json
+        try:
+            body = json.loads(raw)
+        except (TypeError, ValueError, UnicodeDecodeError):
+            return _federation_json(400, {"error": "INVALID_BROWSER_ADMISSION"})
+        if not isinstance(body, dict):
+            return _federation_json(400, {"error": "INVALID_BROWSER_ADMISSION"})
+        publication = body.get("publication")
+        challenge_request = body.get("challenge_request")
+        challenge_response = body.get("challenge_response")
+        if not all(isinstance(item, dict) for item in (publication, challenge_request, challenge_response)):
+            return _federation_json(400, {"error": "INVALID_BROWSER_ADMISSION_PROOF"})
+        node = _get_federation_node()
+        from omega.federation import _verify, _sign
+        import re
+
+        if not node.verify_publication(publication):
+            return _federation_json(400, {"error": "INVALID_BROWSER_PUBLICATION_SIGNATURE"})
+        try:
+            public_key = bytes.fromhex(publication["public_key"])
+            peer_id = publication["node_id"]
+            consent = publication["browser_consent"]
+            consent_signature = publication["browser_consent_signature"]
+        except (KeyError, TypeError, ValueError):
+            return _federation_json(400, {"error": "INVALID_BROWSER_CONSENT"})
+        if (_browser_peer_id(public_key) != peer_id
+                or publication.get("consent") is not True
+                or publication.get("capabilities") != ["federation.message"]
+                or publication.get("endpoint") is not None
+                or not isinstance(consent, dict)
+                or consent.get("schema") != "IAOGPT_BROWSER_BASIC_CONSENT_V1"
+                or consent.get("peerId") != peer_id
+                or consent.get("protocol") != "iao-federation"
+                or consent.get("scope") != "BASIC"
+                or consent.get("action") != "EXPLICIT_NEW_CHAT_ACTION"
+                or consent.get("capabilities") != ["federation.message"]
+                or not isinstance(consent.get("deniedCapabilities"), list)
+                or not all(cap in consent["deniedCapabilities"] for cap in (
+                    "device.control", "private.data.read", "remote.task.execute",
+                    "storage.contribute", "relay.host", "federated.memory.sync",
+                ))
+                or isinstance(consent.get("issuedAt"), bool)
+                or not isinstance(consent.get("issuedAt"), (int, float))
+                or isinstance(consent.get("expiresAt"), bool)
+                or not isinstance(consent.get("expiresAt"), (int, float))
+                or abs(time.time() * 1000 - consent["issuedAt"]) > 120000
+                or consent["expiresAt"] <= time.time() * 1000
+                or consent["expiresAt"] > consent["issuedAt"] + 366 * 86400000
+                or not isinstance(consent_signature, str)):
+            return _federation_json(400, {"error": "BROWSER_BASIC_CONSENT_INVALID"})
+        try:
+            consent_envelope = {**consent, "sig": consent_signature}
+            if not _verify(public_key, consent_envelope):
+                return _federation_json(400, {"error": "BROWSER_BASIC_CONSENT_SIGNATURE_INVALID"})
+        except Exception:
+            return _federation_json(400, {"error": "BROWSER_BASIC_CONSENT_SIGNATURE_INVALID"})
+
+        if (not isinstance(challenge_request.get("sig"), str)
+                or not _verify(node.pub, challenge_request)):
+            return _federation_json(400, {"error": "NATIVE_CHALLENGE_SIGNATURE_INVALID"})
+        challenge = {key: value for key, value in challenge_request.items() if key != "sig"}
+        nonce = challenge.get("nonce")
+        now = time.time()
+        if (challenge.get("v") != 1 or challenge.get("protocol") != "iao-federation"
+                or challenge.get("from") != node.node_id or challenge.get("to") != peer_id
+                or not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{64}", nonce)
+                or isinstance(challenge.get("ts"), bool)
+                or not isinstance(challenge.get("ts"), (int, float))
+                or abs(now - float(challenge["ts"])) > 120):
+            return _federation_json(400, {"error": "NATIVE_CHALLENGE_INVALID"})
+        import sqlite3
+        state_path = _browser_admission_state_path(node)
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(state_path, timeout=10) as db:
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("BEGIN IMMEDIATE")
+            issued = db.execute(
+                "SELECT peer_id, expires_at FROM browser_challenges WHERE nonce = ?",
+                (nonce,),
+            ).fetchone()
+            if not issued or issued[0] != peer_id or issued[1] <= now:
+                db.rollback()
+                return _federation_json(409, {"error": "NATIVE_CHALLENGE_UNKNOWN_OR_REPLAYED"})
+            db.execute("DELETE FROM browser_challenges WHERE nonce = ?", (nonce,))
+            db.commit()
+
+        try:
+            node.auto_enroll_open_publication(
+                publication, challenge, challenge_response, rate_limit_per_min=30,
+            )
+        except ValueError as exc:
+            return _federation_json(400, {"error": str(exc)[:96]})
+        receipt_body = {
+            "protocol": "iao-browser-native-admission-receipt-v1",
+            "from": node.node_id,
+            "to": peer_id,
+            "challenge": nonce,
+            "status": "ADMITTED_SCOPED",
+            "peer_class": "BROWSER_SESSION_PEER",
+            "scope": "BASIC",
+            "capabilities": ["federation.message"],
+            "granted_capabilities": [],
+            "native_peer_registry_persisted": True,
+            "issued_at": time.time(),
+            "lease_expires_at": float(publication["lease_expires_at"]),
+        }
+        receipt = _sign(node.key, receipt_body)
+        from omega.audit import canonical_json
+        state_path = _browser_admission_state_path(node)
+        with sqlite3.connect(state_path, timeout=10) as db:
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS browser_peer_admissions ("
+                "peer_id TEXT PRIMARY KEY, consent_payload BLOB NOT NULL, "
+                "consent_signature TEXT NOT NULL, publication_payload BLOB NOT NULL, "
+                "receipt_payload BLOB NOT NULL, admitted_at REAL NOT NULL, lease_expires_at REAL NOT NULL)"
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO browser_peer_admissions("
+                "peer_id,consent_payload,consent_signature,publication_payload,receipt_payload,admitted_at,lease_expires_at"
+                ") VALUES(?,?,?,?,?,?,?)",
+                (peer_id, canonical_json(consent), consent_signature, canonical_json(publication),
+                 canonical_json(receipt), receipt_body["issued_at"], receipt_body["lease_expires_at"]),
+            )
+            db.commit()
+        return _federation_json(201, {"receipt": receipt})
+    except Exception:
+        return _federation_json(503, {"error": "BROWSER_ADMISSION_UNAVAILABLE"})
+
+
+@app.post("/fed/v1/browser/message")
+async def federation_browser_message(request: Request):
+    """Durably accept a signed BASIC application message from an admitted browser peer."""
+    if not _browser_admission_allowed(request):
+        return _federation_json(404, {"error": "BROWSER_ADMISSION_NOT_OFFERED"})
+    try:
+        raw, error = await _federation_body(request)
+        if error is not None:
+            return error
+        import json
+        try:
+            body = json.loads(raw)
+        except (TypeError, ValueError, UnicodeDecodeError):
+            return _federation_json(400, {"error": "INVALID_BROWSER_MESSAGE"})
+        if not isinstance(body, dict):
+            return _federation_json(400, {"error": "INVALID_BROWSER_MESSAGE"})
+        node = _get_federation_node()
+        from omega.federation import _verify, _sign
+        from omega.audit import canonical_json
+        import sqlite3
+        import re
+
+        peer_id = body.get("from")
+        peer = node.peers.get(peer_id) if isinstance(peer_id, str) else None
+        if (peer is None or peer.get("revoked")
+                or float(peer.get("lease_expires_at", 0)) <= time.time()
+                or "federation.message" not in peer.get("capabilities", [])):
+            return _federation_json(403, {"error": "BROWSER_PEER_NOT_ADMITTED"})
+        state_path = _browser_admission_state_path(node)
+        with sqlite3.connect(state_path, timeout=10) as db:
+            admission = db.execute(
+                "SELECT consent_payload,consent_signature,lease_expires_at "
+                "FROM browser_peer_admissions WHERE peer_id = ?",
+                (peer_id,),
+            ).fetchone()
+        if not admission or admission[2] <= time.time():
+            return _federation_json(403, {"error": "BROWSER_CONSENT_RECORD_MISSING_OR_EXPIRED"})
+        consent = json.loads(admission[0])
+        consent_expiry = consent.get("expiresAt")
+        if (isinstance(consent_expiry, bool)
+                or not isinstance(consent_expiry, (int, float))
+                or consent_expiry <= time.time() * 1000
+                or consent.get("capabilities") != ["federation.message"]
+                or consent.get("peerId") != peer_id
+                or consent.get("scope") != "BASIC"
+                or not _verify(peer["pub"], {**consent, "sig": admission[1]})):
+            return _federation_json(403, {"error": "BROWSER_CONSENT_INVALID_OR_EXPIRED"})
+        nonce = body.get("nonce")
+        timestamp = body.get("ts")
+        if (body.get("v") != 1 or body.get("to") != node.node_id
+                or body.get("capability") != "federation.message"
+                or not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{32}", nonce)
+                or isinstance(timestamp, bool)
+                or not isinstance(timestamp, (int, float))
+                or abs(time.time() - float(timestamp)) > 120
+                or not _verify(peer["pub"], body)):
+            return _federation_json(403, {"error": "BROWSER_MESSAGE_SIGNATURE_INVALID"})
+        message = body.get("body")
+        if (not isinstance(message, dict) or message.get("kind") != "iaogpt.admission.probe"
+                or message.get("scope") != "BASIC"
+                or message.get("to") != node.node_id
+                or message.get("from") != peer_id):
+            return _federation_json(400, {"error": "BROWSER_MESSAGE_SCOPE_INVALID"})
+        if len(canonical_json(body)) > 16384:
+            return _federation_json(413, {"error": "BROWSER_MESSAGE_TOO_LARGE"})
+
+        inbox_path = Path(node.peer_store_path).with_name("browser-session-inbox.sqlite3") if node.peer_store_path else Path(
+            os.environ.get("IAO_STATE_DIR", ".state")
+        ) / "federation" / "browser-session-inbox.sqlite3"
+        inbox_path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(inbox_path, timeout=10) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS browser_messages ("
+                "peer_id TEXT NOT NULL, nonce TEXT NOT NULL, message_id TEXT NOT NULL UNIQUE, "
+                "payload BLOB NOT NULL, signature TEXT NOT NULL, received_at REAL NOT NULL, "
+                "PRIMARY KEY(peer_id, nonce))"
+            )
+            received_now = time.time()
+            recent_count = db.execute(
+                "SELECT COUNT(*) FROM browser_messages WHERE peer_id = ? AND received_at >= ?",
+                (peer_id, received_now - 60),
+            ).fetchone()[0]
+            if recent_count >= 60:
+                return _federation_json(429, {"error": "BROWSER_MESSAGE_RATE_LIMITED"})
+            db.execute(
+                "DELETE FROM browser_messages WHERE received_at < ?",
+                (received_now - 30 * 86400,),
+            )
+            if (not isinstance(message.get("id"), str) or not message["id"]
+                    or len(message["id"]) > 128):
+                return _federation_json(400, {"error": "BROWSER_MESSAGE_ID_INVALID"})
+            try:
+                db.execute(
+                    "INSERT INTO browser_messages(peer_id,nonce,message_id,payload,signature,received_at) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (peer_id, nonce, str(message.get("id", "")), canonical_json(body),
+                     str(body.get("sig", "")), time.time()),
+                )
+            except sqlite3.IntegrityError:
+                return _federation_json(409, {"error": "BROWSER_MESSAGE_REPLAYED"})
+            db.commit()
+        receipt_body = {
+            "protocol": "iao-browser-native-message-receipt-v1",
+            "from": node.node_id,
+            "to": peer_id,
+            "nonce": nonce,
+            "message_id": message.get("id"),
+            "status": "DURABLY_STORED",
+            "stored_at": time.time(),
+        }
+        return _federation_json(201, {"receipt": _sign(node.key, receipt_body)})
+    except Exception:
+        return _federation_json(503, {"error": "BROWSER_MESSAGE_UNAVAILABLE"})
 
 
 @app.get("/fed/v1/identity")

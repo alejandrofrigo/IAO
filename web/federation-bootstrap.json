@@ -1,0 +1,13 @@
+{
+  "schema": "IAOGPT_BROWSER_FEDERATION_BOOTSTRAP_V1",
+  "protocol": "iaogpt-federation-v1",
+  "room_id": "iaogpt-public-v1",
+  "signaling_urls": [],
+  "ice_servers": [],
+  "required_distinct_relay_origins": 1,
+  "active_signaling_relays_verified": 0,
+  "automatic_discovery": true,
+  "consent_required_on_new_chat": true,
+  "note": "No operator-authorized native API endpoint or WSS signaling relay is currently provisioned in this public bootstrap. A directly reachable native endpoint can admit a browser session using signed Ed25519 consent, a one-time native challenge, a persistent native peer registry entry, and a durable signed application-message receipt. Browser-to-browser discovery may use one or more optional WSS relays. Empty endpoints are intentional; do not substitute public third-party relays or claim external admission.",
+  "native_endpoints": []
+}
