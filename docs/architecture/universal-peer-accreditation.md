@@ -50,6 +50,16 @@ candidate states, not exclusion reasons.
 
 Candidate discovery and accreditation are separate dimensions:
 
+- Every lawfully observed endpoint is automatically retained in a passive
+  candidate inventory, even if the device has no UI, cannot sign consent, is
+  headless, intermittently connected, or has an unknown device class.
+- This passive inclusion is an observation record, not active federation
+  membership, identity accreditation, or permission to communicate with or
+  control the device.
+- If a device cannot express consent, an independently verifiable delegated
+  authority (such as its owner, operator, or authorized manufacturer) is
+  required before active participation. If no such authority exists, retain
+  the observation without upgrading its trust or permissions.
 - Discovery asks whether a device or gateway might be interoperable.
 - Reachability asks whether a supported route works now.
 - Authentication asks which cryptographic identity controls the endpoint.
@@ -94,9 +104,20 @@ separate opt-in capabilities. Discovery or a public endpoint is never consent.
 ## Discovery and network adaptation
 
 Expand candidate sources through public DHTs, signed peer records,
-manufacturer/operator-published endpoints, protocol-specific opt-in registries,
-owner-enabled local discovery, and peer referrals. Use bounded, persistent,
-round-robin scheduling with failure isolation.
+manufacturer/operator-published endpoints, protocol-specific registries,
+owner-enabled local discovery, and peer referrals. Retain all endpoints
+encountered through these legitimate sources, including devices that cannot
+give direct approval. Use bounded, persistent, round-robin scheduling with
+failure isolation.
+
+There is no authoritative, exhaustive, real-time directory of every device
+connected to the public Internet. Private networks, NAT/CGNAT, firewalls,
+unpublished endpoints, dynamic addresses, and offline windows make a complete
+worldwide census technically unavailable. "All devices" is therefore the
+inclusion objective for every candidate encountered through legitimate
+discovery sources, not a claim that IAOGPT can enumerate the entire Internet.
+Do not replace this limitation with indiscriminate scanning or presume
+authorization from mere reachability.
 
 For NAT/CGNAT, restricted inbound ports, and intermittent connectivity, use
 outbound dialing, AutoNAT, Circuit Relay v2, DCUtR/hole punching, WebRTC,
