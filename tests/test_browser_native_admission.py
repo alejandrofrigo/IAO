@@ -138,7 +138,7 @@ def _browser_payload(native, browser_key, challenge):
         **response_body,
         "sig": base64.b64encode(browser_key.sign(canonical_json(response_body))).decode(),
     }
-    return peer_id, publication, challenge_body, response
+    return peer_id, publication, response
 
 
 def test_browser_native_admission_and_durable_message_receipt(monkeypatch, tmp_path):
@@ -165,7 +165,7 @@ def test_browser_native_admission_and_durable_message_receipt(monkeypatch, tmp_p
             base64.b64decode(challenge["sig"]), canonical_json(challenge_unsigned)
         )
 
-        peer_id, publication, challenge_body, browser_proof = _browser_payload(
+        peer_id, publication, browser_proof = _browser_payload(
             native, browser_key, challenge
         )
         admission = client.post(
