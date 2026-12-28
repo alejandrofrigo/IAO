@@ -69,6 +69,18 @@ const consentHelper = `window.__makeTestConsent = async () => {
 };`;
 
 try {
+  const consentProbePage = await contexts[0].newPage();
+  await consentProbePage.goto("https://127.0.0.1:" + servers[0].address().port);
+  await consentProbePage.addScriptTag({ path: "web/hostless-federation.js" });
+  const missingConsentRejected = await consentProbePage.evaluate(async () => {
+    const identity = await crypto.subtle.generateKey({name:"Ed25519"}, false, ["sign","verify"]);
+    const node = new window.IAOGPTHostlessFederation({});
+    try { await node.start(identity); return false; }
+    catch (error) { return error.message === "LOCAL_FEDERATION_CONSENT_INVALID"; }
+    finally { node.close(); }
+  });
+  await consentProbePage.close();
+  if (!missingConsentRejected) throw new Error("FEDERATION_STARTED_WITHOUT_SIGNED_CONSENT");
   for (let i = 0; i < 2; i++) {
     const page = await contexts[i].newPage();
     page.on("console", msg => logs[i].push({ kind: "console", text: msg.text() }));
@@ -139,7 +151,7 @@ try {
   for (let i = 0; i < 2; i++) logs[i].push({ kind: "events", events: await peers[i].page.evaluate(() => window.__events) });
   fs.mkdirSync(evidenceDir, { recursive: true });
   for (let i = 0; i < 2; i++) fs.writeFileSync(`${evidenceDir}/peer-${i === 0 ? "A" : "B"}.json`, JSON.stringify(logs[i], null, 2));
-  fs.writeFileSync(`${evidenceDir}/summary.json`, JSON.stringify({ result: "PASS", peerA: peers[0].peerId, peerB: peers[1].peerId, handshake: "mutual", reconnect: true, duplicateReplayCount: 2, duplicateCallbackCount: duplicateCount, deliveries: { first: countFirst, second: countSecond } }, null, 2));
+  fs.writeFileSync(`${evidenceDir}/summary.json`, JSON.stringify({ result: "PASS", consentRequired: true, mutualSignedConsent: true, peerA: peers[0].peerId, peerB: peers[1].peerId, handshake: "mutual", reconnect: true, duplicateReplayCount: 2, duplicateCallbackCount: duplicateCount, deliveries: { first: countFirst, second: countSecond } }, null, 2));
   // Relay-free first contact: peers exchange public cards and SDP out of band.
   const offlinePeers = [];
   for (let i = 0; i < 2; i++) {
@@ -182,7 +194,7 @@ try {
   fs.writeFileSync(`${evidenceDir}/relay-free-summary.json`, JSON.stringify({
     result: "PASS", relayCount: 0, peerA: offlinePeers[0].peerId, peerB: offlinePeers[1].peerId,
     outOfBandPeerCardExchange: true, outOfBandOfferAnswerExchange: true,
-    mutualSignedHandshake: true, signedMessageDelivered: true
+    mutualSignedHandshake: true, mutualSignedConsent: true, signedMessageDelivered: true
   }, null, 2));
   await Promise.all(offlinePeers.map(peer => peer.page.close()));
   console.log("IAOGPT_BROWSER_AB_E2E_PASS");
