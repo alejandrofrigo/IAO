@@ -129,7 +129,7 @@ def test_mobile_new_chat_signs_limited_basic_consent_only_after_explicit_action(
 
         verified = page.evaluate("""async () => {
           const db = await new Promise((resolve, reject) => {
-            const request = indexedDB.open('iaogpt-federation-invitation-v1', 1);
+            const request = indexedDB.open('iaogpt-federation-v1', 2);
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
           });
