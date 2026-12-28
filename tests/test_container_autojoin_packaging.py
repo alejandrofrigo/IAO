@@ -33,7 +33,7 @@ def test_container_workflow_actions_are_sha_pinned_and_jobs_are_bounded():
     workflow = (
         ROOT / ".github" / "workflows" / "container-build.yml"
     ).read_text(encoding="utf-8")
-    actions = re.findall(r"(?m)^\\s*uses:\\s*([^#\\s]+)@([0-9a-f]{40})\\s*$", workflow)
+    actions = re.findall(r"(?m)^\s*uses:\s*([^#\s]+)@([0-9a-f]{40})\s*$", workflow)
     assert {name for name, _sha in actions} >= {
         "actions/checkout", "actions/setup-python"
     }
