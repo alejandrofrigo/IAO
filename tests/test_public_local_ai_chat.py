@@ -23,7 +23,9 @@ def test_single_chat_uses_local_qwen_model_with_explicit_cpu_wasm_backend():
     assert 'device:"wasm",dtype:modelManifest.model.dtype' in script
     assert 'adapter?.features?.has("shader-f16")' not in script
     assert 'device:"webgpu"' not in script
-    assert 'device:"wasm",dtype:"q8"' in script
+    manifest = (ROOT / "web" / "iaogpt-model-manifest.json").read_text(encoding="utf-8")
+    assert '"dtype": "q8"' in manifest
+    assert '"device": "wasm"' in manifest
     assert "Sigue primero la instrucción concreta del usuario" in script
     assert "devuelve solo esa cadena" in script
     assert "do_sample:false" in script
