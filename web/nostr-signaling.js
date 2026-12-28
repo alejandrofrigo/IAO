@@ -94,7 +94,7 @@
       this.tools = await this.loadTools();
       this.secretKey = this.tools.generateSecretKey();
       this.pubkey = this.tools.getPublicKey(this.secretKey);
-      this.pool = new this.tools.SimplePool();
+      this.pool = new this.tools.SimplePool({ enablePing: true, enableReconnect: true });
       this.subscription = this.pool.subscribeMany(
         this.relays,
         { kinds: [EVENT_KIND], "#t": [this.room], since: Math.floor(Date.now() / 1000) - 10 },
@@ -262,7 +262,7 @@
       this.heartbeat = null;
       this.subscription?.close();
       this.subscription = null;
-      this.pool?.close();
+      this.pool?.close(this.relays);
       this.pool = null;
       this.peersById.clear();
       this.seenEvents.clear();
