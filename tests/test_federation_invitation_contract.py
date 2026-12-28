@@ -19,7 +19,7 @@ def test_single_public_chat_explains_first_send_basic_federation_opt_in():
 
 def test_first_send_is_the_only_action_that_signs_limited_basic_consent():
     assert 'function newChat(){if(busy)return;turns=[];' in CHAT_JS
-    assert 'consent().then(async authorization=>{await startFederation(authorization.identity);firstSendConsentReady=true;return true})' in CHAT_JS
+    assert 'consent().then(async authorization=>{await startFederation(authorization.identity);firstSendConsentReady=true;await sendFederatedMessage(text);return true})' in CHAT_JS
     assert 'consent:"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN"' in CHAT_JS
     assert 'trigger:"FIRST_CHAT_SEND"' in CHAT_JS
     assert 'crypto.subtle.sign("Ed25519"' in CHAT_JS
@@ -71,7 +71,7 @@ def test_first_send_starts_the_federation_transport_with_the_consent_identity():
     transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     assert '<script src="./hostless-federation.js"></script>' in CHAT_HTML
-    assert 'consent().then(async authorization=>{await startFederation(authorization.identity);firstSendConsentReady=true;return true})' in CHAT_JS
+    assert 'consent().then(async authorization=>{await startFederation(authorization.identity);firstSendConsentReady=true;await sendFederatedMessage(text);return true})' in CHAT_JS
     assert 'async function startFederation(identity)' in CHAT_JS
     assert 'new Transport({signalingUrls:[]' in CHAT_JS
     assert 'async start(providedIdentity)' in transport
