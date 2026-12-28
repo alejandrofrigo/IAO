@@ -220,9 +220,21 @@
       if (payload?.type !== "signal" || payload.to !== this.peerId || typeof payload.from !== "string" ||
           !Number.isSafeInteger(payload.expiresAt) || payload.expiresAt <= Date.now() ||
           !payload.iv || !payload.ciphertext) return;
-      const remote = this.peers.get(payload.from);
-      if (!remote || remote.nostrPublicKey !== event.pubkey) return;
+      const binding = payload.binding;
+      if (!binding || !payload.bindingSignature || binding.peerId !== payload.from ||
+          binding.nostrPublicKey !== event.pubkey || binding.expiresAt <= Date.now() ||
+          binding.expiresAt > Date.now() + 90000 ||
+          b64(await digest(unb64(binding.identityPublicKey))) !== payload.from) return;
       try {
+        const identityKey = await crypto.subtle.importKey("raw", unb64(binding.identityPublicKey), { name: "Ed25519" }, false, ["verify"]);
+        if (!await crypto.subtle.verify("Ed25519", identityKey, unb64(payload.bindingSignature), encoder.encode(JSON.stringify(binding)))) return;
+        const remote = {
+          nostrPublicKey: binding.nostrPublicKey,
+          ecdhPublicKey: binding.ecdhPublicKey,
+          identityPublicKey: binding.identityPublicKey,
+          expiresAt: binding.expiresAt
+        };
+        this.peers.set(payload.from, remote);
         const plaintext = await this.decrypt(remote.ecdhPublicKey, payload.iv, payload.ciphertext);
         const signal = JSON.parse(new TextDecoder().decode(plaintext));
         await this.onSignal(payload.from, signal, event.id);
@@ -268,13 +280,23 @@
       const remote = this.peers.get(peerId);
       if (!remote || remote.expiresAt <= Date.now()) throw new Error("NOSTR_REMOTE_PEER_NOT_DISCOVERED");
       const encrypted = await this.encrypt(remote.ecdhPublicKey, payload);
+      const binding = {
+        peerId: this.peerId,
+        identityPublicKey: this.identityPublicKey,
+        ecdhPublicKey: this.ecdhPublicKey,
+        nostrPublicKey: this.nostrPublicKey,
+        expiresAt: Date.now() + 60000
+      };
+      const bindingSignature = b64(await crypto.subtle.sign("Ed25519", this.identityPrivateKey, encoder.encode(JSON.stringify(binding))));
       const content = JSON.stringify({
         type: "signal",
         from: this.peerId,
         to: peerId,
         iv: encrypted.iv,
         ciphertext: encrypted.ciphertext,
-        expiresAt: Date.now() + 30000
+        expiresAt: Date.now() + 30000,
+        binding,
+        bindingSignature
       });
       const event = await this.createEvent(content, [
         ["t", "iao-signal-v1"],
