@@ -44,3 +44,11 @@ def test_nostr_event_candidates_are_discovery_only():
     assert candidates[0]["authorized"] is False
     assert candidates[0]["source"] == "nostr_bridge"
     assert candidates[0]["nostr_event"] == event
+
+
+def test_default_nostr_relays_use_multiple_current_community_endpoints():
+    assert len(nostr_bridge.DEFAULT_RELAYS) >= 3
+    assert all(relay.startswith("wss://") for relay in nostr_bridge.DEFAULT_RELAYS)
+    assert "wss://nos.lol" not in nostr_bridge.DEFAULT_RELAYS
+    assert "wss://relay.primal.net" in nostr_bridge.DEFAULT_RELAYS
+    assert "wss://relay.snort.social" in nostr_bridge.DEFAULT_RELAYS
