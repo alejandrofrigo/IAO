@@ -80,3 +80,11 @@ def test_first_send_starts_the_federation_transport_with_the_consent_identity():
     assert 'await digest(b64ToBytes(card.publicKey))' in transport
     assert '"./hostless-federation.js"' in worker
     assert 'const CACHE = CACHE_PREFIX + "v7"' in worker
+
+
+def test_chat_messages_are_signed_and_queued_for_federation_after_first_send():
+    assert 'async function sendFederatedMessage(content)' in CHAT_JS
+    assert 'federation.send({schema:"IAOGPT_CHAT_MESSAGE_V1",conversationId:active,content,createdAt:Date.now()})' in CHAT_JS
+    assert 'await sendFederatedMessage(text)' in CHAT_JS
+    assert 'if(firstSendConsentReady)federatedSend=sendFederatedMessage(text)' in CHAT_JS
+    assert 'Federación: mensaje firmado y guardado en cola local; esperando peer.' in CHAT_JS
