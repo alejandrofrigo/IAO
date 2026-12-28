@@ -180,6 +180,17 @@ def test_browser_native_admission_and_durable_message_receipt(monkeypatch, tmp_p
         assert admission.status_code == 201
         assert peer_id in native.peers
         assert native.peer_store_path.is_file()
+        assert native.peer_store_path.with_name("browser-admission-state.sqlite3").is_file()
+        replayed_admission = client.post(
+            "/fed/v1/browser/admission",
+            headers={"origin": "https://chat.example"},
+            json={
+                "publication": publication,
+                "challenge_request": challenge,
+                "challenge_response": browser_proof,
+            },
+        )
+        assert replayed_admission.status_code == 409
         receipt = admission.json()["receipt"]
         native.key.public_key().verify(
             base64.b64decode(receipt["sig"]),
