@@ -41,14 +41,17 @@ class NATTraversalRuntime:
     allow_hop: bool
     last_checked: int = 0
     last_check_error: str | None = None
+    last_maximum_servers_per_cycle: int | None = None
 
     @property
     def services(self) -> tuple[Any, Any, Any]:
         """Background services; AutoNAT registers its stream handler on construction."""
         return (self.relay_protocol, self.relay_transport.discovery, self.dcutr)
 
-    async def check_reachability(self, peer_ids: list[Any]) -> int:
-        """Ask every distinct connected PeerID for AutoNAT dial-back verdicts.
+    async def check_reachability(
+        self, peer_ids: list[Any], *, max_servers: int | None = None
+    ) -> int:
+        """Ask distinct connected PeerIDs for AutoNAT dial-back verdicts.
 
         At least two distinct authenticated PeerIDs are required. PeerID uniqueness
         does not prove separate operators or administrative independence; AutoNAT
@@ -56,6 +59,11 @@ class NATTraversalRuntime:
         """
         import trio
 
+        if max_servers is not None and (
+            isinstance(max_servers, bool) or not isinstance(max_servers, int) or max_servers < 1
+        ):
+            raise ValueError("AUTONAT_MAX_SERVERS_INVALID")
+        self.last_maximum_servers_per_cycle = max_servers
         unique: list[Any] = []
         seen: set[str] = set()
         for peer_id in peer_ids:
@@ -64,6 +72,8 @@ class NATTraversalRuntime:
                 continue
             seen.add(key)
             unique.append(peer_id)
+        if max_servers is not None:
+            unique = unique[:max_servers]
         if len(unique) < MIN_AUTONAT_SERVERS_PER_CHECK:
             self.last_checked = 0
             self.last_check_error = "AUTONAT_NEEDS_TWO_DISTINCT_CONNECTED_PEERS"
@@ -119,7 +129,7 @@ class NATTraversalRuntime:
             "autonat_status": status_name,
             "autonat_servers_queried_this_cycle": self.last_checked,
             "autonat_minimum_distinct_peer_ids": MIN_AUTONAT_SERVERS_PER_CHECK,
-            "autonat_maximum_servers_per_cycle": None,
+            "autonat_maximum_servers_per_cycle": self.last_maximum_servers_per_cycle,
             "autonat_error": self.last_check_error,
             "relay_discovery_enabled": True,
             "relay_candidates_known": relay_count,
