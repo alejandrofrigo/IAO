@@ -78,6 +78,7 @@ def test_first_send_starts_the_federation_transport_with_the_consent_identity():
     assert 'await digest(b64ToBytes(msg.publicKey))' in transport
     assert 'this.peerId = await digest(await crypto.subtle.exportKey("raw", this.identity.publicKey))' in transport
     assert 'await digest(b64ToBytes(card.publicKey))' in transport
+    assert 'Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key]))' in transport
     assert '"./hostless-federation.js"' in worker
     assert 'const CACHE = CACHE_PREFIX + "v7"' in worker
 
