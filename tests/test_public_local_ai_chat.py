@@ -53,12 +53,16 @@ def test_chat_supports_mobile_safe_area_and_accessible_navigation():
     assert 'addEventListener("keydown"' in script
     assert 'e.key==="Escape"' in script
     assert 'className="history-empty"' in script
+    assert 'id="peer-pairing"' in page
+    assert 'id="peer-card"' in page
+    assert 'function requirePeerPairing()' in script
+    assert 'FIRST_CHAT_SEND_AND_BASIC_CONSENT_REQUIRED' in script
 
 
 def test_service_worker_cache_update_reloads_the_public_chat_without_losing_draft():
     worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     script = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
-    assert 'const CACHE = CACHE_PREFIX + "v7"' in worker
+    assert 'const CACHE = CACHE_PREFIX + "v8"' in worker
     assert 'addEventListener("controllerchange"' in script
     assert 'iaogpt-sw-refresh-v5' in script
     assert 'iaogpt-sw-pending-draft-v5' in script
