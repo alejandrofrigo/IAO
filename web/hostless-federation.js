@@ -66,8 +66,8 @@
       }
       const relayResults = await Promise.allSettled(this.urls.map(url => this.connectRelay(url)));
       const relayCount = this.sockets.filter(s => s.readyState === WebSocket.OPEN).length + (meshResult.relayCount || 0);
-      this.onStatus({ state: relayCount ? "SIGNALING_CONNECTED" : "AWAITING_PEER_INVITATION", peerId: this.peerId, relayCount, relayFailures: relayResults.filter(r => r.status === "rejected").length, encryptedNostrSignaling: (meshResult.relayCount || 0) > 0 });
-      return { peerId: this.peerId, relayCount, manualFirstContactAvailable: true, automaticDiscovery: (meshResult.relayCount || 0) > 0 };
+      this.onStatus({ state: relayCount ? "SIGNALING_CONNECTED" : "AWAITING_PEER_INVITATION", peerId: this.peerId, relayCount, relayFailures: relayResults.filter(r => r.status === "rejected").length, encryptedNostrSignaling: Boolean(meshResult.automaticDiscovery), presenceAcceptedRelays: meshResult.presenceAcceptedRelays || 0 });
+      return { peerId: this.peerId, relayCount, manualFirstContactAvailable: true, automaticDiscovery: Boolean(meshResult.automaticDiscovery), presenceAcceptedRelays: meshResult.presenceAcceptedRelays || 0 };
     }
 
     openDb() {
