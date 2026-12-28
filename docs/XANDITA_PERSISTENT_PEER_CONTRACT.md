@@ -53,6 +53,15 @@ The runtime must persist, with atomic writes and integrity protection:
 
 Evidence records must include schema/version, Xandita PeerID, verifier identity, event time, nonce or unique event ID, relevant content hash, signature verification result, and the exact stage established. Secrets and private data must never be included.
 
+## Initial implementation now present
+
+- `omega/xandita_runtime.py` creates/loads a dedicated Ed25519 signing key with private filesystem permissions and a separate persistent libp2p transport identity using the repository's existing py-libp2p identity helper.
+- It can run a long-lived libp2p host, optionally bind the configured TCP/QUIC/WebSocket listeners, and publish an atomically written, Ed25519-signed, secret-free runtime status.
+- The status explicitly reports `consent_status=NOT_ESTABLISHED`, `membership_status=NOT_ADMITTED`, and no granted capabilities. The runtime does not register an application admission handler or claim federation membership.
+- `tests/test_xandita_runtime.py` covers signing-key continuity, private file permissions, status signature verification, tamper rejection, and non-admission claims.
+
+This is a first executable runtime foundation, not an end-to-end peer implementation. It does not yet dial independent peers, run DHT/relay maintenance, exchange BASIC application messages, persist consent leases, replicate data, or recover from source loss. The py-libp2p host's live PeerID and real process uptime still require execution evidence from a persistent authorized environment.
+
 ## Required implementation work
 
 1. Select and pin a compatible libp2p implementation and document its actual identity/PeerID derivation.
