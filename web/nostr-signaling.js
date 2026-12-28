@@ -174,9 +174,13 @@
 
     async receiveEvent(event) {
       if (this.closed || !event || event.kind !== EVENT_KIND ||
-          typeof event.id !== "string" || this.seenEvents.has(event.id) ||
-          !this.tools.verifyEvent(event)) return;
-      if (!Array.isArray(event.tags) || !event.tags.some(tag => tag[0] === "t" && tag[1] === this.room)) return;
+          typeof event.id !== "string" || typeof event.content !== "string" ||
+          event.content.length > 512 * 1024 ||
+          !Number.isSafeInteger(event.created_at) ||
+          Math.abs(Date.now() / 1000 - event.created_at) > 120 ||
+          this.seenEvents.has(event.id) || !this.tools.verifyEvent(event)) return;
+      if (!Array.isArray(event.tags) ||
+          !event.tags.some(tag => Array.isArray(tag) && tag[0] === "t" && tag[1] === this.room)) return;
       this.seenEvents.add(event.id);
       if (this.seenEvents.size > 2000) this.seenEvents.delete(this.seenEvents.values().next().value);
       let message;
@@ -185,7 +189,9 @@
         await this.receiveAnnouncement(event, message);
         return;
       }
-      if (message?.type !== "signal" || typeof message.to !== "string" || message.to !== this.peerId) return;
+      if (message?.type !== "signal" || typeof message.to !== "string" || message.to !== this.peerId ||
+          typeof message.content !== "string" || message.content.length > 256 * 1024 ||
+          !event.tags.some(tag => Array.isArray(tag) && tag[0] === "p" && tag[1] === this.pubkey)) return;
       const remote = [...this.peersById.values()].find(peer => peer.nostrPubkey === event.pubkey);
       if (!remote || remote.expiresAt <= Date.now()) return;
       const key = this.tools.nip44.v2.utils.getConversationKey(this.secretKey, event.pubkey);
@@ -203,7 +209,9 @@
       if (!body || body.schema !== ANNOUNCEMENT_SCHEMA ||
           body.protocol !== "iaogpt-federation-v1" ||
           typeof body.peerId !== "string" || body.peerId === this.peerId ||
-          typeof body.publicKey !== "string" || body.nostrPubkey !== event.pubkey ||
+          typeof body.publicKey !== "string" || body.publicKey.length > 128 ||
+          typeof body.nostrPubkey !== "string" || !/^[0-9a-f]{64}$/.test(body.nostrPubkey) ||
+          body.nostrPubkey !== event.pubkey || !/^[A-Za-z0-9_-]{20,120}$/.test(body.peerId) ||
           !Number.isSafeInteger(body.issuedAt) || !Number.isSafeInteger(body.expiresAt) ||
           body.issuedAt > now + 60000 || body.expiresAt <= now ||
           body.expiresAt - body.issuedAt > 120000) return;
@@ -237,6 +245,7 @@
         tags: [["t", this.room], ["p", peer.nostrPubkey]],
         content: JSON.stringify({ type: "signal", to: peerId, content })
       }, this.secretKey);
+      if (event.content.length > 256 * 1024) throw new Error("NOSTR_SIGNAL_TOO_LARGE");
       const results = await Promise.allSettled(this.pool.publish(this.relays, event));
       return results.some(result => result.status === "fulfilled");
     }
