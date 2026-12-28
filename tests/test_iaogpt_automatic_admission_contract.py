@@ -21,28 +21,43 @@ def test_new_chat_starts_automatic_admission_and_retries_blocked_discovery() -> 
     assert "startAutomaticAdmission()" in source
     assert "scheduleAdmissionRetry()" in source
     assert 'fetch("./federation-bootstrap.json"' in source
-    assert "CONSENT_SIGNED_CANDIDATE" not in source
+    assert "nativeEndpoints:Array.isArray(config.native_endpoints)" in source
+    assert "NATIVE_BROWSER_SESSION_ADMITTED" in source
 
 
-def test_browser_admission_requires_mutual_signed_basic_consent_and_nonce_ack() -> None:
+def test_browser_native_bridge_uses_signed_challenge_consent_and_durable_receipt() -> None:
     source = (ROOT / "web" / "iaogpt-automatic-admission.js").read_text(encoding="utf-8")
     assert 'schema: "IAOGPT_BROWSER_BASIC_CONSENT_V1"' in source
     assert 'action: "EXPLICIT_NEW_CHAT_ACTION"' in source
-    assert "REMOTE_BASIC_CONSENT_INVALID" in source
-    assert "REMOTE_BASIC_CONSENT_SIGNATURE_INVALID" in source
-    assert "BILATERAL_ADMISSION_ACK_BINDING_INVALID" in source
-    assert "BILATERAL_ADMISSION_ACK_SIGNATURE_INVALID" in source
+    assert '"/fed/v1/browser/challenge"' in source
+    assert '"/fed/v1/browser/admission"' in source
+    assert '"/fed/v1/browser/message"' in source
+    assert "NATIVE_CHALLENGE_SIGNATURE_OR_BINDING_INVALID" in source
+    assert "NATIVE_ADMISSION_RECEIPT_INVALID" in source
+    assert "NATIVE_MESSAGE_RECEIPT_INVALID" in source
     assert 'status: "ADMITTED_SCOPED"' in source
-    assert 'this.storeRequest("admissions", "put", record)' in source
-    assert "SIGNED_MESSAGE_RECEIPT_VERIFIED" in source
+    assert 'transport: "https-native-federation-bridge"' in source
+    assert 'nativeRegistryPersisted: true' in source
+    assert 'browserPersistentNode: false' in source
 
 
-def test_automatic_discovery_fails_closed_without_two_distinct_wss_origins() -> None:
+def test_browser_to_browser_discovery_needs_only_one_optional_wss_relay() -> None:
     config = json.loads((ROOT / "web" / "federation-bootstrap.json").read_text(encoding="utf-8"))
     source = (ROOT / "web" / "iaogpt-automatic-admission.js").read_text(encoding="utf-8")
     assert config["signaling_urls"] == []
+    assert config["native_endpoints"] == []
     assert config["active_signaling_relays_verified"] == 0
-    assert "BLOCKED_TWO_RELAY_ORIGINS_REQUIRED" in source
-    assert "BLOCKED_TWO_RELAY_ORIGINS_UNAVAILABLE" in source
+    assert 'state: "BLOCKED_NO_NATIVE_ENDPOINT_OR_SIGNALING"' in source
+    assert 'state: relayCount >= 1 ? "AUTOMATIC_DISCOVERY_ACTIVE"' in source
     assert "SIGNALING_RELAY_MUST_USE_WSS" in source
-    assert "new URL(url).origin" in source
+
+
+def test_native_admission_api_is_opt_in_and_checks_origin_and_ed25519_proofs() -> None:
+    source = (ROOT / "apps" / "api" / "main.py").read_text(encoding="utf-8")
+    assert 'IAO_FEDERATION_BROWSER_AUTO_ADMISSION' in source
+    assert 'request.headers.get("origin"' in source
+    assert 'node.auto_enroll_open_publication(' in source
+    assert 'NATIVE_CHALLENGE_SIGNATURE_INVALID' in source
+    assert 'BROWSER_BASIC_CONSENT_SIGNATURE_INVALID' in source
+    assert 'BROWSER_MESSAGE_REPLAYED' in source
+    assert 'PRAGMA synchronous=FULL' in source
