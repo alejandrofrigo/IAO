@@ -17,6 +17,9 @@ MIN_AUTONAT_SERVERS_PER_CHECK = 2
 AUTONAT_CHECK_TIMEOUT_SECONDS = 20.0
 AUTONAT_QUERY_TIMEOUT_SECONDS = 10.0
 RELAY_DISCOVERY_CHECK_TIMEOUT_SECONDS = 15.0
+RELAY_DISCOVERY_CONCURRENCY = 16
+RELAY_RESERVATIONS_PER_CYCLE = 2
+RELAY_RESERVATION_TIMEOUT_SECONDS = 8.0
 
 
 def relay_policy(*, allow_hop: bool = False) -> dict[str, Any]:
@@ -47,6 +50,13 @@ class NATTraversalRuntime:
     last_attempted: int = 0
     last_query_failures: list[str] = field(default_factory=list)
     last_relay_discovery_error: str | None = None
+    last_relay_discovery_attempted: int = 0
+    last_relay_discovery_probed: int = 0
+    last_relay_discovery_supported: int = 0
+    last_relay_discovery_failures: list[str] = field(default_factory=list)
+    last_relay_reservation_attempted: int = 0
+    last_relay_reservation_succeeded: int = 0
+    last_relay_reservation_failures: list[str] = field(default_factory=list)
 
     @property
     def services(self) -> tuple[Any, Any, Any]:
@@ -148,31 +158,145 @@ class NATTraversalRuntime:
             return self.autonat.get_status()
 
     async def discover_relay_paths(self) -> int:
-        """Refresh Circuit Relay v2 discovery after bootstrap peers are connected.
+        """Probe connected peers concurrently, then reserve a bounded relay set.
 
-        The background discovery service may have scanned before the host had
-        useful connections. This bounded refresh avoids waiting for its normal
-        interval while keeping relay HOP disabled and membership unchanged.
+        The stock RelayDiscovery.run() starts before bootstrap dials and its
+        built-in scan is sequential. The pinned py-libp2p 0.8.3 discovery API
+        exposes protocol-probe and add-relay methods; use them concurrently
+        after DHT connections exist, then reserve at most two relays. HOP stays
+        disabled: this node is a relay client, not a relay operator.
         """
         import trio
 
         discovery = getattr(self.relay_transport, "discovery", None)
-        discover = getattr(discovery, "discover_relays", None)
         get_relays = getattr(discovery, "get_relays", None)
-        if not callable(discover) or not callable(get_relays):
+        host = getattr(discovery, "host", None)
+        connected_peers = getattr(host, "get_connected_peers", None)
+        supports = getattr(discovery, "_supports_relay_protocol", None)
+        add_relay = getattr(discovery, "_add_relay", None)
+        make_reservation = getattr(discovery, "make_reservation", None)
+        if not callable(get_relays):
             self.last_relay_discovery_error = "RELAY_DISCOVERY_API_UNAVAILABLE"
             return 0
+
+        # Compatibility path for a RelayDiscovery implementation without the
+        # pinned 0.8.3 concurrent-probe methods.
+        if not all(callable(value) for value in (connected_peers, supports, add_relay)):
+            discover = getattr(discovery, "discover_relays", None)
+            if not callable(discover):
+                self.last_relay_discovery_error = "RELAY_DISCOVERY_API_UNAVAILABLE"
+                return 0
+            try:
+                with trio.fail_after(RELAY_DISCOVERY_CHECK_TIMEOUT_SECONDS):
+                    await discover()
+                self.last_relay_discovery_error = None
+                return len(get_relays())
+            except Exception as exc:
+                self.last_relay_discovery_error = f"{type(exc).__name__}:{exc}"[:160]
+                return len(get_relays())
+
+        peers = list(connected_peers())
+        local_peer = host.get_id() if callable(getattr(host, "get_id", None)) else None
+        peers = [peer for peer in peers if peer != local_peer]
+        self.last_relay_discovery_attempted = len(peers)
+        self.last_relay_discovery_probed = 0
+        self.last_relay_discovery_supported = 0
+        self.last_relay_discovery_failures = []
+        self.last_relay_reservation_attempted = 0
+        self.last_relay_reservation_succeeded = 0
+        self.last_relay_reservation_failures = []
+        peer_timeout = max(1, int(getattr(discovery, "peer_protocol_timeout", 2)))
+        semaphore = trio.Semaphore(RELAY_DISCOVERY_CONCURRENCY)
+
+        async def probe(peer_id: Any) -> None:
+            async with semaphore:
+                try:
+                    with trio.move_on_after(peer_timeout) as scope:
+                        supported = await supports(peer_id)
+                    if scope.cancelled_caught:
+                        self.last_relay_discovery_failures.append(
+                            f"{str(peer_id)}:PROTOCOL_PROBE_TIMEOUT"[:160]
+                        )
+                        return
+                    self.last_relay_discovery_probed += 1
+                    if supported:
+                        await add_relay(peer_id)
+                        self.last_relay_discovery_supported += 1
+                except Exception as exc:
+                    self.last_relay_discovery_failures.append(
+                        f"{str(peer_id)}:{type(exc).__name__}"[:160]
+                    )
+
         try:
             with trio.fail_after(RELAY_DISCOVERY_CHECK_TIMEOUT_SECONDS):
-                await discover()
-            self.last_relay_discovery_error = None
-            return len(get_relays())
+                async with trio.open_nursery() as nursery:
+                    for peer_id in peers:
+                        nursery.start_soon(probe, peer_id)
         except Exception as exc:
             self.last_relay_discovery_error = f"{type(exc).__name__}:{exc}"[:160]
-            try:
-                return len(get_relays())
-            except Exception:
-                return 0
+
+        # Keep the discovery table bounded even when many public peers offer
+        # Circuit Relay v2. RelayInfo is owned by the pinned py-libp2p service.
+        discovered = getattr(discovery, "_discovered_relays", None)
+        maximum = max(1, int(getattr(discovery, "max_relays", 8)))
+        if isinstance(discovered, dict) and len(discovered) > maximum:
+            ordered = sorted(
+                discovered.items(),
+                key=lambda item: getattr(item[1], "last_seen", 0),
+                reverse=True,
+            )
+            for peer_id, _info in ordered[maximum:]:
+                discovered.pop(peer_id, None)
+
+        relays = list(get_relays())
+        # A public AutoNAT verdict does not need a relay reservation. For
+        # PRIVATE or UNKNOWN, reserve at most two independent candidates.
+        if self.autonat.get_status() != 1 and callable(make_reservation):
+            pending = []
+            get_info = getattr(discovery, "get_relay_info", None)
+            for peer_id in relays:
+                info = get_info(peer_id) if callable(get_info) else None
+                if not bool(getattr(info, "has_reservation", False)):
+                    pending.append(peer_id)
+            selected = pending[:RELAY_RESERVATIONS_PER_CYCLE]
+            self.last_relay_reservation_attempted = len(selected)
+
+            async def reserve(peer_id: Any) -> None:
+                try:
+                    with trio.move_on_after(RELAY_RESERVATION_TIMEOUT_SECONDS) as scope:
+                        reserved = await make_reservation(peer_id)
+                    if scope.cancelled_caught:
+                        self.last_relay_reservation_failures.append(
+                            f"{str(peer_id)}:RESERVATION_TIMEOUT"[:160]
+                        )
+                    elif reserved:
+                        self.last_relay_reservation_succeeded += 1
+                    else:
+                        self.last_relay_reservation_failures.append(
+                            f"{str(peer_id)}:RESERVATION_REJECTED"[:160]
+                        )
+                except Exception as exc:
+                    self.last_relay_reservation_failures.append(
+                        f"{str(peer_id)}:{type(exc).__name__}"[:160]
+                    )
+
+            with trio.move_on_after(RELAY_RESERVATION_TIMEOUT_SECONDS + 1):
+                async with trio.open_nursery() as nursery:
+                    for peer_id in selected:
+                        nursery.start_soon(reserve, peer_id)
+
+        relays = list(get_relays())
+        if self.last_relay_discovery_failures:
+            self.last_relay_discovery_error = (
+                f"RELAY_DISCOVERY_PARTIAL_FAILURES:{len(self.last_relay_discovery_failures)}"
+            )
+        elif not relays:
+            self.last_relay_discovery_error = "RELAY_DISCOVERY_NO_CANDIDATES"
+        elif self.last_relay_reservation_attempted and not self.last_relay_reservation_succeeded:
+            self.last_relay_discovery_error = "RELAY_RESERVATION_UNAVAILABLE"
+        elif self.last_relay_discovery_error is None:
+            self.last_relay_discovery_error = None
+        return len(relays)
 
     def report(self) -> dict[str, Any]:
         """Return measured status without inferring reachability from a local bind."""
@@ -236,6 +360,13 @@ class NATTraversalRuntime:
             "autonat_error": self.last_check_error,
             "relay_discovery_enabled": True,
             "relay_discovery_error": self.last_relay_discovery_error,
+            "relay_discovery_peers_attempted": self.last_relay_discovery_attempted,
+            "relay_discovery_peers_probed": self.last_relay_discovery_probed,
+            "relay_discovery_peers_supporting_circuit_v2": self.last_relay_discovery_supported,
+            "relay_discovery_failures": self.last_relay_discovery_failures,
+            "relay_reservations_attempted_this_cycle": self.last_relay_reservation_attempted,
+            "relay_reservations_succeeded_this_cycle": self.last_relay_reservation_succeeded,
+            "relay_reservation_failures": self.last_relay_reservation_failures,
             "relay_candidates_known": relay_count,
             "relay_peer_ids": relay_peer_ids if relay_count else [],
             "relay_multiaddrs": relay_multiaddrs if relay_count else {},
@@ -294,7 +425,7 @@ def configure_nat_traversal(host: Any, *, allow_hop: bool = False) -> NATTravers
         discovery_interval=60,
         max_relays=8,
         stream_timeout=3,
-        peer_protocol_timeout=0.5,
+        peer_protocol_timeout=2,
     )
     relay_transport.discovery = discovery
     network = host.get_network()
