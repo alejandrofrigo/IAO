@@ -57,8 +57,8 @@ class XanditaAdapter(Protocol):
         """Cryptographically verify native identity evidence and freshness."""
         ...
 
-    def connect(self, profile: XanditaProfile) -> object:
-        """Connect using the selected native transport; never admit or grant scopes."""
+    def connect(self, profile: XanditaProfile, match: AdapterMatch) -> object:
+        """Use this exact negotiated transport/protocol; never admit or grant scopes."""
         ...
 
 
@@ -111,7 +111,7 @@ class AdapterRegistry:
                     or not verified.proof_digest.strip()
                 ):
                     raise ValueError("XANDITA_IDENTITY_PROOF_BINDING_MISMATCH")
-                connection = adapter.connect(profile)
+                connection = adapter.connect(profile, match)
                 return verified, connection, match
             except Exception as exc:
                 failures.append(f"{match.adapter_id}:{type(exc).__name__}")
