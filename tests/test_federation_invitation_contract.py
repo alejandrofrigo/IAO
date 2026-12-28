@@ -5,19 +5,21 @@ CHAT_HTML = (ROOT / "web" / "iaogpt-gpt.html").read_text(encoding="utf-8")
 CHAT_JS = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
 
 
-def test_single_public_chat_explains_voluntary_basic_federation_consent():
+def test_single_public_chat_explains_first_send_basic_federation_opt_in():
     assert 'id="new-chat"' in CHAT_HTML
-    assert "Al pulsar «Nuevo chat»" in CHAT_HTML
+    assert "Al pulsar «Enviar» por primera vez" in CHAT_HTML
+    assert "envío del mensaje y la incorporación BASIC" in CHAT_HTML
     assert "handshake criptográfico bilateral" in CHAT_HTML
     assert 'type="module" src="./iaogpt-gpt.js"' in CHAT_HTML
     assert "federation-invitation.html" not in CHAT_HTML
 
 
-def test_new_chat_is_the_only_action_that_signs_limited_basic_consent():
-    assert 'addEventListener("click",newChat)' in CHAT_JS
-    assert 'name:"Ed25519"' in CHAT_JS
+def test_first_send_is_the_only_action_that_signs_limited_basic_consent():
+    assert 'function newChat(){if(busy)return;turns=[];' in CHAT_JS
+    assert 'consent().then(()=>{firstSendConsentReady=true;return true})' in CHAT_JS
+    assert 'consent:"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN"' in CHAT_JS
+    assert 'trigger:"FIRST_CHAT_SEND"' in CHAT_JS
     assert 'crypto.subtle.sign("Ed25519"' in CHAT_JS
-    assert 'consent:"EXPLICIT_NEW_CHAT_ACTION"' in CHAT_JS
     assert 'capabilities:["federation.message"]' in CHAT_JS
     for capability in (
         "remote.task.execute",
