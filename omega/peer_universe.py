@@ -1,8 +1,9 @@
 """Universal, fail-closed candidate classification for IAOGPT peers.
 
-This module classifies declared device/runtime metadata and evaluates evidence
-levels. It does not scan hardware, probe arbitrary addresses, infer consent,
-execute remote code, or admit peers from discovery alone.
+IAOGPT adapts at the boundary: a candidate need not run the same OS, runtime,
+or native IAOGPT client. A locally reviewed adapter or owner-authorized
+gateway may bridge the candidate's existing protocols. This module never
+scans hardware, infers consent, executes remote code, or admits peers.
 """
 from __future__ import annotations
 
@@ -10,7 +11,6 @@ from collections.abc import Mapping
 from typing import Any
 
 SCHEMA = "IAOGPT_UNIVERSAL_PEER_CANDIDATE_V1"
-
 DEVICE_CLASSES = frozenset({
     "automotive", "embedded", "iot", "industrial", "mobile", "desktop",
     "server", "browser", "network", "wearable", "appliance", "unknown",
@@ -26,7 +26,6 @@ TRANSPORTS = frozenset({
     "libp2p", "webrtc", "webtransport", "websocket", "quic", "tcp",
     "mqtt", "coap", "matter", "opcua", "waku", "hypercore", "custom",
 })
-
 _CLASS_ALIASES = {
     "car": "automotive", "vehicle": "automotive", "truck": "automotive",
     "ev": "automotive", "ecu": "embedded", "microcontroller": "embedded",
@@ -45,8 +44,25 @@ def _token(value: Any, allowed: frozenset[str], default: str) -> str:
     return normalized if normalized in allowed else default
 
 
+def _declared_hints(values: Any) -> tuple[list[str], list[str]]:
+    """Keep unknown protocol hints visible; never treat a hint as an adapter."""
+    known: list[str] = []
+    unknown: list[str] = []
+    if isinstance(values, (list, tuple)):
+        for item in values[:32]:
+            if not isinstance(item, str):
+                continue
+            hint = item.strip().lower()[:96]
+            if not hint:
+                continue
+            target = known if hint in TRANSPORTS else unknown
+            if hint not in target:
+                target.append(hint)
+    return known, unknown
+
+
 def normalize_candidate(metadata: Mapping[str, Any]) -> dict[str, Any]:
-    """Normalize untrusted, declared metadata without upgrading trust status."""
+    """Normalize untrusted declarations without upgrading trust or consent."""
     raw_class = metadata.get("device_class", "unknown")
     if isinstance(raw_class, str):
         raw_class = raw_class.strip().lower().replace(" ", "-")
@@ -54,14 +70,7 @@ def normalize_candidate(metadata: Mapping[str, Any]) -> dict[str, Any]:
     else:
         raw_class = "unknown"
     device_class = _token(raw_class, DEVICE_CLASSES, "unknown")
-
-    raw_transports = metadata.get("transports", [])
-    transports: list[str] = []
-    if isinstance(raw_transports, (list, tuple)):
-        for item in raw_transports[:16]:
-            transport = _token(item, TRANSPORTS, "")
-            if transport and transport not in transports:
-                transports.append(transport)
+    transports, unknown_transports = _declared_hints(metadata.get("transports", []))
 
     candidate_id = metadata.get("candidate_id")
     if not isinstance(candidate_id, str) or not candidate_id.strip():
@@ -78,6 +87,10 @@ def normalize_candidate(metadata: Mapping[str, Any]) -> dict[str, Any]:
             metadata.get("connectivity"), CONNECTIVITY, "unknown"
         ),
         "transports": transports,
+        "unknown_transports": unknown_transports,
+        "integration_strategy": "ADAPT_TO_EXISTING_DEVICE_OR_AUTHORIZED_GATEWAY",
+        "native_iaogpt_runtime_required_on_device": False,
+        "adapter_must_be_locally_reviewed": True,
         "discovery_status": "CANDIDATE",
         "accreditation_level": "DISCOVERED",
         "membership_established": False,
@@ -102,13 +115,12 @@ _EVIDENCE_STAGES = (
 def evaluate_accreditation(evidence: Mapping[str, Any]) -> dict[str, Any]:
     """Return the highest contiguous level established by trusted local verifiers.
 
-    The caller must populate evidence only from local cryptographic and runtime
-    verifiers. Remote self-assertions and candidate metadata are not evidence.
+    Evidence must come from local cryptographic/runtime verifiers. Remote
+    self-assertions and candidate metadata are not accreditation evidence.
     """
     level = "NOT_DISCOVERED"
     established: list[str] = []
     next_requirement = "discovered"
-
     for key, stage in _EVIDENCE_STAGES:
         if evidence.get(key) is not True:
             next_requirement = key
