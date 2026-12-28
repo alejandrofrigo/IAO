@@ -106,3 +106,37 @@ runners as production peers.
 - Do not claim `PHONE_PEER_INDEPENDENTLY_ADMITTED` or full external federation
   accreditation until a phone connects to independently operated peers over
   the public Internet and retained evidence proves these conditions.
+
+
+## Browser-to-native admission bridge (2026-12-27)
+
+The new chat can now negotiate directly with an operator-controlled native IAOGPT API; this path does not require a browser signaling relay.
+
+### Operator opt-in
+
+The native API operator must explicitly configure:
+
+- `IAO_FEDERATION_BROWSER_AUTO_ADMISSION=true`
+- `IAO_CORS_ORIGINS=https://alejandrofrigo.github.io` (plus only additional origins the operator intentionally authorizes)
+- A persistent `IAO_STATE_DIR` volume for the federation peer registry and browser message inbox.
+
+The API must be reachable at an HTTPS origin. The browser bootstrap lists only verified, operator-authorized origins under `native_endpoints`. The repository bootstrap currently leaves this list empty; no public API endpoint has been authorized or verified for it.
+
+### Admission sequence
+
+1. The browser creates/reuses a non-exportable Ed25519 identity and acts only after the operator clicks **Nuevo chat**.
+2. The browser requests a one-time challenge from `POST /fed/v1/browser/challenge`. The native API signs the challenge with its persistent federation identity.
+3. The browser verifies the native signature, signs a BASIC consent statement, a publication and a response bound to the one-time challenge.
+4. `POST /fed/v1/browser/admission` validates the browser publication, the consent signature, the native challenge signature, the browser proof-of-possession and the replay-protected challenge. It enrolls the browser identity in the native node's persistent peer registry with only the offered `federation.message` metadata capability and no remote execution, storage, relay or private-data grants.
+5. The native node returns a signed `ADMITTED_SCOPED` receipt identifying the peer as `BROWSER_SESSION_PEER`.
+6. The browser sends a signed BASIC application probe to `POST /fed/v1/browser/message`. The native API validates the enrolled identity, signature, lease, timestamp and nonce, then writes the message to a SQLite inbox with WAL and `synchronous=FULL` before returning a signed durable-storage receipt.
+7. The browser verifies both native receipts and stores the admission evidence in IndexedDB.
+
+### Scope and limitations
+
+- This proves a browser-session peer and a durable message accepted by one operator's native API. It does **not** prove the browser itself is a persistent 24/7 libp2p node.
+- The browser's capability offer is `federation.message`; the native node grants no tool execution capabilities to the browser.
+- The native registry entry is leased and persisted by the operator's API process. A browser closing its tab does not make the browser a persistent peer.
+- The message inbox is durable on that native node, but one inbox copy is not distributed replication or quorum. A second independent native node and source-loss recovery test are still required.
+- The bridge is opt-in and checks the request Origin against `IAO_CORS_ORIGINS`. This is a browser-origin restriction, not proof of operator independence.
+- The public bootstrap intentionally contains `native_endpoints: []` until an operator-controlled endpoint is actually deployed, authorized, TLS-verified and externally checked. Never invent an endpoint or use an unapproved third-party service.
