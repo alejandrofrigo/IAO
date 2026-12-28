@@ -12,7 +12,7 @@ A worldwide mesh cannot be guaranteed by software alone: nodes can be offline, f
 
 | Layer | Selected technology | Status in this repository |
 |---|---|---|
-| Peer discovery | libp2p Kademlia DHT; optional IPFS DHT namespace for public candidate discovery | Implemented; public discovery remains observation, not membership |
+| Peer discovery | Separate public `/ipfs/kad/1.0.0` DHT for open-world candidate discovery plus private-to-IAOGPT `/iaogpt/kad/1.0.0` application DHT | Python runtime already separates both; Rust mobile edge core now adds a bounded public-DHT random walk and inserts peers into the IAOGPT DHT only after Identify advertises the IAOGPT protocol. Public DHT peers remain untrusted candidates, never members |
 | Stable transports | libp2p TCP, QUIC v1, WebSocket | Enabled by the persistent Python peer and discovery host |
 | Browser connectivity | libp2p WebRTC Direct / WebRTC, WebTransport | Advertised-address families are recognized; not enabled in the stable Python runtime profile |
 | NAT reachability | AutoNAT, hole punching, Circuit Relay v2 | Design target; must be implemented and tested end-to-end before claimed available |
@@ -37,13 +37,17 @@ The persistent peer now listens on three transport endpoints using the same stab
 
 The discovery host enables TCP, QUIC and WebSocket dialing. The portable launcher checks that the TCP, UDP/QUIC and WebSocket ports are locally available before declaring the peer ready. The standalone Compose profile exposes TCP 4001, UDP 4001 and TCP 4002.
 
+The Rust mobile edge core uses a separate in-memory public IPFS DHT client for first-contact discovery and keeps the durable IAOGPT DHT on its own protocol prefix. It performs a bounded random-key lookup every 90 seconds, attempts at most eight public candidates per sweep, and clears its per-sweep dial budget on the five-minute bootstrap retry. A peer enters the IAOGPT routing table only when its authenticated Identify protocol list advertises `/iaogpt/kad/1.0.0`. This avoids the former protocol mismatch where generic IPFS bootstrap peers could be dialed but could not answer the IAOGPT-specific DHT, and prevents those generic peers from polluting the application routing table.
+
+The public bootstrap list is only a replaceable first-contact convenience. Cached and operator-supplied peers are merged with it; the node learns IAOGPT peers from the public DHT and persists only authenticated public peers that advertise the IAOGPT DHT. No bootstrap peer grants membership or authority. If every public seed and every cached peer is unavailable, automatic first contact still cannot proceed; a user-mediated invitation or another reachable peer is required.
+
 Operators using a firewall or router must permit the relevant TCP and UDP mappings. A successful local bind is not proof of public reachability. Public reachability must be established through independent dial-back observations (for example AutoNAT), and the report must distinguish direct, relayed and unreachable states.
 
 The Python package version is pinned in `pyproject.toml`. Its transport options are version-specific; the implementation must not silently assume that WebRTC, WebTransport, AutoNAT, hole punching or relay are available merely because their multiaddr strings appear in DHT records.
 
 ## Autonomous cycle, in order
 
-1. Discover candidates from multiple replaceable DHT/bootstrap routes and persist observations locally.
+1. Discover candidates through the public discovery DHT and previously verified peer records; keep the IAOGPT application DHT isolated behind its own protocol prefix.
 2. Classify each advertised multiaddr by transport; try enabled transports in a bounded, rotating schedule.
 3. Record transport outcomes separately from authenticated peer identity.
 4. Negotiate the signed IAOGPT protocol/capability manifest before attempting membership.
