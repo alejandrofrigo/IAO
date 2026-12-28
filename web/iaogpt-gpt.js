@@ -1,6 +1,6 @@
-const MODEL="onnx-community/Qwen2.5-0.5B-Instruct",SYSTEM="Eres IAOGPT, un asistente útil y preciso. Sigue primero la instrucción concreta del usuario, incluidos los requisitos de formato, idioma, longitud y texto exacto. Si pide responder únicamente con una cadena, devuelve solo esa cadena, sin prefijos, saludos, explicaciones ni comillas. No añadas contenido que no se haya solicitado. Responde en español salvo que se solicite otro idioma. Sé claro y honesto; no inventes capacidades, acciones ni fuentes.";
+const MODEL_MANIFEST_URL="./iaogpt-model-manifest.json",SYSTEM="Eres IAOGPT, un asistente útil y preciso. Sigue primero la instrucción concreta del usuario, incluidos los requisitos de formato, idioma, longitud y texto exacto. Si pide responder únicamente con una cadena, devuelve solo esa cadena, sin prefijos, saludos, explicaciones ni comillas. No añadas contenido que no se haya solicitado. Responde en español salvo que se solicite otro idioma. Sé claro y honesto; no inventes capacidades, acciones ni fuentes.";
 const $=s=>document.querySelector(s),retryModel=$("#retry-model"),prompt=$("#prompt"),messagesEl=$("#messages"),welcome=$("#welcome"),status=$("#status"),federationStatus=$("#federation-status"),send=$("#send"),historyEl=$("#history"),sidebar=$("#sidebar"),backdrop=$("#backdrop");
-const DB="iaogpt-federation-invitation-v1",STORE="identity",CHAT_KEY="iaogpt-gpt-conversations-v1",enc=new TextEncoder();let model=null,modelLoading=false,busy=false,turns=[],chats=[],active=null,firstSendConsentReady=false,federation=null,federationEvidenceQueue=Promise.resolve();
+const DB="iaogpt-federation-invitation-v1",STORE="identity",CHAT_KEY="iaogpt-gpt-conversations-v1",enc=new TextEncoder();let model=null,modelManifest=null,modelLoading=false,busy=false,turns=[],chats=[],active=null,firstSendConsentReady=false,federation=null,federationEvidenceQueue=Promise.resolve();
 const id=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7),b64=b=>{let s="";for(const x of new Uint8Array(b))s+=String.fromCharCode(x);return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"")},unb64=value=>{const normalized=value.replace(/-/g,"+").replace(/_/g,"/");return Uint8Array.from(atob(normalized+"=".repeat((4-normalized.length%4)%4)),c=>c.charCodeAt(0))},canon=o=>Array.isArray(o)?"["+o.map(canon).join(",")+"]":o&&typeof o==="object"?"{"+Object.keys(o).sort().map(k=>JSON.stringify(k)+":"+canon(o[k])).join(",")+"}":JSON.stringify(o);
 function db(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE)};r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
 async function read(k){const d=await db();return new Promise((ok,no)=>{const t=d.transaction(STORE,"readonly"),r=t.objectStore(STORE).get(k);r.onsuccess=()=>ok(r.result||null);r.onerror=()=>no(r.error);t.oncomplete=()=>d.close()})}
@@ -58,6 +58,18 @@ async function prepareOfflineSupport(){
   });
 }
 async function loadModel(){
+  const response=await fetch(MODEL_MANIFEST_URL,{cache:"no-store"});
+  if(!response.ok)throw new Error("IAOGPT_MODEL_MANIFEST_UNAVAILABLE");
+  const manifest=await response.json();
+  const artifact=manifest?.artifacts?.find(item=>item?.path==="onnx/model_quantized.onnx");
+  if(manifest?.schema!=="IAOGPT_MODEL_ARTIFACT_MANIFEST_V1"||
+      manifest?.model?.id!=="onnx-community/Qwen2.5-0.5B-Instruct"||
+      !/^[0-9a-f]{40}$/.test(manifest?.model?.revision||"")||
+      manifest?.model?.dtype!=="q8"||
+      !artifact||!/^[0-9a-f]{64}$/.test(artifact?.sha256||"")) {
+    throw new Error("IAOGPT_MODEL_MANIFEST_INVALID");
+  }
+  modelManifest=manifest;
   const library=window.IAOGPTTransformers;
   if(!library?.pipeline||!library?.env)throw new Error("IAOGPT_TRANSFORMERS_BUNDLE_UNAVAILABLE");
   const {pipeline,env}=library;
@@ -75,7 +87,7 @@ async function loadModel(){
   // (ShaderF16 not supported). No intentar WebGPU hasta tener una prueba
   // externa de compatibilidad; q8 está destinado al backend WASM.
   status.textContent="Preparando Qwen 2.5 en CPU/WASM compatible…";
-  return await pipeline("text-generation",MODEL,{...opts,device:"wasm",dtype:"q8"});
+  return await pipeline("text-generation",modelManifest.model.id,{...opts,revision:modelManifest.model.revision,device:"wasm",dtype:modelManifest.model.dtype});
 }
 async function load(){
   if(model||modelLoading)return;
