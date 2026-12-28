@@ -1,30 +1,42 @@
 from omega.peer_universe import evaluate_accreditation, normalize_candidate
 
 
-def test_vehicle_and_embedded_systems_are_valid_candidates():
+def test_vehicle_can_be_candidate_without_native_iaogpt_runtime():
     car = normalize_candidate({
         "candidate_id": "vehicle-peer-1",
         "device_class": "car",
         "runtime": "automotive",
         "connectivity": "outbound_only",
-        "transports": ["libp2p", "mqtt", "unknown-protocol"],
+        "transports": ["libp2p", "mqtt", "unknown-oem-bus"],
     })
     assert car["device_class"] == "automotive"
     assert car["connectivity"] == "outbound_only"
     assert car["transports"] == ["libp2p", "mqtt"]
-    assert car["discovery_status"] == "CANDIDATE"
+    assert car["unknown_transports"] == ["unknown-oem-bus"]
+    assert car["native_iaogpt_runtime_required_on_device"] is False
+    assert car["integration_strategy"] == "ADAPT_TO_EXISTING_DEVICE_OR_AUTHORIZED_GATEWAY"
     assert car["membership_established"] is False
     assert car["consent_inferred"] is False
 
 
-def test_unknown_device_is_retained_instead_of_filtered_out():
+def test_unknown_future_device_and_protocol_are_preserved_as_candidates():
     candidate = normalize_candidate({
         "device_class": "unclassified-future-device",
         "transports": ["future-transport"],
     })
     assert candidate["device_class"] == "unknown"
+    assert candidate["unknown_transports"] == ["future-transport"]
     assert candidate["discovery_status"] == "CANDIDATE"
-    assert candidate["transports"] == []
+
+
+def test_unknown_device_metadata_is_bounded_and_non_executable():
+    candidate = normalize_candidate({
+        "transports": ["x" * 200, "mqtt", "mqtt"],
+    })
+    assert len(candidate["unknown_transports"][0]) == 96
+    assert candidate["transports"] == ["mqtt"]
+    assert candidate["remote_code_execution"] is False
+    assert candidate["adapter_must_be_locally_reviewed"] is True
 
 
 def test_discovery_and_transport_authentication_do_not_create_membership():
@@ -41,15 +53,14 @@ def test_discovery_and_transport_authentication_do_not_create_membership():
 
 
 def test_basic_membership_requires_bilateral_consent_and_persisted_lease():
-    evidence = {
+    result = evaluate_accreditation({
         "discovered": True,
         "transport_reachable": True,
         "transport_identity_verified": True,
         "adapter_negotiated": True,
         "bilateral_consent_verified": True,
         "membership_lease_persisted": True,
-    }
-    result = evaluate_accreditation(evidence)
+    })
     assert result["level"] == "BASIC_MEMBER"
     assert result["membership_established"] is True
     assert result["capabilities"] == ["federation.message"]
