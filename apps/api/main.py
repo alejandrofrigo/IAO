@@ -812,9 +812,7 @@ async def federation_browser_admission(request: Request):
             return _federation_json(400, {"error": "INVALID_BROWSER_ADMISSION_PROOF"})
         node = _get_federation_node()
         from omega.federation import _verify, _sign
-        import base64
         import re
-        from omega.audit import canonical_json
 
         if not node.verify_publication(publication):
             return _federation_json(400, {"error": "INVALID_BROWSER_PUBLICATION_SIGNATURE"})
@@ -832,6 +830,7 @@ async def federation_browser_admission(request: Request):
                 or not isinstance(consent, dict)
                 or consent.get("schema") != "IAOGPT_BROWSER_BASIC_CONSENT_V1"
                 or consent.get("peerId") != peer_id
+                or consent.get("protocol") != "iao-federation"
                 or consent.get("scope") != "BASIC"
                 or consent.get("action") != "EXPLICIT_NEW_CHAT_ACTION"
                 or consent.get("capabilities") != ["federation.message"]
@@ -840,9 +839,11 @@ async def federation_browser_admission(request: Request):
                     "device.control", "private.data.read", "remote.task.execute",
                     "storage.contribute", "relay.host", "federated.memory.sync",
                 ))
+                or isinstance(consent.get("issuedAt"), bool)
                 or not isinstance(consent.get("issuedAt"), (int, float))
+                or isinstance(consent.get("expiresAt"), bool)
                 or not isinstance(consent.get("expiresAt"), (int, float))
-                or consent["issuedAt"] > time.time() * 1000 + 120000
+                or abs(time.time() * 1000 - consent["issuedAt"]) > 120000
                 or consent["expiresAt"] <= time.time() * 1000
                 or consent["expiresAt"] > consent["issuedAt"] + 366 * 86400000
                 or not isinstance(consent_signature, str)):
@@ -863,6 +864,7 @@ async def federation_browser_admission(request: Request):
         if (challenge.get("v") != 1 or challenge.get("protocol") != "iao-federation"
                 or challenge.get("from") != node.node_id or challenge.get("to") != peer_id
                 or not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{64}", nonce)
+                or isinstance(challenge.get("ts"), bool)
                 or not isinstance(challenge.get("ts"), (int, float))
                 or abs(now - float(challenge["ts"])) > 120):
             return _federation_json(400, {"error": "NATIVE_CHALLENGE_INVALID"})
@@ -933,7 +935,9 @@ async def federation_browser_message(request: Request):
         nonce = body.get("nonce")
         timestamp = body.get("ts")
         if (body.get("v") != 1 or body.get("to") != node.node_id
+                or body.get("capability") != "federation.message"
                 or not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{32}", nonce)
+                or isinstance(timestamp, bool)
                 or not isinstance(timestamp, (int, float))
                 or abs(time.time() - float(timestamp)) > 120
                 or not _verify(peer["pub"], body)):
