@@ -80,8 +80,7 @@
       });
       if (connected) {
         await this.publishPresence();
-        this.heartbeat = setInterval(() => this.publishPresence().catch(() => {}), 20000);
-        this.pruneTimer = setInterval(() => this.prunePeers(), 20000);
+        this.ensureMaintenance();
       }
       return { relayCount: connected, protocol: "NIP-01_KIND_20000_EPHEMERAL", peerId: this.peerId };
     }
@@ -100,7 +99,10 @@
         this.onStatus({ state: "NOSTR_RELAY_DISCONNECTED", relay: url });
         const timer = setTimeout(() => {
           this.timers.delete(timer);
-          this.connect(url).then(() => this.publishPresence()).catch(() => {});
+          this.connect(url).then(async () => {
+            await this.publishPresence();
+            this.ensureMaintenance();
+          }).catch(() => {});
         }, 5000);
         this.timers.add(timer);
       }, { once: true });
@@ -116,6 +118,11 @@
         since: Math.floor(Date.now() / 1000) - 30,
         limit: 200
       }]));
+    }
+
+    ensureMaintenance() {
+      if (!this.heartbeat) this.heartbeat = setInterval(() => this.publishPresence().catch(() => {}), 20000);
+      if (!this.pruneTimer) this.pruneTimer = setInterval(() => this.prunePeers(), 20000);
     }
 
     async createEvent(content, tags) {
