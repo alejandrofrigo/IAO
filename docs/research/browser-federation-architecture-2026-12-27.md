@@ -66,7 +66,7 @@
 | 2 | libp2p | https://libp2p.io/docs/webrtc | Señalización SDP, ICE y transportes WebRTC |
 | 3 | libp2p | https://libp2p.io/docs/circuit-relay | Circuit Relay v2 y conexiones cifradas a través de relay |
 | 4 | libp2p | https://libp2p.io/docs/rendezvous | Rendezvous federado frente a DHT/GossipSub descentralizados |
-| 5 | MDN | https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Protocols. | ICE, STUN, TURN, NAT y SDP |
+| 5 | MDN | https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Protocols | ICE, STUN, TURN, NAT y SDP |
 | 6 | RFC Editor | https://www.rfc-editor.org/rfc/rfc8835.html | Requisitos de transporte WebRTC e ICE/TURN |
 | 7 | IETF Datatracker | https://datatracker.ietf.org/doc/rfc8445/ | Especificación ICE |
 | 8 | IETF | https://www.ietf.org/ietf-ftp/rfc/rfc8656.html | Especificación TURN y cuándo usar relay |
@@ -109,5 +109,6 @@
 | 45 | Chromium Source | https://chromium.googlesource.com/chromium/src/%2B/main/docs/security/service-worker-security-faq.md | El worker puede detenerse y reactivarse por eventos |
 | 46 | npm | https://www.npmjs.com/package/%40libp2p/identify?activeTab=code | Identify/Identify Push y anuncios de protocolos |
 | 47 | Syncthing | https://docs.syncthing.net/specs/localdisco-v4.html | Descubrimiento local IPv4/IPv6 y anuncios de dispositivo |
+| 48 | Chromium Blink Developers (Google Groups) | https://groups.google.com/a/chromium.org/g/blink-dev/c/N_iiKpOb4DQ | Estado de implementación y compatibilidad de WebTransport |
 
 **Nota de verificación:** son referencias técnicas públicas, no pruebas de que los servicios o nodos descritos estén disponibles para IAOGPT ni autorización para utilizarlos. La compatibilidad final debe probarse en los navegadores y redes objetivo.
