@@ -525,9 +525,11 @@ async def discover_peers(
     *,
     timeout: float = DISCOVERY_TIMEOUT,
     federation_node: Any | None = None,
+    enable_nat_traversal: bool = False,
 ) -> dict[str, Any]:
     """Discover Kademlia routing-table peers as an outbound-only DHT client."""
     import trio
+    from contextlib import AsyncExitStack
     from multiaddr import Multiaddr
     from libp2p import new_host
     from libp2p.identity_utils import (
@@ -566,6 +568,24 @@ async def discover_peers(
     ]
 
     host = new_host(key_pair=key_pair, enable_tcp=True, enable_quic=True, enable_websocket=True)
+    if not isinstance(enable_nat_traversal, bool):
+        raise ValueError("P2P_NAT_TRAVERSAL_FLAG_INVALID")
+    nat_traversal = None
+    nat_traversal_error = None
+    if enable_nat_traversal:
+        try:
+            from omega.libp2p_nat_traversal import configure_nat_traversal
+            # Client reservations are allowed; this probe never offers HOP.
+            nat_traversal = configure_nat_traversal(host, allow_hop=False)
+        except Exception as exc:
+            nat_traversal_error = str(type(exc).__name__) + ":" + str(exc)[:120]
+    nat_services_started = 0
+    nat_traversal_report: dict[str, Any] = {
+        "enabled": False,
+        "status": "NOT_REQUESTED" if not enable_nat_traversal else "UNAVAILABLE",
+        "runtime_error": nat_traversal_error,
+        "membership_granted_by_connectivity": False,
+    }
     discovered: dict[str, dict[str, Any]] = {}
     persisted_connected = 0
     bootstrap_connected = 0
