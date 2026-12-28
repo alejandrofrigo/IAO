@@ -16,7 +16,7 @@ OWNER, REPO = REPOSITORY.split("/", 1)
 TOKEN = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
 START = int(os.environ.get("PR_RANGE_START", "200"))
 END = int(os.environ.get("PR_RANGE_END", "377"))
-TARGET_PR = os.environ.get("PR_NUMBER", "").strip()
+TARGET_PRS = os.environ.get("PR_NUMBERS", "").strip() or os.environ.get("PR_NUMBER", "").strip()
 OUT = Path(os.environ.get("ACCREDITATION_OUT", "artifacts/merged-pr-accreditation"))
 OUT.mkdir(parents=True, exist_ok=True)
 
@@ -58,6 +58,9 @@ def paged(path):
         page += 1
 
 def classify(check_runs, statuses):
+    # The accreditation report's own check is generated while this script is
+    # still running. Exclude it so it cannot mark the PR being audited pending.
+    check_runs = [check for check in check_runs if check.get("name") != "merged-pr-accreditation-report"]
     # GitHub commit statuses often include external deployment providers (for
     # example Vercel). Keep them in the report, but do not mix them with Actions
     # CI conclusions. A provider rate limit is not a failed code test.
@@ -88,16 +91,19 @@ def classify(check_runs, statuses):
 def main():
     if START < 1 or END < START or END - START > 500:
         raise SystemExit("Invalid PR range")
-    additional_prs = []
-    if TARGET_PR:
+    target_numbers = set()
+    for value in TARGET_PRS.split(","):
+        value = value.strip()
+        if not value:
+            continue
         try:
-            target_number = int(TARGET_PR)
+            target_number = int(value)
         except ValueError as exc:
-            raise SystemExit("PR_NUMBER must be an integer") from exc
+            raise SystemExit("PR_NUMBERS must contain comma-separated integers") from exc
         if target_number < 1:
-            raise SystemExit("PR_NUMBER must be positive")
-        if not START <= target_number <= END:
-            additional_prs.append(target_number)
+            raise SystemExit("PR_NUMBERS must contain positive integers")
+        target_numbers.add(target_number)
+    additional_prs = sorted(target_numbers - set(range(START, END + 1)))
     numbers = sorted(set(range(START, END + 1)) | set(additional_prs))
     records = []
     for number in numbers:
