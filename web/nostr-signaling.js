@@ -120,8 +120,8 @@
           body.schema !== "IAOGPT_FEDERATION_LOCAL_CONSENT_V1" ||
           body.subjectPeerId !== peerId || body.protocol !== "iaogpt-federation-v1" ||
           body.membershipScope !== "BASIC" ||
-          body.consent !== "EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN" ||
-          body.trigger !== "FIRST_CHAT_SEND" ||
+          !((body.consent === "EXPLICIT_NEW_CHAT_ACTION" && body.trigger === "NEW_CHAT_CLICK") ||
+            (body.consent === "EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN" && body.trigger === "FIRST_CHAT_SEND")) ||
           !Array.isArray(body.capabilities) || body.capabilities.length !== 1 ||
           body.capabilities[0] !== "federation.message" ||
           !Array.isArray(body.deniedCapabilities) ||
