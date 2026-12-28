@@ -238,7 +238,7 @@
         version: 1,
         node_id: browserPeerId,
         public_key: publicKeyHex,
-        endpoint: "https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html",
+        endpoint: null, // Browser sessions accept no inbound native HTTP requests.
         capabilities: ["federation.message"],
         consent: true,
         lease_expires_at: nowSeconds + 86400,
