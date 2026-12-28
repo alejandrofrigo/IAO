@@ -49,30 +49,46 @@
       await this.createLocalConsent();
 
       const uniqueRelays = [...new Set(configuredRelays)];
-      if (uniqueRelays.length < 2) {
+      if (uniqueRelays.some(url => !/^wss:\/\//.test(url))) {
+        throw new Error("SIGNALING_RELAY_MUST_USE_WSS");
+      }
+      const origins = uniqueRelays.map(url => new URL(url).origin);
+      if (new Set(origins).size < 2) {
         const result = {
-          state: "BLOCKED_REDUNDANT_SIGNALING_REQUIRED",
+          state: "BLOCKED_TWO_RELAY_ORIGINS_REQUIRED",
           peerId: this.peerId,
           relayCount: 0,
-          requiredIndependentRelays: 2,
-          configuredRelays: uniqueRelays.length
+          requiredDistinctRelayOrigins: 2,
+          configuredRelayOrigins: new Set(origins).size
         };
         this.onStatus(result);
         return result;
       }
-      if (uniqueRelays.some(url => !/^wss:\/\//.test(url))) {
-        throw new Error("SIGNALING_RELAY_MUST_USE_WSS");
-      }
 
-      const relayResults = await Promise.allSettled(
-        uniqueRelays.map(url => this.connectRelay(url))
-      );
+      const relayResults = await Promise.allSettled(uniqueRelays.map(async url => {
+        const socketStart = this.sockets.length;
+        let timer;
+        try {
+          await Promise.race([
+            this.connectRelay(url),
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error("SIGNALING_RELAY_TIMEOUT")), 8000);
+            })
+          ]);
+        } catch (error) {
+          const socket = this.sockets.slice(socketStart).find(item => item.url === url);
+          if (socket) socket.close();
+          throw error;
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }));
       const relayCount = this.sockets.filter(socket => socket.readyState === WebSocket.OPEN).length;
       const result = {
-        state: relayCount >= 2 ? "AUTOMATIC_DISCOVERY_ACTIVE" : "BLOCKED_REDUNDANT_SIGNALING_UNAVAILABLE",
+        state: relayCount >= 2 ? "AUTOMATIC_DISCOVERY_ACTIVE" : "BLOCKED_TWO_RELAY_ORIGINS_UNAVAILABLE",
         peerId: this.peerId,
         relayCount,
-        requiredIndependentRelays: 2,
+        requiredDistinctRelayOrigins: 2,
         failedRelays: relayResults.filter(item => item.status === "rejected").length
       };
       this.onStatus(result);
