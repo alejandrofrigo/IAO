@@ -1442,7 +1442,10 @@ async fn run_swarm(
                 if let (Ok(peer_id), Ok(peer_addr)) =
                     (PeerId::from_str(peer_component), Multiaddr::from_str(peer))
                 {
-                    swarm.behaviour_mut().discovery_dht.add_address(&peer_id, peer_addr);
+                    swarm
+                        .behaviour_mut()
+                        .discovery_dht
+                        .add_address(&peer_id, peer_addr);
                     let _ = swarm.behaviour_mut().discovery_dht.bootstrap();
                 }
             }
@@ -1458,7 +1461,10 @@ async fn run_swarm(
                     (seed.rsplit('/').next(), Multiaddr::from_str(transport))
                 {
                     if let Ok(peer_id) = PeerId::from_str(peer_component) {
-                        swarm.behaviour_mut().discovery_dht.add_address(&peer_id, peer_addr);
+                        swarm
+                            .behaviour_mut()
+                            .discovery_dht
+                            .add_address(&peer_id, peer_addr);
                     }
                 }
             }
