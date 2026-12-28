@@ -104,8 +104,8 @@ def verify_transport_identity_binding(
 
 AUTH_CHALLENGE_SCHEMA = "IAOGPT_XANDITA_AUTH_CHALLENGE_V1"
 AUTH_RESPONSE_SCHEMA = "IAOGPT_XANDITA_AUTH_RESPONSE_V1"
-AUTH_CHALLENGE_DOMAIN = b"IAOGPT_XANDITA_AUTH_CHALLENGE_V1\\x00"
-AUTH_RESPONSE_DOMAIN = b"IAOGPT_XANDITA_AUTH_RESPONSE_V1\\x00"
+AUTH_CHALLENGE_DOMAIN = b"IAOGPT_XANDITA_AUTH_CHALLENGE_V1\x00"
+AUTH_RESPONSE_DOMAIN = b"IAOGPT_XANDITA_AUTH_RESPONSE_V1\x00"
 MAX_AUTH_CHALLENGE_SECONDS = 120
 
 
@@ -317,7 +317,7 @@ def consume_auth_response_once(
         fd = os.open(path, flags, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(record, stream, sort_keys=True, separators=(",", ":"))
-            stream.write("\\n")
+            stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
         dir_fd = os.open(receipt_dir, os.O_RDONLY)
