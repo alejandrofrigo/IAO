@@ -136,7 +136,8 @@ def main() -> int:
             failures.append("local_asset_unreachable:" + item["url"])
 
     bundle_probe = fetch(urljoin(args.url, "./nostr-tools.bundle.js"))
-    results.append(public_result(bundle_probe))
+    if bundle_probe["ok"]:
+        results.append(public_result(bundle_probe))
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         cdn_probes = list(pool.map(fetch, CDN_URLS))
         nostr_probes = [] if bundle_probe["ok"] else list(pool.map(fetch, NOSTR_MODULE_URLS))
