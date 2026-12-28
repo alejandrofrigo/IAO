@@ -441,7 +441,7 @@ def configure_nat_traversal(host: Any, *, allow_hop: bool = False) -> NATTravers
     # address to remote dialers. This is a client action and does not enable HOP.
     discovery = RelayDiscovery(
         host,
-        auto_reserve=True,
+        auto_reserve=False,
         discovery_interval=60,
         max_relays=8,
         stream_timeout=3,
