@@ -13,7 +13,7 @@ from typing import Any
 SCHEMA = "IAOGPT_UNIVERSAL_PEER_CANDIDATE_V1"
 DEVICE_CLASSES = frozenset({
     "automotive", "embedded", "iot", "industrial", "mobile", "desktop",
-    "server", "browser", "network", "wearable", "appliance", "unknown",
+    "server", "browser", "network", "wearable", "appliance", "ai_agent", "unknown",
 })
 RUNTIMES = frozenset({
     "native", "browser", "embedded", "automotive", "gateway",
@@ -33,7 +33,8 @@ _CLASS_ALIASES = {
     "scada": "industrial", "phone": "mobile", "tablet": "mobile",
     "pc": "desktop", "laptop": "desktop", "vm": "server",
     "router": "network", "switch": "network", "watch": "wearable",
-    "tv": "appliance",
+    "tv": "appliance", "ai-agent": "ai_agent", "autonomous-agent": "ai_agent",
+    "assistant": "ai_agent",
 }
 
 
