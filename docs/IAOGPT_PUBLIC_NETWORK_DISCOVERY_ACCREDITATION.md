@@ -31,9 +31,14 @@ Additional sources can be configured without code changes:
 
 No third-party directory is fabricated or silently trusted. Operators can add
 independent directory URLs and public verification keys to the local discovery
-configuration. Tor-only mode excludes direct HTTPS, GitHub, and direct libp2p
-bootstrap; it requires Tor-routed directories and fails closed if none are
-configured.
+configuration. The production Compose profile now enables public libp2p DHT
+and GitHub discovery by default so the persistent API workers can discover and
+process candidates without requiring an unconfigured Tor directory. Set
+`IAO_FEDERATION_TOR_ONLY=true` to force Tor-only operation; that mode excludes
+direct HTTPS, GitHub, and direct libp2p bootstrap and requires configured
+Tor-routed directories. Direct discovery exposes the node's public egress IP
+to contacted public peers; operators that require network-origin privacy must
+configure Tor-routed discovery feeds before enabling Tor-only mode.
 
 ## Admission and safety
 
