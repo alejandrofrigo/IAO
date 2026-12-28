@@ -1,5 +1,6 @@
 "use strict";
-const CACHE = "iaogpt-chat-shell-v2";
+const CACHE_PREFIX = "iaogpt-chat-shell-";
+const CACHE = CACHE_PREFIX + "v3";
 const SHELL = [
   "./",
   "./index.html",
@@ -7,24 +8,72 @@ const SHELL = [
   "./iaogpt-gpt.js",
   "./manifest.webmanifest"
 ];
+
 self.addEventListener("install", event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(
+    caches.open(CACHE)
+      .then(cache => cache.addAll(SHELL))
+      .then(() => self.skipWaiting())
+  );
 });
+
 self.addEventListener("activate", event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(
-    keys.filter(key => key !== CACHE).map(key => caches.delete(key))
-  )).then(() => self.clients.claim()));
+  event.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(
+        keys
+          .filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE)
+          .map(key => caches.delete(key))
+      ))
+      .then(() => self.clients.claim())
+  );
 });
+
+async function networkFirst(request, fallbackUrl) {
+  const cache = await caches.open(CACHE);
+  try {
+    const response = await fetch(request);
+    if (response.ok && response.type === "basic") {
+      await cache.put(new Request(request.url), response.clone());
+    }
+    return response;
+  } catch (error) {
+    return (await cache.match(new Request(request.url))) ||
+      (fallbackUrl ? await cache.match(fallbackUrl) : null) ||
+      Promise.reject(error);
+  }
+}
+
+async function staleWhileRevalidate(request) {
+  const cache = await caches.open(CACHE);
+  const cached = await cache.match(request);
+  const update = fetch(request).then(response => {
+    if (response.ok && response.type === "basic") {
+      cache.put(request, response.clone()).catch(() => {});
+    }
+    return response;
+  }).catch(() => null);
+  return cached || update || Promise.reject(new Error("IAOGPT_ASSET_UNAVAILABLE"));
+}
+
 self.addEventListener("fetch", event => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || url.pathname.includes("/v1/")) return;
-  event.respondWith(caches.match(request).then(cached => cached || fetch(request).then(response => {
-    if (response.ok && response.type === "basic") {
-      const copy = response.clone();
-      caches.open(CACHE).then(cache => cache.put(request, copy));
-    }
-    return response;
-  })));
+
+  if (request.mode === "navigate") {
+    event.respondWith(networkFirst(request, "./iaogpt-gpt.html"));
+    return;
+  }
+
+  if (url.pathname.endsWith("/federation-bootstrap.json")) {
+    event.respondWith(networkFirst(request));
+    return;
+  }
+
+  if (["script", "style", "worker"].includes(request.destination) ||
+      /\.(?:html|js|css|webmanifest)$/.test(url.pathname)) {
+    event.respondWith(staleWhileRevalidate(request));
+  }
 });
