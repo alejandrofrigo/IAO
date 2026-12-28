@@ -26,6 +26,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 
 STATUS_SCHEMA = "IAOGPT_XANDITA_RUNTIME_STATUS_V1"
 STATUS_DOMAIN = b"IAOGPT_XANDITA_RUNTIME_STATUS_V1\x00"
+CONSENT_SCHEMA = "IAOGPT_XANDITA_BILATERAL_CONSENT_V1"
+CONSENT_DOMAIN = b"IAOGPT_XANDITA_BILATERAL_CONSENT_V1\x00"
+MAX_CONSENT_LEASE_SECONDS = 86400
 
 
 def _state_dir() -> Path:
@@ -161,6 +164,170 @@ def verify_signed_status(document: Any, *, now: float | None = None) -> bool:
         and document.get("chatgpt_session_dependency") is False
     )
 
+
+
+def create_scoped_consent(
+    key: Ed25519PrivateKey, *, remote_node_id: str,
+    remote_public_key: str, local_peer_id: str, remote_peer_id: str,
+    lease_id: str, issued_at: int, expires_at: int,
+) -> dict[str, Any]:
+    """Sign one endpoint's explicit message-only consent for a shared lease.
+
+    The caller must obtain local operator authorization before invoking this
+    function. Cryptographic signing proves key possession, not human intent.
+    """
+    try:
+        remote_raw = bytes.fromhex(remote_public_key)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("XANDITA_CONSENT_REMOTE_KEY_INVALID") from exc
+    if len(remote_raw) != 32:
+        raise ValueError("XANDITA_CONSENT_REMOTE_KEY_INVALID")
+    remote_derived_id = hashlib.sha256(remote_raw).hexdigest()[:16]
+    if remote_node_id != remote_derived_id:
+        raise ValueError("XANDITA_CONSENT_REMOTE_IDENTITY_MISMATCH")
+    if (not isinstance(lease_id, str)
+            or not re.fullmatch(r"[0-9a-f]{32}", lease_id)):
+        raise ValueError("XANDITA_CONSENT_LEASE_ID_INVALID")
+    if (not isinstance(local_peer_id, str) or not local_peer_id
+            or len(local_peer_id) > 256
+            or not isinstance(remote_peer_id, str) or not remote_peer_id
+            or len(remote_peer_id) > 256):
+        raise ValueError("XANDITA_CONSENT_PEER_BINDING_INVALID")
+    if (isinstance(issued_at, bool) or not isinstance(issued_at, int)
+            or isinstance(expires_at, bool) or not isinstance(expires_at, int)
+            or not issued_at < expires_at
+            or expires_at - issued_at > MAX_CONSENT_LEASE_SECONDS):
+        raise ValueError("XANDITA_CONSENT_LEASE_TIME_INVALID")
+    local = _public_identity(key)
+    body = {
+        "schema": CONSENT_SCHEMA,
+        "version": 1,
+        "lease_id": lease_id,
+        "issuer_node_id": local["node_id"],
+        "issuer_public_key": local["public_key"],
+        "subject_node_id": remote_node_id,
+        "subject_public_key": remote_public_key,
+        "issuer_peer_id": local_peer_id,
+        "subject_peer_id": remote_peer_id,
+        "issued_at": issued_at,
+        "expires_at": expires_at,
+        "capabilities": ["federation.message"],
+    }
+    return {**body, "signature": key.sign(CONSENT_DOMAIN + _canonical(body)).hex()}
+
+
+def verify_bilateral_consent(
+    statements: Any, *, expected_peer_ids: tuple[str, str],
+    now: int | None = None,
+) -> dict[str, Any]:
+    """Verify reciprocal signatures and return a message-only lease.
+
+    This verifies the consent artifacts; it does not itself admit a peer or
+    activate a protocol handler.
+    """
+    if not isinstance(statements, (list, tuple)) or len(statements) != 2:
+        raise ValueError("XANDITA_BILATERAL_CONSENT_REQUIRED")
+    required = {
+        "schema", "version", "lease_id", "issuer_node_id", "issuer_public_key",
+        "subject_node_id", "subject_public_key", "issuer_peer_id",
+        "subject_peer_id", "issued_at", "expires_at", "capabilities", "signature",
+    }
+    verified: list[dict[str, Any]] = []
+    for statement in statements:
+        if not isinstance(statement, dict) or set(statement) != required:
+            raise ValueError("XANDITA_CONSENT_DOCUMENT_INVALID")
+        body = {k: v for k, v in statement.items() if k != "signature"}
+        try:
+            public = bytes.fromhex(body["issuer_public_key"])
+            signature = bytes.fromhex(statement["signature"])
+            subject_public = bytes.fromhex(body["subject_public_key"])
+            if len(public) != 32 or len(subject_public) != 32:
+                raise ValueError("XANDITA_CONSENT_KEY_INVALID")
+            if hashlib.sha256(public).hexdigest()[:16] != body["issuer_node_id"]:
+                raise ValueError("XANDITA_CONSENT_ISSUER_IDENTITY_INVALID")
+            if hashlib.sha256(subject_public).hexdigest()[:16] != body["subject_node_id"]:
+                raise ValueError("XANDITA_CONSENT_SUBJECT_IDENTITY_INVALID")
+            Ed25519PublicKey.from_public_bytes(public).verify(
+                signature, CONSENT_DOMAIN + _canonical(body),
+            )
+        except Exception as exc:
+            raise ValueError("XANDITA_CONSENT_SIGNATURE_INVALID") from exc
+        verified.append(body)
+
+    first, second = verified
+    reciprocal = (
+        first["issuer_node_id"] == second["subject_node_id"]
+        and first["subject_node_id"] == second["issuer_node_id"]
+        and first["issuer_public_key"] == second["subject_public_key"]
+        and first["subject_public_key"] == second["issuer_public_key"]
+        and first["issuer_peer_id"] == second["subject_peer_id"]
+        and first["subject_peer_id"] == second["issuer_peer_id"]
+    )
+    shared = all(
+        first[field] == second[field]
+        for field in ("schema", "version", "lease_id", "issued_at",
+                      "expires_at", "capabilities")
+    )
+    peer_pair = {first["issuer_peer_id"], first["subject_peer_id"]}
+    if not reciprocal or not shared or peer_pair != set(expected_peer_ids):
+        raise ValueError("XANDITA_CONSENT_RECIPROCITY_INVALID")
+    issued_at, expires_at = first["issued_at"], first["expires_at"]
+    current = int(time.time()) if now is None else int(now)
+    if (
+        first["schema"] != CONSENT_SCHEMA or first["version"] != 1
+        or not isinstance(first["lease_id"], str)
+        or not re.fullmatch(r"[0-9a-f]{32}", first["lease_id"])
+        or isinstance(issued_at, bool) or not isinstance(issued_at, int)
+        or isinstance(expires_at, bool) or not isinstance(expires_at, int)
+        or issued_at > current + 180 or expires_at <= current
+        or expires_at <= issued_at
+        or expires_at - issued_at > MAX_CONSENT_LEASE_SECONDS
+        or first["capabilities"] != ["federation.message"]
+    ):
+        raise ValueError("XANDITA_CONSENT_SCOPE_OR_EXPIRY_INVALID")
+    return {
+        "schema": CONSENT_SCHEMA,
+        "lease_id": first["lease_id"],
+        "peer_ids": sorted(peer_pair),
+        "node_ids": sorted({first["issuer_node_id"], first["subject_node_id"]}),
+        "issued_at": issued_at,
+        "expires_at": expires_at,
+        "capabilities": ["federation.message"],
+        "consent_status": "BILATERAL_VERIFIED",
+        "membership_status": "NOT_ADMITTED",
+    }
+
+
+def persist_bilateral_consent_lease(
+    path: str | Path, statements: Any, *,
+    expected_peer_ids: tuple[str, str], now: int | None = None,
+) -> dict[str, Any]:
+    """Verify and atomically persist consent evidence without admitting peers."""
+    lease = verify_bilateral_consent(
+        statements, expected_peer_ids=expected_peer_ids, now=now,
+    )
+    target = Path(path)
+    _ensure_private_dir(target.parent)
+    if target.is_symlink():
+        raise RuntimeError("XANDITA_CONSENT_LEASE_PATH_REFUSED")
+    fd, temporary = tempfile.mkstemp(prefix=".xandita-consent-", dir=str(target.parent))
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump({"lease": lease, "statements": list(statements)},
+                      stream, sort_keys=True, separators=(",", ":"))
+            stream.write("\\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+        os.chmod(target, 0o600)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    return lease
 
 def write_signed_status(path: str | Path, document: dict[str, Any]) -> None:
     """Atomically publish a signed, secret-free status document."""
