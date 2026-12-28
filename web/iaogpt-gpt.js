@@ -24,17 +24,36 @@ function admissionStatus(event){
   else if(event.state==="PEER_RECONNECT_EXHAUSTED"){status.textContent="Se agotó el reintento de conexión al peer; se reiniciará el descubrimiento.";scheduleAdmissionRetry();}
 }
 async function startAutomaticAdmission(){
-  const response=await fetch("./federation-bootstrap.json",{cache:"no-store"});
-  if(!response.ok)throw new Error("FEDERATION_BOOTSTRAP_UNAVAILABLE_HTTP_"+response.status);
-  const config=await response.json();
-  if(config.schema!=="IAOGPT_BROWSER_FEDERATION_BOOTSTRAP_V1")throw new Error("FEDERATION_BOOTSTRAP_SCHEMA_INVALID");
+  // Consent is a local, explicit user decision. It must be durably signed even
+  // when the public bootstrap endpoint is temporarily unavailable.
+  let config={
+    signaling_urls:[],
+    native_endpoints:[],
+    room_id:"iaogpt-public-v1",
+    ice_servers:[]
+  };
+  let bootstrapFailure=null;
+  try{
+    const response=await fetch("./federation-bootstrap.json",{cache:"no-store"});
+    if(!response.ok)throw new Error("FEDERATION_BOOTSTRAP_UNAVAILABLE_HTTP_"+response.status);
+    const remoteConfig=await response.json();
+    if(remoteConfig.schema!=="IAOGPT_BROWSER_FEDERATION_BOOTSTRAP_V1")throw new Error("FEDERATION_BOOTSTRAP_SCHEMA_INVALID");
+    config={
+      signaling_urls:Array.isArray(remoteConfig.signaling_urls)?remoteConfig.signaling_urls:[],
+      native_endpoints:Array.isArray(remoteConfig.native_endpoints)?remoteConfig.native_endpoints:[],
+      room_id:typeof remoteConfig.room_id==="string"&&remoteConfig.room_id?remoteConfig.room_id:"iaogpt-public-v1",
+      ice_servers:Array.isArray(remoteConfig.ice_servers)?remoteConfig.ice_servers:[]
+    };
+  }catch(error){
+    bootstrapFailure=error;
+  }
   if(!automaticAdmissionNode){
     if(!window.IAOGPTAutomaticAdmission)throw new Error("BROWSER_ADMISSION_MODULE_UNAVAILABLE");
     automaticAdmissionNode=new window.IAOGPTAutomaticAdmission({
-      signalingUrls:Array.isArray(config.signaling_urls)?config.signaling_urls:[],
-      nativeEndpoints:Array.isArray(config.native_endpoints)?config.native_endpoints:[],
+      signalingUrls:config.signaling_urls,
+      nativeEndpoints:config.native_endpoints,
       roomId:config.room_id,
-      iceServers:Array.isArray(config.ice_servers)?config.ice_servers:[],
+      iceServers:config.ice_servers,
       onMessage:message=>{
         if(message&&message.payload)admissionStatus({state:"SIGNED_APPLICATION_MESSAGE_RECEIVED",peerId:message.peerId});
       },
@@ -42,12 +61,19 @@ async function startAutomaticAdmission(){
     });
     window.iaoAutomaticAdmissionNode=automaticAdmissionNode;
   }else{
-    automaticAdmissionNode.urls=Array.isArray(config.signaling_urls)?config.signaling_urls:[];
-    automaticAdmissionNode.nativeEndpoints=Array.isArray(config.native_endpoints)?config.native_endpoints:[];
+    automaticAdmissionNode.urls=config.signaling_urls;
+    automaticAdmissionNode.nativeEndpoints=config.native_endpoints;
     automaticAdmissionNode.room=config.room_id;
-    automaticAdmissionNode.iceServers=Array.isArray(config.ice_servers)?config.ice_servers:[];
+    automaticAdmissionNode.iceServers=config.ice_servers;
   }
-  return automaticAdmissionNode.startWithBasicConsent();
+  const result=await automaticAdmissionNode.startWithBasicConsent();
+  if(bootstrapFailure){
+    result.bootstrapError=bootstrapFailure.message||String(bootstrapFailure);
+    if(result.state==="BLOCKED_NO_NATIVE_ENDPOINT_OR_SIGNALING"){
+      status.textContent="Consentimiento BASIC firmado y guardado en este equipo. Configuración federativa temporalmente inaccesible: "+result.bootstrapError;
+    }
+  }
+  return result;
 }
 function scheduleAdmissionRetry(){
   if(admissionRetryTimer)return;
