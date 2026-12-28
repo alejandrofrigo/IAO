@@ -35,7 +35,7 @@ def test_first_send_is_the_only_action_that_signs_limited_basic_consent():
 
 def test_chat_does_not_claim_federation_membership_without_handshake():
     assert "handshake criptográfico bilateral" in CHAT_HTML
-    assert "La conversación continúa, pero la autorización federativa no quedó firmada" in CHAT_JS
+    assert "La conversación continúa, pero no se completó el inicio del transporte federativo" in CHAT_JS
     assert "CONSENT_SIGNED_CANDIDATE" in CHAT_JS
     assert "CONSENT_SIGNED_CANDIDATE" in CHAT_JS
     assert "MEMBER" not in CHAT_JS
