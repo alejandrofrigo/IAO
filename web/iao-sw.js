@@ -7,6 +7,8 @@ const SHELL = [
   "./iaogpt-gpt.html",
   "./iaogpt-gpt.js",
   "./hostless-federation.js",
+  "./nostr-signal-mesh.js",
+  "./federation-bootstrap.json",
   "./manifest.webmanifest"
 ];
 
