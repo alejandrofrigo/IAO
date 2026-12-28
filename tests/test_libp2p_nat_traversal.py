@@ -177,9 +177,10 @@ def test_nat_traversal_enables_automatic_client_relay_reservations(monkeypatch):
         HOP = 4
 
     class FakeRelayDiscovery:
-        def __init__(self, host, *, auto_reserve=False):
+        def __init__(self, host, *, auto_reserve=False, **options):
             self.host = host
             self.auto_reserve = auto_reserve
+            self.options = options
 
         @staticmethod
         def get_relays():
@@ -260,6 +261,12 @@ def test_nat_traversal_enables_automatic_client_relay_reservations(monkeypatch):
 
     assert runtime.relay_transport.discovery.auto_reserve is True
     assert runtime.relay_transport.discovery.host is host
+    assert runtime.relay_transport.discovery.options == {
+        "discovery_interval": 60,
+        "max_relays": 8,
+        "stream_timeout": 3,
+        "peer_protocol_timeout": 0.5,
+    }
     assert runtime.allow_hop is False
     assert len(host.added) == 1
     assert runtime.services[1] is runtime.relay_transport.discovery
