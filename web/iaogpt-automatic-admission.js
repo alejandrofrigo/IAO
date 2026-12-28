@@ -187,6 +187,9 @@
       const nativePublicKey = await crypto.subtle.importKey(
         "raw", nativePublicRaw, { name: "Ed25519" }, false, ["verify"]
       );
+      const signNative = async body => b64(await crypto.subtle.sign(
+        "Ed25519", this.identity.privateKey, encoder.encode(stableCanonical(body))
+      ));
       const verifyNative = async envelope => {
         if (!envelope || typeof envelope.sig !== "string") return false;
         const unsigned = { ...envelope };
@@ -215,7 +218,7 @@
         issuedAt: nowMs,
         expiresAt: nowMs + 31536000000
       };
-      const consentSignature = b64(await this.sign(consent));
+      const consentSignature = b64(await signNative(consent));
       const challengeResponse = await requestJson("/fed/v1/browser/challenge", {
         peer_id: browserPeerId
       });
@@ -245,7 +248,7 @@
       };
       const publication = {
         ...publicationBody,
-        sig: b64(await this.sign(publicationBody))
+        sig: b64(await signNative(publicationBody))
       };
       const challengeRequest = { ...challenge };
       const challengeResponseBody = {
@@ -259,7 +262,7 @@
       };
       const signedChallengeResponse = {
         ...challengeResponseBody,
-        sig: b64(await this.sign(challengeResponseBody))
+        sig: b64(await signNative(challengeResponseBody))
       };
       const admission = await requestJson("/fed/v1/browser/admission", {
         publication,
@@ -298,7 +301,7 @@
       };
       const messageEnvelope = {
         ...messageEnvelopeBody,
-        sig: b64(await this.sign(messageEnvelopeBody))
+        sig: b64(await signNative(messageEnvelopeBody))
       };
       const messageResponse = await requestJson("/fed/v1/browser/message", messageEnvelope);
       const messageReceipt = messageResponse.receipt;
