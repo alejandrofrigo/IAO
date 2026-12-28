@@ -11,6 +11,7 @@ def test_single_public_chat_explains_first_send_basic_federation_opt_in():
     assert "envío del mensaje y la incorporación BASIC" in CHAT_HTML
     assert "handshake criptográfico bilateral" in CHAT_HTML
     assert 'type="module" src="./iaogpt-gpt.js"' in CHAT_HTML
+    assert 'id="federation-status"' in CHAT_HTML
     assert "federation-invitation.html" not in CHAT_HTML
 
 
