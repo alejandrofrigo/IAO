@@ -155,7 +155,7 @@
           !(parsed.protocol === "http:" && ["localhost", "127.0.0.1"].includes(parsed.hostname))) {
         throw new Error("NATIVE_ENDPOINT_MUST_USE_HTTPS");
       }
-      if (parsed.pathname !== "" || parsed.search || parsed.hash || parsed.username || parsed.password) {
+      if (parsed.pathname !== "/" || parsed.search || parsed.hash || parsed.username || parsed.password) {
         throw new Error("NATIVE_ENDPOINT_MUST_BE_ORIGIN_ONLY");
       }
       const requestJson = async (path, body) => {
