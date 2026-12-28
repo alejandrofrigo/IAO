@@ -28,12 +28,13 @@ jobs:
           - slot: A
             runner: ubuntu-latest
           - slot: B
-            runner: windows-latest
+            runner: ubuntu-22.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
       IAO_NOSTR_E2E_ROOM: iaogpt-cross-runner-${{ github.run_id }}-${{ github.run_attempt }}
       IAO_NOSTR_E2E_SLOT: ${{ matrix.slot }}
+      IAO_NOSTR_E2E_RUNNER_IMAGE: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
