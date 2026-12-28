@@ -34,7 +34,7 @@ jobs:
         with:
           node-version: "22"
       - name: Install browser test dependencies
-        run: npm install --no-save playwright ws
+        run: npm install --no-save playwright ws @noble/curves@1.8.1
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Create ephemeral test TLS certificate
