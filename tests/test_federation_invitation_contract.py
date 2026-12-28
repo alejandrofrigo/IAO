@@ -17,7 +17,7 @@ def test_single_public_chat_explains_first_send_basic_federation_opt_in():
 
 def test_first_send_is_the_only_action_that_signs_limited_basic_consent():
     assert 'function newChat(){if(busy)return;turns=[];' in CHAT_JS
-    assert 'consent().then(()=>{firstSendConsentReady=true;return true})' in CHAT_JS
+    assert 'consent().then(async authorization=>{await startFederation(authorization.identity);firstSendConsentReady=true;return true})' in CHAT_JS
     assert 'consent:"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN"' in CHAT_JS
     assert 'trigger:"FIRST_CHAT_SEND"' in CHAT_JS
     assert 'crypto.subtle.sign("Ed25519"' in CHAT_JS
@@ -36,7 +36,7 @@ def test_first_send_is_the_only_action_that_signs_limited_basic_consent():
 
 def test_chat_does_not_claim_federation_membership_without_handshake():
     assert "handshake criptográfico bilateral" in CHAT_HTML
-    assert "La conversación continúa, pero no se completó el inicio del transporte federativo" in CHAT_JS
+    assert "Federación: transporte no iniciado." in CHAT_JS
     assert "CONSENT_SIGNED_CANDIDATE" in CHAT_JS
     assert "CONSENT_SIGNED_CANDIDATE" in CHAT_JS
     assert "MEMBER" not in CHAT_JS
