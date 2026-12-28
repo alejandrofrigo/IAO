@@ -178,7 +178,7 @@ jobs:
           retention-days: 90
       - name: Upload sovereign continuous-cycle evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: iaogpt-sovereign-continuous-cycle-${{ github.run_id }}
           path: artifacts/sovereign-cycle/sovereign-cycle-report.json
@@ -186,7 +186,7 @@ jobs:
           retention-days: 90
       - name: Upload signed replication cycle evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: iaogpt-signed-replication-cycle
           path: artifacts/iaogpt-signed-replication.xml
