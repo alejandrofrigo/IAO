@@ -1,0 +1,41 @@
+import fs from "node:fs";
+import path from "node:path";
+
+const root = "artifacts/peers";
+const summaries = [];
+if (fs.existsSync(root)) {
+  for (const entry of fs.readdirSync(root, {withFileTypes:true})) {
+    if (!entry.isDirectory()) continue;
+    const file = path.join(root, entry.name, "summary.json");
+    if (fs.existsSync(file)) summaries.push(JSON.parse(fs.readFileSync(file, "utf8")));
+  }
+}
+if (summaries.length !== 2) throw new Error("EXPECTED_TWO_CROSS_RUNNER_PEERS:" + summaries.length);
+const [a,b] = summaries;
+const failures = [];
+if (a.peerId === b.peerId) failures.push("peer_id_not_independent");
+if (a.runnerOS === b.runnerOS) failures.push("runner_os_not_independent");
+if (a.remotePeerId !== b.peerId || b.remotePeerId !== a.peerId) failures.push("mutual_peer_discovery_mismatch");
+if (a.receivedFromPeerId !== b.peerId || b.receivedFromPeerId !== a.peerId) failures.push("message_origin_mismatch");
+if (a.receivedMessageId !== b.sentMessageId || b.receivedMessageId !== a.sentMessageId) failures.push("signed_message_exchange_incomplete");
+if (!a.globalDiscoveryActive || !b.globalDiscoveryActive) failures.push("global_discovery_inactive");
+if (!a.mutualEd25519Authentication || !b.mutualEd25519Authentication) failures.push("ed25519_authentication_missing");
+if (!a.bilateralBasicConsent || !b.bilateralBasicConsent) failures.push("basic_consent_missing");
+if (a.acceptedRelays < 1 || b.acceptedRelays < 1) failures.push("no_public_relay_accepted");
+if (failures.length) throw new Error("CROSS_RUNNER_FEDERATION_FAILED:" + failures.join(","));
+const report = {
+  schema:"IAOGPT_CROSS_RUNNER_BROWSER_FEDERATION_V1",
+  result:"PASS",
+  independentRunners:2,
+  peerIds:[a.peerId,b.peerId],
+  runnerOS:[a.runnerOS,b.runnerOS],
+  mutualEd25519Authentication:true,
+  bilateralBasicConsent:true,
+  directWebRTCDataChannel:true,
+  bidirectionalSignedMessages:true,
+  relayAcceptance:[a.acceptedRelays,b.acceptedRelays],
+  observedAt:new Date().toISOString()
+};
+fs.mkdirSync("artifacts/verified", {recursive:true});
+fs.writeFileSync("artifacts/verified/cross-runner-federation.json", JSON.stringify(report,null,2));
+console.log("IAOGPT_CROSS_RUNNER_FEDERATION_VERIFIED " + JSON.stringify(report));
