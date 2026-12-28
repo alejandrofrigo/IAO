@@ -61,3 +61,21 @@ def test_native_admission_api_is_opt_in_and_checks_origin_and_ed25519_proofs() -
     assert 'BROWSER_BASIC_CONSENT_SIGNATURE_INVALID' in source
     assert 'BROWSER_MESSAGE_REPLAYED' in source
     assert 'PRAGMA synchronous=FULL' in source
+
+def test_network_research_is_applied_without_adding_a_parallel_mandatory_stack() -> None:
+    decision = (ROOT / "docs" / "architecture" /
+                "IAOGPT_DECENTRALIZED_NETWORK_INTEGRATION_DECISION.md").read_text(encoding="utf-8")
+    transport_doc = (ROOT / "docs" / "architecture" /
+                     "browser-federation-state.md").read_text(encoding="utf-8")
+    cargo = (ROOT / "mobile" / "rust" / "edge-core" / "Cargo.toml").read_text(encoding="utf-8")
+
+    assert "GNUnet Distance Vector" in decision
+    assert "NKN" in decision
+    assert "p2panda" in decision
+    assert "omega/federation_replication_transport.py" in decision
+    assert "omega/independent_peer_recovery_transport.py" in decision
+    assert "AutoNAT, Circuit Relay v2 and DCUtR" in decision
+    assert "one reachable WSS signaling relay" in decision
+    assert "at least two independent WSS signaling relays" not in transport_doc
+    assert "Automatic room discovery requires at least one reachable WSS origin" in transport_doc
+    assert '"relay"' in cargo and '"autonat"' in cargo and '"dcutr"' in cargo
