@@ -114,6 +114,7 @@ def test_autonat_does_not_claim_reachability_from_one_peer(monkeypatch):
         dcutr=object(),
         allow_hop=False,
     )
+    runtime.last_checked = 9
     status = trio.run(runtime.check_reachability, ["peer-a", "peer-a"])
     assert status == 0
     assert runtime.last_checked == 0
