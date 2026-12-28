@@ -115,7 +115,7 @@ async function load(){
       status.textContent="El historial local estaba dañado; se iniciará uno nuevo.";
     }
     renderHistory();
-    try{const invitation=await read("invitation-state"),record=await read("basic-consent"),identity=await read("ed25519");firstSendConsentReady=invitation?.trigger==="FIRST_CHAT_SEND"&&Boolean(identity)&&await verifyFirstSendConsent(record,identity);if(firstSendConsentReady){await startFederation(identity,record);updatePeerPairingControls()}}catch{firstSendConsentReady=false;updatePeerPairingControls()}
+    try{const invitation=await read("invitation-state"),record=await read("basic-consent"),identity=await read("ed25519");firstSendConsentReady=(invitation?.trigger==="FIRST_CHAT_SEND"||invitation?.trigger==="NEW_CHAT_CLICK")&&Boolean(identity)&&await verifyConsentRecord(record,identity);if(firstSendConsentReady){await startFederation(identity,record);updatePeerPairingControls()}}catch{firstSendConsentReady=false;updatePeerPairingControls()}
     if(navigator.onLine===false)status.textContent="Sin conexión: comprobando el modelo guardado en este dispositivo…";
     else status.textContent="Preparando IAOGPT. La primera descarga del modelo puede tardar…";
     model=await loadModel();
