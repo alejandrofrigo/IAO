@@ -44,4 +44,5 @@ def test_automatic_discovery_fails_closed_without_two_distinct_wss_origins() -> 
     assert config["active_signaling_relays_verified"] == 0
     assert "BLOCKED_TWO_RELAY_ORIGINS_REQUIRED" in source
     assert "BLOCKED_TWO_RELAY_ORIGINS_UNAVAILABLE" in source
-    assert 'url => !/^wss:\\/\\//.test(url)' in source
+    assert "SIGNALING_RELAY_MUST_USE_WSS" in source
+    assert "new URL(url).origin" in source
