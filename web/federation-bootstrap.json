@@ -1,0 +1,36 @@
+{
+  "schema": "IAOGPT_FEDERATION_BOOTSTRAP_V1",
+  "protocol": "NIP-01_KIND_20000_EPHEMERAL_ENCRYPTED_WEBRTC_SIGNALING",
+  "signal_relays": [
+    "wss://relay.damus.io",
+    "wss://nos.lol",
+    "wss://relay.nostr.band",
+    "wss://relay.primal.net"
+  ],
+  "ice_servers": [
+    {
+      "urls": [
+        "stun:stun.l.google.com:19302",
+        "stun:stun1.l.google.com:19302"
+      ]
+    },
+    {
+      "urls": [
+        "stun:stun.nextcloud.com:443"
+      ]
+    }
+  ],
+  "policies": {
+    "relay_is_authority": false,
+    "relay_can_admit_peers": false,
+    "relay_can_grant_capabilities": false,
+    "sdp_and_ice_encrypted_end_to_end": true,
+    "presence_and_signals_ephemeral": true,
+    "peer_admission_requires_existing_ed25519_bilateral_consent": true,
+    "direct_webrtc_preferred": true,
+    "manual_offer_answer_fallback": true
+  },
+  "discovery_interval_seconds": 20,
+  "presence_ttl_seconds": 60,
+  "signal_ttl_seconds": 30
+}
