@@ -18,6 +18,28 @@ def _report():
         "enrollment_performed": False,
         "remote_code_executed": False,
         "status": "DISCOVERY_COMPLETED",
+        "nat_traversal": {
+            "enabled": True,
+            "autonat_status": "PUBLIC_VERIFIED_BY_AUTONAT",
+            "autonat_servers_queried_this_cycle": 8,
+            "autonat_maximum_servers_per_cycle": 8,
+            "relay_candidates_known": 2,
+            "relay_peer_ids": ["relay-a", "relay-b"],
+            "relay_multiaddrs": {
+                "relay-a": ["/ip4/192.0.2.10/tcp/4001/ws/p2p/relay-a"],
+                "relay-b": ["/ip4/192.0.2.11/tcp/4001/p2p/relay-b"],
+            },
+            "browser_compatible_relay_endpoints": [
+                {"peer_id": "relay-a", "multiaddr": "/ip4/192.0.2.10/tcp/4001/ws/p2p/relay-a"}
+            ],
+            "active_relay_reservations": 1,
+            "reserved_relay_peer_ids": ["relay-a"],
+            "services_started": 3,
+            "services_expected": 3,
+            "circuit_relay_hop_enabled": False,
+            "membership_granted_by_connectivity": False,
+            "public_reachability_inferred_from_bind": False,
+        },
     }
 
 
@@ -36,6 +58,11 @@ def test_manifest_fingerprints_read_only_discovery_report(tmp_path, monkeypatch)
     assert result["discovery_only"] is True
     assert result["enrollment_performed"] is False
     assert result["remote_code_executed"] is False
+    assert result["nat_traversal"]["autonat_maximum_servers_per_cycle"] == 8
+    assert result["nat_traversal"]["relay_peer_ids"] == ["relay-a", "relay-b"]
+    assert result["nat_traversal"]["browser_compatible_relay_endpoints"][0]["peer_id"] == "relay-a"
+    assert result["nat_traversal"]["active_relay_reservations"] == 1
+    assert result["nat_traversal"]["membership_granted_by_connectivity"] is False
 
 
 @pytest.mark.parametrize("field,value,error", [
@@ -51,4 +78,22 @@ def test_manifest_rejects_invalid_or_unsafe_report(tmp_path, field, value, error
     path = tmp_path / "report.json"
     path.write_text(json.dumps(report), encoding="utf-8")
     with pytest.raises(ValueError, match=error):
+        build_manifest(path)
+
+
+def test_manifest_rejects_connectivity_as_membership(tmp_path):
+    report = _report()
+    report["nat_traversal"]["membership_granted_by_connectivity"] = True
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ValueError, match="MUST_NOT_GRANT_MEMBERSHIP"):
+        build_manifest(path)
+
+
+def test_manifest_rejects_public_relay_hop_on_discovery_runner(tmp_path):
+    report = _report()
+    report["nat_traversal"]["circuit_relay_hop_enabled"] = True
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ValueError, match="MUST_NOT_OFFER_RELAY_HOP"):
         build_manifest(path)

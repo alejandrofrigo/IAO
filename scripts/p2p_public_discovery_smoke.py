@@ -24,7 +24,7 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=60.0)
     parser.add_argument("--output", type=Path, default=Path("artifacts/p2p-public-discovery.json"))
     args = parser.parse_args()
-    result = discover_sync(timeout=max(10.0, min(args.timeout, 180.0)))
+    result = discover_sync(timeout=max(10.0, min(args.timeout, 180.0)), enable_nat_traversal=True)
     report = {
         "schema": "IAOGPT_PUBLIC_P2P_DISCOVERY_SMOKE_V1",
         "observed_at": datetime.now(timezone.utc).isoformat(),
@@ -52,6 +52,7 @@ def main() -> int:
         "verified_connections": report.get("verified_connections", []),
         "discovery_only": True,
         "application_messages_exchanged": False,
+        "nat_traversal": report.get("nat_traversal", {}),
     }, sort_keys=True))
     return 0 if report.get("connected_bootstrappers", 0) > 0 else 2
 

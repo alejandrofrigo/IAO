@@ -114,6 +114,7 @@ def test_autonat_does_not_claim_reachability_from_one_peer(monkeypatch):
         dcutr=object(),
         allow_hop=False,
     )
+    runtime.last_checked = 9
     status = trio.run(runtime.check_reachability, ["peer-a", "peer-a"])
     assert status == 0
     assert runtime.last_checked == 0
@@ -134,7 +135,15 @@ def test_nat_report_counts_actual_relay_reservations_without_granting_membership
 
         @staticmethod
         def get_relay_info(peer_id):
-            return SimpleNamespace(has_reservation=peer_id == "peer-a")
+            addrs = (
+                ["/ip4/192.0.2.10/tcp/4001/ws/p2p/peer-a"]
+                if peer_id == "peer-a"
+                else ["/ip4/192.0.2.11/tcp/4001/p2p/peer-b"]
+            )
+            return SimpleNamespace(
+                has_reservation=peer_id == "peer-a",
+                addrs=addrs,
+            )
 
     runtime = NATTraversalRuntime(
         autonat=FakeAutoNAT(),
@@ -145,7 +154,13 @@ def test_nat_report_counts_actual_relay_reservations_without_granting_membership
     )
     report = runtime.report()
     assert report["relay_candidates_known"] == 2
+    assert report["relay_peer_ids"] == ["peer-a", "peer-b"]
+    assert report["relay_multiaddrs"]["peer-a"] == ["/ip4/192.0.2.10/tcp/4001/ws/p2p/peer-a"]
+    assert report["browser_compatible_relay_endpoints"] == [
+        {"peer_id": "peer-a", "multiaddr": "/ip4/192.0.2.10/tcp/4001/ws/p2p/peer-a"}
+    ]
     assert report["active_relay_reservations"] == 1
+    assert report["reserved_relay_peer_ids"] == ["peer-a"]
     assert report["circuit_relay_hop_enabled"] is False
     assert report["membership_granted_by_connectivity"] is False
 
@@ -249,3 +264,37 @@ def test_nat_traversal_enables_automatic_client_relay_reservations(monkeypatch):
     assert len(host.added) == 1
     assert runtime.services[1] is runtime.relay_transport.discovery
 
+
+
+def test_autonat_probe_cap_is_explicit_and_included_in_report():
+    class FakeAutoNAT:
+        def __init__(self):
+            self.queried = []
+
+        @staticmethod
+        def get_status():
+            return 0
+
+        async def check_reachability(self, peer_ids):
+            self.queried = list(peer_ids)
+            return 1
+
+    peers = ["peer-" + str(index) for index in range(20)]
+    autonat = FakeAutoNAT()
+    runtime = NATTraversalRuntime(
+        autonat=autonat,
+        relay_protocol=object(),
+        relay_transport=SimpleNamespace(discovery=SimpleNamespace(
+            get_relays=lambda: [], get_relay_info=lambda _peer: None,
+        )),
+        dcutr=object(),
+        allow_hop=False,
+    )
+
+    async def run_check():
+        return await runtime.check_reachability(peers, max_servers=8)
+
+    assert trio.run(run_check) == 1
+    assert autonat.queried == peers[:8]
+    assert runtime.last_checked == 8
+    assert runtime.report()["autonat_maximum_servers_per_cycle"] == 8

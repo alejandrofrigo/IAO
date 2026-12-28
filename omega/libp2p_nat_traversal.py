@@ -41,14 +41,17 @@ class NATTraversalRuntime:
     allow_hop: bool
     last_checked: int = 0
     last_check_error: str | None = None
+    last_maximum_servers_per_cycle: int | None = None
 
     @property
     def services(self) -> tuple[Any, Any, Any]:
         """Background services; AutoNAT registers its stream handler on construction."""
         return (self.relay_protocol, self.relay_transport.discovery, self.dcutr)
 
-    async def check_reachability(self, peer_ids: list[Any]) -> int:
-        """Ask every distinct connected PeerID for AutoNAT dial-back verdicts.
+    async def check_reachability(
+        self, peer_ids: list[Any], *, max_servers: int | None = None
+    ) -> int:
+        """Ask distinct connected PeerIDs for AutoNAT dial-back verdicts.
 
         At least two distinct authenticated PeerIDs are required. PeerID uniqueness
         does not prove separate operators or administrative independence; AutoNAT
@@ -56,6 +59,12 @@ class NATTraversalRuntime:
         """
         import trio
 
+        if max_servers is not None and (
+            isinstance(max_servers, bool) or not isinstance(max_servers, int) or max_servers < 1
+        ):
+            raise ValueError("AUTONAT_MAX_SERVERS_INVALID")
+        self.last_maximum_servers_per_cycle = max_servers
+        self.last_checked = 0
         unique: list[Any] = []
         seen: set[str] = set()
         for peer_id in peer_ids:
@@ -64,6 +73,8 @@ class NATTraversalRuntime:
                 continue
             seen.add(key)
             unique.append(peer_id)
+        if max_servers is not None:
+            unique = unique[:max_servers]
         if len(unique) < MIN_AUTONAT_SERVERS_PER_CHECK:
             self.last_checked = 0
             self.last_check_error = "AUTONAT_NEEDS_TWO_DISTINCT_CONNECTED_PEERS"
@@ -89,21 +100,42 @@ class NATTraversalRuntime:
             2: "PRIVATE_OR_FIREWALLED",
             0: "UNKNOWN",
         }.get(status_value, "UNKNOWN")
+        relay_peer_ids: list[str] = []
+        reserved_peer_ids: list[str] = []
+        relay_count = 0
+        reservations = 0
         try:
             relays = self.relay_transport.discovery.get_relays()
-            relay_count = len(relays)
-            reservations = sum(
-                1
+            relay_infos = {
+                peer_id: self.relay_transport.discovery.get_relay_info(peer_id)
                 for peer_id in relays
-                if bool(
-                    getattr(
-                        self.relay_transport.discovery.get_relay_info(peer_id),
-                        "has_reservation",
-                        False,
-                    )
-                )
+            }
+            relay_peer_ids = sorted(str(peer_id) for peer_id in relays)
+            reserved_peer_ids = sorted(
+                str(peer_id)
+                for peer_id, info in relay_infos.items()
+                if bool(getattr(info, "has_reservation", False))
             )
+            relay_multiaddrs = {
+                str(peer_id): sorted(
+                    str(addr) for addr in (getattr(info, "addrs", None) or [])
+                )
+                for peer_id, info in relay_infos.items()
+            }
+            browser_compatible_relay_endpoints = sorted(
+                (
+                    {"peer_id": peer_id, "multiaddr": addr}
+                    for peer_id, addrs in relay_multiaddrs.items()
+                    for addr in addrs
+                    if any(token in addr for token in ("/ws", "/wss", "/webtransport"))
+                ),
+                key=lambda item: (item["peer_id"], item["multiaddr"]),
+            )
+            relay_count = len(relays)
+            reservations = len(reserved_peer_ids)
         except Exception:
+            relay_peer_ids = []
+            reserved_peer_ids = []
             relay_count = 0
             reservations = 0
         return {
@@ -111,11 +143,15 @@ class NATTraversalRuntime:
             "autonat_status": status_name,
             "autonat_servers_queried_this_cycle": self.last_checked,
             "autonat_minimum_distinct_peer_ids": MIN_AUTONAT_SERVERS_PER_CHECK,
-            "autonat_maximum_servers_per_cycle": None,
+            "autonat_maximum_servers_per_cycle": self.last_maximum_servers_per_cycle,
             "autonat_error": self.last_check_error,
             "relay_discovery_enabled": True,
             "relay_candidates_known": relay_count,
+            "relay_peer_ids": relay_peer_ids if relay_count else [],
+            "relay_multiaddrs": relay_multiaddrs if relay_count else {},
+            "browser_compatible_relay_endpoints": browser_compatible_relay_endpoints if relay_count else [],
             "active_relay_reservations": reservations,
+            "reserved_relay_peer_ids": reserved_peer_ids if reservations else [],
             "circuit_relay_client_enabled": True,
             "circuit_relay_stop_enabled": True,
             "circuit_relay_hop_enabled": self.allow_hop,

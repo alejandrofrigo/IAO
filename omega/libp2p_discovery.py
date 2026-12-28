@@ -525,9 +525,11 @@ async def discover_peers(
     *,
     timeout: float = DISCOVERY_TIMEOUT,
     federation_node: Any | None = None,
+    enable_nat_traversal: bool = False,
 ) -> dict[str, Any]:
     """Discover Kademlia routing-table peers as an outbound-only DHT client."""
     import trio
+    from contextlib import AsyncExitStack
     from multiaddr import Multiaddr
     from libp2p import new_host
     from libp2p.identity_utils import (
@@ -566,6 +568,24 @@ async def discover_peers(
     ]
 
     host = new_host(key_pair=key_pair, enable_tcp=True, enable_quic=True, enable_websocket=True)
+    if not isinstance(enable_nat_traversal, bool):
+        raise ValueError("P2P_NAT_TRAVERSAL_FLAG_INVALID")
+    nat_traversal = None
+    nat_traversal_error = None
+    if enable_nat_traversal:
+        try:
+            from omega.libp2p_nat_traversal import configure_nat_traversal
+            # Client reservations are allowed; this probe never offers HOP.
+            nat_traversal = configure_nat_traversal(host, allow_hop=False)
+        except Exception as exc:
+            nat_traversal_error = str(type(exc).__name__) + ":" + str(exc)[:120]
+    nat_services_started = 0
+    nat_traversal_report: dict[str, Any] = {
+        "enabled": False,
+        "status": "NOT_REQUESTED" if not enable_nat_traversal else "UNAVAILABLE",
+        "runtime_error": nat_traversal_error,
+        "membership_granted_by_connectivity": False,
+    }
     discovered: dict[str, dict[str, Any]] = {}
     persisted_connected = 0
     bootstrap_connected = 0
@@ -575,7 +595,16 @@ async def discover_peers(
     federation_attestations: list[dict[str, Any]] = []
     connection_failures = 0
     unsupported_transports = 0
-    async with host.run(listen_addrs=[]):
+    async with host.run(listen_addrs=[]), AsyncExitStack() as service_stack:
+        if nat_traversal is not None:
+            for nat_service in nat_traversal.services:
+                try:
+                    await service_stack.enter_async_context(
+                        background_trio_service(nat_service)
+                    )
+                    nat_services_started += 1
+                except Exception as exc:
+                    nat_traversal_error = str(type(exc).__name__) + ":" + str(exc)[:120]
         # Recover from locally persisted non-bootstrap peers before any
         # first-contact infrastructure is considered.
         for record in persisted_peers:
@@ -758,6 +787,20 @@ async def discover_peers(
                         for peer_id, routes in candidates:
                             nursery.start_soon(probe_peer, peer_id, routes)
 
+        if nat_traversal is not None:
+            try:
+                live_connections = host.get_network().connections
+                nat_servers = list(live_connections.keys()) if isinstance(live_connections, dict) else []
+                await nat_traversal.check_reachability(nat_servers, max_servers=8)
+            except Exception as exc:
+                nat_traversal.last_check_error = str(type(exc).__name__) + ":" + str(exc)[:120]
+            nat_traversal_report = {
+                **nat_traversal.report(),
+                "runtime_error": nat_traversal_error,
+                "services_started": nat_services_started,
+                "services_expected": len(nat_traversal.services),
+            }
+
     transport_address_counts = summarize_transport_addresses(list(discovered.values()))
     non_tcp_transport_addresses = sum(
         count for family, count in transport_address_counts.items() if family != "tcp"
@@ -787,6 +830,7 @@ async def discover_peers(
         "transport_address_counts": transport_address_counts,
         "non_tcp_transport_addresses": non_tcp_transport_addresses,
         "probe_transport_scope": "TCP_QUIC_WEBSOCKET",
+        "nat_traversal": nat_traversal_report,
         "verified_connections": sorted(
             verified_connections, key=lambda item: (item["peer_id"], item["multiaddr"])
         ) if connected else [],
@@ -946,6 +990,7 @@ async def connect_discovered_peers(
 def discover_sync(
     bootstrap_addrs: Any = None, *, timeout: float = DISCOVERY_TIMEOUT,
     federation_node: Any | None = None,
+    enable_nat_traversal: bool = False,
 ) -> dict[str, Any]:
     """Synchronous entry point for the autonomous coordinator."""
     import trio
@@ -953,6 +998,7 @@ def discover_sync(
     async def _run_discovery() -> dict[str, Any]:
         return await discover_peers(
             bootstrap_addrs, timeout=timeout, federation_node=federation_node,
+            enable_nat_traversal=enable_nat_traversal,
         )
 
     return trio.run(_run_discovery)
