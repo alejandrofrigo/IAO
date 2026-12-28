@@ -18,12 +18,12 @@ document.querySelectorAll("[data-prompt]").forEach(b=>b.addEventListener("click"
 $("#share").addEventListener("click",async()=>{const url="https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html";try{if(navigator.share)await navigator.share({title:"IAOGPT",text:"Conversa con IAOGPT.",url});else if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(url);status.textContent="Enlace del chat copiado."}else status.textContent="Copia este enlace: "+url}catch(e){if(e.name!=="AbortError")status.textContent="No se pudo compartir. Enlace: "+url}});
 async function prepareOfflineSupport(){
   if("serviceWorker" in navigator && isSecureContext){
-    const refreshKey="iaogpt-sw-refresh-v4";
+    const refreshKey="iaogpt-sw-refresh-v5";
     navigator.serviceWorker.addEventListener("controllerchange",()=>{
       try{
         if(sessionStorage.getItem(refreshKey)==="1")return;
         sessionStorage.setItem(refreshKey,"1");
-        sessionStorage.setItem("iaogpt-sw-pending-draft-v4",prompt.value);
+        sessionStorage.setItem("iaogpt-sw-pending-draft-v5",prompt.value);
         location.reload();
       }catch{}
     });
@@ -92,8 +92,8 @@ async function load(){
   try{
     await prepareOfflineSupport();
     try{
-      const pendingDraft=sessionStorage.getItem("iaogpt-sw-pending-draft-v4");
-      if(pendingDraft!==null){prompt.value=pendingDraft;sessionStorage.removeItem("iaogpt-sw-pending-draft-v4")}
+      const pendingDraft=sessionStorage.getItem("iaogpt-sw-pending-draft-v5");
+      if(pendingDraft!==null){prompt.value=pendingDraft;sessionStorage.removeItem("iaogpt-sw-pending-draft-v5")}
     }catch{}
     try{
       const saved=JSON.parse(localStorage.getItem(CHAT_KEY)||"[]");
