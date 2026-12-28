@@ -258,6 +258,7 @@ class NATTraversalRuntime:
                 info = get_info(peer_id) if callable(get_info) else None
                 if not bool(getattr(info, "has_reservation", False)):
                     pending.append(peer_id)
+            pending.sort(key=str)
             selected = pending[:RELAY_RESERVATIONS_PER_CYCLE]
             self.last_relay_reservation_attempted = len(selected)
 
