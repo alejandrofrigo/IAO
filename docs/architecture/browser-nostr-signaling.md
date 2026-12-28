@@ -29,6 +29,10 @@ live subscribers rather than retained as durable federation records.
 - Multiple independent relays are used for availability; no single relay is
   authoritative. Operators can replace or add relay URLs in
   web/federation-bootstrap.json.
+- Each Ed25519-signed presence and signaling envelope advertises the peer's
+  own relay hints. Peers can connect to those additional relays, so the network
+  is not restricted to one hard-coded relay set. Connections are capped to
+  bound resource use.
 - NIP-01 kind 20000 events are ephemeral. They are not the durable ledger,
   message store, or replication mechanism.
 - If all relays or the cryptographic module are unavailable, the existing
