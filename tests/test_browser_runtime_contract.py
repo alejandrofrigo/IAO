@@ -61,3 +61,15 @@ def test_model_manifest_pins_an_immutable_q8_artifact_revision():
     assert "revision:modelManifest.model.revision" in chat
     assert "IAOGPT_MODEL_MANIFEST_INVALID" in chat
     assert '"./iaogpt-model-manifest.json"' in worker
+
+def test_real_browser_model_inference_smoke_uses_the_pinned_runtime_without_model_stub():
+    smoke = (ROOT / "tests" / "browser-model-inference-smoke.mjs").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "browser-model-inference-smoke.yml").read_text(encoding="utf-8")
+    assert "IAOGPT_REAL_LOCAL_MODEL_INFERENCE_PASS" in smoke
+    assert "IAOGPTHostlessFederation" in smoke
+    assert "window.IAOGPTTransformers" not in smoke
+    assert "page.waitForFunction" in smoke
+    assert "MODEL_ARTIFACT_SHA256" not in smoke
+    assert "node tools/build_browser_runtime.mjs" in workflow
+    assert "node tests/browser-model-inference-smoke.mjs" in workflow
+    assert "workflow_dispatch:" in workflow
