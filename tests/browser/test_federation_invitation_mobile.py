@@ -275,6 +275,11 @@ def test_mobile_new_chat_does_not_sign_consent_before_first_send(web_origin):
         _open_chat_without_model_network(page, web_origin)
         page.get_by_role("button", name="Abrir menú").click()
         page.wait_for_function("document.querySelector('#sidebar').classList.contains('open')")
+        # The service worker may take control and reload the page immediately
+        # after first navigation. Wait for that navigation to settle before
+        # interacting with the freshly rendered mobile sidebar.
+        page.wait_for_load_state("load")
+        page.locator("#new-chat").scroll_into_view_if_needed()
         page.locator("#new-chat").click()
         stored = _read_identity(page)
         assert stored["identity"] is None
