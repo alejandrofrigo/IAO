@@ -38,7 +38,12 @@ class FakeFederationNode:
         try:
             unsigned = {key: value for key, value in publication.items() if key != "sig"}
             signature = base64.b64decode(publication["sig"], validate=True)
-            self.key.public_key().verify(signature, canonical_json(unsigned))
+            public_key = bytes.fromhex(publication["public_key"])
+            Ed25519PublicKey = __import__(
+                "cryptography.hazmat.primitives.asymmetric.ed25519",
+                fromlist=["Ed25519PublicKey"],
+            ).Ed25519PublicKey
+            Ed25519PublicKey.from_public_bytes(public_key).verify(signature, canonical_json(unsigned))
             return True
         except Exception:
             return False
