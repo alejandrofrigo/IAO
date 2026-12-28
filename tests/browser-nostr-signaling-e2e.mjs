@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import { once } from "node:events";
 import { chromium } from "playwright";
 
@@ -26,6 +27,8 @@ page.on("pageerror", error => logs.push({type:"pageerror", text:error.message}))
 const room = process.env.IAO_NOSTR_E2E_ROOM;
 const slot = process.env.IAO_NOSTR_E2E_SLOT;
 const runnerOS = process.env.RUNNER_OS || process.platform;
+const runnerImage = process.env.IAO_NOSTR_E2E_RUNNER_IMAGE || "local";
+const hostId = os.hostname();
 if (!room || !slot) throw new Error("NOSTR_E2E_COORDINATION_ENV_MISSING");
 
 try {
@@ -101,6 +104,8 @@ try {
     result:"PASS",
     slot,
     runnerOS,
+    runnerImage,
+    hostId,
     room,
     peerId:started.peerId,
     remotePeerId,
