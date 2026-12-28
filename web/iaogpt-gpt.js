@@ -103,11 +103,7 @@ async function prepareOfflineSupport(){
       status.textContent="Chat disponible; no se pudo activar el modo offline: "+(error?.message||String(error));
     }
   }
-  if(navigator.storage?.persist){
-    navigator.storage.persist().then(granted=>{
-      if(granted)status.textContent="Almacenamiento persistente concedido para el modelo y el historial.";
-    }).catch(()=>{});
-  }
+  if(navigator.storage?.persist)navigator.storage.persist().catch(()=>{});
   window.addEventListener("online",()=>{
     if(model)status.textContent="Conexión recuperada. IAOGPT está listo.";
     else if(!modelLoading)load();
