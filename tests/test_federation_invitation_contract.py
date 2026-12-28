@@ -23,7 +23,7 @@ def test_new_chat_and_first_send_are_explicit_limited_basic_consent_actions():
     assert 'consent("NEW_CHAT_CLICK")' in CHAT_JS
     assert 'firstSendOptIn=consent("FIRST_CHAT_SEND").then(async authorization=>{await startFederation(authorization.identity,authorization.consentRecord);firstSendConsentReady=true;updatePeerPairingControls();await sendFederatedMessage(text);return true})' in CHAT_JS
     assert 'consent("NEW_CHAT_CLICK")' in CHAT_JS
-    assert 'consent:"EXPLICIT_NEW_CHAT_ACTION"' in CHAT_JS
+    assert 'consent:isNewChat?"EXPLICIT_NEW_CHAT_ACTION":"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN"' in CHAT_JS
     assert 'trigger:"NEW_CHAT_CLICK"' in CHAT_JS
     assert 'consent:"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN"' in CHAT_JS
     assert 'trigger:"FIRST_CHAT_SEND"' in CHAT_JS
@@ -83,7 +83,7 @@ def test_new_chat_starts_federation_and_first_send_remains_a_fallback():
     assert 'firstSendOptIn=consent("FIRST_CHAT_SEND").then(async authorization=>{await startFederation(authorization.identity,authorization.consentRecord);firstSendConsentReady=true;updatePeerPairingControls();await sendFederatedMessage(text);return true})' in CHAT_JS
     assert 'async function startFederation(identity,consentRecord)' in CHAT_JS
     assert 'await instance.start(identity,consentRecord)' in CHAT_JS
-    assert 'new Transport({signalingUrls:[]' in CHAT_JS
+    assert 'new Transport({signalingUrls:bootstrap?.signaling_urls||[]' in CHAT_JS
     assert 'async start(providedIdentity, providedConsentRecord)' in transport
     assert 'this.identity = await this.loadIdentity(providedIdentity)' in transport
     assert 'verifyConsentRecord(this.consentRecord, this.peerId, publicKey)' in transport
