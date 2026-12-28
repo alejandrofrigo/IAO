@@ -54,3 +54,55 @@ The Chromium fixture demonstrates two independent live browser peers in isolated
 The repository now includes `tests/browser-federation-e2e.mjs` and `.github/workflows/browser-federation-e2e.yml` for two isolated Chromium contexts and two loopback WSS relay fixtures. The test records independent A/B logs and exercises mutual signed hello, duplicate-frame suppression, peer disconnect/reconnect, and one-time delivery. Its result is not accredited until the workflow completes successfully and its artifacts are inspected. Even a passing loopback test does not prove ICE traversal across independent networks or public relay availability.
 
 The production relay service, external peer discovery, real-network ICE traversal, independent durable replica adapters, readback-verifiable quorum receipts, kill/restart recovery, and an authorized persistent host remain acceptance gates. Do not mark the system deployed or sovereign until retained logs and independent-node artifacts prove those gates. Keep `BLOCKED_HOST_REQUIRED` while no authorized persistent node and durable volume exist.
+
+
+## Automatic BASIC admission from the new chat
+
+The sole public chat, `web/iaogpt-gpt.html`, loads `web/hostless-federation.js`
+and `web/iaogpt-automatic-admission.js`. Clicking **New Chat** is the explicit
+local consent action. The browser creates or reuses its Ed25519 identity,
+persists a limited BASIC consent document in IndexedDB, and starts automatic
+room discovery.
+
+A browser peer is marked `ADMITTED_SCOPED` in its local admission store only
+after it has verified the remote peer's key-to-PeerID binding, signed BASIC
+consent, fresh challenge and signed acknowledgement bound to both challenges.
+The peers then exchange a signed application probe and verify its signed
+receipt. This status is scoped to the browser WebRTC session; it is not evidence
+that a native libp2p node is persistent or that a remote durable replica exists.
+
+### Signaling relay deployment contract
+
+`web/federation-bootstrap.json` is the public browser bootstrap configuration.
+Automatic discovery requires at least two distinct WSS origins. The configured
+URLs must use the route:
+
+`wss://operator-host/v1/browser-signaling/iaogpt-public-v1`
+
+Any independently operated IAO API node can opt into the stateless relay by
+setting `IAO_BROWSER_SIGNALING_RELAY_ENABLED=true` and allowing the public chat
+origin in `IAO_CORS_ORIGINS`. The relay forwards only bounded WebRTC
+offer/answer/ICE envelopes. It does not store messages, authenticate peers,
+admit members, grant capabilities, or become a federation coordinator.
+
+Different URL origins do not prove different operators. Before publishing
+relay URLs in the bootstrap file, verify that each endpoint is reachable over
+WSS, controlled by an independently consenting operator, and running the
+current relay protocol. The bootstrap list is intentionally empty until that
+verification exists. Do not use public third-party relays or ephemeral Actions
+runners as production peers.
+
+### Current evidence boundary
+
+- The local Chromium A↔B E2E test validates mutual signed consent, nonce-bound
+  acknowledgements, local admission persistence, and a signed application
+  receipt using loopback WSS fixtures.
+- The API relay implementation is opt-in and has no deployed public endpoint.
+- `signaling_urls=[]` and `active_signaling_relays_verified=0`; therefore
+  public automatic discovery and phone admission remain blocked.
+- Browser IndexedDB admission records are local to each browser profile.
+  Durable independent replication, quorum receipts, process-independent
+  readback and recovery after loss of the last copy remain unproven.
+- Do not claim `PHONE_PEER_INDEPENDENTLY_ADMITTED` or full external federation
+  accreditation until a phone connects to independently operated peers over
+  the public Internet and retained evidence proves these conditions.
