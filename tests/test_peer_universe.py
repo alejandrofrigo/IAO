@@ -80,3 +80,25 @@ def test_later_evidence_cannot_skip_a_missing_stage():
         "source_loss_recovery_verified": True,
     })
     assert result["level"] == "SOURCE_LOSS_RECOVERY_VERIFIED"
+
+
+def test_device_without_consent_capability_is_still_passively_included():
+    candidate = normalize_candidate({
+        "candidate_id": "headless-sensor-17",
+        "device_class": "iot",
+        "can_issue_consent": False,
+        "connectivity": "intermittent",
+    })
+    assert candidate["inventory_inclusion"] == "AUTOMATIC_PASSIVE_OBSERVATION"
+    assert candidate["consent_capability"] == "DELEGATED_AUTHORITY_REQUIRED"
+    assert candidate["consent_status"] == "NOT_ESTABLISHED"
+    assert candidate["active_membership_eligible"] is False
+    assert candidate["membership_established"] is False
+    assert candidate["consent_inferred"] is False
+
+
+def test_unknown_consent_capability_does_not_exclude_candidate():
+    candidate = normalize_candidate({"device_class": "unknown"})
+    assert candidate["inventory_inclusion"] == "AUTOMATIC_PASSIVE_OBSERVATION"
+    assert candidate["consent_capability"] == "UNKNOWN"
+    assert candidate["membership_established"] is False
