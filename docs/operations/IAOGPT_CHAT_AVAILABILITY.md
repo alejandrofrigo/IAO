@@ -17,7 +17,7 @@ It is intentionally independent of the federation bootstrap. A zero-peer federat
 5. The Qwen model configuration metadata is reachable from Hugging Face.
 6. Each runner writes a timestamped JSON evidence artifact and a readable Actions summary.
 
-The workflow runs on a quarter-hour schedule and on relevant source changes. It uses two GitHub-hosted runner operating systems (Ubuntu and Windows) to reduce dependence on a single runner environment. This is runner diversity, **not a guarantee of distinct geographic regions or independent providers**.
+The workflow is configured for a quarter-hour schedule and for relevant source changes. GitHub only activates scheduled workflows from the repository's default branch; while this PR is open, its pull-request trigger is the validation path. The recurring schedule becomes active only after the workflow is merged into the default branch. It uses two GitHub-hosted runner operating systems (Ubuntu and Windows) to reduce dependence on a single runner environment. This is runner diversity, **not a guarantee of distinct geographic regions or independent providers**.
 
 ## Public evidence
 
