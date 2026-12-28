@@ -134,3 +134,18 @@ def test_explicit_new_chat_persists_basic_consent_when_bootstrap_is_unavailable(
     assert 'EXPLICIT_NEW_CHAT_ACTION' in (
         ROOT / "web" / "iaogpt-automatic-admission.js"
     ).read_text(encoding="utf-8")
+
+
+def test_chat_exposes_pinned_cdn_mirror_and_monitors_both_delivery_paths() -> None:
+    html = (ROOT / "web" / "iaogpt-gpt.html").read_text(encoding="utf-8")
+    source = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "chat-web-availability.yml").read_text(encoding="utf-8")
+    docs = (ROOT / "docs" / "architecture" / "chat-web-availability.md").read_text(encoding="utf-8")
+
+    mirror = "https://cdn.jsdelivr.net/gh/alejandrofrigo/IAO@f45f58d3a3d50dfb543e06475ab43b2cebb93fba/web/iaogpt-gpt.html"
+    assert 'id="mirror"' in html and mirror in html
+    assert "CDN mirror html" in workflow
+    assert "CDN mirror runtime" in workflow
+    assert "CDN mirror federation" in workflow
+    assert "Secondary web delivery path" in docs
+    assert "mirror=" + '"' + mirror + '"' in source
