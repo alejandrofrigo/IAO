@@ -7,7 +7,12 @@ on:
   pull_request:
     paths:
       - "web/hostless-federation.js"
+      - "web/iaogpt-automatic-admission.js"
+      - "web/iaogpt-gpt.html"
+      - "web/iaogpt-gpt.js"
+      - "web/federation-bootstrap.json"
       - "tests/browser-federation-e2e.mjs"
+      - "tests/test_iaogpt_automatic_admission_contract.py"
       - ".github/workflows/browser-federation-e2e.yml"
   workflow_dispatch:
 
