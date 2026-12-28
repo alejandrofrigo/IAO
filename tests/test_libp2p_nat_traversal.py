@@ -128,22 +128,31 @@ def test_nat_report_counts_actual_relay_reservations_without_granting_membership
         def get_status():
             return 0
 
+    class FakePeerStore:
+        @staticmethod
+        def addrs(peer_id):
+            return (
+                ["/ip4/192.0.2.10/tcp/4001/ws/p2p/peer-a"]
+                if peer_id == "peer-a"
+                else ["/ip4/192.0.2.11/tcp/4001/p2p/peer-b"]
+            )
+
+    class FakeHost:
+        @staticmethod
+        def get_peerstore():
+            return FakePeerStore()
+
     class FakeDiscovery:
+        def __init__(self):
+            self.host = FakeHost()
+
         @staticmethod
         def get_relays():
             return ["peer-a", "peer-b"]
 
         @staticmethod
         def get_relay_info(peer_id):
-            addrs = (
-                ["/ip4/192.0.2.10/tcp/4001/ws/p2p/peer-a"]
-                if peer_id == "peer-a"
-                else ["/ip4/192.0.2.11/tcp/4001/p2p/peer-b"]
-            )
-            return SimpleNamespace(
-                has_reservation=peer_id == "peer-a",
-                addrs=addrs,
-            )
+            return SimpleNamespace(has_reservation=peer_id == "peer-a")
 
     runtime = NATTraversalRuntime(
         autonat=FakeAutoNAT(),
