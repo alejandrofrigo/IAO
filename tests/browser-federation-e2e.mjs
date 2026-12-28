@@ -56,13 +56,38 @@ const peers = [];
 const logs = [[], []];
 const evidenceDir = "artifacts/browser-ab";
 const room = "e2e-" + crypto.randomUUID();
+const consentHelper = `window.__makeTestConsent = async () => {
+  const identity = await crypto.subtle.generateKey({name:"Ed25519"}, false, ["sign","verify"]);
+  const publicBytes = new Uint8Array(await crypto.subtle.exportKey("raw", identity.publicKey));
+  const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
+  const peerId = b64(await crypto.subtle.digest("SHA-256", publicBytes));
+  const issuedAt = Date.now();
+  const body = {schema:"IAOGPT_FEDERATION_LOCAL_CONSENT_V1",subjectPeerId:peerId,protocol:"iaogpt-federation-v1",membershipScope:"BASIC",capabilities:["federation.message"],deniedCapabilities:["remote.task.execute","storage.contribute","relay.host","federated.memory.sync","device.control","private.data.read"],issuedAt,expiresAt:issuedAt+31536000000,consent:"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN",trigger:"FIRST_CHAT_SEND"};
+  const canonical = value => Array.isArray(value) ? "["+value.map(canonical).join(",")+"]" : value && typeof value === "object" ? "{"+Object.keys(value).sort().map(key=>JSON.stringify(key)+":"+canonical(value[key])).join(",")+"}" : JSON.stringify(value);
+  const signature = b64(await crypto.subtle.sign("Ed25519",identity.privateKey,new TextEncoder().encode(canonical(body))));
+  return {identity,consentRecord:{body,signature,publicKey:b64(publicBytes),storedAt:issuedAt}};
+};`;
+
 try {
+  const consentProbePage = await contexts[0].newPage();
+  await consentProbePage.goto("https://127.0.0.1:" + servers[0].address().port);
+  await consentProbePage.addScriptTag({ path: "web/hostless-federation.js" });
+  const missingConsentRejected = await consentProbePage.evaluate(async () => {
+    const identity = await crypto.subtle.generateKey({name:"Ed25519"}, false, ["sign","verify"]);
+    const node = new window.IAOGPTHostlessFederation({});
+    try { await node.start(identity); return false; }
+    catch (error) { return error.message === "LOCAL_FEDERATION_CONSENT_INVALID"; }
+    finally { node.close(); }
+  });
+  await consentProbePage.close();
+  if (!missingConsentRejected) throw new Error("FEDERATION_STARTED_WITHOUT_SIGNED_CONSENT");
   for (let i = 0; i < 2; i++) {
     const page = await contexts[i].newPage();
     page.on("console", msg => logs[i].push({ kind: "console", text: msg.text() }));
     await page.goto("https://127.0.0.1:" + servers[0].address().port);
     await page.evaluate(() => { window.__events = []; });
     await page.addScriptTag({ path: "web/hostless-federation.js" });
+    await page.addScriptTag({ content: consentHelper });
     const peer = await page.evaluate(async ({ urls, room, index }) => {
       const node = new window.IAOGPTHostlessFederation({
         signalingUrls: urls,
@@ -70,7 +95,8 @@ try {
         onMessage: message => { window.__events.push({ type: "message", message }); },
         onStatus: status => { window.__events.push({ type: "status", status }); }
       });
-      const started = await node.start();
+      const { identity, consentRecord } = await window.__makeTestConsent();
+      const started = await node.start(identity, consentRecord);
       window.__node = node;
       return started;
     }, { urls, room, index: i });
@@ -92,6 +118,20 @@ try {
   const mutualAuth = await Promise.all(peers.map((peer, index) => peer.page.evaluate(remoteId =>
     window.__node.authenticatedPeers.has(remoteId), peers[1 - index].peerId)));
   if (!mutualAuth.every(Boolean)) throw new Error("MUTUAL_SIGNED_PEER_AUTHENTICATION_MISSING");
+  const consentEvidence = await Promise.all(peers.map((peer, index) => peer.page.evaluate(async remoteId => {
+    const event = window.__events.find(item => item.type === "status" && item.status.state === "PEER_AUTHENTICATED" && item.status.peerId === remoteId);
+    if (!event?.status?.consentRecord || !event.status.handshake || !event.status.signature || !event.status.publicKey || !event.status.localHandshake) return false;
+    const consentValid = await window.__node.verifyConsentRecord(event.status.consentRecord, remoteId, event.status.publicKey);
+    const normalized = value => value.replace(/-/g, "+").replace(/_/g, "/");
+    const decode = value => Uint8Array.from(atob(normalized(value) + "=".repeat((4-normalized(value).length%4)%4)), c => c.charCodeAt(0));
+    const key = await crypto.subtle.importKey("raw", decode(event.status.publicKey), {name:"Ed25519"}, false, ["verify"]);
+    const handshakeValid = await crypto.subtle.verify("Ed25519", key, decode(event.status.signature), new TextEncoder().encode(JSON.stringify(event.status.handshake)));
+    const local = event.status.localHandshake;
+    const localKey = await crypto.subtle.importKey("raw", decode(local.publicKey), {name:"Ed25519"}, false, ["verify"]);
+    const localHandshakeValid = await crypto.subtle.verify("Ed25519", localKey, decode(local.signature), new TextEncoder().encode(JSON.stringify(local.body)));
+    return consentValid && handshakeValid && localHandshakeValid;
+  }, peers[1 - index].peerId)));
+  if (!consentEvidence.every(Boolean)) throw new Error("MUTUAL_SIGNED_CONSENT_EVIDENCE_INVALID");
   await peers[0].page.evaluate(id => {
     const channel = window.__node.peers.get(id)._iaoChannel;
     const originalSend = channel.send.bind(channel);
@@ -125,7 +165,7 @@ try {
   for (let i = 0; i < 2; i++) logs[i].push({ kind: "events", events: await peers[i].page.evaluate(() => window.__events) });
   fs.mkdirSync(evidenceDir, { recursive: true });
   for (let i = 0; i < 2; i++) fs.writeFileSync(`${evidenceDir}/peer-${i === 0 ? "A" : "B"}.json`, JSON.stringify(logs[i], null, 2));
-  fs.writeFileSync(`${evidenceDir}/summary.json`, JSON.stringify({ result: "PASS", peerA: peers[0].peerId, peerB: peers[1].peerId, handshake: "mutual", reconnect: true, duplicateReplayCount: 2, duplicateCallbackCount: duplicateCount, deliveries: { first: countFirst, second: countSecond } }, null, 2));
+  fs.writeFileSync(`${evidenceDir}/summary.json`, JSON.stringify({ result: "PASS", consentRequired: true, mutualSignedConsent: true, peerA: peers[0].peerId, peerB: peers[1].peerId, handshake: "mutual", reconnect: true, duplicateReplayCount: 2, duplicateCallbackCount: duplicateCount, deliveries: { first: countFirst, second: countSecond } }, null, 2));
   // Relay-free first contact: peers exchange public cards and SDP out of band.
   const offlinePeers = [];
   for (let i = 0; i < 2; i++) {
@@ -133,12 +173,14 @@ try {
     await page.goto("https://127.0.0.1:" + servers[0].address().port);
     await page.evaluate(() => { window.__offlineEvents = []; });
     await page.addScriptTag({ path: "web/hostless-federation.js" });
+    await page.addScriptTag({ content: consentHelper });
     const started = await page.evaluate(async () => {
       const node = new window.IAOGPTHostlessFederation({
         onMessage: message => window.__offlineEvents.push({ type: "message", message }),
         onStatus: status => window.__offlineEvents.push({ type: "status", status })
       });
-      const result = await node.start();
+      const { identity, consentRecord } = await window.__makeTestConsent();
+      const result = await node.start(identity, consentRecord);
       window.__offlineNode = node;
       return result;
     });
@@ -166,7 +208,7 @@ try {
   fs.writeFileSync(`${evidenceDir}/relay-free-summary.json`, JSON.stringify({
     result: "PASS", relayCount: 0, peerA: offlinePeers[0].peerId, peerB: offlinePeers[1].peerId,
     outOfBandPeerCardExchange: true, outOfBandOfferAnswerExchange: true,
-    mutualSignedHandshake: true, signedMessageDelivered: true
+    mutualSignedHandshake: true, mutualSignedConsent: true, signedMessageDelivered: true
   }, null, 2));
   await Promise.all(offlinePeers.map(peer => peer.page.close()));
   console.log("IAOGPT_BROWSER_AB_E2E_PASS");

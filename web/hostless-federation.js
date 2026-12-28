@@ -11,13 +11,13 @@
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
 
-  const bytesToB64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
-  const b64ToBytes = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+  const bytesToB64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
+  const b64ToBytes = value => { const normalized = value.replace(/-/g,"+").replace(/_/g,"/"); return Uint8Array.from(atob(normalized + "=".repeat((4-normalized.length%4)%4)), c => c.charCodeAt(0)); };
   const canonical = value => JSON.stringify(value);
-  const digest = async value => bytesToB64(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
+  const digest = async bytes => bytesToB64(await crypto.subtle.digest("SHA-256", bytes));
 
   class HostlessFederation {
-    constructor({ signalingUrls = [], roomId, iceServers = [], onMessage = () => {}, onStatus = () => {} }) {
+    constructor({ signalingUrls = [], roomId, iceServers = [], onMessage = () => {}, onStatus = () => {}, consentRecord = null }) {
       if (!Array.isArray(signalingUrls) || signalingUrls.some(url => !/^wss:\/\//.test(url))) throw new Error("INVALID_SIGNALING_URLS");
       if (signalingUrls.length && (!roomId || typeof roomId !== "string")) throw new Error("ROOM_ID_REQUIRED");
       if (!Array.isArray(iceServers)) throw new Error("INVALID_ICE_SERVERS");
@@ -32,8 +32,10 @@
       this.seenMemory = new Set();
       this.seenSignals = new Set();
       this.authenticatedPeers = new Set();
+      this.localHandshakes = new Map();
       this.db = null;
       this.identity = null;
+      this.consentRecord = consentRecord;
       this.peerId = null;
       this.closed = false;
       this.autoDiscover = true;
@@ -41,10 +43,13 @@
       this.reconnectTimers = new Map();
     }
 
-    async start() {
+    async start(providedIdentity, providedConsentRecord) {
       this.db = await this.openDb();
-      this.identity = await this.loadIdentity();
-      this.peerId = await digest(bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey)));
+      this.identity = await this.loadIdentity(providedIdentity);
+      const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
+      this.peerId = await digest(b64ToBytes(publicKey));
+      this.consentRecord = providedConsentRecord || this.consentRecord;
+      if (!await this.verifyConsentRecord(this.consentRecord, this.peerId, publicKey)) throw new Error("LOCAL_FEDERATION_CONSENT_INVALID");
       const relayResults = await Promise.allSettled(this.urls.map(url => this.connectRelay(url)));
       const relayCount = this.sockets.filter(s => s.readyState === WebSocket.OPEN).length;
       this.onStatus({ state: relayCount ? "SIGNALING_CONNECTED" : "AWAITING_PEER_INVITATION", peerId: this.peerId, relayCount, relayFailures: relayResults.filter(r => r.status === "rejected").length });
@@ -65,22 +70,50 @@
       });
     }
 
-    async loadIdentity() {
+    async loadIdentity(providedIdentity) {
       const stored = await new Promise((resolve, reject) => {
         const tx = this.db.transaction("identity", "readonly");
         const req = tx.objectStore("identity").get("ed25519");
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
       }).catch(() => null);
-      if (stored) return stored;
-      const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
-      // Private CryptoKey is non-extractable; persist via structured clone.
-      await new Promise((resolve, reject) => {
-        const tx = this.db.transaction("identity", "readwrite");
-        tx.objectStore("identity").put(pair, "ed25519");
-        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
-      });
+      const pair = providedIdentity || stored || await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
+      const challenge = crypto.getRandomValues(new Uint8Array(32));
+      const signature = await crypto.subtle.sign("Ed25519", pair.privateKey, challenge);
+      if (!await crypto.subtle.verify("Ed25519", pair.publicKey, signature, challenge)) throw new Error("FEDERATION_IDENTITY_KEYPAIR_INVALID");
+      if (providedIdentity || !stored) {
+        // Reuse the chat's consent-bound, non-extractable keypair; never mint a second peer identity.
+        await new Promise((resolve, reject) => {
+          const tx = this.db.transaction("identity", "readwrite");
+          tx.objectStore("identity").put(pair, "ed25519");
+          tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+        });
+      }
       return pair;
+    }
+
+    async verifyConsentRecord(record, peerId, publicKeyB64) {
+      const body = record?.body;
+      const denied = [
+        "remote.task.execute", "storage.contribute", "relay.host",
+        "federated.memory.sync", "device.control", "private.data.read"
+      ];
+      if (!body || !record.signature || record.publicKey !== publicKeyB64 ||
+          body.schema !== "IAOGPT_FEDERATION_LOCAL_CONSENT_V1" ||
+          body.subjectPeerId !== peerId || body.protocol !== "iaogpt-federation-v1" ||
+          body.membershipScope !== "BASIC" || body.consent !== "EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN" ||
+          body.trigger !== "FIRST_CHAT_SEND" || !Array.isArray(body.capabilities) ||
+          body.capabilities.length !== 1 || body.capabilities[0] !== "federation.message" ||
+          !Array.isArray(body.deniedCapabilities) || denied.some(capability => !body.deniedCapabilities.includes(capability))) return false;
+      const now = Date.now();
+      if (!Number.isSafeInteger(body.issuedAt) || !Number.isSafeInteger(body.expiresAt) ||
+          body.issuedAt > now + 60000 || body.expiresAt <= now ||
+          body.expiresAt <= body.issuedAt || body.expiresAt - body.issuedAt > 366 * 24 * 60 * 60 * 1000) return false;
+      const canonicalConsent = value => Array.isArray(value) ? "[" + value.map(canonicalConsent).join(",") + "]" :
+        value && typeof value === "object" ? "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonicalConsent(value[key])).join(",") + "}" :
+        JSON.stringify(value);
+      const key = await crypto.subtle.importKey("raw", b64ToBytes(publicKeyB64), { name: "Ed25519" }, false, ["verify"]);
+      return crypto.subtle.verify("Ed25519", key, b64ToBytes(record.signature), encoder.encode(canonicalConsent(body)));
     }
 
     async connectRelay(url) {
@@ -234,7 +267,7 @@
 
     async validatePeerCard(card) {
       if (!card || card.protocol !== "iaogpt-federation-v1" || typeof card.peerId !== "string" || typeof card.publicKey !== "string") throw new Error("INVALID_PEER_CARD");
-      if (await digest(card.publicKey) !== card.peerId || card.peerId === this.peerId) throw new Error("PEER_CARD_IDENTITY_MISMATCH");
+      if (await digest(b64ToBytes(card.publicKey)) !== card.peerId || card.peerId === this.peerId) throw new Error("PEER_CARD_IDENTITY_MISMATCH");
       return card.peerId;
     }
 
@@ -277,7 +310,10 @@
         const challenge = crypto.randomUUID();
         const body = { protocol: "iaogpt-federation-v1", peerId: this.peerId, challenge, issuedAt: Date.now() };
         const signature = await crypto.subtle.sign("Ed25519", this.identity.privateKey, encoder.encode(canonical(body)));
-        channel.send(JSON.stringify({ type: "hello", body, publicKey: bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey)), signature: bytesToB64(signature) }));
+        const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
+        const signedHello = { body, publicKey, signature: bytesToB64(signature) };
+        this.localHandshakes.set(peerId, signedHello);
+        channel.send(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }));
         await this.retransmit(channel);
       };
       channel.onmessage = event => this.receive(peerId, channel, event.data).catch(() => {});
@@ -296,7 +332,7 @@
       const msg = JSON.parse(raw);
       if (msg.type === "hello") {
         const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
-        const derivedId = await digest(msg.publicKey);
+        const derivedId = await digest(b64ToBytes(msg.publicKey));
         if (derivedId !== peerId || msg.body.peerId !== peerId ||
             msg.body.protocol !== "iaogpt-federation-v1" ||
             typeof msg.body.challenge !== "string" || msg.body.challenge.length < 16 ||
@@ -304,12 +340,15 @@
             !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) {
           channel.close(); throw new Error("SIGNED_HANDSHAKE_INVALID");
         }
+        if (!await this.verifyConsentRecord(msg.consent, peerId, msg.publicKey)) {
+          channel.close(); throw new Error("SIGNED_FEDERATION_CONSENT_INVALID");
+        }
         this.authenticatedPeers.add(peerId);
         this.reconnectAttempts.delete(peerId);
         const reconnectTimer = this.reconnectTimers.get(peerId);
         if (reconnectTimer) clearTimeout(reconnectTimer);
         this.reconnectTimers.delete(peerId);
-        this.onStatus({ state: "PEER_AUTHENTICATED", peerId });
+        this.onStatus({ state: "PEER_AUTHENTICATED", peerId, consentRecord: msg.consent, handshake: msg.body, signature: msg.signature, publicKey: msg.publicKey, localHandshake: this.localHandshakes.get(peerId) });
         return;
       }
       if (msg.type === "data") {
@@ -317,7 +356,7 @@
         if (!msg.body || typeof msg.body.id !== "string" || typeof msg.body.payload !== "string" ||
             msg.body.origin !== peerId || !msg.signature || !msg.publicKey) return;
         const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
-        if (await digest(msg.publicKey) !== peerId ||
+        if (await digest(b64ToBytes(msg.publicKey)) !== peerId ||
             !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
         const claimed = await this.claimSeen(msg.body.id, peerId);
         if (claimed) {
@@ -331,7 +370,7 @@
                  msg.body.from === peerId && msg.publicKey && msg.signature) {
         if (!this.authenticatedPeers.has(peerId)) throw new Error("PEER_HANDSHAKE_REQUIRED");
         const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
-        if (await digest(msg.publicKey) !== peerId ||
+        if (await digest(b64ToBytes(msg.publicKey)) !== peerId ||
             !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
         await this.deleteOutbox(msg.body.id);
       }
@@ -401,6 +440,7 @@
       this.reconnectTimers.clear();
       for (const socket of this.sockets) socket.close();
       for (const pc of this.peers.values()) pc.close();
+      if (this.db) { this.db.close(); this.db = null; }
       this.onStatus({ state: "STOPPED" });
     }
   }

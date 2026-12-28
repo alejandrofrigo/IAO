@@ -64,6 +64,64 @@ def _read_identity(page):
     }""") 
 
 
+def _read_outbox(page):
+    return page.evaluate("""async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('iaogpt-federation-v1', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const rows = await new Promise((resolve, reject) => {
+        const tx = db.transaction('outbox', 'readonly');
+        const request = tx.objectStore('outbox').getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      const decode = value => {
+        const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+        return Uint8Array.from(atob(normalized + '='.repeat((4-normalized.length%4)%4)), c => c.charCodeAt(0));
+      };
+      const canonical = value => JSON.stringify(value);
+      return Promise.all(rows.map(async row => {
+        const key = await crypto.subtle.importKey('raw', decode(row.publicKey), {name:'Ed25519'}, false, ['verify']);
+        const verified = await crypto.subtle.verify('Ed25519', key, decode(row.signature), new TextEncoder().encode(canonical(row.body)));
+        return { body: row.body, signature: row.signature, publicKey: row.publicKey, payload: JSON.parse(row.body.payload), verified };
+      }));
+    }""")
+
+def _open_chat_with_stub_model(page, web_origin):
+    module = """
+      export const env = {};
+      export async function pipeline() {
+        const generator = async messages => [{
+          generated_text: [...messages, {role: "assistant", content: "Respuesta simulada de prueba"}]
+        }];
+        generator.tokenizer = {
+          get_chat_template: () => "qwen-chatml",
+          apply_chat_template: messages => {
+            const nl = String.fromCharCode(92) + "n";
+            return "<|im_start|>system" + nl + messages[0].content +
+              "<|im_end|>" + nl + "<|im_start|>user" + nl + messages[messages.length - 1].content +
+              "<|im_end|>" + nl + "<|im_start|>assistant" + nl;
+          }
+        };
+        return generator;
+      }
+    """
+    def route_external(route):
+        if "cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1" in route.request.url:
+            route.fulfill(status=200, content_type="application/javascript",
+                          headers={"Access-Control-Allow-Origin": "*"}, body=module)
+        else:
+            route.abort()
+    page.route("https://**/*", route_external)
+    page.goto(web_origin + "/iaogpt-gpt.html", wait_until="domcontentloaded")
+    page.locator("#new-chat").wait_for(state="visible")
+    page.locator("#send").wait_for(state="visible")
+    page.wait_for_function("document.querySelector('#send').disabled === false", timeout=15000)
+
+
 def _open_chat_without_model_network(page, web_origin):
     # The browser test validates UI and consent independently of downloading a 0.5B model.
     page.route("https://**/*", lambda route: route.abort())
@@ -96,21 +154,23 @@ def test_mobile_chat_menu_exposes_new_chat_and_history(web_origin):
         browser.close()
 
 
-def test_mobile_new_chat_signs_limited_basic_consent_only_after_explicit_action(web_origin):
+def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_resign(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         context = browser.new_context(**playwright.devices["Pixel 7"])
         page = context.new_page()
-        _open_chat_without_model_network(page, web_origin)
+        _open_chat_with_stub_model(page, web_origin)
 
         before = _read_identity(page)
         assert before["identity"] is None
         assert before["consent"] is None
         assert before["state"] is None
 
-        page.get_by_role("button", name="Abrir menú").click()
-        page.locator("#new-chat").click()
-        page.get_by_text("Consentimiento BASIC firmado", exact=False).wait_for(timeout=15000)
+        page.locator("#prompt").fill("Primer mensaje de prueba")
+        page.locator("#send").click()
+        page.wait_for_function("document.querySelector('#messages').children.length >= 2", timeout=15000)
+        assert page.locator("#messages .assistant").count() == 1, page.locator("#messages").inner_text()
+        page.wait_for_function("document.querySelector('#prompt').disabled === false && document.querySelector('#send').disabled === false", timeout=15000)
 
         stored = _read_identity(page)
         identity, consent, state = stored["identity"], stored["consent"], stored["state"]
@@ -118,10 +178,41 @@ def test_mobile_new_chat_signs_limited_basic_consent_only_after_explicit_action(
         assert identity["privateKeyExtractable"] is False, stored
         assert identity["publicKeyPresent"] and identity["publicKeyB64"], stored
         assert consent and consent["signature"] and consent["body"], stored
+        assert consent["body"]["consent"] == "EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN", stored
+        assert consent["body"]["trigger"] == "FIRST_CHAT_SEND", stored
         assert consent["body"]["capabilities"] == ["federation.message"], stored
         assert "remote.task.execute" in consent["body"]["deniedCapabilities"], stored
         assert state and state["status"] == "CONSENT_SIGNED_CANDIDATE", stored
+        assert state["trigger"] == "FIRST_CHAT_SEND", stored
         assert state["peerId"] == identity["peerId"], stored
+        assert "esperando peer" in page.locator("#federation-status").inner_text().lower()
+
+        first_outbox = _read_outbox(page)
+        first_packet = next(row for row in first_outbox if row["payload"].get("content") == "Primer mensaje de prueba")
+        assert first_packet["body"]["origin"] == identity["peerId"], first_packet
+        assert first_packet["publicKey"] == identity["publicKeyB64"], first_packet
+        assert first_packet["verified"] is True, first_packet
+
+        transport_identity = page.evaluate("""async () => {
+          const db = await new Promise((resolve, reject) => {
+            const request = indexedDB.open('iaogpt-federation-v1', 1);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          const pair = await new Promise((resolve, reject) => {
+            const tx = db.transaction('identity', 'readonly');
+            const request = tx.objectStore('identity').get('ed25519');
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          db.close();
+          const publicBytes = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+          const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', publicBytes));
+          const b64 = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+          return { peerId: b64(digest), publicKeyB64: b64(publicBytes) };
+        }""")
+        assert transport_identity["peerId"] == identity["peerId"], transport_identity
+        assert transport_identity["publicKeyB64"] == identity["publicKeyB64"], transport_identity
 
         verified = page.evaluate("""async () => {
           const db = await new Promise((resolve, reject) => {
@@ -145,10 +236,40 @@ def test_mobile_new_chat_signs_limited_basic_consent_only_after_explicit_action(
           return crypto.subtle.verify('Ed25519', publicKey, bytes(consent.signature), new TextEncoder().encode(canonical(consent.body)));
         }""")
         assert verified is True
+
+        original_signature = consent["signature"]
+        original_timestamp = consent["storedAt"]
+        page.locator("#prompt").fill("Segundo mensaje de prueba")
+        page.locator("#send").click()
+        page.get_by_text("Respuesta simulada de prueba", exact=True).nth(1).wait_for(timeout=15000)
+        page.wait_for_function("document.querySelector('#prompt').disabled === false && document.querySelector('#send').disabled === false", timeout=15000)
+        after_second_send = _read_identity(page)
+        assert after_second_send["consent"]["signature"] == original_signature
+        assert after_second_send["consent"]["storedAt"] == original_timestamp
+        second_outbox = _read_outbox(page)
+        second_packet = next(row for row in second_outbox if row["payload"].get("content") == "Segundo mensaje de prueba")
+        assert second_packet["verified"] is True, second_packet
         browser.close()
 
 
-def test_mobile_chat_page_does_not_create_identity_without_new_chat_consent(web_origin):
+def test_mobile_new_chat_does_not_sign_consent_before_first_send(web_origin):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        context = browser.new_context(**playwright.devices["Pixel 7"])
+        page = context.new_page()
+        page.emulate_media(reduced_motion="reduce")
+        _open_chat_without_model_network(page, web_origin)
+        page.get_by_role("button", name="Abrir menú").click()
+        page.wait_for_function("document.querySelector('#sidebar').classList.contains('open')")
+        page.locator("#new-chat").click()
+        stored = _read_identity(page)
+        assert stored["identity"] is None
+        assert stored["consent"] is None
+        assert stored["state"] is None
+        browser.close()
+
+
+def test_mobile_chat_page_does_not_create_identity_before_first_send(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         context = browser.new_context(**playwright.devices["Pixel 7"])
