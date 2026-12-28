@@ -2679,3 +2679,30 @@ mod peer_admission_tests {
         ));
     }
 }
+
+
+#[cfg(test)]
+mod public_discovery_tests {
+    use super::*;
+
+    #[test]
+    fn public_discovery_bootstrap_set_is_multiple_valid_replaceable_hints() {
+        let addresses = default_discovery_bootstrap_addresses();
+        assert!(addresses.len() >= 3);
+        assert!(addresses.iter().all(|address| {
+            canonical_bootstrap_address(address).is_some()
+                && address.contains("/p2p/")
+        }));
+        let mut unique = addresses.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), addresses.len());
+    }
+
+    #[test]
+    fn public_discovery_and_application_dht_protocols_are_separate() {
+        assert_ne!(PUBLIC_DISCOVERY_DHT_PROTOCOL, IAOGPT_DHT_PROTOCOL);
+        assert_eq!(PUBLIC_DISCOVERY_DHT_PROTOCOL, "/ipfs/kad/1.0.0");
+        assert_eq!(IAOGPT_DHT_PROTOCOL, "/iaogpt/kad/1.0.0");
+    }
+}
