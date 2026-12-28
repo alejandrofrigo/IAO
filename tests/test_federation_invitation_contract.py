@@ -89,6 +89,7 @@ def test_first_send_starts_the_federation_transport_with_the_consent_identity():
     assert 'status:"BASIC_PEER_AUTHENTICATED"' in CHAT_JS
     assert 'authenticatedPeers:[...peers.filter(peer=>peer.peerId!==event.peerId),proof]' in CHAT_JS
     assert 'localHandshake:event.localHandshake' in CHAT_JS
+    assert 'federationEvidenceQueue=federationEvidenceQueue.then(async()=>{' in CHAT_JS
     assert 'FEDERATION_IDENTITY_KEYPAIR_INVALID' in transport
     assert 'await digest(b64ToBytes(msg.publicKey))' in transport
     assert 'const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey))' in transport
