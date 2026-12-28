@@ -82,9 +82,7 @@ def _read_outbox(page):
         const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
         return Uint8Array.from(atob(normalized + '='.repeat((4-normalized.length%4)%4)), c => c.charCodeAt(0));
       };
-      const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']' :
-        value && typeof value === 'object' ? '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}' :
-        JSON.stringify(value);
+      const canonical = value => JSON.stringify(value);
       return Promise.all(rows.map(async row => {
         const key = await crypto.subtle.importKey('raw', decode(row.publicKey), {name:'Ed25519'}, false, ['verify']);
         const verified = await crypto.subtle.verify('Ed25519', key, decode(row.signature), new TextEncoder().encode(canonical(row.body)));
