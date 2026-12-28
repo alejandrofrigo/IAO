@@ -7,6 +7,8 @@ performs the bilateral Ed25519 BASIC admission handshake.
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import os
 import re
@@ -24,6 +26,8 @@ _MAX_ROOM_PEERS = 128
 _MAX_SIGNAL_BYTES = 256 * 1024
 _MAX_SIGNALS_PER_WINDOW = 120
 _RATE_WINDOW_SECONDS = 10.0
+_JOIN_NONCE_TTL_SECONDS = 120.0
+_JOIN_NONCES: dict[str, float] = {}
 
 
 def _enabled() -> bool:
@@ -39,6 +43,39 @@ def _allowed_origins() -> set[str]:
 
 def _valid_peer_id(value: object) -> bool:
     return isinstance(value, str) and 20 <= len(value) <= 128 and value.isascii()
+
+
+def _verify_signed_join(join: object) -> tuple[str, str] | None:
+    """Require proof of possession for the browser identity before room entry."""
+    if not isinstance(join, dict):
+        return None
+    required = {"type", "room", "peerId", "protocol", "publicKey", "nonce", "issuedAt", "signature"}
+    if set(join) != required or join.get("type") != "join" or join.get("protocol") != "iaogpt-federation-v1":
+        return None
+    peer_id = join.get("peerId")
+    public_key_b64 = join.get("publicKey")
+    nonce = join.get("nonce")
+    issued_at = join.get("issuedAt")
+    signature_b64 = join.get("signature")
+    if (not _valid_peer_id(peer_id) or not isinstance(public_key_b64, str)
+            or not isinstance(nonce, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,96}", nonce)
+            or isinstance(issued_at, bool) or not isinstance(issued_at, (int, float))
+            or abs(time.time() * 1000 - issued_at) > _JOIN_NONCE_TTL_SECONDS * 1000
+            or not isinstance(signature_b64, str)):
+        return None
+    try:
+        public_key = base64.b64decode(public_key_b64, validate=True)
+        signature = base64.b64decode(signature_b64, validate=True)
+        expected_peer_id = base64.b64encode(hashlib.sha256(public_key_b64.encode("ascii")).digest()).decode("ascii")
+        if len(public_key) != 32 or len(signature) != 64 or expected_peer_id != peer_id:
+            return None
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        body = {key: value for key, value in join.items() if key != "signature"}
+        canonical = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        Ed25519PublicKey.from_public_bytes(public_key).verify(signature, canonical)
+    except Exception:
+        return None
+    return peer_id, nonce
 
 
 @router.websocket("/v1/browser-signaling/{room_id}")
@@ -70,14 +107,21 @@ async def browser_signaling_relay(websocket: WebSocket, room_id: str) -> None:
             await websocket.close(code=1008, reason="INVALID_JOIN")
             return
 
-        if not isinstance(join, dict) or join.get("type") != "join" or \
-                join.get("room") != room_id or join.get("protocol") != "iaogpt-federation-v1" or \
-                not _valid_peer_id(join.get("peerId")):
-            await websocket.close(code=1008, reason="INVALID_JOIN")
+        verified_join = _verify_signed_join(join)
+        if (verified_join is None or join.get("room") != room_id):
+            await websocket.close(code=1008, reason="INVALID_OR_UNSIGNED_JOIN")
             return
 
-        peer_id = join["peerId"]
+        peer_id, nonce = verified_join
         async with _rooms_lock:
+            now = time.time()
+            expired = [value for value, expires in _JOIN_NONCES.items() if expires <= now]
+            for value in expired:
+                _JOIN_NONCES.pop(value, None)
+            if nonce in _JOIN_NONCES:
+                await websocket.close(code=1008, reason="JOIN_NONCE_REPLAYED")
+                return
+            _JOIN_NONCES[nonce] = now + _JOIN_NONCE_TTL_SECONDS
             members = _rooms.setdefault(room_id, {})
             if peer_id in members:
                 await websocket.close(code=1008, reason="PEER_ALREADY_JOINED")
