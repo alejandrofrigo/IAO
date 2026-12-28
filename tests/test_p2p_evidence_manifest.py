@@ -25,6 +25,13 @@ def _report():
             "autonat_maximum_servers_per_cycle": 8,
             "relay_candidates_known": 2,
             "relay_peer_ids": ["relay-a", "relay-b"],
+            "relay_multiaddrs": {
+                "relay-a": ["/ip4/192.0.2.10/tcp/4001/ws/p2p/relay-a"],
+                "relay-b": ["/ip4/192.0.2.11/tcp/4001/p2p/relay-b"],
+            },
+            "browser_compatible_relay_endpoints": [
+                {"peer_id": "relay-a", "multiaddr": "/ip4/192.0.2.10/tcp/4001/ws/p2p/relay-a"}
+            ],
             "active_relay_reservations": 1,
             "reserved_relay_peer_ids": ["relay-a"],
             "services_started": 3,
@@ -53,6 +60,7 @@ def test_manifest_fingerprints_read_only_discovery_report(tmp_path, monkeypatch)
     assert result["remote_code_executed"] is False
     assert result["nat_traversal"]["autonat_maximum_servers_per_cycle"] == 8
     assert result["nat_traversal"]["relay_peer_ids"] == ["relay-a", "relay-b"]
+    assert result["nat_traversal"]["browser_compatible_relay_endpoints"][0]["peer_id"] == "relay-a"
     assert result["nat_traversal"]["active_relay_reservations"] == 1
     assert result["nat_traversal"]["membership_granted_by_connectivity"] is False
 
