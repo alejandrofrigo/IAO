@@ -1,6 +1,6 @@
 const MODEL="onnx-community/Qwen2.5-0.5B-Instruct",SYSTEM="Eres IAOGPT, un asistente útil. Responde en español salvo que se solicite otro idioma. Sé claro, honesto y práctico. No inventes capacidades, acciones ni fuentes.";
 const $=s=>document.querySelector(s),prompt=$("#prompt"),messagesEl=$("#messages"),welcome=$("#welcome"),status=$("#status"),send=$("#send"),historyEl=$("#history"),sidebar=$("#sidebar"),backdrop=$("#backdrop");
-const CHAT_KEY="iaogpt-gpt-conversations-v1";let model=null,busy=false,turns=[],chats=[],active=null;
+const CHAT_KEY="iaogpt-gpt-conversations-v1";let model=null,modelLoading=false,busy=false,turns=[],chats=[],active=null;
 let automaticAdmissionNode=null,admissionRetryTimer=null,admissionRetryAttempt=0;
 const id=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 function save(){if(!turns.length)return;let c=chats.find(x=>x.id===active);if(!c)c={id:active=id(),title:"Nueva conversación",messages:[]};c.messages=turns.slice();c.title=turns.find(x=>x.role==="user")?.content.slice(0,48)||"Nueva conversación";chats=[c,...chats.filter(x=>x.id!==c.id)].slice(0,50);try{localStorage.setItem(CHAT_KEY,JSON.stringify(chats))}catch{status.textContent="No se pudo guardar el historial en este navegador."}renderHistory()}
@@ -94,6 +94,89 @@ $("#new-chat").addEventListener("click",newChat);
 $("#menu").addEventListener("click",()=>{sidebar.classList.add("open");backdrop.classList.add("visible");$("#menu").setAttribute("aria-expanded","true")});backdrop.addEventListener("click",()=>closeMenu());document.addEventListener("keydown",e=>{if(e.key==="Escape"&&sidebar.classList.contains("open"))closeMenu({restoreFocus:true})});
 document.querySelectorAll("[data-prompt]").forEach(b=>b.addEventListener("click",()=>{prompt.value=b.dataset.prompt;prompt.focus()}));
 $("#share").addEventListener("click",async()=>{const url="https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html",feed="https://alejandrofrigo.github.io/IAO/invitation-feed.json",textShare="Invitación pública IAOGPT: conversa con el chat. Al elegir «Nuevo chat», puedes autorizar voluntariamente a este equipo a solicitar participación BASIC. La admisión requiere handshake bilateral verificado.";try{if(navigator.share){await navigator.share({title:"IAOGPT · Invitación mundial",text:textShare,url});status.textContent="Invitación compartida mediante una aplicación elegida por ti."}else if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(textShare+" "+url+" · Feed: "+feed);status.textContent="Texto, enlace y feed de invitación copiados."}else status.textContent="Enlace: "+url+" · Feed: "+feed}catch(e){if(e.name!=="AbortError")status.textContent="No se pudo compartir. Enlace: "+url+" · Feed: "+feed}});
-async function load(){try{try{const saved=JSON.parse(localStorage.getItem(CHAT_KEY)||"[]");if(Array.isArray(saved))chats=saved.filter(c=>c&&typeof c.id==="string"&&Array.isArray(c.messages))}catch{chats=[];status.textContent="El historial local estaba dañado; se iniciará uno nuevo."}renderHistory();status.textContent="Descargando y preparando el modelo local Qwen 2.5…";const {pipeline,env}=await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1");env.allowRemoteModels=true;const opts={dtype:"q4",progress_callback:p=>{if(p?.progress!=null)status.textContent="Descargando modelo local · "+Math.round(p.progress)+"%";else status.textContent="Preparando modelo local…"}};try{model=await pipeline("text-generation",MODEL,{...opts,device:navigator.gpu?"webgpu":"wasm"})}catch{model=await pipeline("text-generation",MODEL,{...opts,device:"wasm"})}prompt.disabled=false;send.disabled=false;status.textContent="IAOGPT está listo. Modelo local Qwen 2.5."}catch(e){prompt.disabled=true;send.disabled=true;status.textContent="No se pudo cargar el modelo local. Comprueba la conexión y vuelve a cargar la página. Detalle: "+(e?.message||String(e))}}
+async function prepareOfflineSupport(){
+  if("serviceWorker" in navigator && isSecureContext){
+    try{
+      const registration=await navigator.serviceWorker.register("./iao-sw.js",{scope:"./",updateViaCache:"none"});
+      registration.update().catch(()=>{});
+    }catch(error){
+      status.textContent="Chat disponible; no se pudo activar el modo offline: "+(error?.message||String(error));
+    }
+  }
+  if(navigator.storage?.persist){
+    navigator.storage.persist().then(granted=>{
+      if(granted)status.textContent="Almacenamiento persistente concedido para el modelo y el historial.";
+    }).catch(()=>{});
+  }
+  window.addEventListener("online",()=>{
+    if(model)status.textContent="Conexión recuperada. IAOGPT está listo.";
+    else if(!modelLoading)load();
+  });
+  window.addEventListener("offline",()=>{
+    status.textContent=model
+      ?"Sin conexión. El modelo ya cargado puede seguir respondiendo localmente."
+      :"Sin conexión. El chat se abrirá desde caché; la IA estará disponible si el modelo ya se descargó en este dispositivo.";
+  });
+}
+async function loadModel(){
+  let library;
+  try{
+    library=await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1");
+  }catch(firstError){
+    try{
+      library=await import("https://esm.sh/@huggingface/transformers@3.8.1");
+    }catch(secondError){
+      throw new Error("No se pudo cargar el motor de IA desde los CDN disponibles: "+(secondError?.message||firstError?.message||"sin detalle"));
+    }
+  }
+  const {pipeline,env}=library;
+  env.allowRemoteModels=true;
+  env.allowLocalModels=true;
+  env.useBrowserCache=true;
+  const opts={
+    dtype:"q4",
+    progress_callback:p=>{
+      if(p?.progress!=null)status.textContent="Preparando modelo Qwen 2.5 · "+Math.round(p.progress)+"%";
+      else status.textContent="Preparando el modelo IAOGPT…";
+    }
+  };
+  const preferredDevice=navigator.gpu?"webgpu":"wasm";
+  try{
+    return await pipeline("text-generation",MODEL,{...opts,device:preferredDevice});
+  }catch(webgpuError){
+    if(preferredDevice==="wasm")throw webgpuError;
+    status.textContent="Aceleración gráfica no disponible; cambiando a CPU/WASM…";
+    return await pipeline("text-generation",MODEL,{...opts,device:"wasm"});
+  }
+}
+async function load(){
+  if(model||modelLoading)return;
+  modelLoading=true;
+  try{
+    await prepareOfflineSupport();
+    try{
+      const saved=JSON.parse(localStorage.getItem(CHAT_KEY)||"[]");
+      if(Array.isArray(saved))chats=saved.filter(c=>c&&typeof c.id==="string"&&Array.isArray(c.messages));
+    }catch{
+      chats=[];
+      status.textContent="El historial local estaba dañado; se iniciará uno nuevo.";
+    }
+    renderHistory();
+    if(navigator.onLine===false)status.textContent="Sin conexión: comprobando el modelo guardado en este dispositivo…";
+    else status.textContent="Preparando IAOGPT. La primera descarga del modelo puede tardar…";
+    model=await loadModel();
+    prompt.disabled=false;
+    send.disabled=false;
+    status.textContent=navigator.onLine===false
+      ?"IAOGPT está listo sin conexión: modelo cargado desde la caché local."
+      :"IAOGPT está listo. Modelo Qwen 2.5 ejecutándose en este dispositivo.";
+  }catch(error){
+    prompt.disabled=true;
+    send.disabled=true;
+    status.textContent="La interfaz del chat está disponible, pero no se pudo preparar el modelo. Conéctate para descargarlo o vuelve a intentarlo. Detalle: "+(error?.message||String(error));
+  }finally{
+    modelLoading=false;
+  }
+}
 $("#composer").addEventListener("submit",async e=>{e.preventDefault();const text=prompt.value.trim();if(!text||!model||busy)return;prompt.value="";prompt.style.height="auto";turns.push({role:"user",content:text});welcome.hidden=true;add("user",text);save();busy=true;prompt.disabled=true;send.disabled=true;try{status.textContent="IAOGPT está generando una respuesta…";const out=await model([{role:"system",content:SYSTEM},...turns.slice(-12)],{max_new_tokens:300,do_sample:true,temperature:.7,top_p:.9});const generated=out?.[0]?.generated_text;let answer=typeof generated==="string"?generated:Array.isArray(generated)?[...generated].reverse().find(x=>x?.role==="assistant")?.content:"";if(typeof answer!=="string"||!answer.trim())throw Error("El modelo devolvió una respuesta vacía.");answer=answer.trim();turns.push({role:"assistant",content:answer});add("assistant",answer);save();status.textContent="IAOGPT está listo."}catch(err){turns.pop();add("notice","No se pudo generar una respuesta. "+(err?.message||String(err)));status.textContent="Error al generar respuesta; puedes intentarlo otra vez."}finally{busy=false;prompt.disabled=false;send.disabled=false;prompt.focus()}});
 prompt.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("#composer").requestSubmit()}});prompt.addEventListener("input",()=>{prompt.style.height="auto";prompt.style.height=Math.min(prompt.scrollHeight,180)+"px"});load();
