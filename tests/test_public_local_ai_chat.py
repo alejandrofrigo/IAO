@@ -26,9 +26,10 @@ def test_single_chat_uses_local_qwen_model_with_explicit_cpu_wasm_backend():
     assert "do_sample:false" in script
     assert "get_chat_template()" in script
     assert "apply_chat_template(messages,{tokenize:false,add_generation_prompt:true})" in script
-    assert 'formattedPrompt.endsWith("<|im_start|>assistant\\n")' in script
-    assert 'formattedPrompt.includes("<|im_start|>system\\n")' in script
-    assert 'formattedPrompt.includes("<|im_start|>user\\n"+text+"<|im_end|>\\n")' in script
+    assert 'formattedPrompt.includes("<|im_start|>assistant")' in script
+    assert 'formattedPrompt.includes("<|im_start|>system")' in script
+    assert 'formattedPrompt.includes("<|im_start|>user")' in script
+    assert "formattedPrompt.includes(text)" in script
     assert "return_full_text:false" in script
     assert "model(messages,{max_new_tokens:300,do_sample:false,return_full_text:false})" in script
     assert "model(formattedPrompt" not in script
