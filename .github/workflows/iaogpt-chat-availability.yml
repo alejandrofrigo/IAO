@@ -1,0 +1,70 @@
+name: IAOGPT public chat availability
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "web/iaogpt-gpt.html"
+      - "web/iaogpt-gpt.js"
+      - "web/iao-sw.js"
+      - "web/manifest.webmanifest"
+      - "scripts/check_iaogpt_chat_availability.py"
+      - ".github/workflows/iaogpt-chat-availability.yml"
+  push:
+    paths:
+      - "web/iaogpt-gpt.html"
+      - "web/iaogpt-gpt.js"
+      - "web/iao-sw.js"
+      - "web/manifest.webmanifest"
+      - "scripts/check_iaogpt_chat_availability.py"
+      - ".github/workflows/iaogpt-chat-availability.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iaogpt-chat-availability-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: Public chat probe (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run availability probe unit tests
+        run: python tests/test_iaogpt_chat_availability.py
+
+      - name: Probe public chat and runtime dependencies
+        id: probe
+        continue-on-error: true
+        run: python scripts/check_iaogpt_chat_availability.py --json-output iaogpt-availability.json
+
+      - name: Preserve timestamped evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iaogpt-chat-availability-${{ matrix.os }}-${{ github.run_id }}
+          path: iaogpt-availability.json
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Fail job when probe detects an outage
+        if: steps.probe.outcome == 'failure'
+        run: |
+          echo "The public IAOGPT chat or a required runtime dependency failed its synthetic check."
+          exit 1
