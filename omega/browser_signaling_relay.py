@@ -1,4 +1,4 @@
-"""Opt-in, stateless WebRTC signaling relay for browser federation peers.
+"""Opt-in, WebRTC signaling relay with bounded process-local replay protection for browser federation peers.
 
 The relay forwards only offer/answer/ICE envelopes. It never authenticates,
 admits, signs for, or grants capabilities to peers; the browser data channel
