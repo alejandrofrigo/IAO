@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import secrets
 import sys
 import urllib.error
@@ -40,10 +41,13 @@ def sha(path: Path) -> str:
 
 
 def load_nodes() -> dict:
-    if not NODES.is_file():
+    state_override = os.environ.get("IAO_STATE_DIR", "").strip()
+    state_root = Path(state_override).expanduser() if state_override else STATE
+    nodes_path = state_root / "iao-external-nodes.json"
+    if not nodes_path.is_file():
         return {"status": "MISSING", "nodes": [], "ignored": 0}
     try:
-        data = json.loads(NODES.read_text(encoding="utf-8"))
+        data = json.loads(nodes_path.read_text(encoding="utf-8"))
     except Exception:
         return {"status": "INVALID_JSON", "nodes": [], "ignored": 0}
     if not isinstance(data, dict) or not isinstance(data.get("nodes"), list):
@@ -228,8 +232,11 @@ def main() -> int:
         for node in cfg["nodes"]:
             report["results"].append(verify_node(node))
 
-    STATE.mkdir(parents=True, exist_ok=True)
-    REPORT.write_text(
+    state_override = os.environ.get("IAO_STATE_DIR", "").strip()
+    state_root = Path(state_override).expanduser() if state_override else STATE
+    report_path = state_root / "iao-federation-agent-report.json"
+    state_root.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(
         json.dumps(report, sort_keys=True, indent=2) + "\n",
         encoding="utf-8",
     )
@@ -241,8 +248,8 @@ def main() -> int:
     for index, item in enumerate(report["results"], 1):
         print("NODE_%d=%s" % (index, json.dumps(item, sort_keys=True)))
     print("ENROLLMENT_PERFORMED=False")
-    print("REPORT_PATH=" + str(REPORT))
-    print("REPORT_SHA256=" + sha(REPORT))
+    print("REPORT_PATH=" + str(report_path))
+    print("REPORT_SHA256=" + sha(report_path))
     return 0 if cfg["status"] == "VALID" else 2
 
 
