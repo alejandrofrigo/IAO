@@ -40,9 +40,9 @@ jobs:
         with:
           node-version: "22"
       - name: Install browser and bundle dependencies
-        run: npm install --no-save playwright esbuild@0.28.2
-      - name: Install official JSR Nostr toolkit
         run: npx jsr add @nostr/tools@2.27.0
+      - name: Install browser and bundle dependencies
+        run: npm install --no-save playwright esbuild@0.28.2
       - name: Build local Nostr cryptography bundle
         run: npx esbuild web/nostr-tools-entry.mjs --bundle --format=iife --target=es2022 --outfile=web/nostr-tools.bundle.js
       - name: Install Chromium on Linux
