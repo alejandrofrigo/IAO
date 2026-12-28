@@ -51,8 +51,11 @@ try {
     window.__node = node;
     return {peerId,result};
   }, room);
-  logs.push({type:"started",peerId:started.peerId,result:started.result});
-  if (started.result.globalDiscoveryActive !== true) throw new Error("NOSTR_GLOBAL_DISCOVERY_NOT_ACTIVE");
+  const startupEvents = await page.evaluate(() => window.__events);
+  logs.push({type:"started",peerId:started.peerId,result:started.result,startupEvents});
+  if (started.result.globalDiscoveryActive !== true) {
+    throw new Error("NOSTR_GLOBAL_DISCOVERY_NOT_ACTIVE:" + JSON.stringify({bundleStatus,startupEvents,result:started.result}));
+  }
 
   const waitFor = async (predicate, label, timeout = 120000) => {
     const startedAt = Date.now();
@@ -112,6 +115,8 @@ try {
 } catch (error) {
   fs.mkdirSync("artifacts/browser-nostr", {recursive:true});
   fs.writeFileSync("artifacts/browser-nostr/failure.txt", String(error?.stack || error));
+  const runtimeEvents = await page.evaluate(() => window.__events).catch(() => []);
+  logs.push({type:"runtime-events-on-failure",events:runtimeEvents});
   fs.writeFileSync("artifacts/browser-nostr/logs.json", JSON.stringify(logs,null,2));
   throw error;
 } finally {
