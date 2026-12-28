@@ -48,8 +48,8 @@ def test_chat_only_reports_membership_after_verified_bilateral_admission():
 def test_new_chat_does_not_create_identity_before_explicit_user_action():
     assert "async function newChat()" in CHAT_JS
     assert 'addEventListener("click",newChat)' in CHAT_JS
-    before_click_binding = CHAT_JS.split('$("#new-chat").addEventListener', 1)[0]
-    assert "await startAutomaticAdmission()" not in before_click_binding
+    load_function = CHAT_JS.split("async function load()", 1)[1].split('$("#composer")', 1)[0]
+    assert "startAutomaticAdmission" not in load_function
     assert "load();" in CHAT_JS
 
 
