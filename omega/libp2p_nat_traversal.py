@@ -6,6 +6,8 @@ compute, or execution capabilities.
 """
 from __future__ import annotations
 
+import trio
+
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -72,8 +74,6 @@ class NATTraversalRuntime:
         does not prove separate operators or administrative independence; AutoNAT
         remains connectivity telemetry only.
         """
-        import trio
-
         if max_servers is not None and (
             isinstance(max_servers, bool) or not isinstance(max_servers, int) or max_servers < 1
         ):
@@ -170,8 +170,6 @@ class NATTraversalRuntime:
         after DHT connections exist, then reserve at most two relays. HOP stays
         disabled: this node is a relay client, not a relay operator.
         """
-        import trio
-
         self.last_relay_discovery_error = None
         self.last_relay_discovery_attempted = 0
         self.last_relay_discovery_probed = 0
