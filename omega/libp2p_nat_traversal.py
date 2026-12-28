@@ -64,6 +64,7 @@ class NATTraversalRuntime:
         ):
             raise ValueError("AUTONAT_MAX_SERVERS_INVALID")
         self.last_maximum_servers_per_cycle = max_servers
+        self.last_checked = 0
         unique: list[Any] = []
         seen: set[str] = set()
         for peer_id in peer_ids:
