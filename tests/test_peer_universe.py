@@ -102,3 +102,20 @@ def test_unknown_consent_capability_does_not_exclude_candidate():
     assert candidate["inventory_inclusion"] == "AUTOMATIC_PASSIVE_OBSERVATION"
     assert candidate["consent_capability"] == "UNKNOWN"
     assert candidate["membership_established"] is False
+
+
+
+def test_autonomous_ai_agent_can_be_classified_as_a_federation_peer_candidate():
+    xandita = normalize_candidate({
+        "candidate_id": "xandita-agent",
+        "device_class": "ai-agent",
+        "runtime": "native",
+        "connectivity": "outbound_only",
+        "transports": ["libp2p"],
+    })
+    assert xandita["device_class"] == "ai_agent"
+    assert xandita["candidate_id"] == "xandita-agent"
+    assert xandita["inventory_inclusion"] == "AUTOMATIC_PASSIVE_OBSERVATION"
+    assert xandita["accreditation_level"] == "DISCOVERED_UNVERIFIED"
+    assert xandita["membership_established"] is False
+    assert xandita["consent_inferred"] is False
