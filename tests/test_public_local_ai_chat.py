@@ -21,6 +21,10 @@ def test_single_chat_uses_local_qwen_model_with_explicit_cpu_wasm_backend():
     assert 'adapter?.features?.has("shader-f16")' not in script
     assert 'device:"webgpu"' not in script
     assert 'device:"wasm",dtype:"q8"' in script
+    assert "Sigue primero la instrucción concreta del usuario" in script
+    assert "devuelve solo esa cadena" in script
+    assert "do_sample:false" in script
+    assert "do_sample:true" not in script
     assert "CPU/WASM compatible" in script
     assert "Authorization" not in script
     assert "IAOGPT está listo. Modelo Qwen 2.5 ejecutándose en este dispositivo." in script
