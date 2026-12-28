@@ -9,6 +9,8 @@ const SHELL = [
   "./hostless-federation.js",
   "./nostr-curves.bundle.js",
   "./nostr-signal-mesh.js",
+  "./iao-transformers.bundle.js",
+  "./onnxruntime/manifest.json",
   "./federation-bootstrap.json",
   "./manifest.webmanifest"
 ];
@@ -16,7 +18,16 @@ const SHELL = [
 self.addEventListener("install", event => {
   event.waitUntil(
     caches.open(CACHE)
-      .then(cache => cache.addAll(SHELL))
+      .then(async cache => {
+        await cache.addAll(SHELL);
+        const response = await cache.match("./onnxruntime/manifest.json");
+        if (!response) throw new Error("IAOGPT_ONNX_RUNTIME_MANIFEST_MISSING");
+        const manifest = await response.json();
+        if (manifest?.schema !== "IAOGPT_ONNX_RUNTIME_ASSETS_V1" || !Array.isArray(manifest.files) || !manifest.files.length) {
+          throw new Error("IAOGPT_ONNX_RUNTIME_MANIFEST_INVALID");
+        }
+        await cache.addAll(manifest.files);
+      })
       .then(() => self.skipWaiting())
   );
 });
