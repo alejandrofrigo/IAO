@@ -5,10 +5,10 @@ CHAT_HTML = (ROOT / "web" / "iaogpt-gpt.html").read_text(encoding="utf-8")
 CHAT_JS = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
 
 
-def test_single_public_chat_explains_first_send_basic_federation_opt_in():
+def test_single_public_chat_explains_new_chat_basic_federation_opt_in():
     assert 'id="new-chat"' in CHAT_HTML
     assert "Al pulsar «Nuevo chat»" in CHAT_HTML
-    assert "envío del mensaje y la incorporación BASIC" in CHAT_HTML
+    assert "participación BASIC en la federación IAOGPT" in CHAT_HTML
     assert "handshake criptográfico bilateral" in CHAT_HTML
     assert "puede transmitirse a peers autenticados" in CHAT_HTML
     assert "No autoriza tareas remotas ni acceso a datos privados." in CHAT_HTML
@@ -79,7 +79,7 @@ def test_new_chat_starts_federation_and_first_send_remains_a_fallback():
     transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     assert '<script src="./hostless-federation.js"></script>' in CHAT_HTML
-    assert 'firstSendOptIn=consent().then(async authorization=>{await startFederation(authorization.identity,authorization.consentRecord);firstSendConsentReady=true;updatePeerPairingControls();await sendFederatedMessage(text);return true})' in CHAT_JS
+    assert 'firstSendOptIn=consent("FIRST_CHAT_SEND").then(async authorization=>{await startFederation(authorization.identity,authorization.consentRecord);firstSendConsentReady=true;updatePeerPairingControls();await sendFederatedMessage(text);return true})' in CHAT_JS
     assert 'async function startFederation(identity,consentRecord)' in CHAT_JS
     assert 'await instance.start(identity,consentRecord)' in CHAT_JS
     assert 'new Transport({signalingUrls:[]' in CHAT_JS
