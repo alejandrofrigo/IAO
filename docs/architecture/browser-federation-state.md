@@ -2,13 +2,13 @@
 
 ## Current transport module
 
-`web/hostless-federation.js` adds a browser WebRTC DataChannel transport. Two independent browser contexts can use it when the operator supplies **at least two independent WSS signaling relays** implementing the relay envelope documented below. Relays are discovery/signaling only; application payloads are sent over WebRTC and authenticated with Ed25519 signatures.
+`web/hostless-federation.js` adds a browser WebRTC DataChannel transport. Two independent browser contexts can use it when the operator supplies **at least one reachable WSS signaling relay** implementing the relay envelope documented below. Additional relays improve availability but are not a protocol requirement. Relays are discovery/signaling only; application payloads are sent over WebRTC and authenticated with Ed25519 signatures.
 
 The browser API is opt-in:
 
 ```js
 const node = new window.IAOGPTHostlessFederation({
-  signalingUrls: ["wss://relay-one.example/ws", "wss://relay-two.example/ws"],
+  signalingUrls: ["wss://operator-relay.example/v1/browser-signaling/iaogpt-public-v1"],
   roomId: "deployment-specific-room",
   onMessage: message => { /* validate application schema before acting */ },
   onStatus: status => { /* audit status */ }
@@ -18,7 +18,7 @@ await node.connectPeer(remotePeerId);
 await node.send({ kind: "task", value: "..." });
 ```
 
-No relay URL is bundled or implied. Remote peer IDs must currently be exchanged out-of-band; automatic room-member discovery is not implemented. A relay must accept `{type:"join",room,peerId}`, forward `{type:"signal",room,from,to,payload}` to room members (excluding sender), and preserve offer/answer/ICE payloads. Configure relays only when their operators explicitly permit this traffic. WebRTC uses STUN for connectivity discovery; restrictive NATs may require a separately consented TURN or libp2p Circuit Relay fallback.
+No relay URL is bundled or implied. When a relay is configured, peers automatically discover room members and negotiate WebRTC connections; without a relay, first contact can be exchanged manually through a user-controlled invitation. A relay must accept `{type:"join",room,peerId}`, forward `{type:"signal",room,from,to,payload}` to room members (excluding sender), and preserve offer/answer/ICE payloads. Configure relays only when their operators explicitly permit this traffic. WebRTC uses STUN for connectivity discovery; restrictive NATs may require a separately consented TURN or libp2p Circuit Relay fallback.
 
 ## Security and delivery semantics
 
@@ -51,9 +51,9 @@ The remote peer must return a receipt signed by the Ed25519 key matching the con
 
 The Chromium fixture demonstrates two independent live browser peers in isolated contexts, using local loopback signaling relays. It is a browser transport test, not proof of independently hosted or persistent replica nodes.
 
-The repository now includes `tests/browser-federation-e2e.mjs` and `.github/workflows/browser-federation-e2e.yml` for two isolated Chromium contexts and two loopback WSS relay fixtures. The test records independent A/B logs and exercises mutual signed hello, duplicate-frame suppression, peer disconnect/reconnect, and one-time delivery. Its result is not accredited until the workflow completes successfully and its artifacts are inspected. Even a passing loopback test does not prove ICE traversal across independent networks or public relay availability.
+The repository now includes `tests/browser-federation-e2e.mjs` and `.github/workflows/browser-federation-e2e.yml` for two isolated Chromium contexts and loopback WSS relay fixtures. The test fixture may use multiple relays to exercise redundancy; this is not a production minimum. The test records independent A/B logs and exercises mutual signed hello, duplicate-frame suppression, peer disconnect/reconnect, and one-time delivery. Its result is not accredited until the workflow completes successfully and its artifacts are inspected. Even a passing loopback test does not prove ICE traversal across independent networks or public relay availability.
 
-The production relay service, external peer discovery, real-network ICE traversal, independent durable replica adapters, readback-verifiable quorum receipts, kill/restart recovery, and an authorized persistent host remain acceptance gates. Do not mark the system deployed or sovereign until retained logs and independent-node artifacts prove those gates. Keep `BLOCKED_HOST_REQUIRED` while no authorized persistent node and durable volume exist.
+The production relay service or an authorized native endpoint, external peer discovery from independent networks, real-network ICE traversal, independent durable replica adapters, readback-verifiable quorum receipts, kill/restart recovery, and an authorized persistent host remain acceptance gates. Do not mark the system deployed or sovereign until retained logs and independent-node artifacts prove those gates. Keep `BLOCKED_HOST_REQUIRED` while no authorized persistent node and durable volume exist.
 
 
 ## Automatic BASIC admission from the new chat
@@ -74,7 +74,7 @@ that a native libp2p node is persistent or that a remote durable replica exists.
 ### Signaling relay deployment contract
 
 `web/federation-bootstrap.json` is the public browser bootstrap configuration.
-Automatic discovery requires at least two distinct WSS origins. The configured
+Automatic room discovery requires at least one reachable WSS origin. Multiple independently operated relays are recommended for resilience, but a single relay is sufficient for signaling and is never a membership authority. The configured
 URLs must use the route:
 
 `wss://operator-host/v1/browser-signaling/iaogpt-public-v1`
