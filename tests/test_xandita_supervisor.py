@@ -122,3 +122,34 @@ def test_supervisor_restarts_only_failed_runtime_with_backoff(tmp_path):
     assert supervisor.restart_count["runtime-1"] == 1
     assert supervisor.restart_count["runtime-2"] == 0
     supervisor.stop()
+
+
+def test_one_runtime_launch_failure_does_not_block_other_runtime(tmp_path):
+    clock = FakeClock()
+    created = []
+    attempts = {"count": 0}
+
+    def flaky_popen(command, **kwargs):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise OSError("simulated executable startup failure")
+        process = FakeProcess(command, **kwargs)
+        created.append(process)
+        return process
+
+    supervisor = XanditaRuntimeSupervisor(
+        environ={"IAO_XANDITA_SUPERVISOR_STATE_DIR": str(tmp_path / "state")},
+        popen=flaky_popen,
+        clock=clock,
+        sleeper=clock.sleep,
+    )
+    supervisor.step()
+    assert "runtime-1" not in supervisor.children
+    assert supervisor.children["runtime-2"] is created[0]
+    assert supervisor.restart_count["runtime-1"] == 1
+
+    clock.sleep(2.0)
+    supervisor.step()
+    assert supervisor.children["runtime-1"] is created[1]
+    assert supervisor.children["runtime-2"] is created[0]
+    supervisor.stop()
