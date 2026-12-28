@@ -245,7 +245,8 @@ def test_browser_native_admission_and_durable_message_receipt(monkeypatch, tmp_p
 
 def test_browser_admission_requires_explicit_operator_opt_in(monkeypatch):
     monkeypatch.delenv("IAO_FEDERATION_BROWSER_AUTO_ADMISSION", raising=False)
-    with TestClient(api_main.app) as client:
+    monkeypatch.setattr(api_main, "_allowed_origins", ["https://chat.example"])
+    with _client() as client:
         response = client.post(
             "/fed/v1/browser/challenge",
             headers={"origin": "https://chat.example"},
@@ -257,7 +258,7 @@ def test_browser_admission_requires_explicit_operator_opt_in(monkeypatch):
 def test_browser_admission_rejects_unapproved_origin(monkeypatch):
     monkeypatch.setenv("IAO_FEDERATION_BROWSER_AUTO_ADMISSION", "true")
     monkeypatch.setattr(api_main, "_allowed_origins", ["https://allowed.example"])
-    with TestClient(api_main.app) as client:
+    with _client() as client:
         response = client.post(
             "/fed/v1/browser/challenge",
             headers={"origin": "https://unapproved.example"},
