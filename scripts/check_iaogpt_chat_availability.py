@@ -25,9 +25,9 @@ CDN_URLS = (
     "https://esm.sh/@huggingface/transformers@3.8.1",
 )
 NOSTR_MODULE_URLS = (
-    "https://esm.sh/nostr-tools@2.27.0/pool",
-    "https://esm.sh/nostr-tools@2.27.0/pure",
-    "https://esm.sh/nostr-tools@2.27.0/nip44",
+    "https://esm.sh/jsr/@nostr/tools@2.27.0/pool",
+    "https://esm.sh/jsr/@nostr/tools@2.27.0/pure",
+    "https://esm.sh/jsr/@nostr/tools@2.27.0/nip44",
 )
 MODEL_CONFIG_URL = (
     "https://huggingface.co/onnx-community/Qwen2.5-0.5B-Instruct/resolve/main/config.json"
