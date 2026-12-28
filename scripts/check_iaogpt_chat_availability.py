@@ -25,9 +25,9 @@ CDN_URLS = (
     "https://esm.sh/@huggingface/transformers@3.8.1",
 )
 NOSTR_MODULE_URLS = (
-    "https://esm.sh/jsr/@nostr/tools@2.27.0/pool",
-    "https://esm.sh/jsr/@nostr/tools@2.27.0/pure",
-    "https://esm.sh/jsr/@nostr/tools@2.27.0/nip44",
+    "https://esm.sh/nostr-tools@2.27.0/pool",
+    "https://esm.sh/nostr-tools@2.27.0/pure",
+    "https://esm.sh/nostr-tools@2.27.0/nip44",
 )
 MODEL_CONFIG_URL = (
     "https://huggingface.co/onnx-community/Qwen2.5-0.5B-Instruct/resolve/main/config.json"
@@ -135,9 +135,11 @@ def main() -> int:
         if not item["ok"]:
             failures.append("local_asset_unreachable:" + item["url"])
 
+    bundle_probe = fetch(urljoin(args.url, "./nostr-tools.bundle.js"))
+    results.append(public_result(bundle_probe))
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         cdn_probes = list(pool.map(fetch, CDN_URLS))
-        nostr_probes = list(pool.map(fetch, NOSTR_MODULE_URLS))
+        nostr_probes = [] if bundle_probe["ok"] else list(pool.map(fetch, NOSTR_MODULE_URLS))
         model_probe = pool.submit(fetch, MODEL_CONFIG_URL).result()
     results.extend(public_result(item) for item in cdn_probes)
     results.extend(public_result(item) for item in nostr_probes)
@@ -147,6 +149,8 @@ def main() -> int:
         failures.append("all_transformers_cdns_unreachable")
     if not model_probe["ok"]:
         failures.append("huggingface_model_config_unreachable")
+    if bundle_probe["ok"] and b"IAOGPT_NOSTR_TOOLS" not in bundle_probe["body"]:
+        failures.append("nostr_signaling_bundle_invalid")
     for item in nostr_probes:
         if not item["ok"]:
             failures.append("nostr_signaling_module_unreachable:" + item["url"])
