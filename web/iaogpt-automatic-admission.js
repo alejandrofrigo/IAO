@@ -131,7 +131,23 @@
         issuedAt,
         expiresAt: issuedAt + 31536000000
       };
-      this.localConsent = { body, signature: await this.sign(body) };
+      const signature = await this.sign(body);
+      const publicKey = b64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
+      this.localConsent = { body, signature, publicKey, storedAt: issuedAt };
+      await new Promise((resolve, reject) => {
+        const transaction = this.db.transaction("identity", "readwrite");
+        const store = transaction.objectStore("identity");
+        store.put(this.localConsent, "basic-consent");
+        store.put({
+          status: "CONSENT_SIGNED_CANDIDATE",
+          peerId: this.peerId,
+          acceptedAt: issuedAt,
+          scope: "BASIC"
+        }, "invitation-state");
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error);
+        transaction.onabort = () => reject(transaction.error || new Error("BASIC_CONSENT_PERSIST_FAILED"));
+      });
       return this.localConsent;
     }
 
