@@ -117,6 +117,8 @@ def test_all_browser_peer_identity_paths_use_canonical_libp2p_peer_ids() -> None
     admission = (ROOT / "web" / "iaogpt-automatic-admission.js").read_text(encoding="utf-8")
 
     assert "libp2pEd25519PeerId(b64ToBytes(card.publicKey))" in hostless
+    assert "const derivedId = libp2pEd25519PeerId(b64ToBytes(msg.publicKey));" in hostless
+    assert "await digest(msg.publicKey)" not in hostless
     assert "const BASE58 =" in admission
     assert "const peerIdFromPublicKey = async value" not in admission
     assert "await peerIdFromPublicKey(message.publicKey)" in admission
