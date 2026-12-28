@@ -27,6 +27,8 @@ def test_browser_libp2p_runtime_uses_native_webtransport_without_granting_member
     probe = (ROOT / "web" / "libp2p-browser-probe.js").read_text(encoding="utf-8")
     assert 'from "@libp2p/webtransport"' in entry
     assert 'from "libp2p"' in entry
+    assert 'from "@multiformats/multiaddr"' in entry
+    assert "api.multiaddr(candidate.multiaddr)" in probe
     assert "window.IAOGPT_LIBP2P_BROWSER" in entry
     assert "window.IAOGPTBrowserLibp2pProbe" in probe
     test = (ROOT / "tests" / "browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
