@@ -24,7 +24,9 @@ jobs:
         with:
           node-version: "22"
       - name: Install browser test dependencies
-        run: npm install --no-save playwright
+        run: npm install --no-save playwright esbuild@0.28.2 nostr-tools@2.27.0
+      - name: Build self-hosted Nostr cryptography bundle
+        run: npx esbuild web/nostr-tools-entry.mjs --bundle --format=iife --target=es2022 --outfile=web/nostr-tools.bundle.js
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Create ephemeral test TLS certificate
