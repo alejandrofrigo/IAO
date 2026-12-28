@@ -103,6 +103,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: iaogpt-public-p2p-evidence-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   public-dht-discovery:
     runs-on: ubuntu-latest
@@ -117,7 +121,7 @@ jobs:
       - name: Install the pinned P2P runtime
         run: python -m pip install -e ".[dev,p2p]"
       - name: Test bounded authenticated-dial candidate selection and sovereign transport gates
-        run: python -m pytest -q tests/test_libp2p_discovery_candidates.py tests/test_sovereign_peer_cycle.py tests/test_sovereign_libp2p_transport.py tests/test_sovereign_shard_ledger_gate.py
+        run: python -m pytest -q tests/test_libp2p_discovery_candidates.py tests/test_libp2p_nat_traversal.py tests/test_sovereign_peer_cycle.py tests/test_sovereign_libp2p_transport.py tests/test_sovereign_shard_ledger_gate.py
       - name: Contact public libp2p DHT, authenticate reachable TCP peers, and record evidence
         run: python scripts/p2p_public_discovery_smoke.py --timeout 90 --output artifacts/p2p-public-discovery.json
       - name: Validate and fingerprint read-only discovery evidence
@@ -174,7 +178,7 @@ jobs:
           retention-days: 90
       - name: Upload sovereign continuous-cycle evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: iaogpt-sovereign-continuous-cycle-${{ github.run_id }}
           path: artifacts/sovereign-cycle/sovereign-cycle-report.json
@@ -182,7 +186,7 @@ jobs:
           retention-days: 90
       - name: Upload signed replication cycle evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: iaogpt-signed-replication-cycle
           path: artifacts/iaogpt-signed-replication.xml
