@@ -1,0 +1,43 @@
+name: IAOGPT browser libp2p WebTransport bootstrap probe
+
+on:
+  pull_request:
+    paths:
+      - "web/libp2p-browser-bootstrap.json"
+      - "web/libp2p-browser-entry.mjs"
+      - "web/libp2p-browser-probe.js"
+      - "tests/browser-libp2p-webtransport-e2e.mjs"
+      - "tests/test_browser_libp2p_webtransport_contract.py"
+      - ".github/workflows/browser-libp2p-webtransport-probe.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "17 */12 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+      - name: Install pinned browser libp2p transports
+        run: npm install --no-save --no-audit --no-fund playwright esbuild@0.28.2 libp2p@2.7.4 @libp2p/webtransport@5.0.33 @libp2p/identify@3.0.23 @chainsafe/libp2p-noise@16.0.3 @chainsafe/libp2p-yamux@7.0.1 @multiformats/multiaddr@12.4.0
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Bundle native browser WebTransport transport
+        run: npx esbuild web/libp2p-browser-entry.mjs --bundle --format=iife --platform=browser --target=es2022 --outfile=web/libp2p-browser.bundle.js
+      - name: Probe independent public libp2p WebTransport peers
+        run: node tests/browser-libp2p-webtransport-e2e.mjs
+      - name: Preserve WebTransport discovery evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iaogpt-browser-libp2p-webtransport-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/browser-libp2p/
+          if-no-files-found: warn
+          retention-days: 90
