@@ -56,6 +56,18 @@ const peers = [];
 const logs = [[], []];
 const evidenceDir = "artifacts/browser-ab";
 const room = "e2e-" + crypto.randomUUID();
+const consentHelper = `window.__makeTestConsent = async () => {
+  const identity = await crypto.subtle.generateKey({name:"Ed25519"}, false, ["sign","verify"]);
+  const publicBytes = new Uint8Array(await crypto.subtle.exportKey("raw", identity.publicKey));
+  const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
+  const peerId = b64(await crypto.subtle.digest("SHA-256", publicBytes));
+  const issuedAt = Date.now();
+  const body = {schema:"IAOGPT_FEDERATION_LOCAL_CONSENT_V1",subjectPeerId:peerId,protocol:"iaogpt-federation-v1",membershipScope:"BASIC",capabilities:["federation.message"],deniedCapabilities:["remote.task.execute","storage.contribute","relay.host","federated.memory.sync","device.control","private.data.read"],issuedAt,expiresAt:issuedAt+31536000000,consent:"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN",trigger:"FIRST_CHAT_SEND"};
+  const canonical = value => Array.isArray(value) ? "["+value.map(canonical).join(",")+"]" : value && typeof value === "object" ? "{"+Object.keys(value).sort().map(key=>JSON.stringify(key)+":"+canonical(value[key])).join(",")+"}" : JSON.stringify(value);
+  const signature = b64(await crypto.subtle.sign("Ed25519",identity.privateKey,new TextEncoder().encode(canonical(body))));
+  return {identity,consentRecord:{body,signature,publicKey:b64(publicBytes),storedAt:issuedAt}};
+};`;
+
 try {
   for (let i = 0; i < 2; i++) {
     const page = await contexts[i].newPage();
@@ -63,6 +75,7 @@ try {
     await page.goto("https://127.0.0.1:" + servers[0].address().port);
     await page.evaluate(() => { window.__events = []; });
     await page.addScriptTag({ path: "web/hostless-federation.js" });
+    await page.addScriptTag({ content: consentHelper });
     const peer = await page.evaluate(async ({ urls, room, index }) => {
       const node = new window.IAOGPTHostlessFederation({
         signalingUrls: urls,
@@ -70,7 +83,8 @@ try {
         onMessage: message => { window.__events.push({ type: "message", message }); },
         onStatus: status => { window.__events.push({ type: "status", status }); }
       });
-      const started = await node.start();
+      const { identity, consentRecord } = await window.__makeTestConsent();
+      const started = await node.start(identity, consentRecord);
       window.__node = node;
       return started;
     }, { urls, room, index: i });
@@ -133,12 +147,14 @@ try {
     await page.goto("https://127.0.0.1:" + servers[0].address().port);
     await page.evaluate(() => { window.__offlineEvents = []; });
     await page.addScriptTag({ path: "web/hostless-federation.js" });
+    await page.addScriptTag({ content: consentHelper });
     const started = await page.evaluate(async () => {
       const node = new window.IAOGPTHostlessFederation({
         onMessage: message => window.__offlineEvents.push({ type: "message", message }),
         onStatus: status => window.__offlineEvents.push({ type: "status", status })
       });
-      const result = await node.start();
+      const { identity, consentRecord } = await window.__makeTestConsent();
+      const result = await node.start(identity, consentRecord);
       window.__offlineNode = node;
       return result;
     });
