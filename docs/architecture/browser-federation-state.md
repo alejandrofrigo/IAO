@@ -120,7 +120,7 @@ The native API operator must explicitly configure:
 - `IAO_CORS_ORIGINS=https://alejandrofrigo.github.io` (plus only additional origins the operator intentionally authorizes)
 - A persistent `IAO_STATE_DIR` volume for the federation peer registry and browser message inbox.
 
-The API must be reachable at an HTTPS origin. The browser bootstrap lists only verified, operator-authorized origins under `native_endpoints`. The repository bootstrap currently leaves this list empty; no public API endpoint has been authorized or verified for it.
+The API must be reachable at an HTTPS origin. The browser bootstrap lists only verified, operator-authorized origins under `native_endpoints`. The repository bootstrap currently leaves this list empty; no public API endpoint has been authorized or verified for it. The operator must provide persistent storage for the peer registry, `browser-admission-state.sqlite3` (one-time challenges and signed consent receipts), and `browser-session-inbox.sqlite3`.
 
 ### Admission sequence
 
@@ -129,7 +129,7 @@ The API must be reachable at an HTTPS origin. The browser bootstrap lists only v
 3. The browser verifies the native signature, signs a BASIC consent statement, a publication and a response bound to the one-time challenge.
 4. `POST /fed/v1/browser/admission` validates the browser publication, the consent signature, the native challenge signature, the browser proof-of-possession and the replay-protected challenge. It enrolls the browser identity in the native node's persistent peer registry with only the offered `federation.message` metadata capability and no remote execution, storage, relay or private-data grants.
 5. The native node returns a signed `ADMITTED_SCOPED` receipt identifying the peer as `BROWSER_SESSION_PEER`.
-6. The browser sends a signed BASIC application probe to `POST /fed/v1/browser/message`. The native API validates the enrolled identity, signature, lease, timestamp and nonce, then writes the message to a SQLite inbox with WAL and `synchronous=FULL` before returning a signed durable-storage receipt.
+6. The native API stores the signed consent/publication/receipt in `browser-admission-state.sqlite3`; one-time challenges are also persisted and atomically consumed so multiple API workers can validate the same challenge without process-local state. The browser sends a signed BASIC application probe to `POST /fed/v1/browser/message`. The native API revalidates the stored consent, enrolled identity, signature, lease, timestamp, capability and nonce, then writes the message to a SQLite inbox with WAL and `synchronous=FULL` before returning a signed durable-storage receipt. Per-peer message intake is rate-limited and inbox rows older than 30 days are pruned.
 7. The browser verifies both native receipts and stores the admission evidence in IndexedDB.
 
 ### Scope and limitations
