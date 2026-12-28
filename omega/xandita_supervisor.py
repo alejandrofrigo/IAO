@@ -99,6 +99,9 @@ class XanditaRuntimeSupervisor:
         child_env["IAO_STATE_DIR"] = str(spec.state_dir)
         child_env["IAO_XANDITA_LISTEN_PORT"] = str(spec.listen_port)
         child_env["IAO_XANDITA_RUNTIME_SLOT"] = spec.name
+        # A supervisor must never turn host configuration into implicit consent.
+        child_env["IAO_LIBP2P_FEDERATION_CONSENT"] = "false"
+        child_env["IAO_LIBP2P_AUTO_ADMIT_BASIC"] = "false"
         command = [sys.executable, "-m", "omega.xandita_runtime"]
         kwargs: dict[str, Any] = {
             "env": child_env,
