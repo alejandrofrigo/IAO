@@ -45,3 +45,25 @@ def test_duplicate_delivery_uses_atomic_persistent_claim():
     assert 'objectStore(SEEN).add({ id, peerId, receivedAt: Date.now() })' in source
     assert "tx.oncomplete = () => resolve(!duplicate)" in source
     assert "const claimed = await this.claimSeen(msg.body.id, peerId)" in source
+
+
+def test_browser_federation_uses_multi_relay_encrypted_global_signaling():
+    source = (ROOT / "web" / "nostr-signaling.js").read_text(encoding="utf-8")
+    assert 'const EVENT_KIND = 20000' in source
+    assert 'import("https://esm.sh/@nostr/tools@2.27.0/pool")' in source
+    assert 'this.tools.nip44.v2.encrypt' in source
+    assert 'this.tools.nip44.v2.decrypt' in source
+    assert 'await this.verifyConsent(body.consentRecord, body.peerId, body.publicKey)' in source
+    assert 'ANNOUNCEMENT_SCHEMA' in source
+    assert 'this.peersById.set(peer.peerId, peer)' in source
+    assert 'this.pool.publish(this.relays, event)' in source
+
+
+def test_browser_federation_uses_nostr_as_signaling_only_not_message_relay():
+    source = (ROOT / "web" / "nostr-signaling.js").read_text(encoding="utf-8")
+    assert "WebRTC data remains peer-to-peer" in source
+    assert 'this.tools.nip44.v2.encrypt(JSON.stringify(envelope)' in source
+    transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "this.nostrSignaling.send(to, envelope)" in transport
+    assert 'createDataChannel("iaogpt-v1"' in transport
+    assert 'msg.type === "data"' in transport
