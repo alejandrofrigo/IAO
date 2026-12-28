@@ -71,10 +71,12 @@ try {
   await page.goto(origin + "/iaogpt-gpt.html", { waitUntil: "domcontentloaded", timeout: 30000 });
   await page.waitForFunction(() => {
     const status = document.querySelector("#status")?.textContent || "";
-    return status.includes("Modelo Qwen 2.5 ejecutándose en este dispositivo.");
+    return status.includes("Modelo Qwen 2.5 ejecutándose en este dispositivo.") ||
+      status.includes("No se pudo cargar el modelo local.");
   }, undefined, { timeout: 900000 });
 
   const readyStatus = await page.locator("#status").innerText();
+  assert.match(readyStatus, /Modelo Qwen 2.5 ejecutándose en este dispositivo\./, readyStatus);
   assert.equal(await page.locator("#send").isDisabled(), false);
 
   await page.locator("#prompt").fill("Responde únicamente con la palabra HOLA.");
