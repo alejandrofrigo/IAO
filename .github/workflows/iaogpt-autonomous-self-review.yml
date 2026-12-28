@@ -144,6 +144,13 @@ jobs:
                   infrastructure_findings.append(f"{path}: dedicated non-root iao user is required")
               if "COPY tools ./tools" not in content:
                   infrastructure_findings.append(f"{path}: federation autojoin tool package must be included")
+              for required_asset in (
+                  "COPY web/iaogpt-gpt.html ./public/iaogpt-gpt.html",
+                  "COPY web/iaogpt-gpt.js ./public/iaogpt-gpt.js",
+                  "COPY web/hostless-federation.js ./public/hostless-federation.js",
+              ):
+                  if required_asset not in content:
+                      infrastructure_findings.append(f"{path}: new IAOGPT chat asset missing: {required_asset}")
               if 'VOLUME ["/var/lib/iao"]' not in content or "IAO_STATE_DIR=/var/lib/iao" not in content:
                   infrastructure_findings.append(f"{path}: persistent state volume and IAO_STATE_DIR must match")
               if "--privileged" in content or re.search(r"(?i)(?:curl|wget)[^\n]*\|\s*(?:sh|bash)", content):
