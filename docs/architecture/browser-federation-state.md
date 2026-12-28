@@ -4,7 +4,7 @@
 
 The WSS relay now requires each browser to prove possession of its Ed25519 identity before joining a room. The signed join binds the room, protocol version, peer ID, public key, fresh random nonce and issue time. The relay derives the expected peer ID from the supplied public key, verifies the signature and rejects stale or replayed join nonces.
 
-This is only signaling-room admission: the relay does not grant federation membership, BASIC capabilities or access to application data. The bilateral data-channel handshake, scoped consent and native/browser admission receipts remain separate. The relay's short-lived replay cache is process-local; deployments with multiple relay instances still need connection affinity or a shared replay store before claiming cross-instance replay protection or room continuity. One reachable relay remains sufficient for signaling; additional independently operated relays improve availability, not authority.
+This is only signaling-room admission: the relay does not grant federation membership, BASIC capabilities or access to application data. The bilateral data-channel handshake, scoped consent and native/browser admission receipts remain separate. The relay requires an exact allowlisted `Origin` (including rejecting a missing Origin) and keeps a bounded, 120-second, process-local replay cache for up to 100,000 join nonces; when full, it fails closed with `JOIN_REPLAY_CACHE_CAPACITY`. Deployments with multiple relay instances still need connection affinity or a shared replay store before claiming cross-instance replay protection or room continuity. One reachable relay remains sufficient for signaling; additional independently operated relays improve availability, not authority.
 
 ## Current transport module
 
@@ -85,7 +85,7 @@ URLs must use the route:
 
 `wss://operator-host/v1/browser-signaling/iaogpt-public-v1`
 
-Any independently operated IAO API node can opt into the stateless relay by
+Any independently operated IAO API node can opt into the signaling relay by
 setting `IAO_BROWSER_SIGNALING_RELAY_ENABLED=true` and allowing the public chat
 origin in `IAO_CORS_ORIGINS`. The relay forwards only bounded WebRTC
 offer/answer/ICE envelopes. It does not store messages, authenticate peers,
