@@ -276,3 +276,36 @@ def test_xandita_nonce_challenge_rejects_wrong_recipient_and_expiry():
         create_auth_response(wrong, challenge, local_peer_id="peer-b", now=1_800_000_010)
     with pytest.raises(ValueError, match="XANDITA_AUTH_CHALLENGE_EXPIRED_OR_INVALID"):
         create_auth_response(responder, challenge, local_peer_id="peer-b", now=1_800_000_061)
+
+
+def test_xandita_auth_response_is_durably_consumed_only_once(tmp_path):
+    import hashlib
+    import json
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from omega.xandita_runtime import (
+        consume_auth_response_once, create_auth_challenge, create_auth_response,
+    )
+
+    initiator, responder = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    responder_public = responder.public_key().public_bytes_raw()
+    responder_id = hashlib.sha256(responder_public).hexdigest()[:16]
+    challenge = create_auth_challenge(
+        initiator, local_peer_id="peer-origin",
+        remote_node_id=responder_id, remote_public_key=responder_public.hex(),
+        remote_peer_id="peer-target", issued_at=1_800_000_000,
+    )
+    response = create_auth_response(
+        responder, challenge, local_peer_id="peer-target", now=1_800_000_010,
+    )
+    store = tmp_path / "receipts"
+    assert consume_auth_response_once(
+        store, challenge, response, expected_responder_node_id=responder_id,
+        expected_responder_peer_id="peer-target", now=1_800_000_010,
+    )
+    assert not consume_auth_response_once(
+        store, challenge, response, expected_responder_node_id=responder_id,
+        expected_responder_peer_id="peer-target", now=1_800_000_010,
+    )
+    receipt = json.loads((store / challenge["challenge_id"] / "receipt.json").read_text())
+    assert receipt["challenge_id"] == challenge["challenge_id"]
+    assert "private_key" not in receipt
