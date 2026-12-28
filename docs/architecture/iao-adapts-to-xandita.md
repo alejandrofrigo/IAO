@@ -76,6 +76,12 @@ require libp2p or changes inside Xandita. Unit tests cover a native non-libp2p
 transport profile, rejection of unknown remote-supplied adapters, identity-key
 substitution, stale proof rejection and connection cleanup.
 
+A successful local adapter verification can now feed the existing progressive
+peer-accreditation evaluator. It advances the assessment only through
+`PROTOCOL_NEGOTIATED`; the next required stage is bilateral consent. The
+integration returns the live connection to its caller but does not create a
+consent artifact, membership lease, or capability grant.
+
 This is an interoperability foundation and test coverage, not proof of a live
 Xandita connection or external federation membership. No concrete Xandita
 adapter or independent Xandita endpoint has yet been connected. Real
