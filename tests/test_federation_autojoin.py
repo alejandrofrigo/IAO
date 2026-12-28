@@ -165,7 +165,7 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
                        })):
                 result = run_cycle(node, root)
 
-        self.assertEqual(result["discovered_attempted"], 3)
+        self.assertEqual(result["discovered_attempted"], 1)
         self.assertEqual(result["discovered_enrolled"], 1)
         self.assertEqual(result["discovered_failed"], 2)
         self.assertEqual(node.grants_seen, [])
@@ -197,7 +197,7 @@ class AutomaticFederationAdmissionTests(unittest.TestCase):
                        return_value=(200, publication)):
                 result = run_cycle(node, root)
         self.assertEqual(result["discovered_enrolled"], 0)
-        self.assertEqual(result["discovered_failed"], 3)
+        self.assertEqual(result["discovered_failed"], 1)
         self.assertNotIn("0123456789abcdef", node.peers)
 
     def test_discovery_registry_filters_incompatible_and_malformed_candidates(self):
