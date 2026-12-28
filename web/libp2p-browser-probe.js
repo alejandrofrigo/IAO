@@ -11,7 +11,7 @@
       const attempts = candidates.map(async candidate => {
         try {
           const connection = await Promise.race([
-            node.dial(candidate.multiaddr),
+            node.dial(api.multiaddr(candidate.multiaddr)),
             new Promise((_, reject) => setTimeout(() => reject(new Error("WEBTRANSPORT_DIAL_TIMEOUT")), timeoutMs))
           ]);
           const actualPeerId = connection.remotePeer.toString();
