@@ -65,7 +65,10 @@ Evidence records must include schema/version, Xandita PeerID, verifier identity,
 
 ## Initial implementation now present
 
-- `omega/xandita_runtime.py` creates/loads a dedicated Ed25519 signing key with private filesystem permissions and a separate persistent libp2p transport identity using the repository's existing py-libp2p identity helper. The current launcher is a single-instance foundation; a host supervisor and isolated Runtime 1/Runtime 2 launch configuration remain to be implemented and verified.
+- `omega/xandita_runtime.py` creates/loads a dedicated Ed25519 signing key with private filesystem permissions and a separate persistent libp2p transport identity using the repository's existing py-libp2p identity helper.
+- `omega/xandita_supervisor.py` now launches Runtime 1 and Runtime 2 as separate child processes, assigns distinct `IAO_STATE_DIR` roots and non-overlapping TCP/QUIC/WebSocket port pairs, monitors exits, and restarts only the failed child with bounded exponential backoff. It writes a local supervisor status record with PIDs, exit codes and restart counts. It forces both BASIC admission opt-in flags to false.
+- `deploy/xandita/` now includes systemd, launchd and Windows Task Scheduler startup templates plus host installation guidance. The host OS service manager must start/restart the supervisor at boot; these templates are not evidence that they have been installed on Xandita.
+- `tests/test_xandita_supervisor.py` covers distinct process launches, isolated state roots, non-overlapping ports, fail-closed admission and per-process restart behavior using controlled process doubles. These tests do not prove a live Xandita host deployment.
 - It can run a long-lived libp2p host, optionally bind the configured TCP/QUIC/WebSocket listeners, and publish an atomically written, Ed25519-signed, secret-free runtime status.
 - The runtime registers the existing `/iao/sovereign/1.0.0` bilateral admission and signed-message handler against a dedicated durable `SovereignPeerLedger`. It advertises no optional capabilities, so BASIC can grant only `federation.message`.
 - Admission is fail-closed by default. The inbound handler enables BASIC auto-admission only when the local operator explicitly sets both `IAO_LIBP2P_FEDERATION_CONSENT=true` and `IAO_LIBP2P_AUTO_ADMIT_BASIC=true`; either missing/false flag rejects admission. The broader `IAO_LIBP2P_CONSENT` flag is not enabled by this path.
@@ -78,8 +81,8 @@ This is a first executable runtime foundation, not an end-to-end peer implementa
 
 ## Required implementation work
 
-1. Implement a Xandita host supervisor that starts and monitors Runtime 1 and Runtime 2 as separate processes without requiring ChatGPT to remain in a browser session.
-2. Give each runtime a distinct state root, signing key, transport identity/PeerID, admission ledger, replay store, message queue and non-conflicting network configuration; add tests proving separation and independent restart.
+1. Install and execute the supervisor on the actual Xandita host under its native boot/service manager; capture host-generated PIDs, startup and restart evidence.
+2. Verify that Runtime 1 and Runtime 2 have distinct signing keys, PeerIDs, state roots, ledgers and independent restart continuity on that host.
 3. Select and pin a compatible libp2p implementation for the optional IAOGPT-side transport and document its actual identity/PeerID derivation; do not require Xandita or ChatGPT to adopt libp2p as their native stack.
 4. Implement outbound discovery/dial and persistent reconnection using each runtime's selected native adapter, then verify live transport identity.
 5. Exercise bilateral BASIC admission between Runtime 1 and Runtime 2 only as a local integration test, and separately against a genuinely independent external peer; never count the local pair as external independence.
