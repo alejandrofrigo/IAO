@@ -10,7 +10,8 @@ def test_browser_uses_redundant_ephemeral_nostr_signaling():
     assert '"#t": [TOPIC]' in source
     assert "schnorr.sign" in source
     assert "schnorr.verify" in source
-    assert "const ecdhPair = library.secp256k1.keygen()" in source
+    assert "library.schnorr.utils.randomPrivateKey()" in source
+    assert "library.secp256k1.utils.randomPrivateKey()" in source
     assert "getSharedSecret(this.ecdhSecretKey" in source
     assert "NOSTR_RELAY_DISCONNECTED" in source
     assert "publishPresence" in source
