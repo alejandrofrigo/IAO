@@ -199,6 +199,8 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         page.wait_for_function("document.querySelector('#peer-output').value.length > 0")
         peer_card = page.locator("#peer-output").input_value()
         assert json.loads(peer_card)["peerId"] == identity["peerId"]
+        page.keyboard.press("Escape")
+        assert not page.locator("#backdrop").evaluate("(el) => el.classList.contains('visible')")
 
         first_outbox = _read_outbox(page)
         first_packet = next(row for row in first_outbox if row["payload"].get("content") == "Primer mensaje de prueba")
