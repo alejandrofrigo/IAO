@@ -43,6 +43,24 @@ def _allowed_origins() -> set[str]:
     return {item.strip().rstrip("/") for item in raw.split(",") if item.strip()}
 
 
+_BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _libp2p_ed25519_peer_id(public_key: bytes) -> str:
+    """Derive the canonical identity-multihash Peer ID for an Ed25519 key."""
+    if len(public_key) != 32:
+        raise ValueError("ED25519_PUBLIC_KEY_INVALID")
+    protobuf_key = b"\\x08\\x01\\x12\\x20" + public_key
+    multihash = b"\\x00" + bytes([len(protobuf_key)]) + protobuf_key
+    zeros = len(multihash) - len(multihash.lstrip(b"\\x00"))
+    number = int.from_bytes(multihash, "big")
+    encoded = ""
+    while number:
+        number, remainder = divmod(number, 58)
+        encoded = _BASE58_ALPHABET[remainder] + encoded
+    return "1" * zeros + (encoded or ("" if zeros else "1"))
+
+
 def _valid_peer_id(value: object) -> bool:
     return isinstance(value, str) and 20 <= len(value) <= 128 and value.isascii()
 
@@ -68,8 +86,10 @@ def _verify_signed_join(join: object) -> tuple[str, str] | None:
     try:
         public_key = base64.b64decode(public_key_b64, validate=True)
         signature = base64.b64decode(signature_b64, validate=True)
-        expected_peer_id = base64.b64encode(hashlib.sha256(public_key_b64.encode("ascii")).digest()).decode("ascii")
-        if len(public_key) != 32 or len(signature) != 64 or expected_peer_id != peer_id:
+        if len(public_key) != 32 or len(signature) != 64:
+            return None
+        expected_peer_id = _libp2p_ed25519_peer_id(public_key)
+        if expected_peer_id != peer_id:
             return None
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
         body = {key: value for key, value in join.items() if key != "signature"}
