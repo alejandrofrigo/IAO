@@ -7,7 +7,9 @@ on:
       - "web/nostr-tools-entry.mjs"
       - "web/iao-sw.js"
       - "web/hostless-federation.js"
+      - "omega/federation_protocols/nostr_bridge.py"
       - "tests/browser-nostr-signaling-e2e.mjs"
+      - "tests/verify-browser-nostr-artifacts.mjs"
       - ".github/workflows/browser-global-nostr-discovery.yml"
   workflow_dispatch:
   schedule:
@@ -15,34 +17,73 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  global-browser-peer:
-    runs-on: ubuntu-latest
+  peer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - slot: A
+            runner: ubuntu-latest
+          - slot: B
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
+    env:
+      IAO_NOSTR_E2E_ROOM: iaogpt-cross-runner-${{ github.run_id }}-${{ github.run_attempt }}
+      IAO_NOSTR_E2E_SLOT: ${{ matrix.slot }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: actions/setup-node@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           node-version: "22"
-      - name: Install browser test dependencies
+      - name: Install browser and bundle dependencies
         run: npm install --no-save playwright esbuild@0.28.2
-
-      - name: Install the official JSR Nostr toolkit
+      - name: Install official JSR Nostr toolkit
         run: npx jsr add @nostr/tools@2.27.0
-      - name: Build self-hosted Nostr cryptography bundle
+      - name: Build local Nostr cryptography bundle
         run: npx esbuild web/nostr-tools-entry.mjs --bundle --format=iife --target=es2022 --outfile=web/nostr-tools.bundle.js
-      - name: Install Chromium
+      - name: Install Chromium on Linux
+        if: runner.os == 'Linux'
         run: npx playwright install --with-deps chromium
-      - name: Create ephemeral test TLS certificate
-        run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/iao-test-key.pem -out /tmp/iao-test-cert.pem -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" -days 1
-      - name: Verify two independent browsers discover and message through public relays
+      - name: Install Chromium on Windows
+        if: runner.os == 'Windows'
+        run: npx playwright install chromium
+      - name: Discover, authenticate and exchange signed messages with the other runner
         run: node tests/browser-nostr-signaling-e2e.mjs
-      - name: Preserve public relay and peer evidence
+      - name: Preserve independent peer evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: iaogpt-browser-nostr-global-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          name: iaogpt-browser-nostr-peer-${{ matrix.slot }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/browser-nostr/
+          if-no-files-found: warn
+          retention-days: 90
+
+  verify:
+    if: always()
+    needs: peer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          node-version: "22"
+      - name: Download both independent peer records
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: iaogpt-browser-nostr-peer-*
+          path: artifacts/peers
+      - name: Verify cross-runner federation evidence
+        run: node tests/verify-browser-nostr-artifacts.mjs
+      - name: Preserve combined external evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iaogpt-cross-runner-federation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/verified/
           if-no-files-found: warn
           retention-days: 90
