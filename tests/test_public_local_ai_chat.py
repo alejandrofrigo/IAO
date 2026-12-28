@@ -26,11 +26,15 @@ def test_single_chat_uses_local_qwen_model_with_explicit_cpu_wasm_backend():
     assert "do_sample:false" in script
     assert "get_chat_template()" in script
     assert "apply_chat_template(messages,{tokenize:false,add_generation_prompt:true})" in script
-    assert 'formattedPrompt.endsWith("<|im_start|>assistant\\n")' in script
-    assert 'formattedPrompt.includes("<|im_start|>system\\n")' in script
-    assert 'formattedPrompt.includes("<|im_start|>user\\n"+text+"<|im_end|>\\n")' in script
+    assert "const messages=[{role:\"system\",content:SYSTEM},...turns.slice(-12)]" in script
+    assert "tokenizer.apply_chat_template(messages,{tokenize:false,add_generation_prompt:true})" in script
+    assert "model(messages,{max_new_tokens:300,do_sample:false,return_full_text:false})" in script
+    assert "model(formattedPrompt" not in script
     assert "return_full_text:false" in script
-    assert "add_special_tokens:false" in script
+    assert "model(messages,{max_new_tokens:300,do_sample:false,return_full_text:false})" in script
+    assert "model(formattedPrompt" not in script
+    assert "Array.isArray(generated)" in script
+    assert "message?.role" in script
     assert "max_new_tokens:300" in script
     assert "QWEN_CHAT_TEMPLATE_UNAVAILABLE" in script
     assert "QWEN_CHAT_TEMPLATE_INVALID" in script
