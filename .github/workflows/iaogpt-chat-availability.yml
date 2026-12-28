@@ -47,7 +47,7 @@ jobs:
           python-version: "3.12"
 
       - name: Run availability probe unit tests
-        run: python -m unittest tests/test_iaogpt_chat_availability.py
+        run: python tests/test_iaogpt_chat_availability.py
 
       - name: Probe public chat and runtime dependencies
         id: probe
