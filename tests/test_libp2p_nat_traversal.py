@@ -450,7 +450,7 @@ def test_relay_discovery_probes_concurrently_and_reserves_at_most_two():
     class FakeHost:
         @staticmethod
         def get_connected_peers():
-            return ["relay-b", "peer-x", "relay-a", "peer-y", "peer-z", "peer-q"]
+            return ["relay-b", "peer-x", "relay-a", "peer-y", "relay-d", "peer-z", "relay-c", "peer-q"]
 
         @staticmethod
         def get_id():
@@ -471,7 +471,7 @@ def test_relay_discovery_probes_concurrently_and_reserves_at_most_two():
             self.maximum_active = max(self.maximum_active, self.active)
             await trio.sleep(0.02)
             self.active -= 1
-            return peer_id in {"relay-a", "relay-b"}
+            return peer_id in {"relay-a", "relay-b", "relay-c", "relay-d"}
 
         async def _add_relay(self, peer_id):
             self._discovered_relays[peer_id] = SimpleNamespace(
@@ -486,7 +486,7 @@ def test_relay_discovery_probes_concurrently_and_reserves_at_most_two():
 
         async def make_reservation(self, peer_id):
             self.reservation_attempts.append(peer_id)
-            if peer_id == "relay-a":
+            if peer_id in {"relay-c", "relay-d"}:
                 self._discovered_relays[peer_id].has_reservation = True
                 return True
             return False
@@ -503,13 +503,13 @@ def test_relay_discovery_probes_concurrently_and_reserves_at_most_two():
     count = trio.run(runtime.discover_relay_paths)
     assert count == 2
     assert discovery.maximum_active > 1
-    assert runtime.last_relay_discovery_attempted == 6
-    assert runtime.last_relay_discovery_probed == 6
-    assert runtime.last_relay_discovery_supported == 2
-    assert sorted(discovery.reservation_attempts) == ["relay-a", "relay-b"]
-    assert runtime.last_relay_reservation_attempted == 2
-    assert runtime.last_relay_reservation_succeeded == 1
-    assert runtime.report()["active_relay_reservations"] == 1
+    assert runtime.last_relay_discovery_attempted == 8
+    assert runtime.last_relay_discovery_probed == 8
+    assert runtime.last_relay_discovery_supported == 4
+    assert sorted(discovery.reservation_attempts) == ["relay-a", "relay-b", "relay-c", "relay-d"]
+    assert runtime.last_relay_reservation_attempted == 4
+    assert runtime.last_relay_reservation_succeeded == 2
+    assert runtime.report()["active_relay_reservations"] == 2
 
 
 def test_relay_refresh_preserves_existing_active_reservations():
