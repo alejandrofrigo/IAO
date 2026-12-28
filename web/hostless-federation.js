@@ -259,7 +259,7 @@
 
     async validatePeerCard(card) {
       if (!card || card.protocol !== "iaogpt-federation-v1" || typeof card.peerId !== "string" || typeof card.publicKey !== "string") throw new Error("INVALID_PEER_CARD");
-      if (await digest(card.publicKey) !== card.peerId || card.peerId === this.peerId) throw new Error("PEER_CARD_IDENTITY_MISMATCH");
+      if (libp2pEd25519PeerId(b64ToBytes(card.publicKey)) !== card.peerId || card.peerId === this.peerId) throw new Error("PEER_CARD_IDENTITY_MISMATCH");
       return card.peerId;
     }
 
