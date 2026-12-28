@@ -240,7 +240,6 @@
           relays: payload.binding.relayUrls,
           expiresAt: payload.expiresAt
         });
-        this.connectPeerRelays(payload.peerId, payload.binding.relayUrls).catch(() => {});
         if (first) this.onPeer(payload.peerId);
         return;
       }
@@ -265,7 +264,6 @@
           expiresAt: binding.expiresAt
         };
         this.peers.set(payload.from, remote);
-        this.connectPeerRelays(payload.from, binding.relayUrls).catch(() => {});
         const plaintext = await this.decrypt(remote.ecdhPublicKey, payload.iv, payload.ciphertext);
         const signal = JSON.parse(new TextDecoder().decode(plaintext));
         await this.onSignal(payload.from, signal, event.id);
@@ -311,7 +309,6 @@
     async sendSignal(peerId, payload) {
       const remote = this.peers.get(peerId);
       if (!remote || remote.expiresAt <= Date.now()) throw new Error("NOSTR_REMOTE_PEER_NOT_DISCOVERED");
-      await this.connectPeerRelays(peerId, remote.relays || []);
       const encrypted = await this.encrypt(remote.ecdhPublicKey, payload);
       const binding = {
         peerId: this.peerId,
