@@ -144,6 +144,7 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         page.locator("#send").click()
         page.wait_for_function("document.querySelector('#messages').children.length >= 2", timeout=15000)
         assert page.locator("#messages .assistant").count() == 1, page.locator("#messages").inner_text()
+        page.wait_for_function("document.querySelector('#prompt').disabled === false && document.querySelector('#send').disabled === false", timeout=15000)
 
         stored = _read_identity(page)
         identity, consent, state = stored["identity"], stored["consent"], stored["state"]
@@ -187,6 +188,7 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         page.locator("#prompt").fill("Segundo mensaje de prueba")
         page.locator("#send").click()
         page.get_by_text("Respuesta simulada de prueba", exact=True).nth(1).wait_for(timeout=15000)
+        page.wait_for_function("document.querySelector('#prompt').disabled === false && document.querySelector('#send').disabled === false", timeout=15000)
         after_second_send = _read_identity(page)
         assert after_second_send["consent"]["signature"] == original_signature
         assert after_second_send["consent"]["storedAt"] == original_timestamp
