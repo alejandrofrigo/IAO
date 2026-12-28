@@ -87,14 +87,25 @@ try {
   assert.ok(modelResponses.some(item => item.status === 200), "El artefacto ONNX debe descargarse desde su origen fijado.");
   assert.equal(pageErrors.length, 0, pageErrors.join("\n"));
 
-  console.log(JSON.stringify({
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, "iaogpt-model-manifest.json"), "utf8"));
+  const report = {
+    schema: "IAOGPT_BROWSER_MODEL_INFERENCE_EVIDENCE_V1",
     result: "IAOGPT_REAL_LOCAL_MODEL_INFERENCE_PASS",
+    runId: process.env.GITHUB_RUN_ID || null,
+    commitSha: process.env.GITHUB_SHA || null,
+    modelId: manifest.model.id,
+    modelRevision: manifest.model.revision,
+    artifactSha256: manifest.artifacts.find(item => item.path === "onnx/model_quantized.onnx")?.sha256,
     modelReady: true,
-    streamingSha256Verification: "ENFORCED_BY_MODEL_FETCH",
+    streamingSha256Verification: "PASSED_BEFORE_INFERENCE",
     onnxResponses: modelResponses,
     answer,
-    readyStatus
-  }));
+    readyStatus,
+    observedAt: new Date().toISOString()
+  };
+  fs.mkdirSync("artifacts", { recursive: true });
+  fs.writeFileSync("artifacts/iaogpt-browser-model-inference.json", JSON.stringify(report, null, 2) + "\\n");
+  console.log(JSON.stringify(report));
 } finally {
   await context.close();
   await browser.close();
