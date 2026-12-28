@@ -101,6 +101,176 @@ def verify_transport_identity_binding(
         return False
 
 
+
+AUTH_CHALLENGE_SCHEMA = "IAOGPT_XANDITA_AUTH_CHALLENGE_V1"
+AUTH_RESPONSE_SCHEMA = "IAOGPT_XANDITA_AUTH_RESPONSE_V1"
+AUTH_CHALLENGE_DOMAIN = b"IAOGPT_XANDITA_AUTH_CHALLENGE_V1\\x00"
+AUTH_RESPONSE_DOMAIN = b"IAOGPT_XANDITA_AUTH_RESPONSE_V1\\x00"
+MAX_AUTH_CHALLENGE_SECONDS = 120
+
+
+def create_auth_challenge(
+    key: Ed25519PrivateKey, *, local_peer_id: str,
+    remote_node_id: str, remote_public_key: str, remote_peer_id: str,
+    issued_at: int | None = None, lifetime_seconds: int = 60,
+) -> dict[str, Any]:
+    """Create a signed, short-lived nonce challenge for one expected peer."""
+    try:
+        remote_raw = bytes.fromhex(remote_public_key)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("XANDITA_AUTH_REMOTE_KEY_INVALID") from exc
+    if (len(remote_raw) != 32
+            or hashlib.sha256(remote_raw).hexdigest()[:16] != remote_node_id):
+        raise ValueError("XANDITA_AUTH_REMOTE_IDENTITY_INVALID")
+    if (not isinstance(local_peer_id, str) or not local_peer_id
+            or not isinstance(remote_peer_id, str) or not remote_peer_id
+            or local_peer_id == remote_peer_id):
+        raise ValueError("XANDITA_AUTH_PEER_BINDING_INVALID")
+    if (isinstance(lifetime_seconds, bool) or not isinstance(lifetime_seconds, int)
+            or not 1 <= lifetime_seconds <= MAX_AUTH_CHALLENGE_SECONDS):
+        raise ValueError("XANDITA_AUTH_LIFETIME_INVALID")
+    issued = int(time.time()) if issued_at is None else issued_at
+    if isinstance(issued, bool) or not isinstance(issued, int):
+        raise ValueError("XANDITA_AUTH_TIME_INVALID")
+    local = _public_identity(key)
+    body = {
+        "schema": AUTH_CHALLENGE_SCHEMA,
+        "challenge_id": secrets.token_hex(16),
+        "nonce": secrets.token_hex(32),
+        "initiator_node_id": local["node_id"],
+        "initiator_public_key": local["public_key"],
+        "initiator_peer_id": local_peer_id,
+        "responder_node_id": remote_node_id,
+        "responder_public_key": remote_public_key,
+        "responder_peer_id": remote_peer_id,
+        "issued_at": issued,
+        "expires_at": issued + lifetime_seconds,
+    }
+    return {**body, "signature": key.sign(
+        AUTH_CHALLENGE_DOMAIN + _canonical(body)
+    ).hex()}
+
+
+def _verify_auth_challenge(
+    challenge: Any, *, now: int,
+) -> dict[str, Any]:
+    required = {
+        "schema", "challenge_id", "nonce", "initiator_node_id",
+        "initiator_public_key", "initiator_peer_id", "responder_node_id",
+        "responder_public_key", "responder_peer_id", "issued_at",
+        "expires_at", "signature",
+    }
+    if not isinstance(challenge, dict) or set(challenge) != required:
+        raise ValueError("XANDITA_AUTH_CHALLENGE_INVALID")
+    body = {k: v for k, v in challenge.items() if k != "signature"}
+    try:
+        public = bytes.fromhex(body["initiator_public_key"])
+        signature = bytes.fromhex(challenge["signature"])
+        responder_public = bytes.fromhex(body["responder_public_key"])
+        if len(public) != 32 or len(responder_public) != 32:
+            raise ValueError("invalid key")
+        if hashlib.sha256(public).hexdigest()[:16] != body["initiator_node_id"]:
+            raise ValueError("invalid initiator identity")
+        if hashlib.sha256(responder_public).hexdigest()[:16] != body["responder_node_id"]:
+            raise ValueError("invalid responder identity")
+        Ed25519PublicKey.from_public_bytes(public).verify(
+            signature, AUTH_CHALLENGE_DOMAIN + _canonical(body),
+        )
+    except Exception as exc:
+        raise ValueError("XANDITA_AUTH_CHALLENGE_SIGNATURE_INVALID") from exc
+    issued, expires = body["issued_at"], body["expires_at"]
+    if (
+        body["schema"] != AUTH_CHALLENGE_SCHEMA
+        or not isinstance(body["challenge_id"], str)
+        or not re.fullmatch(r"[0-9a-f]{32}", body["challenge_id"])
+        or not isinstance(body["nonce"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", body["nonce"])
+        or not isinstance(body["initiator_peer_id"], str)
+        or not body["initiator_peer_id"]
+        or not isinstance(body["responder_peer_id"], str)
+        or not body["responder_peer_id"]
+        or body["initiator_peer_id"] == body["responder_peer_id"]
+        or isinstance(issued, bool) or not isinstance(issued, int)
+        or isinstance(expires, bool) or not isinstance(expires, int)
+        or issued > now + 15 or expires <= now
+        or expires <= issued or expires - issued > MAX_AUTH_CHALLENGE_SECONDS
+    ):
+        raise ValueError("XANDITA_AUTH_CHALLENGE_EXPIRED_OR_INVALID")
+    return body
+
+
+def create_auth_response(
+    key: Ed25519PrivateKey, challenge: Any, *, local_peer_id: str,
+    now: int | None = None,
+) -> dict[str, Any]:
+    """Sign a nonce response only when the challenge names this local identity."""
+    current = int(time.time()) if now is None else int(now)
+    body = _verify_auth_challenge(challenge, now=current)
+    local = _public_identity(key)
+    if (body["responder_node_id"] != local["node_id"]
+            or body["responder_public_key"] != local["public_key"]
+            or body["responder_peer_id"] != local_peer_id):
+        raise ValueError("XANDITA_AUTH_CHALLENGE_NOT_FOR_THIS_PEER")
+    response_body = {
+        "schema": AUTH_RESPONSE_SCHEMA,
+        "challenge_id": body["challenge_id"],
+        "nonce": body["nonce"],
+        "challenge_hash": hashlib.sha256(_canonical(body)).hexdigest(),
+        "responder_node_id": local["node_id"],
+        "responder_public_key": local["public_key"],
+        "responder_peer_id": local_peer_id,
+        "responded_at": current,
+    }
+    return {**response_body, "signature": key.sign(
+        AUTH_RESPONSE_DOMAIN + _canonical(response_body)
+    ).hex()}
+
+
+def verify_auth_response(
+    challenge: Any, response: Any, *,
+    expected_responder_node_id: str, expected_responder_peer_id: str,
+    now: int | None = None,
+) -> bool:
+    """Verify the signed nonce response; caller must persist used challenge IDs."""
+    current = int(time.time()) if now is None else int(now)
+    try:
+        body = _verify_auth_challenge(challenge, now=current)
+        required = {
+            "schema", "challenge_id", "nonce", "challenge_hash",
+            "responder_node_id", "responder_public_key", "responder_peer_id",
+            "responded_at", "signature",
+        }
+        if not isinstance(response, dict) or set(response) != required:
+            return False
+        unsigned = {k: v for k, v in response.items() if k != "signature"}
+        public = bytes.fromhex(response["responder_public_key"])
+        if len(public) != 32:
+            return False
+        responded_at = response["responded_at"]
+        if (isinstance(responded_at, bool) or not isinstance(responded_at, int)
+                or abs(current - responded_at) > MAX_AUTH_CHALLENGE_SECONDS):
+            return False
+        if (
+            response["schema"] != AUTH_RESPONSE_SCHEMA
+            or response["challenge_id"] != body["challenge_id"]
+            or response["nonce"] != body["nonce"]
+            or response["challenge_hash"] != hashlib.sha256(_canonical(body)).hexdigest()
+            or response["responder_node_id"] != expected_responder_node_id
+            or response["responder_peer_id"] != expected_responder_peer_id
+            or response["responder_node_id"] != body["responder_node_id"]
+            or response["responder_peer_id"] != body["responder_peer_id"]
+            or hashlib.sha256(public).hexdigest()[:16] != expected_responder_node_id
+            or public.hex() != body["responder_public_key"]
+        ):
+            return False
+        Ed25519PublicKey.from_public_bytes(public).verify(
+            bytes.fromhex(response["signature"]),
+            AUTH_RESPONSE_DOMAIN + _canonical(unsigned),
+        )
+        return True
+    except (InvalidSignature, TypeError, ValueError, KeyError):
+        return False
+
 def _state_dir() -> Path:
     configured = os.environ.get("IAO_STATE_DIR")
     root = Path(configured).expanduser() if configured else Path.home() / ".iao"
