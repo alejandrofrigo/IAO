@@ -251,3 +251,37 @@ def test_nat_traversal_enables_automatic_client_relay_reservations(monkeypatch):
     assert len(host.added) == 1
     assert runtime.services[1] is runtime.relay_transport.discovery
 
+
+
+def test_autonat_probe_cap_is_explicit_and_included_in_report():
+    class FakeAutoNAT:
+        def __init__(self):
+            self.queried = []
+
+        @staticmethod
+        def get_status():
+            return 0
+
+        async def check_reachability(self, peer_ids):
+            self.queried = list(peer_ids)
+            return 1
+
+    peers = ["peer-" + str(index) for index in range(20)]
+    autonat = FakeAutoNAT()
+    runtime = NATTraversalRuntime(
+        autonat=autonat,
+        relay_protocol=object(),
+        relay_transport=SimpleNamespace(discovery=SimpleNamespace(
+            get_relays=lambda: [], get_relay_info=lambda _peer: None,
+        )),
+        dcutr=object(),
+        allow_hop=False,
+    )
+
+    async def run_check():
+        return await runtime.check_reachability(peers, max_servers=8)
+
+    assert trio.run(run_check) == 1
+    assert autonat.queried == peers[:8]
+    assert runtime.last_checked == 8
+    assert runtime.report()["autonat_maximum_servers_per_cycle"] == 8
