@@ -164,3 +164,59 @@ def test_xandita_bilateral_consent_rejects_expired_or_wrong_peer_binding():
         verify_bilateral_consent(
             [a, b], expected_peer_ids=("left", "other"), now=1000,
         )
+
+def test_xandita_transport_peer_id_is_bound_to_application_identity():
+    import pytest
+    libp2p = pytest.importorskip("libp2p")
+    from libp2p.identity_utils import create_identity_from_seed
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from omega.xandita_runtime import (
+        create_transport_identity_binding,
+        verify_transport_identity_binding,
+    )
+
+    transport_key = create_identity_from_seed(b"xandita-transport-seed-00000000")
+    peer_id = str(libp2p.generate_peer_id_from(transport_key))
+    transport_public = transport_key.public_key.serialize()
+    app_key = Ed25519PrivateKey.generate()
+    binding = create_transport_identity_binding(
+        app_key, peer_id=peer_id, transport_public_key=transport_public,
+        created_at=1_800_000_000,
+    )
+
+    assert verify_transport_identity_binding(binding, now=1_800_000_000) is True
+    altered = dict(binding)
+    altered["transport_public_key"] = (b"y" * len(transport_public)).hex()
+    assert verify_transport_identity_binding(altered, now=1_800_000_000) is False
+
+
+def test_xandita_signed_runtime_status_covers_transport_binding():
+    import pytest
+    libp2p = pytest.importorskip("libp2p")
+    from libp2p.identity_utils import create_identity_from_seed
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from omega.xandita_runtime import (
+        create_signed_status, create_transport_identity_binding,
+        verify_signed_status,
+    )
+
+    transport_key = create_identity_from_seed(b"xandita-status-seed-0000000000")
+    peer_id = str(libp2p.generate_peer_id_from(transport_key))
+    app_key = Ed25519PrivateKey.generate()
+    binding = create_transport_identity_binding(
+        app_key, peer_id=peer_id,
+        transport_public_key=transport_key.public_key.serialize(),
+        created_at=1_800_000_000,
+    )
+    status = create_signed_status(
+        app_key, peer_id=peer_id, runtime_state="RUNNING",
+        listen_addresses=[], updated_at=1_800_000_000,
+        transport_identity_binding=binding,
+    )
+    assert verify_signed_status(status, now=1_800_000_000) is True
+    tampered = dict(status)
+    tampered_binding = dict(binding)
+    tampered_binding["libp2p_peer_id"] = "12D3KooWNotTheSamePeerId"
+    tampered["transport_identity_binding"] = tampered_binding
+    assert verify_signed_status(tampered, now=1_800_000_000) is False
+
