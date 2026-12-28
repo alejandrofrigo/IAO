@@ -35,7 +35,8 @@ def test_first_send_is_the_only_action_that_signs_limited_basic_consent():
 
 def test_chat_does_not_claim_federation_membership_without_handshake():
     assert "La admisión efectiva requiere handshake criptográfico bilateral." in CHAT_HTML
-    assert "Este equipo es candidato; la admisión requiere handshake bilateral." in CHAT_JS
+    assert "La conversación continúa, pero la autorización federativa no quedó firmada" in CHAT_JS
+    assert "CONSENT_SIGNED_CANDIDATE" in CHAT_JS
     assert "CONSENT_SIGNED_CANDIDATE" in CHAT_JS
     assert "MEMBER" not in CHAT_JS
 
@@ -56,7 +57,7 @@ def test_federation_identity_uses_non_exportable_ed25519_private_key():
 def test_service_worker_caches_the_single_chat_shell_without_legacy_invitation_pages():
     source = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     assert 'const CACHE_PREFIX = "iaogpt-chat-shell-"' in source
-    assert 'const CACHE = CACHE_PREFIX + "v5"' in source
+    assert 'const CACHE = CACHE_PREFIX + "v6"' in source
     assert '"./iaogpt-gpt.html"' in source
     assert '"./iaogpt-gpt.js"' in source
     assert "federation-invitation.html" not in source
