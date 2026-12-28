@@ -967,7 +967,6 @@ async def federation_browser_message(request: Request):
                 or float(peer.get("lease_expires_at", 0)) <= time.time()
                 or "federation.message" not in peer.get("capabilities", [])):
             return _federation_json(403, {"error": "BROWSER_PEER_NOT_ADMITTED"})
-        import json
         state_path = _browser_admission_state_path(node)
         with sqlite3.connect(state_path, timeout=10) as db:
             admission = db.execute(
