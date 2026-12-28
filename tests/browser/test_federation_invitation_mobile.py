@@ -119,7 +119,7 @@ def test_mobile_new_chat_signs_limited_basic_consent_only_after_explicit_action(
         identity, consent, state = stored["identity"], stored["consent"], stored["state"]
         assert identity and identity["privateKeyPresent"], stored
         assert identity["privateKeyExtractable"] is False, stored
-        assert identity["publicKeyPresent"] and identity["publicKeyB64"], stored
+        assert identity["publicKeyPresent"] and consent["publicKey"], stored
         assert consent and consent["signature"] and consent["body"], stored
         assert consent["body"]["capabilities"] == ["federation.message"], stored
         assert "remote.task.execute" in consent["body"]["deniedCapabilities"], stored
