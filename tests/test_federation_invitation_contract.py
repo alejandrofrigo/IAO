@@ -85,7 +85,8 @@ def test_first_send_starts_the_federation_transport_with_the_consent_identity():
     assert 'LOCAL_FEDERATION_CONSENT_INVALID' in transport
     assert 'FEDERATION_IDENTITY_KEYPAIR_INVALID' in transport
     assert 'await digest(b64ToBytes(msg.publicKey))' in transport
-    assert 'this.peerId = await digest(await crypto.subtle.exportKey("raw", this.identity.publicKey))' in transport
+    assert 'const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey))' in transport
+    assert 'this.peerId = await digest(b64ToBytes(publicKey))' in transport
     assert 'await digest(b64ToBytes(card.publicKey))' in transport
     assert '"./hostless-federation.js"' in worker
     assert 'const CACHE = CACHE_PREFIX + "v7"' in worker
