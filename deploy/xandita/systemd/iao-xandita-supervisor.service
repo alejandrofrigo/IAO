@@ -1,0 +1,28 @@
+[Unit]
+Description=IAOGPT Xandita Runtime 1 and Runtime 2 Supervisor
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=iao
+Group=iao
+WorkingDirectory=/opt/iao
+Environment=PYTHONUNBUFFERED=1
+Environment=IAO_XANDITA_SUPERVISOR_STATE_DIR=/var/lib/iao/xandita-supervisor
+ExecStart=/opt/iao/.venv/bin/python -m omega.xandita_supervisor
+Restart=on-failure
+RestartSec=5s
+StartLimitIntervalSec=300
+StartLimitBurst=20
+StateDirectory=iao
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/iao
+
+[Install]
+WantedBy=multi-user.target
