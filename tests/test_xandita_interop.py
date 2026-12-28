@@ -46,6 +46,19 @@ def test_iao_adapts_to_xandita_native_stack_without_libp2p():
     assert match.adapter_id == "native-test"
 
 
+def test_adapter_success_advances_only_to_protocol_negotiated():
+    verified, connection, match, assessment = AdapterRegistry(
+        (NativeAdapter(),)
+    ).verify_connect_and_assess(_profile())
+    assert verified.subject == "xandita:world"
+    assert connection["connected_via"] == "https-outbound"
+    assert match.protocol == "xandita-json-v1"
+    assert assessment["level"] == "PROTOCOL_NEGOTIATED"
+    assert assessment["next_requirement"] == "bilateral_consent_verified"
+    assert assessment["membership_established"] is False
+    assert assessment["capabilities"] == []
+
+
 def test_remote_profile_cannot_supply_or_install_adapter():
     profile = XanditaProfile(
         identity=XanditaIdentity("unknown", "xandita:world"),
