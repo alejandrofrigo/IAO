@@ -57,20 +57,22 @@ Evidence records must include schema/version, Xandita PeerID, verifier identity,
 
 - `omega/xandita_runtime.py` creates/loads a dedicated Ed25519 signing key with private filesystem permissions and a separate persistent libp2p transport identity using the repository's existing py-libp2p identity helper.
 - It can run a long-lived libp2p host, optionally bind the configured TCP/QUIC/WebSocket listeners, and publish an atomically written, Ed25519-signed, secret-free runtime status.
-- The status explicitly reports `consent_status=NOT_ESTABLISHED`, `membership_status=NOT_ADMITTED`, and no granted capabilities. The runtime does not register an application admission handler or claim federation membership.
+- The runtime registers the existing `/iao/sovereign/1.0.0` bilateral admission and signed-message handler against a dedicated durable `SovereignPeerLedger`. It advertises no optional capabilities, so BASIC can grant only `federation.message`.
+- Admission is fail-closed by default. The inbound handler enables BASIC auto-admission only when the local operator explicitly sets both `IAO_LIBP2P_FEDERATION_CONSENT=true` and `IAO_LIBP2P_AUTO_ADMIT_BASIC=true`; either missing/false flag rejects admission. The broader `IAO_LIBP2P_CONSENT` flag is not enabled by this path.
+- This handler can accept a live inbound bilateral admission initiated by another peer; it does not yet perform Xandita's outbound discovery/dial cycle. A configured handler and unit tests are not evidence of a live external peer or completed admission.
 - `create_scoped_consent` and `verify_bilateral_consent` now provide reciprocal Ed25519 consent artifacts bound to both federation identities, both transport PeerID strings, a shared expiring lease ID, and the sole BASIC capability `federation.message`; `persist_bilateral_consent_lease` verifies and atomically stores the signed evidence with private file permissions.
 - `create_transport_identity_binding` now binds the application Ed25519 identity to the libp2p transport public key embedded in the identity-multihash PeerID; the runtime includes that signed binding in its signed status and rejects a key/PeerID mismatch. This establishes a cryptographic identity link, not a live connection, operator consent, membership, or proof that a remote party controls an independently operated endpoint.
 - `tests/test_xandita_runtime.py` covers signing-key continuity, private file permissions, status signature verification, tamper rejection, and non-admission claims.
 
-This is a first executable runtime foundation, not an end-to-end peer implementation. It does not yet dial independent peers, run DHT/relay maintenance, exchange BASIC application messages, persist consent leases, replicate data, or recover from source loss. The py-libp2p host's live PeerID and real process uptime still require execution evidence from a persistent authorized environment.
+This is a first executable runtime foundation, not an end-to-end peer implementation. It does not yet discover/dial independent peers autonomously, run DHT/relay maintenance, demonstrate a real signed message exchange, replicate data, or recover from source loss. The py-libp2p host's live PeerID and real process uptime still require execution evidence from a persistent authorized environment.
 
 ## Required implementation work
 
 1. Select and pin a compatible libp2p implementation and document its actual identity/PeerID derivation.
 2. Implement a persistent Xandita runtime process with safe key creation/loading and restart continuity.
-3. Implement signed identity publication and a nonce-bound mutual-authentication handshake.
-4. Bind the runtime to the existing federation consent/lease policy without conflating its legacy node ID with PeerID.
-5. Implement the message-only BASIC protocol, replay protection, signed receipts, lease expiry, and revocation.
+3. Implement outbound discovery/dial and persistent reconnection to independently operated peers, then verify live transport identity.
+4. Exercise the existing bilateral BASIC admission handler against a genuinely independent peer and verify persisted membership after restart.
+5. Demonstrate signed application messages, receipts, replay protection, lease expiry, and revocation over the live protocol.
 6. Add a real independent-peer test harness; local loopback tests are unit/integration tests only, not external accreditation.
 7. Add durable remote replication and source-loss recovery tests with an independently operated peer.
 8. Publish machine-verifiable evidence artifacts and keep external accreditation blocked until the independent-peer steps pass.
