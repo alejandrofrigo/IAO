@@ -578,9 +578,13 @@ async def discover_peers(
     async with host.run(listen_addrs=[]), AsyncExitStack() as service_stack:
         if nat_traversal is not None:
             for nat_service in nat_traversal.services:
-                await service_stack.enter_async_context(
-                    background_trio_service(nat_service)
-                )
+                try:
+                    await service_stack.enter_async_context(
+                        background_trio_service(nat_service)
+                    )
+                    nat_services_started += 1
+                except Exception as exc:
+                    nat_traversal_error = str(type(exc).__name__) + ":" + str(exc)[:120]
         # Recover from locally persisted non-bootstrap peers before any
         # first-contact infrastructure is considered.
         for record in persisted_peers:
@@ -770,7 +774,12 @@ async def discover_peers(
                 await nat_traversal.check_reachability(nat_servers)
             except Exception as exc:
                 nat_traversal.last_check_error = str(type(exc).__name__) + ":" + str(exc)[:120]
-            nat_traversal_report = {**nat_traversal.report(), "runtime_error": nat_traversal_error}
+            nat_traversal_report = {
+                **nat_traversal.report(),
+                "runtime_error": nat_traversal_error,
+                "services_started": nat_services_started,
+                "services_expected": len(nat_traversal.services),
+            }
 
     transport_address_counts = summarize_transport_addresses(list(discovered.values()))
     non_tcp_transport_addresses = sum(
