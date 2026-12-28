@@ -1,0 +1,59 @@
+from pathlib import Path
+import json
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_browser_uses_redundant_ephemeral_nostr_signaling():
+    source = (ROOT / "web" / "nostr-signal-mesh.js").read_text(encoding="utf-8")
+    assert "kind: 20000" in source
+    assert '"#t": [TOPIC]' in source
+    assert "schnorr.sign" in source
+    assert "schnorr.verify" in source
+    assert "const ecdhPair = library.secp256k1.keygen()" in source
+    assert "getSharedSecret(this.ecdhSecretKey" in source
+    assert "NOSTR_RELAY_DISCONNECTED" in source
+    assert "publishPresence" in source
+    assert "sendSignal" in source
+
+
+def test_browser_signaling_encrypts_sdp_and_binds_presence_to_ed25519():
+    source = (ROOT / "web" / "nostr-signal-mesh.js").read_text(encoding="utf-8")
+    assert 'name: "AES-GCM"' in source
+    assert 'name: "Ed25519"' in source
+    assert 'subtle.sign("Ed25519", this.identityPrivateKey' in source
+    assert 'subtle.verify("Ed25519", identityKey' in source
+    assert "payload.binding.nostrPublicKey !== event.pubkey" in source
+    assert "payload.to !== this.peerId" in source
+
+
+def test_browser_transport_prefers_automatic_mesh_and_keeps_manual_fallback():
+    source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "IAOGPTNostrSignalMesh" in source
+    assert "this.signalingMesh.sendSignal(to, payload)" in source
+    assert "automaticDiscovery:" in source
+    assert "manualFirstContactAvailable: true" in source
+    assert "stun:stun.l.google.com:19302" in source
+    assert "SIGNED_HANDSHAKE_INVALID" in source
+    assert "PEER_HANDSHAKE_REQUIRED" in source
+
+
+def test_browser_bootstrap_is_multi_relay_and_does_not_grant_membership():
+    config = json.loads((ROOT / "web" / "federation-bootstrap.json").read_text(encoding="utf-8"))
+    assert config["protocol"] == "NIP-01_KIND_20000_EPHEMERAL_ENCRYPTED_WEBRTC_SIGNALING"
+    assert len(config["signal_relays"]) >= 3
+    assert config["policies"]["relay_is_authority"] is False
+    assert config["policies"]["relay_can_admit_peers"] is False
+    assert config["policies"]["sdp_and_ice_encrypted_end_to_end"] is True
+    assert config["policies"]["peer_admission_requires_existing_ed25519_bilateral_consent"] is True
+
+
+def test_chat_loads_signaling_before_transport_and_service_worker_caches_it():
+    html = (ROOT / "web" / "iaogpt-gpt.html").read_text(encoding="utf-8")
+    service_worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
+    assert html.index('src="./nostr-signal-mesh.js"') < html.index('src="./hostless-federation.js"')
+    assert '"./nostr-signal-mesh.js"' in service_worker
+    assert '"./federation-bootstrap.json"' in service_worker
+    chat = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    assert 'fetch("./federation-bootstrap.json"' in chat
+    assert "signalingRelays:Array.isArray(bootstrap.signal_relays)" in chat
