@@ -77,6 +77,21 @@ async function loadModel(){
   env.allowLocalModels=true;
   env.useBrowserCache=true;
   env.backends.onnx.wasm.wasmPaths="./onnxruntime/";
+  if(typeof library.verifyModelResponse!=="function")throw new Error("MODEL_ARTIFACT_STREAMING_VERIFIER_UNAVAILABLE");
+  const nativeFetch=env.fetch||window.fetch.bind(window);
+  env.fetch=async(input,init)=>{
+    const response=await nativeFetch(input,init);
+    let requestedPath="";
+    try{
+      const requestedUrl=typeof input==="string"||input instanceof URL?input:input.url;
+      requestedPath=new URL(requestedUrl,location.href).pathname;
+    }catch{}
+    if(response.ok&&requestedPath.endsWith("/onnx/model_quantized.onnx")){
+      status.textContent="Verificando SHA-256 del modelo mientras se descarga…";
+      return library.verifyModelResponse(response,artifact.sha256);
+    }
+    return response;
+  };
   const opts={progress_callback:p=>{
     if(p?.progress!=null)status.textContent="Descargando modelo local · "+Math.round(p.progress)+"%";
     else status.textContent="Preparando modelo local…";
