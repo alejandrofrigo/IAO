@@ -25,6 +25,7 @@
       this.pendingProbes = new Map();
       this.probeSent = new Set();
       this.admissionResults = new Map();
+      this.receiveQueues = new Map();
     }
 
     openDb() {
@@ -164,15 +165,18 @@
         );
       };
       channel.onmessage = event => {
-        this.receive(peerId, channel, event.data).catch(error =>
-          this.onStatus({ state: "ADMISSION_MESSAGE_REJECTED", peerId, reason: error.message })
-        );
+        const previous = this.receiveQueues.get(peerId) || Promise.resolve();
+        const next = previous.then(() => this.receive(peerId, channel, event.data)).catch(error => {
+          this.onStatus({ state: "ADMISSION_MESSAGE_REJECTED", peerId, reason: error.message });
+        });
+        this.receiveQueues.set(peerId, next);
       };
       channel.onclose = () => {
         this.localChallenges.delete(peerId);
         this.remoteHellos.delete(peerId);
         this.authenticatedPeers.delete(peerId);
         this.probeSent.delete(peerId);
+        this.receiveQueues.delete(peerId);
         for (const [messageId, pendingPeers] of this.pendingProbes) {
           pendingPeers.delete(peerId);
           if (pendingPeers.size === 0) this.pendingProbes.delete(messageId);
@@ -269,16 +273,35 @@
     async sendAdmissionProbe(peerId, channel) {
       if (this.probeSent.has(peerId)) return;
       this.probeSent.add(peerId);
-      const result = await this.send({
-        kind: "iaogpt.admission.probe",
-        scope: "BASIC",
-        from: this.peerId,
-        to: peerId,
-        issuedAt: Date.now()
+      const body = {
+        id: crypto.randomUUID(),
+        origin: this.peerId,
+        createdAt: Date.now(),
+        payload: JSON.stringify({
+          kind: "iaogpt.admission.probe",
+          scope: "BASIC",
+          from: this.peerId,
+          to: peerId,
+          issuedAt: Date.now()
+        })
+      };
+      await this.putOutbox({
+        id: body.id,
+        body,
+        signature: await this.sign(body),
+        publicKey: b64(await crypto.subtle.exportKey("raw", this.identity.publicKey)),
+        state: "PENDING"
       });
-      if (result && result.id) this.pendingProbes.set(result.id, new Set(this.authenticatedPeers));
-      if (!result || result.delivered < 1) {
-        this.onStatus({ state: "ADMISSION_PROBE_QUEUED", peerId, messageId: result && result.id });
+      this.pendingProbes.set(body.id, new Set([peerId]));
+      if (channel.readyState === "open") {
+        channel.send(JSON.stringify({
+          type: "data",
+          body,
+          signature: await this.sign(body),
+          publicKey: b64(await crypto.subtle.exportKey("raw", this.identity.publicKey))
+        }));
+      } else {
+        this.onStatus({ state: "ADMISSION_PROBE_QUEUED", peerId, messageId: body.id });
       }
     }
 
@@ -334,6 +357,7 @@
           persistedLocally: true,
           admittedAt: record.admittedAt
         });
+        await this.retransmit(channel);
         await this.sendAdmissionProbe(peerId, channel);
         return;
       }
