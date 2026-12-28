@@ -87,7 +87,7 @@ def test_supervisor_starts_two_separate_processes_with_isolated_state(tmp_path):
     status = json.loads((tmp_path / "state" / "supervisor-status.json").read_text())
     assert status["independence_contract"]["separate_processes"] is True
     assert status["independence_contract"]["federation_consent_granted"] is False
-    assert [item["process_state"] for item in status["runtimes"]] == ["RUNNING", "RUNNING"]
+    assert [item["process_state"] for item in status["runtimes"]] == ["PROCESS_ALIVE", "PROCESS_ALIVE"]
 
 
 def test_supervisor_restarts_only_failed_runtime_with_backoff(tmp_path):
