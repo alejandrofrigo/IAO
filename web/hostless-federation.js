@@ -56,8 +56,8 @@
       let meshResult = { relayCount: 0 };
       if (typeof window.IAOGPTNostrSignalMesh === "function") {
         this.signalingMesh = new window.IAOGPTNostrSignalMesh({
-          peerId: this.peerId, identityPublicKey: publicKey, identityPrivateKey: this.identity.privateKey, relays: this.signalingRelays,
-          onPeer: peerId => this.onSignal(JSON.stringify({ type: "peer_join", room: this.room, peerId })),
+          peerId: this.peerId, identityPublicKey: publicKey, identityPrivateKey: this.identity.privateKey, relays: this.signalingRelays.length ? this.signalingRelays : undefined,
+          onPeer: peerId => this.onSignal(JSON.stringify({ type: "peer_join", room: this.room, peerId })).catch(error => this.onStatus({ state: "PEER_DISCOVERY_HANDLER_FAILED", peerId, reason: error?.message || String(error) })),
           onSignal: (from, payload, signalId) => this.onSignal(JSON.stringify({ type: "signal", signalId, room: this.room, from, to: this.peerId, payload })),
           onStatus: event => this.onStatus(event)
         });
