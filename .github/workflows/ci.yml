@@ -52,6 +52,8 @@ jobs:
           node --check web/iao-sw.js
           node --check web/iaogpt-gpt.js
           node --check web/iao-transformers-entry.mjs
+          node --check web/iao-model-integrity.mjs
+          node --check tests/browser-runtime-hash-e2e.mjs
           node --check tools/build_browser_runtime.mjs
 
       - name: Lint production integration
