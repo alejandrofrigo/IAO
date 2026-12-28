@@ -67,3 +67,11 @@ def test_browser_federation_uses_nostr_as_signaling_only_not_message_relay():
     assert "this.nostrSignaling.send(to, envelope)" in transport
     assert 'createDataChannel("iaogpt-v1"' in transport
     assert 'msg.type === "data"' in transport
+
+
+def test_nostr_signaling_rejects_stale_oversized_or_misrouted_events():
+    source = (ROOT / "web" / "nostr-signaling.js").read_text(encoding="utf-8")
+    assert "event.content.length > 512 * 1024" in source
+    assert "Math.abs(Date.now() / 1000 - event.created_at) > 120" in source
+    assert 'tag[0] === "p" && tag[1] === this.pubkey' in source
+    assert 'throw new Error("NOSTR_SIGNAL_TOO_LARGE")' in source
