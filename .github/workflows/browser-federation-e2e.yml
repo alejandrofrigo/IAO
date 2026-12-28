@@ -43,7 +43,7 @@ jobs:
         run: node tests/browser-federation-e2e.mjs
       - name: Run encrypted Nostr signaling and direct WebRTC browser test
         run: node tests/browser-nostr-signaling-e2e.mjs
-      - name: Probe live public Nostr relay subscriptions (read-only)
+      - name: Probe live public Nostr relay subscriptions and ephemeral no-user-data writes
         run: node tests/nostr-public-relay-probe.mjs
       - name: Upload independent peer logs
         if: always()
