@@ -78,27 +78,12 @@ async function loadModel(){
     else status.textContent="Preparando modelo local…";
   }};
 
-  // ONNX Runtime WebGPU pide shader-f16 para la variante q4f16.
-  // No se debe seleccionar WebGPU solo porque navigator.gpu exista:
-  // muchos adaptadores exponen WebGPU pero no esa feature opcional.
-  let adapter=null;
-  if(navigator.gpu?.requestAdapter){
-    try{adapter=await navigator.gpu.requestAdapter()}catch{}
-  }
-  if(adapter?.features?.has("shader-f16")){
-    try{
-      status.textContent="Aceleración gráfica compatible detectada; preparando Qwen 2.5…";
-      return await pipeline("text-generation",MODEL,{...opts,device:"webgpu",dtype:"q4f16"});
-    }catch(webgpuError){
-      status.textContent="WebGPU no pudo iniciar ("+(webgpuError?.message||String(webgpuError))+"); cambiando a CPU/WASM…";
-    }
-  }else{
-    status.textContent="Este dispositivo no admite WebGPU FP16; usando CPU/WASM compatible…";
-  }
-
-  // En Transformers.js el backend WASM es el predeterminado.
-  // No especificar un dispositivo WASM: Transformers.js lo selecciona por defecto.
-  return await pipeline("text-generation",MODEL,{...opts,dtype:"q8"});
+  // Forzar CPU/WASM en el chat público. Algunos navegadores anuncian
+  // shader-f16 en el adapter, pero ONNX Runtime falla al crear el device
+  // (ShaderF16 not supported). No intentar WebGPU hasta tener una prueba
+  // externa de compatibilidad; q8 está destinado al backend WASM.
+  status.textContent="Preparando Qwen 2.5 en CPU/WASM compatible…";
+  return await pipeline("text-generation",MODEL,{...opts,device:"wasm",dtype:"q8"});
 }
 async function load(){
   if(model||modelLoading)return;

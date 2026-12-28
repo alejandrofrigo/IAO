@@ -9,7 +9,7 @@ def test_public_entry_redirects_to_the_single_approved_chat():
     assert "./local-chat.html" not in page
 
 
-def test_single_chat_uses_local_qwen_model_with_capability_gated_webgpu_and_wasm_fallback():
+def test_single_chat_uses_local_qwen_model_with_explicit_cpu_wasm_backend():
     page = (ROOT / "web" / "iaogpt-gpt.html").read_text(encoding="utf-8")
     script = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
     assert 'type="module" src="./iaogpt-gpt.js"' in page
@@ -18,10 +18,10 @@ def test_single_chat_uses_local_qwen_model_with_capability_gated_webgpu_and_wasm
     assert 'const MODEL="onnx-community/Qwen2.5-0.5B-Instruct"' in script
     assert 'importModuleWithTimeout("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1")' in script
     assert 'importModuleWithTimeout("https://esm.sh/@huggingface/transformers@3.8.1")' in script
-    assert 'adapter?.features?.has("shader-f16")' in script
-    assert 'device:"webgpu",dtype:"q4f16"' in script
-    assert 'dtype:"q8"' in script
-    assert 'device:"wasm"' not in script
+    assert 'adapter?.features?.has("shader-f16")' not in script
+    assert 'device:"webgpu"' not in script
+    assert 'device:"wasm",dtype:"q8"' in script
+    assert "CPU/WASM compatible" in script
     assert "Authorization" not in script
     assert "IAOGPT está listo. Modelo Qwen 2.5 ejecutándose en este dispositivo." in script
 
