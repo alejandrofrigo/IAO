@@ -81,8 +81,12 @@ def test_first_send_starts_the_federation_transport_with_the_consent_identity():
     assert 'verifyConsentRecord(this.consentRecord, this.peerId, publicKey)' in transport
     assert 'verifyConsentRecord(msg.consent, peerId, msg.publicKey)' in transport
     assert 'consent: this.consentRecord' in transport
+    assert 'consentRecord: msg.consent' in transport
+    assert 'handshake: msg.body' in transport
     assert 'SIGNED_FEDERATION_CONSENT_INVALID' in transport
     assert 'LOCAL_FEDERATION_CONSENT_INVALID' in transport
+    assert 'status:"BASIC_PEER_AUTHENTICATED"' in CHAT_JS
+    assert 'authenticatedPeers:[...peers.filter(peer=>peer.peerId!==event.peerId),proof]' in CHAT_JS
     assert 'FEDERATION_IDENTITY_KEYPAIR_INVALID' in transport
     assert 'await digest(b64ToBytes(msg.publicKey))' in transport
     assert 'const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey))' in transport
@@ -113,3 +117,4 @@ def test_browser_federation_peers_must_present_signed_basic_consent():
     assert "FEDERATION_STARTED_WITHOUT_SIGNED_CONSENT" in e2e
     assert "node.start(identity, consentRecord)" in e2e
     assert "mutualSignedConsent: true" in e2e
+    assert "MUTUAL_SIGNED_CONSENT_EVIDENCE_INVALID" in e2e
