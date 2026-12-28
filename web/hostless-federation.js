@@ -91,6 +91,7 @@
         peerId: this.peerId,
         relayCount,
         nostrRelayCount: nostrResult.relayCount,
+        nostrAcceptedRelays: nostrResult.acceptedRelays,
         globalDiscoveryActive: nostrResult.acceptedRelays > 0,
         manualFirstContactAvailable: true
       };
