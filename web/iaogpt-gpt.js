@@ -64,18 +64,32 @@ async function loadModel(){
   env.allowRemoteModels=true;
   env.allowLocalModels=true;
   env.useBrowserCache=true;
-  const opts={dtype:"q4",progress_callback:p=>{
+  const opts={progress_callback:p=>{
     if(p?.progress!=null)status.textContent="Descargando modelo local · "+Math.round(p.progress)+"%";
     else status.textContent="Preparando modelo local…";
   }};
-  const preferredDevice=navigator.gpu?"webgpu":"wasm";
-  try{
-    return await pipeline("text-generation",MODEL,{...opts,device:preferredDevice});
-  }catch(webgpuError){
-    if(preferredDevice==="wasm")throw webgpuError;
-    status.textContent="Aceleración gráfica no disponible; cambiando a CPU/WASM…";
-    return await pipeline("text-generation",MODEL,{...opts,device:"wasm"});
+
+  // ONNX Runtime WebGPU pide shader-f16 para la variante q4f16.
+  // No se debe seleccionar WebGPU solo porque navigator.gpu exista:
+  // muchos adaptadores exponen WebGPU pero no esa feature opcional.
+  let adapter=null;
+  if(navigator.gpu?.requestAdapter){
+    try{adapter=await navigator.gpu.requestAdapter()}catch{}
   }
+  if(adapter?.features?.has("shader-f16")){
+    try{
+      status.textContent="Aceleración gráfica compatible detectada; preparando Qwen 2.5…";
+      return await pipeline("text-generation",MODEL,{...opts,device:"webgpu",dtype:"q4f16"});
+    }catch(webgpuError){
+      status.textContent="WebGPU no pudo iniciar ("+(webgpuError?.message||String(webgpuError))+"); cambiando a CPU/WASM…";
+    }
+  }else{
+    status.textContent="Este dispositivo no admite WebGPU FP16; usando CPU/WASM compatible…";
+  }
+
+  // En Transformers.js el backend WASM es el predeterminado.
+  // No especificar un dispositivo WASM: Transformers.js lo selecciona por defecto.
+  return await pipeline("text-generation",MODEL,{...opts,dtype:"q8"});
 }
 async function load(){
   if(model||modelLoading)return;
