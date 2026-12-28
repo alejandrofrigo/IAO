@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -143,7 +144,7 @@ def verify_signed_status(document: Any, *, now: float | None = None) -> bool:
         Ed25519PublicKey.from_public_bytes(public).verify(
             bytes.fromhex(signature), STATUS_DOMAIN + _canonical(unsigned),
         )
-    except (ValueError, TypeError):
+    except (InvalidSignature, ValueError, TypeError):
         return False
     current = time.time() if now is None else now
     updated = document.get("updated_at")
