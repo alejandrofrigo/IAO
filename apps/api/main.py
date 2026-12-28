@@ -963,8 +963,13 @@ async def federation_browser_message(request: Request):
         if not admission or admission[2] <= time.time():
             return _federation_json(403, {"error": "BROWSER_CONSENT_RECORD_MISSING_OR_EXPIRED"})
         consent = json.loads(admission[0])
-        if (consent.get("expiresAt", 0) <= time.time() * 1000
+        consent_expiry = consent.get("expiresAt")
+        if (isinstance(consent_expiry, bool)
+                or not isinstance(consent_expiry, (int, float))
+                or consent_expiry <= time.time() * 1000
                 or consent.get("capabilities") != ["federation.message"]
+                or consent.get("peerId") != peer_id
+                or consent.get("scope") != "BASIC"
                 or not _verify(peer["pub"], {**consent, "sig": admission[1]})):
             return _federation_json(403, {"error": "BROWSER_CONSENT_INVALID_OR_EXPIRED"})
         nonce = body.get("nonce")
