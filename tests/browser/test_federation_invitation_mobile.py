@@ -35,8 +35,14 @@ def web_origin():
 def _read_identity(page):
     return page.evaluate("""async () => {
       const db = await new Promise((resolve, reject) => {
-        const request = indexedDB.open('iaogpt-federation-invitation-v1', 1);
-        request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains('identity')) request.result.createObjectStore('identity'); };
+        const request = indexedDB.open('iaogpt-federation-v1', 2);
+        request.onupgradeneeded = () => {
+          const store = request.result.objectStoreNames;
+          if (!store.contains('outbox')) request.result.createObjectStore('outbox', { keyPath: 'id' });
+          if (!store.contains('seen')) request.result.createObjectStore('seen', { keyPath: 'id' });
+          if (!store.contains('identity')) request.result.createObjectStore('identity');
+          if (!store.contains('admissions')) request.result.createObjectStore('admissions', { keyPath: 'peerId' });
+        };
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
@@ -52,17 +58,14 @@ def _read_identity(page):
       db.close();
       return {
         identity: identity ? {
-          peerId: identity.peerId,
           privateKeyPresent: identity.privateKey instanceof CryptoKey,
           privateKeyExtractable: identity.privateKey instanceof CryptoKey ? identity.privateKey.extractable : null,
-          publicKeyPresent: identity.publicKey instanceof CryptoKey,
-          publicKeyB64: identity.publicKeyB64
+          publicKeyPresent: identity.publicKey instanceof CryptoKey
         } : null,
         consent,
         state
       };
-    }""") 
-
+    }""")
 
 def _open_chat_without_model_network(page, web_origin):
     # The browser test validates UI and consent independently of downloading a 0.5B model.
@@ -121,7 +124,8 @@ def test_mobile_new_chat_signs_limited_basic_consent_only_after_explicit_action(
         assert consent["body"]["capabilities"] == ["federation.message"], stored
         assert "remote.task.execute" in consent["body"]["deniedCapabilities"], stored
         assert state and state["status"] == "CONSENT_SIGNED_CANDIDATE", stored
-        assert state["peerId"] == identity["peerId"], stored
+        assert state["scope"] == "BASIC", stored
+        assert state["peerId"] == consent["body"]["peerId"], stored
 
         verified = page.evaluate("""async () => {
           const db = await new Promise((resolve, reject) => {
@@ -141,8 +145,8 @@ def test_mobile_new_chat_signs_limited_basic_consent_only_after_explicit_action(
           const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']' :
             value && typeof value === 'object' ? '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}' :
             JSON.stringify(value);
-          const publicKey = await crypto.subtle.importKey('raw', bytes(identity.publicKeyB64), {name:'Ed25519'}, false, ['verify']);
-          return crypto.subtle.verify('Ed25519', publicKey, bytes(consent.signature), new TextEncoder().encode(canonical(consent.body)));
+          const publicKey = await crypto.subtle.importKey('raw', bytes(consent.publicKey), {name:'Ed25519'}, false, ['verify']);
+          return crypto.subtle.verify('Ed25519', publicKey, bytes(consent.signature), new TextEncoder().encode(JSON.stringify(consent.body)));
         }""")
         assert verified is True
         browser.close()
