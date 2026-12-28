@@ -10,6 +10,9 @@ def test_browser_uses_redundant_ephemeral_nostr_signaling():
     assert '"#t": [TOPIC]' in source
     assert "schnorr.sign" in source
     assert "schnorr.verify" in source
+    assert "globalThis.IAOGPTNobleCurves" in source
+    assert "https://esm.sh/" not in source
+    assert "https://cdn.jsdelivr.net/" not in source
     assert "library.schnorr.utils.randomPrivateKey()" in source
     assert "library.secp256k1.utils.randomPrivateKey()" in source
     assert "getSharedSecret(this.ecdhSecretKey" in source
@@ -62,10 +65,11 @@ def test_browser_bootstrap_is_multi_relay_and_does_not_grant_membership():
 def test_chat_loads_signaling_before_transport_and_service_worker_caches_it():
     html = (ROOT / "web" / "iaogpt-gpt.html").read_text(encoding="utf-8")
     service_worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
-    assert html.index('src="./nostr-signal-mesh.js"') < html.index('src="./hostless-federation.js"')
+    assert html.index('src="./nostr-curves.bundle.js"') < html.index('src="./nostr-signal-mesh.js"') < html.index('src="./hostless-federation.js"')
+    assert '"./nostr-curves.bundle.js"' in service_worker
     assert '"./nostr-signal-mesh.js"' in service_worker
     assert '"./federation-bootstrap.json"' in service_worker
-    assert 'CACHE_PREFIX + "v9"' in service_worker
+    assert 'CACHE_PREFIX + "v10"' in service_worker
     chat = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
     assert 'fetch("./federation-bootstrap.json"' in chat
     assert "signalingRelays:Array.isArray(bootstrap.signal_relays)" in chat
