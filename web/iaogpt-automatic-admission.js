@@ -37,7 +37,10 @@
           if (!db.objectStoreNames.contains("identity")) db.createObjectStore("identity");
           if (!db.objectStoreNames.contains("admissions")) db.createObjectStore("admissions", { keyPath: "peerId" });
         };
-        request.onsuccess = () => resolve(request.result);
+        request.onsuccess = () => {
+          request.result.onversionchange = () => request.result.close();
+          resolve(request.result);
+        };
         request.onerror = () => reject(request.error);
       });
     }
