@@ -15,7 +15,9 @@ services:
       IAO_CORPUS_DIR: /app/knowledge
       IAO_TOR_SOCKS_HOST: 127.0.0.1
       IAO_TOR_SOCKS_PORT: "9050"
-      IAO_FEDERATION_TOR_ONLY: "true"
+      # Enable public DHT/GitHub discovery by default; set true to force Tor-only feeds.
+      # Direct discovery exposes this node's public egress IP to contacted peers.
+      IAO_FEDERATION_TOR_ONLY: "${IAO_FEDERATION_TOR_ONLY:-false}"
       IAO_LIBP2P_CONSENT: "true"
       IAO_NETWORK_DISCOVERY_CONFIG: /app/config/network-discovery.json
       # Local inference is opt-in. Set IAOGPT_MODEL_ADAPTER=ollama and
