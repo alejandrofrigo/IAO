@@ -14,7 +14,8 @@ if (summaries.length !== 2) throw new Error("EXPECTED_TWO_CROSS_RUNNER_PEERS:" +
 const [a,b] = summaries;
 const failures = [];
 if (a.peerId === b.peerId) failures.push("peer_id_not_independent");
-if (a.runnerOS === b.runnerOS) failures.push("runner_os_not_independent");
+if (a.hostId === b.hostId) failures.push("host_id_not_independent");
+if (a.runnerImage === b.runnerImage) failures.push("runner_image_not_independent");
 if (a.remotePeerId !== b.peerId || b.remotePeerId !== a.peerId) failures.push("mutual_peer_discovery_mismatch");
 if (a.receivedFromPeerId !== b.peerId || b.receivedFromPeerId !== a.peerId) failures.push("message_origin_mismatch");
 if (a.receivedMessageId !== b.sentMessageId || b.receivedMessageId !== a.sentMessageId) failures.push("signed_message_exchange_incomplete");
@@ -29,6 +30,8 @@ const report = {
   independentRunners:2,
   peerIds:[a.peerId,b.peerId],
   runnerOS:[a.runnerOS,b.runnerOS],
+  runnerImages:[a.runnerImage,b.runnerImage],
+  hostIds:[a.hostId,b.hostId],
   mutualEd25519Authentication:true,
   bilateralBasicConsent:true,
   directWebRTCDataChannel:true,
