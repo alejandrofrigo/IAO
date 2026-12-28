@@ -27,6 +27,9 @@ def test_browser_signaling_encrypts_sdp_and_binds_presence_to_ed25519():
     assert "payload.binding.nostrPublicKey !== event.pubkey" in source
     assert "payload.to !== this.peerId" in source
     assert "payload.bindingSignature" in source
+    assert "connectPeerRelays" in source
+    assert "relayUrls: this.urls.slice" in source
+    assert "MAX_RELAY_CONNECTIONS = 12" in source
     assert "this.peers.set(payload.from, remote)" in source
 
 
