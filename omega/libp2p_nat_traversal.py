@@ -89,6 +89,10 @@ class NATTraversalRuntime:
             2: "PRIVATE_OR_FIREWALLED",
             0: "UNKNOWN",
         }.get(status_value, "UNKNOWN")
+        relay_peer_ids: list[str] = []
+        reserved_peer_ids: list[str] = []
+        relay_count = 0
+        reservations = 0
         try:
             relays = self.relay_transport.discovery.get_relays()
             relay_peer_ids = sorted(str(peer_id) for peer_id in relays)
@@ -106,6 +110,8 @@ class NATTraversalRuntime:
             relay_count = len(relays)
             reservations = len(reserved_peer_ids)
         except Exception:
+            relay_peer_ids = []
+            reserved_peer_ids = []
             relay_count = 0
             reservations = 0
         return {
