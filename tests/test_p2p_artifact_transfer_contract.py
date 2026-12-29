@@ -19,7 +19,7 @@ def test_chat_serves_only_streaming_sha256_verified_model_artifacts_to_authentic
     assert "onBinaryMessage:frame=>artifactTransfer?.handleBinary(frame)" in chat
     assert "artifactTransfer.handleMessage(message)" in chat
     assert 'response.headers.get("x-iao-verified-sha256")===sha256' in chat
-    assert "library.verifyModelResponse(response,sha256)" in chat
+    assert "library.verifyModelResponse(response,sha256,actual=>{" in chat
     assert "this.transport.authenticatedPeers?.size" in transfer
     assert "this.transport.authenticatedPeers?.has(message.peerId)" in transfer
     assert "this.transport.sendBinary" in transfer
