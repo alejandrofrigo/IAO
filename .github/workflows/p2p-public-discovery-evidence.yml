@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - fix/p2p-nat-traversal-concurrent-probes
     paths:
       - ".github/workflows/p2p-public-discovery-evidence.yml"
       - ".github/workflows/iaogpt-discovery-federation-handoff.yml"
