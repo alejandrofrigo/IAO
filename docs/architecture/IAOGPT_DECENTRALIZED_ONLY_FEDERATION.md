@@ -24,7 +24,7 @@ Browser peers and native Python/Rust peers derive the same libp2p PeerID from th
 
 ## First contact without vendor infrastructure
 
-The sovereign runtime ships with **no built-in public bootstrap host, vendor rendezvous, hosted directory, or fixed seed list**. A new peer obtains first contact from an explicit peer invitation (signed multiaddress/QR or equivalent), local-link discovery where supported, or a peer address exchanged by an already admitted participant. Once a peer connection exists, Kademlia DHT and signed peer exchange expand discovery. Operator-supplied peer addresses are connectivity hints only; they confer no trust, membership, or authority. If no peer address is available, the node remains locally operational and does not silently contact a vendor bootstrap service.
+The sovereign runtime ships with **no built-in public bootstrap host, vendor rendezvous, hosted directory, or fixed seed list**. A new peer obtains first contact from an explicit peer invitation (signed multiaddress/QR or equivalent), local-link discovery where supported, or a peer address exchanged by an already admitted participant. Once a peer connection exists, Kademlia DHT and signed peer exchange expand discovery. Operator-supplied peer addresses are connectivity hints only; they confer no trust, membership, or authority. If no peer address is available, the node remains locally operational and does not silently contact a vendor bootstrap service. First-contact routes are literal peer-bound IPv4/IPv6 multiaddresses, local mDNS, or peer-operated onion addresses; DNS/DNSADDR resolution is deliberately rejected so public DNS is not a bootstrap dependency.
 
 ## Permanent fail-closed rules
 
