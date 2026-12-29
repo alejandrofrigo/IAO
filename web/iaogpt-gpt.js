@@ -81,9 +81,11 @@ function queueFederationEvidence(event, transport) {
     if (event.state === "PEER_IDENTITY_AUTHENTICATED") {
       const existing = await read("invitation-state") || {};
       const pendingPeers = Array.isArray(existing.pendingPeers) ? existing.pendingPeers : [];
+      const verifiedPeers = (existing.authenticatedPeers || []).filter(peer => peer.replicated === true && peer.replicationStatus === "ACKNOWLEDGED");
       await write("invitation-state", {
         ...existing,
         status: "IDENTITY_VERIFIED_WAITING_FOR_DATA_CHANNEL",
+        authenticatedPeers: verifiedPeers,
         pendingPeers: [...pendingPeers.filter(peer => peer.peerId !== event.peerId), {
           peerId: event.peerId,
           identityVerifiedAt: Date.now(),
@@ -96,7 +98,7 @@ function queueFederationEvidence(event, transport) {
       federationStatus.textContent = "Federación: identidad y consentimiento BASIC verificados por señalización; esperando canal de datos. Todavía no hay membresía acreditada.";
     } else if (event.state === "PEER_AUTHENTICATED" && event.transport === "webrtc-datachannel") {
       const existing = await read("invitation-state") || {};
-      const peers = Array.isArray(existing.authenticatedPeers) ? existing.authenticatedPeers : [];
+      const peers = (Array.isArray(existing.authenticatedPeers) ? existing.authenticatedPeers : []).filter(peer => peer.replicated === true && peer.replicationStatus === "ACKNOWLEDGED");
       const proof = {
         peerId: event.peerId, authenticatedAt: Date.now(), consentRecord: event.consentRecord,
         handshake: event.handshake, signature: event.signature, publicKey: event.publicKey,
@@ -108,7 +110,7 @@ function queueFederationEvidence(event, transport) {
           !event.consentRecord || !event.localHandshake || !event.handshake) {
         throw Error("MEMBERSHIP_EVENT_SIGNING_MATERIAL_UNAVAILABLE");
       }
-      const priorEvents = Array.isArray(existing.membershipEvents) ? [...existing.membershipEvents] : [];
+      const priorEvents = (Array.isArray(existing.membershipEvents) ? [...existing.membershipEvents] : []).map(item => item.replicationStatus ? item : { ...item, replicationStatus: "UNVERIFIED_LEGACY", replicated: false });
       if (transport?.allReceived && transport?.verifyMembershipPayload) {
         const receivedRows = await transport.allReceived();
         for (const row of receivedRows) {
