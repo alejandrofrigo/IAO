@@ -60,6 +60,17 @@ protocol is integrated.
 Every IPC response explicitly carries `membership_granted:false` and an empty
 `capabilities_granted` list. Document replication is not BASIC admission.
 
+## Direct external address configuration
+
+Set `IAO_IROH_EXTERNAL_ADDRS` to a comma-separated list of UDP socket addresses
+that are genuinely reachable from other peers and forwarded to this endpoint,
+for example `203.0.113.10:9000,[2001:db8::10]:9000`. The example addresses are
+placeholders. The sidecar adds these addresses to Iroh before publishing the
+signed Mainline record. Do not advertise guessed addresses, private addresses
+for Internet peers, or ports that are not forwarded to this endpoint. This is
+explicit operator-supplied reachability information, not automatic public-IP
+discovery, port forwarding, or NAT traversal.
+
 ## Security and acceptance limits
 
 - Mainline discovery results are untrusted candidates, not members.
