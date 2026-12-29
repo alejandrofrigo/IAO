@@ -80,6 +80,7 @@ struct Response {
     address_record_seq: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     address_record_expires_at_unix_ms: Option<u64>,
+    address_record_published: bool,
     address_record_verified: bool,
     membership_granted: bool,
     capabilities_granted: Vec<String>,
@@ -164,6 +165,7 @@ fn response(
         resolved_address: None,
         address_record_seq: None,
         address_record_expires_at_unix_ms: None,
+        address_record_published: false,
         address_record_verified: false,
         membership_granted: false,
         capabilities_granted: Vec::new(),
@@ -564,7 +566,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     startup.address_record_seq = Some(address_record_seq);
     startup.address_record_expires_at_unix_ms = Some(address_record_expires_at_unix_ms);
-    startup.address_record_verified = true;
+    startup.address_record_published = true;
     output
         .write_all(serde_json::to_string(&startup)?.as_bytes())
         .await?;
