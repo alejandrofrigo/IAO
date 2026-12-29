@@ -1660,6 +1660,9 @@ async def _run():
                                     )
                                     native_endpoint_exchange_results[-1]["application_message"] = iroh_message
                                     if iroh_message.get("status") == "SIGNED_RECEIPT_VERIFIED":
+                                        native_endpoint_exchange_results[-1]["member"] = True
+                                        native_endpoint_exchange_results[-1]["membership_tier"] = iroh_message.get("membership_tier")
+                                        native_endpoint_exchange_results[-1]["admission_status"] = iroh_message.get("admission_status")
                                         iroh_basic_admissions_completed += 1
                                         iroh_application_messages_sent += 1
                                         sovereign_messages_sent += 1
