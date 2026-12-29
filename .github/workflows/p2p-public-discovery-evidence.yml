@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - fix/p2p-nat-traversal-concurrent-probes
     paths:
       - ".github/workflows/p2p-public-discovery-evidence.yml"
       - ".github/workflows/iaogpt-discovery-federation-handoff.yml"
@@ -11,6 +12,8 @@ on:
       - "scripts/p2p_evidence_manifest.py"
       - "tests/test_p2p_evidence_manifest.py"
       - "omega/libp2p_discovery.py"
+      - "omega/libp2p_nat_traversal.py"
+      - "tests/test_libp2p_nat_traversal.py"
       - "omega/edge_replication.py"
       - "omega/edge_admission.py"
       - "compose.peer-runtime.yaml"
@@ -60,6 +63,8 @@ on:
       - "scripts/p2p_evidence_manifest.py"
       - "tests/test_p2p_evidence_manifest.py"
       - "omega/libp2p_discovery.py"
+      - "omega/libp2p_nat_traversal.py"
+      - "tests/test_libp2p_nat_traversal.py"
       - "omega/edge_replication.py"
       - "omega/edge_shards.py"
       - "omega/libp2p_federation.py"

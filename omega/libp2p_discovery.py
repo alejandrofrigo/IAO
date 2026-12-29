@@ -788,6 +788,15 @@ async def discover_peers(
                             nursery.start_soon(probe_peer, peer_id, routes)
 
         if nat_traversal is not None:
+            # The RelayDiscovery background service starts before bootstrap
+            # dials, so its initial scan may see zero peers. Re-scan now that
+            # DHT candidates have been connected and authenticated.
+            try:
+                await nat_traversal.discover_relay_paths()
+            except Exception as exc:
+                nat_traversal.last_relay_discovery_error = (
+                    str(type(exc).__name__) + ":" + str(exc)[:120]
+                )
             try:
                 live_connections = host.get_network().connections
                 nat_servers = list(live_connections.keys()) if isinstance(live_connections, dict) else []
