@@ -326,7 +326,7 @@ class IrohPeerTransportAdapter(_SignedAdapter):
         consent: bool = False, basic_auto_admit: bool = False,
     ) -> dict[str, Any]:
         """Persist bilateral BASIC consent over this Iroh connection."""
-        from omega.libp2p_federation import _canonical
+        from omega.libp2p_federation import _canonical, _node_identity
         from omega.sovereign_libp2p_transport import (
             MESSAGE_CAPABILITY, _assert_identity, _public_hex,
             authorize_consent_offer,
@@ -348,8 +348,8 @@ class IrohPeerTransportAdapter(_SignedAdapter):
         remote = remote_auth["identity"]
         if remote.get("consent") is not True:
             raise ValueError("SOVEREIGN_REMOTE_CONSENT_REQUIRED")
-        local_peer = channel.local_peer_id
-        remote_peer = channel.remote_peer_id
+        local_peer = _node_identity(self.signing_key)[0]
+        remote_peer = remote["node_id"]
         offer = create_consent_offer(
             self.signing_key,
             sender_peer_id=local_peer,
@@ -425,12 +425,12 @@ class IrohPeerTransportAdapter(_SignedAdapter):
         ledger: Any, sequence: int, capability: str, payload: dict[str, Any],
     ) -> dict[str, Any]:
         """Send one capability-gated Ed25519 message and verify its signed receipt."""
-        from omega.libp2p_federation import _canonical
+        from omega.libp2p_federation import _canonical, _node_identity
         from omega.sovereign_peer_cycle import sign_application_message
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-        remote_peer = channel.remote_peer_id
-        local_peer = channel.local_peer_id
+        remote_peer = remote_identity["node_id"]
+        local_peer = _node_identity(self.signing_key)[0]
         ledger.require_peer_granted(
             remote_peer, capability,
             expected_public_key=remote_identity["public_key"],
@@ -565,8 +565,9 @@ class IrohPeerListener:
             verify_bilateral_consent,
         )
 
-        remote_id = str(connection.remote_id())
-        local_peer = str(self.endpoint.id())
+        remote_endpoint_id = str(connection.remote_id())
+        local_endpoint_id = str(self.endpoint.id())
+        local_peer = self.peer_id
         remote_identity: dict[str, Any] | None = None
         remote_offer: dict[str, Any] | None = None
         own_offer: dict[str, Any] | None = None
@@ -579,7 +580,7 @@ class IrohPeerListener:
                 request = _json_value(raw)
                 if request.get("protocol") == "iaogpt-federation":
                     remote_identity = _verify_document(
-                        request, expected_peer_id=remote_id, require_consent=False,
+                        request, expected_peer_id=remote_endpoint_id, require_consent=False,
                     )
                     response = _hello(
                         self.signing_key, local_peer,
@@ -596,15 +597,15 @@ class IrohPeerListener:
                         raise ValueError("IROH_SIGNED_HELLO_REQUIRED")
                     remote_manifest = _verify_signed_manifest(
                         request, remote_identity["public_key"],
-                        expected_sender=remote_id,
-                        expected_recipient=local_peer,
+                        expected_sender=remote_endpoint_id,
+                        expected_recipient=local_endpoint_id,
                     )
                     local_manifest = build_capability_manifest(self.format_registry)
                     agreed = negotiate_capabilities(local_manifest, remote_manifest)
                     response = _signed_manifest(
                         self.signing_key,
-                        sender_peer_id=local_peer,
-                        recipient_peer_id=remote_id,
+                        sender_peer_id=local_endpoint_id,
+                        recipient_peer_id=remote_endpoint_id,
                         manifest={
                             "schema": "IAOGPT_INTEROP_NEGOTIATION_V1",
                             "local": local_manifest,
@@ -622,7 +623,8 @@ class IrohPeerListener:
                         }
                     else:
                         remote_offer = request.get("offer")
-                        _assert_identity(remote_offer, remote_id, remote_identity["public_key"])
+                        remote_peer = remote_identity["node_id"]
+                        _assert_identity(remote_offer, remote_peer, remote_identity["public_key"])
                         if remote_offer.get("recipient_peer_id") != local_peer:
                             raise ValueError("SOVEREIGN_OFFER_RECIPIENT_INVALID")
                         admission_capabilities = self.capabilities if self.consent else []
@@ -640,7 +642,7 @@ class IrohPeerListener:
                         own_offer = create_consent_offer(
                             self.signing_key,
                             sender_peer_id=local_peer,
-                            recipient_peer_id=remote_id,
+                            recipient_peer_id=remote_peer,
                             capabilities=sorted(set([MESSAGE_CAPABILITY, *admission_capabilities])),
                         )
                         response = {
@@ -654,6 +656,7 @@ class IrohPeerListener:
                         or remote_offer is None or own_offer is None
                     ):
                         raise ValueError("SOVEREIGN_ADMISSION_STATE_MISSING")
+                    remote_peer = remote_identity["node_id"]
                     remote_acceptance = request.get("acceptance")
                     _assert_identity(own_offer, local_peer, _public_hex(self.signing_key))
                     if (
@@ -663,7 +666,7 @@ class IrohPeerListener:
                         raise ValueError("SOVEREIGN_ACCEPTANCE_TRANSPORT_KEY_MISMATCH")
                     verify_bilateral_consent(
                         own_offer, remote_acceptance,
-                        initiator_peer_id=local_peer, responder_peer_id=remote_id,
+                        initiator_peer_id=local_peer, responder_peer_id=remote_peer,
                     )
                     acceptance = create_consent_acceptance(
                         self.signing_key,
@@ -677,16 +680,16 @@ class IrohPeerListener:
                     )
                     self.ledger.admit(
                         own_offer, remote_acceptance,
-                        local_peer_id=local_peer, remote_peer_id=remote_id,
+                        local_peer_id=local_peer, remote_peer_id=remote_peer,
                     )
                     self.ledger.admit_remote_offer(
                         remote_offer, acceptance,
-                        local_peer_id=local_peer, remote_peer_id=remote_id,
+                        local_peer_id=local_peer, remote_peer_id=remote_peer,
                     )
                     body = {
                         "type": "sovereign.admission.receipt",
                         "local_peer_id": local_peer,
-                        "remote_peer_id": remote_id,
+                        "remote_peer_id": remote_peer,
                         "status": "ADMITTED_SCOPED",
                         "timestamp": int(time.time()),
                         "nonce": secrets.token_hex(32),
@@ -703,7 +706,7 @@ class IrohPeerListener:
                     message_document = request.get("message")
                     if (
                         not isinstance(message_document, dict)
-                        or message_document.get("sender_peer_id") != remote_id
+                        or message_document.get("sender_peer_id") != remote_identity["node_id"]
                         or message_document.get("sender_public_key") != remote_identity["public_key"]
                     ):
                         raise ValueError("SOVEREIGN_MESSAGE_TRANSPORT_BINDING_INVALID")
@@ -790,8 +793,12 @@ async def send_iroh_signed_application_message(
             capability=capability,
             payload=payload,
         )
-        result["local_peer_id"] = channel.local_peer_id
-        result["remote_peer_id"] = channel.remote_peer_id
+        from omega.libp2p_federation import _node_identity
+
+        result["local_peer_id"] = _node_identity(adapter.signing_key)[0]
+        result["remote_peer_id"] = remote_identity["node_id"]
+        result["local_endpoint_id"] = channel.local_peer_id
+        result["remote_endpoint_id"] = channel.remote_peer_id
         result["admission_status"] = "ADMITTED_SCOPED"
         result["membership_tier"] = (
             "SCOPED" if set(capabilities or []) - {"federation.message"} else "BASIC"
