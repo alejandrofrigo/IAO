@@ -50,3 +50,11 @@ This binary is an opt-in service component. CI builds it but does not deploy it,
 open a firewall, or prove public reachability. Do not count a host as an
 available index server until an external machine has verified its UDP service
 and observed its Mainline announcement.
+
+## Native build targets
+
+The workflow builds separate binaries for Linux x86_64, Linux ARM64, macOS
+ARM64 and Windows x86_64. These are build artifacts, not hosted deployments;
+each operator runs the binary on an independently controlled machine and
+configures its own UDP reachability and bootstrap peers. The service remains
+a Rust 1.91 sidecar and does not raise the shared mobile edge-core MSRV (1.83).
