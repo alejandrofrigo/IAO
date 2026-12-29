@@ -230,3 +230,13 @@ def test_browser_transport_emits_ice_failure_diagnostics_without_ip_addresses():
     assert 'state: "ICE_CANDIDATE_GATHERED"' in source
     assert "candidateType: event.candidate.type" in source
     assert "event.candidate.address" not in source
+
+
+def test_membership_replication_requires_a_signed_verified_remote_ack():
+    source = (ROOT / "web/hostless-federation.js").read_text(encoding="utf-8")
+    chat = (ROOT / "web/iaogpt-gpt.js").read_text(encoding="utf-8")
+    assert "membershipVerified = stored.pinned === true" in source
+    assert "membershipEventHash, membershipVerified" in source
+    assert 'state: "P2P_MESSAGE_ACKNOWLEDGED"' in source
+    assert 'event.membershipVerified === true' in chat
+    assert 'replicationStatus: accepted ? "ACKNOWLEDGED" : "REJECTED"' in chat
