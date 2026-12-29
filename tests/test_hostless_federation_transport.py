@@ -189,3 +189,18 @@ def test_public_cross_runner_nostr_e2e_verifies_membership_replication():
     assert "membership_event_hash_mismatch" in verifier
     assert "membership_record_not_verified_and_persisted" in verifier
     assert "replicatedSignedMembershipLedger:true" in verifier
+
+def test_authenticated_binary_transport_and_cross_runner_artifact_verification_contract():
+    transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    transfer = (ROOT / "web" / "p2p-artifact-transfer.js").read_text(encoding="utf-8")
+    peer = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
+    verifier = (ROOT / "tests" / "verify-browser-nostr-artifacts.mjs").read_text(encoding="utf-8")
+    assert "async sendBinary(peerId, requestId, index, chunk)" in transport
+    assert "async receiveBinary(peerId, channel, raw)" in transport
+    assert "MAX_BINARY_CHUNK_BYTES = 48 * 1024" in transport
+    assert "IAOGPT_P2P_ARTIFACT_REQUEST_V1" in transfer
+    assert "IAOGPT_P2P_ARTIFACT_WINDOW_ACK_V1" in transfer
+    assert "await this.transport.sendBinary(offer.peerId, offer.requestId, totalChunks, chunk)" in transfer
+    assert "p2pArtifactTransferVerified" in peer
+    assert "P2P_ARTIFACT_CONTENT_VERIFICATION_FAILED" in peer
+    assert "p2p_artifact_content_mismatch" in verifier
