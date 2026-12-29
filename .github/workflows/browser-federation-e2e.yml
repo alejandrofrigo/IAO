@@ -1,5 +1,9 @@
 name: IAOGPT browser federation A-B E2E
 
+concurrency:
+  group: iaogpt-browser-federation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref_name != 'main' }}
+
 on:
   push:
     branches:
