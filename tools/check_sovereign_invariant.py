@@ -18,6 +18,22 @@ NETWORK_DISCOVERY_CONFIG = ROOT / "config/network-discovery.json"
 EDGE_CARGO = ROOT / "mobile/rust/edge-core/Cargo.toml"
 EDGE_HOST = ROOT / "mobile/rust/edge-core/src/host.rs"
 P2P_NODE = ROOT / "tools/iao_libp2p_federation_node.py"
+REMOVED_CENTRAL_PATHS = (
+    ".github/workflows/github-node-manifest.yml",
+    ".github/workflows/github-knowledge-service.yml",
+    ".github/workflows/iaogpt-discovery-federation-handoff.yml",
+    ".github/workflows/deploy-cloud-run.yml",
+    "web/iaogpt-node.json",
+    "web/federation/tor-directory.json",
+    "docs/federation/tor-directory.json",
+    "docs/GITHUB_NODE_BOOTSTRAP.md",
+    "tools/github_knowledge_service.py",
+    "scripts/ingest_p2p_discovery_evidence.py",
+    "scripts/build_federation_improvement_proposal.py",
+    "vercel.json",
+    "render.production.yaml",
+    "fly.toml",
+)
 
 FIVE_CRITERIA = (
     "IAOGPT_CRITERION_DECENTRALIZED",
@@ -168,6 +184,9 @@ def main() -> int:
             if marker not in host_source:
                 errors.append(f"NATIVE_RUST_GOSSIPSUB_FEATURE_MISSING:{marker}")
 
+    for relative in REMOVED_CENTRAL_PATHS:
+        if (ROOT / relative).exists():
+            errors.append(f"REMOVED_CENTRAL_PATH_REINTRODUCED:{relative}")
     if "supported mobile participation path remains Android" in policy:
         errors.append("ANDROID_MUST_NOT_BE_A_MANDATORY_ENDPOINT_CLASS")
     if "Linux servers, Linux hosts or Linux nodes" not in policy:
