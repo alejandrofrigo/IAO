@@ -384,7 +384,7 @@ async function loadFederationBootstrap(){
             /^[a-f0-9]{64}$/.test(manifest.source?.reportSha256||"");
           for(const candidate of manifest.candidates.filter(validCandidate)){
             if(browserProof&&candidate.verificationStatus==="VERIFIED"&&
-                candidate.relayServiceSupported===true&&candidate.relayReservationEstablished===true){
+                candidate.relayServiceSupported===true&&candidate.relayReservationEstablished===true&&candidate.webrtcRelayAddressAvailable===true){
               verifiedCandidates.push({...candidate,verificationStatus:"VERIFIED"});
             }else{
               unverifiedCandidates.push({...candidate,verificationStatus:"UNVERIFIED_SEED",source:candidate.source||"stale-or-unverified-bootstrap"});
