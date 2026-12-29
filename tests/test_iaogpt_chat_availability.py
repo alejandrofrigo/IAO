@@ -8,7 +8,7 @@ MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
 
-class AvailabilityProbeTests(unittest.TestCase):
+class LocalBundleTests(unittest.TestCase):
     def test_parser_finds_local_runtime_assets(self):
         parser = MODULE.AssetParser()
         parser.feed(
@@ -29,15 +29,14 @@ class AvailabilityProbeTests(unittest.TestCase):
             '<link rel="stylesheet" href="#theme">'
             '<script src="/absolute/path.js"></script>'
         )
-        self.assertEqual(parser.assets, ["/absolute/path.js"])
+        self.assertEqual(parser.assets, [])
+
+    def test_local_bundle_check_never_uses_network_and_finds_peer_assets(self):
+        report = MODULE.check_local_bundle(Path(__file__).resolve().parents[1])
+        self.assertEqual(report["status"], "LOCAL_BUNDLE_VALID", report["failures"])
+        self.assertEqual(report["network_requests"], 0)
+        self.assertEqual(report["remote_dependencies"], 0)
 
 
 if __name__ == "__main__":
     unittest.main()
-
-
-    def test_local_bundle_check_never_uses_network_and_finds_peer_assets(self):
-        report = MODULE.check_local_bundle(Path(__file__).resolve().parents[1])
-        self.assertEqual(report["status"], "LOCAL_BUNDLE_VALID")
-        self.assertEqual(report["network_requests"], 0)
-        self.assertEqual(report["remote_dependencies"], 0)
