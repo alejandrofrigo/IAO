@@ -45,6 +45,12 @@ The Python package version is pinned in `pyproject.toml`. Its transport options 
 
 The live peer runtime enforces a local degree ceiling of 32, reduced to the peer's local resource capacity where that is lower. Startup reconnection, local-link discovery, explicit invitations and DHT candidate dialing all consult the same connection inventory before opening a new connection. If the runtime cannot inspect that inventory, it opens no additional discovery dials. This prevents one node from accumulating unbounded direct neighbors; it does **not** prove global vertex-disjoint routes. Such route-independence remains a separate evidence gate and must not be reported as verified from local degree alone.
 
+## Native WebRTC Direct transport implementation
+
+The Rust edge core now includes the libp2p WebRTC Direct transport alongside TCP and QUIC. Standalone `server-node` peers bind a UDP WebRTC Direct listener; the DTLS certificate is persisted under the peer's federation state directory with owner-only file permissions on Unix, so its advertised certificate hash remains stable across restarts. The listener's multiaddress is included in the runtime's listen-address inventory. A regression test verifies certificate persistence.
+
+This transport addition is not yet proof of public reachability: wildcard bind addresses must be replaced with externally verified addresses before publication, and AutoNAT/peer reachability evidence must bind the advertised address to the authenticated PeerID. The transport must not be counted as a successful browser connection until cross-runtime browser↔native message, consent, reconnect and source-loss tests pass.
+
 ## Browser-to-native P2P transport
 
 The browser's current first-contact path is a self-certifying invitation containing the canonical libp2p Ed25519 PeerID and public key, followed by direct WebRTC offer/answer exchange over a channel chosen by the two operators. It does not publish a hosted URL or contact a central signaling directory.
