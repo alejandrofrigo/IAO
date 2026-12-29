@@ -58,4 +58,4 @@ def test_replica_peer_rejects_forged_cid_and_non_durable_claim(tmp_path, monkeyp
         "block": {"cid": "sha256:" + hashlib.sha256(raw).hexdigest(), "bytes": encoded},
         "retentionUntil": lease, "durable": False,
     })
-    assert denied.status_code == 422
+    assert denied.status_code == 400
