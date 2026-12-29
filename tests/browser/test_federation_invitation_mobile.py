@@ -313,7 +313,7 @@ def test_mobile_new_chat_signs_limited_basic_consent_and_starts_onboarding(web_o
         assert consent["body"]["trigger"] == "NEW_CHAT_CLICK", stored
         assert consent["body"]["capabilities"] == ["federation.message"], stored
         assert "remote.task.execute" in consent["body"]["deniedCapabilities"], stored
-        assert state and state["trigger"] == "NEW_CHAT_CLICK", stored
+        assert state and state["trigger"] == "NEW_CHAT_CLICK", {**stored, "status": page.locator("#status").inner_text(), "federationStatus": page.locator("#federation-status").inner_text()}
         assert state["peerId"] == identity["peerId"], stored
         browser.close()
 
