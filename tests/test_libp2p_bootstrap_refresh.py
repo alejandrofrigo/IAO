@@ -10,7 +10,7 @@ def test_refresh_requires_a_live_circuit_relay_reservation_and_peer_identity():
     summary = {
         "result": "PASS",
         "relayReservationEstablished": True,
-        "webrtcListenerAvailable": True,
+        "webrtcRelayAddressAvailable": True,
         "relayFallbackAvailable": True,
         "observedAt": now.isoformat(),
         "results": [{
@@ -53,7 +53,7 @@ def test_refresh_accepts_ca_signed_dns_webtransport_relay_without_certhash():
     summary = {
         "result": "PASS",
         "relayReservationEstablished": True,
-        "webrtcListenerAvailable": True,
+        "webrtcRelayAddressAvailable": True,
         "relayFallbackAvailable": True,
         "results": [{
             "peerId": peer_id,
@@ -76,7 +76,7 @@ def test_refresh_rejects_relay_reservation_without_browser_webrtc_listener():
     summary = {
         "result": "PASS",
         "relayReservationEstablished": True,
-        "webrtcListenerAvailable": False,
+        "webrtcRelayAddressAvailable": False,
         "relayFallbackAvailable": False,
         "results": [{
             "peerId": "peer",
