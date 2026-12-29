@@ -105,7 +105,7 @@ The following repository components are identified as legacy or non-sovereign un
 - `vercel.json`, `render.production.yaml`, and `.github/workflows/deploy-cloud-run.yml`: hosted deployment recipes are not federation runtime and must not be required for peer operation.
 - `omega/federation_candidate_registry.py` and `omega/federation_participant_registry.py`: process-local registries are caches/test helpers only; they are not global membership truth.
 
-These paths MUST NOT be imported by or invoked from the sovereign peer runtime as an authority or fallback. Their existence in the repository is historical compatibility debt, not evidence of central federation operation. Removal or isolation must be incremental, with caller analysis and tests, and must not stop existing unrelated evidence cycles.
+These paths MUST NOT be imported by or invoked from the sovereign peer runtime as an authority or fallback. Any remaining disabled compatibility facade is historical compatibility debt, not an operating federation component. No GitHub, HTTPS or onion HTTP directory may be enabled as a discovery fallback. Removal or isolation must be incremental, with caller analysis and tests, and must not stop existing unrelated evidence cycles.
 
 ### Permanent regression gate
 
@@ -115,7 +115,9 @@ Every future change touching federation or runtime startup MUST verify:
 3. discovery results remain candidates until authenticated bilateral admission and scoped consent;
 4. routing and replicated state survive loss of any one peer and every optional bootstrap/hosted service;
 5. external replicas and recovery are counted only across independent failure domains;
-6. all legacy paths above remain excluded until replaced by peer-to-peer implementations.
+6. all legacy paths above remain excluded until replaced by peer-to-peer implementations;
+7. the Rust edge Swarm retains signed GossipSub peer announcements, origin/PeerID binding, bounded expiry, and public-address validation;
+8. GitHub and HTTP directory adapters remain non-networking and cannot inject candidate records.
 
 A static test or green CI result is only a regression check. It does not prove live decentralized operation. The runtime must separately produce signed peer evidence.
 
