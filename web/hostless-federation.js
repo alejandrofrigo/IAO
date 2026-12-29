@@ -39,7 +39,7 @@
     for (const chunk of chunks) {
       if (!stream.send(chunk)) await withTimeout(stream.onDrain(), timeoutMs, code);
     }
-    stream.closeWrite();
+    stream.close();
   };
 
   class HostlessFederation {
@@ -436,7 +436,7 @@
           return result;
         })(), 15000, "LIBP2P_INBOUND_BINARY_STREAM_TIMEOUT");
         await this.receiveBinary(peerId, null, bytes.buffer, "libp2p-circuit-relay-v2");
-        stream.closeWrite();
+        stream.close();
       });
       await node.start();
       this.libp2pNode = node;
