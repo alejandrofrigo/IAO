@@ -547,7 +547,7 @@
       return crypto.subtle.verify("Ed25519", key, b64ToBytes(record.signature), encoder.encode(stableCanonical(body)));
     }
 
-    async verifyMembershipPayload(payload) {
+    async verifyMembershipPayload(payload, priorRows = null) {
       try {
         const body = payload?.body;
         if (payload?.schema !== "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1" ||
@@ -569,8 +569,8 @@
           body, signature: payload.signature, publicKey: payload.publicKey
         })));
         if (expectedHash !== payload.eventHash) return false;
-        const priorRows = await this.allReceived();
-        for (const row of priorRows) {
+        const existingRows = Array.isArray(priorRows) ? priorRows : await this.allReceived();
+        for (const row of existingRows) {
           if (!row.pinned) continue;
           let priorPayload;
           try { priorPayload = JSON.parse(row.body.payload); } catch { continue; }
