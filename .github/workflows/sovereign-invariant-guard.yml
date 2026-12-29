@@ -10,6 +10,7 @@ on:
       - "tests/test_sovereign_legacy_registry_isolation.py"
       - "omega/federation_registry_api.py"
       - "omega/federation_discovery_engine.py"
+      - "omega/central_coordinator.py"
       - ".github/workflows/sovereign-invariant-guard.yml"
   push:
     branches: [main]
