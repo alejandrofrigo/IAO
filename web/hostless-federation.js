@@ -967,7 +967,13 @@
       for (const socket of this.sockets) socket.close();
       this.nostrSignaling?.close();
       this.nostrSignaling = null;
+      this.nostrDiscoveredPeers.clear();
+      this.nostrHelloSent.clear();
+      this.pendingNostrMessages.clear();
+      this.authenticatedPeers.clear();
+      this.localHandshakes.clear();
       for (const pc of this.peers.values()) pc.close();
+      this.peers.clear();
       if (this.db) { this.db.close(); this.db = null; }
       this.onStatus({ state: "STOPPED" });
     }
