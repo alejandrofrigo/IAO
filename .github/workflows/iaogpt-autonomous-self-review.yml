@@ -194,6 +194,8 @@ jobs:
                   "cacheVerifiedArtifact",
                   "P2P_MESSAGE_ACKNOWLEDGED",
                   "replicationStatus",
+                  "libp2p-relay-seeds.json",
+                  "UNVERIFIED_SEED",
               ),
               "web/p2p-artifact-transfer.js": (
                   "requestArtifact",
