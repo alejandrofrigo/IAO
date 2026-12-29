@@ -483,6 +483,7 @@ mod tests {
         let node_a = spawn_test_node(&state_root.join("a"), SecretKey::generate()).await?;
         let secret_b = SecretKey::generate();
         let node_b = spawn_test_node(&state_root.join("b"), secret_b.clone()).await?;
+        println!("loopback-test: both endpoints started");
 
         let source_doc = node_a.docs.create().await?;
         let author = node_a.docs.author_default().await?;
@@ -492,7 +493,8 @@ mod tests {
         let ticket = source_doc
             .share(ShareMode::Read, AddrInfoOptions::Addresses)
             .await?;
-        let replica = node_b.docs.import(ticket).await?;
+        let replica = timeout(Duration::from_secs(5), node_b.docs.import(ticket)).await??;
+        println!("loopback-test: read-only ticket imported");
 
         let (replicated_entry, replicated_bytes) = timeout(Duration::from_secs(20), async {
             loop {
@@ -508,7 +510,8 @@ mod tests {
         .await??;
         assert_eq!(replicated_entry.content_hash(), expected_hash);
         assert_eq!(replicated_bytes.as_ref(), payload);
-        replica.leave().await?;
+        println!("loopback-test: entry and blob synchronized");
+        timeout(Duration::from_secs(5), replica.leave()).await??;
 
         let namespace = replica.id();
         let TestNode {
@@ -518,7 +521,7 @@ mod tests {
             blobs: old_blobs,
             gossip: old_gossip,
         } = node_b;
-        old_router.shutdown().await?;
+        timeout(Duration::from_secs(5), old_router.shutdown()).await??;
         drop(replica);
         drop(old_docs);
         drop(old_blobs);
@@ -541,7 +544,7 @@ mod tests {
         assert_eq!(persisted_entry.content_hash(), expected_hash);
         let persisted_bytes = restarted.blobs.get_bytes(expected_hash).await?;
         assert_eq!(persisted_bytes.as_ref(), payload);
-        reopened.leave().await?;
+        timeout(Duration::from_secs(5), reopened.leave()).await??;
 
         let TestNode {
             endpoint: restarted_endpoint,
@@ -550,7 +553,7 @@ mod tests {
             blobs: restarted_blobs,
             gossip: restarted_gossip,
         } = restarted;
-        restarted_router.shutdown().await?;
+        timeout(Duration::from_secs(5), restarted_router.shutdown()).await??;
         drop(reopened);
         drop(restarted_docs);
         drop(restarted_blobs);
@@ -565,7 +568,7 @@ mod tests {
             blobs: source_blobs,
             gossip: source_gossip,
         } = node_a;
-        source_router.shutdown().await?;
+        timeout(Duration::from_secs(5), source_router.shutdown()).await??;
         drop(source_docs);
         drop(source_blobs);
         drop(source_gossip);
