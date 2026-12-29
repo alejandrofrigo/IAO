@@ -1,8 +1,8 @@
-"""Voluntary, auditable cooperation primitives for IAOGPT.
+"""Voluntary, auditable P2P cooperation primitives for IAOGPT.
 
-This module is a local protocol/state-machine implementation. It does not
-discover remote models, send network requests, or prove a participant's model
-identity. A transport adapter must deliver invitations and tasks explicitly.
+This module stores local state only. Participants are identified by a PeerID-
+bound multiaddress; HTTP(S) service endpoints and hosted registries are not
+accepted. A peer transport adapter delivers invitations and tasks.
 """
 from __future__ import annotations
 
@@ -122,8 +122,14 @@ class DecentralizedCooperation:
                  capabilities: Iterable[str]) -> dict[str, str]:
         if not participant_id or len(participant_id) > 200:
             raise ValueError("INVALID_PARTICIPANT_ID")
-        if not endpoint.startswith(("https://", "http://")) or len(endpoint) > 2048:
-            raise ValueError("INVALID_PARTICIPANT_ENDPOINT")
+        if (
+            not endpoint.startswith("/")
+            or "/p2p/" not in endpoint
+            or endpoint.rsplit("/p2p/", 1)[-1] != participant_id
+            or len(endpoint) > 2048
+            or any(ord(char) <= 32 or ord(char) >= 127 for char in endpoint)
+        ):
+            raise ValueError("INVALID_P2P_PEER_MULTIADDR")
         caps = sorted(set(capabilities))
         if not caps or any(not c or len(c) > 100 for c in caps):
             raise ValueError("INVALID_CAPABILITIES")
