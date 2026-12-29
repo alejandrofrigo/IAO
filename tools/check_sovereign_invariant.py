@@ -307,8 +307,11 @@ def main() -> int:
                 errors.append(f"CENTRAL_STATIC_CLIENT_DEPENDENCY_REINTRODUCED:{path.relative_to(ROOT)}:{marker}")
     if PAGES_WORKFLOW.is_file():
         pages_source = PAGES_WORKFLOW.read_text(encoding="utf-8")
-        if "cp -a web/. _site/" not in pages_source or "actions/deploy-pages@v4" not in pages_source:
-            errors.append("PAGES_MUST_BE_STATIC_CLIENT_MIRROR_ONLY")
+        if "Validate peer-hosted browser client (CI only)" not in pages_source:
+            errors.append("PEER_HOSTED_CLIENT_VALIDATION_WORKFLOW_MISSING")
+        for marker in ("actions/deploy-pages", "actions/upload-pages-artifact", "pages: write"):
+            if marker in pages_source:
+                errors.append(f"GITHUB_PAGES_DEPLOYMENT_FORBIDDEN:{marker}")
     if not API_MAIN.is_file():
         errors.append("PEER_LOCAL_API_RUNTIME_MISSING")
     else:
@@ -500,7 +503,7 @@ def main() -> int:
         return 1
 
     print("SOVEREIGN_INVARIANT_GUARD=PASS")
-    print("Scope: five permanent criteria, ADR-024, decentralized-only federation contract, and libp2p-only recurring replica audit baseline.")
+    print("Scope: five permanent criteria, ADR-024, decentralized-only federation contract, and P2P-only runtime, no central discovery, and peer-hosted client baseline.")
     print("Boundary: this static guard does not prove live peers, replication, or mesh autonomy.")
     return 0
 
