@@ -102,7 +102,10 @@ mod tests {
         })
         .await
         .expect("Mainline address-index announcement lookup timed out");
-        assert!(found, "local Mainline testnet did not return the address-index service");
+        assert!(
+            found,
+            "local Mainline testnet did not return the address-index service"
+        );
     }
 
     #[test]
