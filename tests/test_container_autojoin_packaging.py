@@ -5,18 +5,20 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_api_container_includes_tools_package_required_by_federation_autojoin():
+def test_api_container_includes_the_native_peer_runtime_tools():
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "COPY tools ./tools" in dockerfile
-    assert (ROOT / "tools" / "iao_federation_agent.py").is_file()
+    assert (ROOT / "tools" / "iao_libp2p_federation_node.py").is_file()
+    assert "LEGACY_HTTPS_FEDERATION_AGENT_DISABLED_P2P_ONLY" in (ROOT / "tools" / "iao_federation_agent.py").read_text(encoding="utf-8")
 
 
-def test_container_qualification_requires_federation_autojoin_cycle():
+def test_container_qualification_prohibits_legacy_central_discovery_workers():
     workflow = (ROOT / ".github" / "workflows" / "container-build.yml").read_text(
         encoding="utf-8"
     )
-    assert "IAO_FEDERATION_AUTOJOIN_ERROR" in workflow
-    assert "IAO_FEDERATION_AUTOJOIN " in workflow
+    assert "legacy_central_discovery_workers=DISABLED" in workflow
+    assert "IAO_FEDERATION_AUTOJOIN_ERROR" not in workflow
+    assert "IAO_FEDERATION_AUTOJOIN " not in workflow
 
 
 def test_self_review_explicitly_checks_container_build_and_dockerfile():
