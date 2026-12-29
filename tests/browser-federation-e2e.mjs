@@ -163,7 +163,7 @@ try {
       throw new Error("BILATERAL_MEMBERSHIP_PROOF_UNAVAILABLE");
     }
     const publicBytes = new Uint8Array(await crypto.subtle.exportKey("raw", window.__identity.publicKey));
-    const b64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
+    const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/g,"");
     const body = {
       schema: "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_BODY_V1",
       eventId: crypto.randomUUID(),
