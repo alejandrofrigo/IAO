@@ -10,6 +10,8 @@ def test_refresh_requires_a_live_circuit_relay_reservation_and_peer_identity():
     summary = {
         "result": "PASS",
         "relayReservationEstablished": True,
+        "webrtcListenerAvailable": True,
+        "relayFallbackAvailable": True,
         "observedAt": now.isoformat(),
         "results": [{
             "peerId": "12D3KooWTestPeer",
@@ -51,6 +53,8 @@ def test_refresh_accepts_ca_signed_dns_webtransport_relay_without_certhash():
     summary = {
         "result": "PASS",
         "relayReservationEstablished": True,
+        "webrtcListenerAvailable": True,
+        "relayFallbackAvailable": True,
         "results": [{
             "peerId": peer_id,
             "actualPeerId": peer_id,
@@ -66,3 +70,22 @@ def test_refresh_accepts_ca_signed_dns_webtransport_relay_without_certhash():
     assert candidate["transport"] == "webtransport"
     assert candidate["verificationStatus"] == "VERIFIED"
     assert candidate["source"] == "minip2p-public-relay"
+
+
+def test_refresh_rejects_relay_reservation_without_browser_webrtc_listener():
+    summary = {
+        "result": "PASS",
+        "relayReservationEstablished": True,
+        "webrtcListenerAvailable": False,
+        "relayFallbackAvailable": False,
+        "results": [{
+            "peerId": "peer",
+            "actualPeerId": "peer",
+            "multiaddr": "/dns/relay.example/udp/4002/quic-v1/webtransport/p2p/peer",
+            "status": "PASS",
+            "relayServiceSupported": True,
+            "relayReservationEstablished": True,
+        }],
+    }
+    with pytest.raises(ValueError, match="LIBP2P_WEBRTC_RELAY_FALLBACK_NOT_PROVEN"):
+        build_manifest(summary, b"relay-only", "789", "ghi789")
