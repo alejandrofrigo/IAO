@@ -35,7 +35,7 @@ jobs:
         with:
           node-version: "22"
       - name: Install browser test dependencies
-        run: npm install --no-save playwright ws
+        run: npm install --no-save playwright@1.66.1 ws@8.23.4
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Create ephemeral test TLS certificate
@@ -75,7 +75,7 @@ jobs:
       - name: Install Nostr and browser dependencies
         run: npx jsr add @nostr/tools@2.27.0
       - name: Install pinned libp2p browser transports
-        run: npm install --no-save playwright esbuild@0.28.2 libp2p@3.6.2 @libp2p/websockets@10.1.31 @libp2p/webtransport@6.0.53 @libp2p/circuit-relay-v2@4.2.22 @libp2p/webrtc@8.0.5 @libp2p/identify@4.1.22 @libp2p/noise@17.0.16 @libp2p/yamux@8.0.16 @multiformats/multiaddr@13.0.3
+        run: npm install --no-save playwright@1.66.1 ws@8.23.4 esbuild@0.28.2 libp2p@3.6.2 @libp2p/websockets@10.1.31 @libp2p/webtransport@6.0.53 @libp2p/circuit-relay-v2@4.2.22 @libp2p/webrtc@8.0.5 @libp2p/identify@4.1.22 @libp2p/noise@17.0.16 @libp2p/yamux@8.0.16 @multiformats/multiaddr@13.0.3
       - name: Build browser networking bundles
         run: |
           npx esbuild web/nostr-tools-entry.mjs --bundle --format=iife --target=es2022 --outfile=web/nostr-tools.bundle.js
