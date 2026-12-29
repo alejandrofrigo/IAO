@@ -159,6 +159,14 @@ def main() -> int:
             if marker in source:
                 errors.append(f"EXTERNAL_DISCOVERY_PATH_REINTRODUCED:{path.relative_to(ROOT)}:{marker}")
 
+    if not P2P_NODE.is_file():
+        errors.append("P2P_NODE_RUNTIME_MISSING")
+    else:
+        node_source = P2P_NODE.read_text(encoding="utf-8")
+        if '"independence_group": admission["public_key"]' in node_source:
+            errors.append("PEER_KEY_MUST_NOT_PROVE_INDEPENDENT_FAILURE_DOMAIN")
+        if '"independent_failure_domains_verified": 0' not in node_source:
+            errors.append("UNPROVEN_FAILURE_DOMAINS_MUST_NOT_BE_COUNTED")
     if not NETWORK_DISCOVERY_CONFIG.is_file():
         errors.append("P2P_DISCOVERY_CONFIG_MISSING")
     else:
