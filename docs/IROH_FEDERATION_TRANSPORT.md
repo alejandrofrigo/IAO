@@ -1,0 +1,119 @@
+# Iroh transport for IAOGPT federation
+
+## Purpose
+
+Iroh is an additional native transport for the existing universal peer adapter
+registry. It does **not** remove the need for remote participants: a remote
+endpoint must run the IAOGPT federation ALPN and return the signed IAOGPT hello
+and capability manifest. Arbitrary public Iroh endpoints are not automatically
+IAOGPT members.
+
+The adapter separates two identities:
+
+- Iroh EndpointId: the transport identity bound to the QUIC connection and
+  endpoint ticket.
+- IAOGPT Ed25519 identity: the signed application identity carried in the
+  federation hello and manifest.
+
+A successful exchange proves transport authentication and protocol
+negotiation only. It does not grant BASIC membership, compute/storage/relay
+permissions, or any other capability. Those remain separate signed,
+bilateral admission and capability-policy steps.
+
+## Supported path
+
+- Native Python runtimes on platforms for which the official Iroh Python wheel
+  is published.
+- Direct QUIC connections when the remote endpoint is reachable.
+- Optional explicitly configured multi-relay fallback.
+- Persistent Iroh endpoint identity stored outside the repository.
+- Existing IAOGPT signed hello, challenge, and capability-manifest format.
+- The existing federation registry, with transport id `iroh`.
+
+The official Python binding exposes Iroh 1.0 endpoints and QUIC streams. The
+higher-level `iroh-docs`, `iroh-blobs`, and `iroh-gossip` protocols are not
+part of the FFI binding currently used here. This adapter therefore does not
+claim Iroh CRDT document replication or durable blob replication; IAOGPT's
+existing signed replication ledger remains responsible for those functions.
+
+## Configuration
+
+Install the optional interoperability dependencies:
+
+```sh
+python -m pip install -e ".[dev,interop]"
+```
+
+Set a unique identity path for each independent runtime. The file is generated
+with mode 0600 where supported and must be backed up securely:
+
+```sh
+IAO_IROH_IDENTITY_PATH=/path/to/this-runtime/iroh-endpoint.key
+```
+
+No managed relay is enabled by default. With no relay URLs, the endpoint uses
+direct connectivity only. To permit independently operated relays, set a JSON
+array of HTTPS relay URLs:
+
+```sh
+IAO_IROH_RELAY_URLS_JSON='["https://relay-a.example/","https://relay-b.example/"]'
+```
+
+Use relays operated by different parties and regions; do not place a single
+relay operator in the trust root. Relays carry encrypted traffic but can still
+observe connection metadata. Relay reachability is not proof of peer identity
+or federation membership.
+
+## Endpoint exchange
+
+Publish the endpoint ticket and EndpointId through an existing authenticated
+discovery channel. A peer descriptor is:
+
+```json
+{
+  "peer_id": "<remote Iroh EndpointId>",
+  "endpoints": [
+    {
+      "transport": "iroh",
+      "address": "<remote EndpointTicket>"
+    }
+  ]
+}
+```
+
+Register the adapter with the same IAOGPT Ed25519 key and capability registry
+used by the federation:
+
+```python
+from omega.iroh_peer_transport import (
+    IrohPeerListener,
+    register_iroh_peer_transport,
+)
+```
+
+The inbound listener must be started by a consenting IAOGPT runtime. A
+transport handshake does not set the BASIC membership flag and does not grant
+application permissions.
+
+## Browser and mobile compatibility
+
+This change does not replace the current browser libp2p/WebRTC path. Iroh's
+browser WebAssembly support is relay-only: browser sandboxes cannot open raw
+UDP sockets and cannot participate in Mainline DHT discovery. Keep browser
+nodes on the existing browser transport until a separate WASM build and
+cross-runtime E2E test proves the Iroh browser path.
+
+The official Iroh language matrix includes Python on common desktop/server
+platforms and Kotlin/JavaScript bindings for Android; the Python binding itself
+is not listed as supported on Android. Mobile integration must use the
+platform-supported binding rather than assuming a Python wheel exists.
+
+## Evidence gates
+
+Before counting an Iroh endpoint as an IAOGPT member, require all existing
+federation gates: distinct independent EndpointIds and IAOGPT Ed25519
+identities, mutual authenticated connections, signed bilateral BASIC consent,
+signed application messages, durable membership replication, durable data
+replication, and recovery after a peer disconnect. A local loopback test is
+transport qualification only and does not establish global deployment or
+permanent availability.
