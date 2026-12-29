@@ -48,6 +48,7 @@ def test_partial_interop_entries_have_code_evidence_but_are_not_full_protocol_cl
         "w3c_did_verifiable_credentials",
         "ucan_capability_delegation",
         "crdt_shared_state",
+        "bft_consensus",
     }
     partial = {
         item["id"] for item in document["technologies"]
@@ -64,3 +65,26 @@ def test_mcp_and_federated_learning_remain_unintegrated_candidates():
     by_id = {item["id"]: item for item in document["technologies"]}
     assert by_id["mcp_tool_interoperability"]["maturity"] == "optional_candidate"
     assert by_id["federated_learning_flower_openfl_hivemind"]["maturity"] == "optional_candidate"
+def test_bft_is_core_but_not_misreported_as_complete():
+    document = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    by_id = {item["id"]: item for item in document["technologies"]}
+    assert by_id["bft_consensus"]["core_required"] is True
+    assert by_id["bft_consensus"]["maturity"] == "partial_in_code"
+    by_id["bft_consensus"]["maturity"] = "implemented_in_code"
+    assert any(
+        error == "REQUIRED_PARTIAL_CORE_MATURITY_MISSTATED:bft_consensus"
+        for error in validate_manifest(document)
+    )
+
+
+def test_independent_failure_domain_attestation_cannot_be_claimed_integrated():
+    document = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    by_id = {item["id"]: item for item in document["technologies"]}
+    assert by_id["independent_failure_domain_attestation"]["core_required"] is True
+    assert by_id["independent_failure_domain_attestation"]["maturity"] == "not_integrated"
+    by_id["independent_failure_domain_attestation"]["maturity"] = "implemented_in_code"
+    assert any(
+        error == "REQUIRED_NOT_INTEGRATED_CORE_MATURITY_MISSTATED:independent_failure_domain_attestation"
+        for error in validate_manifest(document)
+    )
+
