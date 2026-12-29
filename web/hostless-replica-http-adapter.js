@@ -1,22 +1,13 @@
-/* Content-addressed HTTPS adapter for independently operated IAOGPT peers.
- * The remote peer is untrusted until its Ed25519 receipt and content hash verify.
- * CID format for this adapter: sha256:<lowercase-hex-digest>.
+/* Client for the independently operated SQLite-WAL IAOGPT replica peer.
+ * Wire format matches omega.replica_server and hostless-replicated-store.js.
  */
 (() => {
   "use strict";
-  const enc = new TextEncoder();
-  const decode64 = value => {
-    const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
-    return Uint8Array.from(atob(normalized + "=".repeat((4 - normalized.length % 4) % 4)), c => c.charCodeAt(0));
-  };
-  const encode64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
-    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-  const canonical = value => Array.isArray(value) ? "[" + value.map(canonical).join(",") + "]" :
-    value && typeof value === "object" ? "{" + Object.keys(value).sort().map(k => JSON.stringify(k) + ":" + canonical(value[k])).join(",") + "}" :
-    JSON.stringify(value);
+  const encoder = new TextEncoder();
+  const decode64 = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+  const encode64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
   const hex = bytes => [...new Uint8Array(bytes)].map(x => x.toString(16).padStart(2, "0")).join("");
   const digest = async bytes => crypto.subtle.digest("SHA-256", bytes);
-  const blockBytes = block => decode64(block.bytes);
 
   class HttpReplicaAdapter {
     constructor({ endpoint, peerId, fetchImpl = fetch }) {
@@ -34,24 +25,34 @@
       if (!block || typeof block.bytes !== "string" || typeof block.cid !== "string" || block.cid !== expectedCid) {
         throw new Error("INVALID_REPLICA_BLOCK");
       }
-      const actual = "sha256:" + hex(await digest(blockBytes(block)));
+      const actual = encode64(await digest(decode64(block.bytes)));
       if (actual !== block.cid) throw new Error("REPLICA_BLOCK_CONTENT_HASH_MISMATCH");
       return true;
     }
 
     async verifyReceipt(receipt, { cid, retentionUntil } = {}) {
-      const body = receipt?.body;
-      if (receipt?.schema !== "IAOGPT_REPLICA_RECEIPT_V1" || !body ||
-          body.peerId !== this.peerId || body.cid !== cid || body.durable !== true ||
-          !Number.isSafeInteger(body.storedAt) || !Number.isSafeInteger(body.retentionUntil) ||
-          body.retentionUntil < (retentionUntil || 0) || typeof receipt.signature !== "string" ||
-          typeof receipt.publicKey !== "string") throw new Error("REPLICA_RECEIPT_CLAIM_INVALID");
+      if (!receipt || receipt.cid !== cid || receipt.peerId !== this.peerId ||
+          receipt.durable !== true || !Number.isSafeInteger(receipt.storedAt) ||
+          !Number.isSafeInteger(receipt.retentionUntil) ||
+          receipt.retentionUntil < (retentionUntil || 0) ||
+          typeof receipt.publicKey !== "string" || typeof receipt.signature !== "string") {
+        throw new Error("REPLICA_RECEIPT_CLAIM_INVALID");
+      }
       const rawKey = decode64(receipt.publicKey);
-      const keyId = encode64(await digest(rawKey));
-      if (keyId !== this.peerId) throw new Error("REPLICA_RECEIPT_IDENTITY_MISMATCH");
+      const peerId = encode64(await digest(encoder.encode(receipt.publicKey)));
+      if (peerId !== this.peerId) throw new Error("REPLICA_RECEIPT_IDENTITY_MISMATCH");
       const key = await crypto.subtle.importKey("raw", rawKey, { name: "Ed25519" }, false, ["verify"]);
-      const valid = await crypto.subtle.verify("Ed25519", key, decode64(receipt.signature), enc.encode(canonical(body)));
-      if (!valid) throw new Error("REPLICA_RECEIPT_SIGNATURE_INVALID");
+      const body = {
+        cid: receipt.cid,
+        peerId: receipt.peerId,
+        durable: receipt.durable,
+        retentionUntil: receipt.retentionUntil,
+        storedAt: receipt.storedAt
+      };
+      const canonical = encoder.encode(JSON.stringify(body));
+      if (!await crypto.subtle.verify("Ed25519", key, decode64(receipt.signature), canonical)) {
+        throw new Error("REPLICA_RECEIPT_SIGNATURE_INVALID");
+      }
       return receipt;
     }
 
@@ -73,7 +74,7 @@
     }
 
     async fetchBlock(cid) {
-      if (typeof cid !== "string" || !/^sha256:[a-f0-9]{64}$/.test(cid)) throw new Error("INVALID_BLOCK_CID");
+      if (typeof cid !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(cid)) throw new Error("INVALID_BLOCK_CID");
       const response = await this.fetch(this.endpoint + "/v1/replica/blocks/" + encodeURIComponent(cid), {
         method: "GET",
         credentials: "omit",
