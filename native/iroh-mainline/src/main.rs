@@ -21,7 +21,7 @@ use iroh_mainline_endpoint_discovery::{
 use n0_future::StreamExt;
 use n0_mainline::{Dht, Id};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use zeroize::Zeroize;
 
 const ALPN: &[u8] = b"iaogpt/federation/iroh-mainline/1";
