@@ -379,9 +379,17 @@ def main() -> int:
             errors.append(f"LOCAL_API_MUST_NOT_START_LEGACY_DISCOVERY_WORKERS:{marker}")
     workflow_dir = ROOT / ".github/workflows"
     for workflow_path in workflow_dir.glob("*.yml"):
-        for line in workflow_path.read_text(encoding="utf-8").splitlines():
+        workflow_source = workflow_path.read_text(encoding="utf-8")
+        for line in workflow_source.splitlines():
             if line == "  schedule:":
                 errors.append(f"GITHUB_SCHEDULED_RUNTIME_FORBIDDEN:{workflow_path.name}")
+        if "actions/upload-artifact" in workflow_source:
+            errors.append(f"CENTRAL_GITHUB_ARTIFACT_PUBLICATION_FORBIDDEN:{workflow_path.name}")
+    web_index = (ROOT / "web/index.html").read_text(encoding="utf-8")
+    if "github.io/IAO" in web_index:
+        errors.append("GITHUB_PAGES_CANONICAL_ORIGIN_FORBIDDEN")
+    if (ROOT / "web/sitemap.xml").exists():
+        errors.append("GITHUB_PAGES_SITEMAP_FORBIDDEN")
     pages_workflow = (workflow_dir / "pages.yml").read_text(encoding="utf-8")
     for marker in ("actions/deploy-pages", "actions/upload-pages-artifact", "pages: write", "id-token: write"):
         if marker in pages_workflow:
