@@ -2,7 +2,6 @@
   async function probe(candidates, options = {}) {
     const api = window.IAOGPT_LIBP2P_BROWSER;
     if (!api || typeof api.createNode !== "function") throw new Error("LIBP2P_BROWSER_BUNDLE_NOT_READY");
-    if (typeof window.WebTransport !== "function") throw new Error("WEBTRANSPORT_API_UNAVAILABLE");
     const timeoutMs = Number(options.timeoutMs || 30000);
     const node = await api.createNode();
     const results = [];
@@ -24,18 +23,24 @@
             await new Promise(resolve => setTimeout(resolve, 250));
           }
           let remoteProtocols = [];
-          try {
-            const remoteInfo = await node.peerStore.get(connection.remotePeer);
-            remoteProtocols = Array.from(remoteInfo.protocols || []);
-          } catch {}
-          const relayServiceSupported = remoteProtocols.some(protocol =>
+          const identifyDeadline = Date.now() + 5000;
+          while (Date.now() < identifyDeadline) {
+            try {
+              const remoteInfo = await node.peerStore.get(connection.remotePeer);
+              remoteProtocols = Array.from(remoteInfo.protocols || []);
+              if (remoteProtocols.some(protocol => protocol.includes("/libp2p/circuit/relay/0.2.0/"))) break;
+            } catch {}
+            await new Promise(resolve => setTimeout(resolve, 200));
+          }
+          const relayServiceSupported = relayMultiaddrs.length > 0 || remoteProtocols.some(protocol =>
+            protocol.includes("/libp2p/circuit/relay/0.2.0/hop") ||
             protocol.includes("/libp2p/circuit/relay/0.2.0/stop"));
           const result = {
             peerId: candidate.peerId,
             actualPeerId,
             multiaddr: candidate.multiaddr,
             status: actualPeerId === candidate.peerId ? "PASS" : "PEER_ID_MISMATCH",
-            transport: "webtransport",
+            transport: candidate.transport || (candidate.multiaddr.includes("/tls/ws") ? "websockets" : "webtransport"),
             relayServiceSupported,
             relayMultiaddrs,
             relayReservationEstablished: relayMultiaddrs.length > 0,
@@ -49,15 +54,16 @@
             multiaddr: candidate.multiaddr,
             status: "FAILED",
             error: error?.message || String(error),
-            transport: "webtransport"
+            transport: candidate.transport || (candidate.multiaddr.includes("/tls/ws") ? "websockets" : "webtransport")
           };
         }
       });
       results.push(...await Promise.all(attempts));
       return {
-        schema: "IAOGPT_BROWSER_WEBTRANSPORT_PROBE_V1",
+        schema: "IAOGPT_BROWSER_LIBP2P_RELAY_PROBE_V1",
         result: results.some(item => item.status === "PASS") ? "PASS" : "FAILED",
-        webTransportAvailable: true,
+        webTransportAvailable: typeof window.WebTransport === "function",
+        webSocketsAvailable: typeof window.WebSocket === "function",
         localPeerId: node.peerId.toString(),
         results,
         relayReservationEstablished: results.some(item => item.relayReservationEstablished),
