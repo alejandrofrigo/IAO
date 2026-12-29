@@ -183,6 +183,38 @@ function queueFederationEvidence(event, transport) {
       federationStatus.textContent = sendResult?.delivered > 0
         ? "Federación: handshake BASIC verificado; evento firmado enviado por canal directo, pendiente de acuse de réplica. No se declara persistencia remota."
         : "Federación: handshake BASIC verificado; evento firmado en cola local. No se declara réplica ni membresía acreditada.";
+    } else if (event.state === "P2P_MESSAGE_ACKNOWLEDGED") {
+      const existing = await read("invitation-state") || {};
+      const membershipEvents = (Array.isArray(existing.membershipEvents) ? existing.membershipEvents : []).map(item => {
+        if (item.messageId !== event.id) return item;
+        const accepted = event.membershipVerified === true &&
+          event.membershipEventHash === item.eventHash &&
+          event.peerId === item.body?.peerId;
+        return {
+          ...item,
+          replicationStatus: accepted ? "ACKNOWLEDGED" : "REJECTED",
+          replicated: accepted,
+          replicationReceipt: event.receipt,
+          replicatedAt: accepted ? Date.now() : null
+        };
+      });
+      const matched = membershipEvents.find(item => item.messageId === event.id);
+      if (matched) {
+        const authenticatedPeers = (existing.authenticatedPeers || []).map(peer =>
+          peer.peerId === event.peerId
+            ? { ...peer, replicated: matched.replicated, replicationStatus: matched.replicationStatus }
+            : peer
+        );
+        await write("invitation-state", {
+          ...existing,
+          status: matched.replicated ? "BASIC_PEER_AUTHENTICATED_AND_REPLICATED" : "BASIC_PEER_AUTHENTICATED_REPLICATION_REJECTED",
+          authenticatedPeers,
+          membershipEvents
+        });
+        federationStatus.textContent = matched.replicated
+          ? "Federación: el peer confirmó con acuse firmado que verificó y persistió el evento BASIC."
+          : "Federación: el acuse no confirmó la verificación del evento; réplica no acreditada.";
+      }
     } else if (event.state === "PEER_DISCONNECTED") {
       const existing = await read("invitation-state") || {};
       const peers = (existing.authenticatedPeers || []).map(peer =>
