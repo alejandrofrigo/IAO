@@ -44,6 +44,9 @@ def test_single_chat_uses_local_qwen_model_with_explicit_cpu_wasm_backend():
     assert "max_new_tokens:300" in script
     assert "QWEN_CHAT_TEMPLATE_UNAVAILABLE" in script
     assert "QWEN_CHAT_TEMPLATE_INVALID" in script
+    assert 'formattedPrompt.includes("<|im_start|>system\n")' in script
+    assert 'formattedPrompt.includes("<|im_start|>user\n"+text+"<|im_end|>\n")' in script
+    assert 'formattedPrompt.endsWith("<|im_start|>assistant\n")' in script
     assert "do_sample:true" not in script
     assert "CPU/WASM compatible" in script
     assert "Authorization" not in script
