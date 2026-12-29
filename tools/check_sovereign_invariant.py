@@ -22,6 +22,9 @@ DECOOP = ROOT / "omega/decentralized_cooperation.py"
 MODEL_ADAPTER = ROOT / "omega/adapters/model.py"
 LLM_ROUTER = ROOT / "omega/llm_router.py"
 MODEL_CONFIG = ROOT / "omega/config.py"
+PYPROJECT = ROOT / "pyproject.toml"
+BASE_REQUIREMENTS = ROOT / "requirements.txt"
+TERMUX_REQUIREMENTS = ROOT / "requirements-termux.txt"
 CONSENSUS_GOSSIP = ROOT / "omega/federated_consensus_gossip.py"
 GOSSIP_BUS = ROOT / "omega/federation_gossipsub.py"
 REMOVED_CENTRAL_PATHS = (
@@ -194,6 +197,31 @@ def main() -> int:
         for marker in forbidden:
             if marker in source:
                 errors.append(f"HOSTED_MODEL_PROVIDER_PATH_REINTRODUCED:{path.relative_to(ROOT)}:{marker}")
+    if PYPROJECT.is_file():
+        import tomllib
+        try:
+            project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+            core_dependencies = project.get("project", {}).get("dependencies", [])
+        except (OSError, ValueError, tomllib.TOMLDecodeError):
+            core_dependencies = ["INVALID_MANIFEST"]
+        forbidden_core_packages = ("openai", "anthropic", "google-generativeai", "psycopg", "sqlalchemy", "docker")
+        for dependency in core_dependencies:
+            package = dependency.split(";", 1)[0].split("[", 1)[0].split("=", 1)[0].strip().lower()
+            if package in forbidden_core_packages:
+                errors.append(f"CENTRAL_SERVICE_CORE_DEPENDENCY_FORBIDDEN:{package}")
+    else:
+        errors.append("PYPROJECT_MANIFEST_MISSING")
+    for path, forbidden in (
+        (BASE_REQUIREMENTS, ("openai", "anthropic", "google-generativeai", "psycopg", "docker")),
+        (TERMUX_REQUIREMENTS, ("openai", "anthropic", "google-generativeai", "psycopg", "docker==")),
+    ):
+        if not path.is_file():
+            errors.append(f"DEPENDENCY_MANIFEST_MISSING:{path.relative_to(ROOT)}")
+            continue
+        content = path.read_text(encoding="utf-8").lower()
+        for package in forbidden:
+            if package in content:
+                errors.append(f"CENTRAL_SERVICE_DEPENDENCY_FORBIDDEN:{path.relative_to(ROOT)}:{package}")
     if not MODEL_CONFIG.is_file() or 'allowed_adapters = {"disabled", "ollama"}' not in MODEL_CONFIG.read_text(encoding="utf-8"):
         errors.append("MODEL_CONFIG_MUST_ALLOW_ONLY_LOCAL_OLLAMA")
     if LLM_ROUTER.is_file():
