@@ -510,7 +510,6 @@ mod tests {
         assert_eq!(replicated_bytes.as_ref(), payload);
 
         let namespace = replica.id();
-        node_b.blobs.wait_idle().await?;
         let TestNode {
             endpoint: old_endpoint,
             router: old_router,
