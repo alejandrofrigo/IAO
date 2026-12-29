@@ -239,4 +239,4 @@ def test_membership_replication_requires_a_signed_verified_remote_ack():
     assert "membershipEventHash, membershipVerified" in source
     assert 'state: "P2P_MESSAGE_ACKNOWLEDGED"' in source
     assert 'event.membershipVerified === true' in chat
-    assert 'replicationStatus: accepted ? "ACKNOWLEDGED" : "REJECTED"' in chat
+    assert 'replicationStatus: accepted ? "PEER_STORE_ACKNOWLEDGED" : "REJECTED"' in chat
