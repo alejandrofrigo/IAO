@@ -61,11 +61,20 @@ def test_consensus_gossip_requires_exact_signature_and_vote_phase():
     envelope = _signed_proposal()
     envelope["signature"] = base64.b64encode(b"x" * 64).decode("ascii")
     assert build_consensus_message("proposal", envelope, now=1000) is None
+    key = Ed25519PrivateKey.generate()
     body = {
         "kind": "consensus-vote", "epoch": 2, "peerId": "validator-a",
         "height": 7, "view": 0, "phase": "UNKNOWN", "proposalDigest": "a" * 64,
     }
-    bad_vote = {**envelope, "body": body}
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+    public = key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
+    bad_vote = {
+        "body": body,
+        "publicKey": base64.b64encode(public).decode("ascii"),
+        "signature": base64.b64encode(key.sign(canonical)).decode("ascii"),
+    }
     assert build_consensus_message("vote", bad_vote, now=1000) is None
 
 
