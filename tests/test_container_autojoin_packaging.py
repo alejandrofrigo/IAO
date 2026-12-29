@@ -23,7 +23,8 @@ def test_self_review_explicitly_checks_container_build_and_dockerfile():
     self_review = (
         ROOT / ".github" / "workflows" / "iaogpt-autonomous-self-review.yml"
     ).read_text(encoding="utf-8")
-    assert '".github/workflows/container-build.yml"' in self_review
+    assert 'workflow_review_paths = {path for path in paths if path.startswith(".github/workflows/")}' in self_review
+    assert "for path in sorted(set(paths) & workflow_review_paths)" in self_review
     assert 'infrastructure_review_paths = {"Dockerfile"}' in self_review
     assert "dedicated non-root iao user is required" in self_review
     assert "secret material must not be baked into the image" in self_review
