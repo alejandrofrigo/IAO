@@ -44,6 +44,8 @@ def test_browser_libp2p_runtime_uses_native_webtransport_without_granting_member
     assert "window.IAOGPTBrowserLibp2pProbe" in probe
     test = (ROOT / "tests" / "browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
     assert "applicationMessagesSent:false" in test
+    assert "relaySeedManifest.candidates" in test
+    assert "dhtBootstrapCandidates" in test
     assert ".send(" not in probe
 
 
