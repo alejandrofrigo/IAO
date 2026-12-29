@@ -20,6 +20,6 @@ const createNode = async () => createLibp2p({
 window.IAOGPT_LIBP2P_BROWSER = Object.freeze({
   createNode,
   multiaddr,
-  transports: ["webtransport", "circuit-relay-v2"],
+  transports: ["webtransport", "webrtc", "circuit-relay-v2"],
   version: "libp2p-2.7.4"
 });
