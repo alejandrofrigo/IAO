@@ -30,6 +30,14 @@ Browser discovery now has two replaceable paths: multi-relay Nostr carries expir
 - Rehydration reports `deliverySemantics: at-least-once-handler-must-be-idempotent`. The application handler must persist the idempotency key with its own side effect; the browser store cannot atomically commit an arbitrary external side effect and its local applied marker.
 - Application messages are data only. This module does not execute remote code, grant capabilities, or treat discovery as consent.
 
+## Replicated BASIC membership evidence
+
+The browser transport now has a separate IndexedDB `received` store and signed `sync_request`, `sync_batch`, and `sync_ack` control frames. After mutual signed authentication, peers exchange missing records. A record is eligible for gossip only when it is an `IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1` event whose author signature, event hash, both BASIC consent records, and both signed handshakes verify. Each author event carries a monotonic sequence and previous-event hash; receivers persist verified events before acknowledging and can request missing events after restart.
+
+This replication boundary is intentional: ordinary `IAOGPT_CHAT_MESSAGE_V1` content is stored locally and delivered to directly authenticated peers, but is **not** gossiped to third parties. The BASIC consent profile continues to deny `federated.memory.sync`, `storage.contribute`, remote task execution and device control. Membership evidence is federation metadata, not a grant to replicate private chat or personal memory.
+
+The browser ledger is replicated between currently connected peers' IndexedDB stores. It is not a server-side durable replica, hardware fsync guarantee, BFT consensus, or quorum receipt. Browser profile deletion, storage eviction, device loss, and peers going offline can still remove all copies. The new browser E2E is designed to test persistence across a page restart and recovery after deliberately deleting one local record; its result remains unproven until the workflow and artifacts pass.
+
 ## Remote replica adapter contract
 
 `web/hostless-replica-http-adapter.js` adds an opt-in HTTPS client adapter. The FastAPI replica routes are disabled by default; an independently operated node must explicitly set `IAO_REPLICA_NODE_ENABLED=true` and provide a persistent `IAO_REPLICA_STATE_DIR`. It refuses non-HTTPS endpoints, omits browser credentials, rejects redirects, and exposes:
@@ -51,6 +59,6 @@ The remote peer must return a receipt signed by the Ed25519 key matching the con
 
 The Chromium fixture demonstrates two independent live browser peers in isolated contexts, using local loopback signaling relays. It is a browser transport test, not proof of independently hosted or persistent replica nodes.
 
-The repository now includes `tests/browser-federation-e2e.mjs` and `.github/workflows/browser-federation-e2e.yml` for two isolated Chromium contexts and two loopback WSS relay fixtures. The test records independent A/B logs and exercises mutual signed hello, duplicate-frame suppression, peer disconnect/reconnect, and one-time delivery. Its result is not accredited until the workflow completes successfully and its artifacts are inspected. Even a passing loopback test does not prove ICE traversal across independent networks or public relay availability.
+The repository now includes `tests/browser-federation-e2e.mjs` and `.github/workflows/browser-federation-e2e.yml` for two isolated Chromium contexts and two loopback WSS relay fixtures. The test records independent A/B logs and exercises mutual signed hello, duplicate-frame suppression, signed BASIC membership-event replication, persistence across peer restart, recovery after deleting one local copy, and post-recovery delivery. Its result is not accredited until the workflow completes successfully and its artifacts are inspected. Even a passing loopback test does not prove ICE traversal across independent networks or public relay availability.
 
 The production relay service, external peer discovery, real-network ICE traversal, independent durable replica adapters, readback-verifiable quorum receipts, kill/restart recovery, and an authorized persistent host remain acceptance gates. Do not mark the system deployed or sovereign until retained logs and independent-node artifacts prove those gates. Keep `BLOCKED_HOST_REQUIRED` while no authorized persistent node and durable volume exist.
