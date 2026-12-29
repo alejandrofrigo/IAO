@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -181,3 +182,13 @@ def test_first_send_reuses_valid_new_chat_consent_after_transport_retry():
     assert 'const storedIdentity=await read("ed25519"),storedConsent=await read("basic-consent")' in script
     assert 'verifyConsentRecord(storedConsent,storedIdentity)' in script
     assert 'if(!authorization)authorization=await consent("FIRST_CHAT_SEND")' in script
+
+
+def test_bootstrap_keeps_nostr_as_signaling_and_p2p_as_application_transport():
+    bootstrap = json.loads((ROOT / "web" / "federation-bootstrap.json").read_text(encoding="utf-8"))
+    policy = bootstrap["policy"]
+    assert policy["signaling_relay_role"] == "nostr_ephemeral_discovery_and_signaling_only"
+    assert policy["application_messages"] == "authenticated_webrtc_datachannel_or_libp2p_circuit_relay_stream"
+    assert policy["transport_fallback_order"] == ["webrtc-datachannel", "libp2p-circuit-relay-v2"]
+    assert "relay.host" in policy["denied_capabilities"]
+    assert "storage.contribute" in policy["denied_capabilities"]
