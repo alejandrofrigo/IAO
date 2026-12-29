@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import signal
 import secrets
 import sys
@@ -122,6 +123,7 @@ from omega.libp2p_discovery import (  # noqa: E402
     load_persisted_peers,
     connect_discovered_peers,
     bootstrap_fallback_addresses,
+    is_local_mdns_multiaddr,
     build_multi_transport_listen_multiaddrs,
 )
 from omega.dht_record_store import (  # noqa: E402
@@ -610,6 +612,87 @@ async def _run():
         # were verified in a prior cycle. This local registry is not a relay,
         # coordinator, or shared authority; each node owns its own copy.
         connected_peer_ids = set()
+        mdns_queue = queue.SimpleQueue()
+        mdns = None
+        mdns_peer_discovery = None
+        mdns_callback = None
+        mdns_error = None
+        mdns_discovered_candidates = 0
+        mdns_connected_candidates = 0
+        mdns_failed_candidates = 0
+        mdns_attempted_peer_ids = set()
+        try:
+            from libp2p.discovery.events.peerDiscovery import peerDiscovery
+            from libp2p.discovery.mdns import create_mdns_discovery
+            from libp2p.peer.peerinfo import PeerInfo
+
+            mdns_peer_discovery = peerDiscovery
+
+            def _on_mdns_peer_discovered(peer_info):
+                mdns_queue.put(peer_info)
+
+            mdns_callback = _on_mdns_peer_discovered
+            mdns_peer_discovery.register_peer_discovered_handler(mdns_callback)
+            # mDNS is link-local only. Do not advertise arbitrary host routes,
+            # public DNS names, relays or browser signaling services.
+            mdns = create_mdns_discovery(
+                host.get_network(),
+                port=PORT,
+                listen_addrs=[],
+                ttl=120,
+                retry_attempts=1,
+                retry_base_delay=0.1,
+                host=None,
+            )
+            mdns.start()
+            await trio.sleep(1.5)
+        except Exception as mdns_start_error:
+            mdns_error = f"{type(mdns_start_error).__name__}:{mdns_start_error}"[:160]
+            if mdns is not None:
+                try:
+                    mdns.stop()
+                except Exception:
+                    pass
+                mdns = None
+            if mdns_peer_discovery is not None and mdns_callback is not None:
+                try:
+                    mdns_peer_discovery.unregister_peer_discovered_handler(mdns_callback)
+                except Exception:
+                    pass
+
+        async def _connect_mdns_candidates():
+            nonlocal mdns_discovered_candidates
+            nonlocal mdns_connected_candidates
+            nonlocal mdns_failed_candidates
+            while True:
+                try:
+                    discovered_info = mdns_queue.get_nowait()
+                except queue.Empty:
+                    break
+                peer_id = str(discovered_info.peer_id)
+                if peer_id == str(host.get_id()) or peer_id in mdns_attempted_peer_ids:
+                    continue
+                mdns_attempted_peer_ids.add(peer_id)
+                mdns_discovered_candidates += 1
+                local_addrs = [
+                    address for address in discovered_info.addrs
+                    if is_local_mdns_multiaddr(str(address))
+                ]
+                if not local_addrs:
+                    continue
+                try:
+                    peer_info = PeerInfo(
+                        peer_id=discovered_info.peer_id,
+                        addrs=local_addrs,
+                    )
+                    with trio.fail_after(5):
+                        await host.connect(peer_info)
+                    connected_peer_ids.add(peer_id)
+                    mdns_connected_candidates += 1
+                except Exception:
+                    mdns_failed_candidates += 1
+
+        await _connect_mdns_candidates()
         for record in persisted_independent_peers:
             for address in record["multiaddrs"]:
                 if not is_public_dialable_multiaddr(
@@ -752,6 +835,7 @@ async def _run():
                     type(tunnel_error).__name__ + ":" + str(tunnel_error)
                 )[:160]
             while not STOP:
+                await _connect_mdns_candidates()
                 cycle_id = secrets.token_hex(16)
                 release_distribution = {
                     "enabled": release_bus is not None,
@@ -2476,6 +2560,17 @@ async def _run():
                     "reasoning_exchange_verified": False,
                     "remote_code_execution": False,
                 }
+                report["local_link_discovery"] = {
+                    "method": "libp2p-mDNS",
+                    "scope": "LOCAL_LINK_ONLY",
+                    "enabled": mdns is not None,
+                    "discovered_candidates": mdns_discovered_candidates,
+                    "connected_candidates": mdns_connected_candidates,
+                    "failed_candidates": mdns_failed_candidates,
+                    "membership_granted_by_discovery": False,
+                    "central_service_dependency": False,
+                    "runtime_error": mdns_error,
+                }
                 report["federation_mesh_cycle"] = build_federation_mesh_cycle(report)
                 report["cycle_attestation_status"] = "SIGNED_LOCAL_NODE_REPORT"
                 try:
@@ -2492,6 +2587,16 @@ async def _run():
                     if STOP:
                         break
                     await trio.sleep(1)
+            if mdns is not None:
+                try:
+                    mdns.stop()
+                except Exception:
+                    pass
+            if mdns_peer_discovery is not None and mdns_callback is not None:
+                try:
+                    mdns_peer_discovery.unregister_peer_discovered_handler(mdns_callback)
+                except Exception:
+                    pass
             if onion_tunnel_manager is not None:
                 try:
                     onion_tunnel_manager.close()
