@@ -195,11 +195,11 @@ PEER_INSTALL_OPT_IN = os.environ.get("IAO_PEER_INSTALL_ENABLED", "").strip().low
 REMOTE_TASK_EXECUTION_OPT_IN = os.environ.get("IAO_REMOTE_TASK_EXECUTION_OPT_IN", "").strip().lower() in {"1", "true", "yes", "on"}
 
 def _bootstrap_addresses_from_env(raw: str | None = None) -> list[str]:
-    """Merge operator-supplied bootstrap peers with public defaults safely.
+    """Load only explicitly supplied peer addresses; no vendor bootstrap list.
 
-    IAO_LIBP2P_BOOTSTRAP_PEERS is a JSON array of libp2p multiaddrs. Entries
-    are bounded and syntax-screened by the shared discovery validator; invalid
-    JSON or values are ignored, never treated as trusted federation members.
+    IAO_LIBP2P_BOOTSTRAP_PEERS is an optional JSON array of peer multiaddrs.
+    Invalid input yields no bootstrap route. Addresses are transport hints only:
+    they never establish identity, membership, authority, or a trust root.
     """
     if raw is None:
         raw = os.environ.get("IAO_LIBP2P_BOOTSTRAP_PEERS", "")
@@ -216,13 +216,7 @@ def _bootstrap_addresses_from_env(raw: str | None = None) -> list[str]:
                 configured.extend(_validate_bootstrap([candidate]))
                 if len(configured) >= MAX_BOOTSTRAP:
                     break
-    merged: list[str] = []
-    for address in [*configured, *DEFAULT_BOOTSTRAP]:
-        if address not in merged:
-            merged.append(address)
-        if len(merged) >= MAX_BOOTSTRAP:
-            break
-    return merged
+    return list(dict.fromkeys(configured))[:MAX_BOOTSTRAP]
 
 
 def _now() -> str:
