@@ -137,3 +137,13 @@ def test_cross_runner_e2e_fails_fast_when_libp2p_bundle_or_candidates_are_missin
     e2e = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
     assert "LIBP2P_BROWSER_RUNTIME_BUNDLE_NOT_LOADED" in e2e
     assert "LIBP2P_RELAY_CANDIDATES_MISSING" in e2e
+
+
+def test_existing_pr_workflow_runs_real_model_inference_and_streaming_hash_verification():
+    workflow = (ROOT / ".github" / "workflows" / "browser-federation-e2e.yml").read_text(encoding="utf-8")
+    test = (ROOT / "tests" / "browser-model-inference-smoke.mjs").read_text(encoding="utf-8")
+    assert "real-model-inference:" in workflow
+    assert "node tests/browser-model-inference-smoke.mjs" in workflow
+    assert "IAOGPT_REAL_LOCAL_MODEL_INFERENCE_PASS" in test
+    assert "STREAMING_SHA256" in test or "streaming SHA-256" in workflow
+    assert '"libp2p-browser.bundle.js"' in test
