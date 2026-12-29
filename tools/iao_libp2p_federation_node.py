@@ -1312,7 +1312,7 @@ async def _run():
                                 f"Peer {peer_text} completed bilateral signed admission",
                                 {
                                     "source_id": peer_text,
-                                    "independence_group": admission["public_key"],
+                                    "independence_group": "UNVERIFIED_FAILURE_DOMAIN",
                                     "relation": "supports",
                                     "kind": "observation",
                                     "signature_valid": True,
