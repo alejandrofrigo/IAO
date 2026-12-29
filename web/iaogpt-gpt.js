@@ -178,15 +178,18 @@ async function cacheVerifiedArtifact(response,sha256,library){
   const verified=library.verifyModelResponse(response,sha256);
   if(!globalThis.caches?.open||!verified.body?.tee)return verified;
   const [modelBody,cacheBody]=verified.body.tee();
-  const headers=new Headers(verified.headers);
-  headers.delete("content-length");
-  headers.set("x-iao-verified-sha256",sha256);
-  const cached=new Response(cacheBody,{status:verified.status,statusText:verified.statusText,headers});
+  const modelHeaders=new Headers(verified.headers);
+  const cacheHeaders=new Headers(verified.headers);
+  cacheHeaders.delete("content-length");
+  cacheHeaders.delete("content-encoding");
+  cacheHeaders.delete("content-range");
+  cacheHeaders.set("x-iao-verified-sha256",sha256);
+  const cached=new Response(cacheBody,{status:verified.status,statusText:verified.statusText,headers:cacheHeaders});
   caches.open(P2P_ARTIFACT_CACHE)
     .then(cache=>cache.put(artifactCacheKey(sha256),cached))
     .then(()=>{if(federationStatus)federationStatus.textContent="Federación: artefacto local verificado y disponible para distribución P2P."})
     .catch(()=>{});
-  return new Response(modelBody,{status:verified.status,statusText:verified.statusText,headers});
+  return new Response(modelBody,{status:verified.status,statusText:verified.statusText,headers:modelHeaders});
 }
 function handleFederationMessage(message, transport) {
   let payload;
