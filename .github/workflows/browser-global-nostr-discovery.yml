@@ -48,7 +48,7 @@ jobs:
       - name: Install browser and bundle dependencies
         run: npx jsr add @nostr/tools@2.27.0
       - name: Install browser and bundle dependencies
-        run: npm install --no-save playwright esbuild@0.28.2 libp2p@2.7.4 @libp2p/webtransport@5.0.33 @libp2p/circuit-relay-v2@3.2.15 @libp2p/webrtc@5.2.5 @libp2p/identify@3.0.23 @chainsafe/libp2p-noise@16.0.3 @chainsafe/libp2p-yamux@7.0.1 @multiformats/multiaddr@12.4.0
+        run: npm install --no-save playwright esbuild@0.28.2 libp2p@3.6.2 @libp2p/websockets@10.1.31 @libp2p/webtransport@6.0.53 @libp2p/circuit-relay-v2@4.2.22 @libp2p/webrtc@8.0.5 @libp2p/identify@4.1.22 @libp2p/noise@17.0.16 @libp2p/yamux@8.0.16 @multiformats/multiaddr@13.0.3
       - name: Build local Nostr and libp2p browser bundles
         run: |
           npx esbuild web/nostr-tools-entry.mjs --bundle --format=iife --target=es2022 --outfile=web/nostr-tools.bundle.js
