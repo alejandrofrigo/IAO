@@ -700,8 +700,15 @@ class IrohPeerListener:
                 elif request.get("type") == "sovereign.application.message":
                     if self.ledger is None or remote_identity is None:
                         raise ValueError("SOVEREIGN_LEDGER_OR_IDENTITY_UNAVAILABLE")
+                    message_document = request.get("message")
+                    if (
+                        not isinstance(message_document, dict)
+                        or message_document.get("sender_peer_id") != remote_id
+                        or message_document.get("sender_public_key") != remote_identity["public_key"]
+                    ):
+                        raise ValueError("SOVEREIGN_MESSAGE_TRANSPORT_BINDING_INVALID")
                     verified = self.ledger.verify_message(
-                        request.get("message"), local_peer_id=local_peer,
+                        message_document, local_peer_id=local_peer,
                     )
                     body = {
                         "type": "sovereign.application.receipt",
