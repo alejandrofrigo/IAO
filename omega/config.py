@@ -25,14 +25,14 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
     port = int(e.get("PORT", "8080"))
     if not 1 <= port <= 65535:
         raise ValueError("PORT out of range")
+    provider = e.get("MODEL_PROVIDER", "").strip().lower()
+    if provider not in {"", "disabled", "ollama"}:
+        raise ValueError("CENTRAL_MODEL_PROVIDER_FORBIDDEN")
     model_adapter = e.get(
         "MODEL_ADAPTER", e.get("MODEL_PROVIDER", "disabled")
     ).strip().lower()
     allowed_adapters = {"disabled", "ollama"}
     if model_adapter not in allowed_adapters:
-        raise ValueError("MODEL_ADAPTER must be disabled or local ollama")
-    provider = e.get("MODEL_PROVIDER", "").strip().lower()
-    if provider not in {"", "disabled", "ollama"}:
         raise ValueError("CENTRAL_MODEL_PROVIDER_FORBIDDEN")
     if model_adapter == "disabled" and provider not in {"", "disabled"}:
         raise ValueError("CENTRAL_MODEL_PROVIDER_FORBIDDEN")
