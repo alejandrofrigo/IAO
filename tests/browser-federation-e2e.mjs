@@ -256,9 +256,11 @@ try {
       return Uint8Array.from(atob(normalized + "=".repeat((4-normalized.length%4)%4)), char => char.charCodeAt(0));
     };
     const publicBytes = decode(payload.publicKey);
-    const signerPeerId = btoa(String.fromCharCode(...publicBytes)).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
-    const derivedPeerId = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", publicBytes))))
-      .replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
+    const derivedBytes = new Uint8Array(await crypto.subtle.digest("SHA-256", publicBytes));
+    const derivedPeerId = btoa(String.fromCharCode(...derivedBytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
+    const hashBytes = new Uint8Array(await crypto.subtle.digest("SHA-256",
+      new TextEncoder().encode(canonical({ body, signature: payload.signature, publicKey: payload.publicKey }))));
+    const eventHash = btoa(String.fromCharCode(...hashBytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
     const key = await crypto.subtle.importKey("raw", publicBytes, {name:"Ed25519"}, false, ["verify"]);
     const signatureValid = await crypto.subtle.verify("Ed25519", key, decode(payload.signature),
       new TextEncoder().encode(canonical(body)));
