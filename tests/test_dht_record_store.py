@@ -99,6 +99,7 @@ def test_native_transport_endpoints_are_bound_to_peer_signature():
     {"transport": "http", "address": "https://peer.example.org/interop?token=secret"},
     {"transport": "http", "address": "https://[malformed/interop"},
     {"transport": "unknown", "address": "https://peer.example.org"},
+    {"transport": "iroh", "address": "https://peer.example.org"},
 ])
 def test_native_endpoint_advertisements_reject_insecure_or_unknown_endpoints(endpoint):
     with pytest.raises(DHTRecordRejected):
