@@ -13,9 +13,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
-DOMAIN = b"IAOGPT_PEER_PACKAGE_DISTRIBUTION_V1\x00"
+DOMAIN = b"IAOGPT_PEER_PACKAGE_DISTRIBUTION_V2\x00"
 SCHEMA = "IAOGPT_PEER_PACKAGE_DISTRIBUTION_V1"
-TOPIC = "/iaogpt/distribution/peer-package/1.0.0"
+TOPIC = "/iaogpt/distribution/peer-package/2.0.0"
 MAX_TTL_SECONDS = 7 * 24 * 60 * 60
 MAX_MESSAGE_BYTES = 16 * 1024
 
@@ -32,9 +32,7 @@ def create_announcement(
     version: str,
     commit: str,
     sha256: str,
-    package_url: str,
-    manifest_url: str,
-    onion_url: str | None = None,
+    publisher_peer_id: str,
     now: int | None = None,
     ttl_seconds: int = 86400,
 ) -> dict[str, Any]:
@@ -48,21 +46,11 @@ def create_announcement(
         raise ValueError("RELEASE_COMMIT_INVALID")
     if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
         raise ValueError("RELEASE_SHA256_INVALID")
-    for value in (package_url, manifest_url):
-        if (
-            not isinstance(value, str)
-            or not value.startswith("https://")
-            or len(value) > 2048
-        ):
-            raise ValueError("RELEASE_URL_INVALID")
-    if onion_url is not None and (
-        not isinstance(onion_url, str)
-        or not re.fullmatch(
-            r"http://[a-z2-7]{56}\.onion(?::[0-9]{1,5})?(/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*)?",
-            onion_url,
-        )
+    if (
+        not isinstance(publisher_peer_id, str)
+        or not re.fullmatch(r"[A-Za-z0-9]{20,128}", publisher_peer_id)
     ):
-        raise ValueError("RELEASE_ONION_URL_INVALID")
+        raise ValueError("RELEASE_PUBLISHER_PEER_ID_INVALID")
     if isinstance(ttl_seconds, bool) or not 60 <= ttl_seconds <= MAX_TTL_SECONDS:
         raise ValueError("RELEASE_TTL_INVALID")
 
@@ -74,9 +62,7 @@ def create_announcement(
         "version": version,
         "commit": commit,
         "sha256": sha256,
-        "package_url": package_url,
-        "manifest_url": manifest_url,
-        "onion_url": onion_url,
+        "publisher_peer_id": publisher_peer_id,
         "issued_at": issued,
         "expires_at": issued + ttl_seconds,
         "publisher_public_key": public.hex(),
@@ -96,9 +82,9 @@ def verify_announcement(
 ) -> dict[str, Any]:
     """Verify publisher signature, identity binding, content fields and expiry."""
     required = {
-        "schema", "version", "commit", "sha256", "package_url",
-        "manifest_url", "onion_url", "issued_at", "expires_at",
-        "publisher_public_key", "publisher_id", "signature",
+        "schema", "version", "commit", "sha256", "publisher_peer_id",
+        "issued_at", "expires_at", "publisher_public_key", "publisher_id",
+        "signature",
     }
     if not isinstance(document, dict) or set(document) != required:
         raise ValueError("RELEASE_ANNOUNCEMENT_FIELDS_INVALID")
@@ -143,20 +129,10 @@ def verify_announcement(
         or not re.fullmatch(r"[A-Za-z0-9._+-]{1,80}", body["version"])
         or not re.fullmatch(r"[0-9a-f]{40,64}", body["commit"])
         or not re.fullmatch(r"[0-9a-f]{64}", body["sha256"])
-        or not isinstance(body["package_url"], str)
-        or not body["package_url"].startswith("https://")
-        or not isinstance(body["manifest_url"], str)
-        or not body["manifest_url"].startswith("https://")
+        or not isinstance(body["publisher_peer_id"], str)
+        or not re.fullmatch(r"[A-Za-z0-9]{20,128}", body["publisher_peer_id"])
     ):
         raise ValueError("RELEASE_ANNOUNCEMENT_CONTENT_INVALID")
-    if body["onion_url"] is not None and (
-        not isinstance(body["onion_url"], str)
-        or not re.fullmatch(
-            r"http://[a-z2-7]{56}\.onion(?::[0-9]{1,5})?(/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*)?",
-            body["onion_url"],
-        )
-    ):
-        raise ValueError("RELEASE_ONION_URL_INVALID")
     return body
 
 
