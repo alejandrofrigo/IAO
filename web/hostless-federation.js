@@ -11,7 +11,7 @@
   const MAX_MESSAGE_BYTES = 64 * 1024;
   const MAX_SYNC_MESSAGES = 200;
   const MAX_SYNC_BATCH_BYTES = 48 * 1024;
-  const MAX_BINARY_CHUNK_BYTES = 48 * 1024;
+  const MAX_BINARY_CHUNK_BYTES = 32 * 1024;
   const BINARY_HEADER_BYTES = 20;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
