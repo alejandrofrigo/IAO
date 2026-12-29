@@ -11,6 +11,9 @@ on:
       - "web/nostr-signaling.js"
       - "web/libp2p-browser-entry.mjs"
       - "web/libp2p-browser-bootstrap.json"
+      - "web/libp2p-browser-probe.js"
+      - "web/libp2p-relay-seeds.json"
+      - "tests/browser-libp2p-webtransport-e2e.mjs"
       - "web/p2p-artifact-transfer.js"
       - "tests/browser-federation-e2e.mjs"
       - "tests/browser-nostr-signaling-e2e.mjs"
@@ -153,5 +156,32 @@ jobs:
         with:
           name: iaogpt-browser-model-inference-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/iaogpt-browser-model-inference.json
+          if-no-files-found: warn
+          retention-days: 90
+
+  relay-candidate-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+      - name: Install pinned libp2p relay probe runtime
+        run: npm install --no-save --no-audit --no-fund playwright@1.66.1 esbuild@0.28.2 libp2p@3.6.2 @libp2p/websockets@10.1.31 @libp2p/webtransport@6.0.53 @libp2p/circuit-relay-v2@4.2.22 @libp2p/webrtc@8.0.5 @libp2p/identify@4.1.22 @libp2p/noise@17.0.16 @libp2p/yamux@8.0.16 @multiformats/multiaddr@13.0.3
+      - name: Build browser libp2p bundle
+        run: npx esbuild web/libp2p-browser-entry.mjs --bundle --format=iife --platform=browser --target=es2022 --outfile=web/libp2p-browser.bundle.js
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Probe verified and public-seed Circuit Relay v2 candidates
+        run: node tests/browser-libp2p-webtransport-e2e.mjs
+      - name: Preserve relay candidate probe evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iaogpt-libp2p-relay-candidate-probe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/browser-libp2p/
           if-no-files-found: warn
           retention-days: 90
