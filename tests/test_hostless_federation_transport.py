@@ -107,6 +107,8 @@ def test_browser_peer_dialer_uses_locale_independent_order_and_reports_attempts(
     assert "this.peerId < peer.peerId" in source
     assert "this.peerId < msg.peerId" in source
     assert "localeCompare(peer.peerId)" not in source
+    assert "this.peerId >= peerId" in source
+    assert "localeCompare(" not in source
     assert 'state: "PEER_DIALING"' in source
     assert 'state: "PEER_OFFER_SENT"' in source
 
