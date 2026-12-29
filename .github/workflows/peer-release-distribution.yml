@@ -1,4 +1,4 @@
-name: Publish verifiable IAOGPT peer distribution
+name: Qualify peer-to-peer IAOGPT release distribution
 on:
   push:
     branches: [main]
