@@ -20,6 +20,21 @@
   const b64ToBytes = value => { const normalized = value.replace(/-/g,"+").replace(/_/g,"/"); return Uint8Array.from(atob(normalized + "=".repeat((4-normalized.length%4)%4)), c => c.charCodeAt(0)); };
   const canonical = value => JSON.stringify(value);
   const digest = async bytes => bytesToB64(await crypto.subtle.digest("SHA-256", bytes));
+  const dialWithTimeout = async (node, address, timeoutMs, code) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(code)), timeoutMs);
+    try { return await node.dial(address, { signal: controller.signal }); }
+    finally { clearTimeout(timer); }
+  };
+  const withTimeout = async (promise, timeoutMs, code) => {
+    let timer;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(code)), timeoutMs); })
+      ]);
+    } finally { clearTimeout(timer); }
+  };
 
   class HostlessFederation {
     constructor({ signalingUrls = [], roomId, nostrRelays, libp2pCandidates = [], iceServers = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.sipgate.net:3478"] }], onMessage = () => {}, onBinaryMessage = () => {}, onStatus = () => {}, consentRecord = null, enableNostrDiscovery = true }) {
@@ -422,7 +437,7 @@
       for (const candidate of this.libp2pCandidates) {
         if (!candidate || typeof candidate.peerId !== "string" || typeof candidate.multiaddr !== "string") continue;
         try {
-          const connection = await node.dial(api.multiaddr(candidate.multiaddr));
+          const connection = await dialWithTimeout(node, api.multiaddr(candidate.multiaddr), 15000, "LIBP2P_RELAY_CANDIDATE_DIAL_TIMEOUT");
           if (connection.remotePeer.toString() !== candidate.peerId) throw new Error("LIBP2P_RELAY_PEER_ID_MISMATCH");
           const suffix = "/p2p-circuit/p2p/" + node.peerId.toString();
           const deadline = Date.now() + 12000;
@@ -502,7 +517,7 @@
       let selectedAddress = null;
       for (const dialAddress of dialAddresses) {
         try {
-          connection = await this.libp2pNode.dial(window.IAOGPT_LIBP2P_BROWSER.multiaddr(dialAddress));
+          connection = await dialWithTimeout(this.libp2pNode, window.IAOGPT_LIBP2P_BROWSER.multiaddr(dialAddress), 20000, "LIBP2P_REMOTE_RELAY_DIAL_TIMEOUT");
           selectedAddress = dialAddress;
           break;
         } catch (error) {
@@ -513,7 +528,7 @@
       if (connection.remotePeer.toString() !== body.libp2pPeerId) throw new Error("LIBP2P_REMOTE_PEER_ID_MISMATCH");
       this.libp2pPeerIds.set(peerId, connection.remotePeer);
       const signedHello = await this.createSignedHello(peerId);
-      const stream = await this.libp2pNode.dialProtocol(connection.remotePeer, "/iaogpt/federation/1.0.0");
+      const stream = await withTimeout(this.libp2pNode.dialProtocol(connection.remotePeer, "/iaogpt/federation/1.0.0"), 15000, "LIBP2P_HELLO_STREAM_TIMEOUT");
       await stream.sink([encoder.encode(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }))]);
       for await (const _ of stream.source) {}
       const authDeadline = Date.now() + 20000;
@@ -537,7 +552,7 @@
       if (!this.libp2pNode || !this.libp2pAuthenticatedPeers.has(peerId)) throw new Error("LIBP2P_PEER_NOT_AUTHENTICATED");
       const remoteLibp2pPeerId = this.libp2pPeerIds.get(peerId);
       if (!remoteLibp2pPeerId) throw new Error("LIBP2P_PEER_BINDING_MISSING");
-      const stream = await this.libp2pNode.dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation/1.0.0");
+      const stream = await withTimeout(this.libp2pNode.dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation/1.0.0"), 15000, "LIBP2P_PROTOCOL_DIAL_TIMEOUT");
       await stream.sink([encoder.encode(JSON.stringify(packet) + "\n")]);
       const chunks = [];
       let total = 0;
@@ -794,7 +809,7 @@
       if (!this.libp2pAuthenticatedPeers.has(peerId) || !this.libp2pNode) throw new Error("P2P_BINARY_CHANNEL_UNAVAILABLE");
       const remoteLibp2pPeerId = this.libp2pPeerIds.get(peerId);
       if (!remoteLibp2pPeerId) throw new Error("LIBP2P_BINARY_PEER_BINDING_MISSING");
-      const stream = await this.libp2pNode.dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation-binary/1.0.0");
+      const stream = await withTimeout(this.libp2pNode.dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation-binary/1.0.0"), 15000, "LIBP2P_BINARY_PROTOCOL_DIAL_TIMEOUT");
       await stream.sink([frame]);
       this.onStatus({ state: "P2P_BINARY_SENT", peerId, requestId, index, bytes: chunk.length, transport: "libp2p-circuit-relay-v2" });
       return true;
