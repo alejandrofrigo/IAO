@@ -9,7 +9,7 @@ def test_browser_chat_loads_authenticated_p2p_artifact_transfer_runtime():
     service_worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     assert '<script src="./p2p-artifact-transfer.js"></script>' in html
     assert '"./p2p-artifact-transfer.js"' in service_worker
-    assert 'const CACHE = CACHE_PREFIX + "v13";' in service_worker
+    assert 'const CACHE = CACHE_PREFIX + "v16";' in service_worker
 
 
 def test_chat_serves_only_streaming_sha256_verified_model_artifacts_to_authenticated_peers():
@@ -30,7 +30,7 @@ def test_chat_serves_only_streaming_sha256_verified_model_artifacts_to_authentic
 def test_model_manifest_declares_peer_distribution_with_pinned_origin_fallback():
     manifest = json.loads((ROOT / "web" / "iaogpt-model-manifest.json").read_text(encoding="utf-8"))
     distribution = manifest["distribution"]
-    assert distribution["strategy"] == "authenticated-webrtc-p2p-content-addressed-transfer"
+    assert distribution["strategy"] == "authenticated-webrtc-or-libp2p-stream-content-addressed-transfer"
     assert distribution["status"] == "IMPLEMENTED_REQUIRES_LIVE_PEER_QUALIFICATION"
     assert distribution["integrity_enforcement"] == "STREAMING_SHA256_VERIFICATION_BEFORE_CACHE_AND_SERVE"
     assert distribution["fallback"] == "pinned-origin"
