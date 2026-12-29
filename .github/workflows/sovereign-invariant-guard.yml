@@ -13,6 +13,8 @@ on:
       - "omega/central_coordinator.py"
       - "omega/onion_discovery.py"
       - "omega/federation_evidence_feed.py"
+      - "omega/persistent_independent_peers.py"
+      - "tests/test_persistent_independent_peers_unbounded.py"
       - "tools/iao_libp2p_federation_node.py"
       - "config/network-discovery.json"
       - "mobile/rust/edge-core/Cargo.toml"
