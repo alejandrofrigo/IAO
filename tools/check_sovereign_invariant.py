@@ -37,6 +37,8 @@ REMOVED_CENTRAL_PATHS = (
     ".github/workflows/deploy-cloud-run.yml",
     ".github/workflows/iaogpt-persistent-onion-deploy.yml",
     "docs/PERSISTENT_ONION_DEPLOYMENT.md",
+    "docs/PERSISTENT_WORKER_DEPLOYMENT.md",
+    "docs/operations/persistent-worker-deployment.md",
     "docs/operations/independent-peer-runtime.md",
     "tests/test_deploy_persistent_onion.py",
     "tools/deploy_persistent_onion.py",
