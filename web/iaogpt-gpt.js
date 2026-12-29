@@ -176,19 +176,27 @@ function artifactCacheKey(sha256){return new Request(new URL("./__iao_p2p_artifa
 function instanceHasAuthenticatedPeers(){return Boolean(federation&&federation.authenticatedPeers?.size)}
 async function cacheVerifiedArtifact(response,sha256,library){
   const verified=library.verifyModelResponse(response,sha256);
-  if(!globalThis.caches?.open||!verified.body?.tee)return verified;
+  if(!globalThis.caches?.open||!verified.body?.tee){
+    window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"UNAVAILABLE",sha256,reason:"CACHE_STORAGE_OR_STREAM_TEE_UNAVAILABLE"};
+    return verified;
+  }
   const [modelBody,cacheBody]=verified.body.tee();
   const modelHeaders=new Headers(verified.headers);
   const cacheHeaders=new Headers(verified.headers);
-  cacheHeaders.delete("content-length");
-  cacheHeaders.delete("content-encoding");
-  cacheHeaders.delete("content-range");
+  for(const header of ["content-length","content-encoding","content-range","vary","set-cookie"])cacheHeaders.delete(header);
   cacheHeaders.set("x-iao-verified-sha256",sha256);
   const cached=new Response(cacheBody,{status:verified.status,statusText:verified.statusText,headers:cacheHeaders});
+  window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"PENDING",sha256};
   caches.open(P2P_ARTIFACT_CACHE)
     .then(cache=>cache.put(artifactCacheKey(sha256),cached))
-    .then(()=>{if(federationStatus)federationStatus.textContent="Federación: artefacto local verificado y disponible para distribución P2P."})
-    .catch(()=>{});
+    .then(()=>{
+      window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"READY",sha256};
+      if(federationStatus)federationStatus.textContent="Federación: artefacto local verificado y disponible para distribución P2P.";
+    })
+    .catch(error=>{
+      window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"FAILED",sha256,reason:error?.name+":"+(error?.message||String(error))};
+      if(federationStatus)federationStatus.textContent="Federación: almacenamiento P2P del modelo no disponible ("+(error?.message||String(error))+").";
+    });
   return new Response(modelBody,{status:verified.status,statusText:verified.statusText,headers:modelHeaders});
 }
 function handleFederationMessage(message, transport) {
