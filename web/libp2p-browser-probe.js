@@ -7,6 +7,9 @@
     const results = [];
     try {
       await node.start();
+      const localMultiaddrs = node.getMultiaddrs().map(address => address.toString());
+      const webrtcListenerAvailable = localMultiaddrs.some(address => address.includes("/webrtc/p2p/" + node.peerId.toString()));
+      if (typeof RTCPeerConnection === "function" && !webrtcListenerAvailable) throw new Error("LIBP2P_WEBRTC_LISTENER_UNAVAILABLE");
       const attempts = candidates.map(async candidate => {
         try {
           const connection = await Promise.race([
@@ -67,6 +70,8 @@
         webTransportAvailable: typeof window.WebTransport === "function",
         webSocketsAvailable: typeof window.WebSocket === "function",
         localPeerId: node.peerId.toString(),
+        localMultiaddrs,
+        webrtcListenerAvailable,
         results,
         relayReservationEstablished: results.some(item => item.relayReservationEstablished),
         relayCandidatesSupportingService: results.filter(item => item.relayServiceSupported).map(item => item.peerId),
