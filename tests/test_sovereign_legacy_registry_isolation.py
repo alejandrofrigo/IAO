@@ -20,3 +20,11 @@ def test_http_registry_rejects_registration_without_network_access() -> None:
         "https://example.invalid/node", "candidate", "compute",
     )
     assert result.startswith("REJECTED:CENTRALIZED_HTTP_REGISTRY_FORBIDDEN")
+
+
+def test_legacy_central_coordinator_is_disabled_without_touching_workers() -> None:
+    from omega.central_coordinator import main
+
+    # The old coordinator only observed processes; it is not part of the P2P
+    # runtime and must never become a control plane or supervise peer workers.
+    assert main() == 2
