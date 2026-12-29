@@ -10,7 +10,7 @@ Only cryptographically authenticated peers participating through open P2P protoc
 
 - **Identity and consent:** persistent self-certifying Ed25519 identities, authenticated transport binding, challenge freshness, bilateral signed admission, scoped capability leases, local revocation.
 - **Discovery:** Kademlia DHT, peer exchange and signed GossipSub announcements. Discovery is candidate information only; no listing creates membership.
-- **Adaptive topology:** DANTE-inspired local reconnection and load-aware overlay adaptation. Degree or routing prominence never grants authority; peers locally rebalance after churn.
+- **Adaptive topology:** DANTE-inspired local reconnection and load-aware overlay adaptation, constrained for strict decentralization. The original DANTE research permits star-like topologies under low load; IAOGPT MUST NOT adopt a star/single-hub configuration. Enforce bounded peer degree, multiple disjoint routes, no indispensable articulation peer, and local rebalancing after churn. Degree or routing prominence never grants authority.
 - **Transport:** libp2p TCP/QUIC/WebSocket/WebRTC where supported, direct NAT traversal and optional peer-operated Circuit Relay v2. A relay forwards traffic but has no membership or content authority.
 - **Storage:** content-addressed manifests, encrypted shards, peer-to-peer block exchange, erasure coding and signed durable receipts. Vault-style gossip and publicly verifiable selection may guide repair.
 - **Coordination:** peer-to-peer signed task leases, fencing tokens, deduplication, deterministic conflict resolution and replicated event logs; no singleton scheduler.
@@ -22,6 +22,8 @@ Only cryptographically authenticated peers participating through open P2P protoc
 
 1. If native P2P is unavailable, the federation reports degraded/offline and preserves local state; it MUST NOT switch to a central registry, hosted API, cloud worker, or vendor endpoint.
 2. A bootstrap peer or relay is replaceable connectivity infrastructure, never a root of trust.
+3. No peer may become a single indispensable hub, articulation point, scheduler, or supernode; enforce bounded degree and redundant independent routes.
+4. A bootstrap peer or relay is replaceable connectivity infrastructure, never a root of trust.
 3. An HTTP endpoint responding successfully is not a peer identity, federation membership, bilateral consent, or a replica receipt.
 4. A distinct key, process, container, browser tab, or virtual machine does not by itself establish an independent operator or failure domain.
 5. CI, GitHub Actions, Pages, artifacts and source repositories are development/distribution/evidence conveniences only; they are not runtime peers.
