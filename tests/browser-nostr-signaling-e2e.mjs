@@ -31,7 +31,7 @@ const relayProbeSha256 = relayProbeBytes
   : bootstrapManifest.source?.reportSha256;
 const verifiedRelayCandidates = (relayProbe.results || []).filter(candidate =>
   candidate.status === "PASS" && candidate.actualPeerId === candidate.peerId &&
-  candidate.relayServiceSupported === true && candidate.relayReservationEstablished === true
+  candidate.relayServiceSupported === true && candidate.relayReservationEstablished === true && candidate.webrtcRelayAddressAvailable === true
 ).map(candidate => ({
   peerId: candidate.peerId,
   multiaddr: candidate.multiaddr,
@@ -39,7 +39,8 @@ const verifiedRelayCandidates = (relayProbe.results || []).filter(candidate =>
   source: candidate.source || "same-run-live-relay-probe",
   verificationStatus: "VERIFIED",
   relayServiceSupported: true,
-  relayReservationEstablished: true
+  relayReservationEstablished: true,
+  webrtcRelayAddressAvailable: true
 }));
 if (relayProbe.result !== "PASS" || relayProbe.relayReservationEstablished !== true ||
     relayProbe.webrtcRelayAddressAvailable !== true || relayProbe.relayFallbackAvailable !== true ||
