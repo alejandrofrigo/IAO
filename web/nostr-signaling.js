@@ -127,7 +127,7 @@
         peerId: this.peerId,
         relayCount: this.relays.length,
         acceptedRelays: accepted,
-        transport: "NIP-44 encrypted signaling; WebRTC data remains peer-to-peer"
+        transport: "NIP-44 encrypted control signaling; application data uses authenticated direct or circuit-relayed P2P transports"
       });
       return { relayCount: this.relays.length, acceptedRelays: accepted, pubkey: this.pubkey };
     }
