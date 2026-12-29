@@ -185,6 +185,7 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
 
         stored = _read_identity(page)
         identity, consent, state = stored["identity"], stored["consent"], stored["state"]
+        print("IAO_NEW_CHAT_DEBUG", json.dumps({"status": page.locator("#status").inner_text(), "federationStatus": page.locator("#federation-status").inner_text(), "stored": stored}, default=str))
         assert identity and identity["privateKeyPresent"], stored
         assert identity["privateKeyExtractable"] is False, stored
         assert identity["publicKeyPresent"] and identity["publicKeyB64"], stored
