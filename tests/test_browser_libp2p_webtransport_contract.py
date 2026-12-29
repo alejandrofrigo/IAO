@@ -131,3 +131,9 @@ def test_browser_federation_workflows_pin_node_test_runtime_dependencies():
         workflow = (ROOT / path).read_text(encoding="utf-8")
         assert "playwright@1.66.1" in workflow
         assert "ws@8.23.4" in workflow
+
+
+def test_cross_runner_e2e_fails_fast_when_libp2p_bundle_or_candidates_are_missing():
+    e2e = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
+    assert "LIBP2P_BROWSER_RUNTIME_BUNDLE_NOT_LOADED" in e2e
+    assert "LIBP2P_RELAY_CANDIDATES_MISSING" in e2e
