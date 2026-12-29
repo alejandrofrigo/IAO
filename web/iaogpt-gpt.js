@@ -35,8 +35,8 @@ async function acceptMembershipEvent(payload, transport) {
     body, signature: payload.signature, publicKey: payload.publicKey
   }))));
   if (eventHash !== payload.eventHash) throw Error("MEMBERSHIP_EVENT_HASH_INVALID");
-  if (!await transport?.verifyConsentRecord?.(body.localConsent, body.signerPeerId, payload.publicKey) ||
-      !await transport?.verifyConsentRecord?.(body.remoteConsent, body.peerId, body.remoteHandshake?.publicKey)) {
+  if (!await transport?.verifyHistoricalConsentRecord?.(body.localConsent, body.signerPeerId, payload.publicKey, body.createdAt) ||
+      !await transport?.verifyHistoricalConsentRecord?.(body.remoteConsent, body.peerId, body.remoteHandshake?.publicKey, body.createdAt)) {
     throw Error("MEMBERSHIP_EVENT_BILATERAL_CONSENT_INVALID");
   }
   if (!await verifyMembershipHandshake(body.localHandshake, body.signerPeerId) ||
