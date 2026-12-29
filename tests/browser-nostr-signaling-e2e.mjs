@@ -8,7 +8,24 @@ const hostless = fs.readFileSync("web/hostless-federation.js");
 const nostr = fs.readFileSync("web/nostr-signaling.js");
 const nostrBundle = fs.readFileSync("web/nostr-tools.bundle.js");
 const libp2pBundle = fs.readFileSync("web/libp2p-browser.bundle.js");
-const libp2pBootstrap = JSON.parse(fs.readFileSync("web/libp2p-browser-bootstrap.json", "utf8"));
+const bootstrapManifest = JSON.parse(fs.readFileSync("web/libp2p-browser-bootstrap.json", "utf8"));
+const relayProbe = JSON.parse(fs.readFileSync("artifacts/browser-libp2p/summary.json", "utf8"));
+const verifiedRelayCandidates = (relayProbe.results || []).filter(candidate =>
+  candidate.status === "PASS" && candidate.actualPeerId === candidate.peerId &&
+  candidate.relayServiceSupported === true && candidate.relayReservationEstablished === true
+).map(candidate => ({
+  peerId: candidate.peerId,
+  multiaddr: candidate.multiaddr,
+  transport: candidate.transport,
+  source: candidate.source || "same-run-live-relay-probe",
+  verificationStatus: "VERIFIED",
+  relayServiceSupported: true,
+  relayReservationEstablished: true
+}));
+if (relayProbe.result !== "PASS" || relayProbe.relayReservationEstablished !== true || !verifiedRelayCandidates.length) {
+  throw new Error("NO_FRESH_VERIFIED_LIBP2P_RELAY_CANDIDATES");
+}
+const libp2pBootstrap = { ...bootstrapManifest, candidates: verifiedRelayCandidates };
 const artifactTransferSource = fs.readFileSync("web/p2p-artifact-transfer.js");
 const html = "<!doctype html><html><head><meta charset='utf-8'></head><body><script src='/nostr-tools.bundle.js'></script><script src='/nostr-signaling.js'></script><script src='/hostless-federation.js'></script><script src='/libp2p-browser.bundle.js'></script><script src='/p2p-artifact-transfer.js'></script></body></html>";
 const server = http.createServer((request, response) => {
@@ -52,11 +69,10 @@ try {
   console.log("BUNDLE_STATUS " + JSON.stringify(bundleStatus));
   if (!bundleStatus.libp2pRuntimeLoaded) throw new Error("LIBP2P_BROWSER_RUNTIME_BUNDLE_NOT_LOADED");
   if (!Array.isArray(libp2pBootstrap.candidates) || !libp2pBootstrap.candidates.length) throw new Error("LIBP2P_RELAY_CANDIDATES_MISSING");
-  const bootstrapExpiry = Date.parse(libp2pBootstrap.expiresAt);
-  if (!Number.isFinite(bootstrapExpiry) || Date.now() >= bootstrapExpiry ||
-      libp2pBootstrap.browserVerification?.result !== "PASS" ||
+  const probeObservedAt = Date.parse(relayProbe.observedAt);
+  if (!Number.isFinite(probeObservedAt) || Date.now() - probeObservedAt > 10 * 60 * 1000 ||
       libp2pBootstrap.discoveryOnly !== true || libp2pBootstrap.enrollmentPerformed !== false) {
-    throw new Error("LIBP2P_RELAY_BOOTSTRAP_EXPIRED_OR_UNVERIFIED");
+    throw new Error("LIBP2P_RELAY_PROBE_EVIDENCE_STALE_OR_INVALID");
   }
   const started = await page.evaluate(async ({roomId, slot, libp2pCandidates}) => {
     const identity = await crypto.subtle.generateKey({name:"Ed25519"}, false, ["sign","verify"]);
