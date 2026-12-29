@@ -43,3 +43,26 @@ def test_refresh_rejects_discovery_only_without_a_relay_reservation():
     }
     with pytest.raises(ValueError, match="LIVE_CIRCUIT_RELAY_RESERVATION_NOT_PROVEN"):
         build_manifest(summary, b"unverified", "123", "abc123")
+
+
+def test_refresh_accepts_ca_signed_dns_webtransport_relay_without_certhash():
+    peer_id = "12D3KooWNAHhp6rp11SvCDA84zua3hhEYTLNjgKmEDmt1BddtLdf"
+    multiaddr = f"/dns/relay.minip2p.com/udp/19876/quic-v1/webtransport/p2p/{peer_id}"
+    summary = {
+        "result": "PASS",
+        "relayReservationEstablished": True,
+        "results": [{
+            "peerId": peer_id,
+            "actualPeerId": peer_id,
+            "multiaddr": multiaddr,
+            "source": "minip2p-public-relay",
+            "status": "PASS",
+            "relayServiceSupported": True,
+            "relayReservationEstablished": True,
+        }],
+    }
+    manifest = build_manifest(summary, b"verified-ca-relay", "456", "def456")
+    candidate = manifest["candidates"][0]
+    assert candidate["transport"] == "webtransport"
+    assert candidate["verificationStatus"] == "VERIFIED"
+    assert candidate["source"] == "minip2p-public-relay"
