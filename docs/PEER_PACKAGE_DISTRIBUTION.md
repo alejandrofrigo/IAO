@@ -33,7 +33,7 @@ No remote peer can execute arbitrary code or activate a release without the rece
 
 GitHub source control and Actions may be used temporarily to review code and run reproducible tests. The \`peer-release-distribution\` workflow is CI qualification only: it does not publish GitHub Releases, upload package artifacts, or create a persistent runtime node. Its Windows build is a portability check, not a distribution authority.
 
-\`tools/iao_peer_package_mirror.py\` is a disabled compatibility entrypoint. It performs no HTTP, GitHub, Tor, or onion downloads. Release retrieval must use authenticated peer-to-peer streams.
+\`tools/iao_peer_package_mirror.py\` is a disabled compatibility entrypoint. It performs no HTTP, GitHub, Tor, or onion downloads. Release retrieval must use authenticated peer-to-peer streams. Peer installers use `pip --no-index --find-links wheelhouse`; they never upgrade pip or fall back to PyPI.
 
 ## Security and evidence
 
