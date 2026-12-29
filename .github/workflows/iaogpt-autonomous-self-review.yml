@@ -198,6 +198,14 @@ jobs:
                   "revision",
                   "sha256",
               ),
+              "web/libp2p-browser-entry.mjs": (
+                  "circuitRelayTransport",
+                  'listen: ["/p2p-circuit"]',
+              ),
+              "web/libp2p-browser-probe.js": (
+                  "relayFallbackAvailable",
+                  "relayServiceSupported",
+              ),
           }
           for path, required_contracts in contracts.items():
               if path not in paths:
@@ -251,7 +259,7 @@ jobs:
               "changed_files": len(files),
               "paths": paths,
               "reasons": reasons,
-              "review_boundary": "Read-only review of complete GitHub changed-file metadata, generic static checks for every changed workflow, the API container Dockerfile, and deterministic browser-federation security contracts (Nostr hello-only control plane, WebRTC application transport, explicit BASIC consent, and SHA-256 artifact verification). It does not execute PR code, invoke an AI model, submit a GitHub APPROVE review, or attest real-world operator independence; the separate PR technical-gate workflow runs dependency, lint, compile, YAML, browser E2E, model inference, and full test checks. Repository merge protections remain mandatory.",
+              "review_boundary": "Read-only review of complete GitHub changed-file metadata, generic static checks for every changed workflow, the API container Dockerfile, and deterministic browser-federation security contracts (Nostr hello-only control plane, WebRTC application transport, explicit BASIC consent, SHA-256 artifact verification, and Circuit Relay v2 fallback detection). It does not execute PR code, invoke an AI model, submit a GitHub APPROVE review, or attest real-world operator independence; the separate PR technical-gate workflow runs dependency, lint, compile, YAML, browser E2E, model inference, and full test checks. Repository merge protections remain mandatory.",
           }
 
           pathlib.Path("artifacts/iaogpt-self-review/review.json").write_text(
