@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   technical-review:
-    name: IAOGPT scheduled automated technical gates
+    name: IAOGPT manual source qualification gates
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
