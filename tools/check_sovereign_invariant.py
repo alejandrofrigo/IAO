@@ -347,9 +347,12 @@ def main() -> int:
         for marker in ("cdn.jsdelivr.net", "esm.sh", "huggingface.co", "onnx-community", "invitation-feed.json", "FIRST_CHAT_SEND"):
             if marker in chat_source:
                 errors.append(f"CENTRAL_BROWSER_MODEL_OR_INVITATION_DEPENDENCY:{marker}")
-        for marker in ("127.0.0.1:11434", "NEW_CHAT_ACTION", "EXPLICIT_NEW_CHAT_AND_FEDERATION_OPT_IN"):
+        for marker in ("127.0.0.1:11434", "NEW_CHAT_ACTION", "EXPLICIT_NEW_CHAT_AND_FEDERATION_OPT_IN",
+                       "IAOGPT_PEER_INVITATION_V1", "peerIdFromPublicKey"):
             if marker not in chat_source:
                 errors.append(f"LOCAL_MODEL_OR_NEW_CHAT_CONSENT_INVARIANT_MISSING:{marker}")
+        if "peerHostedShareUrl" in chat_source:
+            errors.append("CENTRAL_HOSTED_URL_MUST_NOT_BE_SHARED_AS_PEER_INVITATION")
         for marker in ("EXPLICIT_NEW_CHAT_AND_FEDERATION_OPT_IN", "NEW_CHAT_ACTION"):
             if marker not in federation_source:
                 errors.append(f"BROWSER_FEDERATION_CONSENT_INVARIANT_MISSING:{marker}")
