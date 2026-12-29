@@ -172,7 +172,7 @@ jobs:
           semantic_findings = []
           contracts = {
               "web/hostless-federation.js": (
-                  "payload.type !== \"hello\"",
+                  'if (msg.type === "hello")',
                   'if (!channel && msg.type !== "hello" && transport !== "libp2p-circuit-relay-v2") return;',
                   "channel.send(JSON.stringify(packet));",
                   "async sendBinary(peerId, requestId",
