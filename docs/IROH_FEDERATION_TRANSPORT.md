@@ -51,6 +51,17 @@ with mode 0600 where supported and must be backed up securely:
 IAO_IROH_IDENTITY_PATH=/path/to/this-runtime/iroh-endpoint.key
 ```
 
+The persistent federation daemon keeps its inbound Iroh listener disabled
+unless the operator explicitly sets:
+
+```sh
+IAO_IROH_LISTENER_ENABLED=true
+```
+
+When enabled, the daemon publishes its EndpointId and ticket in its local
+runtime report for authenticated discovery integration. It does not publish
+the ticket to a public feed automatically, and it does not grant membership.
+
 No managed relay is enabled by default. With no relay URLs, the endpoint uses
 direct connectivity only. To permit independently operated relays, set a JSON
 array of HTTPS relay URLs:
