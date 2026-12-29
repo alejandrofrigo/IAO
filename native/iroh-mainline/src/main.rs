@@ -773,7 +773,7 @@ mod tests {
 
     #[tokio::test]
     async fn signed_endpoint_address_round_trips_through_local_mainline_testnet()
-    -> Result<(), Box<dyn std::error::Error>> {
+    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let testnet = Testnet::new(3).await?;
 
         let mut writer_builder = Dht::builder();
@@ -803,7 +803,9 @@ mod tests {
             timeout(Duration::from_secs(10), async {
                 loop {
                     match resolve_endpoint_address(&reader, &endpoint.id()).await {
-                        Ok(record) => return Ok::<_, Box<dyn std::error::Error>>(record),
+                        Ok(record) => {
+                            return Ok::<_, Box<dyn std::error::Error + Send + Sync>>(record);
+                        }
                         Err("ADDRESS_RECORD_NOT_FOUND") => {
                             sleep(Duration::from_millis(50)).await;
                         }
