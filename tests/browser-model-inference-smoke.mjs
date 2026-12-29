@@ -42,8 +42,13 @@ const pageErrors = [];
 
 page.on("pageerror", error => pageErrors.push(error.message));
 page.on("response", response => {
-  if (response.url().includes("/onnx/model_quantized.onnx")) {
-    modelResponses.push({ status: response.status(), url: response.url() });
+  const request = response.request();
+  let requestedUrl = request.url();
+  for (let previous = request.redirectedFrom(); previous; previous = previous.redirectedFrom()) {
+    requestedUrl = previous.url();
+  }
+  if (requestedUrl.includes("/onnx/model_quantized.onnx")) {
+    modelResponses.push({ status: response.status(), url: response.url(), requestedUrl });
   }
 });
 
