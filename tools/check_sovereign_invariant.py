@@ -12,6 +12,12 @@ DECENTRALIZED_ONLY = ROOT / "docs/architecture/IAOGPT_DECENTRALIZED_ONLY_FEDERAT
 LEGACY_DISCOVERY = ROOT / "omega/federation_discovery_engine.py"
 LEGACY_REGISTRY = ROOT / "omega/federation_registry_api.py"
 LEGACY_COORDINATOR = ROOT / "omega/central_coordinator.py"
+LEGACY_ONION_DISCOVERY = ROOT / "omega/onion_discovery.py"
+LEGACY_EVIDENCE_FEED = ROOT / "omega/federation_evidence_feed.py"
+NETWORK_DISCOVERY_CONFIG = ROOT / "config/network-discovery.json"
+EDGE_CARGO = ROOT / "mobile/rust/edge-core/Cargo.toml"
+EDGE_HOST = ROOT / "mobile/rust/edge-core/src/host.rs"
+P2P_NODE = ROOT / "tools/iao_libp2p_federation_node.py"
 
 FIVE_CRITERIA = (
     "IAOGPT_CRITERION_DECENTRALIZED",
@@ -123,6 +129,44 @@ def main() -> int:
         for marker in ("while True", "/proc", "subprocess", "control_plane", "importlib"):
             if marker in coordinator:
                 errors.append(f"CENTRAL_COORDINATOR_RUNTIME_REINTRODUCED:{marker}")
+
+    for path, forbidden in (
+        (LEGACY_ONION_DISCOVERY, ("requests", "urllib", "urlopen", "httpx", "aiohttp", "https://")),
+        (LEGACY_EVIDENCE_FEED, ("urllib.request", "urlopen", "raw.githubusercontent.com", "api.github.com")),
+        (P2P_NODE, ("import_public_feed", "fetch_onion_peer_feed", "IAO_FEDERATION_EVIDENCE_FEED_URL", "public_candidate_feed_url")),
+    ):
+        if not path.is_file():
+            errors.append(f"P2P_DISCOVERY_ADAPTER_MISSING:{path.relative_to(ROOT)}")
+            continue
+        source = path.read_text(encoding="utf-8")
+        for marker in forbidden:
+            if marker in source:
+                errors.append(f"EXTERNAL_DISCOVERY_PATH_REINTRODUCED:{path.relative_to(ROOT)}:{marker}")
+
+    if not NETWORK_DISCOVERY_CONFIG.is_file():
+        errors.append("P2P_DISCOVERY_CONFIG_MISSING")
+    else:
+        import json
+        try:
+            config = json.loads(NETWORK_DISCOVERY_CONFIG.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            config = {}
+        if config.get("github", {}).get("enabled") is not False:
+            errors.append("GITHUB_DISCOVERY_MUST_REMAIN_DISABLED")
+        if any(config.get(key) for key in ("tor_onion_feeds", "tor_https_feeds", "https_feeds", "signed_directories")):
+            errors.append("HTTP_DIRECTORY_DISCOVERY_MUST_REMAIN_EMPTY")
+        if config.get("peer_to_peer", {}).get("gossipsub") is not True:
+            errors.append("GOSSIPSUB_DISCOVERY_MUST_BE_ENABLED")
+
+    if not EDGE_CARGO.is_file() or '"gossipsub"' not in EDGE_CARGO.read_text(encoding="utf-8"):
+        errors.append("NATIVE_RUST_GOSSIPSUB_DEPENDENCY_MISSING")
+    if not EDGE_HOST.is_file():
+        errors.append("NATIVE_RUST_GOSSIPSUB_HOST_MISSING")
+    else:
+        host_source = EDGE_HOST.read_text(encoding="utf-8")
+        for marker in ("gossipsub::Behaviour", "MessageAuthenticity::Signed", "decode_peer_announcement", "publish_local_peer_announcement"):
+            if marker not in host_source:
+                errors.append(f"NATIVE_RUST_GOSSIPSUB_FEATURE_MISSING:{marker}")
 
     if "supported mobile participation path remains Android" in policy:
         errors.append("ANDROID_MUST_NOT_BE_A_MANDATORY_ENDPOINT_CLASS")
