@@ -12,6 +12,7 @@ def test_refresh_requires_a_live_circuit_relay_reservation_and_peer_identity():
         "relayReservationEstablished": True,
         "webrtcRelayAddressAvailable": True,
         "relayFallbackAvailable": True,
+        "localPeerId": "12D3KooWLocalPeer",
         "observedAt": now.isoformat(),
         "results": [{
             "peerId": "12D3KooWTestPeer",
@@ -20,6 +21,8 @@ def test_refresh_requires_a_live_circuit_relay_reservation_and_peer_identity():
             "status": "PASS",
             "relayServiceSupported": True,
             "relayReservationEstablished": True,
+            "webrtcRelayAddressAvailable": True,
+            "webrtcRelayMultiaddrs": ["/dns/relay.example/udp/4002/quic-v1/webtransport/p2p/12D3KooWTestPeer/p2p-circuit/webrtc/p2p/12D3KooWLocalPeer"],
         }],
     }
     manifest = build_manifest(summary, b"verified-report", "123", "abc123", now)
@@ -55,6 +58,7 @@ def test_refresh_accepts_ca_signed_dns_webtransport_relay_without_certhash():
         "relayReservationEstablished": True,
         "webrtcRelayAddressAvailable": True,
         "relayFallbackAvailable": True,
+        "localPeerId": "12D3KooWLocalPeer",
         "results": [{
             "peerId": peer_id,
             "actualPeerId": peer_id,
@@ -63,6 +67,8 @@ def test_refresh_accepts_ca_signed_dns_webtransport_relay_without_certhash():
             "status": "PASS",
             "relayServiceSupported": True,
             "relayReservationEstablished": True,
+            "webrtcRelayAddressAvailable": True,
+            "webrtcRelayMultiaddrs": ["/dns/relay.minip2p.com/udp/19876/quic-v1/webtransport/p2p/" + peer_id + "/p2p-circuit/webrtc/p2p/12D3KooWLocalPeer"],
         }],
     }
     manifest = build_manifest(summary, b"verified-ca-relay", "456", "def456")
