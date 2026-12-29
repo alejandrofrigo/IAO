@@ -2778,3 +2778,29 @@ mod peer_admission_tests {
         ));
     }
 }
+
+
+#[cfg(test)]
+mod webrtc_direct_certificate_tests {
+    use super::load_or_create_webrtc_direct_certificate;
+
+    #[test]
+    fn web_rtc_direct_certificate_is_persisted_across_node_restarts() {
+        let root = std::env::temp_dir().join(format!(
+            "iaogpt-webrtc-direct-cert-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system clock")
+                .as_nanos()
+        ));
+        let dht_path = root.join("federation").join("dht.sqlite3");
+        let first = load_or_create_webrtc_direct_certificate(&dht_path)
+            .expect("first start creates the WebRTC Direct certificate");
+        let second = load_or_create_webrtc_direct_certificate(&dht_path)
+            .expect("restart reloads the WebRTC Direct certificate");
+        assert_eq!(first.serialize_pem(), second.serialize_pem());
+        assert!(root.join("federation").join("webrtc-direct.pem").is_file());
+        std::fs::remove_dir_all(root).expect("temporary certificate directory cleanup");
+    }
+}
