@@ -384,6 +384,7 @@
       };
       channel.onmessage = event => this.receive(peerId, channel, event.data).catch(() => {});
       channel.onclose = () => {
+        this.lastSyncRequests.delete(peerId);
         this.onStatus({ state: "PEER_DISCONNECTED", peerId, queued: true });
         this.scheduleReconnect(peerId);
       };
