@@ -135,6 +135,9 @@ def test_private_chat_messages_are_not_gossiped_to_third_party_peers():
     source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     assert "if (stored.pinned) await this.forwardSyncRecords([stored], peerId)" in source
     assert "const pinned = await this.verifyMembershipPayload(payload)" in source
+    assert "priorBody.sequence === body.sequence && priorPayload.eventHash !== payload.eventHash" in source
+    assert "lastSyncRequests = new Map()" in source
+    assert "now - (this.lastSyncRequests.get(peerId) || 0) < 1000" in source
     assert 'payloadSchema !== "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1"' in source
     assert "const rows = (await this.allReceived()).filter(row => row.pinned)" in source
 
