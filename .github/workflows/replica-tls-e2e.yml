@@ -1,4 +1,4 @@
-name: IAOGPT strict TLS replica recovery and retention audit
+name: Qualify strict TLS replica recovery (CI only)
 
 on:
   push:
@@ -56,10 +56,3 @@ jobs:
           IAO_TEST_TLS_KEY: ${{ github.workspace }}/.test-tls/server.key
           IAO_TEST_TLS_CERT: ${{ github.workspace }}/.test-tls/server.crt
         run: node tests/replica-tls-recovery-e2e.mjs
-      - name: Upload TLS recovery evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: iaogpt-strict-tls-replica-recovery
-          path: artifacts/replica-tls-audit/
-          if-no-files-found: ignore
