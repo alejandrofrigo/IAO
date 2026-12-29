@@ -1,6 +1,6 @@
 const MODEL_MANIFEST_URL="./iaogpt-model-manifest.json",SYSTEM="Eres IAOGPT, un asistente útil y preciso. Sigue primero la instrucción concreta del usuario, incluidos los requisitos de formato, idioma, longitud y texto exacto. Si pide responder únicamente con una cadena, devuelve solo esa cadena, sin prefijos, saludos, explicaciones ni comillas. No añadas contenido que no se haya solicitado. Responde en español salvo que se solicite otro idioma. Sé claro y honesto; no inventes capacidades, acciones ni fuentes.";
 const $=s=>document.querySelector(s),retryModel=$("#retry-model"),prompt=$("#prompt"),messagesEl=$("#messages"),welcome=$("#welcome"),status=$("#status"),federationStatus=$("#federation-status"),send=$("#send"),historyEl=$("#history"),sidebar=$("#sidebar"),backdrop=$("#backdrop");
-const DB="iaogpt-federation-invitation-v1",STORE="identity",CHAT_KEY="iaogpt-gpt-conversations-v1",enc=new TextEncoder();let model=null,modelManifest=null,modelLoading=false,busy=false,turns=[],chats=[],active=null,firstSendConsentReady=false,federation=null,federationStartPromise=null,federationBootstrapPromise=null,federationEvidenceQueue=Promise.resolve();
+const DB="iaogpt-federation-invitation-v1",STORE="identity",CHAT_KEY="iaogpt-gpt-conversations-v1",enc=new TextEncoder();let model=null,modelManifest=null,modelLoading=false,busy=false,turns=[],chats=[],active=null,firstSendConsentReady=false,federation=null,federationStartPromise=null,federationBootstrapPromise=null,federationEvidenceQueue=Promise.resolve(),artifactTransfer=null;
 const id=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7),b64=b=>{let s="";for(const x of new Uint8Array(b))s+=String.fromCharCode(x);return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"")},unb64=value=>{const normalized=value.replace(/-/g,"+").replace(/_/g,"/");return Uint8Array.from(atob(normalized+"=".repeat((4-normalized.length%4)%4)),c=>c.charCodeAt(0))},canon=o=>Array.isArray(o)?"["+o.map(canon).join(",")+"]":o&&typeof o==="object"?"{"+Object.keys(o).sort().map(k=>JSON.stringify(k)+":"+canon(o[k])).join(",")+"}":JSON.stringify(o);
 function db(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE)};r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
 async function read(k){const d=await db();return new Promise((ok,no)=>{const t=d.transaction(STORE,"readonly"),r=t.objectStore(STORE).get(k);r.onsuccess=()=>ok(r.result||null);r.onerror=()=>no(r.error);t.oncomplete=()=>d.close()})}
@@ -171,6 +171,23 @@ function queueFederationEvidence(event, transport) {
     federationStatus.textContent = "Federación: error persistiendo evidencia (" + (error?.message || String(error)) + ").";
   });
 }
+const P2P_ARTIFACT_CACHE="iaogpt-p2p-artifacts-v1";
+function artifactCacheKey(sha256){return new Request(new URL("./__iao_p2p_artifacts__/"+sha256,location.href).href)}
+function instanceHasAuthenticatedPeers(){return Boolean(federation&&federation.authenticatedPeers?.size)}
+async function cacheVerifiedArtifact(response,sha256,library){
+  const verified=library.verifyModelResponse(response,sha256);
+  if(!globalThis.caches?.open||!verified.body?.tee)return verified;
+  const [modelBody,cacheBody]=verified.body.tee();
+  const headers=new Headers(verified.headers);
+  headers.delete("content-length");
+  headers.set("x-iao-verified-sha256",sha256);
+  const cached=new Response(cacheBody,{status:verified.status,statusText:verified.statusText,headers});
+  caches.open(P2P_ARTIFACT_CACHE)
+    .then(cache=>cache.put(artifactCacheKey(sha256),cached))
+    .then(()=>{if(federationStatus)federationStatus.textContent="Federación: artefacto local verificado y disponible para distribución P2P."})
+    .catch(()=>{});
+  return new Response(modelBody,{status:verified.status,statusText:verified.statusText,headers});
+}
 function handleFederationMessage(message, transport) {
   let payload;
   try { payload = JSON.parse(message.payload); } catch { payload = null; }
@@ -199,8 +216,29 @@ instance=new Transport({
   iceServers:bootstrap?.ice_servers?.length?bootstrap.ice_servers:undefined,
   consentRecord,
   onStatus:event=>queueFederationEvidence(event,instance),
-  onMessage:message=>handleFederationMessage(message,instance)
-});try{const result=await instance.start(identity,consentRecord);federation=instance;federationStatus.textContent=result.globalDiscoveryActive?"Federación: identidad activa ("+result.peerId.slice(0,12)+"); descubrimiento global activo mediante "+result.nostrRelayCount+" relays; mensajes por canal P2P cifrado.":"Federación: identidad activa ("+result.peerId.slice(0,12)+"); descubrimiento global no disponible; emparejamiento manual sigue habilitado.";return federation}catch(error){instance.close();federationStatus.textContent="Federación: transporte no iniciado ("+(error?.message||String(error))+").";throw error}})();try{return await federationStartPromise}finally{federationStartPromise=null}}
+  onMessage:message=>{
+    if(artifactTransfer)artifactTransfer.handleMessage(message).catch(error=>queueFederationEvidence({state:"P2P_ARTIFACT_CONTROL_REJECTED",reason:error?.message||String(error)},instance));
+    handleFederationMessage(message,instance);
+  },
+  onBinaryMessage:frame=>artifactTransfer?.handleBinary(frame)
+});try{const result=await instance.start(identity,consentRecord);
+if(typeof window.IAOGPTP2PArtifactTransfer==="function"&&globalThis.caches?.open){
+  artifactTransfer=new window.IAOGPTP2PArtifactTransfer({
+    transport:instance,
+    canServe:async(sha256,_peerId,maxBytes)=>{
+      if(!modelManifest?.artifacts?.some(item=>item.sha256===sha256))return false;
+      const cache=await caches.open(P2P_ARTIFACT_CACHE),response=await cache.match(artifactCacheKey(sha256));
+      return Boolean(response&&response.headers.get("x-iao-verified-sha256")===sha256&&
+        (!Number(response.headers.get("content-length"))||Number(response.headers.get("content-length"))<=maxBytes));
+    },
+    openArtifact:async sha256=>{
+      const cache=await caches.open(P2P_ARTIFACT_CACHE);
+      return await cache.match(artifactCacheKey(sha256))||null;
+    },
+    onStatus:event=>queueFederationEvidence(event,instance)
+  });
+}
+federation=instance;federationStatus.textContent=result.globalDiscoveryActive?"Federación: identidad activa ("+result.peerId.slice(0,12)+"); descubrimiento global activo mediante "+result.nostrRelayCount+" relays; mensajes por canal P2P cifrado.":"Federación: identidad activa ("+result.peerId.slice(0,12)+"); descubrimiento global no disponible; emparejamiento manual sigue habilitado.";return federation}catch(error){instance.close();federationStatus.textContent="Federación: transporte no iniciado ("+(error?.message||String(error))+").";throw error}})();try{return await federationStartPromise}finally{federationStartPromise=null}}
 async function sendFederatedMessage(content){if(!federation)return null;try{const result=await federation.send({schema:"IAOGPT_CHAT_MESSAGE_V1",conversationId:active,content,createdAt:Date.now()});federationStatus.textContent=result.state==="QUEUED_OFFLINE"?"Federación: mensaje firmado y guardado en cola local; esperando peer.":"Federación: mensaje firmado enviado; esperando acuse.";return result}catch(error){federationStatus.textContent="Federación: no se pudo encolar el mensaje ("+(error?.message||String(error))+").";return null}}
 function save(){if(!turns.length)return;let c=chats.find(x=>x.id===active);if(!c)c={id:active=id(),title:"Nueva conversación",messages:[]};c.messages=turns.slice();c.title=turns.find(x=>x.role==="user")?.content.slice(0,48)||"Nueva conversación";chats=[c,...chats.filter(x=>x.id!==c.id)].slice(0,50);try{localStorage.setItem(CHAT_KEY,JSON.stringify(chats))}catch{status.textContent="No se pudo guardar el historial en este navegador."}renderHistory()}
 function renderHistory(){historyEl.replaceChildren();if(!chats.length){const empty=document.createElement("p");empty.className="history-empty";empty.textContent="Tus conversaciones aparecerán aquí.";historyEl.append(empty);return}for(const c of chats){const b=document.createElement("button");b.type="button";b.textContent=c.title;b.className=c.id===active?"active":"";b.onclick=()=>{active=c.id;turns=c.messages.slice();renderMessages();renderHistory();closeMenu()};historyEl.append(b)}}
@@ -278,9 +316,23 @@ async function loadModel(){
       const requestedUrl=typeof input==="string"||input instanceof URL?input:input.url;
       requestedPath=new URL(requestedUrl,location.href).pathname;
     }catch{}
-    if(response.ok&&requestedPath.endsWith("/onnx/model_quantized.onnx")){
-      status.textContent="Verificando SHA-256 del modelo mientras se descarga…";
-      return library.verifyModelResponse(response,artifact.sha256);
+    if(requestedPath.endsWith("/onnx/model_quantized.onnx")){
+      if(artifactTransfer&&instanceHasAuthenticatedPeers()){
+        try{
+          status.textContent="Buscando el modelo verificado entre peers federados…";
+          const peerResponse=await artifactTransfer.requestArtifact({sha256:artifact.sha256,maxBytes:512*1024*1024,offerTimeoutMs:3500});
+          if(peerResponse){
+            status.textContent="Modelo recibido por P2P; verificando SHA-256…";
+            return await cacheVerifiedArtifact(peerResponse,artifact.sha256,library);
+          }
+        }catch(error){
+          federationStatus.textContent="Federación: descarga P2P no disponible ("+(error?.message||String(error))+"); se usará el origen fijado.";
+        }
+      }
+      if(response.ok){
+        status.textContent="Verificando SHA-256 del modelo mientras se descarga…";
+        return await cacheVerifiedArtifact(response,artifact.sha256,library);
+      }
     }
     return response;
   };
