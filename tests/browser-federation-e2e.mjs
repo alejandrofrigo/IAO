@@ -96,6 +96,9 @@ try {
         onStatus: status => { window.__events.push({ type: "status", status }); }
       });
       const { identity, consentRecord } = await window.__makeTestConsent();
+      localStorage.setItem("iaogpt-e2e-consent", JSON.stringify(consentRecord));
+      window.__identity = identity;
+      window.__consentRecord = consentRecord;
       const started = await node.start(identity, consentRecord);
       window.__node = node;
       return started;
@@ -152,11 +155,88 @@ try {
   await new Promise(resolve => setTimeout(resolve, 500));
   const duplicateCount = await peers[1].page.evaluate(id => window.__events.filter(e => e.type === "message" && e.message.id === id).length, first.id);
   if (duplicateCount !== 1) throw new Error("REPLAY_DUPLICATED_DELIVERY:" + duplicateCount);
-  await peers[0].page.evaluate(id => window.__node.peers.get(id).close(), peers[1].peerId);
-  await waitFor(events => events[0].some(e => e.type === "status" && e.status.state === "PEER_DISCONNECTED"), "DISCONNECT");
-  // Reconnection is initiated autonomously by deterministic peer identity ordering.
+
+  const membership = await peers[0].page.evaluate(async remoteId => {
+    const auth = window.__events.find(item => item.type === "status" &&
+      item.status.state === "PEER_AUTHENTICATED" && item.status.peerId === remoteId);
+    if (!auth?.status?.consentRecord || !auth.status.localHandshake || !auth.status.handshake) {
+      throw new Error("BILATERAL_MEMBERSHIP_PROOF_UNAVAILABLE");
+    }
+    const publicBytes = new Uint8Array(await crypto.subtle.exportKey("raw", window.__identity.publicKey));
+    const b64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
+    const body = {
+      schema: "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_BODY_V1",
+      eventId: crypto.randomUUID(),
+      type: "BASIC_PEER_AUTHENTICATED",
+      signerPeerId: window.__node.peerId,
+      peerId: remoteId,
+      membershipScope: "BASIC",
+      localConsent: window.__consentRecord,
+      remoteConsent: auth.status.consentRecord,
+      localHandshake: auth.status.localHandshake,
+      remoteHandshake: { body: auth.status.handshake, signature: auth.status.signature, publicKey: auth.status.publicKey },
+      createdAt: Date.now()
+    };
+    const payload = {
+      schema: "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1",
+      body,
+      signature: await window.__node.sign(body),
+      publicKey: b64(publicBytes)
+    };
+    const sent = await window.__node.send(JSON.stringify(payload));
+    const row = (await window.__node.allReceived()).find(item => {
+      try { return JSON.parse(item.body.payload)?.body?.eventId === body.eventId; } catch { return false; }
+    });
+    return { eventId: body.eventId, outerMessageId: sent.id, pinned: row?.pinned === true };
+  }, peers[1].peerId);
+  if (!membership.pinned) throw new Error("MEMBERSHIP_EVENT_NOT_PERSISTED_AS_REPLICABLE");
+  await waitFor(events => events[1].some(e => e.type === "message" && e.message.id === membership.outerMessageId), "MEMBERSHIP_EVENT_DELIVERY");
+  const receivedMembership = await peers[1].page.evaluate(eventId => window.__node.allReceived().then(rows =>
+    rows.find(row => {
+      try { return JSON.parse(row.body.payload)?.body?.eventId === eventId; } catch { return false; }
+    }) || null), membership.eventId);
+  if (!receivedMembership?.pinned) throw new Error("MEMBERSHIP_EVENT_NOT_DURABLY_REPLICATED");
+
+  // Restart peer B with the same persisted identity; its local membership event must survive.
+  await peers[1].page.evaluate(() => window.__node.close());
+  await waitFor(events => events[0].some(e => e.type === "status" && e.status.state === "PEER_DISCONNECTED"), "DISCONNECT_BEFORE_RESTART");
+  await peers[1].page.reload();
+  await peers[1].page.addScriptTag({ path: "web/hostless-federation.js" });
+  const restarted = await peers[1].page.evaluate(async ({ urls, room }) => {
+    window.__events = [];
+    const consentRecord = JSON.parse(localStorage.getItem("iaogpt-e2e-consent"));
+    const node = new window.IAOGPTHostlessFederation({
+      signalingUrls: urls, roomId: room,
+      onMessage: message => window.__events.push({ type: "message", message }),
+      onStatus: status => window.__events.push({ type: "status", status })
+    });
+    const started = await node.start(null, consentRecord);
+    window.__node = node;
+    return started;
+  }, { urls, room });
+  if (restarted.peerId !== peers[1].peerId) throw new Error("PERSISTED_PEER_ID_CHANGED_AFTER_RESTART");
+  const persistedAfterRestart = await peers[1].page.evaluate(eventId => window.__node.allReceived().then(rows =>
+    rows.some(row => {
+      try { return JSON.parse(row.body.payload)?.body?.eventId === eventId; } catch { return false; }
+    })), membership.eventId);
+  if (!persistedAfterRestart) throw new Error("MEMBERSHIP_LEDGER_NOT_PERSISTENT_AFTER_RESTART");
+
+  // Simulate a lost local record; peer A's durable replica must restore it over the P2P sync channel.
+  await peers[1].page.evaluate(async outerId => {
+    await window.__node.deleteReceived(outerId);
+    await window.__node.deleteSeen(outerId);
+  }, membership.outerMessageId);
   await waitFor(events => events[0].filter(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED").length >= 2 &&
-    events[1].filter(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED").length >= 2, "RECONNECT");
+    events[1].some(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED"), "RECONNECT_AFTER_RESTART");
+  await waitFor(async () => false, "UNUSED", 1).catch(() => {});
+  const recovered = await peers[1].page.waitForFunction(async eventId => {
+    const rows = await window.__node.allReceived();
+    return rows.some(row => {
+      try { return JSON.parse(row.body.payload)?.body?.eventId === eventId && row.pinned === true; } catch { return false; }
+    });
+  }, membership.eventId, { timeout: 25000 }).then(() => true).catch(() => false);
+  if (!recovered) throw new Error("MEMBERSHIP_EVENT_RECOVERY_FAILED_AFTER_RECONNECT");
+
   const second = await peers[0].page.evaluate(() => window.__node.send({ test: "second", nonce: "after-reconnect" }));
   const finalEvents = await waitFor(events => events[1].some(e => e.type === "message" && e.message.id === second.id), "SECOND_DELIVERY");
   const countFirst = finalEvents[1].filter(e => e.type === "message" && e.message.id === first.id).length;
