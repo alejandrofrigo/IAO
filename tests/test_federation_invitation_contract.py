@@ -72,7 +72,7 @@ def test_federation_identity_uses_non_exportable_ed25519_private_key():
 def test_service_worker_caches_the_single_chat_shell_without_legacy_invitation_pages():
     source = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     assert 'const CACHE_PREFIX = "iaogpt-chat-shell-"' in source
-    assert 'const CACHE = CACHE_PREFIX + "v16"' in source
+    assert 'const CACHE = CACHE_PREFIX + "v17"' in source
     assert '"./iaogpt-gpt.html"' in source
     assert '"./iaogpt-gpt.js"' in source
     assert '"./federation-bootstrap.json"' in source
@@ -118,7 +118,7 @@ def test_new_chat_starts_federation_and_first_send_remains_a_fallback():
     assert 'this.peerId = await digest(b64ToBytes(publicKey))' in transport
     assert 'await digest(b64ToBytes(card.publicKey))' in transport
     assert '"./hostless-federation.js"' in worker
-    assert 'const CACHE = CACHE_PREFIX + "v16"' in worker
+    assert 'const CACHE = CACHE_PREFIX + "v17"' in worker
 
 
 def test_chat_messages_are_signed_and_queued_for_federation_after_first_send():
