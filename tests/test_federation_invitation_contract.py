@@ -140,6 +140,7 @@ def test_bilateral_membership_events_are_signed_chained_and_verified_before_pers
     assert "async function acceptMembershipEvent(payload, transport)" in CHAT_JS
     assert "MEMBERSHIP_EVENT_SIGNATURE_INVALID" in CHAT_JS
     assert "MEMBERSHIP_EVENT_BILATERAL_CONSENT_INVALID" in CHAT_JS
+    assert "verifyHistoricalConsentRecord" in CHAT_JS
     assert "MEMBERSHIP_EVENT_HANDSHAKE_INVALID" in CHAT_JS
     assert 'type: "BASIC_PEER_AUTHENTICATED"' in CHAT_JS
     assert "sequence:" in CHAT_JS
