@@ -176,7 +176,7 @@ jobs:
                   'if (!channel && msg.type !== "hello" && transport !== "libp2p-circuit-relay-v2") return;',
                   "channel.send(JSON.stringify(packet));",
                   "async sendBinary(peerId, requestId",
-                  "LIBP2P_WEBRTC_LISTENER_READY",
+                  "LIBP2P_WEBRTC_RELAY_ADDRESS_READY",
                   'relayBase + "/p2p-circuit/webrtc/p2p/"',
               ),
               "web/nostr-signaling.js": (
@@ -217,12 +217,12 @@ jobs:
                   "circuitRelayTransport",
                   "webRTC",
                   "dcutr",
-                  'listen: ["/p2p-circuit", "/webrtc"]',
+                  'listen: ["/p2p-circuit"]',
               ),
               "web/libp2p-browser-probe.js": (
                   "relayFallbackAvailable",
                   "relayServiceSupported",
-                  "webrtcListenerAvailable",
+                  "webrtcRelayAddressAvailable",
               ),
           }
           for path, required_contracts in contracts.items():
