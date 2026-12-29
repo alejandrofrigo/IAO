@@ -8,12 +8,12 @@ Only cryptographically authenticated peers participating through open P2P protoc
 
 ## Required decentralized mechanisms
 
-- **Identity and consent:** persistent self-certifying Ed25519 identities, authenticated transport binding, challenge freshness, bilateral signed admission, scoped capability leases, local revocation.
+- **Identity and consent:** persistent self-certifying Ed25519 identities, authenticated transport binding, challenge freshness, bilateral signed admission, scoped capability leases, local revocation. Distinct keys or successful handshakes prove protocol identities only, never independent operators or failure domains.
 - **Discovery:** Kademlia DHT, peer exchange and signed GossipSub announcements in the native Rust edge Swarm and Python federation runtime. Discovery is candidate information only; no listing creates membership. GitHub, HTTPS and onion HTTP directory feeds are disabled and are not federation paths.
 - **Adaptive topology:** DANTE-inspired local reconnection and load-aware overlay adaptation, constrained for strict decentralization. The original DANTE research permits star-like topologies under low load; IAOGPT MUST NOT adopt a star/single-hub configuration. Enforce bounded peer degree, multiple disjoint routes, no indispensable articulation peer, and local rebalancing after churn. Degree or routing prominence never grants authority.
 - **Transport:** libp2p TCP/QUIC/WebSocket/WebRTC where supported, direct NAT traversal and optional peer-operated Circuit Relay v2. A relay forwards traffic but has no membership or content authority.
 - **Storage:** content-addressed manifests, encrypted shards, peer-to-peer block exchange, erasure coding and signed durable receipts. Vault-style gossip and publicly verifiable selection may guide repair.
-- **Coordination:** peer-to-peer signed task leases, fencing tokens, deduplication, deterministic conflict resolution and replicated event logs; no singleton scheduler.
+- **Coordination:** peer-to-peer signed task leases, fencing tokens, deduplication, deterministic conflict resolution and replicated event logs; no singleton scheduler. BFT validator membership requires independently verified failure domains; the current protocol-peer cache explicitly reports zero such proofs.
 - **Recovery:** anti-entropy, peer-local journals, multiple independent replicas and source-loss retrieval. Bootstrap or hosted-service loss must not invalidate existing peer trust or data.
 - **AI execution:** each peer may run local models or explicitly opt into optional external model adapters. No vendor model API may be required for federation identity, consensus, routing, storage, or recovery.
 - **Autonomy:** supervisors may create/restart bounded local agent processes under prior resource authorization. These are local virtual peers until independent control and failure domains are proven.
@@ -59,6 +59,6 @@ Full decentralized operation is accredited only when independently controlled pe
 
 ## Status
 
-The native Rust edge Swarm now includes signed GossipSub peer announcements with origin binding, TTL and address validation. The Python federation runtime uses its peer-signed GossipSub and DHT exchange. GitHub candidate feeds and external onion HTTP directory fetches have been disabled in the runtime and compatibility modules. These are implementation changes, not proof of a live independent global mesh.
+The native Rust edge Swarm now includes signed GossipSub peer announcements with origin binding, TTL and address validation. Protocol-verified peers are no longer labeled as independent operators: their failure domains remain `UNVERIFIED` until separately attested. The Python federation runtime uses its peer-signed GossipSub and DHT exchange. GitHub candidate feeds and external onion HTTP directory fetches have been disabled in the runtime and compatibility modules. These are implementation changes, not proof of a live independent global mesh.
 
 This contract sets the permanent architecture and isolation rules. It does not claim that every legacy module has already been removed or that the live public mesh has already passed independent accreditation.
