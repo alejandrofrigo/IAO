@@ -16,6 +16,11 @@ on:
     paths:
       - "docs/ADR-024-sovereign-digital-only-invariant.md"
       - "docs/architecture/IAOGPT_DECENTRALIZED_ONLY_FEDERATION.md"
+      - "tools/check_sovereign_invariant.py"
+      - "tests/test_sovereign_legacy_registry_isolation.py"
+      - "omega/federation_registry_api.py"
+      - "omega/federation_discovery_engine.py"
+      - "docs/architecture/IAOGPT_DECENTRALIZED_ONLY_FEDERATION.md"
       - "scripts/replica_recurring_audit.py"
       - "tools/check_sovereign_invariant.py"
       - ".github/workflows/sovereign-invariant-guard.yml"
