@@ -37,13 +37,18 @@ if (artifactProvider && artifactConsumer) {
       artifactConsumer.p2pArtifactPeerId !== artifactProvider.peerId) failures.push("p2p_artifact_peer_identity_mismatch");
   if (artifactProvider.p2pArtifactSha256 !== artifactConsumer.p2pArtifactSha256 ||
       artifactProvider.p2pArtifactBytes !== artifactConsumer.p2pArtifactBytes) failures.push("p2p_artifact_content_mismatch");
-  if (artifactProvider.p2pArtifactTransport !== "webrtc-datachannel" ||
-      !(artifactProvider.p2pArtifactDirectChunks > 0) ||
-      artifactProvider.p2pArtifactRelayChunks !== 0) failures.push("p2p_artifact_data_plane_not_direct");
+  if (artifactProvider.p2pArtifactTransport !== "libp2p-circuit-relay-v2" ||
+      !(artifactProvider.p2pArtifactRelayChunks > 0) ||
+      artifactConsumer.p2pArtifactTransport !== "libp2p-circuit-relay-v2" ||
+      !(artifactConsumer.p2pArtifactRelayChunks > 0)) failures.push("p2p_artifact_data_plane_not_circuit_relay");
 }
 if (!a.mutualEd25519Authentication || !b.mutualEd25519Authentication) failures.push("ed25519_authentication_missing");
 if (!a.bilateralBasicConsent || !b.bilateralBasicConsent) failures.push("basic_consent_missing");
 if (a.acceptedRelays < 1 || b.acceptedRelays < 1) failures.push("no_public_relay_accepted");
+if (!a.libp2pCircuitRelayFallback || !b.libp2pCircuitRelayFallback ||
+    a.applicationTransport !== "libp2p-circuit-relay-v2" ||
+    b.applicationTransport !== "libp2p-circuit-relay-v2") failures.push("libp2p_circuit_relay_application_fallback_missing");
+if (!a.relayPeerId || a.relayPeerId !== b.relayPeerId) failures.push("libp2p_relay_peer_identity_mismatch");
 if (failures.length) throw new Error("CROSS_RUNNER_FEDERATION_FAILED:" + failures.join(","));
 const directWebRTCDataChannel = Boolean(a.directWebRTCDataChannel && b.directWebRTCDataChannel);
 const membershipEventTransport = a.membershipEventTransport === b.membershipEventTransport
@@ -60,6 +65,8 @@ const report = {
   mutualEd25519Authentication:true,
   bilateralBasicConsent:true,
   directWebRTCDataChannel,
+  libp2pCircuitRelayFallback:true,
+  relayPeerId:a.relayPeerId,
   applicationTransport:[a.applicationTransport,b.applicationTransport],
   bidirectionalSignedMessages:true,
   replicatedSignedMembershipLedger:true,
