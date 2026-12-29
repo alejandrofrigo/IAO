@@ -32,6 +32,10 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
     if model_adapter not in allowed_adapters:
         raise ValueError("MODEL_ADAPTER must be disabled or local ollama")
     provider = e.get("MODEL_PROVIDER", "").strip().lower()
+    if provider not in {"", "disabled", "ollama"}:
+        raise ValueError("CENTRAL_MODEL_PROVIDER_FORBIDDEN")
+    if model_adapter == "disabled" and provider not in {"", "disabled"}:
+        raise ValueError("CENTRAL_MODEL_PROVIDER_FORBIDDEN")
     if model_adapter != "disabled" and provider and provider != model_adapter:
         raise ValueError("MODEL_ADAPTER and MODEL_PROVIDER must match")
     return Settings(
