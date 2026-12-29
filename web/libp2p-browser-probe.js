@@ -41,6 +41,7 @@
             multiaddr: candidate.multiaddr,
             status: actualPeerId === candidate.peerId ? "PASS" : "PEER_ID_MISMATCH",
             transport: candidate.transport || (candidate.multiaddr.includes("/tls/ws") ? "websockets" : "webtransport"),
+            source: candidate.source || "bootstrap-manifest",
             relayServiceSupported,
             relayMultiaddrs,
             relayReservationEstablished: relayMultiaddrs.length > 0,
@@ -54,7 +55,8 @@
             multiaddr: candidate.multiaddr,
             status: "FAILED",
             error: error?.message || String(error),
-            transport: candidate.transport || (candidate.multiaddr.includes("/tls/ws") ? "websockets" : "webtransport")
+            transport: candidate.transport || (candidate.multiaddr.includes("/tls/ws") ? "websockets" : "webtransport"),
+            source: candidate.source || "bootstrap-manifest"
           };
         }
       });
