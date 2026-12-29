@@ -10,7 +10,7 @@
   "expiresAt": "2026-12-29T23:45:52.304015+00:00",
   "discoveryOnly": true,
   "candidateOnly": true,
-  "browserVerified": false,
+  "browserVerified": true,
   "enrollmentPerformed": false,
   "applicationMessagesSent": false,
   "candidates": [
@@ -20,5 +20,15 @@
       "transport": "webtransport",
       "source": "public-dht-discovery-authenticated-peer"
     }
-  ]
+  ],
+  "browserVerification": {
+    "result": "PASS",
+    "runId": "52412397587",
+    "jobId": "162127412050",
+    "artifactId": "18100415324",
+    "artifactZipSha256": "83cf4112cdf40e7b7ec089dd56b8e486fd9f75fb15b1b44fbaf8183299cbb520",
+    "observedAt": "2026-12-28T23:57:22.058Z",
+    "actualPeerId": "12D3KooWMHHx5D7SnLwiZREviDP84pAc1jFESqgp1uwmoWvU8UVu",
+    "discoveryOnly": true
+  }
 }
