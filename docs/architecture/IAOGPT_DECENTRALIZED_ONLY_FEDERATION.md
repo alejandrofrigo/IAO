@@ -38,6 +38,11 @@ The sovereign runtime ships with **no built-in public bootstrap host, vendor ren
 | Component | Existing behavior / risk | Required treatment |
 |---|---|---|
 | `omega/federation_discovery_engine.py` | GitHub raw/API-backed node directory; probes arbitrary public API URLs | Exclude from membership discovery; replace with DHT and signed peer exchange |
+| `omega/federation_discovery.py`, `omega/federation_discovery_controller.py`, `omega/federation_autojoin.py`, `omega/external_network.py`, `omega/peer_gossip_supervisor.py`, `omega/replica_discovery_http.py` | Legacy GitHub/HTTPS/onion directory workers | Replaced by no-network P2P-only compatibility facades; native peer runtime owns discovery |
+| `tools/iao_federation_agent.py`, `tools/iao_federation_autojoin.py`, `tools/iao_federation_autonomy.py`, `tools/iao_federation_autonomous.py` | Legacy endpoint-feed and HTTP autojoin tools | Disabled; no URL-based candidate or enrollment path |
+| `omega/federation_autonomous_hub.py` | Hosted search/delegation hub | Disabled; no central delegator or hosted search API |
+| `omega/release_distribution.py`, `tools/iao_peer_package_mirror.py` | HTTPS/GitHub package release and mirror | Signed peer-addressed V2 announcements and libp2p release streams; HTTP mirror disabled |
+| `.github/workflows/peer-release-distribution.yml`, `.github/workflows/p2p-public-discovery-evidence.yml` | GitHub release publishing and scheduled public DHT scans | CI-only qualification; no release publication, scheduled network discovery, or artifact distribution |
 | `omega/federation_registry_api.py` | HTTP endpoint registration persisted via GitHub-backed engine | Excluded from sovereign runtime; retain only a fail-closed compatibility facade |
 | `omega/federation_evidence_feed.py` | GitHub raw-content candidate feed | Permanently disabled; P2P-only compatibility facade |
 | `omega/onion_discovery.py` | Legacy HTTP(S) onion directory fetcher | HTTP fetching removed; local onion addresses and signed GossipSub records only |
