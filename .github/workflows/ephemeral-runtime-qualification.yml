@@ -134,11 +134,3 @@ jobs:
           print(json.dumps(report, indent=2))
           PY
 
-      - name: Upload execution evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: iaogpt-ephemeral-ci-${{ github.run_id }}
-          path: artifacts/
-          if-no-files-found: warn
-          retention-days: 30
