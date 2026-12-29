@@ -92,10 +92,32 @@ function queueFederationEvidence(event, transport) {
         throw Error("MEMBERSHIP_EVENT_SIGNING_MATERIAL_UNAVAILABLE");
       }
       const priorEvents = Array.isArray(existing.membershipEvents) ? [...existing.membershipEvents] : [];
-    const previous = priorEvents
-        .filter(item => item.body?.signerPeerId === identity.peerId && item.chainVerified !== false)
-        .sort((a, b) => a.body.sequence - b.body.sequence)
-        .at(-1);
+      if (transport?.allReceived && transport?.verifyMembershipPayload) {
+        for (const row of await transport.allReceived()) {
+          try {
+            const payload = JSON.parse(row.body.payload);
+            if (payload?.schema === "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1" &&
+                await transport.verifyMembershipPayload(payload) &&
+                !priorEvents.some(item => (item.eventId || item.body?.eventId) === payload.body?.eventId)) {
+              priorEvents.push(payload);
+            }
+          } catch {}
+        }
+      }
+      const signerEvents = priorEvents
+        .filter(item => item.body?.signerPeerId === identity.peerId)
+        .sort((a, b) => a.body.sequence - b.body.sequence);
+      const verifiedChain = new Map();
+      for (const item of signerEvents) {
+        if (item.body.sequence === 1 && item.body.previousHash === null) verifiedChain.set(1, item);
+        else {
+          const previousItem = verifiedChain.get(item.body.sequence - 1);
+          if (previousItem && previousItem.eventHash === item.body.previousHash) {
+            verifiedChain.set(item.body.sequence, item);
+          }
+        }
+      }
+      const previous = [...verifiedChain.values()].sort((a, b) => a.body.sequence - b.body.sequence).at(-1);
       const body = {
         schema: "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_BODY_V1",
         eventId: id(),
