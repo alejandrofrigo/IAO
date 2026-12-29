@@ -45,12 +45,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     // Server mode is intentional: this process must be independently
     // reachable on its advertised public UDP port and run persistently.
-    let async_dht = Dht::builder()
-        .mode(Mode::Server)
-        .port(port)
-        .build_async()
-        .await?;
-    let dht = async_dht.as_sync().clone();
+    let starting = serde_json::json!({
+        "schema": "iaogpt-mainline-index-v1",
+        "status": "starting",
+        "bind": format!("0.0.0.0:{port}/udp"),
+        "bootstrap": "Mainline DHT default bootstrap peers; no N0 curated index list or relay",
+        "membership_granted": false,
+    });
+    println!("{}", serde_json::to_string(&starting)?);
+    std::io::Write::flush(&mut std::io::stdout())?;
+
+    // n0-mainline 0.8.x exposes the synchronous builder; bootstrap DNS can
+    // block in restricted networks, so the starting record is emitted first.
+    let dht = Dht::builder().mode(Mode::Server).port(port).build()?;
     let index = Server::default();
     let _service = index
         .attach_with_rendezvous(dht, Some(RENDEZVOUS_HASH))
