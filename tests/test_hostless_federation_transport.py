@@ -79,9 +79,10 @@ def test_browser_federation_uses_nostr_as_signaling_only_not_message_relay():
     assert 'type: "message"' in source
     assert 'this.tools.nip44.v2.encrypt(JSON.stringify(envelope)' in source
     transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
-    assert "this.nostrSignaling.sendMessage(peerId, packetObject)" in transport
-    assert "this.nostrDiscoveredPeers.has(peerId)" in transport
-    assert 'state: "P2P_BINARY_RELAY_SENT"' in transport
+    assert "this.nostrSignaling.sendMessage(peerId, packetObject)" not in transport
+    assert 'payload.type !== "hello"' in transport
+    assert 'channel.send(JSON.stringify(packet))' in transport
+    assert 'state: "P2P_BINARY_RELAY_SENT"' not in transport
     assert 'createDataChannel("iaogpt-v1"' in transport
     assert 'msg.type === "data"' in transport
 
