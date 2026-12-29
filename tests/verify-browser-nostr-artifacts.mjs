@@ -19,6 +19,14 @@ if (a.runnerImage === b.runnerImage) failures.push("runner_image_not_independent
 if (a.remotePeerId !== b.peerId || b.remotePeerId !== a.peerId) failures.push("mutual_peer_discovery_mismatch");
 if (a.receivedFromPeerId !== b.peerId || b.receivedFromPeerId !== a.peerId) failures.push("message_origin_mismatch");
 if (a.receivedMessageId !== b.sentMessageId || b.receivedMessageId !== a.sentMessageId) failures.push("signed_message_exchange_incomplete");
+if (!a.replicatedSignedMembershipEvent || !b.replicatedSignedMembershipEvent) failures.push("signed_membership_replication_missing");
+if (a.receivedMembershipEventId !== b.membershipEventId || b.receivedMembershipEventId !== a.membershipEventId) failures.push("membership_event_id_mismatch");
+if (a.receivedMembershipEventHash !== b.membershipEventHash || b.receivedMembershipEventHash !== a.membershipEventHash) failures.push("membership_event_hash_mismatch");
+if (a.receivedMembershipSignerPeerId !== b.peerId || b.receivedMembershipSignerPeerId !== a.peerId) failures.push("membership_event_signer_mismatch");
+if (a.receivedMembershipFromPeerId !== b.peerId || b.receivedMembershipFromPeerId !== a.peerId) failures.push("membership_event_transport_origin_mismatch");
+if (!a.localMembershipRecordPinned || !b.localMembershipRecordPinned ||
+    !a.remoteMembershipRecordPinned || !b.remoteMembershipRecordPinned ||
+    !a.remoteMembershipRecordVerified || !b.remoteMembershipRecordVerified) failures.push("membership_record_not_verified_and_persisted");
 if (!a.globalDiscoveryActive || !b.globalDiscoveryActive) failures.push("global_discovery_inactive");
 if (!a.mutualEd25519Authentication || !b.mutualEd25519Authentication) failures.push("ed25519_authentication_missing");
 if (!a.bilateralBasicConsent || !b.bilateralBasicConsent) failures.push("basic_consent_missing");
@@ -36,6 +44,10 @@ const report = {
   bilateralBasicConsent:true,
   directWebRTCDataChannel:true,
   bidirectionalSignedMessages:true,
+  replicatedSignedMembershipLedger:true,
+  membershipEventIds:[a.membershipEventId,b.membershipEventId],
+  membershipEventHashes:[a.membershipEventHash,b.membershipEventHash],
+  membershipEventTransport:"direct WebRTC DataChannel",
   relayAcceptance:[a.acceptedRelays,b.acceptedRelays],
   observedAt:new Date().toISOString()
 };
