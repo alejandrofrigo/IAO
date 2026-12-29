@@ -387,7 +387,8 @@
         const remoteLibp2pPeerId = connection.remotePeer.toString();
         const peerId = this.libp2pPeerBindings.get(remoteLibp2pPeerId);
         if (!peerId || !this.nostrDiscoveredPeers.has(peerId)) throw new Error("LIBP2P_PEER_BINDING_NOT_VERIFIED");
-        const channel = { readyState: "open", bufferedAmount: 0, send: value => {}, close: () => {} };
+        const responses = [];
+        const channel = { readyState: "open", bufferedAmount: 0, send: value => responses.push(value), close: () => {} };
         for (const raw of decoder.decode(bytes).split("\n").filter(Boolean)) {
           await this.receive(peerId, channel, raw, "libp2p-webrtc-circuit-relay");
         }
@@ -534,9 +535,10 @@
         const bytes = new Uint8Array(total);
         let offset = 0;
         for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-        const responses = [];
-        const channel = { readyState: "open", bufferedAmount: 0, send: value => responses.push(value) };
-        await this.receive(peerId, channel, decoder.decode(bytes), "libp2p-webrtc-circuit-relay");
+        const channel = { readyState: "open", bufferedAmount: 0, send: () => {}, close: () => {} };
+        for (const raw of decoder.decode(bytes).split("\n").filter(Boolean)) {
+          await this.receive(peerId, channel, raw, "libp2p-webrtc-circuit-relay");
+        }
       }
       return true;
     }
