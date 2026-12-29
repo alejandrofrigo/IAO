@@ -769,9 +769,7 @@ async def _run():
                             version=release_config["version"],
                             commit=release_config["commit"],
                             sha256=release_config["sha256"],
-                            package_url=release_config["package_url"],
-                            manifest_url=release_config["manifest_url"],
-                            onion_url=release_config.get("onion_url"),
+                            publisher_peer_id=str(host.get_id()),
                         )
                         release_payload = canonical_release_announcement(announcement)
                         await dht.put_value(
@@ -784,7 +782,7 @@ async def _run():
                         release_distribution["status"] = "SIGNED_ANNOUNCEMENT_PUBLISHED"
                         release_distribution["sha256"] = announcement["sha256"]
                         release_distribution["publisher_id"] = announcement["publisher_id"]
-                        release_distribution["onion_url_present"] = bool(announcement.get("onion_url"))
+                        release_distribution["publisher_peer_id"] = announcement["publisher_peer_id"]
                     except Exception as release_publish_error:
                         release_distribution["status"] = "PUBLISH_FAILED"
                         release_distribution["error"] = f"{type(release_publish_error).__name__}:{release_publish_error}"[:160]
