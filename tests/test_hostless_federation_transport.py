@@ -125,6 +125,7 @@ def test_signed_membership_records_are_durably_replicated_and_recovered():
     assert "async deleteSeen(id)" in source
     assert '["sync_request", "sync_batch", "sync_ack"].includes(msg.type)' in source
     assert "await this.verifyMembershipPayload(membershipPayload)" in source
+    assert "if (!await this.verifyMembershipPayload(payload, snapshot)) continue" in source
     assert "await this.syncReceived(channel)" in source
     assert "await this.putReceived(stored)" in source
     assert "await this.forwardSyncRecords(newlyStored, peerId)" in source
