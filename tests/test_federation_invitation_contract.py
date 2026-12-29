@@ -147,5 +147,8 @@ def test_bilateral_membership_events_are_signed_chained_and_verified_before_pers
     assert "previousHash:" in CHAT_JS
     assert "membershipEvent.eventHash" in CHAT_JS
     assert "await transport?.send?.(JSON.stringify(membershipEvent))" in CHAT_JS
+    assert "await transport.verifyMembershipPayload(payload)" in CHAT_JS
+    assert "const verifiedChain = new Map()" in CHAT_JS
+    assert "previousHash: previous?.eventHash || null" in CHAT_JS
     assert 'payload?.schema === "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1"' in CHAT_JS
     assert "chainVerified" in CHAT_JS
