@@ -240,3 +240,16 @@ def test_membership_replication_requires_a_signed_verified_remote_ack():
     assert 'state: "P2P_MESSAGE_ACKNOWLEDGED"' in source
     assert 'event.membershipVerified === true' in chat
     assert 'replicationStatus: accepted ? "PEER_STORE_ACKNOWLEDGED" : "REJECTED"' in chat
+
+
+def test_hostless_federation_uses_authenticated_libp2p_webrtc_circuit_relay_fallback():
+    source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert 'libp2pCandidates = []' in source
+    assert 'addresses: { listen: ["/p2p-circuit"] }' in (ROOT / "web" / "libp2p-browser-entry.mjs").read_text(encoding="utf-8")
+    assert 'state: "LIBP2P_RELAY_RESERVATION_ESTABLISHED"' in source
+    assert 'state: "LIBP2P_WEBRTC_RELAY_AUTHENTICATED"' in source
+    assert 'this.libp2pAuthenticatedPeers.add(peerId)' in source
+    assert 'transport === "libp2p-webrtc-circuit-relay"' in source
+    assert 'LIBP2P_PEER_BINDING_NOT_VERIFIED' in source
+    assert 'LIBP2P_RELAY_ADDRESS_SIGNATURE_INVALID' in source
+    assert 'NOSTR_APPLICATION_PAYLOAD_FORBIDDEN' in (ROOT / "web" / "nostr-signaling.js").read_text(encoding="utf-8")
