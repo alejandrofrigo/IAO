@@ -8,7 +8,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.interoperability import DEFAULT_REGISTRY
 from omega.iroh_peer_transport import (
-    IROH_ALPN,
     IrohPeerListener,
     IrohPeerTransportAdapter,
     _load_or_create_secret,
