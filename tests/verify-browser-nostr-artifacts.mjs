@@ -37,11 +37,18 @@ if (artifactProvider && artifactConsumer) {
       artifactConsumer.p2pArtifactPeerId !== artifactProvider.peerId) failures.push("p2p_artifact_peer_identity_mismatch");
   if (artifactProvider.p2pArtifactSha256 !== artifactConsumer.p2pArtifactSha256 ||
       artifactProvider.p2pArtifactBytes !== artifactConsumer.p2pArtifactBytes) failures.push("p2p_artifact_content_mismatch");
+  if (artifactProvider.p2pArtifactTransport !== "webrtc-datachannel" ||
+      !(artifactProvider.p2pArtifactDirectChunks > 0) ||
+      artifactProvider.p2pArtifactRelayChunks !== 0) failures.push("p2p_artifact_data_plane_not_direct");
 }
 if (!a.mutualEd25519Authentication || !b.mutualEd25519Authentication) failures.push("ed25519_authentication_missing");
 if (!a.bilateralBasicConsent || !b.bilateralBasicConsent) failures.push("basic_consent_missing");
 if (a.acceptedRelays < 1 || b.acceptedRelays < 1) failures.push("no_public_relay_accepted");
 if (failures.length) throw new Error("CROSS_RUNNER_FEDERATION_FAILED:" + failures.join(","));
+const directWebRTCDataChannel = Boolean(a.directWebRTCDataChannel && b.directWebRTCDataChannel);
+const membershipEventTransport = a.membershipEventTransport === b.membershipEventTransport
+  ? a.membershipEventTransport
+  : [a.membershipEventTransport, b.membershipEventTransport];
 const report = {
   schema:"IAOGPT_CROSS_RUNNER_BROWSER_FEDERATION_V1",
   result:"PASS",
@@ -52,15 +59,19 @@ const report = {
   hostIds:[a.hostId,b.hostId],
   mutualEd25519Authentication:true,
   bilateralBasicConsent:true,
-  directWebRTCDataChannel:true,
+  directWebRTCDataChannel,
+  applicationTransport:[a.applicationTransport,b.applicationTransport],
   bidirectionalSignedMessages:true,
   replicatedSignedMembershipLedger:true,
   p2pArtifactTransfer:true,
+  p2pArtifactTransport:artifactProvider?.p2pArtifactTransport || null,
+  p2pArtifactDirectChunks:artifactProvider?.p2pArtifactDirectChunks || 0,
+  p2pArtifactRelayChunks:artifactProvider?.p2pArtifactRelayChunks || 0,
   p2pArtifactSha256:artifactConsumer?.p2pArtifactSha256 || null,
   p2pArtifactBytes:artifactConsumer?.p2pArtifactBytes || null,
   membershipEventIds:[a.membershipEventId,b.membershipEventId],
   membershipEventHashes:[a.membershipEventHash,b.membershipEventHash],
-  membershipEventTransport:"direct WebRTC DataChannel",
+  membershipEventTransport,
   relayAcceptance:[a.acceptedRelays,b.acceptedRelays],
   observedAt:new Date().toISOString(),
   accreditation: {
