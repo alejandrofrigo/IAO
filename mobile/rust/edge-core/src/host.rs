@@ -8,6 +8,8 @@ use std::{
     },
     thread::{self, JoinHandle},
     time::Duration,
+    io::Write as _,
+    fs::OpenOptions,
 };
 
 use crate::{
@@ -21,7 +23,8 @@ use libp2p::{
     swarm::{behaviour::toggle::Toggle, NetworkBehaviour, SwarmEvent},
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use libp2p_webrtc::tokio::Certificate;
 use tokio::sync::mpsc as tokio_mpsc;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -1188,6 +1191,39 @@ fn relay_hop_opt_in() -> bool {
     relay_hop_opt_in_from(std::env::var("IAO_LIBP2P_RELAY_HOP_OPT_IN").ok().as_deref())
 }
 
+fn load_or_create_webrtc_direct_certificate(dht_store_path: &Path) -> Result<Certificate, ()> {
+    let parent = dht_store_path.parent().ok_or(())?;
+    fs::create_dir_all(parent).map_err(|_| ())?;
+    let path = parent.join("webrtc-direct.pem");
+    if let Ok(metadata) = fs::symlink_metadata(&path) {
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(());
+        }
+        let pem = fs::read_to_string(&path).map_err(|_| ())?;
+        return Certificate::from_pem(&pem).map_err(|_| ());
+    }
+    let certificate = Certificate::generate(&mut rand_core::OsRng).map_err(|_| ())?;
+    let pem = certificate.serialize_pem();
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = match options.open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let pem = fs::read_to_string(&path).map_err(|_| ())?;
+            return Certificate::from_pem(&pem).map_err(|_| ());
+        }
+        Err(_) => return Err(()),
+    };
+    file.write_all(pem.as_bytes()).map_err(|_| ())?;
+    file.sync_all().map_err(|_| ())?;
+    Ok(certificate)
+}
+
 fn build_swarm(
     identity_seed: Vec<u8>,
     dht_store_path: PathBuf,
@@ -1199,6 +1235,7 @@ fn build_swarm(
     // Open durable storage before entering the infallible behaviour factory.
     // Startup fails closed if the local DHT snapshot cannot be loaded.
     let record_store = DurableRecordStore::open(&dht_store_path, local_peer_id).map_err(|_| ())?;
+    let webrtc_certificate = load_or_create_webrtc_direct_certificate(&dht_store_path)?;
     let swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_tcp(
@@ -1208,6 +1245,13 @@ fn build_swarm(
         )
         .map_err(|_| ())?
         .with_quic()
+        .with_other_transport(|id_keys| {
+            Ok(libp2p_webrtc::tokio::Transport::new(
+                id_keys.clone(),
+                webrtc_certificate.clone(),
+            ))
+        })
+        .map_err(|_| ())?
         .with_dns()
         .map_err(|_| ())?
         .with_relay_client(noise::Config::new, yamux::Config::default)
@@ -1339,6 +1383,24 @@ async fn run_swarm(
         return;
     }
 
+    // Native peers expose a browser-dialable WebRTC Direct transport. The
+    // certificate fingerprint is emitted by libp2p in NewListenAddr and is
+    // subsequently bound to the authenticated PeerID in the signed peer record.
+    #[cfg(feature = "server-node")]
+    {
+        let webrtc_listen: Multiaddr = match "/ip4/0.0.0.0/udp/0/webrtc-direct".parse() {
+            Ok(address) => address,
+            Err(_) => {
+                let _ = ready_tx.send(Err(()));
+                return;
+            }
+        };
+        if swarm.listen_on(webrtc_listen).is_err() {
+            let _ = ready_tx.send(Err(()));
+            return;
+        }
+    }
+
     let mut pending: HashMap<
         request_response::OutboundRequestId,
         (
@@ -1423,7 +1485,12 @@ async fn run_swarm(
                         // addresses for the TCP+QUIC pair required by the node.
                         let has_tcp = addresses.iter().any(|value| value.contains("/tcp/"));
                         let has_quic = addresses.iter().any(|value| value.contains("/quic-v1"));
-                        if has_tcp && has_quic {
+                        let mut transports_ready = has_tcp && has_quic;
+                        #[cfg(feature = "server-node")]
+                        {
+                            transports_ready &= addresses.iter().any(|value| value.contains("/webrtc-direct/"));
+                        }
+                        if transports_ready {
                             break addresses.join(" ; ");
                         }
                     }
