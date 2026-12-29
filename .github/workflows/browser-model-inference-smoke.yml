@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: iaogpt-real-model-inference-smoke
+  group: iaogpt-real-model-inference-smoke-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
