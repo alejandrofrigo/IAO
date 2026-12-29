@@ -16,6 +16,9 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
 TOPIC = "/iaogpt/federation/consensus/1.0.0"
 SCHEMA = "IAOGPT_FEDERATED_CONSENSUS_GOSSIP_V1"
 MAX_MESSAGE_BYTES = 64 * 1024
@@ -75,9 +78,12 @@ def _valid_envelope(message_type: str, envelope: Any) -> bool:
     try:
         public = base64.b64decode(envelope["publicKey"], validate=True)
         signature = base64.b64decode(envelope["signature"], validate=True)
-    except (ValueError, TypeError, KeyError):
+        if len(public) != 32 or len(signature) != 64:
+            return False
+        Ed25519PublicKey.from_public_bytes(public).verify(signature, _canonical(body))
+    except (ValueError, TypeError, KeyError, InvalidSignature):
         return False
-    return len(public) == 32 and len(signature) == 64
+    return True
 
 
 def build_consensus_message(
