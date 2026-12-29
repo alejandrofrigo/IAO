@@ -120,10 +120,16 @@ try {
     throw new Error("TIMEOUT_" + label + ":" + JSON.stringify(await page.evaluate(() => window.__events)));
   };
 
+  const localRelayReady = await waitFor(events =>
+    events.some(event => event.type === "status" && event.status.state === "LIBP2P_RELAY_RESERVATION_ESTABLISHED"),
+    "LOCAL_LIBP2P_CIRCUIT_RELAY_RESERVATION",
+    120000
+  );
   const authenticated = await waitFor(events =>
     events.some(event => event.type === "status" && event.status.state === "PEER_AUTHENTICATED" &&
       event.status.peerId !== started.peerId),
-    "CROSS_RUNNER_PEER_AUTHENTICATION"
+    "CROSS_RUNNER_PEER_AUTHENTICATION",
+    600000
   );
   const authEvent = authenticated.find(event =>
     event.type === "status" && event.status.state === "PEER_AUTHENTICATED" &&
@@ -134,13 +140,14 @@ try {
     events.some(event => event.type === "status" &&
       event.status.state === "LIBP2P_CIRCUIT_RELAY_AUTHENTICATED" &&
       event.status.peerId === remotePeerId),
-    "CROSS_RUNNER_LIBP2P_CIRCUIT_RELAY_AUTHENTICATION"
+    "CROSS_RUNNER_LIBP2P_CIRCUIT_RELAY_AUTHENTICATION",
+    180000
   );
   await page.evaluate(remoteId => {
     const direct = window.__node.peers.get(remoteId)?._iaoChannel;
     if (direct && direct.readyState === "open") direct.close();
   }, remotePeerId);
-  const localRelayReservation = relayAuthenticated.find(event => event.type === "status" &&
+  const localRelayReservation = localRelayReady.find(event => event.type === "status" &&
     event.status.state === "LIBP2P_RELAY_RESERVATION_ESTABLISHED");
   const remoteRelayDial = relayAuthenticated.find(event => event.type === "status" &&
     event.status.state === "LIBP2P_CIRCUIT_RELAY_DIALED" && event.status.peerId === remotePeerId);
