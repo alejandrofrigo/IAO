@@ -1139,7 +1139,7 @@ fn webrtc_direct_candidate_for_observed_ip(
     }
     candidate.push(libp2p::multiaddr::Protocol::Udp(udp_port));
     for component in components {
-        if matches!(component, libp2p::multiaddr::Protocol::P2p(_)) {
+        if matches!(&component, libp2p::multiaddr::Protocol::P2p(_)) {
             return None;
         }
         candidate.push(component);
@@ -2911,5 +2911,66 @@ mod webrtc_direct_certificate_tests {
         assert_eq!(first.serialize_pem(), second.serialize_pem());
         assert!(root.join("federation").join("webrtc-direct.pem").is_file());
         std::fs::remove_dir_all(root).expect("temporary certificate directory cleanup");
+    }
+}
+
+
+#[cfg(test)]
+mod webrtc_direct_address_tests {
+    use super::*;
+
+    #[test]
+    fn observed_public_ip_is_bound_to_the_webrtc_direct_listener_and_peer_id() {
+        let local_peer_id = identity::Keypair::generate_ed25519().public().to_peer_id();
+        let listen: Multiaddr = "/ip4/0.0.0.0/udp/4000/webrtc-direct/certhash/uEiA_tkndZQWf7jyFqgCiwH_CqsS7FTWFTb6Px8MPxxT9gQ"
+            .parse()
+            .expect("valid WebRTC Direct listen address");
+        let observed: Multiaddr = "/ip4/8.8.8.8/udp/54000/quic-v1"
+            .parse()
+            .expect("valid observed public address");
+        let candidate = webrtc_direct_candidate_for_observed_ip(
+            &listen,
+            &observed,
+            &local_peer_id,
+        )
+        .expect("public IP can form a WebRTC Direct reachability candidate");
+        assert_eq!(
+            candidate.to_string(),
+            format!(
+                "/ip4/8.8.8.8/udp/4000/webrtc-direct/certhash/uEiA_tkndZQWf7jyFqgCiwH_CqsS7FTWFTb6Px8MPxxT9gQ/p2p/{local_peer_id}"
+            )
+        );
+    }
+
+    #[test]
+    fn private_observed_addresses_never_become_public_webrtc_candidates() {
+        let local_peer_id = identity::Keypair::generate_ed25519().public().to_peer_id();
+        let listen: Multiaddr = "/ip4/0.0.0.0/udp/4000/webrtc-direct/certhash/uEiA_tkndZQWf7jyFqgCiwH_CqsS7FTWFTb6Px8MPxxT9gQ"
+            .parse()
+            .expect("valid WebRTC Direct listen address");
+        let observed: Multiaddr = "/ip4/192.168.1.20/udp/54000/quic-v1"
+            .parse()
+            .expect("valid private observed address");
+        assert!(webrtc_direct_candidate_for_observed_ip(
+            &listen,
+            &observed,
+            &local_peer_id,
+        ).is_none());
+    }
+
+    #[test]
+    fn non_webrtc_listener_cannot_be_relabelled_as_webrtc_direct() {
+        let local_peer_id = identity::Keypair::generate_ed25519().public().to_peer_id();
+        let listen: Multiaddr = "/ip4/0.0.0.0/udp/4000/quic-v1"
+            .parse()
+            .expect("valid QUIC listen address");
+        let observed: Multiaddr = "/ip4/8.8.8.8/udp/54000/quic-v1"
+            .parse()
+            .expect("valid observed public address");
+        assert!(webrtc_direct_candidate_for_observed_ip(
+            &listen,
+            &observed,
+            &local_peer_id,
+        ).is_none());
     }
 }
