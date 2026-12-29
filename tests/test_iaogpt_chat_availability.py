@@ -48,7 +48,7 @@ def test_public_chat_availability_checks_self_hosted_runtime_and_integrity():
 
 def test_public_chat_availability_prefers_self_hosted_nostr_bundle():
     source = (Path(__file__).resolve().parents[1] / "scripts" / "check_iaogpt_chat_availability.py").read_text(encoding="utf-8")
-    assert 'urljoin(args.url, "./nostr-tools.bundle.js")' in source
+    assert 'urljoin(pages_base, "./nostr-tools.bundle.js")' in source
     assert 'nostr_signaling_bundle_invalid' in source
     assert "IAOGPT_NOSTR_TOOLS" in source
     assert "federation_bootstrap_invalid" in source
