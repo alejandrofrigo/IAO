@@ -275,3 +275,8 @@ def test_libp2p_data_delivery_requires_a_verified_signed_peer_ack():
     assert 'LIBP2P_MESSAGE_ACK_NOT_RECEIVED' in source
     assert 'state = delivered > 0 && acknowledged === delivered ? "SENT_ACKNOWLEDGED"' in source
     assert 'receipts.push({ peerId, ...result.receipt })' in source
+
+
+def test_binary_stream_waits_for_artifact_chunk_handler():
+    source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "await this.onBinaryMessage({ peerId, requestId, index, chunk:" in source
