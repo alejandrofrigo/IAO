@@ -392,62 +392,74 @@
       }
       const discovered = new Map();
       const key = encoder.encode("iaogpt/federation/relay-discovery/v1");
-      let bootstrapConnected = 0;
-      for (const bootstrap of this.libp2pCandidates.slice(0, 3)) {
-        if (!bootstrap || typeof bootstrap.peerId !== "string" || typeof bootstrap.multiaddr !== "string") continue;
-        try {
-          const connection = await dialWithTimeout(
-            node, api.multiaddr(bootstrap.multiaddr), 5000, "LIBP2P_DHT_BOOTSTRAP_DIAL_TIMEOUT"
-          );
-          if (connection.remotePeer.toString() !== bootstrap.peerId) {
-            throw new Error("LIBP2P_DHT_BOOTSTRAP_PEER_ID_MISMATCH");
-          }
-          bootstrapConnected += 1;
-          this.onStatus({ state: "LIBP2P_DHT_BOOTSTRAP_CONNECTED", peerId: bootstrap.peerId });
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 7000);
-          try {
-            for await (const peer of routing.getClosestPeers(key, { signal: controller.signal })) {
-              const peerId = peer?.id?.toString?.();
-              if (!peerId || peerId === node.peerId.toString()) continue;
-              for (const address of peer.multiaddrs || []) {
-                const base = address.toString();
-                const transport = base.includes("/webtransport/")
-                  ? "webtransport"
-                  : (base.includes("/tls/ws") || base.includes("/wss"))
-                    ? "websockets" : null;
-                if (!transport) continue;
-                const multiaddr = base.endsWith("/p2p/" + peerId) ? base : base.replace(/\/$/, "") + "/p2p/" + peerId;
-                const id = peerId + "|" + multiaddr;
-                if (!discovered.has(id)) {
-                  discovered.set(id, {
-                    peerId, multiaddr, transport,
-                    source: "libp2p-kademlia-dht",
-                    verificationStatus: "UNVERIFIED_DHT_CANDIDATE"
-                  });
-                  this.onStatus({ state: "LIBP2P_DHT_PEER_DISCOVERED", peerId, transport });
-                }
-              }
-              if (discovered.size >= 24) break;
-            }
-          } finally {
-            clearTimeout(timer);
-            controller.abort();
-          }
-          if (discovered.size) break;
-        } catch (error) {
+      const bootstrapCandidates = this.libp2pCandidates.slice(0, 8).filter(candidate => {
+        if (!candidate || typeof candidate.peerId !== "string" || typeof candidate.multiaddr !== "string") return false;
+        if (candidate.transport === "webtransport" && typeof WebTransport !== "function") return false;
+        if (candidate.transport === "websockets" && typeof WebSocket !== "function") return false;
+        return true;
+      });
+      const bootstrapResults = await Promise.allSettled(bootstrapCandidates.map(async bootstrap => {
+        const connection = await dialWithTimeout(
+          node, api.multiaddr(bootstrap.multiaddr), 5000, "LIBP2P_DHT_BOOTSTRAP_DIAL_TIMEOUT"
+        );
+        if (connection.remotePeer.toString() !== bootstrap.peerId) {
+          throw new Error("LIBP2P_DHT_BOOTSTRAP_PEER_ID_MISMATCH");
+        }
+        this.onStatus({ state: "LIBP2P_DHT_BOOTSTRAP_CONNECTED", peerId: bootstrap.peerId });
+        return bootstrap.peerId;
+      }));
+      const bootstrapConnected = bootstrapResults.filter(result => result.status === "fulfilled").length;
+      for (let index = 0; index < bootstrapResults.length; index++) {
+        const result = bootstrapResults[index];
+        if (result.status === "rejected") {
           this.onStatus({
             state: "LIBP2P_DHT_BOOTSTRAP_FAILED",
-            peerId: bootstrap.peerId,
-            reason: error?.message || String(error)
+            peerId: bootstrapCandidates[index].peerId,
+            reason: result.reason?.message || String(result.reason)
           });
+        }
+      }
+      if (bootstrapConnected > 0) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 9000);
+        try {
+          for await (const peer of routing.getClosestPeers(key, { signal: controller.signal })) {
+            const peerId = peer?.id?.toString?.();
+            if (!peerId || peerId === node.peerId.toString()) continue;
+            for (const address of peer.multiaddrs || []) {
+              const base = address.toString();
+              const transport = base.includes("/webtransport/")
+                ? "webtransport"
+                : (base.includes("/tls/ws") || base.includes("/wss"))
+                  ? "websockets" : null;
+              if (!transport) continue;
+              if (transport === "webtransport" && typeof WebTransport !== "function") continue;
+              if (transport === "websockets" && typeof WebSocket !== "function") continue;
+              const multiaddr = base.endsWith("/p2p/" + peerId) ? base : base.replace(/\/$/, "") + "/p2p/" + peerId;
+              const id = peerId + "|" + multiaddr;
+              if (!discovered.has(id)) {
+                discovered.set(id, {
+                  peerId, multiaddr, transport,
+                  source: "libp2p-kademlia-dht",
+                  verificationStatus: "UNVERIFIED_DHT_CANDIDATE"
+                });
+                this.onStatus({ state: "LIBP2P_DHT_PEER_DISCOVERED", peerId, transport });
+              }
+            }
+            if (discovered.size >= 24) break;
+          }
+        } catch (error) {
+          this.onStatus({ state: "LIBP2P_DHT_LOOKUP_FAILED", reason: error?.message || String(error) });
+        } finally {
+          clearTimeout(timer);
+          controller.abort();
         }
       }
       const candidates = [...discovered.values()].slice(0, 24);
       this.libp2pDhtCandidates = candidates;
       this.onStatus({
         state: "LIBP2P_DHT_DISCOVERY_COMPLETE",
-        bootstrapCandidates: this.libp2pCandidates.length,
+        bootstrapCandidates: bootstrapCandidates.length,
         bootstrapConnected,
         discoveredRelayCandidates: candidates.length,
         discoveryOnly: true,
