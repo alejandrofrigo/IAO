@@ -19,6 +19,13 @@
       "multiaddr": "/ip4/152.53.65.116/udp/4002/quic-v1/webtransport/certhash/uEiBn2KE1QVbfYBBDl-FlwIrKG_MIYoLZ_aduMv7fXygCkA/certhash/uEiBPFx3WbQ9tgAmwuNagVl7oVaoFbzHIW27O181SDPIQ8g/p2p/12D3KooWMHHx5D7SnLwiZREviDP84pAc1jFESqgp1uwmoWvU8UVu",
       "transport": "webtransport",
       "source": "public-dht-discovery-authenticated-peer"
+    },
+    {
+      "peerId": "12D3KooWNAHhp6rp11SvCDA84zua3hhEYTLNjgKmEDmt1BddtLdf",
+      "multiaddr": "/dns/relay.minip2p.com/udp/19876/quic-v1/webtransport/p2p/12D3KooWNAHhp6rp11SvCDA84zua3hhEYTLNjgKmEDmt1BddtLdf",
+      "transport": "webtransport",
+      "source": "minip2p-public-relay",
+      "verificationStatus": "UNVERIFIED_SEED"
     }
   ],
   "browserVerification": {
