@@ -756,8 +756,8 @@
         if (reconnectTimer) clearTimeout(reconnectTimer);
         this.reconnectTimers.delete(peerId);
         this.onStatus({ state: channel ? "PEER_AUTHENTICATED" : "PEER_IDENTITY_AUTHENTICATED", peerId, consentRecord: msg.consent, handshake: msg.body, signature: msg.signature, publicKey: msg.publicKey, localHandshake: this.localHandshakes.get(peerId), transport });
-        // Nostr may carry only this signed hello control message. Application
-        // packets and replication frames are accepted only on WebRTC channels.
+        // Nostr carries discovery and signed hello only. Application packets
+        // and replication use authenticated WebRTC DataChannels or libp2p streams.
         return;
       }
       if (msg.type === "data") {
@@ -840,17 +840,19 @@
       await this.putReceived({ ...row, receivedFrom: this.peerId, receivedAt: Date.now(), direction: "OUTGOING" });
       const packet = JSON.stringify({ type: "data", body, signature, publicKey });
       let delivered = 0;
+      const deliveredTransports = new Set();
       for (const peerId of this.authenticatedPeers) {
         const channel = this.peers.get(peerId)?._iaoChannel;
         if (channel && channel.readyState === "open") {
           channel.send(packet);
           delivered++;
+          deliveredTransports.add("webrtc-datachannel");
         } else if (this.libp2pAuthenticatedPeers.has(peerId)) {
-          try { await this.sendLibp2pPacket(peerId, JSON.parse(packet)); delivered++; }
+          try { await this.sendLibp2pPacket(peerId, JSON.parse(packet)); delivered++; deliveredTransports.add("libp2p-webrtc-circuit-relay"); }
           catch (error) { this.onStatus({ state: "LIBP2P_MESSAGE_SEND_FAILED", peerId, reason: error?.message || String(error) }); }
         }
       }
-      const transport = delivered ? "webrtc-datachannel" : "offline";
+      const transport = deliveredTransports.size > 1 ? "mixed-p2p-transports" : deliveredTransports.size === 1 ? [...deliveredTransports][0] : "offline";
       this.onStatus({ state: "P2P_MESSAGE_SENT", id: body.id, delivered, transport });
       return { id: body.id, state: delivered ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE", delivered, transport };
     }
