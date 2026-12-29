@@ -154,3 +154,14 @@ def test_bilateral_membership_events_are_signed_chained_and_verified_before_pers
     assert "previousHash: previous?.eventHash || null" in CHAT_JS
     assert 'payload?.schema === "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1"' in CHAT_JS
     assert "chainVerified" in CHAT_JS
+
+
+def test_nostr_identity_hello_does_not_accredit_membership_without_data_channel():
+    transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    chat = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    assert 'state: channel ? "PEER_AUTHENTICATED" : "PEER_IDENTITY_AUTHENTICATED"' in transport
+    assert 'event.state === "PEER_IDENTITY_AUTHENTICATED"' in chat
+    assert 'IDENTITY_VERIFIED_WAITING_FOR_DATA_CHANNEL' in chat
+    assert 'event.state === "PEER_AUTHENTICATED" && event.transport === "webrtc-datachannel"' in chat
+    assert 'replicationStatus = sendResult?.delivered > 0 ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE"' in chat
+    assert 'replicated: false' in chat
