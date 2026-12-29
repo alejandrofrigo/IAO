@@ -5,6 +5,9 @@ from pathlib import Path
 
 from omega.decentralized_cooperation import DecentralizedCooperation
 
+PEER_A = "12D3KooWIAOGPTClientPeerIdentity"
+PEER_CANDIDATE = "12D3KooWIAOGPTCandidateIdentity"
+
 
 class DecentralizedCooperationTests(unittest.TestCase):
     def setUp(self):
@@ -14,8 +17,12 @@ class DecentralizedCooperationTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def enroll(self, participant_id="gpt-client-a", capabilities=("reasoning",)):
-        self.engine.discover(participant_id, "https://participant.example/action", capabilities)
+    @staticmethod
+    def address(peer_id):
+        return f"/ip4/8.8.8.8/tcp/4001/p2p/{peer_id}"
+
+    def enroll(self, participant_id=PEER_A, capabilities=("reasoning",)):
+        self.engine.discover(participant_id, self.address(participant_id), capabilities)
         self.engine.present(participant_id)
         self.engine.begin_evaluation(participant_id)
         invitation = self.engine.invite(participant_id)
@@ -24,23 +31,26 @@ class DecentralizedCooperationTests(unittest.TestCase):
         return credential
 
     def test_discovery_and_presentation_do_not_enroll(self):
-        self.engine.discover("candidate", "https://candidate.example/action", ["reasoning"])
+        self.engine.discover(PEER_CANDIDATE, self.address(PEER_CANDIDATE), ["reasoning"])
         self.assertEqual(self.engine.status()["participants_discovered"], 1)
-        self.engine.present("candidate")
+        self.engine.present(PEER_CANDIDATE)
         self.assertEqual(self.engine.status()["participants_presented"], 1)
         self.assertEqual(self.engine.status()["participants_enrolled"], 0)
 
     def test_acceptance_requires_one_time_invitation(self):
-        self.engine.discover("candidate", "https://candidate.example/action", ["reasoning"])
-        self.engine.present("candidate")
-        self.engine.begin_evaluation("candidate")
-        invitation = self.engine.invite("candidate")
+        self.engine.discover(PEER_CANDIDATE, self.address(PEER_CANDIDATE), ["reasoning"])
+        self.engine.present(PEER_CANDIDATE)
+        self.engine.begin_evaluation(PEER_CANDIDATE)
+        invitation = self.engine.invite(PEER_CANDIDATE)
         with self.assertRaises(PermissionError):
-            self.engine.accept_invitation("candidate", "wrong-token")
-        credential = self.engine.accept_invitation("candidate", invitation)
+            self.engine.accept_invitation(PEER_CANDIDATE, "wrong-token")
+        credential = self.engine.accept_invitation(PEER_CANDIDATE, invitation)
         with self.assertRaises(PermissionError):
-            self.engine.accept_invitation("candidate", invitation)
-        self.assertEqual(self.engine.mark_available("candidate", credential)["state"], "AVAILABLE")
+            self.engine.accept_invitation(PEER_CANDIDATE, invitation)
+        self.assertEqual(
+            self.engine.mark_available(PEER_CANDIDATE, credential)["state"],
+            "AVAILABLE",
+        )
 
     def test_idempotent_task_claim_and_response_review(self):
         credential = self.enroll()
@@ -57,12 +67,12 @@ class DecentralizedCooperationTests(unittest.TestCase):
         )
         self.assertTrue(task["inserted"])
         self.assertFalse(duplicate["inserted"])
-        claim = self.engine.claim_task("gpt-client-a", credential)
+        claim = self.engine.claim_task(PEER_A, credential)
         self.assertEqual(claim["task_id"], task["task_id"])
         response = self.engine.submit_response(
-            task["task_id"], "gpt-client-a", credential, "Independent reasoning",
-            provenance={"transport": "test-adapter", "participant": "gpt-client-a"},
-            limitations="Test fixture; not a real remote GPT exchange",
+            task["task_id"], PEER_A, credential, "Independent reasoning",
+            provenance={"transport": "test-adapter", "participant": PEER_A},
+            limitations="Test fixture; not a real remote peer exchange",
         )
         self.assertEqual(response["state"], "RECEIVED")
         self.assertEqual(self.engine.task_status(task["task_id"])["state"], "RECEIVED")
@@ -79,7 +89,7 @@ class DecentralizedCooperationTests(unittest.TestCase):
             input_digest=hashlib.sha256(b"x").hexdigest(),
             authorization_scope="test", idempotency_key="task-capability",
         )
-        self.assertIsNone(self.engine.claim_task("gpt-client-a", credential))
+        self.assertIsNone(self.engine.claim_task(PEER_A, credential))
         self.assertEqual(self.engine.task_status(task["task_id"])["state"], "QUEUED")
 
     def test_revocation_blocks_claim_and_response(self):
@@ -89,14 +99,20 @@ class DecentralizedCooperationTests(unittest.TestCase):
             input_digest=hashlib.sha256(b"x").hexdigest(),
             authorization_scope="test", idempotency_key="task-revoked",
         )
-        self.engine.set_participant_state("gpt-client-a", "REVOKED")
+        self.engine.set_participant_state(PEER_A, "REVOKED")
         with self.assertRaises(PermissionError):
-            self.engine.claim_task("gpt-client-a", credential)
+            self.engine.claim_task(PEER_A, credential)
         self.assertEqual(self.engine.task_status(task["task_id"])["state"], "QUEUED")
 
-    def test_invalid_identity_and_task_fields_fail_closed(self):
+    def test_http_endpoints_and_mismatched_peer_addresses_are_rejected(self):
+        with self.assertRaises(ValueError):
+            self.engine.discover(PEER_A, "https://participant.example/action", ["reasoning"])
+        with self.assertRaises(ValueError):
+            self.engine.discover(PEER_A, "/ip4/8.8.8.8/tcp/4001/p2p/another-peer", ["reasoning"])
         with self.assertRaises(ValueError):
             self.engine.discover("bad", "file:///etc/passwd", ["reasoning"])
+
+    def test_invalid_task_fields_fail_closed(self):
         with self.assertRaises(ValueError):
             self.engine.create_task(
                 capability="reasoning", requester_id="iao", input_digest="not-a-hash",
