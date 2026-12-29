@@ -25,7 +25,7 @@ const api = {
     const node = await createLibp2p({
       addresses: { listen },
       transports,
-      connectionEncryption: [noise()],
+      connectionEncrypters: [noise()],
       streamMuxers: [yamux()],
       services: {
         identify: identify(),
