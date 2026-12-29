@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-26",
+  "updated_at": "2026-12-29",
   "project": "IAOGPT",
   "permanent_principles": [
     "decentralized",
@@ -46,7 +46,36 @@
       "live_external_verified": false,
       "evidence": [
         "omega/federation_gossipsub.py",
+        "omega/federated_consensus_gossip.py",
+        "mobile/rust/edge-core/src/host.rs",
         "docs/architecture/signed-gossipsub-federation.md"
+      ]
+    },
+    {
+      "id": "bft_consensus",
+      "layer": "distributed_task_authority_and_fencing",
+      "maturity": "partial_in_code",
+      "core_required": true,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": [
+        "omega/federated_consensus.py",
+        "omega/federated_consensus_voter.py",
+        "omega/federated_consensus_gossip.py",
+        "omega/federated_quorum_round.py",
+        "omega/federated_durable_fencing.py"
+      ]
+    },
+    {
+      "id": "independent_failure_domain_attestation",
+      "layer": "byzantine_validator_independence",
+      "maturity": "not_integrated",
+      "core_required": true,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": [
+        "omega/persistent_independent_peers.py",
+        "tests/test_persistent_independent_peers_unbounded.py"
       ]
     },
     {
