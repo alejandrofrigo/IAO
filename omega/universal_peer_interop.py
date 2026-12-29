@@ -100,10 +100,11 @@ def _validate_endpoints(endpoints: Any) -> list[dict[str, Any]]:
         address = endpoint.get("address")
         signaling_url = endpoint.get("signaling_url")
         endpoint_address = address if isinstance(address, str) else signaling_url
+        max_address_length = 4096 if transport == "iroh" else 2048
         if (
             not isinstance(transport, str) or not transport or len(transport) > 128
             or not isinstance(endpoint_address, str) or not endpoint_address
-            or len(endpoint_address) > 2048
+            or len(endpoint_address) > max_address_length
             or (transport == "webrtc" and not isinstance(signaling_url, str))
             or (transport != "webrtc" and not isinstance(address, str))
         ):
