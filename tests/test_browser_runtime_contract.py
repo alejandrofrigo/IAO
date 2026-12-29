@@ -20,8 +20,10 @@ def test_public_chat_uses_self_hosted_transformers_and_pinned_model_manifest():
     assert manifest["schema"] == "IAOGPT_MODEL_ARTIFACT_MANIFEST_V1"
     assert manifest["model"]["id"] == "onnx-community/Qwen2.5-0.5B-Instruct"
     assert len(manifest["artifacts"][0]["sha256"]) == 64
-    assert manifest["distribution"]["status"] == "NOT_YET_IMPLEMENTED"
-    assert manifest["distribution"]["integrity_enforcement"] == "RUNTIME_STREAMING_SHA256_VERIFICATION"
+    assert manifest["distribution"]["strategy"] == "authenticated-webrtc-p2p-content-addressed-transfer"
+    assert manifest["distribution"]["status"] == "IMPLEMENTED_REQUIRES_LIVE_PEER_QUALIFICATION"
+    assert '<script src="./p2p-artifact-transfer.js"></script>' in page
+    assert manifest["distribution"]["integrity_enforcement"] == "STREAMING_SHA256_VERIFICATION_BEFORE_CACHE_AND_SERVE"
 
 
 def test_model_integrity_is_streaming_and_fails_closed_on_hash_mismatch():
@@ -31,14 +33,18 @@ def test_model_integrity_is_streaming_and_fails_closed_on_hash_mismatch():
     assert "TransformStream" in integrity
     assert "MODEL_ARTIFACT_SHA256_MISMATCH" in integrity
     assert "env.fetch=async(input,init)" in script
-    assert "library.verifyModelResponse(response,artifact.sha256)" in script
+    assert "cacheVerifiedArtifact(response,artifact.sha256,library)" in script
+    assert "library.verifyModelResponse(response,sha256)" in script
+    assert "artifactTransfer.requestArtifact" in script
+    assert "instanceHasAuthenticatedPeers()" in script
     assert "MODEL_ARTIFACT_STREAMING_VERIFIER_UNAVAILABLE" in script
 
 
 def test_service_worker_caches_local_runtime_and_wasm_assets():
     worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
-    assert 'const CACHE = CACHE_PREFIX + "v12"' in worker
+    assert 'const CACHE = CACHE_PREFIX + "v13"' in worker
     assert '"./iaogpt-model-manifest.json"' in worker
+    assert '"./p2p-artifact-transfer.js"' in worker
     assert '"./iao-transformers.bundle.js"' in worker
     assert '"./onnxruntime/manifest.json"' in worker
     assert "IAOGPT_ONNX_RUNTIME_MANIFEST_INVALID" in worker
