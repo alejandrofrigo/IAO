@@ -498,6 +498,148 @@
         req.onerror = () => reject(req.error);
       });
     }
+
+    async putReceived(row) {
+      let pinned = false;
+      try { pinned = JSON.parse(row.body.payload)?.schema === "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1"; } catch {}
+      await this.storeRequest(RECEIVED, "put", { ...row, pinned });
+      await this.pruneReceived();
+    }
+
+    async deleteReceived(id) { return this.storeRequest(RECEIVED, "delete", id); }
+    async deleteSeen(id) { return this.storeRequest(SEEN, "delete", id); }
+
+    async allReceived() {
+      const rows = await new Promise((resolve, reject) => {
+        const tx = this.db.transaction(RECEIVED, "readonly");
+        const req = tx.objectStore(RECEIVED).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+      const pinned = rows.filter(row => row.pinned);
+      const recent = rows.filter(row => !row.pinned)
+        .sort((a, b) => (a.body?.createdAt || 0) - (b.body?.createdAt || 0))
+        .slice(-MAX_SYNC_MESSAGES);
+      return [...pinned, ...recent].sort((a, b) => (a.body?.createdAt || 0) - (b.body?.createdAt || 0));
+    }
+
+    async pruneReceived() {
+      const rows = await new Promise((resolve, reject) => {
+        const tx = this.db.transaction(RECEIVED, "readonly");
+        const req = tx.objectStore(RECEIVED).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+      const pinned = rows.filter(row => row.pinned);
+      const recent = rows.filter(row => !row.pinned)
+        .sort((a, b) => (a.body?.createdAt || 0) - (b.body?.createdAt || 0));
+      const remove = recent.slice(0, Math.max(0, recent.length - MAX_SYNC_MESSAGES));
+      for (const row of remove) await this.storeRequest(RECEIVED, "delete", row.id);
+      if (remove.length) this.onStatus({ state: "REPLICATED_MESSAGE_RETENTION", retained: pinned.length + recent.length - remove.length, pruned: remove.length });
+    }
+
+    async sendControl(channel, type, fields = {}) {
+      if (!channel || channel.readyState !== "open") return false;
+      const body = { id: crypto.randomUUID(), from: this.peerId, createdAt: Date.now(), ...fields };
+      const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
+      const packet = JSON.stringify({ type, body, publicKey, signature: await this.sign(body) });
+      if (encoder.encode(packet).length > MAX_MESSAGE_BYTES) throw new Error("P2P_CONTROL_MESSAGE_TOO_LARGE");
+      channel.send(packet);
+      return true;
+    }
+
+    async verifyControl(peerId, message) {
+      if (!message?.body || message.body.from !== peerId ||
+          typeof message.body.id !== "string" || !message.publicKey || !message.signature) return false;
+      const publicBytes = b64ToBytes(message.publicKey);
+      if (await digest(publicBytes) !== peerId) return false;
+      const key = await crypto.subtle.importKey("raw", publicBytes, { name: "Ed25519" }, false, ["verify"]);
+      return crypto.subtle.verify("Ed25519", key, b64ToBytes(message.signature), encoder.encode(canonical(message.body)));
+    }
+
+    async syncReceived(channel) {
+      const rows = await this.allReceived();
+      const knownIds = rows.map(row => row.id).slice(-MAX_SYNC_MESSAGES);
+      return this.sendControl(channel, "sync_request", { knownIds });
+    }
+
+    async sendSyncRecords(channel, rows) {
+      let batch = [];
+      let bytes = 0;
+      const flush = async () => {
+        if (!batch.length) return;
+        await this.sendControl(channel, "sync_batch", {
+          records: batch,
+          recordCount: batch.length
+        });
+        batch = [];
+        bytes = 0;
+      };
+      for (const row of rows) {
+        if (!row?.body || !row.signature || !row.publicKey) continue;
+        const record = { body: row.body, signature: row.signature, publicKey: row.publicKey };
+        const size = encoder.encode(JSON.stringify(record)).length;
+        if (size > MAX_SYNC_BATCH_BYTES - 1024) {
+          this.onStatus({ state: "REPLICATION_SKIPPED_OVERSIZE", messageId: row.id });
+          continue;
+        }
+        if (batch.length && bytes + size > MAX_SYNC_BATCH_BYTES - 1024) await flush();
+        batch.push(record);
+        bytes += size;
+      }
+      await flush();
+    }
+
+    async handleSyncRequest(peerId, channel, body) {
+      if (!Array.isArray(body.knownIds) || body.knownIds.length > MAX_SYNC_MESSAGES * 2 ||
+          body.knownIds.some(id => typeof id !== "string")) return;
+      const known = new Set(body.knownIds);
+      const rows = (await this.allReceived()).filter(row => !known.has(row.id));
+      await this.sendSyncRecords(channel, rows);
+    }
+
+    async handleSyncBatch(peerId, channel, body) {
+      if (!Array.isArray(body.records) || body.records.length > MAX_SYNC_MESSAGES) return;
+      const acceptedIds = [];
+      const newlyStored = [];
+      for (const record of body.records) {
+        const original = record?.body;
+        if (!original || typeof original.id !== "string" ||
+            typeof original.origin !== "string" || typeof original.payload !== "string" ||
+            !record.signature || !record.publicKey) continue;
+        try {
+          const publicBytes = b64ToBytes(record.publicKey);
+          if (await digest(publicBytes) !== original.origin) continue;
+          const key = await crypto.subtle.importKey("raw", publicBytes, { name: "Ed25519" }, false, ["verify"]);
+          if (!await crypto.subtle.verify("Ed25519", key, b64ToBytes(record.signature), encoder.encode(canonical(original)))) continue;
+          acceptedIds.push(original.id);
+          const claimed = await this.claimSeen(original.id, original.origin);
+          if (!claimed) continue;
+          const stored = {
+            id: original.id, body: original, signature: record.signature,
+            publicKey: record.publicKey, receivedFrom: peerId,
+            receivedAt: Date.now(), direction: "REPLICATED"
+          };
+          await this.putReceived(stored);
+          this.seenMemory.add(original.id);
+          newlyStored.push(stored);
+          this.onMessage({ ...original, peerId: original.origin, relayedBy: peerId, replicated: true });
+        } catch {}
+      }
+      if (acceptedIds.length) await this.sendControl(channel, "sync_ack", { ids: acceptedIds });
+      if (newlyStored.length) await this.forwardSyncRecords(newlyStored, peerId);
+    }
+
+    async forwardSyncRecords(rows, exceptPeerId) {
+      const sends = [];
+      for (const [peerId, pc] of this.peers) {
+        const channel = pc._iaoChannel;
+        if (peerId !== exceptPeerId && this.authenticatedPeers.has(peerId) && channel?.readyState === "open") {
+          sends.push(this.sendSyncRecords(channel, rows));
+        }
+      }
+      await Promise.allSettled(sends);
+    }
     close() {
       this.closed = true;
       for (const timer of this.reconnectTimers.values()) clearTimeout(timer);
