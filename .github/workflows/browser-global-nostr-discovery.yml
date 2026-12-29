@@ -31,7 +31,7 @@ jobs:
           - slot: B
             runner: ubuntu-22.04
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       IAO_NOSTR_E2E_ROOM: iaogpt-cross-runner-${{ github.run_id }}-${{ github.run_attempt }}
       IAO_NOSTR_E2E_SLOT: ${{ matrix.slot }}
