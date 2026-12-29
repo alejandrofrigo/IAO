@@ -122,7 +122,8 @@
         if (!await this.canServe(payload.sha256, peerId, payload.maxBytes)) return;
         const response = await this.openArtifact(payload.sha256, peerId);
         if (!response?.ok || !response.body) return;
-        const size = Number(response.headers.get("content-length") || 0);
+        const rawSize = Number(response.headers.get("content-length") || 0);
+        const size = Number.isSafeInteger(rawSize) && rawSize >= 0 ? rawSize : 0;
         if (size > payload.maxBytes || size > DEFAULT_MAX_BYTES) return;
         const offer = {
           requestId: payload.requestId, sha256: payload.sha256, peerId,
@@ -306,6 +307,8 @@
     }
 
     async failOffer(offer, error) {
+      offer.cancelled = true;
+      offer.reader?.cancel().catch(() => {});
       await this.sendControl(ERROR, {
         requestId: offer.requestId, providerPeerId: this.transport.peerId,
         requesterPeerId: offer.peerId, targetPeerId: offer.peerId,
