@@ -1,12 +1,10 @@
-name: Publish IAO Pages
+name: Publish static IAOGPT client mirror
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
-  schedule:
-    - cron: "23 * * * *"
 permissions:
   contents: read
   pages: write
@@ -20,22 +18,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
-      - name: Prepare site
+      - name: Prepare static peer client only
         run: |
-          test -f web/index.html
+          test -f web/iaogpt-gpt.html
+          test -f web/iaogpt-gpt.js
+          test -f web/hostless-federation.js
+          test ! -e web/api-config.js
           mkdir -p _site
           cp -a web/. _site/
-      - name: Probe public Internet services and write timestamped evidence
-        run: python tools/network_pulse.py
-      - name: Configure validated API origin
-        env:
-          IAO_API_BASE_URL: ${{ vars.IAO_API_BASE_URL }}
-        run: python tools/configure_pages_api.py --output _site/api-config.js
+      - name: Verify no hosted model or backend configuration
+        run: |
+          ! grep -E "cdn\.jsdelivr|esm\.sh|huggingface\.co|IAO_API_BASE|BLOCKED_HOST_REQUIRED" _site/iaogpt-gpt.js _site/iaogpt-gpt.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
   deploy:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || github.event_name == 'schedule'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
