@@ -13,6 +13,8 @@ on:
       - "omega/runtime_supervisor.py"
       - "tests/test_peer_gossip_supervisor.py"
       - "omega/edge_replication.py"
+      - "omega/federation_mesh_contract.py"
+      - "tests/test_federation_mesh_contract.py"
       - "omega/federation_replication_transport.py"
       - ".github/workflows/replica-recurring-audit.yml"
   pull_request:
@@ -27,6 +29,8 @@ on:
       - "omega/runtime_supervisor.py"
       - "tests/test_peer_gossip_supervisor.py"
       - "omega/edge_replication.py"
+      - "omega/federation_mesh_contract.py"
+      - "tests/test_federation_mesh_contract.py"
       - "omega/federation_replication_transport.py"
       - ".github/workflows/replica-recurring-audit.yml"
   workflow_dispatch:
@@ -52,4 +56,4 @@ jobs:
       - name: Install project and development dependencies
         run: python -m pip install -e ".[dev,p2p]"
       - name: Validate disabled legacy HTTP paths and native P2P contracts
-        run: python -m pytest -q tests/test_replica_discovery_http.py tests/test_replica_discovery.py tests/test_peer_rotation.py tests/test_peer_gossip_supervisor.py tests/test_edge_replication.py tests/test_libp2p_federation.py tests/test_persistent_federation_replication_stream.py
+        run: python -m pytest -q tests/test_replica_discovery_http.py tests/test_replica_discovery.py tests/test_peer_rotation.py tests/test_peer_gossip_supervisor.py tests/test_edge_replication.py tests/test_libp2p_federation.py tests/test_persistent_federation_replication_stream.py tests/test_federation_mesh_contract.py
