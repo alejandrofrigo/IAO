@@ -27,6 +27,7 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
     send_remote_task,
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
+from omega.federated_consensus_gossip import SQLiteConsensusGossipInbox  # noqa: E402
 from omega.federation_gossipsub import (  # noqa: E402
     FederationGossipBus, extract_native_endpoint_candidates,
 )
@@ -338,6 +339,16 @@ async def _run():
     p2p_state.mkdir(parents=True, exist_ok=True, mode=0o700)
     record_store = DurableDHTRecordStore(p2p_state / "dht-app-records.sqlite3")
     evidence_inbox = FederationEvidenceInbox(state_root / "federation" / "evidence-inbox.sqlite3")
+    consensus_gossip_inbox = None
+    consensus_gossip_inbox_error = None
+    try:
+        consensus_gossip_inbox = SQLiteConsensusGossipInbox(
+            state_root / "federation" / "consensus-gossip.sqlite3",
+        )
+    except Exception as consensus_inbox_error:
+        consensus_gossip_inbox_error = (
+            f"{type(consensus_inbox_error).__name__}:{consensus_inbox_error}"[:160]
+        )
     growth_controller = FederationGrowthController(
         state_root / "federation" / "growth-controller.sqlite3",
     )
@@ -708,6 +719,10 @@ async def _run():
                 gossip_subscription = await gossip_bus.subscribe()
                 onion_record_subscription = await gossip_bus.subscribe_onion_records()
                 signed_record_subscription = await gossip_bus.subscribe_signed_peer_records()
+                consensus_subscription = (
+                    await gossip_bus.subscribe_consensus()
+                    if consensus_gossip_inbox is not None else None
+                )
                 gossip_nursery = await service_stack.enter_async_context(trio.open_nursery())
                 gossip_nursery.start_soon(
                     gossip_bus.consume_forever, gossip_subscription,
@@ -720,6 +735,11 @@ async def _run():
                     gossip_bus.consume_signed_peer_records_forever,
                     signed_record_subscription, record_store,
                 )
+                if consensus_subscription is not None:
+                    gossip_nursery.start_soon(
+                        gossip_bus.consume_consensus_forever,
+                        consensus_subscription, consensus_gossip_inbox,
+                    )
             if release_bus is not None:
                 release_subscription = await release_bus.subscribe()
                 gossip_nursery.start_soon(
@@ -2275,6 +2295,20 @@ async def _run():
                     "dht_protocol": IAOGPT_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "discovery_dht_protocol": PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "dht_peers_discovered": len(discovered),
+                    "federated_consensus_gossip": {
+                        "enabled": gossip_bus is not None and consensus_gossip_inbox is not None,
+                        "topic": "/iaogpt/federation/consensus/1.0.0",
+                        "transport": "SIGNED_GOSSIPSUB_WITH_DURABLE_LOCAL_INBOX",
+                        "inbox": (
+                            consensus_gossip_inbox.status()
+                            if consensus_gossip_inbox is not None else None
+                        ),
+                        "inbox_error": consensus_gossip_inbox_error,
+                        "bft_validator_membership": "NOT_ACTIVATED_NO_INDEPENDENT_FAILURE_DOMAIN_PROOFS",
+                        "independent_failure_domains_verified": 0,
+                        "quorum_certificates_created": 0,
+                        "remote_code_executed": False,
+                    },
                     "federation_gossipsub": {
                         **(
                             gossip_bus.status()
