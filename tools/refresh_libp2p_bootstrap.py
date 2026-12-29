@@ -46,7 +46,7 @@ def build_manifest(
         candidates.append({
             "peerId": peer_id,
             "multiaddr": multiaddr,
-            "transport": "webtransport",
+            "transport": "websockets" if "/tls/ws" in multiaddr else "webtransport",
             "source": "public-dht-discovery-authenticated-peer",
             "relayServiceSupported": True,
             "relayReservationEstablished": True,
