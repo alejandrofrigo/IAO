@@ -15,12 +15,30 @@
             new Promise((_, reject) => setTimeout(() => reject(new Error("WEBTRANSPORT_DIAL_TIMEOUT")), timeoutMs))
           ]);
           const actualPeerId = connection.remotePeer.toString();
+          const relayDeadline = Date.now() + Math.min(timeoutMs, 10000);
+          let relayMultiaddrs = [];
+          while (Date.now() < relayDeadline) {
+            relayMultiaddrs = node.getMultiaddrs().map(address => address.toString())
+              .filter(address => address.includes("/p2p-circuit/p2p/"));
+            if (relayMultiaddrs.length) break;
+            await new Promise(resolve => setTimeout(resolve, 250));
+          }
+          let remoteProtocols = [];
+          try {
+            const remoteInfo = await node.peerStore.get(connection.remotePeer);
+            remoteProtocols = Array.from(remoteInfo.protocols || []);
+          } catch {}
+          const relayServiceSupported = remoteProtocols.some(protocol =>
+            protocol.includes("/libp2p/circuit/relay/0.2.0/stop"));
           const result = {
             peerId: candidate.peerId,
             actualPeerId,
             multiaddr: candidate.multiaddr,
             status: actualPeerId === candidate.peerId ? "PASS" : "PEER_ID_MISMATCH",
-            transport: "webtransport"
+            transport: "webtransport",
+            relayServiceSupported,
+            relayMultiaddrs,
+            relayFallbackAvailable: relayMultiaddrs.length > 0
           };
           await node.hangUp(connection.remotePeer).catch(() => {});
           return result;
@@ -41,6 +59,8 @@
         webTransportAvailable: true,
         localPeerId: node.peerId.toString(),
         results,
+        relayFallbackAvailable: results.some(item => item.relayFallbackAvailable),
+        relayCandidatesSupportingService: results.filter(item => item.relayServiceSupported).map(item => item.peerId),
         observedAt: new Date().toISOString()
       };
     } finally {
