@@ -167,96 +167,29 @@ def _state_dir() -> Path:
 
 
 def resolve_dnsaddr_bootstrap_addresses(values: Any, *, resolver=None, max_depth: int = 4) -> list[str]:
-    """Expand public DNSADDR first-contact records into dialable TCP multiaddrs.
-
-    DNS is used only to obtain replaceable routes. The expected PeerID remains
-    embedded in each returned multiaddr and libp2p authenticates it on connect.
-    """
+    """Compatibility boundary: accept literal IP peer routes only; never query DNS."""
+    del resolver, max_depth
     if not isinstance(values, (list, tuple)):
         return []
-    if resolver is None:
-        import dns.resolver
-        resolver = dns.resolver.resolve
-
-    expanded: list[str] = []
-    queue: list[tuple[str, int]] = [(value, 0) for value in values if isinstance(value, str)]
-    seen: set[str] = set()
-    while queue and len(expanded) < MAX_BOOTSTRAP * 8:
-        address, depth = queue.pop(0)
-        if address in seen:
-            continue
-        seen.add(address)
-        if not address.startswith("/dnsaddr/"):
-            if "/tcp/" in address and "/p2p/" in address and address not in expanded:
-                expanded.append(address)
-            continue
-        if depth >= max_depth:
-            continue
-        parts = address.strip("/").split("/")
-        try:
-            host_index = parts.index("dnsaddr") + 1
-            host = parts[host_index]
-            peer_id = parts[parts.index("p2p") + 1]
-        except (ValueError, IndexError):
-            continue
-        try:
-            records = resolver(f"_dnsaddr.{host}", "TXT", lifetime=5.0)
-        except Exception:
-            continue
-        for record in records:
-            raw = str(record).strip('"').replace('" "', "")
-            if not raw.startswith("dnsaddr="):
-                continue
-            candidate = raw[len("dnsaddr="):]
-            if not candidate.startswith("/") or len(candidate) > 512:
-                continue
-            if "/p2p/" not in candidate:
-                candidate = candidate.rstrip("/") + "/p2p/" + peer_id
-            elif candidate.rsplit("/p2p/", 1)[1] != peer_id:
-                continue
-            if candidate.startswith("/dnsaddr/"):
-                queue.append((candidate, depth + 1))
-            elif "/tcp/" in candidate and candidate not in expanded:
-                expanded.append(candidate)
-    return expanded
+    return [
+        value for value in values
+        if isinstance(value, str) and len(value) <= 512
+        and value.startswith(("/ip4/", "/ip6/"))
+        and "/tcp/" in value and "/p2p/" in value
+    ]
 
 
 def resolve_tcp_dns_multiaddr(address: Any, *, resolver=None) -> list[str]:
-    """Resolve DNS TCP multiaddrs to IP literals before entering libp2p's Trio dialer.
-
-    The current py-libp2p TCP-only host cannot dial WSS addresses. Resolving DNS
-    here also avoids relying on the optional Trio DNS backend inside the dialer.
-    """
-    import socket
-
-    if not isinstance(address, str) or not address.startswith("/") or len(address) > 512:
+    """Accept a literal-IP TCP peer address; never resolve a hostname."""
+    del resolver
+    if not isinstance(address, str) or not address.startswith(("/ip4/", "/ip6/")):
+        return []
+    if len(address) > 512 or any(part in address.split("/") for part in ("dns", "dns4", "dns6", "dnsaddr", "ws", "wss")):
         return []
     parts = address.strip("/").split("/")
-    if "ws" in parts or "wss" in parts or "tcp" not in parts or "p2p" not in parts:
+    if "tcp" not in parts or "p2p" not in parts:
         return []
-    try:
-        tcp_index = parts.index("tcp")
-        port = int(parts[tcp_index + 1])
-        dns_index = next(i for i, part in enumerate(parts) if part in {"dns4", "dns6"})
-        host = parts[dns_index + 1]
-        family = socket.AF_INET if parts[dns_index] == "dns4" else socket.AF_INET6
-    except (ValueError, IndexError, StopIteration):
-        return [address] if "ip4" in parts or "ip6" in parts else []
-    lookup = resolver or socket.getaddrinfo
-    try:
-        answers = lookup(host, port, family, socket.SOCK_STREAM)
-    except OSError:
-        return []
-    results = []
-    for answer in answers:
-        ip = answer[4][0]
-        protocol = "ip4" if family == socket.AF_INET else "ip6"
-        resolved = list(parts)
-        resolved[dns_index:dns_index + 2] = [protocol, ip]
-        candidate = "/" + "/".join(resolved)
-        if candidate not in results:
-            results.append(candidate)
-    return results[:4]
+    return [address]
 
 
 def _validate_bootstrap(values: Any) -> list[str]:
@@ -264,15 +197,16 @@ def _validate_bootstrap(values: Any) -> list[str]:
         return []
     result = []
     for value in values[:MAX_BOOTSTRAP]:
-        if (
+        if not (
             isinstance(value, str)
-            and value.startswith("/")
+            and value.startswith(("/ip4/", "/ip6/", "/onion3/"))
             and len(value) <= 512
             and all(32 < ord(char) < 127 for char in value)
             and "/p2p/" in value
             and value not in result
         ):
-            result.append(value)
+            continue
+        result.append(value)
     return result
 
 
@@ -403,7 +337,7 @@ def select_multi_transport_probe_candidates(
 def _tcp_candidate_priority(address: str) -> int:
     """Prefer globally routable IPs, then DNS routes, over local-only addresses."""
     parts = address.strip("/").split("/")
-    for protocol in ("ip4", "ip6", "dns4", "dns6", "dns"):
+    for protocol in ("ip4", "ip6"):
         if protocol not in parts:
             continue
         host = parts[parts.index(protocol) + 1]
