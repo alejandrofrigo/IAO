@@ -81,7 +81,7 @@ try {
 
   await page.locator("#prompt").fill("Responde únicamente con la palabra HOLA.");
   await page.locator("#send").click();
-  await page.waitForFunction(() => document.querySelector("#messages .assistant")?.textContent?.trim().length > 0, { timeout: 300000 });
+  await page.waitForFunction(() => document.querySelector("#messages .assistant")?.textContent?.trim().length > 0, undefined, { timeout: 300000 });
 
   const answer = (await page.locator("#messages .assistant").last().innerText()).trim();
   assert.ok(answer.length > 0, "El modelo local debe producir una respuesta real.");
