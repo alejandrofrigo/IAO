@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { chromium } from "playwright";
 
@@ -9,7 +10,9 @@ const nostr = fs.readFileSync("web/nostr-signaling.js");
 const nostrBundle = fs.readFileSync("web/nostr-tools.bundle.js");
 const libp2pBundle = fs.readFileSync("web/libp2p-browser.bundle.js");
 const bootstrapManifest = JSON.parse(fs.readFileSync("web/libp2p-browser-bootstrap.json", "utf8"));
-const relayProbe = JSON.parse(fs.readFileSync("artifacts/browser-libp2p/summary.json", "utf8"));
+const relayProbeBytes = fs.readFileSync("artifacts/browser-libp2p/summary.json");
+const relayProbe = JSON.parse(relayProbeBytes.toString("utf8"));
+const relayProbeSha256 = createHash("sha256").update(relayProbeBytes).digest("hex");
 const verifiedRelayCandidates = (relayProbe.results || []).filter(candidate =>
   candidate.status === "PASS" && candidate.actualPeerId === candidate.peerId &&
   candidate.relayServiceSupported === true && candidate.relayReservationEstablished === true
@@ -25,7 +28,28 @@ const verifiedRelayCandidates = (relayProbe.results || []).filter(candidate =>
 if (relayProbe.result !== "PASS" || relayProbe.relayReservationEstablished !== true || !verifiedRelayCandidates.length) {
   throw new Error("NO_FRESH_VERIFIED_LIBP2P_RELAY_CANDIDATES");
 }
-const libp2pBootstrap = { ...bootstrapManifest, candidates: verifiedRelayCandidates };
+const probeObservedAt = Date.parse(relayProbe.observedAt);
+const libp2pBootstrap = {
+  ...bootstrapManifest,
+  source: {
+    ...(bootstrapManifest.source || {}),
+    workflow: "same-run live Circuit Relay v2 probe",
+    runId: process.env.GITHUB_RUN_ID || "local-e2e",
+    commit: process.env.GITHUB_SHA || bootstrapManifest.source?.commit || "unknown",
+    reportSha256: relayProbeSha256,
+    observedAt: relayProbe.observedAt
+  },
+  expiresAt: new Date(probeObservedAt + 24 * 60 * 60 * 1000).toISOString(),
+  browserVerified: true,
+  browserVerification: {
+    result: "PASS",
+    runId: process.env.GITHUB_RUN_ID || "local-e2e",
+    actualPeerId: verifiedRelayCandidates[0].peerId,
+    relayReservationEstablished: true,
+    discoveryOnly: true
+  },
+  candidates: verifiedRelayCandidates
+};
 const artifactTransferSource = fs.readFileSync("web/p2p-artifact-transfer.js");
 const html = "<!doctype html><html><head><meta charset='utf-8'></head><body><script src='/nostr-tools.bundle.js'></script><script src='/nostr-signaling.js'></script><script src='/hostless-federation.js'></script><script src='/libp2p-browser.bundle.js'></script><script src='/p2p-artifact-transfer.js'></script></body></html>";
 const server = http.createServer((request, response) => {
