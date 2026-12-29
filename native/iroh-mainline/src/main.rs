@@ -285,8 +285,7 @@ async fn resolve_endpoint_address(
         .map_err(|_| "ADDRESS_DHT_UNAVAILABLE")?
         .ok_or("ADDRESS_RECORD_NOT_FOUND")?;
     let seq = item.seq();
-    let (endpoint_addr, expires_at_unix_ms) =
-        validate_endpoint_address_record(endpoint_id, &item)?;
+    let (endpoint_addr, expires_at_unix_ms) = validate_endpoint_address_record(endpoint_id, &item)?;
     Ok((endpoint_addr, seq, expires_at_unix_ms))
 }
 
@@ -585,7 +584,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             match serde_json::from_str::<Request>(&line) {
                 Ok(request) => {
-                    handle_request(request, &endpoint_id, &endpoint_addr, &resolver, &dht, &docs).await
+                    handle_request(
+                        request,
+                        &endpoint_id,
+                        &endpoint_addr,
+                        &resolver,
+                        &dht,
+                        &docs,
+                    )
+                    .await
                 }
                 Err(_) => error_response(&endpoint_id, &endpoint_addr, "IPC_JSON_INVALID"),
             }
