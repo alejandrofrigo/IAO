@@ -49,8 +49,23 @@ const report = {
   membershipEventHashes:[a.membershipEventHash,b.membershipEventHash],
   membershipEventTransport:"direct WebRTC DataChannel",
   relayAcceptance:[a.acceptedRelays,b.acceptedRelays],
-  observedAt:new Date().toISOString()
-};
+  observedAt:new Date().toISOString(),
+  accreditation: {
+    status:"NOT_GRANTED",
+    accreditedPeers:0,
+    reason:"GitHub-hosted test runners prove cross-runner connectivity, not independent operators or persistent peer runtimes.",
+    independentOperators:"NOT_PROVEN",
+    persistentRuntime:"NOT_PROVEN",
+    durableReplication:"BROWSER_INDEXEDDB_TEST_EVIDENCE_ONLY",
+    requiredEvidence:[
+      "two independently controlled persistent runtimes",
+      "distinct long-lived Ed25519 identities and PeerIDs",
+      "operator-signed BASIC consent from each runtime",
+      "mutual authenticated application messaging",
+      "membership ledger replicated to durable storage on both peers",
+      "restart and peer-loss recovery verified from the surviving replica"
+    ]
+  }
 fs.mkdirSync("artifacts/verified", {recursive:true});
 fs.writeFileSync("artifacts/verified/cross-runner-federation.json", JSON.stringify(report,null,2));
 console.log("IAOGPT_CROSS_RUNNER_FEDERATION_VERIFIED " + JSON.stringify(report));
