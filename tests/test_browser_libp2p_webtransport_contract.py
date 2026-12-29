@@ -104,3 +104,12 @@ def test_probe_can_revalidate_expired_relay_candidates_before_refreshing_manifes
     app = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
     assert "Date.now() >= Date.parse(bootstrap.expiresAt)" not in probe_e2e
     assert "Date.now()<Date.parse(manifest.expiresAt)" in app
+
+
+def test_cross_runner_evidence_binds_distinct_libp2p_peer_ids_to_app_peers():
+    e2e = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
+    verifier = (ROOT / "tests" / "verify-browser-nostr-artifacts.mjs").read_text(encoding="utf-8")
+    assert "libp2pPeerId:localRelayReservation.status.libp2pPeerId" in e2e
+    assert "remoteLibp2pPeerId:remoteRelayDial.status.libp2pPeerId" in e2e
+    assert "libp2p_peer_ids_not_distinct" in verifier
+    assert "libp2p_peer_id_binding_mismatch" in verifier
