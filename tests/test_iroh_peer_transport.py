@@ -13,8 +13,10 @@ from omega.iroh_peer_transport import (
     _load_or_create_secret,
     _relay_urls,
     register_iroh_peer_transport,
+    send_iroh_signed_application_message,
 )
 from omega.universal_peer_interop import PeerTransportRegistry, communicate_with_peer
+from omega.sovereign_peer_cycle import SovereignPeerLedger
 
 
 def test_iroh_adapter_only_accepts_endpoint_tickets():
@@ -143,3 +145,57 @@ def test_persistent_federation_runtime_has_explicit_iroh_listener_opt_in():
     assert 'SIGNED_DHT_RECORD_AND_GOSSIPSUB' in runtime
     assert '"membership_granted": False' in runtime
     assert '"discovery_published": False' in runtime
+
+def test_iroh_two_peers_complete_signed_basic_admission_and_application_message(tmp_path):
+    pytest.importorskip("iroh")
+
+    async def scenario():
+        server_key = Ed25519PrivateKey.generate()
+        client_key = Ed25519PrivateKey.generate()
+        server_ledger = SovereignPeerLedger(tmp_path / "server" / "sovereign.sqlite3")
+        client_ledger = SovereignPeerLedger(tmp_path / "client" / "sovereign.sqlite3")
+        listener = IrohPeerListener(
+            signing_key=server_key,
+            format_registry=DEFAULT_REGISTRY,
+            identity_path=tmp_path / "server" / "endpoint.key",
+            relay_urls=[],
+            ledger=server_ledger,
+            capabilities=[],
+            consent=True,
+            basic_auto_admit=False,
+        )
+        ticket = await listener.start()
+        try:
+            adapter = IrohPeerTransportAdapter(
+                local_peer_id="client-placeholder",
+                signing_key=client_key,
+                format_registry=DEFAULT_REGISTRY,
+                identity_path=tmp_path / "client" / "endpoint.key",
+                relay_urls=[],
+            )
+            result = await send_iroh_signed_application_message(
+                adapter,
+                {
+                    "peer_id": listener.peer_id,
+                    "endpoints": [{
+                        "transport": "iroh",
+                        "address": ticket,
+                    }],
+                },
+                ledger=client_ledger,
+                sequence=1,
+                capability="federation.message",
+                payload={"kind": "test.iroh.signed.heartbeat"},
+                consent=True,
+                basic_auto_admit=False,
+                capabilities=[],
+            )
+            assert result["status"] == "SIGNED_RECEIPT_VERIFIED", result
+            assert result["remote_peer_id"] == listener.endpoint_id
+            assert client_ledger.admitted_peer_ids() == {listener.endpoint_id}
+            assert server_ledger.admitted_peer_ids() == {result["local_peer_id"]}
+        finally:
+            await listener.close()
+
+    trio.run(scenario)
+
