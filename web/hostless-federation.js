@@ -517,9 +517,48 @@
       });
     }
 
+    async verifyMembershipPayload(payload) {
+      try {
+        const body = payload?.body;
+        if (payload?.schema !== "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1" ||
+            body?.schema !== "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_BODY_V1" ||
+            body?.type !== "BASIC_PEER_AUTHENTICATED" || body?.membershipScope !== "BASIC" ||
+            typeof body.eventId !== "string" || !Number.isSafeInteger(body.sequence) || body.sequence < 1 ||
+            typeof body.signerPeerId !== "string" || typeof body.peerId !== "string" ||
+            !payload.signature || !payload.publicKey || !payload.eventHash) return false;
+        if ((body.sequence === 1 && body.previousHash !== null) ||
+            (body.sequence > 1 && typeof body.previousHash !== "string")) return false;
+        const stableCanonical = value => Array.isArray(value) ? "[" + value.map(stableCanonical).join(",") + "]" :
+          value && typeof value === "object" ? "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + stableCanonical(value[key])).join(",") + "}" :
+          JSON.stringify(value);
+        const publicBytes = b64ToBytes(payload.publicKey);
+        if (await digest(publicBytes) !== body.signerPeerId) return false;
+        const key = await crypto.subtle.importKey("raw", publicBytes, { name: "Ed25519" }, false, ["verify"]);
+        if (!await crypto.subtle.verify("Ed25519", key, b64ToBytes(payload.signature), encoder.encode(stableCanonical(body)))) return false;
+        const expectedHash = await digest(encoder.encode(stableCanonical({
+          body, signature: payload.signature, publicKey: payload.publicKey
+        })));
+        if (expectedHash !== payload.eventHash) return false;
+        if (!await this.verifyConsentRecord(body.localConsent, body.signerPeerId, payload.publicKey) ||
+            !await this.verifyConsentRecord(body.remoteConsent, body.peerId, body.remoteHandshake?.publicKey)) return false;
+        const verifyHandshake = async (record, peerId) => {
+          if (!record?.body || record.body.peerId !== peerId || !record.signature || !record.publicKey) return false;
+          const handshakeBytes = b64ToBytes(record.publicKey);
+          if (await digest(handshakeBytes) !== peerId) return false;
+          const handshakeKey = await crypto.subtle.importKey("raw", handshakeBytes, { name: "Ed25519" }, false, ["verify"]);
+          return crypto.subtle.verify("Ed25519", handshakeKey, b64ToBytes(record.signature), encoder.encode(JSON.stringify(record.body)));
+        };
+        return await verifyHandshake(body.localHandshake, body.signerPeerId) &&
+          await verifyHandshake(body.remoteHandshake, body.peerId);
+      } catch {
+        return false;
+      }
+    }
+
     async putReceived(row) {
-      let pinned = false;
-      try { pinned = JSON.parse(row.body.payload)?.schema === "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1"; } catch {}
+      let payload = null;
+      try { payload = JSON.parse(row.body.payload); } catch {}
+      const pinned = await this.verifyMembershipPayload(payload);
       await this.storeRequest(RECEIVED, "put", { ...row, pinned });
       await this.pruneReceived();
     }
@@ -625,9 +664,9 @@
         if (!original || typeof original.id !== "string" ||
             typeof original.origin !== "string" || typeof original.payload !== "string" ||
             !record.signature || !record.publicKey) continue;
-        let payloadSchema = null;
-        try { payloadSchema = JSON.parse(original.payload)?.schema; } catch {}
-        if (payloadSchema !== "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1") continue;
+        let membershipPayload = null;
+        try { membershipPayload = JSON.parse(original.payload); } catch {}
+        if (!await this.verifyMembershipPayload(membershipPayload)) continue;
         try {
           const publicBytes = b64ToBytes(record.publicKey);
           if (await digest(publicBytes) !== original.origin) continue;
