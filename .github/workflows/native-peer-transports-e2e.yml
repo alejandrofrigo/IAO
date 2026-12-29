@@ -5,6 +5,8 @@ on:
     paths:
       - "omega/native_peer_transports.py"
       - "omega/advanced_peer_transports.py"
+      - "omega/iroh_peer_transport.py"
+      - "tests/test_iroh_peer_transport.py"
       - "omega/universal_peer_interop.py"
       - "omega/interoperability.py"
       - "tools/iao_libp2p_federation_node.py"
@@ -59,11 +61,11 @@ jobs:
 
       - name: Lint native transport implementation
         run: |
-          python -m ruff check omega/native_peer_transports.py omega/advanced_peer_transports.py tests/test_native_peer_transports.py tests/test_advanced_peer_transports.py
+          python -m ruff check omega/native_peer_transports.py omega/advanced_peer_transports.py omega/iroh_peer_transport.py tests/test_native_peer_transports.py tests/test_advanced_peer_transports.py tests/test_iroh_peer_transport.py
 
       - name: Compile native transport implementation
-        run: python -m compileall -q omega/native_peer_transports.py omega/advanced_peer_transports.py tests/test_native_peer_transports.py tests/test_advanced_peer_transports.py
+        run: python -m compileall -q omega/native_peer_transports.py omega/advanced_peer_transports.py omega/iroh_peer_transport.py tests/test_native_peer_transports.py tests/test_advanced_peer_transports.py tests/test_iroh_peer_transport.py
 
       - name: Exercise real HTTP, WebSocket, MQTT, QUIC and WebRTC peers
         run: |
-          python -m pytest -q tests/test_native_peer_transports.py tests/test_advanced_peer_transports.py
+          python -m pytest -q tests/test_native_peer_transports.py tests/test_advanced_peer_transports.py tests/test_iroh_peer_transport.py
