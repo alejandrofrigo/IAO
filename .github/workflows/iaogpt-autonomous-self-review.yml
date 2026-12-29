@@ -177,7 +177,8 @@ jobs:
                   "channel.send(JSON.stringify(packet));",
                   "async sendBinary(peerId, requestId",
                   "LIBP2P_WEBRTC_RELAY_ADDRESS_READY",
-                  'relayBase + "/p2p-circuit/webrtc/p2p/"',
+                  'const suffix = "/p2p-circuit/webrtc/p2p/" + body.libp2pPeerId',
+                  "body.multiaddr",
               ),
               "web/nostr-signaling.js": (
                   "NOSTR_APPLICATION_PAYLOAD_FORBIDDEN",
