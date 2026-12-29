@@ -35,6 +35,7 @@
       this.libp2pRelayAddress = null;
       this.libp2pRelayPeerId = null;
       this.libp2pPeerBindings = new Map();
+      this.libp2pPeerIds = new Map();
       this.libp2pPeerAddresses = new Map();
       this.pendingLibp2pAddresses = new Map();
       this.libp2pAuthenticatedPeers = new Set();
@@ -489,6 +490,7 @@
         "/p2p-circuit/webrtc/p2p/" + body.libp2pPeerId;
       const connection = await this.libp2pNode.dial(window.IAOGPT_LIBP2P_BROWSER.multiaddr(dialAddress));
       if (connection.remotePeer.toString() !== body.libp2pPeerId) throw new Error("LIBP2P_REMOTE_PEER_ID_MISMATCH");
+      this.libp2pPeerIds.set(peerId, connection.remotePeer);
       const signedHello = await this.createSignedHello(peerId);
       const stream = await this.libp2pNode.dialProtocol(connection.remotePeer, "/iaogpt/federation/1.0.0");
       await stream.sink([encoder.encode(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }))]);
@@ -511,7 +513,7 @@
 
     async sendLibp2pPacket(peerId, packet) {
       if (!this.libp2pNode || !this.libp2pAuthenticatedPeers.has(peerId)) throw new Error("LIBP2P_PEER_NOT_AUTHENTICATED");
-      const remoteLibp2pPeerId = [...this.libp2pPeerBindings.entries()].find(([, value]) => value === peerId)?.[0];
+      const remoteLibp2pPeerId = this.libp2pPeerIds.get(peerId);
       if (!remoteLibp2pPeerId) throw new Error("LIBP2P_PEER_BINDING_MISSING");
       const stream = await this.libp2pNode.dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation/1.0.0");
       await stream.sink([encoder.encode(JSON.stringify(packet))]);
@@ -762,7 +764,7 @@
         return true;
       }
       if (!this.libp2pAuthenticatedPeers.has(peerId) || !this.libp2pNode) throw new Error("P2P_BINARY_CHANNEL_UNAVAILABLE");
-      const remoteLibp2pPeerId = [...this.libp2pPeerBindings.entries()].find(([, value]) => value === peerId)?.[0];
+      const remoteLibp2pPeerId = this.libp2pPeerIds.get(peerId);
       if (!remoteLibp2pPeerId) throw new Error("LIBP2P_BINARY_PEER_BINDING_MISSING");
       const stream = await this.libp2pNode.dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation-binary/1.0.0");
       await stream.sink([frame]);
@@ -1187,6 +1189,7 @@
       this.libp2pNode = null;
       this.libp2pAuthenticatedPeers.clear();
       this.libp2pPeerBindings.clear();
+      this.libp2pPeerIds.clear();
       this.libp2pPeerAddresses.clear();
       this.pendingLibp2pAddresses.clear();
       this.nostrDiscoveredPeers.clear();
