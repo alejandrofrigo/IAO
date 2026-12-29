@@ -146,7 +146,7 @@ def test_mobile_chat_menu_exposes_new_chat_and_history(web_origin):
         browser.close()
 
 
-def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_resign(web_origin):
+def test_mobile_new_chat_signs_limited_basic_consent_and_later_sends_do_not_resign(web_origin):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         context = browser.new_context(**playwright.devices["Pixel 7"], service_workers="block")
