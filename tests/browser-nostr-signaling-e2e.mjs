@@ -17,7 +17,7 @@ const relayProbe = relayProbeBytes
   : {
       result: bootstrapManifest.browserVerification?.result,
       relayReservationEstablished: bootstrapManifest.browserVerification?.relayReservationEstablished === true,
-      webrtcListenerAvailable: bootstrapManifest.browserVerification?.webrtcListenerAvailable === true,
+      webrtcRelayAddressAvailable: bootstrapManifest.browserVerification?.webrtcRelayAddressAvailable === true,
       relayFallbackAvailable: bootstrapManifest.browserVerification?.relayFallbackAvailable === true,
       observedAt: bootstrapManifest.source?.observedAt,
       results: (bootstrapManifest.candidates || []).map(candidate => ({
@@ -42,7 +42,7 @@ const verifiedRelayCandidates = (relayProbe.results || []).filter(candidate =>
   relayReservationEstablished: true
 }));
 if (relayProbe.result !== "PASS" || relayProbe.relayReservationEstablished !== true ||
-    relayProbe.webrtcListenerAvailable !== true || relayProbe.relayFallbackAvailable !== true ||
+    relayProbe.webrtcRelayAddressAvailable !== true || relayProbe.relayFallbackAvailable !== true ||
     !/^[a-f0-9]{64}$/.test(relayProbeSha256 || "") || !verifiedRelayCandidates.length) {
   throw new Error("NO_FRESH_VERIFIED_LIBP2P_RELAY_CANDIDATES");
 }
@@ -69,7 +69,7 @@ const libp2pBootstrap = {
     runId: process.env.GITHUB_RUN_ID || bootstrapManifest.browserVerification?.runId || "scheduled-e2e",
     actualPeerId: verifiedRelayCandidates[0].peerId,
     relayReservationEstablished: true,
-    webrtcListenerAvailable: true,
+    webrtcRelayAddressAvailable: true,
     relayFallbackAvailable: true,
     discoveryOnly: true
   },
