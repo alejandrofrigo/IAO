@@ -47,6 +47,7 @@
       this.pubkey = null;
       this.tools = null;
       this.peersById = new Map();
+      this.pendingSignals = new Map();
       this.seenEvents = new Set();
       this.heartbeat = null;
       this.closed = false;
@@ -194,6 +195,56 @@
       }
       const remote = [...this.peersById.values()].find(peer => peer.nostrPubkey === event.pubkey);
       if (!remote || remote.expiresAt <= Date.now()) {
+        this.bufferPendingSignal(event, message);
+        return;
+      }
+      await this.processSignal(event, message, remote);
+    }
+
+    prunePendingSignals() {
+      const now = Date.now();
+      for (const [pubkey, entries] of this.pendingSignals) {
+        const fresh = entries.filter(entry => entry.expiresAt > now);
+        if (fresh.length) this.pendingSignals.set(pubkey, fresh);
+        else this.pendingSignals.delete(pubkey);
+      }
+    }
+
+    bufferPendingSignal(event, message) {
+      this.prunePendingSignals();
+      const entries = this.pendingSignals.get(event.pubkey) || [];
+      if (entries.length >= 16) entries.shift();
+      let total = [...this.pendingSignals.values()].reduce((count, list) => count + list.length, 0);
+      while (total >= 64 && this.pendingSignals.size) {
+        const oldestPubkey = this.pendingSignals.keys().next().value;
+        const oldest = this.pendingSignals.get(oldestPubkey) || [];
+        oldest.shift();
+        total -= 1;
+        if (oldest.length) this.pendingSignals.set(oldestPubkey, oldest);
+        else this.pendingSignals.delete(oldestPubkey);
+      }
+      entries.push({ event, message, expiresAt: Date.now() + 120000 });
+      this.pendingSignals.set(event.pubkey, entries);
+      this.onStatus({ state: "NOSTR_SIGNAL_BUFFERED", reason: "sender_announcement_pending", eventId: event.id });
+    }
+
+    async flushPendingSignals(nostrPubkey) {
+      this.prunePendingSignals();
+      const remote = [...this.peersById.values()].find(peer => peer.nostrPubkey === nostrPubkey);
+      if (!remote || remote.expiresAt <= Date.now()) return;
+      const entries = this.pendingSignals.get(nostrPubkey) || [];
+      this.pendingSignals.delete(nostrPubkey);
+      for (const entry of entries) {
+        if (entry.expiresAt <= Date.now()) {
+          this.onStatus({ state: "NOSTR_SIGNAL_PENDING_EXPIRED", eventId: entry.event.id });
+          continue;
+        }
+        await this.processSignal(entry.event, entry.message, remote);
+      }
+    }
+
+    async processSignal(event, message, remote) {
+      if (!remote || remote.expiresAt <= Date.now()) {
         this.onStatus({ state: "NOSTR_SIGNAL_DROPPED", reason: "sender_not_discovered_or_expired", eventId: event.id });
         return;
       }
@@ -240,6 +291,7 @@
       };
       this.peersById.set(peer.peerId, peer);
       this.onPeer(peer);
+      await this.flushPendingSignals(peer.nostrPubkey);
     }
 
     hasPeer(peerId) {
@@ -274,6 +326,7 @@
       this.pool?.close(this.relays);
       this.pool = null;
       this.peersById.clear();
+      this.pendingSignals.clear();
       this.seenEvents.clear();
       if (this.secretKey) this.secretKey.fill(0);
       this.secretKey = null;
