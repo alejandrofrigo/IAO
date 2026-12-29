@@ -182,7 +182,8 @@ try {
     const canonical = value => Array.isArray(value) ? "["+value.map(canonical).join(",")+"]" :
       value && typeof value === "object" ? "{"+Object.keys(value).sort().map(key=>JSON.stringify(key)+":"+canonical(value[key])).join(",")+"}" :
       JSON.stringify(value);
-    const signature = await window.__node.sign(body);
+    const signature = b64(await crypto.subtle.sign("Ed25519", window.__identity.privateKey,
+      new TextEncoder().encode(canonical(body))));
     const publicKey = b64(publicBytes);
     const eventHash = b64(await crypto.subtle.digest("SHA-256",
       new TextEncoder().encode(canonical({ body, signature, publicKey }))));
