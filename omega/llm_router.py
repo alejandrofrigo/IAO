@@ -1,4 +1,4 @@
-"""IAO automatic multi-provider router; Python standard library only."""
+"""IAO peer-only model router with a local loopback fallback."""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-STATE = Path(os.environ.get("IAO_STATE_DIR", str(Path.home() / ".local" / "share" / "iao"))).expanduser() / "llm-health.json"
+STATE = Path(os.environ.get("IAO_STATE_DIR", str(Path.home() / ".iao" / "state"))).expanduser() / "llm-health.json"
 LOCK = threading.Lock()
 
 def _read_json(path, default):
@@ -58,7 +58,9 @@ def providers():
         if identity in seen:
             continue
         seen.add(identity)
-        result.append(item)
+        normalized = dict(item)
+        normalized.setdefault("id", f"federated:{item['peer_id']}:{item['model']}")
+        result.append(normalized)
     return result
 
 
