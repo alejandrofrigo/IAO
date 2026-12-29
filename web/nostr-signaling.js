@@ -28,7 +28,7 @@
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
   class NostrSignaling {
-    constructor({ relays, room, onPeer = () => {}, onSignal = () => {}, onStatus = () => {} } = {}) {
+    constructor({ relays, room, onPeer = () => {}, onSignal = () => {}, onMessage = () => {}, onStatus = () => {} } = {}) {
       const configured = Array.isArray(window.IAOGPT_NOSTR_RELAYS) ? window.IAOGPT_NOSTR_RELAYS : (relays || DEFAULT_RELAYS);
       if (!Array.isArray(configured) || configured.some(url => typeof url !== "string" || !/^wss:\/\//.test(url))) {
         throw new Error("NOSTR_RELAY_LIST_INVALID");
@@ -37,6 +37,7 @@
       this.room = typeof room === "string" && room ? room : "iaogpt-global-federation-v1";
       this.onPeer = onPeer;
       this.onSignal = onSignal;
+      this.onMessage = onMessage;
       this.onStatus = onStatus;
       this.identity = null;
       this.peerId = null;
@@ -179,6 +180,28 @@
         await this.receiveAnnouncement(event, message);
         return;
       }
+      if (message?.type === "message") {
+        this.onStatus({ state: "NOSTR_MESSAGE_EVENT_RECEIVED", eventId: event.id, toPeerId: message.to });
+        if (typeof message.to !== "string" || message.to !== this.peerId) {
+          this.onStatus({ state: "NOSTR_MESSAGE_DROPPED", reason: "recipient_mismatch", eventId: event.id });
+          return;
+        }
+        if (typeof message.content !== "string" || message.content.length > 256 * 1024) {
+          this.onStatus({ state: "NOSTR_MESSAGE_DROPPED", reason: "invalid_encrypted_payload", eventId: event.id });
+          return;
+        }
+        if (!event.tags.some(tag => Array.isArray(tag) && tag[0] === "p" && tag[1] === this.pubkey)) {
+          this.onStatus({ state: "NOSTR_MESSAGE_DROPPED", reason: "recipient_tag_mismatch", eventId: event.id });
+          return;
+        }
+        const remote = [...this.peersById.values()].find(peer => peer.nostrPubkey === event.pubkey);
+        if (!remote || remote.expiresAt <= Date.now()) {
+          this.bufferPendingSignal(event, message);
+          return;
+        }
+        await this.processMessage(event, message, remote);
+        return;
+      }
       if (message?.type !== "signal") return;
       this.onStatus({ state: "NOSTR_SIGNAL_EVENT_RECEIVED", eventId: event.id, toPeerId: message.to });
       if (typeof message.to !== "string" || message.to !== this.peerId) {
@@ -239,8 +262,32 @@
           this.onStatus({ state: "NOSTR_SIGNAL_PENDING_EXPIRED", eventId: entry.event.id });
           continue;
         }
-        await this.processSignal(entry.event, entry.message, remote);
+        if (entry.message.type === "message") await this.processMessage(entry.event, entry.message, remote);
+        else await this.processSignal(entry.event, entry.message, remote);
       }
+    }
+
+    async processMessage(event, message, remote) {
+      if (!remote || remote.expiresAt <= Date.now()) {
+        this.onStatus({ state: "NOSTR_MESSAGE_DROPPED", reason: "sender_not_discovered_or_expired", eventId: event.id });
+        return;
+      }
+      let envelope;
+      try {
+        const key = this.tools.nip44.v2.utils.getConversationKey(this.secretKey, event.pubkey);
+        envelope = JSON.parse(this.tools.nip44.v2.decrypt(message.content, key));
+      } catch (error) {
+        this.onStatus({ state: "NOSTR_MESSAGE_DROPPED", reason: "nip44_decryption_failed", eventId: event.id, detail: error?.message || String(error) });
+        return;
+      }
+      if (envelope?.type !== "message" || envelope.room !== this.room ||
+          envelope.from !== remote.peerId || envelope.to !== this.peerId ||
+          !Object.prototype.hasOwnProperty.call(envelope, "payload")) {
+        this.onStatus({ state: "NOSTR_MESSAGE_DROPPED", reason: "decrypted_envelope_invalid", eventId: event.id });
+        return;
+      }
+      await this.onMessage({ peerId: remote.peerId, payload: envelope.payload });
+      this.onStatus({ state: "NOSTR_MESSAGE_DELIVERED", fromPeerId: remote.peerId });
     }
 
     async processSignal(event, message, remote) {
@@ -297,6 +344,25 @@
     hasPeer(peerId) {
       const peer = this.peersById.get(peerId);
       return Boolean(peer && peer.expiresAt > Date.now());
+    }
+
+    async sendMessage(peerId, payload) {
+      const peer = this.peersById.get(peerId);
+      if (this.closed || !peer || peer.expiresAt <= Date.now()) return { acceptedRelays: 0, relayCount: this.relays.length };
+      const conversationKey = this.tools.nip44.v2.utils.getConversationKey(this.secretKey, peer.nostrPubkey);
+      const envelope = { type: "message", room: this.room, from: this.peerId, to: peerId, payload };
+      const content = this.tools.nip44.v2.encrypt(JSON.stringify(envelope), conversationKey);
+      const event = this.tools.finalizeEvent({
+        kind: EVENT_KIND,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [["t", this.room], ["p", peer.nostrPubkey]],
+        content: JSON.stringify({ type: "message", to: peerId, content })
+      }, this.secretKey);
+      if (event.content.length > 256 * 1024) throw new Error("NOSTR_MESSAGE_TOO_LARGE");
+      const results = await Promise.allSettled(this.pool.publish(this.relays, event));
+      const acceptedRelays = results.filter(result => result.status === "fulfilled").length;
+      this.onStatus({ state: "NOSTR_MESSAGE_PUBLISHED", toPeerId: peerId, acceptedRelays, relayCount: this.relays.length });
+      return { acceptedRelays, relayCount: this.relays.length };
     }
 
     async send(peerId, envelope) {
