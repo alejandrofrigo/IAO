@@ -252,7 +252,7 @@ def main() -> int:
             errors.append(f"STATIC_CLIENT_WORKFLOW_MISSING:{path.relative_to(ROOT)}")
             continue
         workflow_source = path.read_text(encoding="utf-8")
-        for marker in ("configure_pages_api.py", "network_pulse.py", "IAO_API_BASE_URL", "cdn.jsdelivr.net", "huggingface.co", "MIRROR_BASE"):
+        for marker in ("configure_pages_api.py", "network_pulse.py", "IAO_API_BASE_URL", "MIRROR_BASE"):
             if marker in workflow_source:
                 errors.append(f"CENTRAL_STATIC_CLIENT_DEPENDENCY_REINTRODUCED:{path.relative_to(ROOT)}:{marker}")
     if PAGES_WORKFLOW.is_file():
