@@ -173,9 +173,11 @@ jobs:
           contracts = {
               "web/hostless-federation.js": (
                   "payload.type !== \"hello\"",
-                  "if (!channel && msg.type !== \"hello\") return;",
+                  'if (!channel && msg.type !== "hello" && transport !== "libp2p-circuit-relay-v2") return;',
                   "channel.send(JSON.stringify(packet));",
                   "async sendBinary(peerId, requestId",
+                  "LIBP2P_WEBRTC_LISTENER_READY",
+                  'relayBase + "/p2p-circuit/webrtc/p2p/"',
               ),
               "web/nostr-signaling.js": (
                   "NOSTR_APPLICATION_PAYLOAD_FORBIDDEN",
@@ -219,7 +221,6 @@ jobs:
                   "relayFallbackAvailable",
                   "relayServiceSupported",
                   "webrtcListenerAvailable",
-                  "/p2p-circuit/webrtc/p2p/",
               ),
           }
           for path, required_contracts in contracts.items():
