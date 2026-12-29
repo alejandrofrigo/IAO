@@ -7,9 +7,176 @@ async function read(k){const d=await db();return new Promise((ok,no)=>{const t=d
 async function write(k,v){const d=await db();return new Promise((ok,no)=>{const t=d.transaction(STORE,"readwrite");t.objectStore(STORE).put(v,k);t.oncomplete=()=>{d.close();ok()};t.onerror=()=>{d.close();no(t.error)};t.onabort=()=>{d.close();no(t.error)}})}
 async function verifyConsentRecord(record,k){const body=record?.body,now=Date.now(),denied=["remote.task.execute","storage.contribute","relay.host","federated.memory.sync","device.control","private.data.read"],validTrigger=(body?.consent==="EXPLICIT_NEW_CHAT_ACTION"&&body?.trigger==="NEW_CHAT_CLICK")||(body?.consent==="EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN"&&body?.trigger==="FIRST_CHAT_SEND");if(!body||!record.signature||!record.publicKey||record.publicKey!==k.publicKeyB64||body.schema!=="IAOGPT_FEDERATION_LOCAL_CONSENT_V1"||body.protocol!=="iaogpt-federation-v1"||body.membershipScope!=="BASIC"||!validTrigger||body.subjectPeerId!==k.peerId||!Array.isArray(body.capabilities)||body.capabilities.length!==1||body.capabilities[0]!=="federation.message"||!Array.isArray(body.deniedCapabilities)||denied.some(capability=>!body.deniedCapabilities.includes(capability))||!Number.isSafeInteger(body.issuedAt)||!Number.isSafeInteger(body.expiresAt)||body.issuedAt>now+60000||body.expiresAt<=now||body.expiresAt<=body.issuedAt||body.expiresAt-body.issuedAt>366*24*60*60*1000)return false;const publicBytes=unb64(record.publicKey);if(b64(await crypto.subtle.digest("SHA-256",publicBytes))!==k.peerId)return false;const publicKey=await crypto.subtle.importKey("raw",publicBytes,{name:"Ed25519"},false,["verify"]);return crypto.subtle.verify("Ed25519",publicKey,unb64(record.signature),enc.encode(canon(body)))}
 async function consent(trigger="NEW_CHAT_CLICK"){if(trigger!=="NEW_CHAT_CLICK"&&trigger!=="FIRST_CHAT_SEND")throw Error("FEDERATION_CONSENT_TRIGGER_INVALID");if(!isSecureContext||!crypto?.subtle||!indexedDB)throw Error("Se requiere HTTPS, WebCrypto e IndexedDB.");let k=await read("ed25519");const existing=await read("basic-consent");if(k&&await verifyConsentRecord(existing,k))return {peerId:k.peerId,identity:k,consentRecord:existing};if(!k){const pair=await crypto.subtle.generateKey({name:"Ed25519"},false,["sign","verify"]),pub=new Uint8Array(await crypto.subtle.exportKey("raw",pair.publicKey));k={privateKey:pair.privateKey,publicKey:pair.publicKey,publicKeyB64:b64(pub),peerId:b64(await crypto.subtle.digest("SHA-256",pub))};await write("ed25519",k)}const now=Date.now(),isNewChat=trigger==="NEW_CHAT_CLICK",body={schema:"IAOGPT_FEDERATION_LOCAL_CONSENT_V1",subjectPeerId:k.peerId,protocol:"iaogpt-federation-v1",membershipScope:"BASIC",capabilities:["federation.message"],deniedCapabilities:["remote.task.execute","storage.contribute","relay.host","federated.memory.sync","device.control","private.data.read"],issuedAt:now,expiresAt:now+31536000000,consent:isNewChat?"EXPLICIT_NEW_CHAT_ACTION":"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN",trigger},signature=b64(await crypto.subtle.sign("Ed25519",k.privateKey,enc.encode(canon(body))));const consentRecord={body,signature,publicKey:k.publicKeyB64,storedAt:now};await write("basic-consent",consentRecord);await write("invitation-state",{status:"CONSENT_SIGNED_CANDIDATE",peerId:k.peerId,trigger,acceptedAt:now});return {peerId:k.peerId,identity:k,consentRecord}}
-function queueFederationEvidence(event){federationEvidenceQueue=federationEvidenceQueue.then(async()=>{if(event.state==="PEER_AUTHENTICATED"){const existing=await read("invitation-state")||{},peers=Array.isArray(existing.authenticatedPeers)?existing.authenticatedPeers:[],proof={peerId:event.peerId,authenticatedAt:Date.now(),consentRecord:event.consentRecord,handshake:event.handshake,signature:event.signature,publicKey:event.publicKey,localHandshake:event.localHandshake,connected:true};await write("invitation-state",{...existing,status:"BASIC_PEER_AUTHENTICATED",authenticatedPeers:[...peers.filter(peer=>peer.peerId!==event.peerId),proof],lastAuthenticatedAt:proof.authenticatedAt});federationStatus.textContent="Federación: peer autenticado bilateralmente; evidencia firmada persistida. No acredita replicación."}else if(event.state==="PEER_DISCONNECTED"){const existing=await read("invitation-state")||{},peers=(existing.authenticatedPeers||[]).map(peer=>peer.peerId===event.peerId?{...peer,connected:false,disconnectedAt:Date.now()}:peer);await write("invitation-state",{...existing,status:peers.some(peer=>peer.connected)?"BASIC_PEER_AUTHENTICATED":"BASIC_PEER_DISCONNECTED",authenticatedPeers:peers});federationStatus.textContent="Federación: peer desconectado; evidencia de autenticación conservada."}}).catch(error=>{federationStatus.textContent="Federación: error persistiendo evidencia ("+(error?.message||String(error))+")."})}
+async function verifyMembershipHandshake(record, expectedPeerId) {
+  if (!record?.body || record.body.peerId !== expectedPeerId || !record.signature || !record.publicKey) return false;
+  const publicBytes = unb64(record.publicKey);
+  if (b64(await crypto.subtle.digest("SHA-256", publicBytes)) !== expectedPeerId) return false;
+  const key = await crypto.subtle.importKey("raw", publicBytes, { name: "Ed25519" }, false, ["verify"]);
+  return crypto.subtle.verify("Ed25519", key, unb64(record.signature), enc.encode(JSON.stringify(record.body)));
+}
+async function acceptMembershipEvent(payload, transport) {
+  const body = payload?.body;
+  if (payload?.schema !== "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1" ||
+      body?.schema !== "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_BODY_V1" ||
+      typeof body.eventId !== "string" || !Number.isSafeInteger(body.sequence) ||
+      body.sequence < 1 || typeof body.signerPeerId !== "string" ||
+      typeof body.peerId !== "string" || !payload.signature || !payload.publicKey || !payload.eventHash) {
+    throw Error("MEMBERSHIP_EVENT_SCHEMA_INVALID");
+  }
+  const publicBytes = unb64(payload.publicKey);
+  if (b64(await crypto.subtle.digest("SHA-256", publicBytes)) !== body.signerPeerId) {
+    throw Error("MEMBERSHIP_EVENT_SIGNER_MISMATCH");
+  }
+  const publicKey = await crypto.subtle.importKey("raw", publicBytes, { name: "Ed25519" }, false, ["verify"]);
+  if (!await crypto.subtle.verify("Ed25519", publicKey, unb64(payload.signature), enc.encode(canon(body)))) {
+    throw Error("MEMBERSHIP_EVENT_SIGNATURE_INVALID");
+  }
+  const eventHash = b64(await crypto.subtle.digest("SHA-256", enc.encode(canon({
+    body, signature: payload.signature, publicKey: payload.publicKey
+  }))));
+  if (eventHash !== payload.eventHash) throw Error("MEMBERSHIP_EVENT_HASH_INVALID");
+  if (!await transport?.verifyConsentRecord?.(body.localConsent, body.signerPeerId, payload.publicKey) ||
+      !await transport?.verifyConsentRecord?.(body.remoteConsent, body.peerId, body.remoteHandshake?.publicKey)) {
+    throw Error("MEMBERSHIP_EVENT_BILATERAL_CONSENT_INVALID");
+  }
+  if (!await verifyMembershipHandshake(body.localHandshake, body.signerPeerId) ||
+      !await verifyMembershipHandshake(body.remoteHandshake, body.peerId)) {
+    throw Error("MEMBERSHIP_EVENT_HANDSHAKE_INVALID");
+  }
+
+  const existing = await read("invitation-state") || {};
+  const events = Array.isArray(existing.membershipEvents) ? existing.membershipEvents : [];
+  if (events.some(item => item.eventId === body.eventId || item.body?.eventId === body.eventId)) return true;
+  const conflict = events.find(item => item.body?.signerPeerId === body.signerPeerId && item.body?.sequence === body.sequence);
+  if (conflict && conflict.eventHash !== payload.eventHash) throw Error("MEMBERSHIP_EVENT_SEQUENCE_CONFLICT");
+  const previous = events.find(item => item.body?.signerPeerId === body.signerPeerId && item.body?.sequence === body.sequence - 1);
+  if (body.sequence === 1 && body.previousHash !== null) throw Error("MEMBERSHIP_EVENT_CHAIN_ROOT_INVALID");
+  if (previous && previous.eventHash !== body.previousHash) throw Error("MEMBERSHIP_EVENT_CHAIN_HASH_MISMATCH");
+  const stored = { ...payload, receivedAt: Date.now(), chainVerified: body.sequence === 1 || Boolean(previous) };
+  const merged = [...events, stored].slice(-500);
+  await write("invitation-state", {
+    ...existing,
+    membershipEvents: merged,
+    lastMembershipEventAt: stored.receivedAt
+  });
+  federationStatus.textContent = stored.chainVerified
+    ? "Federación: evento de membresía BASIC firmado, bilateralmente verificado y persistido."
+    : "Federación: evento de membresía firmado; esperando el evento anterior para completar la cadena.";
+  return true;
+}
+function queueFederationEvidence(event, transport) {
+  federationEvidenceQueue = federationEvidenceQueue.then(async () => {
+    if (event.state === "PEER_AUTHENTICATED") {
+      const existing = await read("invitation-state") || {};
+      const peers = Array.isArray(existing.authenticatedPeers) ? existing.authenticatedPeers : [];
+      const proof = {
+        peerId: event.peerId, authenticatedAt: Date.now(), consentRecord: event.consentRecord,
+        handshake: event.handshake, signature: event.signature, publicKey: event.publicKey,
+        localHandshake: event.localHandshake, connected: true
+      };
+      const identity = await read("ed25519");
+      const localConsent = await read("basic-consent");
+      if (!identity?.privateKey || !identity?.publicKeyB64 || !localConsent ||
+          !event.consentRecord || !event.localHandshake || !event.handshake) {
+        throw Error("MEMBERSHIP_EVENT_SIGNING_MATERIAL_UNAVAILABLE");
+      }
+      const priorEvents = Array.isArray(existing.membershipEvents) ? [...existing.membershipEvents] : [];
+      if (transport?.allReceived) {
+        for (const row of await transport.allReceived()) {
+          try {
+            const payload = JSON.parse(row.body.payload);
+            if (payload?.schema === "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1" &&
+                !priorEvents.some(item => (item.eventId || item.body?.eventId) === payload.body?.eventId)) {
+              priorEvents.push(payload);
+            }
+          } catch {}
+        }
+      }
+      const previous = priorEvents
+        .filter(item => item.body?.signerPeerId === identity.peerId)
+        .sort((a, b) => a.body.sequence - b.body.sequence)
+        .at(-1);
+      const body = {
+        schema: "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_BODY_V1",
+        eventId: id(),
+        type: "BASIC_PEER_AUTHENTICATED",
+        signerPeerId: identity.peerId,
+        peerId: event.peerId,
+        membershipScope: "BASIC",
+        sequence: (previous?.body?.sequence || 0) + 1,
+        previousHash: previous?.eventHash || null,
+        localConsent,
+        remoteConsent: event.consentRecord,
+        localHandshake: event.localHandshake,
+        remoteHandshake: { body: event.handshake, signature: event.signature, publicKey: event.publicKey },
+        createdAt: Date.now()
+      };
+      const signature = b64(await crypto.subtle.sign("Ed25519", identity.privateKey, enc.encode(canon(body))));
+      const membershipEvent = {
+        schema: "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1",
+        body,
+        signature,
+        publicKey: identity.publicKeyB64
+      };
+      membershipEvent.eventHash = b64(await crypto.subtle.digest("SHA-256", enc.encode(canon({
+        body, signature, publicKey: membershipEvent.publicKey
+      }))));
+      await write("invitation-state", {
+        ...existing,
+        status: "BASIC_PEER_AUTHENTICATED",
+        authenticatedPeers: [...peers.filter(peer => peer.peerId !== event.peerId), proof],
+        membershipEvents: [...priorEvents, membershipEvent].slice(-500),
+        lastAuthenticatedAt: proof.authenticatedAt,
+        lastMembershipEventAt: Date.now()
+      });
+      await transport?.send?.(JSON.stringify(membershipEvent));
+      federationStatus.textContent = "Federación: peer autenticado; evento BASIC firmado y enviado para réplica.";
+    } else if (event.state === "PEER_DISCONNECTED") {
+      const existing = await read("invitation-state") || {};
+      const peers = (existing.authenticatedPeers || []).map(peer =>
+        peer.peerId === event.peerId ? { ...peer, connected: false, disconnectedAt: Date.now() } : peer
+      );
+      await write("invitation-state", {
+        ...existing,
+        status: peers.some(peer => peer.connected) ? "BASIC_PEER_AUTHENTICATED" : "BASIC_PEER_DISCONNECTED",
+        authenticatedPeers: peers
+      });
+      federationStatus.textContent = "Federación: peer desconectado; evidencia de autenticación conservada.";
+    }
+  }).catch(error => {
+    federationStatus.textContent = "Federación: error persistiendo evidencia (" + (error?.message || String(error)) + ").";
+  });
+}
+function handleFederationMessage(message, transport) {
+  let payload;
+  try { payload = JSON.parse(message.payload); } catch { payload = null; }
+  if (payload?.schema === "IAOGPT_CHAT_MESSAGE_V1" && typeof payload.content === "string") {
+    turns.push({ role: "user", content: payload.content });
+    welcome.hidden = true;
+    add("peer", payload.content);
+    save();
+    federationStatus.textContent = "Federación: mensaje firmado y verificado recibido de " + message.peerId.slice(0, 12);
+  } else if (payload?.schema === "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1") {
+    federationEvidenceQueue = federationEvidenceQueue
+      .then(() => acceptMembershipEvent(payload, transport))
+      .catch(error => {
+        federationStatus.textContent = "Federación: evento de membresía rechazado (" + (error?.message || String(error)) + ").";
+      });
+  } else {
+    federationStatus.textContent = "Federación: mensaje firmado recibido de " + message.peerId.slice(0, 12);
+  }
+}
 async function loadFederationBootstrap(){if(federationBootstrapPromise)return federationBootstrapPromise;federationBootstrapPromise=(async()=>{try{const response=await fetch("./federation-bootstrap.json",{cache:"no-store"});if(!response.ok)throw Error("FEDERATION_BOOTSTRAP_HTTP_"+response.status);const config=await response.json();if(config.schema!=="IAOGPT_BROWSER_FEDERATION_BOOTSTRAP_V1")throw Error("FEDERATION_BOOTSTRAP_SCHEMA_INVALID");const relays=Array.isArray(config.nostr_relays)?[...new Set(config.nostr_relays.filter(url=>typeof url==="string"&&/^wss:\/\//.test(url)))].slice(0,12):[];if(relays.length)window.IAOGPT_NOSTR_RELAYS=relays;const iceServers=Array.isArray(config.ice_servers)?config.ice_servers.filter(server=>server&&((typeof server.urls==="string")||(Array.isArray(server.urls)&&server.urls.every(url=>typeof url==="string")))):[];return {...config,nostr_relays:relays,ice_servers:iceServers}}catch(error){federationStatus.textContent="Federación: configuración distribuida no disponible; se usarán relays y STUN de reserva ("+(error?.message||String(error))+").";return null}})();return federationBootstrapPromise}
-async function startFederation(identity,consentRecord){if(federation)return federation;if(federationStartPromise)return federationStartPromise;federationStartPromise=(async()=>{const bootstrap=await loadFederationBootstrap();const Transport=window.IAOGPTHostlessFederation;if(typeof Transport!=="function")throw Error("FEDERATION_TRANSPORT_UNAVAILABLE");const instance=new Transport({signalingUrls:bootstrap?.signaling_urls||[],roomId:bootstrap?.room_id,nostrRelays:bootstrap?.nostr_relays?.length?bootstrap.nostr_relays:undefined,iceServers:bootstrap?.ice_servers?.length?bootstrap.ice_servers:undefined,consentRecord,onStatus:event=>queueFederationEvidence(event),onMessage:message=>{let payload;try{payload=JSON.parse(message.payload)}catch{payload=null}if(payload?.schema==="IAOGPT_CHAT_MESSAGE_V1"&&typeof payload.content==="string"){turns.push({role:"user",content:payload.content});welcome.hidden=true;add("peer",payload.content);save();federationStatus.textContent="Federación: mensaje firmado y verificado recibido de "+message.peerId.slice(0,12)}else{federationStatus.textContent="Federación: mensaje firmado recibido de "+message.peerId.slice(0,12)}}});try{const result=await instance.start(identity,consentRecord);federation=instance;federationStatus.textContent=result.globalDiscoveryActive?"Federación: identidad activa ("+result.peerId.slice(0,12)+"); descubrimiento global activo mediante "+result.nostrRelayCount+" relays; mensajes por canal P2P cifrado.":"Federación: identidad activa ("+result.peerId.slice(0,12)+"); descubrimiento global no disponible; emparejamiento manual sigue habilitado.";return federation}catch(error){instance.close();federationStatus.textContent="Federación: transporte no iniciado ("+(error?.message||String(error))+").";throw error}})();try{return await federationStartPromise}finally{federationStartPromise=null}}
+async function startFederation(identity,consentRecord){if(federation)return federation;if(federationStartPromise)return federationStartPromise;federationStartPromise=(async()=>{const bootstrap=await loadFederationBootstrap();const Transport=window.IAOGPTHostlessFederation;if(typeof Transport!=="function")throw Error("FEDERATION_TRANSPORT_UNAVAILABLE");let instance;
+instance=new Transport({
+  signalingUrls:bootstrap?.signaling_urls||[],
+  roomId:bootstrap?.room_id,
+  nostrRelays:bootstrap?.nostr_relays?.length?bootstrap.nostr_relays:undefined,
+  iceServers:bootstrap?.ice_servers?.length?bootstrap.ice_servers:undefined,
+  consentRecord,
+  onStatus:event=>queueFederationEvidence(event,instance),
+  onMessage:message=>handleFederationMessage(message,instance)
+});try{const result=await instance.start(identity,consentRecord);federation=instance;federationStatus.textContent=result.globalDiscoveryActive?"Federación: identidad activa ("+result.peerId.slice(0,12)+"); descubrimiento global activo mediante "+result.nostrRelayCount+" relays; mensajes por canal P2P cifrado.":"Federación: identidad activa ("+result.peerId.slice(0,12)+"); descubrimiento global no disponible; emparejamiento manual sigue habilitado.";return federation}catch(error){instance.close();federationStatus.textContent="Federación: transporte no iniciado ("+(error?.message||String(error))+").";throw error}})();try{return await federationStartPromise}finally{federationStartPromise=null}}
 async function sendFederatedMessage(content){if(!federation)return null;try{const result=await federation.send({schema:"IAOGPT_CHAT_MESSAGE_V1",conversationId:active,content,createdAt:Date.now()});federationStatus.textContent=result.state==="QUEUED_OFFLINE"?"Federación: mensaje firmado y guardado en cola local; esperando peer.":"Federación: mensaje firmado enviado; esperando acuse.";return result}catch(error){federationStatus.textContent="Federación: no se pudo encolar el mensaje ("+(error?.message||String(error))+").";return null}}
 function save(){if(!turns.length)return;let c=chats.find(x=>x.id===active);if(!c)c={id:active=id(),title:"Nueva conversación",messages:[]};c.messages=turns.slice();c.title=turns.find(x=>x.role==="user")?.content.slice(0,48)||"Nueva conversación";chats=[c,...chats.filter(x=>x.id!==c.id)].slice(0,50);try{localStorage.setItem(CHAT_KEY,JSON.stringify(chats))}catch{status.textContent="No se pudo guardar el historial en este navegador."}renderHistory()}
 function renderHistory(){historyEl.replaceChildren();if(!chats.length){const empty=document.createElement("p");empty.className="history-empty";empty.textContent="Tus conversaciones aparecerán aquí.";historyEl.append(empty);return}for(const c of chats){const b=document.createElement("button");b.type="button";b.textContent=c.title;b.className=c.id===active?"active":"";b.onclick=()=>{active=c.id;turns=c.messages.slice();renderMessages();renderHistory();closeMenu()};historyEl.append(b)}}
