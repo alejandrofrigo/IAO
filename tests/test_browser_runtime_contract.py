@@ -20,7 +20,7 @@ def test_public_chat_uses_self_hosted_transformers_and_pinned_model_manifest():
     assert manifest["schema"] == "IAOGPT_MODEL_ARTIFACT_MANIFEST_V1"
     assert manifest["model"]["id"] == "onnx-community/Qwen2.5-0.5B-Instruct"
     assert len(manifest["artifacts"][0]["sha256"]) == 64
-    assert manifest["distribution"]["strategy"] == "authenticated-webrtc-p2p-content-addressed-transfer"
+    assert manifest["distribution"]["strategy"] == "authenticated-webrtc-or-libp2p-stream-content-addressed-transfer"
     assert manifest["distribution"]["status"] == "IMPLEMENTED_REQUIRES_LIVE_PEER_QUALIFICATION"
     assert '<script src="./p2p-artifact-transfer.js"></script>' in page
     assert manifest["distribution"]["integrity_enforcement"] == "STREAMING_SHA256_VERIFICATION_BEFORE_CACHE_AND_SERVE"
