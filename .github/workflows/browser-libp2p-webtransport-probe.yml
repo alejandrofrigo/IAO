@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "web/libp2p-browser-bootstrap.json"
+      - "web/libp2p-relay-seeds.json"
       - "web/libp2p-browser-entry.mjs"
       - "web/libp2p-browser-probe.js"
       - "tests/browser-libp2p-webtransport-e2e.mjs"
