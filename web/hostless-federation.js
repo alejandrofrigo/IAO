@@ -393,11 +393,11 @@
       const discovered = new Map();
       const key = encoder.encode("iaogpt/federation/relay-discovery/v1");
       let bootstrapConnected = 0;
-      for (const bootstrap of this.libp2pCandidates.slice(0, 8)) {
+      for (const bootstrap of this.libp2pCandidates.slice(0, 3)) {
         if (!bootstrap || typeof bootstrap.peerId !== "string" || typeof bootstrap.multiaddr !== "string") continue;
         try {
           const connection = await dialWithTimeout(
-            node, api.multiaddr(bootstrap.multiaddr), 8000, "LIBP2P_DHT_BOOTSTRAP_DIAL_TIMEOUT"
+            node, api.multiaddr(bootstrap.multiaddr), 5000, "LIBP2P_DHT_BOOTSTRAP_DIAL_TIMEOUT"
           );
           if (connection.remotePeer.toString() !== bootstrap.peerId) {
             throw new Error("LIBP2P_DHT_BOOTSTRAP_PEER_ID_MISMATCH");
@@ -405,7 +405,7 @@
           bootstrapConnected += 1;
           this.onStatus({ state: "LIBP2P_DHT_BOOTSTRAP_CONNECTED", peerId: bootstrap.peerId });
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 10000);
+          const timer = setTimeout(() => controller.abort(), 7000);
           try {
             for await (const peer of routing.getClosestPeers(key, { signal: controller.signal })) {
               const peerId = peer?.id?.toString?.();
