@@ -15,7 +15,9 @@ from omega.iroh_peer_transport import (
     register_iroh_peer_transport,
     send_iroh_signed_application_message,
 )
-from omega.universal_peer_interop import PeerTransportRegistry, communicate_with_peer
+from omega.universal_peer_interop import (
+    PeerTransportRegistry, _validate_endpoints, communicate_with_peer,
+)
 from omega.sovereign_peer_cycle import SovereignPeerLedger
 
 
@@ -40,6 +42,14 @@ def test_iroh_adapter_only_accepts_endpoint_tickets():
         "address": "endpoint1exampleticket",
     })
 
+
+
+def test_universal_peer_descriptor_accepts_bounded_iroh_ticket_length():
+    endpoint = {
+        "transport": "iroh",
+        "address": "endpoint" + ("x" * 2500),
+    }
+    assert _validate_endpoints([endpoint]) == [endpoint]
 
 def test_iroh_relay_list_is_explicit_bounded_and_https_only():
     assert _relay_urls([]) == []
