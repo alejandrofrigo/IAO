@@ -70,6 +70,29 @@
       return tools;
     }
 
+    async publishEvent(event) {
+      if (!this.pool) return { accepted: 0, timedOut: 0, rejected: this.relays.length };
+      let pending;
+      try { pending = this.pool.publish(this.relays, event); }
+      catch { return { accepted: 0, timedOut: 0, rejected: this.relays.length }; }
+      const promises = Array.isArray(pending) ? pending : [pending];
+      const results = await Promise.all(promises.map(async promise => {
+        let timer;
+        const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(null), 5000); });
+        const result = await Promise.race([
+          Promise.resolve(promise).then(() => true, () => false),
+          timeout
+        ]);
+        clearTimeout(timer);
+        return result;
+      }));
+      return {
+        accepted: results.filter(result => result === true).length,
+        timedOut: results.filter(result => result === null).length,
+        rejected: results.filter(result => result === false).length
+      };
+    }
+
     async start(identity, peerId, consentRecord) {
       if (!identity?.privateKey || !identity?.publicKey || typeof peerId !== "string" || !consentRecord) {
         throw new Error("NOSTR_LOCAL_IDENTITY_REQUIRED");
@@ -158,9 +181,8 @@
         tags: [["t", this.room]],
         content: JSON.stringify({ type: "announce", body, signature })
       }, this.secretKey);
-      const results = await Promise.allSettled(this.pool.publish(this.relays, event));
-      const accepted = results.filter(result => result.status === "fulfilled").length;
-      this.onStatus({ state: "NOSTR_ANNOUNCEMENT_PUBLISHED", acceptedRelays: accepted, relayCount: this.relays.length });
+      const { accepted, timedOut, rejected } = await this.publishEvent(event);
+      this.onStatus({ state: "NOSTR_ANNOUNCEMENT_PUBLISHED", acceptedRelays: accepted, timedOutRelays: timedOut, rejectedRelays: rejected, relayCount: this.relays.length });
       return accepted;
     }
 
@@ -366,9 +388,8 @@
         content: JSON.stringify({ type: "message", to: peerId, content })
       }, this.secretKey);
       if (event.content.length > 256 * 1024) throw new Error("NOSTR_MESSAGE_TOO_LARGE");
-      const results = await Promise.allSettled(this.pool.publish(this.relays, event));
-      const acceptedRelays = results.filter(result => result.status === "fulfilled").length;
-      this.onStatus({ state: "NOSTR_MESSAGE_PUBLISHED", toPeerId: peerId, acceptedRelays, relayCount: this.relays.length });
+      const { accepted: acceptedRelays, timedOut, rejected } = await this.publishEvent(event);
+      this.onStatus({ state: "NOSTR_MESSAGE_PUBLISHED", toPeerId: peerId, acceptedRelays, timedOutRelays: timedOut, rejectedRelays: rejected, relayCount: this.relays.length });
       return { acceptedRelays, relayCount: this.relays.length };
     }
 
@@ -384,9 +405,8 @@
         content: JSON.stringify({ type: "signal", to: peerId, content })
       }, this.secretKey);
       if (event.content.length > 256 * 1024) throw new Error("NOSTR_SIGNAL_TOO_LARGE");
-      const results = await Promise.allSettled(this.pool.publish(this.relays, event));
-      const acceptedRelays = results.filter(result => result.status === "fulfilled").length;
-      this.onStatus({ state: "NOSTR_SIGNAL_PUBLISHED", toPeerId: peerId, acceptedRelays, relayCount: this.relays.length });
+      const { accepted: acceptedRelays, timedOut, rejected } = await this.publishEvent(event);
+      this.onStatus({ state: "NOSTR_SIGNAL_PUBLISHED", toPeerId: peerId, acceptedRelays, timedOutRelays: timedOut, rejectedRelays: rejected, relayCount: this.relays.length });
       return acceptedRelays > 0;
     }
 
