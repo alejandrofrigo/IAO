@@ -30,7 +30,7 @@ try:
 except Exception as _iao_policy_error:
     raise RuntimeError("No se pudo cargar la política informativa de IAO") from _iao_policy_error
 
-_MODEL_ID_RE = re.compile(r"(?=.{1,80}\\Z)[A-Za-z0-9._:-]+(?:/[A-Za-z0-9._:-]+)*")
+_MODEL_ID_RE = re.compile(r"(?=.{1,80}\Z)[A-Za-z0-9._:-]+(?:/[A-Za-z0-9._:-]+)*")
 MAX_RESPONSE_BYTES = 1_000_000
 Transport = Callable[[str, dict[str, str], bytes, float], tuple[int, bytes]]
 
