@@ -267,3 +267,11 @@ def test_binary_receive_reports_the_real_libp2p_or_direct_transport():
     source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     assert 'state: "P2P_BINARY_RECEIVED"' in source
     assert 'receiveBinary(peerId, null, bytes.buffer, "libp2p-circuit-relay-v2")' in source
+
+
+def test_libp2p_data_delivery_requires_a_verified_signed_peer_ack():
+    source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert 'await this.verifyControl(peerId, response)' in source
+    assert 'LIBP2P_MESSAGE_ACK_NOT_RECEIVED' in source
+    assert 'state = delivered > 0 && acknowledged === delivered ? "SENT_ACKNOWLEDGED"' in source
+    assert 'receipts.push({ peerId, ...result.receipt })' in source
