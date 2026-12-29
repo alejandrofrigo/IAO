@@ -19,6 +19,10 @@ from omega.universal_peer_interop import (
     PeerTransportRegistry, _validate_endpoints, communicate_with_peer,
 )
 from omega.sovereign_peer_cycle import SovereignPeerLedger
+from omega.transport_identity_binding import (
+    create_transport_identity_binding,
+    verify_transport_identity_binding,
+)
 
 
 def test_iroh_adapter_only_accepts_endpoint_tickets():
@@ -253,3 +257,66 @@ def test_iroh_two_peers_complete_signed_basic_admission_and_application_message(
 
     trio.run(scenario)
 
+
+def test_signed_transport_aliases_resolve_to_one_canonical_identity_without_admission(tmp_path):
+    key = Ed25519PrivateKey.generate()
+    public_raw = key.public_key().public_bytes_raw()
+    import hashlib
+
+    node_id = hashlib.sha256(public_raw).hexdigest()[:16]
+    iroh_binding = create_transport_identity_binding(
+        key, transport_id="iroh", transport_peer_id="endpoint1independentendpoint",
+        now=10_000,
+    )
+    libp2p_binding = create_transport_identity_binding(
+        key, transport_id="libp2p", transport_peer_id="12D3KooWCanonicalPeerAlias",
+        now=10_000,
+    )
+    ledger = SovereignPeerLedger(tmp_path / "transport-aliases.sqlite3")
+    ledger.bind_transport_identity(iroh_binding, now=10_000)
+    ledger.bind_transport_identity(libp2p_binding, now=10_000)
+
+    iroh_alias = ledger.resolve_transport_identity(
+        "iroh", "endpoint1independentendpoint", now=10_001,
+    )
+    libp2p_alias = ledger.resolve_transport_identity(
+        "libp2p", "12D3KooWCanonicalPeerAlias", now=10_001,
+    )
+    assert iroh_alias["node_id"] == node_id
+    assert libp2p_alias["node_id"] == node_id
+    assert {item["transport_id"] for item in ledger.transport_identity_aliases(
+        node_id, now=10_001,
+    )} == {"iroh", "libp2p"}
+    assert ledger.admitted_peer_ids(now=10_001) == set()
+
+    with pytest.raises(ValueError, match="TRANSPORT_IDENTITY_BINDING_TRANSPORT_MISMATCH"):
+        verify_transport_identity_binding(
+            iroh_binding, expected_transport_id="libp2p", now=10_000,
+        )
+
+    conflicting_key = Ed25519PrivateKey.generate()
+    conflicting = create_transport_identity_binding(
+        conflicting_key, transport_id="iroh",
+        transport_peer_id="endpoint1independentendpoint", now=10_001,
+    )
+    with pytest.raises(ValueError, match="TRANSPORT_IDENTITY_ALIAS_CONFLICT"):
+        ledger.bind_transport_identity(conflicting, now=10_001)
+
+
+def test_iroh_handshake_uses_explicit_signed_transport_binding():
+    from omega.libp2p_federation import _hello, _verify_document
+
+    key = Ed25519PrivateKey.generate()
+    endpoint_id = "endpoint1signedtransportalias"
+    document = _hello(
+        key, endpoint_id, ["interop.negotiate"], "a" * 64,
+        consent=False, transport_id="iroh",
+    )
+    verified = _verify_document(
+        document, expected_peer_id=endpoint_id,
+        expected_transport_id="iroh", require_consent=False,
+    )
+    assert verified["transport_id"] == "iroh"
+    assert verified["transport_peer_id"] == endpoint_id
+    assert verified["transport_binding"]["node_id"] == verified["node_id"]
+    assert "libp2p_peer_id" not in document
