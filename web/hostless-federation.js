@@ -507,7 +507,15 @@
       }
       const pc = this.peers.get(peerId);
       const channel = pc?._iaoChannel;
-      if (!channel || channel.readyState !== "open") throw new Error("P2P_BINARY_CHANNEL_UNAVAILABLE");
+      if (!channel || channel.readyState !== "open") {
+        if (this.nostrDiscoveredPeers.has(peerId) && this.nostrSignaling?.hasPeer(peerId)) {
+          const result = await this.nostrSignaling.sendMessage(peerId, {
+            type: "binary_chunk", requestId, index, chunk: bytesToB64(chunk)
+          });
+          if (result?.acceptedRelays > 0) return true;
+        }
+        throw new Error("P2P_BINARY_CHANNEL_UNAVAILABLE");
+      }
       const frame = new Uint8Array(BINARY_HEADER_BYTES + chunk.length);
       for (let offset = 0; offset < 16; offset++) frame[offset] = parseInt(requestId.slice(offset * 2, offset * 2 + 2), 16);
       new DataView(frame.buffer).setUint32(16, index, false);
@@ -608,13 +616,27 @@
       await this.putOutbox(row);
       await this.claimSeen(body.id, this.peerId);
       await this.putReceived({ ...row, receivedFrom: this.peerId, receivedAt: Date.now(), direction: "OUTGOING" });
-      const packet = JSON.stringify({ type: "data", body, signature, publicKey });
+      const packetObject = { type: "data", body, signature, publicKey };
+      const packet = JSON.stringify(packetObject);
       let delivered = 0;
-      for (const pc of this.peers.values()) {
-        const channel = pc._iaoChannel;
-        if (channel && channel.readyState === "open") { channel.send(packet); delivered++; }
+      let directDelivered = 0;
+      for (const peerId of this.authenticatedPeers) {
+        const channel = this.peers.get(peerId)?._iaoChannel;
+        if (channel && channel.readyState === "open") {
+          channel.send(packet);
+          delivered++;
+          directDelivered++;
+        } else if (this.nostrDiscoveredPeers.has(peerId) && this.nostrSignaling?.hasPeer(peerId)) {
+          try {
+            const result = await this.nostrSignaling.sendMessage(peerId, packetObject);
+            if (result?.acceptedRelays > 0) delivered++;
+          } catch (error) {
+            this.onStatus({ state: "NOSTR_MESSAGE_SEND_FAILED", peerId, reason: error?.message || String(error) });
+          }
+        }
       }
-      return { id: body.id, state: delivered ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE", delivered };
+      const transport = directDelivered ? "webrtc-datachannel" : delivered ? "nostr-multi-relay" : "offline";
+      return { id: body.id, state: delivered ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE", delivered, transport };
     }
 
     async retransmit(channel) {
