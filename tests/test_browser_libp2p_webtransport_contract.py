@@ -263,6 +263,7 @@ def test_browser_libp2p_runtime_listens_for_webrtc_over_circuit_relay_and_enable
     assert "/p2p-circuit/webrtc/p2p/" in probe
     assert 'const suffix = "/p2p-circuit/webrtc/p2p/" + body.libp2pPeerId' in hostless
     assert "body.multiaddr" in hostless
+    assert "item.multiaddr === relayBase" in hostless
 
 
 def test_browser_uses_unverified_relay_seeds_only_as_live_dial_candidates():
