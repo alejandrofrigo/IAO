@@ -93,36 +93,26 @@ def _read_outbox(page):
     }""")
 
 def _open_chat_with_stub_model(page, web_origin):
-    module = """
-      export const env = {};
-      export async function pipeline() {
-        const generator = async messages => [{
-          generated_text: [...messages, {role: "assistant", content: "Respuesta simulada de prueba"}]
-        }];
-        generator.tokenizer = {
-          get_chat_template: () => "qwen-chatml",
-          apply_chat_template: messages => {
-            const nl = String.fromCharCode(10);
-            return "<|im_start|>system" + nl + messages[0].content +
-              "<|im_end|>" + nl + "<|im_start|>user" + nl + messages[messages.length - 1].content +
-              "<|im_end|>" + nl + "<|im_start|>assistant" + nl;
-          }
-        };
-        return generator;
-      }
-    """
-    def route_external(route):
-        if "cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1" in route.request.url:
-            route.fulfill(status=200, content_type="application/javascript",
-                          headers={"Access-Control-Allow-Origin": "*"}, body=module)
-        else:
-            route.abort()
-    page.route("https://**/*", route_external)
+    cors = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET,POST,OPTIONS", "Access-Control-Allow-Headers": "Content-Type"}
+    page.route(
+        "http://127.0.0.1:11434/api/tags",
+        lambda route: route.fulfill(
+            status=200, content_type="application/json", headers=cors,
+            body=json.dumps({"models": [{"name": "qwen2.5:0.5b"}]}),
+        ),
+    )
+    page.route(
+        "http://127.0.0.1:11434/api/chat",
+        lambda route: route.fulfill(
+            status=200, content_type="application/json", headers=cors,
+            body=json.dumps({"message": {"content": "Respuesta simulada de prueba"}}),
+        ),
+    )
+    page.route("https://**/*", lambda route: route.abort())
     page.goto(web_origin + "/iaogpt-gpt.html", wait_until="domcontentloaded")
     page.locator("#new-chat").wait_for(state="visible")
     page.locator("#send").wait_for(state="visible")
     page.wait_for_function("document.querySelector('#send').disabled === false", timeout=15000)
-
 
 def _open_chat_without_model_network(page, web_origin):
     # The browser test validates UI and consent independently of downloading a 0.5B model.
@@ -171,6 +161,8 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         assert page.locator("#peer-card").is_disabled()
         assert page.locator("#peer-offer").is_disabled()
 
+        page.locator("#new-chat").click()
+        page.wait_for_function("document.querySelector('#federation-status').textContent.toLowerCase().includes('peer')", timeout=15000)
         page.locator("#prompt").fill("Primer mensaje de prueba")
         page.locator("#send").click()
         page.wait_for_function("document.querySelector('#messages').children.length >= 2", timeout=15000)
@@ -183,12 +175,12 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         assert identity["privateKeyExtractable"] is False, stored
         assert identity["publicKeyPresent"] and identity["publicKeyB64"], stored
         assert consent and consent["signature"] and consent["body"], stored
-        assert consent["body"]["consent"] == "EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN", stored
-        assert consent["body"]["trigger"] == "FIRST_CHAT_SEND", stored
+        assert consent["body"]["consent"] == "EXPLICIT_NEW_CHAT_AND_FEDERATION_OPT_IN", stored
+        assert consent["body"]["trigger"] == "NEW_CHAT_ACTION", stored
         assert consent["body"]["capabilities"] == ["federation.message"], stored
         assert "remote.task.execute" in consent["body"]["deniedCapabilities"], stored
         assert state and state["status"] == "CONSENT_SIGNED_CANDIDATE", stored
-        assert state["trigger"] == "FIRST_CHAT_SEND", stored
+        assert state["trigger"] == "NEW_CHAT_ACTION", stored
         assert state["peerId"] == identity["peerId"], stored
         assert "esperando peer" in page.locator("#federation-status").inner_text().lower()
         assert page.locator("#peer-card").is_enabled()
