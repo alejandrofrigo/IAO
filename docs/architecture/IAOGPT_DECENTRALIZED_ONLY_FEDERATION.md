@@ -18,6 +18,10 @@ Only cryptographically authenticated peers participating through open P2P protoc
 - **AI execution:** each peer runs local models or requests inference from bilaterally admitted IAOGPT peers. The sovereign model adapter factory exposes only local loopback Ollama; hosted vendor model APIs and arbitrary HTTPS model gateways are removed from the router and cannot be used as fallback.
 - **Autonomy:** supervisors may create/restart bounded local agent processes under prior resource authorization. These are local virtual peers until independent control and failure domains are proven.
 
+## Cross-runtime identity interoperability
+
+Browser peers and native Python/Rust peers derive the same libp2p PeerID from the same Ed25519 public key. The browser serializes the libp2p `PublicKey` protobuf (`08 01 12 20 || raw_public_key`), wraps it in the identity multihash, and renders the canonical base58btc PeerID. A SHA-256 digest of the raw browser public key is not a libp2p PeerID and MUST NOT be used as a federation identity. The browser and native test suites share a deterministic Ed25519 PeerID test vector.
+
 ## First contact without vendor infrastructure
 
 The sovereign runtime ships with **no built-in public bootstrap host, vendor rendezvous, hosted directory, or fixed seed list**. A new peer obtains first contact from an explicit peer invitation (signed multiaddress/QR or equivalent), local-link discovery where supported, or a peer address exchanged by an already admitted participant. Once a peer connection exists, Kademlia DHT and signed peer exchange expand discovery. Operator-supplied peer addresses are connectivity hints only; they confer no trust, membership, or authority. If no peer address is available, the node remains locally operational and does not silently contact a vendor bootstrap service.
