@@ -147,3 +147,15 @@ def test_existing_pr_workflow_runs_real_model_inference_and_streaming_hash_verif
     assert "IAOGPT_REAL_LOCAL_MODEL_INFERENCE_PASS" in test
     assert "STREAMING_SHA256" in test or "streaming SHA-256" in workflow
     assert '"libp2p-browser.bundle.js"' in test
+
+
+def test_live_pages_model_inference_runs_after_successful_deployment():
+    workflow = (ROOT / ".github" / "workflows" / "browser-model-inference-smoke.yml").read_text(encoding="utf-8")
+    test = (ROOT / "tests" / "browser-model-inference-smoke.mjs").read_text(encoding="utf-8")
+    assert "workflow_run:" in workflow
+    assert 'workflows: ["Publish IAO Pages"]' in workflow
+    assert "live-pages-model-inference:" in workflow
+    assert "github.event.workflow_run.conclusion == 'success'" in workflow
+    assert "IAOGPT_CHAT_URL: https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html" in workflow
+    assert "process.env.IAOGPT_CHAT_URL" in test
+    assert "MODEL_MANIFEST_HTTP_" in test
