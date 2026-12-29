@@ -233,7 +233,8 @@ def test_cross_runner_peer_manifest_is_rebuilt_from_same_run_relay_probe():
     assert 'createHash("sha256")' in e2e
     assert 'workflow: relayProbeBytes ? "same-run live Circuit Relay v2 probe"' in e2e
     assert 'reportSha256: relayProbeSha256' in e2e
-    assert 'expiresAt: new Date(probeObservedAt + 24 * 60 * 60 * 1000)' in e2e
+    assert 'new Date(probeObservedAt + 24 * 60 * 60 * 1000).toISOString()' in e2e
+    assert "expiresAt: probeExpiresAt" in e2e
 
 
 def test_scheduled_global_federation_e2e_can_use_only_verified_bootstrap_manifest():
