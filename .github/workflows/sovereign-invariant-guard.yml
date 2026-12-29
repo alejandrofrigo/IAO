@@ -40,6 +40,8 @@ on:
       - "vercel.json"
       - "render.production.yaml"
       - "fly.toml"
+      - "compose.production.yaml"
+      - "compose.peer-runtime.yaml"
       - ".github/workflows/iaogpt-github-node.yml"
       - "docs/GITHUB_EXECUTION_NODE.md"
       - ".github/workflows/sovereign-invariant-guard.yml"
