@@ -80,7 +80,7 @@ fn load_or_create_secret(path: &Path) -> Result<SecretKey, Box<dyn std::error::E
         return Ok(secret);
     };
     let array: [u8; 32] = bytes.as_slice().try_into()?;
-    let mut secret = SecretKey::from_bytes(&array);
+    let secret = SecretKey::from_bytes(&array);
     // The library owns its own key copy; erase the temporary input buffer.
     let mut wipe = bytes;
     wipe.zeroize();
@@ -162,7 +162,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::time::timeout(Duration::from_secs(45), publisher.wait_published()).await?;
 
     let endpoint_id = endpoint.id().to_string();
-    let endpoint_addr = endpoint.addr().to_string();
+    let endpoint_addr = serde_json::to_string(&endpoint.addr())?;
 
     // Accept and hold authenticated Iroh transport connections. This stage
     // deliberately does not equate a QUIC handshake with BASIC admission.
