@@ -22,7 +22,7 @@ REQUIRED_CORE = {
     "ed25519_bilateral_admission",
     "encrypted_replication_and_signed_receipts",
 }
-REQUIRED_PARTIAL_CORE = {"bft_consensus"}
+REQUIRED_PARTIAL_CORE = {"bft_consensus", "local_peer_model_inference"}
 REQUIRED_NOT_INTEGRATED_CORE = {"independent_failure_domain_attestation"}
 OPTIONAL_INTEROP = {
     "a2a_agent_interoperability",
