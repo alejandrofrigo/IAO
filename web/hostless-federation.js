@@ -411,6 +411,11 @@
       });
       await node.start();
       this.libp2pNode = node;
+      const pendingAddresses = [...this.pendingLibp2pAddresses.entries()];
+      this.pendingLibp2pAddresses.clear();
+      for (const [peerId, record] of pendingAddresses) {
+        this.acceptLibp2pRelayAddress(peerId, record).catch(error => this.onStatus({ state: "LIBP2P_RELAY_DIAL_FAILED", peerId, reason: error?.message || String(error) }));
+      }
       let reserved = null;
       for (const candidate of this.libp2pCandidates) {
         if (!candidate || typeof candidate.peerId !== "string" || typeof candidate.multiaddr !== "string") continue;
