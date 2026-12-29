@@ -163,7 +163,7 @@ def test_nostr_identity_hello_does_not_accredit_membership_without_data_channel(
     assert 'state: channel ? "PEER_AUTHENTICATED" : "PEER_IDENTITY_AUTHENTICATED"' in transport
     assert 'event.state === "PEER_IDENTITY_AUTHENTICATED"' in chat
     assert 'IDENTITY_VERIFIED_WAITING_FOR_DATA_CHANNEL' in chat
-    assert 'event.state === "PEER_AUTHENTICATED" && event.transport === "webrtc-datachannel"' in chat
+    assert 'event.state === "PEER_AUTHENTICATED" && ["webrtc-datachannel","libp2p-circuit-relay-v2"].includes(event.transport)' in chat
     assert 'replicationStatus = sendResult?.delivered > 0 ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE"' in chat
     assert 'replicated: false' in chat
 
