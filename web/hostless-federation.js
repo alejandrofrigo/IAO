@@ -387,10 +387,11 @@
         const remoteLibp2pPeerId = connection.remotePeer.toString();
         const peerId = this.libp2pPeerBindings.get(remoteLibp2pPeerId);
         if (!peerId || !this.nostrDiscoveredPeers.has(peerId)) throw new Error("LIBP2P_PEER_BINDING_NOT_VERIFIED");
-        const responses = [];
-        const channel = { readyState: "open", bufferedAmount: 0, send: value => responses.push(value), close: () => {} };
-        await this.receive(peerId, channel, decoder.decode(bytes), "libp2p-webrtc-circuit-relay");
-        await stream.sink(responses.map(value => encoder.encode(value)));
+        const channel = { readyState: "open", bufferedAmount: 0, send: value => {}, close: () => {} };
+        for (const raw of decoder.decode(bytes).split("\n").filter(Boolean)) {
+          await this.receive(peerId, channel, raw, "libp2p-webrtc-circuit-relay");
+        }
+        await stream.sink(responses.map(value => encoder.encode(value + "\n")));
       });
       await node.handle("/iaogpt/federation-binary/1.0.0", async ({ stream, connection }) => {
         const remoteLibp2pPeerId = connection.remotePeer.toString();
@@ -521,7 +522,7 @@
       const remoteLibp2pPeerId = this.libp2pPeerIds.get(peerId);
       if (!remoteLibp2pPeerId) throw new Error("LIBP2P_PEER_BINDING_MISSING");
       const stream = await this.libp2pNode.dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation/1.0.0");
-      await stream.sink([encoder.encode(JSON.stringify(packet))]);
+      await stream.sink([encoder.encode(JSON.stringify(packet) + "\n")]);
       const chunks = [];
       let total = 0;
       for await (const chunk of stream.source) {
