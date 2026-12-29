@@ -18,6 +18,7 @@ NETWORK_DISCOVERY_CONFIG = ROOT / "config/network-discovery.json"
 EDGE_CARGO = ROOT / "mobile/rust/edge-core/Cargo.toml"
 EDGE_HOST = ROOT / "mobile/rust/edge-core/src/host.rs"
 P2P_NODE = ROOT / "tools/iao_libp2p_federation_node.py"
+DECOOP = ROOT / "omega/decentralized_cooperation.py"
 CONSENSUS_GOSSIP = ROOT / "omega/federated_consensus_gossip.py"
 GOSSIP_BUS = ROOT / "omega/federation_gossipsub.py"
 REMOVED_CENTRAL_PATHS = (
@@ -153,6 +154,7 @@ def main() -> int:
         (LEGACY_ONION_DISCOVERY, ("requests", "urllib", "urlopen", "httpx", "aiohttp", "https://")),
         (LEGACY_EVIDENCE_FEED, ("urllib.request", "urlopen", "raw.githubusercontent.com", "api.github.com")),
         (P2P_NODE, ("import_public_feed", "fetch_onion_peer_feed", "IAO_FEDERATION_EVIDENCE_FEED_URL", "public_candidate_feed_url")),
+        (DECOOP, ("https://", "http://", "urlopen", "requests")),
     ):
         if not path.is_file():
             errors.append(f"P2P_DISCOVERY_ADAPTER_MISSING:{path.relative_to(ROOT)}")
