@@ -314,3 +314,7 @@ def register_advanced_peer_transports(
     }
     registry.register(QUICPeerTransportAdapter(**common), priority=50)
     registry.register(WebRTCPeerTransportAdapter(**common), priority=60)
+    # Iroh is optional at import time; its Python FFI is loaded only on dial.
+    from omega.iroh_peer_transport import register_iroh_peer_transport
+
+    register_iroh_peer_transport(registry, **common)
