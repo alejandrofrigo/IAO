@@ -200,3 +200,10 @@ def test_public_chat_uses_only_live_verified_circuit_relay_candidates():
     assert 'candidate.relayServiceSupported===true' in app
     assert 'candidate.relayReservationEstablished===true' in app
     assert '"verificationStatus": "VERIFIED"' in refresh
+
+
+def test_live_relay_probe_emits_timestamp_for_same_run_peer_evidence():
+    probe = (ROOT / "tests" / "browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
+    peer = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
+    assert "observedAt:new Date().toISOString()" in probe
+    assert "Date.parse(relayProbe.observedAt)" in peer
