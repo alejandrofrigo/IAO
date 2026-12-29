@@ -166,3 +166,11 @@ def test_nostr_identity_hello_does_not_accredit_membership_without_data_channel(
     assert 'event.state === "PEER_AUTHENTICATED" && event.transport === "webrtc-datachannel"' in chat
     assert 'replicationStatus = sendResult?.delivered > 0 ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE"' in chat
     assert 'replicated: false' in chat
+
+
+def test_membership_peer_store_ack_requires_matching_event_hash_and_signer():
+    source = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    assert 'receipt?.body?.membershipVerified === true' in source
+    assert 'receipt.body.membershipEventHash === membershipEvent.eventHash' in source
+    assert 'receipt.body.from === event.peerId' in source
+    assert 'peerStoreAcknowledged, replicated: false, replicationStatus' in source
