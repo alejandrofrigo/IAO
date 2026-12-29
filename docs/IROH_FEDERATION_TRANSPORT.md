@@ -59,8 +59,9 @@ IAO_IROH_LISTENER_ENABLED=true
 ```
 
 When enabled, the daemon publishes its EndpointId and ticket in its local
-runtime report for authenticated discovery integration. It does not publish
-the ticket to a public feed automatically, and it does not grant membership.
+runtime report and includes the ticket in its signed peer record for DHT and
+GossipSub discovery. The report distinguishes record creation from successful
+network publication; neither action grants membership.
 
 No managed relay is enabled by default. With no relay URLs, the endpoint uses
 direct connectivity only. To permit independently operated relays, set a JSON
@@ -77,12 +78,15 @@ or federation membership.
 
 ## Endpoint exchange
 
-Publish the endpoint ticket and EndpointId through an existing authenticated
-discovery channel. A peer descriptor is:
+The persistent runtime adds the Iroh ticket to its existing Ed25519-signed
+peer record and publishes that record through the existing DHT/GossipSub
+discovery path. The record's `peer_id` remains the IAOGPT Ed25519-derived
+node_id; the ticket separately binds the Iroh EndpointId. A peer descriptor
+is:
 
 ```json
 {
-  "peer_id": "<remote Iroh EndpointId>",
+  "peer_id": "<remote IAOGPT Ed25519-derived node_id>",
   "endpoints": [
     {
       "transport": "iroh",
