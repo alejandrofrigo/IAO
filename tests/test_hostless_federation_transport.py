@@ -33,7 +33,7 @@ def test_federation_rejects_data_and_ack_before_signed_peer_handshake():
     source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     assert source.count("bindChannel(peerId, channel) {") == 1
     assert "this.authenticatedPeers = new Set()" in source
-    assert source.count('throw new Error("PEER_HANDSHAKE_REQUIRED")') == 2
+    assert source.count('throw new Error("PEER_HANDSHAKE_REQUIRED")') == 3
     assert 'msg.body.protocol !== "iaogpt-federation-v1"' in source
     assert 'typeof msg.body.challenge !== "string"' in source
     assert "this.authenticatedPeers.add(peerId)" in source
@@ -115,3 +115,24 @@ def test_browser_federation_bootstrap_uses_replaceable_multi_relay_and_stun_conf
     assert "async function loadFederationBootstrap()" in chat
     assert "window.IAOGPT_NOSTR_RELAYS=relays" in chat
     assert "iceServers:bootstrap?.ice_servers" in chat
+
+def test_signed_membership_records_are_durably_replicated_and_recovered():
+    source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert 'const RECEIVED = "received"' in source
+    assert "indexedDB.open(DB, 2)" in source
+    assert "async allReceived()" in source
+    assert "async deleteReceived(id)" in source
+    assert "async deleteSeen(id)" in source
+    assert '["sync_request", "sync_batch", "sync_ack"].includes(msg.type)' in source
+    assert 'payloadSchema !== "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1"' in source
+    assert "await this.syncReceived(channel)" in source
+    assert "await this.putReceived(stored)" in source
+    assert "await this.forwardSyncRecords(newlyStored, peerId)" in source
+    assert "REPLICATION_SKIPPED_OVERSIZE" in source
+
+
+def test_private_chat_messages_are_not_gossiped_to_third_party_peers():
+    source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "await this.forwardSyncRecords([stored], peerId)" not in source
+    assert 'payloadSchema !== "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1"' in source
+    assert "const rows = (await this.allReceived()).filter(row => row.pinned)" in source
