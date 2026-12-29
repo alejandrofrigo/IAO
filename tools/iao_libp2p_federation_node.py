@@ -822,11 +822,10 @@ async def _run():
                 handshake_budget = handshake_capacity()
                 growth_discovery_plan = growth_controller.plan(peer_budget)
                 discovery_scan_budget = growth_discovery_plan["candidate_scan_limit"]
-                # Open-world discovery: refresh Kademlia with random lookups
-                # across populated keyspace buckets. This discovers ordinary,
-                # independent libp2p peers; no IAOGPT namespace or provider tag
-                # is required. Bootstrap peers are only replaceable first-contact
-                # routes, not membership authorities.
+                # Peer-network discovery: refresh the IAOGPT application Kademlia
+                # routing table with random lookups across populated buckets.
+                # Only peers participating in this application DHT are candidates.
+                # Peer invitations are replaceable routes, never membership authority.
                 open_dht_discovery_result = {
                     "enabled": True,
                     "method": "IAOGPT Kademlia refresh_routing_table random-key lookups",
@@ -846,9 +845,8 @@ async def _run():
                     open_dht_discovery_result["error"] = (
                         type(dht_refresh_error).__name__ + ":" + str(dht_refresh_error)[:120]
                     )
-                # Every discovered PeerID is treated as an untrusted independent
-                # candidate, regardless of application name or protocol family.
-                # Only a later signed IAOGPT admission handshake can admit it.
+                # Every discovered PeerID remains an untrusted candidate, not a member.
+                # Only a later signed bilateral IAOGPT admission can admit it.
                 discovered = {}
                 routing_peer_map = {}
                 for bucket in discovery_dht.routing_table.buckets:
