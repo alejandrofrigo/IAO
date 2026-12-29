@@ -379,6 +379,7 @@
         this.localHandshakes.set(peerId, signedHello);
         channel.send(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }));
         await this.retransmit(channel);
+        await this.syncReceived(channel);
       };
       channel.onmessage = event => this.receive(peerId, channel, event.data).catch(() => {});
       channel.onclose = () => {
@@ -424,12 +425,27 @@
             !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
         const claimed = await this.claimSeen(msg.body.id, peerId);
         if (claimed) {
+          const stored = {
+            id: msg.body.id, body: msg.body, signature: msg.signature,
+            publicKey: msg.publicKey, receivedFrom: peerId,
+            receivedAt: Date.now(), direction: "INCOMING"
+          };
+          await this.putReceived(stored);
           this.seenMemory.add(msg.body.id);
           this.onMessage({ ...msg.body, peerId });
+          await this.forwardSyncRecords([stored], peerId);
         }
         const ack = { id: msg.body.id, ackedAt: Date.now(), from: this.peerId };
         const ackPublicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
         channel.send(JSON.stringify({ type: "ack", body: ack, publicKey: ackPublicKey, signature: await this.sign(ack) }));
+      } else if (["sync_request", "sync_batch", "sync_ack"].includes(msg.type)) {
+        if (!this.authenticatedPeers.has(peerId)) throw new Error("PEER_HANDSHAKE_REQUIRED");
+        if (!await this.verifyControl(peerId, msg)) return;
+        if (msg.type === "sync_request") await this.handleSyncRequest(peerId, channel, msg.body);
+        else if (msg.type === "sync_batch") await this.handleSyncBatch(peerId, channel, msg.body);
+        else if (Array.isArray(msg.body.ids) && msg.body.ids.length <= MAX_SYNC_MESSAGES * 2) {
+          for (const id of msg.body.ids) if (typeof id === "string") await this.deleteOutbox(id);
+        }
       } else if (msg.type === "ack" && msg.body && typeof msg.body.id === "string" &&
                  msg.body.from === peerId && msg.publicKey && msg.signature) {
         if (!this.authenticatedPeers.has(peerId)) throw new Error("PEER_HANDSHAKE_REQUIRED");
@@ -446,7 +462,10 @@
       const body = { id: crypto.randomUUID(), origin: this.peerId, createdAt: Date.now(), payload: serialized };
       const signature = await this.sign(body);
       const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
-      await this.putOutbox({ id: body.id, body, signature, publicKey, state: "PENDING" });
+      const row = { id: body.id, body, signature, publicKey, state: "PENDING" };
+      await this.putOutbox(row);
+      await this.claimSeen(body.id, this.peerId);
+      await this.putReceived({ ...row, receivedFrom: this.peerId, receivedAt: Date.now(), direction: "OUTGOING" });
       const packet = JSON.stringify({ type: "data", body, signature, publicKey });
       let delivered = 0;
       for (const pc of this.peers.values()) {
