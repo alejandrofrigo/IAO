@@ -7,7 +7,6 @@ Neither a reachable endpoint nor a successful hello grants BASIC membership.
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
 import json
 import os
 import secrets
