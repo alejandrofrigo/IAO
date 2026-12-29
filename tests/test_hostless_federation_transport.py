@@ -221,3 +221,12 @@ def test_nostr_signaling_buffers_early_ice_until_authenticated_peer_announcement
     assert "if (entries.length >= 16) entries.shift()" in source
     assert "while (total >= 64" in source
     assert "this.pendingSignals.clear()" in source
+
+
+def test_browser_transport_emits_ice_failure_diagnostics_without_ip_addresses():
+    source = (ROOT / "web/hostless-federation.js").read_text(encoding="utf-8")
+    assert 'state: "ICE_CONNECTION_STATE"' in source
+    assert 'state: "ICE_CANDIDATE_ERROR"' in source
+    assert 'state: "ICE_CANDIDATE_GATHERED"' in source
+    assert "candidateType: event.candidate.type" in source
+    assert "event.candidate.address" not in source
