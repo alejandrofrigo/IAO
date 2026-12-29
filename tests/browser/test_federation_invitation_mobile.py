@@ -102,7 +102,7 @@ def _open_chat_with_stub_model(page, web_origin):
         generator.tokenizer = {
           get_chat_template: () => "qwen-chatml",
           apply_chat_template: messages => {
-            const nl = String.fromCharCode(92) + "n";
+            const nl = String.fromCharCode(10);
             return "<|im_start|>system" + nl + messages[0].content +
               "<|im_end|>" + nl + "<|im_start|>user" + nl + messages[messages.length - 1].content +
               "<|im_end|>" + nl + "<|im_start|>assistant" + nl;
