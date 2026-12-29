@@ -100,7 +100,7 @@ try {
   fs.mkdirSync("artifacts", { recursive: true });
   const writeReport = () => fs.writeFileSync(
     "artifacts/iaogpt-browser-model-inference.json",
-    JSON.stringify(report, null, 2) + "\\n"
+    JSON.stringify(report, null, 2) + "\n"
   );
   writeReport();
 
@@ -126,7 +126,7 @@ try {
   writeReport();
   assert.ok(answer.length > 0, "El modelo local debe producir una respuesta real.");
   assert.match(answer, /hola/i, "El modelo debe responder al prompt de prueba.");
-  assert.equal(pageErrors.length, 0, pageErrors.join("\\n"));
+  assert.equal(pageErrors.length, 0, pageErrors.join("\n"));
   report.result = "IAOGPT_REAL_LOCAL_MODEL_INFERENCE_PASS";
   report.inference = "PASS";
   report.observedAt = new Date().toISOString();
