@@ -473,8 +473,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn read_only_docs_replica_syncs_and_survives_local_restart(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn read_only_docs_replica_syncs_and_survives_local_restart()
+    -> Result<(), Box<dyn std::error::Error>> {
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
         let state_root = std::env::temp_dir().join(format!(
             "iaogpt-iroh-docs-loopback-{}-{nonce}",
@@ -488,9 +488,7 @@ mod tests {
         let author = node_a.docs.author_default().await?;
         let key = "federation/evidence/loopback-test";
         let payload = b"IAOGPT durable read-only replication test payload";
-        let expected_hash = source_doc
-            .set_bytes(author, key, payload.to_vec())
-            .await?;
+        let expected_hash = source_doc.set_bytes(author, key, payload.to_vec()).await?;
         let ticket = source_doc
             .share(ShareMode::Read, AddrInfoOptions::Addresses)
             .await?;
@@ -528,15 +526,18 @@ mod tests {
         drop(old_endpoint);
 
         let restarted = spawn_test_node(&state_root.join("b"), secret_b).await?;
-        let reopened = restarted
-            .docs
-            .open(namespace)
-            .await?
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "replica missing after restart"))?;
+        let reopened = restarted.docs.open(namespace).await?.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "replica missing after restart",
+            )
+        })?;
         let persisted_entry = reopened
             .get_one(Query::key_exact(key))
             .await?
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "entry missing after restart"))?;
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, "entry missing after restart")
+            })?;
         assert_eq!(persisted_entry.content_hash(), expected_hash);
         let persisted_bytes = restarted.blobs.get_bytes(expected_hash).await?;
         assert_eq!(persisted_bytes.as_ref(), payload);
