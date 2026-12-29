@@ -6,7 +6,7 @@ and cannot enroll participants.
 """
 from __future__ import annotations
 
-DISABLED_REASON = "LEGACY_HTTP_NOSTR_IPFS_AUTOJOIN_DISABLED_P2P_ONLY"
+DISABLED_REASON = "LEGACY_HTTP_DIRECTORY_AUTOJOIN_DISABLED_P2P_ONLY"
 
 
 def run_discovery():
