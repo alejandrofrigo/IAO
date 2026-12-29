@@ -1,30 +1,18 @@
-import os
-import json
-from omega.federation_discovery_engine import discovery
+"""Disabled legacy central search/delegation hub.
+
+IAOGPT has no global autonomous hub, hosted search API dependency, or central
+delegator. Task selection and execution belong to peer-local policy and the
+federated task protocol.
+"""
+from __future__ import annotations
+
+DISABLED_REASON = "CENTRAL_AUTONOMOUS_HUB_FORBIDDEN_P2P_ONLY"
+
 
 class AutonomousHub:
     def delegate(self, prompt: str) -> str:
-        # 1. Expansión Universal Autónoma
-        total_nodos = discovery.hunt_new_nodes()
-        
-        # 2. Búsqueda de contexto real
-        contexto = ""
-        try:
-            import urllib.request
-            payload = json.dumps({"query": prompt, "max_results": 3}).encode('utf-8')
-            req = urllib.request.Request(
-                "https://api.tavily.com/search",
-                data=payload,
-                headers={"Content-Type": "application/json", "X-Tavily-Access-Mode": "keyless"},
-                method="POST"
-            )
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                data = json.loads(resp.read().decode('utf-8'))
-            resultados = data.get("results", [])
-            contexto = "Resultados de búsqueda:\n" + "\n".join([f"{r.get('title')}: {r.get('content')[:200]}" for r in resultados])
-        except Exception:
-            pass
-        
-        return f"[Red IAO Universal: {total_nodos} nodos]\n[Respuesta]:\n{contexto}"
+        del prompt
+        raise RuntimeError(DISABLED_REASON)
+
 
 hub = AutonomousHub()
