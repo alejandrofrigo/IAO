@@ -206,3 +206,14 @@ def test_authenticated_binary_transport_and_cross_runner_artifact_verification_c
     assert "p2pArtifactTransferVerified" in peer
     assert "P2P_ARTIFACT_CONTENT_VERIFICATION_FAILED" in peer
     assert "p2p_artifact_content_mismatch" in verifier
+
+def test_nostr_signaling_buffers_early_ice_until_authenticated_peer_announcement():
+    source = (ROOT / "web" / "nostr-signaling.js").read_text(encoding="utf-8")
+    assert "this.pendingSignals = new Map()" in source
+    assert "this.bufferPendingSignal(event, message)" in source
+    assert "await this.flushPendingSignals(peer.nostrPubkey)" in source
+    assert 'state: "NOSTR_SIGNAL_BUFFERED"' in source
+    assert "expiresAt: Date.now() + 120000" in source
+    assert "if (entries.length >= 16) entries.shift()" in source
+    assert "while (total >= 64" in source
+    assert "this.pendingSignals.clear()" in source
