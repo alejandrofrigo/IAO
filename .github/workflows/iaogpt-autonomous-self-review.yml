@@ -179,6 +179,7 @@ jobs:
                   "LIBP2P_WEBRTC_RELAY_ADDRESS_READY",
                   'const suffix = "/p2p-circuit/webrtc/p2p/" + body.libp2pPeerId',
                   "body.multiaddr",
+                  "item.multiaddr === relayBase",
               ),
               "web/nostr-signaling.js": (
                   "NOSTR_APPLICATION_PAYLOAD_FORBIDDEN",
