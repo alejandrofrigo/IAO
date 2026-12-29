@@ -15,9 +15,9 @@
     }
   ],
   "distribution": {
-    "strategy": "content-addressed-peer-retrieval",
-    "status": "NOT_YET_IMPLEMENTED",
-    "integrity_enforcement": "RUNTIME_STREAMING_SHA256_VERIFICATION",
+    "strategy": "authenticated-webrtc-p2p-content-addressed-transfer",
+    "status": "IMPLEMENTED_REQUIRES_LIVE_PEER_QUALIFICATION",
+    "integrity_enforcement": "STREAMING_SHA256_VERIFICATION_BEFORE_CACHE_AND_SERVE",
     "fallback": "pinned-origin"
   }
 }
