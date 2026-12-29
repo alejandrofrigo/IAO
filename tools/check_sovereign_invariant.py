@@ -436,6 +436,33 @@ def main() -> int:
                 errors.append(f"CENTRAL_HTTP_PACKAGE_MIRROR_REINTRODUCED:{marker}")
         if "CENTRAL_HTTP_PACKAGE_MIRROR_DISABLED_USE_LIBP2P_RELEASE_STREAM" not in mirror_source:
             errors.append("CENTRAL_HTTP_PACKAGE_MIRROR_NOT_DISABLED")
+    bundle_builder = ROOT / "tools/build_offline_peer_bundle.py"
+    if not bundle_builder.is_file():
+        errors.append("OFFLINE_PEER_BUNDLE_BUILDER_MISSING")
+    else:
+        builder_source = bundle_builder.read_text(encoding="utf-8")
+        for marker in ("PEER_SUPPLIED_OFFLINE_WHEELHOUSE_REQUIRED", "network_access_during_build", "bundle-manifest.json"):
+            if marker not in builder_source:
+                errors.append(f"OFFLINE_PEER_BUNDLE_INVARIANT_MISSING:{marker}")
+        for marker in ("urllib.request", "urlopen", "requests", "https://", "pip install --upgrade"):
+            if marker in builder_source:
+                errors.append(f"OFFLINE_PEER_BUNDLE_CENTRAL_ACCESS_REINTRODUCED:{marker}")
+    for relative in ("tools/install_peer.sh", "tools/install_peer.ps1"):
+        installer = (ROOT / relative).read_text(encoding="utf-8")
+        for marker in ("--no-index", "--find-links", "wheelhouse"):
+            if marker not in installer:
+                errors.append(f"OFFLINE_PEER_INSTALLER_REQUIREMENT_MISSING:{relative}:{marker}")
+        for marker in ("pip install --upgrade", "pip install --index-url", "pip install --extra-index-url"):
+            if marker in installer:
+                errors.append(f"PEER_INSTALLER_CENTRAL_PACKAGE_INDEX_REINTRODUCED:{relative}:{marker}")
+    build_config = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    if 'requires = ["setuptools==75.8.0", "wheel==0.45.1"]' not in build_config:
+        errors.append("OFFLINE_BUILD_BACKEND_MUST_BE_PINNED")
+    package_ci = (ROOT / ".github/workflows/peer-package.yml").read_text(encoding="utf-8")
+    for marker in ("git archive", "actions/upload-artifact", "actions/upload-pages-artifact"):
+        if marker in package_ci:
+            errors.append(f"CENTRAL_PEER_PACKAGE_BUILD_OUTPUT_FORBIDDEN:{marker}")
+
     if not RELEASE_WORKFLOW.is_file():
         errors.append("P2P_RELEASE_CI_WORKFLOW_MISSING")
     else:
