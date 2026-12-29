@@ -21,7 +21,9 @@ def test_single_chat_uses_local_qwen_model_with_explicit_cpu_wasm_backend():
     assert "https://cdn.jsdelivr.net/npm/@huggingface/transformers" not in script
     assert "https://esm.sh/@huggingface/transformers" not in script
     assert "env.fetch=async(input,init)" in script
-    assert "library.verifyModelResponse(response,artifact.sha256)" in script
+    assert "cacheVerifiedArtifact(response,artifact.sha256,library)" in script
+    assert "library.verifyModelResponse(response,sha256)" in script
+    assert "artifactTransfer.requestArtifact" in script
     assert "revision:modelManifest.model.revision" in script
     assert "MODEL_ARTIFACT_STREAMING_VERIFIER_UNAVAILABLE" in script
     assert 'adapter?.features?.has("shader-f16")' not in script
@@ -71,7 +73,7 @@ def test_chat_supports_mobile_safe_area_and_accessible_navigation():
 def test_service_worker_cache_update_reloads_the_public_chat_without_losing_draft():
     worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     script = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
-    assert 'const CACHE = CACHE_PREFIX + "v12"' in worker
+    assert 'const CACHE = CACHE_PREFIX + "v13"' in worker
     assert './iaogpt-model-manifest.json' in worker
     assert './iao-transformers.bundle.js' in worker
     assert './onnxruntime/manifest.json' in worker
