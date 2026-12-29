@@ -411,7 +411,7 @@ class IrohPeerTransportAdapter(_SignedAdapter):
             raise ValueError("SOVEREIGN_ADMISSION_RECEIPT_INVALID")
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(remote["public_key"])).verify(
             bytes.fromhex(receipt["signature"]),
-            b"IAOGPT_SOVEREIGN_ADMISSION_RECEIPT_V1\\x00" + _canonical(body),
+            b"IAOGPT_SOVEREIGN_ADMISSION_RECEIPT_V1\x00" + _canonical(body),
         )
         ledger.record_verified_receipt(
             receipt, peer_id=remote_peer, local_peer_id=local_peer,
@@ -461,7 +461,7 @@ class IrohPeerTransportAdapter(_SignedAdapter):
             raise ValueError("SOVEREIGN_MESSAGE_RECEIPT_INVALID")
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(remote_identity["public_key"])).verify(
             bytes.fromhex(receipt["signature"]),
-            b"IAOGPT_SOVEREIGN_MESSAGE_RECEIPT_V1\\x00" + _canonical(body),
+            b"IAOGPT_SOVEREIGN_MESSAGE_RECEIPT_V1\x00" + _canonical(body),
         )
         return {
             "peer_id": remote_peer,
@@ -694,12 +694,12 @@ class IrohPeerListener:
                     response = {
                         **body,
                         "signature": self.signing_key.sign(
-                            b"IAOGPT_SOVEREIGN_ADMISSION_RECEIPT_V1\\x00" + _canonical(body)
+                            b"IAOGPT_SOVEREIGN_ADMISSION_RECEIPT_V1\x00" + _canonical(body)
                         ).hex(),
                     }
                 elif request.get("type") == "sovereign.application.message":
-                    if self.ledger is None:
-                        raise ValueError("SOVEREIGN_LEDGER_UNAVAILABLE")
+                    if self.ledger is None or remote_identity is None:
+                        raise ValueError("SOVEREIGN_LEDGER_OR_IDENTITY_UNAVAILABLE")
                     verified = self.ledger.verify_message(
                         request.get("message"), local_peer_id=local_peer,
                     )
@@ -715,7 +715,7 @@ class IrohPeerListener:
                     response = {
                         **body,
                         "signature": self.signing_key.sign(
-                            b"IAOGPT_SOVEREIGN_MESSAGE_RECEIPT_V1\\x00" + _canonical(body)
+                            b"IAOGPT_SOVEREIGN_MESSAGE_RECEIPT_V1\x00" + _canonical(body)
                         ).hex(),
                     }
                 else:
