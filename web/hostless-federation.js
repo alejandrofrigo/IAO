@@ -52,6 +52,7 @@
 
     async start(providedIdentity, providedConsentRecord) {
       this.db = await this.openDb();
+      this.storagePersistence = await this.requestPersistentStorage();
       this.identity = await this.loadIdentity(providedIdentity);
       const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
       this.peerId = await digest(b64ToBytes(publicKey));
@@ -102,6 +103,7 @@
         nostrRelayCount: nostrResult.relayCount,
         nostrAcceptedRelays: nostrResult.acceptedRelays,
         globalDiscoveryActive: nostrResult.acceptedRelays > 0,
+        storagePersistence: this.storagePersistence,
         manualFirstContactAvailable: true
       };
     }
@@ -119,6 +121,22 @@
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
+    }
+
+    async requestPersistentStorage() {
+      const storage = globalThis.navigator?.storage;
+      if (!storage || typeof storage.persisted !== "function") {
+        const result = { supported: false, persisted: false };
+        this.onStatus({ state: "LOCAL_STORAGE_PERSISTENCE", ...result });
+        return result;
+      }
+      let persisted = await storage.persisted().catch(() => false);
+      if (!persisted && typeof storage.persist === "function") {
+        persisted = await storage.persist().catch(() => false);
+      }
+      const result = { supported: true, persisted: persisted === true };
+      this.onStatus({ state: "LOCAL_STORAGE_PERSISTENCE", ...result });
+      return result;
     }
 
     async loadIdentity(providedIdentity) {
