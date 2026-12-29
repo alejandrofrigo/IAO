@@ -5,6 +5,8 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from omega.secure_file_permissions import open_private_file, secure_private_file
+
 KEY_PATH = Path(".state/federation-node-ed25519.key")
 
 
@@ -18,8 +20,9 @@ def load_or_create_key(path: Path = KEY_PATH) -> Ed25519PrivateKey:
     if path.exists():
         if not path.is_file():
             raise RuntimeError("IDENTITY_PATH_NOT_REGULAR_FILE")
-        os.chmod(path, 0o600)
-        raw = path.read_bytes()
+        fd = open_private_file(path, os.O_RDONLY)
+        with os.fdopen(fd, "rb") as stream:
+            raw = stream.read(33)
         if len(raw) != 32:
             raise RuntimeError("IDENTITY_KEY_INVALID_LENGTH")
         return Ed25519PrivateKey.from_private_bytes(raw)
@@ -36,18 +39,20 @@ def load_or_create_key(path: Path = KEY_PATH) -> Ed25519PrivateKey:
         flags |= os.O_NOFOLLOW
 
     try:
-        fd = os.open(str(path), flags, 0o600)
+        fd = open_private_file(path, flags, 0o600)
     except FileExistsError:
         # Another process created the identity first; load that identity.
         if path.is_symlink() or not path.is_file():
             raise RuntimeError("IDENTITY_PATH_NOT_REGULAR_FILE")
-        os.chmod(path, 0o600)
-        existing = path.read_bytes()
+        fd = open_private_file(path, os.O_RDONLY)
+        with os.fdopen(fd, "rb") as stream:
+            existing = stream.read(33)
         if len(existing) != 32:
             raise RuntimeError("IDENTITY_KEY_INVALID_LENGTH")
         return Ed25519PrivateKey.from_private_bytes(existing)
 
     try:
+        secure_private_file(path, fd)
         with os.fdopen(fd, "wb") as stream:
             stream.write(raw)
             stream.flush()
@@ -59,7 +64,7 @@ def load_or_create_key(path: Path = KEY_PATH) -> Ed25519PrivateKey:
             pass
         raise
 
-    os.chmod(path, 0o600)
+    secure_private_file(path)
     return key
 
 
