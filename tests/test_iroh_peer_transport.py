@@ -196,6 +196,43 @@ def test_iroh_two_peers_complete_signed_basic_admission_and_application_message(
             assert result["remote_peer_id"] == listener.endpoint_id
             assert client_ledger.admitted_peer_ids() == {listener.endpoint_id}
             assert server_ledger.admitted_peer_ids() == {result["local_peer_id"]}
+
+            stable_endpoint_id = listener.endpoint_id
+            client_endpoint_id = result["local_peer_id"]
+            await listener.close()
+            listener = IrohPeerListener(
+                signing_key=server_key,
+                format_registry=DEFAULT_REGISTRY,
+                identity_path=tmp_path / "server" / "endpoint.key",
+                relay_urls=[],
+                ledger=SovereignPeerLedger(tmp_path / "server" / "sovereign.sqlite3"),
+                capabilities=[],
+                consent=True,
+                basic_auto_admit=False,
+            )
+            restarted_ticket = await listener.start()
+            assert listener.endpoint_id == stable_endpoint_id
+            assert client_endpoint_id in server_ledger.admitted_peer_ids()
+            recovered = await send_iroh_signed_application_message(
+                adapter,
+                {
+                    "peer_id": listener.peer_id,
+                    "endpoints": [{
+                        "transport": "iroh",
+                        "address": restarted_ticket,
+                    }],
+                },
+                ledger=client_ledger,
+                sequence=2,
+                capability="federation.message",
+                payload={"kind": "test.iroh.recovered.heartbeat"},
+                consent=True,
+                basic_auto_admit=False,
+                capabilities=[],
+            )
+            assert recovered["status"] == "SIGNED_RECEIPT_VERIFIED", recovered
+            assert recovered["local_peer_id"] == client_endpoint_id
+            assert recovered["remote_peer_id"] == stable_endpoint_id
         finally:
             await listener.close()
 
