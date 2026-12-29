@@ -52,3 +52,20 @@ def test_browser_libp2p_bootstrap_includes_circuit_relay_fallback():
     assert "NO_PUBLIC_WEBRTC_CIRCUIT_RELAY_RESERVATION" in (ROOT / "tests/browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
     assert "@libp2p/circuit-relay-v2@3.2.15" in workflow
     assert "@libp2p/webrtc@5.2.5" in workflow
+
+
+def test_public_chat_uses_verified_libp2p_relay_candidates_for_fallback_transport():
+    chat = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    html = (ROOT / "web" / "iaogpt-gpt.html").read_text(encoding="utf-8")
+    worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    pages = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+    assert '"./libp2p-browser.bundle.js"' in html
+    assert 'libp2pCandidates:bootstrap?.libp2p_relays||[]' in chat
+    assert 'manifest.browserVerification?.result==="PASS"' in chat
+    assert 'state: "LIBP2P_RELAY_RESERVATION_ESTABLISHED"' in hostless
+    assert 'state: "LIBP2P_WEBRTC_RELAY_AUTHENTICATED"' in hostless
+    assert 'this.sendLibp2pPacket(peerId, JSON.parse(packet))' in hostless
+    assert '"./libp2p-browser.bundle.js"' in worker
+    assert 'CACHE_PREFIX + "v14"' in worker
+    assert 'web/libp2p-browser-entry.mjs --bundle' in pages
