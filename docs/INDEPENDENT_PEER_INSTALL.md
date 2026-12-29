@@ -6,7 +6,7 @@ Install IAOGPT on an operator-owned digital endpoint. The device remains locally
 
 The sovereign distribution path is an authenticated IAOGPT peer-to-peer release stream. An existing peer announces a signed package digest through the IAOGPT application DHT and GossipSub. The receiving device verifies the publisher identity and obtains the package directly from that peer over libp2p.
 
-A new participant receives first contact through a signed peer invitation (for example, a peer multiaddress/QR transferred directly by an existing participant), or through local-link discovery where supported. There is no public central package registry, GitHub Releases dependency, hosted artifact store, or HTTPS download fallback.
+A new participant receives first contact through a signed peer invitation (for example, a peer multiaddress/QR transferred directly by an existing participant), or through automatic libp2p mDNS discovery on the same local link. mDNS advertises only local/private addresses and does not grant membership. There is no public central package registry, GitHub Releases dependency, hosted artifact store, or HTTPS download fallback.
 
 If the peer-to-peer package transfer is not yet available on a device, a package may be transferred directly by its operator from another trusted device. Verify its signed release manifest and SHA-256 digest before extraction. Do not treat a file hash alone as proof of publisher identity.
 
