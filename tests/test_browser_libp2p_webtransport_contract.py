@@ -89,7 +89,7 @@ def test_public_chat_uses_verified_libp2p_relay_candidates_for_fallback_transpor
     assert 'state: "LIBP2P_CIRCUIT_RELAY_AUTHENTICATED"' in hostless
     assert 'this.sendLibp2pPacket(peerId, JSON.parse(packet))' in hostless
     assert '"./libp2p-browser.bundle.js"' in worker
-    assert 'CACHE_PREFIX + "v16"' in worker
+    assert 'CACHE_PREFIX + "v17"' in worker
     assert 'web/libp2p-browser-entry.mjs --bundle' in pages
     assert "@libp2p/dcutr@3.0.37" in pages
 
