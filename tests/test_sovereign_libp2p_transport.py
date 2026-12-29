@@ -331,6 +331,16 @@ def test_two_independent_protocol_endpoints_exchange_signed_message_and_recover(
         assert restarted_b.require_admitted(
             peer_a.get_id(), "knowledge.search", expected_public_key=public_a,
         )
+        import hashlib
+
+        node_a = hashlib.sha256(bytes.fromhex(public_a)).hexdigest()[:16]
+        node_b = hashlib.sha256(bytes.fromhex(public_b)).hexdigest()[:16]
+        assert restarted_a.resolve_transport_identity(
+            "libp2p", peer_b.get_id(),
+        )["node_id"] == node_b
+        assert restarted_b.resolve_transport_identity(
+            "libp2p", peer_a.get_id(),
+        )["node_id"] == node_a
         with sqlite3.connect(path_b) as db:
             received = db.execute(
                 "SELECT COUNT(*) FROM received_messages WHERE sender_peer_id=?",

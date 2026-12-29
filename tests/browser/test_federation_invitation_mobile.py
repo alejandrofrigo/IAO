@@ -305,6 +305,12 @@ def test_mobile_new_chat_signs_limited_basic_consent_and_starts_onboarding(web_o
           db.close();
           return Boolean(identity && consent && state && state.trigger === 'NEW_CHAT_CLICK');
         }""", timeout=15000)
+        page.wait_for_function("""() => {
+          const button = document.querySelector('#new-chat');
+          const status = document.querySelector('#status')?.textContent || '';
+          return button && !button.disabled &&
+            (status.includes('Nuevo chat listo') || status.includes('Chat local listo'));
+        }""", timeout=15000)
         stored = _read_identity(page)
         identity, consent, state = stored["identity"], stored["consent"], stored["state"]
         assert identity and identity["privateKeyPresent"] and identity["privateKeyExtractable"] is False, stored

@@ -268,11 +268,102 @@ class SovereignPeerLedger:
                 nonce TEXT NOT NULL, receipt_json TEXT NOT NULL,
                 recorded_at INTEGER NOT NULL,
                 PRIMARY KEY(peer_id, nonce))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS transport_identity_bindings (
+                transport_id TEXT NOT NULL,
+                transport_peer_id TEXT NOT NULL,
+                node_id TEXT NOT NULL,
+                public_key TEXT NOT NULL,
+                binding_digest TEXT NOT NULL,
+                binding_json TEXT NOT NULL,
+                issued_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                recorded_at INTEGER NOT NULL,
+                PRIMARY KEY(transport_id, transport_peer_id))""")
+            db.execute("""CREATE INDEX IF NOT EXISTS transport_identity_by_node
+                ON transport_identity_bindings(node_id, expires_at)""")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
         return db
+
+    def bind_transport_identity(
+        self, binding: dict[str, Any], *, now: int | None = None,
+    ) -> dict[str, Any]:
+        """Persist a signed transport alias without granting federation membership."""
+        from omega.transport_identity_binding import verify_transport_identity_binding
+
+        verified = verify_transport_identity_binding(binding, now=now)
+        current = int(time.time()) if now is None else int(now)
+        with closing(self._connect()) as db, db:
+            existing = db.execute(
+                """SELECT node_id, public_key FROM transport_identity_bindings
+                   WHERE transport_id=? AND transport_peer_id=?""",
+                (verified["transport_id"], verified["transport_peer_id"]),
+            ).fetchone()
+            if existing is not None and (
+                existing["node_id"] != verified["node_id"]
+                or existing["public_key"] != verified["public_key"]
+            ):
+                raise ValueError("TRANSPORT_IDENTITY_ALIAS_CONFLICT")
+            db.execute(
+                """INSERT INTO transport_identity_bindings
+                   (transport_id, transport_peer_id, node_id, public_key,
+                    binding_digest, binding_json, issued_at, expires_at, recorded_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(transport_id, transport_peer_id) DO UPDATE SET
+                   binding_digest=excluded.binding_digest,
+                   binding_json=excluded.binding_json,
+                   issued_at=excluded.issued_at,
+                   expires_at=excluded.expires_at,
+                   recorded_at=excluded.recorded_at""",
+                (
+                    verified["transport_id"], verified["transport_peer_id"],
+                    verified["node_id"], verified["public_key"],
+                    verified["binding_digest"],
+                    json.dumps(binding, sort_keys=True, separators=(",", ":")),
+                    verified["issued_at"], verified["expires_at"], current,
+                ),
+            )
+        return {
+            "transport_id": verified["transport_id"],
+            "transport_peer_id": verified["transport_peer_id"],
+            "node_id": verified["node_id"],
+            "public_key": verified["public_key"],
+            "expires_at": verified["expires_at"],
+            "membership_granted": False,
+        }
+
+    def resolve_transport_identity(
+        self, transport_id: str, transport_peer_id: str, *,
+        now: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Resolve a live transport alias to its canonical Ed25519 node ID."""
+        current = int(time.time()) if now is None else int(now)
+        with closing(self._connect()) as db:
+            row = db.execute(
+                """SELECT transport_id, transport_peer_id, node_id, public_key,
+                          binding_digest, expires_at
+                   FROM transport_identity_bindings
+                   WHERE transport_id=? AND transport_peer_id=? AND expires_at>?""",
+                (transport_id, transport_peer_id, current),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def transport_identity_aliases(
+        self, node_id: str, *, now: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """List currently live native transport aliases for one canonical identity."""
+        current = int(time.time()) if now is None else int(now)
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT transport_id, transport_peer_id, node_id, public_key,
+                          binding_digest, expires_at
+                   FROM transport_identity_bindings
+                   WHERE node_id=? AND expires_at>? ORDER BY transport_id, transport_peer_id""",
+                (node_id, current),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def admit(self, offer: dict[str, Any], acceptance: dict[str, Any], *,
               local_peer_id: str, remote_peer_id: str,

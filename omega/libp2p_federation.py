@@ -282,9 +282,14 @@ def verify_edge_revocation_receipt(
             "issuer_node_id": issuer_id, "subject_node_id": expected_subject_node_id}
 
 
-def _verify_document(document: Any, *, expected_peer_id: str | None = None,
-                     expected_challenge: str | None = None,
-                     require_consent: bool = True) -> dict[str, Any]:
+def _verify_document(
+    document: Any,
+    *,
+    expected_peer_id: str | None = None,
+    expected_transport_id: str = "libp2p",
+    expected_challenge: str | None = None,
+    require_consent: bool = True,
+) -> dict[str, Any]:
     if not isinstance(document, dict) or len(_canonical(document)) > MAX_FRAME:
         raise ValueError("P2P_HANDSHAKE_DOCUMENT_INVALID")
     signature = document.get("signature")
@@ -305,8 +310,20 @@ def _verify_document(document: Any, *, expected_peer_id: str | None = None,
     node_id = hashlib.sha256(public_raw).hexdigest()[:16]
     if document.get("node_id") != node_id:
         raise ValueError("P2P_NODE_ID_KEY_MISMATCH")
-    if expected_peer_id is not None and document.get("libp2p_peer_id") != expected_peer_id:
+    transport_id = document.get("transport_id", "libp2p")
+    transport_peer_id = document.get(
+        "transport_peer_id", document.get("libp2p_peer_id")
+    )
+    if transport_id != expected_transport_id:
+        raise ValueError("P2P_TRANSPORT_TYPE_MISMATCH")
+    if (not isinstance(transport_peer_id, str)
+            or not 1 <= len(transport_peer_id) <= 512
+            or any(ord(char) < 33 or ord(char) > 126 for char in transport_peer_id)):
+        raise ValueError("P2P_TRANSPORT_IDENTITY_INVALID")
+    if expected_peer_id is not None and transport_peer_id != expected_peer_id:
         raise ValueError("P2P_TRANSPORT_IDENTITY_MISMATCH")
+    if transport_id == "libp2p" and document.get("libp2p_peer_id") != transport_peer_id:
+        raise ValueError("P2P_LIBP2P_IDENTITY_BINDING_INVALID")
     if expected_challenge is not None and document.get("challenge") != expected_challenge:
         raise ValueError("P2P_CHALLENGE_MISMATCH")
     if document.get("protocol") != "iaogpt-federation" or document.get("version") != 1:
@@ -323,15 +340,35 @@ def _verify_document(document: Any, *, expected_peer_id: str | None = None,
     nonce = document.get("nonce")
     if not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{64}", nonce):
         raise ValueError("P2P_HANDSHAKE_NONCE_INVALID")
+    binding = document.get("transport_binding")
+    verified_binding = None
+    if binding is not None:
+        from omega.transport_identity_binding import verify_transport_identity_binding
+
+        verified_binding = verify_transport_identity_binding(
+            binding,
+            expected_transport_id=transport_id,
+            expected_transport_peer_id=transport_peer_id,
+            now=int(float(timestamp)),
+        )
+        if (verified_binding["node_id"] != node_id
+                or verified_binding["public_key"] != public_hex):
+            raise ValueError("P2P_TRANSPORT_BINDING_KEY_MISMATCH")
+    elif transport_id != "libp2p":
+        raise ValueError("P2P_SIGNED_TRANSPORT_BINDING_REQUIRED")
     capabilities = _validated_capabilities(document.get("capabilities"))
     return {
         "node_id": node_id,
         "public_key": public_hex,
-        "libp2p_peer_id": document["libp2p_peer_id"],
+        "libp2p_peer_id": document.get("libp2p_peer_id"),
+        "transport_id": transport_id,
+        "transport_peer_id": transport_peer_id,
+        "transport_binding": binding,
+        "transport_binding_verified": verified_binding,
         "capabilities": capabilities,
         "consent": consent,
         "verified": True,
-        "transport": "libp2p",
+        "transport": transport_id,
         "protocol": PROTOCOL_ID,
         "lease_seconds": min(max(int(document.get("lease_seconds", 300)), 60), 86400),
     }
@@ -368,22 +405,40 @@ async def _write_frame(stream: Any, value: dict[str, Any]) -> None:
     await stream.write(len(raw).to_bytes(4, "big") + raw)
 
 
-def _hello(key: Ed25519PrivateKey, libp2p_peer_id: str,
-           capabilities: list[str], nonce: str, *, challenge: str | None = None,
-           consent: bool = True) -> dict[str, Any]:
+def _hello(
+    key: Ed25519PrivateKey,
+    libp2p_peer_id: str,
+    capabilities: list[str],
+    nonce: str,
+    *,
+    challenge: str | None = None,
+    consent: bool = True,
+    transport_id: str = "libp2p",
+) -> dict[str, Any]:
+    from omega.transport_identity_binding import create_transport_identity_binding
+
     node_id, public_key = _node_identity(key)
+    timestamp = time.time()
+    binding = create_transport_identity_binding(
+        key, transport_id=transport_id, transport_peer_id=libp2p_peer_id,
+        now=int(timestamp),
+    )
     document = {
         "protocol": "iaogpt-federation",
         "version": 1,
         "node_id": node_id,
         "public_key": public_key,
-        "libp2p_peer_id": libp2p_peer_id,
+        "transport_id": transport_id,
+        "transport_peer_id": libp2p_peer_id,
+        "transport_binding": binding,
         "nonce": nonce,
-        "timestamp": time.time(),
+        "timestamp": timestamp,
         "consent": consent is True,
         "capabilities": _validated_capabilities(capabilities),
         "lease_seconds": 3600,
     }
+    if transport_id == "libp2p":
+        document["libp2p_peer_id"] = libp2p_peer_id
     if challenge is not None:
         document["challenge"] = challenge
     return _sign_document(key, document)
