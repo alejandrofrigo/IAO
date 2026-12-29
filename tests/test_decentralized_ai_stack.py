@@ -94,4 +94,14 @@ def test_independent_failure_domain_attestation_cannot_be_claimed_integrated():
         error == "REQUIRED_NOT_INTEGRATED_CORE_MATURITY_MISSTATED:independent_failure_domain_attestation"
         for error in validate_manifest(document)
     )
+def test_core_install_has_no_hosted_model_database_or_docker_dependency():
+    import tomllib
+    root = Path(__file__).resolve().parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    dependencies = [item.lower() for item in project["project"]["dependencies"]]
+    assert not any(any(name in item for name in ("openai", "anthropic", "google-generativeai", "psycopg", "sqlalchemy", "docker")) for item in dependencies)
+    requirements = (root / "requirements.txt").read_text(encoding="utf-8").lower()
+    assert "openai" not in requirements and "psycopg" not in requirements
+    termux = (root / "requirements-termux.txt").read_text(encoding="utf-8").lower()
+    assert "docker==" not in termux
 
