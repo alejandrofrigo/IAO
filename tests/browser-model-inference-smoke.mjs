@@ -76,8 +76,33 @@ try {
   }, undefined, { timeout: 900000 });
 
   const readyStatus = await page.locator("#status").innerText();
-  assert.match(readyStatus, /Modelo Qwen 2.5 ejecutándose en este dispositivo\./, readyStatus);
+  assert.match(readyStatus, /Modelo Qwen 2.5 ejecutándose en este dispositivo\\./, readyStatus);
   assert.equal(await page.locator("#send").isDisabled(), false);
+  assert.ok(modelResponses.some(item => item.status === 200), "El artefacto ONNX debe descargarse desde su origen fijado.");
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, "iaogpt-model-manifest.json"), "utf8"));
+  const report = {
+    schema: "IAOGPT_BROWSER_MODEL_INFERENCE_EVIDENCE_V1",
+    result: "IAOGPT_MODEL_LOADED_SHA256_VERIFIED",
+    runId: process.env.GITHUB_RUN_ID || null,
+    commitSha: process.env.GITHUB_SHA || null,
+    modelId: manifest.model.id,
+    modelRevision: manifest.model.revision,
+    artifactSha256: manifest.artifacts.find(item => item.path === "onnx/model_quantized.onnx")?.sha256,
+    modelReady: true,
+    streamingSha256Verification: "PASSED_BEFORE_INFERENCE",
+    inference: "PENDING",
+    onnxResponses: modelResponses,
+    answer: null,
+    readyStatus,
+    observedAt: new Date().toISOString()
+  };
+  fs.mkdirSync("artifacts", { recursive: true });
+  const writeReport = () => fs.writeFileSync(
+    "artifacts/iaogpt-browser-model-inference.json",
+    JSON.stringify(report, null, 2) + "\\n"
+  );
+  writeReport();
 
   await page.locator("#prompt").fill("Responde únicamente con la palabra HOLA.");
   await page.locator("#send").click();
@@ -89,33 +114,23 @@ try {
 
   const assistantMessage = page.locator("#messages .assistant").last();
   if (await assistantMessage.count() === 0) {
-    throw new Error("REAL_MODEL_INFERENCE_FAILED:" + await page.locator("#messages").innerText());
+    report.inference = "FAILED";
+    report.error = "REAL_MODEL_INFERENCE_FAILED:" + await page.locator("#messages").innerText();
+    writeReport();
+    throw new Error(report.error);
   }
   const answer = (await assistantMessage.innerText()).trim();
+  report.answer = answer;
+  report.inference = "GENERATED";
+  report.observedAt = new Date().toISOString();
+  writeReport();
   assert.ok(answer.length > 0, "El modelo local debe producir una respuesta real.");
   assert.match(answer, /hola/i, "El modelo debe responder al prompt de prueba.");
-  assert.ok(modelResponses.some(item => item.status === 200), "El artefacto ONNX debe descargarse desde su origen fijado.");
-  assert.equal(pageErrors.length, 0, pageErrors.join("\n"));
-
-  const manifest = JSON.parse(fs.readFileSync(path.join(root, "iaogpt-model-manifest.json"), "utf8"));
-  const report = {
-    schema: "IAOGPT_BROWSER_MODEL_INFERENCE_EVIDENCE_V1",
-    result: "IAOGPT_REAL_LOCAL_MODEL_INFERENCE_PASS",
-    runId: process.env.GITHUB_RUN_ID || null,
-    commitSha: process.env.GITHUB_SHA || null,
-    modelId: manifest.model.id,
-    modelRevision: manifest.model.revision,
-    artifactSha256: manifest.artifacts.find(item => item.path === "onnx/model_quantized.onnx")?.sha256,
-    modelReady: true,
-    streamingSha256Verification: "PASSED_BEFORE_INFERENCE",
-    onnxResponses: modelResponses,
-    answer,
-    readyStatus,
-    observedAt: new Date().toISOString()
-  };
-  fs.mkdirSync("artifacts", { recursive: true });
-  fs.writeFileSync("artifacts/iaogpt-browser-model-inference.json", JSON.stringify(report, null, 2) + "\\n");
-  console.log(JSON.stringify(report));
+  assert.equal(pageErrors.length, 0, pageErrors.join("\\n"));
+  report.result = "IAOGPT_REAL_LOCAL_MODEL_INFERENCE_PASS";
+  report.inference = "PASS";
+  report.observedAt = new Date().toISOString();
+  writeReport();  console.log(JSON.stringify(report));
 } finally {
   await context.close();
   await browser.close();
