@@ -59,4 +59,5 @@ def test_public_shell_and_api_image_package_only_the_new_chat_entrypoint():
     assert "COPY web/hostless-federation.js ./public/hostless-federation.js" in dockerfile
     assert '"./index.html"' not in service_worker
     assert '"./iaogpt-gpt.html"' in service_worker
-    assert 'CACHE_PREFIX + "v9"' in service_worker
+    assert '"./p2p-artifact-transfer.js"' in service_worker
+    assert 'CACHE_PREFIX + "v13"' in service_worker

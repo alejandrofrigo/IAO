@@ -15,12 +15,21 @@ def test_single_chat_uses_local_qwen_model_with_explicit_cpu_wasm_backend():
     assert 'type="module" src="./iaogpt-gpt.js"' in page
     assert "local-chat.html" not in page
     assert "local-ai-chat.js" not in page
-    assert 'const MODEL="onnx-community/Qwen2.5-0.5B-Instruct"' in script
-    assert 'importModuleWithTimeout("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1")' in script
-    assert 'importModuleWithTimeout("https://esm.sh/@huggingface/transformers@3.8.1")' in script
+    assert 'const MODEL_MANIFEST_URL="./iaogpt-model-manifest.json"' in script
+    assert 'window.IAOGPTTransformers' in script
+    assert './iao-transformers.bundle.js' in page
+    assert "https://cdn.jsdelivr.net/npm/@huggingface/transformers" not in script
+    assert "https://esm.sh/@huggingface/transformers" not in script
+    assert "env.fetch=wrapModelFetch(nativeEnvFetch)" in script
+    assert "window.fetch=wrapModelFetch(nativeWindowFetch)" in script
+    assert "cacheVerifiedArtifact(response,artifact.sha256,library)" in script
+    assert "library.verifyModelResponse(response,sha256,actual=>{" in script
+    assert "artifactTransfer.requestArtifact" in script
+    assert "revision:modelManifest.model.revision" in script
+    assert "MODEL_ARTIFACT_STREAMING_VERIFIER_UNAVAILABLE" in script
     assert 'adapter?.features?.has("shader-f16")' not in script
     assert 'device:"webgpu"' not in script
-    assert 'device:"wasm",dtype:"q8"' in script
+    assert 'device:"wasm",dtype:modelManifest.model.dtype' in script
     assert "Sigue primero la instrucción concreta del usuario" in script
     assert "devuelve solo esa cadena" in script
     assert "do_sample:false" in script
@@ -38,6 +47,9 @@ def test_single_chat_uses_local_qwen_model_with_explicit_cpu_wasm_backend():
     assert "max_new_tokens:300" in script
     assert "QWEN_CHAT_TEMPLATE_UNAVAILABLE" in script
     assert "QWEN_CHAT_TEMPLATE_INVALID" in script
+    assert 'formattedPrompt.includes("<|im_start|>system\\n")' in script
+    assert 'formattedPrompt.includes("<|im_start|>user\\n"+text+"<|im_end|>\\n")' in script
+    assert 'formattedPrompt.endsWith("<|im_start|>assistant\\n")' in script
     assert "do_sample:true" not in script
     assert "CPU/WASM compatible" in script
     assert "Authorization" not in script
@@ -62,7 +74,10 @@ def test_chat_supports_mobile_safe_area_and_accessible_navigation():
 def test_service_worker_cache_update_reloads_the_public_chat_without_losing_draft():
     worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     script = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
-    assert 'const CACHE = CACHE_PREFIX + "v9"' in worker
+    assert 'const CACHE = CACHE_PREFIX + "v13"' in worker
+    assert './iaogpt-model-manifest.json' in worker
+    assert './iao-transformers.bundle.js' in worker
+    assert './onnxruntime/manifest.json' in worker
     assert 'addEventListener("controllerchange"' in script
     assert 'iaogpt-sw-refresh-v5' in script
     assert 'iaogpt-sw-pending-draft-v5' in script

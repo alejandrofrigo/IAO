@@ -34,8 +34,9 @@ BRIDGE_KEY = BRIDGE_DIR / "bridge.pem"
 
 DEFAULT_RELAYS = [
     "wss://relay.damus.io",
-    "wss://nos.lol",
-    "wss://relay.nostr.band",
+    "wss://relay.primal.net",
+    "wss://relay.snort.social",
+    "wss://relay.nostr.net",
 ]
 AUTHORIZE_MARKER = "IAO_FEDERATION_AUTHORIZE:"
 AUTHORIZE_TAG = "iao-federation"
