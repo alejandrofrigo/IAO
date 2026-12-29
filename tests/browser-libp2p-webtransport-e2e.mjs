@@ -58,7 +58,7 @@ try {
   fs.writeFileSync("artifacts/browser-libp2p/summary.json",JSON.stringify(summary,null,2));
   fs.writeFileSync("artifacts/browser-libp2p/diagnostics.json",JSON.stringify(diagnostics,null,2));
   console.log("IAOGPT_BROWSER_WEBTRANSPORT_PROBE " + JSON.stringify(summary));
-  if (summary.result !== "PASS") throw new Error("NO_PUBLIC_WEBTRANSPORT_BOOTSTRAP_PEER_VERIFIED:" + JSON.stringify(summary));
+  if (summary.result !== "PASS" || !summary.relayReservationEstablished) throw new Error("NO_PUBLIC_WEBRTC_CIRCUIT_RELAY_RESERVATION:" + JSON.stringify(summary));
 } catch(error) {
   fs.mkdirSync("artifacts/browser-libp2p",{recursive:true});
   fs.writeFileSync("artifacts/browser-libp2p/failure.txt",String(error?.stack || error));
