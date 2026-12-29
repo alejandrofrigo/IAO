@@ -41,6 +41,10 @@ Operators using a firewall or router must permit the relevant TCP and UDP mappin
 
 The Python package version is pinned in `pyproject.toml`. Its transport options are version-specific; the implementation must not silently assume that WebRTC, WebTransport, AutoNAT, hole punching or relay are available merely because their multiaddr strings appear in DHT records.
 
+## Bounded, non-hub overlay policy
+
+The live peer runtime enforces a local degree ceiling of 32, reduced to the peer's local resource capacity where that is lower. Startup reconnection, local-link discovery, explicit invitations and DHT candidate dialing all consult the same connection inventory before opening a new connection. If the runtime cannot inspect that inventory, it opens no additional discovery dials. This prevents one node from accumulating unbounded direct neighbors; it does **not** prove global vertex-disjoint routes. Such route-independence remains a separate evidence gate and must not be reported as verified from local degree alone.
+
 ## Autonomous cycle, in order
 
 1. Discover candidates from multiple replaceable DHT/bootstrap routes and persist observations locally.
