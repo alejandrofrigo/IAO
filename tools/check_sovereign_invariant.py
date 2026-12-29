@@ -18,6 +18,7 @@ NETWORK_DISCOVERY_CONFIG = ROOT / "config/network-discovery.json"
 EDGE_CARGO = ROOT / "mobile/rust/edge-core/Cargo.toml"
 EDGE_HOST = ROOT / "mobile/rust/edge-core/src/host.rs"
 P2P_NODE = ROOT / "tools/iao_libp2p_federation_node.py"
+MESH_POLICY = ROOT / "omega/federation_mesh_contract.py"
 DECOOP = ROOT / "omega/decentralized_cooperation.py"
 MODEL_ADAPTER = ROOT / "omega/adapters/model.py"
 LLM_ROUTER = ROOT / "omega/llm_router.py"
@@ -214,6 +215,14 @@ def main() -> int:
             if marker in source:
                 errors.append(f"EXTERNAL_DISCOVERY_PATH_REINTRODUCED:{path.relative_to(ROOT)}:{marker}")
 
+    if not MESH_POLICY.is_file():
+        errors.append("DECENTRALIZED_MESH_TOPOLOGY_POLICY_MISSING")
+    else:
+        mesh_source = MESH_POLICY.read_text(encoding="utf-8")
+        for marker in ("MAX_OVERLAY_DEGREE = 32", "def overlay_dial_budget(", "CONNECTION_INVENTORY_UNAVAILABLE"):
+            if marker not in mesh_source:
+                errors.append(f"DECENTRALIZED_MESH_TOPOLOGY_POLICY_INCOMPLETE:{marker}")
+
     if not P2P_NODE.is_file():
         errors.append("P2P_NODE_RUNTIME_MISSING")
     else:
@@ -222,6 +231,9 @@ def main() -> int:
             errors.append("THIRD_PARTY_PUBLIC_DHT_OVERLAY_MUST_NOT_BE_REQUIRED")
         if "discovery_dht = dht" not in node_source:
             errors.append("DISCOVERY_MUST_USE_IAOGPT_APPLICATION_DHT")
+        for marker in ("overlay_dial_budget(", "limit=transport_dial_limit", '"global_vertex_disjoint_routes_verified": False'):
+            if marker not in node_source:
+                errors.append(f"BOUNDED_NON_HUB_TOPOLOGY_NOT_ENFORCED:{marker}")
         for marker in ("create_mdns_discovery", "is_local_mdns_multiaddr", '"scope": "LOCAL_LINK_ONLY"'):
             if marker not in node_source:
                 errors.append(f"DECENTRALIZED_LOCAL_LINK_DISCOVERY_MISSING:{marker}")
