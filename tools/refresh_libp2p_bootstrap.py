@@ -34,10 +34,25 @@ def build_manifest(
             continue
         peer_id = item.get("peerId")
         multiaddr = item.get("multiaddr")
+        local_peer_id = summary.get("localPeerId")
+        webrtc_addresses = item.get("webrtcRelayMultiaddrs")
+        webrtc_path_proven = (
+            item.get("webrtcRelayAddressAvailable") is True
+            and isinstance(local_peer_id, str)
+            and isinstance(webrtc_addresses, list)
+            and any(
+                isinstance(address, str)
+                and address.endswith("/p2p-circuit/webrtc/p2p/" + local_peer_id)
+                and isinstance(peer_id, str)
+                and ("/p2p/" + peer_id + "/p2p-circuit/webrtc/p2p/") in address
+                for address in webrtc_addresses
+            )
+        )
         if (
             item.get("status") != "PASS"
             or item.get("relayServiceSupported") is not True
             or item.get("relayReservationEstablished") is not True
+            or not webrtc_path_proven
             or item.get("actualPeerId") != peer_id
             or not isinstance(peer_id, str)
             or not isinstance(multiaddr, str)
@@ -52,6 +67,7 @@ def build_manifest(
             "verificationStatus": "VERIFIED",
             "relayServiceSupported": True,
             "relayReservationEstablished": True,
+            "webrtcRelayAddressAvailable": True,
             "source": item.get("source") or "public-dht-discovery-authenticated-peer",
         })
     if not candidates:
