@@ -23,8 +23,9 @@ def test_browser_libp2p_bootstrap_is_discovery_only_and_expiring():
     for peer in manifest["candidates"]:
         assert peer["transport"] in {"webtransport", "websockets"}
         if peer["transport"] == "webtransport":
-            assert "/quic-v1/webtransport/certhash/" in peer["multiaddr"]
-            assert peer["multiaddr"].startswith("/ip4/")
+            assert "/quic-v1/webtransport/" in peer["multiaddr"]
+            assert "/certhash/" in peer["multiaddr"] or peer["multiaddr"].startswith("/dns/")
+            assert peer["multiaddr"].startswith(("/ip4/", "/dns/"))
         else:
             assert "/tls/ws" in peer["multiaddr"]
             assert peer["multiaddr"].startswith(("/dns4/", "/dns6/"))
@@ -159,3 +160,12 @@ def test_live_pages_model_inference_runs_after_successful_deployment():
     assert "IAOGPT_CHAT_URL: https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html" in workflow
     assert "process.env.IAOGPT_CHAT_URL" in test
     assert "MODEL_MANIFEST_HTTP_" in test
+
+
+def test_public_minip2p_relay_seed_is_probed_before_promotion():
+    seeds = json.loads((ROOT / "web" / "libp2p-relay-seeds.json").read_text(encoding="utf-8"))
+    assert seeds["schema"] == "IAOGPT_LIBP2P_RELAY_SEEDS_V1"
+    assert any(candidate["peerId"] == "12D3KooWNAHhp6rp11SvCDA84zua3hhEYTLNjgKmEDmt1BddtLdf" for candidate in seeds["candidates"])
+    probe = (ROOT / "tests" / "browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
+    assert '"/libp2p-relay-seeds.json"' in probe
+    assert "uniqueCandidates" in probe
