@@ -11,6 +11,8 @@
   const MAX_MESSAGE_BYTES = 64 * 1024;
   const MAX_SYNC_MESSAGES = 200;
   const MAX_SYNC_BATCH_BYTES = 48 * 1024;
+  const MAX_BINARY_CHUNK_BYTES = 48 * 1024;
+  const BINARY_HEADER_BYTES = 20;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
 
@@ -20,7 +22,7 @@
   const digest = async bytes => bytesToB64(await crypto.subtle.digest("SHA-256", bytes));
 
   class HostlessFederation {
-    constructor({ signalingUrls = [], roomId, nostrRelays, iceServers = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.sipgate.net:3478"] }], onMessage = () => {}, onStatus = () => {}, consentRecord = null, enableNostrDiscovery = true }) {
+    constructor({ signalingUrls = [], roomId, nostrRelays, iceServers = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.sipgate.net:3478"] }], onMessage = () => {}, onBinaryMessage = () => {}, onStatus = () => {}, consentRecord = null, enableNostrDiscovery = true }) {
       if (!Array.isArray(signalingUrls) || signalingUrls.some(url => !/^wss:\/\//.test(url))) throw new Error("INVALID_SIGNALING_URLS");
       if (signalingUrls.length && (!roomId || typeof roomId !== "string")) throw new Error("ROOM_ID_REQUIRED");
       if (!Array.isArray(iceServers)) throw new Error("INVALID_ICE_SERVERS");
@@ -31,6 +33,7 @@
       this.enableNostrDiscovery = enableNostrDiscovery === true;
       this.nostrSignaling = null;
       this.onMessage = onMessage;
+      this.onBinaryMessage = onBinaryMessage;
       this.onStatus = onStatus;
       this.sockets = [];
       this.peers = new Map();
@@ -400,7 +403,11 @@
         await this.retransmit(channel);
         await this.syncReceived(channel);
       };
-      channel.onmessage = event => this.receive(peerId, channel, event.data).catch(() => {});
+      channel.binaryType = "arraybuffer";
+      channel.onmessage = event => {
+        if (typeof event.data === "string") this.receive(peerId, channel, event.data).catch(() => {});
+        else this.receiveBinary(peerId, channel, event.data).catch(() => {});
+      };
       channel.onclose = () => {
         this.lastSyncRequests.delete(peerId);
         this.onStatus({ state: "PEER_DISCONNECTED", peerId, queued: true });
@@ -410,6 +417,56 @@
 
     async sign(body) {
       return bytesToB64(await crypto.subtle.sign("Ed25519", this.identity.privateKey, encoder.encode(canonical(body))));
+    }
+
+    async receiveBinary(peerId, channel, raw) {
+      if (!this.authenticatedPeers.has(peerId)) return;
+      let buffer = null;
+      if (raw instanceof ArrayBuffer) buffer = raw;
+      else if (typeof Blob !== "undefined" && raw instanceof Blob) buffer = await raw.arrayBuffer();
+      if (!buffer) return;
+      const bytes = new Uint8Array(buffer);
+      if (bytes.length < BINARY_HEADER_BYTES || bytes.length > BINARY_HEADER_BYTES + MAX_BINARY_CHUNK_BYTES) {
+        throw new Error("P2P_BINARY_FRAME_SIZE_INVALID");
+      }
+      const requestId = Array.from(bytes.subarray(0, 16), byte => byte.toString(16).padStart(2, "0")).join("");
+      const index = new DataView(buffer).getUint32(16, false);
+      this.onBinaryMessage({ peerId, requestId, index, chunk: bytes.slice(BINARY_HEADER_BYTES) });
+    }
+
+    async sendBinary(peerId, requestId, index, chunk) {
+      if (!this.authenticatedPeers.has(peerId)) throw new Error("PEER_HANDSHAKE_REQUIRED");
+      if (!/^[0-9a-f]{32}$/.test(requestId || "") ||
+          !Number.isSafeInteger(index) || index < 0 || index > 0xffffffff ||
+          !(chunk instanceof Uint8Array) || chunk.length < 1 || chunk.length > MAX_BINARY_CHUNK_BYTES) {
+        throw new Error("P2P_BINARY_FRAME_INVALID");
+      }
+      const pc = this.peers.get(peerId);
+      const channel = pc?._iaoChannel;
+      if (!channel || channel.readyState !== "open") throw new Error("P2P_BINARY_CHANNEL_UNAVAILABLE");
+      const frame = new Uint8Array(BINARY_HEADER_BYTES + chunk.length);
+      for (let offset = 0; offset < 16; offset++) frame[offset] = parseInt(requestId.slice(offset * 2, offset * 2 + 2), 16);
+      new DataView(frame.buffer).setUint32(16, index, false);
+      frame.set(chunk, BINARY_HEADER_BYTES);
+      while (channel.bufferedAmount > 1024 * 1024) {
+        await new Promise(resolve => {
+          let settled = false;
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            channel.removeEventListener("bufferedamountlow", done);
+            resolve();
+          };
+          channel.bufferedAmountLowThreshold = 256 * 1024;
+          channel.addEventListener("bufferedamountlow", done, { once: true });
+          const timer = setTimeout(done, 5000);
+          if (channel.bufferedAmount <= 256 * 1024) done();
+        });
+        if (channel.readyState !== "open") throw new Error("P2P_BINARY_CHANNEL_CLOSED");
+      }
+      channel.send(frame.buffer);
+      return true;
     }
 
     async receive(peerId, channel, raw) {
