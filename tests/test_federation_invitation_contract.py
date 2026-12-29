@@ -101,7 +101,8 @@ def test_new_chat_starts_federation_and_first_send_remains_a_fallback():
     assert 'SIGNED_FEDERATION_CONSENT_INVALID' in transport
     assert 'LOCAL_FEDERATION_CONSENT_INVALID' in transport
     assert 'status: "BASIC_PEER_AUTHENTICATED_PENDING_REPLICATION"' in CHAT_JS
-    assert 'authenticatedPeers: [...peers.filter(peer => peer.peerId !== event.peerId), proof]' in CHAT_JS
+    assert 'authenticatedPeers: [...peers.filter(peer => peer.peerId !== event.peerId), {' in CHAT_JS
+    assert "replicated: false, replicationStatus" in CHAT_JS
     assert 'localHandshake: event.localHandshake' in CHAT_JS
     assert 'federationEvidenceQueue = federationEvidenceQueue.then(async () => {' in CHAT_JS
     assert 'FEDERATION_IDENTITY_KEYPAIR_INVALID' in transport
