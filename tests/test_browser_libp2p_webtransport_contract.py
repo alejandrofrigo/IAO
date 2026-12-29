@@ -260,7 +260,7 @@ def test_browser_libp2p_runtime_listens_for_webrtc_over_circuit_relay_and_enable
     probe = (ROOT / "web" / "libp2p-browser-probe.js").read_text(encoding="utf-8")
     assert 'listen: ["/p2p-circuit"]' in entry
     assert 'dcutr: dcutr()' in entry
-    assert "LIBP2P_WEBRTC_LISTENER_UNAVAILABLE" in probe
+    assert "/p2p-circuit/webrtc/p2p/" in probe
     assert 'relayBase + "/p2p-circuit/webrtc/p2p/"' in hostless
 
 
