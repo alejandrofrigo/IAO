@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import os from "node:os";
 import { chromium } from "playwright";
 
 const root = path.resolve("web");
@@ -45,8 +46,12 @@ if (!chatUrl) {
   }
   origin = parsed.origin;
 }
-const browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
-const context = await browser.newContext({ serviceWorkers: "block" });
+const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "iaogpt-model-inference-"));
+const context = await chromium.launchPersistentContext(profileDir, {
+  headless: true,
+  args: ["--no-sandbox", "--disable-dev-shm-usage"],
+  serviceWorkers: "block"
+});
 const page = await context.newPage();
 const modelResponses = [];
 const pageErrors = [];
@@ -211,6 +216,6 @@ try {
   writeReport();  console.log(JSON.stringify(report));
 } finally {
   await context.close();
-  await browser.close();
+  fs.rmSync(profileDir, { recursive: true, force: true });
   if (server?.listening) await new Promise(resolve => server.close(resolve));
 }
