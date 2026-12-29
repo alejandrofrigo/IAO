@@ -31,8 +31,10 @@ relay, and other capabilities remain separate scoped grants.
 - Persistent Iroh endpoint identity stored outside the repository.
 - Existing IAOGPT signed hello, challenge, and capability-manifest format.
 - Bilateral BASIC consent offers/acceptances and signed application messages.
-- Existing local sovereign admission ledger, with Iroh EndpointIds as transport
-  peer IDs and IAOGPT Ed25519 node identities bound inside signed envelopes.
+- Existing local sovereign admission ledger, keyed by the canonical IAOGPT
+  Ed25519-derived node_id so one device does not become multiple members merely
+  because it uses both libp2p and Iroh. The Iroh EndpointId is separately bound
+  to the authenticated QUIC connection by the signed hello.
 - The existing federation registry, with transport id `iroh`.
 
 The official Python binding exposes Iroh 1.0 endpoints and QUIC streams. The
