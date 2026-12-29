@@ -43,11 +43,13 @@ The separate `.github/workflows/browser-global-nostr-discovery.yml` matrix runs 
 
 ## Remote replica adapter contract
 
-`web/hostless-replica-http-adapter.js` adds an opt-in HTTPS client adapter. The FastAPI replica routes are disabled by default; an independently operated node must explicitly set `IAO_REPLICA_NODE_ENABLED=true` and provide a persistent `IAO_REPLICA_STATE_DIR`. It refuses non-HTTPS endpoints, omits browser credentials, rejects redirects, and exposes:
+`omega/replica_node.py` now provides a self-hostable FastAPI replica peer. It creates and retains an Ed25519 identity in `IAO_REPLICA_STATE_DIR`, accepts bounded `sha256:<hex>` blocks, enforces a configured storage quota and retention lease, writes block and lease files atomically with file and directory `fsync`, and signs `IAOGPT_REPLICA_RECEIPT_V1` receipts only after durable write completion. Start it with `python -m omega.replica_node`; set `IAO_REPLICA_STATE_DIR`, `IAO_REPLICA_MAX_TOTAL_BYTES`, and, for direct TLS, `IAO_REPLICA_TLS_CERT` / `IAO_REPLICA_TLS_KEY`. It exposes `/v1/replica/identity`, `/v1/replica/blocks`, and `/v1/replica/blocks/{cid}`. This is a deployable peer implementation, not proof that a second operator has deployed or retained a node.
+
+`web/hostless-replica-http-adapter.js` verifies the block's SHA-256 CID and the remote Ed25519 receipt signature, public-key-to-PeerID binding, durable flag and requested retention lease before treating a write as acknowledged. The adapter and node use the same `sha256:<hex>` block identifier and canonical JSON receipt body. The adapter is an opt-in HTTPS client. The FastAPI replica routes are disabled by default; an independently operated node must explicitly set `IAO_REPLICA_NODE_ENABLED=true` and provide a persistent `IAO_REPLICA_STATE_DIR`. It refuses non-HTTPS endpoints, omits browser credentials, rejects redirects, and exposes:
 - `POST /v1/replica/blocks` with the signed block, requested retention lease, and durability flag.
 - `GET /v1/replica/blocks/{cid}` for readback after local loss.
 
-The remote peer must return a receipt signed by the Ed25519 key matching the configured PeerID. The store independently checks the receipt signature, CID, PeerID and retention claim; rehydration rechecks the block CID and author signature. This client adapter is not a remote peer server: no public endpoint, independent storage node, persistent retention guarantee, or readback receipt has been provisioned or proven. Treat adapter integration as pending until an independently operated peer implements this contract and a cross-process store/fetch/restart test succeeds.
+The remote peer must return a receipt signed by the Ed25519 key matching the configured PeerID. The browser verifies receipt signature, CID, PeerID and retention claim; readback verifies the block's content hash. The included Python peer implements the server side, but no public endpoint or second independently operated node has yet been deployed. Treat global durable replication as unproven until two separate installations exchange, read back and recover the same block after one node restarts.
 
 ## Replication and rehydration
 
