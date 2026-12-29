@@ -28,6 +28,7 @@ WEB_FEDERATION = ROOT / "web/hostless-federation.js"
 API_MAIN = ROOT / "apps/api/main.py"
 PAGES_WORKFLOW = ROOT / ".github/workflows/pages.yml"
 CHAT_CONTRACT_WORKFLOW = ROOT / ".github/workflows/chat-web-availability.yml"
+EPHEMERAL_CI_WORKFLOW = ROOT / ".github/workflows/ephemeral-runtime-qualification.yml"
 PYPROJECT = ROOT / "pyproject.toml"
 BASE_REQUIREMENTS = ROOT / "requirements.txt"
 TERMUX_REQUIREMENTS = ROOT / "requirements-termux.txt"
@@ -42,6 +43,8 @@ REMOVED_CENTRAL_PATHS = (
     "docs/PERSISTENT_ONION_DEPLOYMENT.md",
     "docs/PERSISTENT_WORKER_DEPLOYMENT.md",
     "docs/operations/persistent-worker-deployment.md",
+    ".github/workflows/iaogpt-github-node.yml",
+    "docs/GITHUB_EXECUTION_NODE.md",
     "docs/operations/independent-peer-runtime.md",
     "tests/test_deploy_persistent_onion.py",
     "tools/deploy_persistent_onion.py",
@@ -247,6 +250,14 @@ def main() -> int:
         for marker in ('"federation-pinned-https"', '"federation-libp2p"', "CENTRAL_MODEL_PROVIDER_FORBIDDEN"):
             if marker not in router_source:
                 errors.append(f"PEER_ONLY_MODEL_ROUTING_INVARIANT_MISSING:{marker}")
+    if not EPHEMERAL_CI_WORKFLOW.is_file():
+        errors.append("EPHEMERAL_RUNTIME_CI_WORKFLOW_MISSING")
+    else:
+        ephemeral_source = EPHEMERAL_CI_WORKFLOW.read_text(encoding="utf-8")
+        if "repository_dispatch" in ephemeral_source or "schedule:" in ephemeral_source:
+            errors.append("GITHUB_ACTIONS_MUST_NOT_BE_A_SCHEDULED_OR_REMOTE_RUNTIME_NODE")
+        if "Ephemeral CI build and runtime qualification" not in ephemeral_source:
+            errors.append("GITHUB_ACTIONS_WORKFLOW_MUST_BE_EXPLICITLY_CI_ONLY")
     for path in (PAGES_WORKFLOW, CHAT_CONTRACT_WORKFLOW):
         if not path.is_file():
             errors.append(f"STATIC_CLIENT_WORKFLOW_MISSING:{path.relative_to(ROOT)}")
