@@ -483,10 +483,10 @@ class IrohPeerTransportAdapter(_SignedAdapter):
 
 
 class IrohPeerListener:
-    """Inbound Iroh endpoint serving signed IAOGPT hello/manifest exchanges.
+    """Inbound Iroh endpoint for signed negotiation, BASIC admission and messages.
 
-    This listener authenticates transport identity and negotiates capabilities.
-    It deliberately does not admit members or grant application capabilities.
+    Membership is recorded only after bilateral signed offers/acceptances. The
+    default policy grants only the BASIC federation.message capability.
     """
 
     def __init__(
