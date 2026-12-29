@@ -38,7 +38,9 @@ from omega.release_distribution import (  # noqa: E402
 )
 from omega.mirror_receipts import MirrorReceiptGossipBus, MirrorReceiptValidator  # noqa: E402
 from omega.federation_autoprogrammer import build_admission_autoprogramming_plan  # noqa: E402
-from omega.federation_mesh_contract import symmetric_mesh_contract  # noqa: E402
+from omega.federation_mesh_contract import (  # noqa: E402
+    symmetric_mesh_contract, overlay_dial_budget,
+)
 from omega.federation_growth_controller import FederationGrowthController  # noqa: E402
 from omega.remote_task_executor import RemoteTaskExecutor  # noqa: E402
 from omega.peer_protocol_bridge_runtime import PeerProtocolBridgeRuntime  # noqa: E402
@@ -612,6 +614,17 @@ async def _run():
         # were verified in a prior cycle. This local registry is not a relay,
         # coordinator, or shared authority; each node owns its own copy.
         connected_peer_ids = set()
+
+        def _overlay_dial_slots() -> int:
+            """Fail closed if this peer cannot inspect its current connection degree."""
+            try:
+                budget = overlay_dial_budget(
+                    host.get_network().connections, peer_capacity=peer_capacity(),
+                )
+                return int(budget["available_dial_slots"])
+            except Exception:
+                return 0
+
         mdns_queue = queue.SimpleQueue()
         mdns = None
         mdns_peer_discovery = None
@@ -670,7 +683,7 @@ async def _run():
                 except queue.Empty:
                     break
                 peer_id = str(discovered_info.peer_id)
-                if peer_id == str(host.get_id()) or peer_id in mdns_attempted_peer_ids:
+                if peer_id == str(host.get_id()) or peer_id in mdns_attempted_peer_ids or peer_id in connected_peer_ids:
                     continue
                 mdns_discovered_candidates += 1
                 local_addrs = [
@@ -678,6 +691,8 @@ async def _run():
                     if is_local_mdns_multiaddr(str(address))
                 ]
                 if not local_addrs:
+                    continue
+                if _overlay_dial_slots() <= 0:
                     continue
                 mdns_attempted_peer_ids.add(peer_id)
                 try:
@@ -694,11 +709,15 @@ async def _run():
 
         await _connect_mdns_candidates()
         for record in persisted_independent_peers:
+            if _overlay_dial_slots() <= 0:
+                break
             for address in record["multiaddrs"]:
                 if not is_public_dialable_multiaddr(
                     address, expected_peer_id=record["peer_id"],
                 ):
                     continue
+                if _overlay_dial_slots() <= 0:
+                    break
                 try:
                     info = info_from_p2p_addr(Multiaddr(address))
                     host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
@@ -712,6 +731,8 @@ async def _run():
         # Unverified DHT observations remain useful discovery candidates, but
         # they never suppress first-contact discovery or count as independent.
         for record in persisted_peers:
+            if _overlay_dial_slots() <= 0:
+                break
             if record["peer_id"] in connected_peer_ids:
                 continue
             for address in record["multiaddrs"]:
@@ -719,6 +740,8 @@ async def _run():
                     address, expected_peer_id=record["peer_id"],
                 ):
                     continue
+                if _overlay_dial_slots() <= 0:
+                    break
                 try:
                     info = info_from_p2p_addr(Multiaddr(address))
                     host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
@@ -737,6 +760,8 @@ async def _run():
         bootstrap_attempted = bool(fallback_addresses)
         if fallback_addresses:
             for address in fallback_addresses:
+                if _overlay_dial_slots() <= 0:
+                    break
                 try:
                     info = info_from_p2p_addr(Multiaddr(address))
                     host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
@@ -1093,6 +1118,12 @@ async def _run():
                 # bounded slice of public peers on every cycle, even when this
                 # node has not enabled federation admission. A successful dial
                 # is never treated as identity verification or membership.
+                topology_budget = overlay_dial_budget(
+                    host.get_network().connections, peer_capacity=peer_budget,
+                )
+                transport_dial_limit = min(
+                    handshake_budget, int(topology_budget["available_dial_slots"]),
+                )
                 transport_connection_cycle = await connect_discovered_peers(
                     host,
                     dial_records,
@@ -1104,7 +1135,7 @@ async def _run():
                     ) or is_public_dialable_multiaddr(
                         address, expected_peer_id=expected_peer_id,
                     ),
-                    limit=handshake_budget,
+                    limit=transport_dial_limit,
                     cursor=discovery_connect_cursor,
                     timeout=8,
                     local_peer_id=str(host.get_id()),
@@ -2464,6 +2495,12 @@ async def _run():
                         "connected_peer_ids": transport_connection_cycle["peer_ids"],
                         "next_discovery_cursor": discovery_connect_cursor,
                         "transport_connection_is_not_federation_admission": True,
+                        "topology_policy": {
+                            **topology_budget,
+                            "dial_limit_this_cycle": transport_dial_limit,
+                            "global_vertex_disjoint_routes_verified": False,
+                            "independent_operator_proof_required": True,
+                        },
                     },
                     "admission_autoprogramming": admission_autoprogramming_plan,
                     "pre_admission_compatibility": {
