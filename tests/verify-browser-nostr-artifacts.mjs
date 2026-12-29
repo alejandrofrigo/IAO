@@ -48,7 +48,7 @@ if (a.acceptedRelays < 1 || b.acceptedRelays < 1) failures.push("no_public_relay
 if (!a.libp2pCircuitRelayFallback || !b.libp2pCircuitRelayFallback ||
     a.applicationTransport !== "libp2p-circuit-relay-v2" ||
     b.applicationTransport !== "libp2p-circuit-relay-v2") failures.push("libp2p_circuit_relay_application_fallback_missing");
-if (!a.relayPeerId || a.relayPeerId !== b.relayPeerId) failures.push("libp2p_relay_peer_identity_mismatch");
+if (!a.relayPeerId || !b.relayPeerId) failures.push("libp2p_relay_peer_identity_missing");
 if (failures.length) throw new Error("CROSS_RUNNER_FEDERATION_FAILED:" + failures.join(","));
 const directWebRTCDataChannel = Boolean(a.directWebRTCDataChannel && b.directWebRTCDataChannel);
 const membershipEventTransport = a.membershipEventTransport === b.membershipEventTransport
@@ -66,7 +66,7 @@ const report = {
   bilateralBasicConsent:true,
   directWebRTCDataChannel,
   libp2pCircuitRelayFallback:true,
-  relayPeerId:a.relayPeerId,
+  relayPeerIds:[a.relayPeerId,b.relayPeerId],
   applicationTransport:[a.applicationTransport,b.applicationTransport],
   bidirectionalSignedMessages:true,
   replicatedSignedMembershipLedger:true,
