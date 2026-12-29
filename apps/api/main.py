@@ -154,7 +154,7 @@ def _ensure_federation(service):
     with _federation_lock:
         if _federation_node is not None:
             return _federation_node
-        state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+        state_dir = Path(os.environ.get("IAO_STATE_DIR", str(Path.home() / ".iao" / "state"))).expanduser()
         from omega.federation import Node
         from omega.federation_identity import load_or_create_key
         from omega.federation_ledger import FederationLedger
@@ -287,7 +287,7 @@ def _ensure_autonomous_kernel(service):
     with _autonomous_kernel_lock:
         if _autonomous_kernel is not None:
             return _autonomous_kernel
-        state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+        state_dir = Path(os.environ.get("IAO_STATE_DIR", str(Path.home() / ".iao" / "state"))).expanduser()
         try:
             from omega.autonomous_kernel import start_autonomous_kernel
             kernel, recovered, state_path = start_autonomous_kernel(
@@ -318,7 +318,7 @@ def _get_service():
         with _service_lock:
             if _service is None:
                 production = os.environ.get("APP_ENV", "development") == "production"
-                state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+                state_dir = Path(os.environ.get("IAO_STATE_DIR", str(Path.home() / ".iao" / "state"))).expanduser()
                 from omega.runtime_secrets import ensure_runtime_secrets
                 ensure_runtime_secrets(state_dir)
                 token_key = (
@@ -794,7 +794,7 @@ def federation_inventory(request: Request):
         if not principal.subject.startswith("operator:"):
             return _federation_json(403, {"error": "OPERATOR_SESSION_REQUIRED"})
         from omega.external_network import build_network
-        state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+        state_dir = Path(os.environ.get("IAO_STATE_DIR", str(Path.home() / ".iao" / "state"))).expanduser()
         snapshot = build_network(state_dir / "external-network").inventory_snapshot()
         # A discovered candidate becomes verified in this view only when the
         # federation node has a persisted, non-revoked Ed25519 enrollment.
@@ -831,7 +831,7 @@ def federation_inventory(request: Request):
 
 def _gpt_participation_bridge():
     from omega.gpt_participation import GPTParticipationBridge
-    state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+    state_dir = Path(os.environ.get("IAO_STATE_DIR", str(Path.home() / ".iao" / "state"))).expanduser()
     return GPTParticipationBridge(state_dir / "gpt-participation.sqlite3")
 
 
@@ -1382,7 +1382,7 @@ def ready():
 
     from omega.production_readiness import persistent_mount_status, worker_status
 
-    state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+    state_dir = Path(os.environ.get("IAO_STATE_DIR", str(Path.home() / ".iao" / "state"))).expanduser()
     checks = payload.get("checks", {}) if isinstance(payload, dict) else {}
     legacy = checks.get("audit_legacy", {})
     storage = persistent_mount_status(state_dir)
