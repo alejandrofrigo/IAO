@@ -498,11 +498,11 @@ mod tests {
 
         let (replicated_entry, replicated_bytes) = timeout(Duration::from_secs(20), async {
             loop {
-                if let Some(entry) = replica.get_exact(author, key, false).await? {
-                    if node_b.blobs.has(entry.content_hash()).await? {
-                        let bytes = node_b.blobs.get_bytes(entry.content_hash()).await?;
-                        return Ok::<_, Box<dyn std::error::Error>>((entry, bytes));
-                    }
+                if let Some(entry) = replica.get_exact(author, key, false).await?
+                    && node_b.blobs.has(entry.content_hash()).await?
+                {
+                    let bytes = node_b.blobs.get_bytes(entry.content_hash()).await?;
+                    return Ok::<_, Box<dyn std::error::Error>>((entry, bytes));
                 }
                 sleep(Duration::from_millis(50)).await;
             }
