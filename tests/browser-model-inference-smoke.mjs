@@ -81,9 +81,17 @@ try {
 
   await page.locator("#prompt").fill("Responde únicamente con la palabra HOLA.");
   await page.locator("#send").click();
-  await page.waitForFunction(() => document.querySelector("#messages .assistant")?.textContent?.trim().length > 0, undefined, { timeout: 300000 });
+  await page.waitForFunction(() => {
+    const messages = document.querySelector("#messages");
+    return messages?.querySelector(".assistant")?.textContent?.trim().length > 0 ||
+      messages?.querySelector(".notice")?.textContent?.trim().length > 0;
+  }, undefined, { timeout: 300000 });
 
-  const answer = (await page.locator("#messages .assistant").last().innerText()).trim();
+  const assistantMessage = page.locator("#messages .assistant").last();
+  if (await assistantMessage.count() === 0) {
+    throw new Error("REAL_MODEL_INFERENCE_FAILED:" + await page.locator("#messages").innerText());
+  }
+  const answer = (await assistantMessage.innerText()).trim();
   assert.ok(answer.length > 0, "El modelo local debe producir una respuesta real.");
   assert.match(answer, /hola/i, "El modelo debe responder al prompt de prueba.");
   assert.ok(modelResponses.some(item => item.status === 200), "El artefacto ONNX debe descargarse desde su origen fijado.");
