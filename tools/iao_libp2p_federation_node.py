@@ -585,7 +585,8 @@ async def _run():
             iroh_listener_status = {
                 "enabled": True,
                 "state": "LISTENING",
-                "endpoint_id": iroh_listener.peer_id,
+                "node_id": iroh_listener.peer_id,
+                "endpoint_id": iroh_listener.endpoint_id,
                 "endpoint_ticket": iroh_ticket,
                 "relay_mode": "EXPLICIT_MULTI_RELAY" if iroh_listener.relay_urls else "DIRECT_ONLY",
                 "relay_count": len(iroh_listener.relay_urls),
@@ -2054,6 +2055,21 @@ async def _run():
                     native_endpoint_config_error = (
                         f"{type(endpoint_error).__name__}:{endpoint_error}"
                     )[:160]
+                if iroh_listener is not None and iroh_listener.ticket:
+                    try:
+                        native_endpoints = validate_native_endpoints(
+                            native_endpoints + [{
+                                "transport": "iroh",
+                                "address": iroh_listener.ticket,
+                            }]
+                        )
+                        iroh_listener_status["signed_record_created"] = True
+                        iroh_listener_status["discovery_method"] = "SIGNED_DHT_RECORD_AND_GOSSIPSUB"
+                    except (ValueError, TypeError) as iroh_record_error:
+                        iroh_listener_status["signed_record_created"] = False
+                        iroh_listener_status["record_error"] = (
+                            f"{type(iroh_record_error).__name__}:{iroh_record_error}"
+                        )[:160]
                 record_key = "/iao/peer/" + sovereign_identity(app_key)[0]
                 existing_record = record_store.get(record_key)
                 refresh_record = True
@@ -2095,12 +2111,21 @@ async def _run():
                     "advertisement_error": onion_address_error,
                 }
                 republished_this_cycle = 0
+                iroh_record_key = (
+                    record_key if iroh_listener is not None
+                    and any(item.get("transport") == "iroh" for item in native_endpoints)
+                    else None
+                )
+                if refresh_record and iroh_record_key is not None:
+                    iroh_listener_status["discovery_published"] = False
                 for stored in record_store.pending_republication(limit=32):
                     try:
                         validate_iao_peer_record(stored["key"], stored["value"])
                         await dht.put_value(stored["key"], stored["value"])
                         record_store.mark_published(stored["key"])
                         republished_this_cycle += 1
+                        if iroh_record_key is not None and stored["key"] == iroh_record_key:
+                            iroh_listener_status["discovery_published"] = True
                     except Exception:
                         continue
                 signed_onion_records_gossiped = 0
@@ -2132,6 +2157,12 @@ async def _run():
                             signed_peer_records_gossiped = (
                                 await gossip_bus.publish_signed_peer_records(signed_record_batch)
                             )
+                            if (
+                                iroh_record_key is not None
+                                and signed_peer_records_gossiped > 0
+                                and any(item.get("key") == iroh_record_key for item in signed_record_batch)
+                            ):
+                                iroh_listener_status["discovery_published"] = True
                             signed_record_gossip_cursor = (
                                 start + max(1, signed_peer_records_gossiped)
                             ) % len(signed_records)
