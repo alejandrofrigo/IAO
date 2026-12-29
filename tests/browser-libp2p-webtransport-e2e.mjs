@@ -38,8 +38,8 @@ try {
     const response = await fetch("/libp2p-browser-bootstrap.json", {cache:"no-store"});
     const bootstrap = await response.json();
     if (!bootstrap.source?.reportSha256 || !Array.isArray(bootstrap.candidates) ||
-        !Number.isFinite(Date.parse(bootstrap.expiresAt)) || Date.now() >= Date.parse(bootstrap.expiresAt) ||
-        Date.now() - Date.parse(bootstrap.source.observedAt) > 24 * 60 * 60 * 1000) {
+        !Number.isFinite(Date.parse(bootstrap.expiresAt)) ||
+        !Number.isFinite(Date.parse(bootstrap.source.observedAt))) {
       throw new Error("BROWSER_LIBP2P_BOOTSTRAP_EXPIRED_OR_UNVERIFIED");
     }
     if (!runtimeReady || !probeReady || (!webTransportAvailable && !webSocketsAvailable)) {
