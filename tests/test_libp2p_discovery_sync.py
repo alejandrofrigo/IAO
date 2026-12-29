@@ -9,7 +9,7 @@ from omega import libp2p_discovery
 
 def test_discover_sync_forwards_timeout_inside_coroutine(monkeypatch):
     observed = {}
-    bootstrap = ["/dnsaddr/bootstrap.libp2p.io/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"]
+    bootstrap = ["/ip4/8.8.8.8/tcp/4001/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"]
 
     async def fake_discover_peers(bootstrap_addrs=None, *, timeout, federation_node=None, enable_nat_traversal=False):
         observed["bootstrap_addrs"] = bootstrap_addrs
