@@ -396,6 +396,21 @@ def main() -> int:
         errors.append("GITHUB_PAGES_CANONICAL_ORIGIN_FORBIDDEN")
     if (ROOT / "web/sitemap.xml").exists():
         errors.append("GITHUB_PAGES_SITEMAP_FORBIDDEN")
+    for web_path in (
+        ROOT / "web/iaogpt-gpt.html",
+        ROOT / "web/iaogpt-gpt.js",
+        ROOT / "web/hostless-federation.js",
+        ROOT / "web/iao-sw.js",
+        ROOT / "web/index.html",
+    ):
+        if not web_path.is_file():
+            errors.append(f"PEER_HOSTED_WEB_ASSET_MISSING:{web_path.name}")
+            continue
+        web_source = web_path.read_text(encoding="utf-8")
+        for marker in ("github.io", "vercel.app", "onrender.com", "pages.dev",
+                       "workers.dev", "netlify.app", "herokuapp.com", "fly.dev"):
+            if marker in web_source:
+                errors.append(f"CENTRAL_HOSTED_WEB_ORIGIN_FORBIDDEN:{web_path.name}:{marker}")
     pages_workflow = (workflow_dir / "pages.yml").read_text(encoding="utf-8")
     for marker in ("actions/deploy-pages", "actions/upload-pages-artifact", "pages: write", "id-token: write"):
         if marker in pages_workflow:
