@@ -672,7 +672,6 @@ async def _run():
                 peer_id = str(discovered_info.peer_id)
                 if peer_id == str(host.get_id()) or peer_id in mdns_attempted_peer_ids:
                     continue
-                mdns_attempted_peer_ids.add(peer_id)
                 mdns_discovered_candidates += 1
                 local_addrs = [
                     address for address in discovered_info.addrs
@@ -680,6 +679,7 @@ async def _run():
                 ]
                 if not local_addrs:
                     continue
+                mdns_attempted_peer_ids.add(peer_id)
                 try:
                     peer_info = PeerInfo(
                         peer_id=discovered_info.peer_id,
