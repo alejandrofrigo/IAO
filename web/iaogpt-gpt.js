@@ -164,27 +164,35 @@ function queueFederationEvidence(event, transport) {
         body, signature, publicKey: membershipEvent.publicKey
       }))));
       const sendResult = await transport?.send?.(JSON.stringify(membershipEvent));
-      const replicationStatus = sendResult?.delivered > 0 ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE";
+      const receipt = (sendResult?.receipts || []).find(item => item.peerId === event.peerId);
+      const peerStoreAcknowledged = receipt?.body?.membershipVerified === true &&
+        receipt.body.membershipEventHash === membershipEvent.eventHash &&
+        receipt.body.from === event.peerId;
+      const replicationStatus = peerStoreAcknowledged ? "PEER_STORE_ACKNOWLEDGED" :
+        sendResult?.delivered > 0 ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE";
       const storedMembershipEvent = {
         ...membershipEvent,
         chainVerified: true,
         messageId: sendResult?.id || null,
+        peerStoreAcknowledged,
         replicationStatus,
         replicated: false
       };
       await write("invitation-state", {
         ...existing,
-        status: "BASIC_PEER_AUTHENTICATED_PENDING_REPLICATION",
+        status: peerStoreAcknowledged ? "BASIC_PEER_AUTHENTICATED_PEER_STORE_ACKNOWLEDGED" : "BASIC_PEER_AUTHENTICATED_PENDING_REPLICATION",
         authenticatedPeers: [...peers.filter(peer => peer.peerId !== event.peerId), {
-          ...proof, replicated: false, replicationStatus
+          ...proof, peerStoreAcknowledged, replicated: false, replicationStatus
         }],
         membershipEvents: [...priorEvents, storedMembershipEvent].slice(-500),
         lastAuthenticatedAt: proof.authenticatedAt,
         lastMembershipEventAt: Date.now()
       });
-      federationStatus.textContent = sendResult?.delivered > 0
-        ? "Federación: handshake BASIC verificado; evento firmado enviado por canal directo, pendiente de acuse de réplica. No se declara persistencia remota."
-        : "Federación: handshake BASIC verificado; evento firmado en cola local. No se declara réplica ni membresía acreditada.";
+      federationStatus.textContent = peerStoreAcknowledged
+        ? "Federación: el peer confirmó con acuse firmado que verificó y guardó el evento BASIC en IndexedDB; no se acredita réplica durable externa."
+        : sendResult?.delivered > 0
+          ? "Federación: handshake BASIC verificado; evento firmado enviado, esperando confirmación de almacenamiento del peer."
+          : "Federación: handshake BASIC verificado; evento firmado en cola local.";
     } else if (event.state === "P2P_MESSAGE_ACKNOWLEDGED") {
       const existing = await read("invitation-state") || {};
       const membershipEvents = (Array.isArray(existing.membershipEvents) ? existing.membershipEvents : []).map(item => {
@@ -359,7 +367,7 @@ if(typeof window.IAOGPTP2PArtifactTransfer==="function"&&globalThis.caches?.open
   });
 }
 federation=instance;federationStatus.textContent=result.globalDiscoveryActive?"Federación: identidad activa ("+result.peerId.slice(0,12)+"); descubrimiento global activo mediante "+result.nostrRelayCount+" relays; mensajes por canal P2P cifrado.":"Federación: identidad activa ("+result.peerId.slice(0,12)+"); descubrimiento global no disponible; emparejamiento manual sigue habilitado.";return federation}catch(error){instance.close();federationStatus.textContent="Federación: transporte no iniciado ("+(error?.message||String(error))+").";throw error}})();try{return await federationStartPromise}finally{federationStartPromise=null}}
-async function sendFederatedMessage(content){if(!federation)return null;try{const result=await federation.send({schema:"IAOGPT_CHAT_MESSAGE_V1",conversationId:active,content,createdAt:Date.now()});federationStatus.textContent=result.state==="QUEUED_OFFLINE"?"Federación: mensaje firmado y guardado en cola local; esperando peer.":"Federación: mensaje firmado enviado; esperando acuse.";return result}catch(error){federationStatus.textContent="Federación: no se pudo encolar el mensaje ("+(error?.message||String(error))+").";return null}}
+async function sendFederatedMessage(content){if(!federation)return null;try{const result=await federation.send({schema:"IAOGPT_CHAT_MESSAGE_V1",conversationId:active,content,createdAt:Date.now()});federationStatus.textContent=result.state==="QUEUED_OFFLINE"?"Federación: mensaje firmado y guardado en cola local; esperando peer.":result.state==="SENT_ACKNOWLEDGED"?"Federación: el peer confirmó recepción y almacenamiento local del mensaje.":"Federación: mensaje firmado enviado; esperando acuse.";return result}catch(error){federationStatus.textContent="Federación: no se pudo encolar el mensaje ("+(error?.message||String(error))+").";return null}}
 function save(){if(!turns.length)return;let c=chats.find(x=>x.id===active);if(!c)c={id:active=id(),title:"Nueva conversación",messages:[]};c.messages=turns.slice();c.title=turns.find(x=>x.role==="user")?.content.slice(0,48)||"Nueva conversación";chats=[c,...chats.filter(x=>x.id!==c.id)].slice(0,50);try{localStorage.setItem(CHAT_KEY,JSON.stringify(chats))}catch{status.textContent="No se pudo guardar el historial en este navegador."}renderHistory()}
 function renderHistory(){historyEl.replaceChildren();if(!chats.length){const empty=document.createElement("p");empty.className="history-empty";empty.textContent="Tus conversaciones aparecerán aquí.";historyEl.append(empty);return}for(const c of chats){const b=document.createElement("button");b.type="button";b.textContent=c.title;b.className=c.id===active?"active":"";b.onclick=()=>{active=c.id;turns=c.messages.slice();renderMessages();renderHistory();closeMenu()};historyEl.append(b)}}
 function add(role,text){const e=document.createElement("div");e.className="message "+role;e.textContent=text;messagesEl.append(e);e.scrollIntoView({block:"end",behavior:"smooth"})}
