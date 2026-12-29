@@ -185,6 +185,8 @@ jobs:
               "web/iaogpt-gpt.js": (
                   "EXPLICIT_NEW_CHAT_ACTION",
                   "NEW_CHAT_CLICK",
+                  "PEER_IDENTITY_AUTHENTICATED",
+                  "PENDING_REPLICATION",
                   "federation.message",
                   "artifactTransfer.requestArtifact",
                   "cacheVerifiedArtifact",
