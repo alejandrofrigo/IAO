@@ -190,9 +190,16 @@ jobs:
                   "cacheVerifiedArtifact",
               ),
               "web/p2p-artifact-transfer.js": (
-                  "crypto.subtle.digest",
+                  "requestArtifact",
+                  "authenticatedPeers",
                   "sendBinary",
                   "sha256",
+              ),
+              "web/iao-model-integrity.mjs": (
+                  "sha256.create()",
+                  "hasher.update(chunk)",
+                  "hasher.digest()",
+                  "MODEL_ARTIFACT_SHA256_MISMATCH",
               ),
               "web/iaogpt-model-manifest.json": (
                   "revision",
