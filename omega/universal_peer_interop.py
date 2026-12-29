@@ -79,6 +79,11 @@ class PeerTransportRegistry:
         ]
         return tuple(sorted(matches, key=lambda item: (item.priority, item.transport_id)))
 
+    def adapter_for(self, transport_id: str) -> Any | None:
+        """Return one registered adapter without exposing registry internals."""
+        registration = self._adapters.get(transport_id)
+        return registration.adapter if registration is not None else None
+
     @property
     def transport_ids(self) -> tuple[str, ...]:
         return tuple(sorted(self._adapters))
