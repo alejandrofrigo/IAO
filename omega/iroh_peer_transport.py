@@ -494,12 +494,20 @@ class IrohPeerListener:
         identity_path: str | Path | None = None,
         relay_urls: list[str] | tuple[str, ...] | None = None,
         local_handshake_consent: bool = False,
+        ledger: Any | None = None,
+        capabilities: list[str] | None = None,
+        consent: bool = False,
+        basic_auto_admit: bool = False,
     ) -> None:
         self.signing_key = signing_key
         self.format_registry = format_registry
         self.identity_path = _identity_path(identity_path)
         self.relay_urls = _relay_urls(relay_urls)
         self.local_handshake_consent = local_handshake_consent is True
+        self.ledger = ledger
+        self.capabilities = list(capabilities or [])
+        self.consent = consent is True
+        self.basic_auto_admit = basic_auto_admit is True
         self.runner: _IrohAsyncioRunner | None = None
         self.endpoint: Any = None
         self.peer_id: str | None = None
@@ -547,10 +555,21 @@ class IrohPeerListener:
             _signed_manifest, _verify_signed_manifest,
             build_capability_manifest, negotiate_capabilities,
         )
-        from omega.libp2p_federation import _hello, _verify_document
+        from omega.libp2p_federation import _canonical, _hello, _verify_document
+        from omega.sovereign_libp2p_transport import (
+            MESSAGE_CAPABILITY, _assert_identity, _public_hex,
+            authorize_consent_offer,
+        )
+        from omega.sovereign_peer_cycle import (
+            create_consent_acceptance, create_consent_offer,
+            verify_bilateral_consent,
+        )
 
         remote_id = str(connection.remote_id())
+        local_peer = str(self.endpoint.id())
         remote_identity: dict[str, Any] | None = None
+        remote_offer: dict[str, Any] | None = None
+        own_offer: dict[str, Any] | None = None
         try:
             while not self._closed:
                 stream = await connection.accept_bi()
@@ -563,10 +582,14 @@ class IrohPeerListener:
                         request, expected_peer_id=remote_id, require_consent=False,
                     )
                     response = _hello(
-                        self.signing_key, str(self.endpoint.id()),
-                        ["interop.negotiate"], secrets.token_hex(32),
+                        self.signing_key, local_peer,
+                        ["interop.negotiate", MESSAGE_CAPABILITY],
+                        secrets.token_hex(32),
                         challenge=request["nonce"],
-                        consent=self.local_handshake_consent,
+                        consent=(
+                            self.local_handshake_consent
+                            or self.consent or self.basic_auto_admit
+                        ),
                     )
                 elif request.get("type") == "iaogpt.interop.manifest":
                     if remote_identity is None:
@@ -574,13 +597,13 @@ class IrohPeerListener:
                     remote_manifest = _verify_signed_manifest(
                         request, remote_identity["public_key"],
                         expected_sender=remote_id,
-                        expected_recipient=str(self.endpoint.id()),
+                        expected_recipient=local_peer,
                     )
                     local_manifest = build_capability_manifest(self.format_registry)
                     agreed = negotiate_capabilities(local_manifest, remote_manifest)
                     response = _signed_manifest(
                         self.signing_key,
-                        sender_peer_id=str(self.endpoint.id()),
+                        sender_peer_id=local_peer,
                         recipient_peer_id=remote_id,
                         manifest={
                             "schema": "IAOGPT_INTEROP_NEGOTIATION_V1",
@@ -589,10 +612,118 @@ class IrohPeerListener:
                             "agreed": agreed,
                         },
                     )
+                elif request.get("type") == "sovereign.admission.offer":
+                    if remote_identity is None:
+                        raise ValueError("IROH_SIGNED_HELLO_REQUIRED")
+                    if self.ledger is None or not (self.consent or self.basic_auto_admit):
+                        response = {
+                            "type": "error",
+                            "code": "SOVEREIGN_LOCAL_CONSENT_DISABLED",
+                        }
+                    else:
+                        remote_offer = request.get("offer")
+                        _assert_identity(remote_offer, remote_id, remote_identity["public_key"])
+                        if remote_offer.get("recipient_peer_id") != local_peer:
+                            raise ValueError("SOVEREIGN_OFFER_RECIPIENT_INVALID")
+                        admission_capabilities = self.capabilities if self.consent else []
+                        negotiated_remote = authorize_consent_offer(
+                            remote_offer,
+                            expected_recipient_peer_id=local_peer,
+                            local_capabilities=admission_capabilities,
+                        )
+                        acceptance = create_consent_acceptance(
+                            self.signing_key,
+                            remote_offer,
+                            responder_peer_id=local_peer,
+                            accepted_capabilities=negotiated_remote["accepted_capabilities"],
+                        )
+                        own_offer = create_consent_offer(
+                            self.signing_key,
+                            sender_peer_id=local_peer,
+                            recipient_peer_id=remote_id,
+                            capabilities=sorted(set([MESSAGE_CAPABILITY, *admission_capabilities])),
+                        )
+                        response = {
+                            "type": "sovereign.admission.response",
+                            "acceptance": acceptance,
+                            "offer": own_offer,
+                        }
+                elif request.get("type") == "sovereign.admission.acceptance":
+                    if (
+                        self.ledger is None or remote_identity is None
+                        or remote_offer is None or own_offer is None
+                    ):
+                        raise ValueError("SOVEREIGN_ADMISSION_STATE_MISSING")
+                    remote_acceptance = request.get("acceptance")
+                    _assert_identity(own_offer, local_peer, _public_hex(self.signing_key))
+                    if (
+                        not isinstance(remote_acceptance, dict)
+                        or remote_acceptance.get("responder_public_key") != remote_identity["public_key"]
+                    ):
+                        raise ValueError("SOVEREIGN_ACCEPTANCE_TRANSPORT_KEY_MISMATCH")
+                    verify_bilateral_consent(
+                        own_offer, remote_acceptance,
+                        initiator_peer_id=local_peer, responder_peer_id=remote_id,
+                    )
+                    acceptance = create_consent_acceptance(
+                        self.signing_key,
+                        remote_offer,
+                        responder_peer_id=local_peer,
+                        accepted_capabilities=authorize_consent_offer(
+                            remote_offer,
+                            expected_recipient_peer_id=local_peer,
+                            local_capabilities=self.capabilities if self.consent else [],
+                        )["accepted_capabilities"],
+                    )
+                    self.ledger.admit(
+                        own_offer, remote_acceptance,
+                        local_peer_id=local_peer, remote_peer_id=remote_id,
+                    )
+                    self.ledger.admit_remote_offer(
+                        remote_offer, acceptance,
+                        local_peer_id=local_peer, remote_peer_id=remote_id,
+                    )
+                    body = {
+                        "type": "sovereign.admission.receipt",
+                        "local_peer_id": local_peer,
+                        "remote_peer_id": remote_id,
+                        "status": "ADMITTED_SCOPED",
+                        "timestamp": int(time.time()),
+                        "nonce": secrets.token_hex(32),
+                    }
+                    response = {
+                        **body,
+                        "signature": self.signing_key.sign(
+                            b"IAOGPT_SOVEREIGN_ADMISSION_RECEIPT_V1\\x00" + _canonical(body)
+                        ).hex(),
+                    }
+                elif request.get("type") == "sovereign.application.message":
+                    if self.ledger is None:
+                        raise ValueError("SOVEREIGN_LEDGER_UNAVAILABLE")
+                    verified = self.ledger.verify_message(
+                        request.get("message"), local_peer_id=local_peer,
+                    )
+                    body = {
+                        "type": "sovereign.application.receipt",
+                        "message_id": verified["message_id"],
+                        "sender_peer_id": verified["sender_peer_id"],
+                        "recipient_peer_id": local_peer,
+                        "payload_sha256": verified["payload_sha256"],
+                        "received_at": int(time.time()),
+                        "nonce": secrets.token_hex(32),
+                    }
+                    response = {
+                        **body,
+                        "signature": self.signing_key.sign(
+                            b"IAOGPT_SOVEREIGN_MESSAGE_RECEIPT_V1\\x00" + _canonical(body)
+                        ).hex(),
+                    }
                 else:
                     raise ValueError("IROH_INTEROP_MESSAGE_TYPE_UNSUPPORTED")
                 await stream.send().write_all(_json_bytes(response))
                 await stream.send().finish()
+                if response.get("type") == "error":
+                    return
         except Exception:
             connection.close(1, b"iaogpt interop rejected")
 
