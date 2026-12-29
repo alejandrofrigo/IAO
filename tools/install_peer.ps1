@@ -33,6 +33,8 @@ if (-not (Test-Path -LiteralPath $Wheelhouse -PathType Container) -or -not (Get-
 if ($LASTEXITCODE -ne 0) { throw "Offline build tools are missing from the peer bundle." }
 & $VenvPython -m pip install --no-index --no-build-isolation --find-links $Wheelhouse "$Root[p2p]"
 if ($LASTEXITCODE -ne 0) { throw "Offline P2P dependency closure is incomplete; no network fallback was attempted." }
+& $VenvPython -m pip check
+if ($LASTEXITCODE -ne 0) { throw "Offline peer dependency verification failed." }
 Write-Host "Running local prerequisite checks; no membership is granted."
 & $VenvPython (Join-Path $Root "tools\iao_peer_runtime.py") --state-dir $StateDir --port $Port --websocket-port $WebSocketPort
 if ($LASTEXITCODE -ne 0) { throw "Local prerequisites failed; the peer was not started." }
