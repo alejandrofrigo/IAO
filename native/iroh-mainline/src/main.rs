@@ -275,10 +275,7 @@ async fn handle_request(
                     return error_response(endpoint_id, endpoint_addr, "REPLICA_OPEN_FAILED");
                 }
             };
-            match doc
-                .share(ShareMode::Read, AddrInfoOptions::Addresses)
-                .await
-            {
+            match doc.share(ShareMode::Read, AddrInfoOptions::Addresses).await {
                 Ok(ticket) => response(
                     "replica_read_ticket_created",
                     endpoint_id,
