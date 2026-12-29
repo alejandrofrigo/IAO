@@ -233,8 +233,6 @@ on:
       - "requirements.txt"
       - "requirements-termux.txt"
       - ".github/workflows/sovereign-invariant-guard.yml"
-  schedule:
-    - cron: "17 */6 * * *"
   workflow_dispatch:
 
 permissions:
