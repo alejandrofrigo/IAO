@@ -283,3 +283,26 @@ def test_browser_uses_unverified_relay_seeds_only_as_live_dial_candidates():
     assert 'verificationStatus:"UNVERIFIED_SEED"' in chat
     assert 'connection.remotePeer.toString() !== candidate.peerId' in transport
     assert 'LIBP2P_CIRCUIT_RELAY_RESERVATION_UNAVAILABLE' in transport
+
+def test_browser_uses_kademlia_dht_client_for_permissionless_relay_discovery():
+    entry = (ROOT / "web" / "libp2p-browser-entry.mjs").read_text(encoding="utf-8")
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    for workflow_path in [
+        ".github/workflows/pages.yml",
+        ".github/workflows/browser-federation-e2e.yml",
+        ".github/workflows/browser-global-nostr-discovery.yml",
+        ".github/workflows/browser-libp2p-webtransport-probe.yml",
+    ]:
+        workflow = (ROOT / workflow_path).read_text(encoding="utf-8")
+        assert "@libp2p/kad-dht@16.4.16" in workflow
+    assert 'from "@libp2p/kad-dht"' in entry
+    assert 'protocol: "/ipfs/kad/1.0.0"' in entry
+    assert "clientMode: true" in entry
+    assert "removePrivateAddressesMapper" in entry
+    assert "discoverDhtRelayCandidates" in hostless
+    assert "routing.getClosestPeers(key" in hostless
+    assert 'source: "libp2p-kademlia-dht"' in hostless
+    assert "LIBP2P_DHT_DISCOVERY_COMPLETE" in hostless
+    assert "enrollmentPerformed: false" in hostless
+    assert "applicationMessagesSent: false" in hostless
+
