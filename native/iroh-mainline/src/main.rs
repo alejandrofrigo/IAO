@@ -125,6 +125,7 @@ async fn resolve_candidates(resolver: &Resolver, namespace: &str, limit: usize) 
     candidates.into_iter().collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn response(
     status: &'static str,
     endpoint_id: &str,
