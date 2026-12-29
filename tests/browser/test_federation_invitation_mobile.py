@@ -183,6 +183,12 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
         assert page.locator("#messages .assistant").count() == 1, page.locator("#messages").inner_text()
         page.wait_for_function("document.querySelector('#prompt').disabled === false && document.querySelector('#send').disabled === false", timeout=15000)
 
+        page.wait_for_function("""() => {
+          const button = document.querySelector('#new-chat');
+          const status = document.querySelector('#status')?.textContent || '';
+          return button && !button.disabled &&
+            (status.includes('Nuevo chat listo') || status.includes('Chat local listo'));
+        }""", timeout=15000)
         stored = _read_identity(page)
         identity, consent, state = stored["identity"], stored["consent"], stored["state"]
         assert identity and identity["privateKeyPresent"], stored
