@@ -8,6 +8,7 @@ import { dcutr } from "@libp2p/dcutr";
 import { noise } from "@libp2p/noise";
 import { yamux } from "@libp2p/yamux";
 import { identify } from "@libp2p/identify";
+import { kadDHT, removePrivateAddressesMapper } from "@libp2p/kad-dht";
 
 const api = {
   multiaddr,
@@ -29,7 +30,12 @@ const api = {
       streamMuxers: [yamux()],
       services: {
         identify: identify(),
-        dcutr: dcutr()
+        dcutr: dcutr(),
+        dht: kadDHT({
+          protocol: "/ipfs/kad/1.0.0",
+          clientMode: true,
+          peerInfoMapper: removePrivateAddressesMapper
+        })
       }
     });
     return node;
