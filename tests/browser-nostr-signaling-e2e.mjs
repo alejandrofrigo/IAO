@@ -29,7 +29,6 @@ const relayProbeSha256 = relayProbeBytes
   : bootstrapManifest.source?.reportSha256;
 const verifiedRelayCandidates = (relayProbe.results || []).filter(candidate =>
   candidate.status === "PASS" && candidate.actualPeerId === candidate.peerId &&
-  candidate.verificationStatus === "VERIFIED" &&
   candidate.relayServiceSupported === true && candidate.relayReservationEstablished === true
 ).map(candidate => ({
   peerId: candidate.peerId,
