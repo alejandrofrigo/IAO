@@ -772,8 +772,8 @@ mod tests {
     use n0_mainline::Testnet;
 
     #[tokio::test]
-    async fn signed_endpoint_address_round_trips_through_local_mainline_testnet(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    async fn signed_endpoint_address_round_trips_through_local_mainline_testnet()
+    -> Result<(), Box<dyn std::error::Error>> {
         let testnet = Testnet::new(3).await?;
 
         let mut writer_builder = Dht::builder();
