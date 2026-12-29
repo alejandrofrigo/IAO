@@ -44,8 +44,6 @@ def test_browser_libp2p_runtime_uses_native_webtransport_without_granting_member
     assert "window.IAOGPTBrowserLibp2pProbe" in probe
     test = (ROOT / "tests" / "browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
     assert "applicationMessagesSent:false" in test
-    assert "relaySeedManifest.candidates" in test
-    assert "dhtBootstrapCandidates" in test
     assert ".send(" not in probe
 
 
@@ -289,6 +287,9 @@ def test_browser_uses_unverified_relay_seeds_only_as_live_dial_candidates():
 def test_browser_uses_kademlia_dht_client_for_permissionless_relay_discovery():
     entry = (ROOT / "web" / "libp2p-browser-entry.mjs").read_text(encoding="utf-8")
     hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    browser_e2e = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
+    assert "relaySeedManifest.candidates" in browser_e2e
+    assert "dhtBootstrapCandidates" in browser_e2e
     for workflow_path in [
         ".github/workflows/pages.yml",
         ".github/workflows/browser-federation-e2e.yml",
