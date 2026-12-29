@@ -11,8 +11,10 @@ use std::{
     time::Duration,
 };
 
-use iroh::{endpoint::RelayMode, Endpoint, SecretKey};
-use iroh_mainline_endpoint_discovery::{infohash_from_blake3, AddrIndex, Hash, Publisher, Resolver};
+use iroh::{Endpoint, SecretKey, endpoint::RelayMode};
+use iroh_mainline_endpoint_discovery::{
+    AddrIndex, Hash, Publisher, Resolver, infohash_from_blake3,
+};
 use n0_future::StreamExt;
 use n0_mainline::{Dht, Id};
 use serde::{Deserialize, Serialize};
@@ -21,8 +23,8 @@ use zeroize::Zeroize;
 
 const ALPN: &[u8] = b"iaogpt/federation/iroh-mainline/1";
 const INDEX_RENDEZVOUS_HASH: [u8; 20] = [
-    0xb8, 0x6c, 0x3d, 0x91, 0x0e, 0x1a, 0x67, 0xec, 0x9b, 0xa8,
-    0xa6, 0x9a, 0x95, 0xbd, 0x7f, 0x8b, 0x08, 0xbe, 0x92, 0x3b,
+    0xb8, 0x6c, 0x3d, 0x91, 0x0e, 0x1a, 0x67, 0xec, 0x9b, 0xa8, 0xa6, 0x9a, 0x95, 0xbd, 0x7f, 0x8b,
+    0x08, 0xbe, 0x92, 0x3b,
 ];
 const MAX_IPC_LINE: usize = 16 * 1024;
 const MAX_CANDIDATES: usize = 128;
@@ -93,11 +95,7 @@ fn infohash_for_namespace(namespace: &str) -> Id {
     Id::from(infohash_from_blake3(&hash))
 }
 
-async fn resolve_candidates(
-    resolver: &Resolver,
-    namespace: &str,
-    limit: usize,
-) -> Vec<String> {
+async fn resolve_candidates(resolver: &Resolver, namespace: &str, limit: usize) -> Vec<String> {
     let mut stream = resolver.resolve_stream(infohash_for_namespace(namespace));
     let mut candidates = std::collections::BTreeSet::new();
     while let Some(endpoint_id) = stream.next().await {
@@ -193,7 +191,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None,
         None,
     );
-    output.write_all(serde_json::to_string(&startup)?.as_bytes()).await?;
+    output
+        .write_all(serde_json::to_string(&startup)?.as_bytes())
+        .await?;
     output.write_all(b"\n").await?;
     output.flush().await?;
 
@@ -212,7 +212,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 None,
                 Some("IPC_FRAME_TOO_LARGE".into()),
             );
-            output.write_all(serde_json::to_string(&reply)?.as_bytes()).await?;
+            output
+                .write_all(serde_json::to_string(&reply)?.as_bytes())
+                .await?;
             output.write_all(b"\n").await?;
             output.flush().await?;
             continue;
@@ -261,7 +263,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some("IPC_JSON_INVALID".into()),
             ),
         };
-        output.write_all(serde_json::to_string(&reply)?.as_bytes()).await?;
+        output
+            .write_all(serde_json::to_string(&reply)?.as_bytes())
+            .await?;
         output.write_all(b"\n").await?;
         output.flush().await?;
     }
