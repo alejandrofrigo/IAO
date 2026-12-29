@@ -212,11 +212,13 @@ jobs:
               "web/libp2p-browser-entry.mjs": (
                   "circuitRelayTransport",
                   "webRTC",
-                  'listen: ["/p2p-circuit"]',
+                  "dcutr",
+                  'listen: ["/p2p-circuit", "/webrtc"]',
               ),
               "web/libp2p-browser-probe.js": (
                   "relayFallbackAvailable",
                   "relayServiceSupported",
+                  "webrtcListenerAvailable",
                   "/p2p-circuit/webrtc/p2p/",
               ),
           }
