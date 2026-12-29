@@ -48,7 +48,7 @@ def test_browser_libp2p_bootstrap_includes_circuit_relay_fallback():
     assert "circuitRelayTransport" in entry
     assert "webRTC" in entry
     assert 'listen: ["/p2p-circuit"]' in entry
-    assert "relayFallbackAvailable" in probe
-    assert "NO_PUBLIC_CIRCUIT_RELAY_RESERVATION" in (ROOT / "tests/browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
+    assert "relayReservationEstablished" in probe
+    assert "NO_PUBLIC_WEBRTC_CIRCUIT_RELAY_RESERVATION" in (ROOT / "tests/browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
     assert "@libp2p/circuit-relay-v2@3.2.15" in workflow
     assert "@libp2p/webrtc@5.2.5" in workflow
