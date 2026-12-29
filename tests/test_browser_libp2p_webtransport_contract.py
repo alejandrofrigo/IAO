@@ -196,6 +196,8 @@ def test_cross_runner_e2e_uses_freshly_probed_verified_relay_candidates():
     app = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
     assert 'artifacts/browser-libp2p/summary.json' in e2e
     assert "NO_FRESH_VERIFIED_LIBP2P_RELAY_CANDIDATES" in e2e
+    assert "relayProbe.webrtcListenerAvailable !== true" in e2e
+    assert "relayProbe.relayFallbackAvailable !== true" in e2e
     assert "needs: relay-candidate-probe" in workflow
     assert "actions/download-artifact@" in workflow
     assert 'candidate.verificationStatus==="VERIFIED"' in app
