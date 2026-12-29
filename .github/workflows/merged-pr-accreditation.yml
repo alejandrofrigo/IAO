@@ -1,10 +1,8 @@
-name: IAOGPT merged PR accreditation
+name: IAOGPT source-change audit (CI only)
 
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: "17 */6 * * *"
   pull_request:
     types: [closed]
   workflow_dispatch:
@@ -57,10 +55,3 @@ jobs:
           python-version: "3.12"
       - name: Audit configured range and triggering merged PR
         run: python tools/accredit_merged_prs.py
-      - name: Upload accreditation report
-        uses: actions/upload-artifact@v4
-        with:
-          name: iaogpt-merged-pr-accreditation-${{ github.run_id }}
-          path: artifacts/merged-pr-accreditation/
-          if-no-files-found: error
-          retention-days: 90
