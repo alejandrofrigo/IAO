@@ -79,6 +79,30 @@ def bootstrap_fallback_addresses(
     return list(addresses) if isinstance(addresses, (list, tuple)) else []
 
 
+def is_local_mdns_multiaddr(address: Any) -> bool:
+    """Accept only private/link-local IP multiaddrs learned through local mDNS."""
+    if not isinstance(address, str) or not address.startswith("/"):
+        return False
+    parts = address.strip("/").split("/")
+    for protocol in ("ip4", "ip6"):
+        if protocol not in parts:
+            continue
+        index = parts.index(protocol)
+        if index + 1 >= len(parts):
+            return False
+        try:
+            ip = ipaddress.ip_address(parts[index + 1].split("%", 1)[0])
+        except ValueError:
+            return False
+        return bool(
+            (ip.is_private or ip.is_link_local)
+            and not ip.is_loopback
+            and not ip.is_unspecified
+            and not ip.is_multicast
+        )
+    return False
+
+
 def _secure_identity_file(path: str | Path) -> None:
     """Enforce private permissions without following a symlink."""
     target = Path(path)
