@@ -36,7 +36,7 @@ Discovery, relay reachability and transport authentication do not grant federati
 
 ## Relay candidates
 
-The public minip2p Circuit Relay v2 endpoint is used as a best-effort probe seed, not as a sole dependency or guaranteed production service. Additional candidates are discovered from public libp2p routing and promoted only after live reservation verification. The manifest expires after 24 hours and is refreshed from fresh evidence; no third-party device is enrolled or used as a relay without explicit consent.
+The public minip2p Circuit Relay v2 endpoint is used as a best-effort probe seed, not as a sole dependency or guaranteed production service. Additional candidates are discovered from public libp2p routing. The browser may attempt static or stale seed addresses only as untrusted dial candidates; it verifies the remote PeerID and obtains a fresh Circuit Relay v2 reservation before announcing or using a relay. The manifest expires after 24 hours and is refreshed from fresh evidence; no third-party device is enrolled or used as a relay without explicit consent.
 
 ## References
 
