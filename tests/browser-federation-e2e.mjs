@@ -60,7 +60,7 @@ const consentHelper = `window.__makeTestConsent = async () => {
   const identity = await crypto.subtle.generateKey({name:"Ed25519"}, false, ["sign","verify"]);
   const publicBytes = new Uint8Array(await crypto.subtle.exportKey("raw", identity.publicKey));
   const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
-  const peerId = b64(await crypto.subtle.digest("SHA-256", publicBytes));
+  const peerId = window.IAOGPTHostlessFederation.peerIdFromPublicKey(publicBytes);
   const issuedAt = Date.now();
   const body = {schema:"IAOGPT_FEDERATION_LOCAL_CONSENT_V1",subjectPeerId:peerId,protocol:"iaogpt-federation-v1",membershipScope:"BASIC",capabilities:["federation.message"],deniedCapabilities:["remote.task.execute","storage.contribute","relay.host","federated.memory.sync","device.control","private.data.read"],issuedAt,expiresAt:issuedAt+31536000000,consent:"EXPLICIT_NEW_CHAT_AND_FEDERATION_OPT_IN",trigger:"NEW_CHAT_ACTION"};
   const canonical = value => Array.isArray(value) ? "["+value.map(canonical).join(",")+"]" : value && typeof value === "object" ? "{"+Object.keys(value).sort().map(key=>JSON.stringify(key)+":"+canonical(value[key])).join(",")+"}" : JSON.stringify(value);
@@ -72,6 +72,14 @@ try {
   const consentProbePage = await contexts[0].newPage();
   await consentProbePage.goto("https://127.0.0.1:" + servers[0].address().port);
   await consentProbePage.addScriptTag({ path: "web/hostless-federation.js" });
+  const peerIdVector = await consentProbePage.evaluate(() =>
+    window.IAOGPTHostlessFederation.peerIdFromPublicKey(Uint8Array.from(
+      Array.from({ length: 32 }, (_, index) => index)
+    ))
+  );
+  if (peerIdVector !== "12D3KooW9pP4Seg3kZYhySpuVjn1RPdQBsUFZKiFxGMGQN5MeL6A") {
+    throw new Error("LIBP2P_ED25519_PEER_ID_VECTOR_MISMATCH:" + peerIdVector);
+  }
   const missingConsentRejected = await consentProbePage.evaluate(async () => {
     const identity = await crypto.subtle.generateKey({name:"Ed25519"}, false, ["sign","verify"]);
     const node = new window.IAOGPTHostlessFederation({});
