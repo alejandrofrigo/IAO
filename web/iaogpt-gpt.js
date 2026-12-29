@@ -326,33 +326,44 @@ async function loadModel(){
   env.useBrowserCache=true;
   env.backends.onnx.wasm.wasmPaths="./onnxruntime/";
   if(typeof library.verifyModelResponse!=="function")throw new Error("MODEL_ARTIFACT_STREAMING_VERIFIER_UNAVAILABLE");
-  const nativeFetch=env.fetch||window.fetch.bind(window);
-  env.fetch=async(input,init)=>{
+  const nativeWindowFetch=window.fetch.bind(window);
+  const nativeEnvFetch=env.fetch||nativeWindowFetch;
+  let modelFetchDepth=0;
+  const wrapModelFetch=nativeFetch=>async(input,init)=>{
+    if(modelFetchDepth>0)return nativeFetch(input,init);
     let requestedPath="";
     try{
       const requestedUrl=typeof input==="string"||input instanceof URL?input:input.url;
       requestedPath=new URL(requestedUrl,location.href).pathname;
     }catch{}
-    if(requestedPath.endsWith("/onnx/model_quantized.onnx"))window.__IAOGPT_MODEL_FETCH_PATH__=requestedPath;
-    if(requestedPath.endsWith("/onnx/model_quantized.onnx")&&artifactTransfer&&instanceHasAuthenticatedPeers()){
-      try{
-        status.textContent="Buscando el modelo verificado entre peers federados…";
-        const peerResponse=await artifactTransfer.requestArtifact({sha256:artifact.sha256,maxBytes:512*1024*1024,offerTimeoutMs:3500});
-        if(peerResponse){
-          status.textContent="Modelo recibido por P2P; verificando SHA-256…";
-          return await cacheVerifiedArtifact(peerResponse,artifact.sha256,library);
+    if(!requestedPath.endsWith("/onnx/model_quantized.onnx"))return nativeFetch(input,init);
+    window.__IAOGPT_MODEL_FETCH_PATH__=requestedPath;
+    modelFetchDepth++;
+    try{
+      if(artifactTransfer&&instanceHasAuthenticatedPeers()){
+        try{
+          status.textContent="Buscando el modelo verificado entre peers federados…";
+          const peerResponse=await artifactTransfer.requestArtifact({sha256:artifact.sha256,maxBytes:512*1024*1024,offerTimeoutMs:3500});
+          if(peerResponse){
+            status.textContent="Modelo recibido por P2P; verificando SHA-256…";
+            return await cacheVerifiedArtifact(peerResponse,artifact.sha256,library);
+          }
+        }catch(error){
+          federationStatus.textContent="Federación: descarga P2P no disponible ("+(error?.message||String(error))+"); se usará el origen fijado.";
         }
-      }catch(error){
-        federationStatus.textContent="Federación: descarga P2P no disponible ("+(error?.message||String(error))+"); se usará el origen fijado.";
       }
+      const response=await nativeFetch(input,init);
+      if(response.ok){
+        status.textContent="Verificando SHA-256 del modelo mientras se descarga…";
+        return await cacheVerifiedArtifact(response,artifact.sha256,library);
+      }
+      return response;
+    }finally{
+      modelFetchDepth--;
     }
-    const response=await nativeFetch(input,init);
-    if(response.ok&&requestedPath.endsWith("/onnx/model_quantized.onnx")){
-      status.textContent="Verificando SHA-256 del modelo mientras se descarga…";
-      return await cacheVerifiedArtifact(response,artifact.sha256,library);
-    }
-    return response;
   };
+  env.fetch=wrapModelFetch(nativeEnvFetch);
+  window.fetch=wrapModelFetch(nativeWindowFetch);
   const opts={progress_callback:p=>{
     if(p?.progress!=null)status.textContent="Descargando modelo local · "+Math.round(p.progress)+"%";
     else status.textContent="Preparando modelo local…";
