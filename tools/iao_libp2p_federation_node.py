@@ -155,10 +155,9 @@ STOP = False
 INTERVAL = max(60, min(int(os.environ.get("IAO_LIBP2P_INTERVAL_SECONDS", "60")), 3600))
 PORT = max(1024, min(int(os.environ.get("IAO_LIBP2P_PORT", "4001")), 65535))
 WEBSOCKET_PORT = int(os.environ.get("IAO_LIBP2P_WEBSOCKET_PORT", str(PORT + 1)))
-# Rust/mobile and Python nodes share this application DHT namespace. The
-# separate /ipfs DHT is discovery-only and never stores IAOGPT application data.
+# Rust/mobile and Python nodes share one IAOGPT application DHT. No public
+# third-party /ipfs discovery overlay is started or required.
 IAOGPT_DHT_PROTOCOL_PREFIX = "/iaogpt"
-PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX = "/ipfs"
 CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "true", "yes", "on"}
 # BASIC admission runs unattended only after explicit local federation consent.
 # Remote peers must still complete a fresh bilateral signed-consent handshake.
@@ -301,16 +300,6 @@ def _build_persistent_dht(
         persist_dir=str(store_dir),
         protocol_prefix=protocol_prefix,
     )
-
-def _build_public_discovery_dht(host, client_mode, dht_factory):
-    """Build the public discovery-only DHT; never use it for IAOGPT records."""
-    return dht_factory(
-        host,
-        client_mode,
-        enable_random_walk=True,
-        protocol_prefix=PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX,
-    )
-
 
 async def _run():
     import trio
@@ -689,12 +678,9 @@ async def _run():
         dht.register_validator("iao", IAORecordValidator())
         dht.register_validator("iaogpt-release", ReleaseRecordValidator())
         dht.register_validator("iaogpt-mirror", MirrorReceiptValidator())
-        # Public libp2p bootstrap nodes speak /ipfs/kad/1.0.0. Keep that
-        # discovery overlay separate from IAOGPT's durable application DHT.
-        # Candidate peers are only dialled for the signed IAOGPT protocol; only
-        # peers that also speak /iaogpt/kad/1.0.0 enter the application routing
-        # table. This avoids mixing arbitrary IPFS values with IAOGPT records.
-        discovery_dht = _build_public_discovery_dht(host, DHTMode.CLIENT, KadDHT)
+        # The same IAOGPT application DHT performs discovery and durable record
+        # routing. There is no public/vendor DHT overlay or external seed network.
+        discovery_dht = dht
         gossip_nursery = None
         async with AsyncExitStack() as service_stack:
             if nat_traversal is not None:
@@ -702,7 +688,6 @@ async def _run():
                     await service_stack.enter_async_context(
                         background_trio_service(nat_service)
                     )
-            await service_stack.enter_async_context(background_trio_service(discovery_dht))
             if gossip_bus is not None:
                 await service_stack.enter_async_context(
                     background_trio_service(gossip_bus.pubsub)
@@ -745,13 +730,12 @@ async def _run():
                     mirror_receipt_bus.consume_forever, mirror_receipt_subscription,
                 )
             await service_stack.enter_async_context(background_trio_service(dht))
-            # Seed each overlay only with peers that actually speak its protocol.
+            # Seed the single application DHT with connected peer identities.
             for peer_id in host.get_peerstore().peer_ids():
-                for network_dht in (discovery_dht, dht):
-                    try:
-                        await network_dht.add_peer(peer_id)
-                    except Exception:
-                        continue
+                try:
+                    await dht.add_peer(peer_id)
+                except Exception:
+                    continue
             startup_republished = 0
             for stored in record_store.pending_republication(force=True, limit=64):
                 try:
@@ -845,8 +829,8 @@ async def _run():
                 # routes, not membership authorities.
                 open_dht_discovery_result = {
                     "enabled": True,
-                    "method": "Kademlia refresh_routing_table random-key lookups",
-                    "scope": "OPEN_LIBP2P_NETWORK",
+                    "method": "IAOGPT Kademlia refresh_routing_table random-key lookups",
+                    "scope": "IAOGPT_PEER_NETWORK",
                     "requires_iao_peer_tag": False,
                     "routing_peers_seen": 0,
                     "candidates_added": 0,
@@ -890,7 +874,7 @@ async def _run():
                             )
                         ]
                         if record["multiaddrs"]:
-                            record["source"] = "open_libp2p_kademlia_routing"
+                            record["source"] = "iaogpt_application_kademlia_routing"
                             record["status"] = "DISCOVERED_UNVERIFIED"
                             record["granted_capabilities"] = []
                             discovered[record["peer_id"]] = (peer_id, record)
@@ -2287,7 +2271,7 @@ async def _run():
                         "independent_operator_claim": False,
                     },
                     "dht_protocol": IAOGPT_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
-                    "discovery_dht_protocol": PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
+                    "discovery_dht_protocol": IAOGPT_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "dht_peers_discovered": len(discovered),
                     "federated_consensus_gossip": {
                         "enabled": gossip_bus is not None and consensus_gossip_inbox is not None,
