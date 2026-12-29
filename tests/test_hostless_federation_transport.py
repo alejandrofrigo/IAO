@@ -158,7 +158,8 @@ def test_only_fully_verified_bilateral_membership_records_are_pinned_for_replica
     assert "this.verifyHistoricalConsentRecord(body.localConsent, body.signerPeerId, payload.publicKey, body.createdAt)" in source
     assert "this.verifyHistoricalConsentRecord(body.remoteConsent, body.peerId, body.remoteHandshake?.publicKey, body.createdAt)" in source
     assert "await verifyHandshake(body.localHandshake, body.signerPeerId)" in source
-    assert "await verifyHandshake(body.remoteHandshake, body.peerId)" in source
+    assert "await verifyHandshake(body.remoteHandshake, body.peerId, body.createdAt)" in source
+    assert "Math.abs(atTime - record.body.issuedAt) > 120000" in source
     assert "const pinned = await this.verifyMembershipPayload(payload)" in source
     assert "if (stored.pinned) await this.forwardSyncRecords([stored], peerId)" in source
     assert "if (stored.pinned) newlyStored.push(stored)" in source
