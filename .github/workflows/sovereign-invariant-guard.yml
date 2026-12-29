@@ -11,6 +11,14 @@ on:
       - "omega/federation_registry_api.py"
       - "omega/federation_discovery_engine.py"
       - "omega/central_coordinator.py"
+      - "omega/onion_discovery.py"
+      - "omega/federation_evidence_feed.py"
+      - "tools/iao_libp2p_federation_node.py"
+      - "config/network-discovery.json"
+      - "mobile/rust/edge-core/Cargo.toml"
+      - "mobile/rust/edge-core/src/host.rs"
+      - "tests/test_onion_discovery.py"
+      - "tests/test_federation_evidence_feed.py"
       - ".github/workflows/sovereign-invariant-guard.yml"
   push:
     branches: [main]
