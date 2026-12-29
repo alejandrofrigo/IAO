@@ -452,6 +452,7 @@ mod tests {
             .bind()
             .await?;
         let blobs = FsStore::load(state_root.join("blobs")).await?;
+        fs::create_dir_all(state_root.join("docs"))?;
         let gossip = Gossip::builder().spawn(endpoint.clone());
         let docs = Docs::persistent(state_root.join("docs"))
             .spawn(endpoint.clone(), (*blobs).clone(), gossip.clone())
