@@ -268,9 +268,6 @@ try {
     const key = await crypto.subtle.importKey("raw", publicBytes, {name:"Ed25519"}, false, ["verify"]);
     const signatureValid = await crypto.subtle.verify("Ed25519", key, decode(payload.signature),
       new TextEncoder().encode(canonical(body)));
-    const eventHash = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256",
-      new TextEncoder().encode(canonical({ body, signature: payload.signature, publicKey: payload.publicKey })))))
-      .replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
     return body.eventId === eventId && body.sequence === 1 && body.previousHash === null &&
       body.signerPeerId === derivedPeerId && signatureValid && eventHash === payload.eventHash;
   }, { outerId: membership.outerMessageId, eventId: membership.eventId });
