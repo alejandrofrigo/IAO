@@ -39,3 +39,14 @@ def test_browser_libp2p_runtime_uses_native_webtransport_without_granting_member
     test = (ROOT / "tests" / "browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
     assert "applicationMessagesSent:false" in test
     assert ".send(" not in probe
+
+
+def test_browser_libp2p_bootstrap_includes_circuit_relay_fallback():
+    entry = (ROOT / "web/libp2p-browser-entry.mjs").read_text(encoding="utf-8")
+    probe = (ROOT / "web/libp2p-browser-probe.js").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github/workflows/browser-libp2p-webtransport-probe.yml").read_text(encoding="utf-8")
+    assert "circuitRelayTransport" in entry
+    assert 'listen: ["/p2p-circuit"]' in entry
+    assert "relayFallbackAvailable" in probe
+    assert "NO_PUBLIC_CIRCUIT_RELAY_RESERVATION" in (ROOT / "tests/browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
+    assert "@libp2p/circuit-relay-v2@3.2.15" in workflow
