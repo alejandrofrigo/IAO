@@ -120,3 +120,14 @@ def test_cross_runner_relay_probe_emits_live_diagnostics_and_fails_fast_on_no_re
     assert "IAOGPT_STATUS " in e2e
     assert '"LOCAL_LIBP2P_CIRCUIT_RELAY_RESERVATION"' in e2e
     assert '"CROSS_RUNNER_LIBP2P_CIRCUIT_RELAY_AUTHENTICATION"' in e2e
+
+
+def test_browser_federation_workflows_pin_node_test_runtime_dependencies():
+    for path in [
+        ".github/workflows/browser-federation-e2e.yml",
+        ".github/workflows/browser-global-nostr-discovery.yml",
+        ".github/workflows/browser-libp2p-webtransport-probe.yml",
+    ]:
+        workflow = (ROOT / path).read_text(encoding="utf-8")
+        assert "playwright@1.66.1" in workflow
+        assert "ws@8.23.4" in workflow
