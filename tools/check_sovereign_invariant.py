@@ -25,6 +25,7 @@ MODEL_CONFIG = ROOT / "omega/config.py"
 WEB_CHAT = ROOT / "web/iaogpt-gpt.js"
 WEB_CHAT_HTML = ROOT / "web/iaogpt-gpt.html"
 WEB_FEDERATION = ROOT / "web/hostless-federation.js"
+API_MAIN = ROOT / "apps/api/main.py"
 PYPROJECT = ROOT / "pyproject.toml"
 BASE_REQUIREMENTS = ROOT / "requirements.txt"
 TERMUX_REQUIREMENTS = ROOT / "requirements-termux.txt"
@@ -241,6 +242,17 @@ def main() -> int:
         for marker in ('"federation-pinned-https"', '"federation-libp2p"', "CENTRAL_MODEL_PROVIDER_FORBIDDEN"):
             if marker not in router_source:
                 errors.append(f"PEER_ONLY_MODEL_ROUTING_INVARIANT_MISSING:{marker}")
+    if not API_MAIN.is_file():
+        errors.append("PEER_LOCAL_API_RUNTIME_MISSING")
+    else:
+        api_source = API_MAIN.read_text(encoding="utf-8")
+        for marker in ("/var/lib/iao", "/etc/iao", "https://alejandrofrigo.github.io"):
+            if marker in api_source:
+                errors.append(f"HOSTED_OR_LINUX_SPECIFIC_API_DEFAULT_FORBIDDEN:{marker}")
+        if 'IAO_ENABLE_INTERNET_PULSE", "false' not in api_source:
+            errors.append("EXTERNAL_INTERNET_PULSE_MUST_BE_OPT_IN")
+        if 'Path.home() / ".iao" / "state"' not in api_source:
+            errors.append("PEER_LOCAL_STATE_MUST_BE_OS_NEUTRAL")
     if not WEB_CHAT.is_file() or not WEB_CHAT_HTML.is_file() or not WEB_FEDERATION.is_file():
         errors.append("DECENTRALIZED_BROWSER_CHAT_FILES_MISSING")
     else:
