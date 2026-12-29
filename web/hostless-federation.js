@@ -554,7 +554,7 @@
         const channel = { readyState: "open", bufferedAmount: 0, send: () => {}, close: () => {} };
         for (const raw of decoder.decode(bytes).split("\n").filter(Boolean)) {
           const response = JSON.parse(raw);
-          if (response.type === "ack" && response.body?.id === packet.body?.id) acknowledgement = { body: response.body, signature: response.signature, publicKey: response.publicKey };
+          if (response.type === "ack" && response.body?.id === packet.body?.id && await this.verifyControl(peerId, response)) acknowledgement = { body: response.body, signature: response.signature, publicKey: response.publicKey };
           await this.receive(peerId, channel, raw, "libp2p-circuit-relay-v2");
         }
       }
