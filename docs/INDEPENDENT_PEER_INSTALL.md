@@ -19,7 +19,7 @@ If the peer-to-peer package transfer is not yet available on a device, a package
 
 ## Install
 
-Extract the peer-supplied package and run from its root.
+Extract the complete peer-supplied offline bundle and run from its root. It must contain a `wheelhouse/` directory with all pinned direct and transitive wheels, including `setuptools==75.8.0` and `wheel==0.45.1`. The installers use only that local directory with `pip --no-index --find-links`; they never contact PyPI or another package registry. If the wheelhouse is incomplete, the installer refuses to proceed rather than using a central fallback.
 
 ### macOS / Linux / Unix-like
 
