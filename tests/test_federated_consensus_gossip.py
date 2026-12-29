@@ -60,7 +60,7 @@ def test_consensus_gossip_rejects_expired_tampered_and_mismatched_messages():
 def test_consensus_gossip_requires_exact_signature_and_vote_phase():
     envelope = _signed_proposal()
     envelope["signature"] = base64.b64encode(b"x" * 64).decode("ascii")
-    assert build_consensus_message("proposal", envelope, now=1000) is not None
+    assert build_consensus_message("proposal", envelope, now=1000) is None
     body = {
         "kind": "consensus-vote", "epoch": 2, "peerId": "validator-a",
         "height": 7, "view": 0, "phase": "UNKNOWN", "proposalDigest": "a" * 64,
