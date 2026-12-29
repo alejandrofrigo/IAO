@@ -30,7 +30,7 @@ The sovereign runtime ships with **no built-in public bootstrap host, vendor ren
 4. GitHub, arbitrary HTTPS and onion HTTP directories are not discovery sources. Peer candidates arrive through DHT, signed GossipSub and direct peer exchange only.
 5. An HTTP endpoint responding successfully is not a peer identity, federation membership, bilateral consent, or a replica receipt.
 6. A distinct key, process, container, browser tab, or virtual machine does not by itself establish an independent operator or failure domain.
-7. CI, GitHub Actions, Pages, artifacts and source repositories are development/distribution/evidence conveniences only; they are not runtime peers.
+7. CI, GitHub Actions and source repositories are temporary development/qualification tools only; GitHub Pages is not deployed and CI artifacts are not federation distribution. Peers serve their own client and release assets.
 8. Any new central dependency in the sovereign path is a release-blocking regression and must be rejected or isolated.
 
 ## Legacy isolation register
