@@ -1,4 +1,4 @@
-name: Qualify peer package build (CI only)
+name: Validate offline peer bundle builder (CI only)
 
 on:
   push:
@@ -29,16 +29,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
-      - name: Validate portable installer and runtime syntax
+      - name: Validate offline installer and peer runtime syntax
         run: |
-          python -m py_compile tools/iao_peer_runtime.py tools/iao_libp2p_federation_node.py
+          python -m py_compile tools/iao_peer_runtime.py tools/iao_libp2p_federation_node.py tools/build_offline_peer_bundle.py
           test -s tools/install_peer.sh
           test -s tools/install_peer.ps1
           test -s docs/INDEPENDENT_PEER_INSTALL.md
           sh -n tools/install_peer.sh
-      - name: Build source package
-        run: |
-          mkdir -p dist
-          git archive --format=zip --output=dist/iaogpt-peer-portable.zip HEAD
-          cd dist
-          sha256sum iaogpt-peer-portable.zip > iaogpt-peer-portable.zip.sha256
+      - name: Test content-addressed offline peer bundle builder
+        run: python tests/test_offline_peer_bundle.py
