@@ -57,9 +57,9 @@ def test_browser_libp2p_bootstrap_includes_circuit_relay_fallback():
     assert "dcutr: dcutr()" in entry
     assert "webSockets" in entry
     assert "libp2p-3.6.2" in entry
-    assert 'listen: ["/p2p-circuit", "/webrtc"]' in entry
+    assert 'listen: ["/p2p-circuit"]' in entry
     assert "relayReservationEstablished" in probe
-    assert "webrtcListenerAvailable" in probe
+    assert "webrtcRelayAddressAvailable" in probe
     assert "relayFallbackAvailable" in probe
     assert "NO_PUBLIC_CIRCUIT_RELAY_RESERVATION" in (ROOT / "tests/browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
     assert "@libp2p/circuit-relay-v2@4.2.22" in workflow
@@ -75,10 +75,10 @@ def test_public_chat_uses_verified_libp2p_relay_candidates_for_fallback_transpor
     assert '"./libp2p-browser.bundle.js"' in html
     assert 'libp2pCandidates:bootstrap?.libp2p_relays||[]' in chat
     assert 'manifest.browserVerification?.result==="PASS"' in chat
-    assert 'manifest.browserVerification?.webrtcListenerAvailable===true' in chat
+    assert 'manifest.browserVerification?.webrtcRelayAddressAvailable===true' in chat
     assert 'manifest.browserVerification?.relayFallbackAvailable===true' in chat
     assert 'state: "LIBP2P_RELAY_RESERVATION_ESTABLISHED"' in hostless
-    assert 'state: "LIBP2P_WEBRTC_LISTENER_READY"' in hostless
+    assert 'state: "LIBP2P_WEBRTC_RELAY_ADDRESS_READY"' in hostless
     assert 'state: "LIBP2P_CIRCUIT_RELAY_AUTHENTICATED"' in hostless
     assert 'this.sendLibp2pPacket(peerId, JSON.parse(packet))' in hostless
     assert '"./libp2p-browser.bundle.js"' in worker
@@ -196,7 +196,7 @@ def test_cross_runner_e2e_uses_freshly_probed_verified_relay_candidates():
     app = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
     assert 'artifacts/browser-libp2p/summary.json' in e2e
     assert "NO_FRESH_VERIFIED_LIBP2P_RELAY_CANDIDATES" in e2e
-    assert "relayProbe.webrtcListenerAvailable !== true" in e2e
+    assert "relayProbe.webrtcRelayAddressAvailable !== true" in e2e
     assert "relayProbe.relayFallbackAvailable !== true" in e2e
     assert "needs: relay-candidate-probe" in workflow
     assert "actions/download-artifact@" in workflow
@@ -256,7 +256,7 @@ def test_browser_libp2p_runtime_listens_for_webrtc_over_circuit_relay_and_enable
     entry = (ROOT / "web" / "libp2p-browser-entry.mjs").read_text(encoding="utf-8")
     hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     probe = (ROOT / "web" / "libp2p-browser-probe.js").read_text(encoding="utf-8")
-    assert 'listen: ["/p2p-circuit", "/webrtc"]' in entry
+    assert 'listen: ["/p2p-circuit"]' in entry
     assert 'dcutr: dcutr()' in entry
     assert "LIBP2P_WEBRTC_LISTENER_UNAVAILABLE" in probe
     assert 'relayBase + "/p2p-circuit/webrtc/p2p/"' in hostless
