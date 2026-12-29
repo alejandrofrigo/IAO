@@ -43,7 +43,7 @@ def test_model_integrity_is_streaming_and_fails_closed_on_hash_mismatch():
 
 def test_service_worker_caches_local_runtime_and_wasm_assets():
     worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
-    assert 'const CACHE = CACHE_PREFIX + "v15"' in worker
+    assert 'const CACHE = CACHE_PREFIX + "v16"' in worker
     assert '"./iaogpt-model-manifest.json"' in worker
     assert '"./p2p-artifact-transfer.js"' in worker
     assert '"./iao-transformers.bundle.js"' in worker
@@ -77,3 +77,13 @@ def test_p2p_model_artifact_serving_supports_indexeddb_without_cache_storage():
     assert 'if(typeof window.IAOGPTP2PArtifactTransfer==="function"){' in script
     assert 'if(typeof window.IAOGPTP2PArtifactTransfer==="function"&&globalThis.caches?.open)' not in script
     assert 'const record=await read("p2p-artifact:"+sha256)' in script
+
+
+def test_public_relay_seeds_are_revalidated_live_when_the_verified_manifest_is_missing_or_stale():
+    chat = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
+    assert 'fetch("./libp2p-relay-seeds.json",{cache:"no-store"})' in chat
+    assert 'verificationStatus:"UNVERIFIED_SEED"' in chat
+    assert 'candidate.relayReservationEstablished===true' in chat
+    assert 'state: "LIBP2P_RELAY_RESERVATION_ESTABLISHED"' in (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert '"./libp2p-relay-seeds.json"' in worker
