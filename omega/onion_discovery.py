@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-ONION_HOST_RE = re.compile(r"^[a-z2-7]{56}\\.onion$", re.ASCII)
+ONION_HOST_RE = re.compile(r"^[a-z2-7]{56}\.onion$", re.ASCII)
 
 
 def build_onion_peer_multiaddr(
