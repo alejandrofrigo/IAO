@@ -110,6 +110,7 @@ jobs:
               ".github/workflows/container-build.yml",
           ".github/workflows/android-edge-client.yml",
           ".github/workflows/rust-mobile-edge-core.yml",
+              ".github/workflows/browser-federation-e2e.yml",
           }
           infrastructure_review_paths = {"Dockerfile"}
           workflow_findings = []

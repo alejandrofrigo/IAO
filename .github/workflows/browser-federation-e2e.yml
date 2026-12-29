@@ -7,7 +7,15 @@ on:
   pull_request:
     paths:
       - "web/hostless-federation.js"
+      - "web/nostr-signal-mesh.js"
+      - "web/federation-bootstrap.json"
+      - "web/iaogpt-gpt.html"
+      - "web/iaogpt-gpt.js"
+      - "web/iao-sw.js"
       - "tests/browser-federation-e2e.mjs"
+      - "tests/browser-nostr-signaling-e2e.mjs"
+      - "tests/nostr-public-relay-probe.mjs"
+      - "tests/test_browser_nostr_signaling_contract.py"
       - ".github/workflows/browser-federation-e2e.yml"
   workflow_dispatch:
 
@@ -19,22 +27,31 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "22"
       - name: Install browser test dependencies
-        run: npm install --no-save playwright ws
+        run: npm install --no-save playwright ws @noble/curves@1.8.1
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Create ephemeral test TLS certificate
         run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/iao-test-key.pem -out /tmp/iao-test-cert.pem -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" -days 1
       - name: Run isolated browser A-B federation test
         run: node tests/browser-federation-e2e.mjs
+      - name: Run encrypted Nostr signaling and direct WebRTC browser test
+        run: node tests/browser-nostr-signaling-e2e.mjs
+      - name: Probe live public Nostr relay subscriptions and ephemeral no-user-data writes
+        run: node tests/nostr-public-relay-probe.mjs
       - name: Upload independent peer logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: iaogpt-browser-ab-evidence
-          path: artifacts/browser-ab/
+          path: |
+            artifacts/browser-ab/
+            artifacts/browser-nostr/
+            artifacts/nostr-relay-probe/
           if-no-files-found: warn
