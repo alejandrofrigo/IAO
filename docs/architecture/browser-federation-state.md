@@ -2,7 +2,11 @@
 
 ## Current transport module
 
-`web/hostless-federation.js` adds a browser WebRTC DataChannel transport. Two independent browser contexts can use it when the operator supplies **at least two independent WSS signaling relays** implementing the relay envelope documented below. Relays are discovery/signaling only; application payloads are sent over WebRTC and authenticated with Ed25519 signatures.
+`web/hostless-federation.js` adds a browser WebRTC DataChannel transport. Two independent browser contexts can connect directly after exchanging signed peer cards and SDP out-of-band. Optional peer-operated WSS relays provide discovery/signaling convenience; no relay URL, hosted directory, or global registry is bundled or required for manual first contact. Relays are discovery/signaling only; application payloads are sent over WebRTC and authenticated with Ed25519 signatures.
+
+The browser API is opt-in and the `New Chat` action automatically creates or reuses a non-extractable Ed25519 identity, signs BASIC membership consent, and starts the peer transport. BASIC grants only `federation.message`; it explicitly denies remote task execution, storage contribution, relay hosting, federated memory sync, device control, and private-data access. Any additional capability requires its own bilateral authorization.
+
+The public chat has no CDN model runtime or hosted model download. It detects only a local Ollama instance on `127.0.0.1:11434`; if no local model is available, it remains a BASIC peer messenger and does not silently request remote compute.
 
 The browser API is opt-in:
 
@@ -18,7 +22,7 @@ await node.connectPeer(remotePeerId);
 await node.send({ kind: "task", value: "..." });
 ```
 
-No relay URL is bundled or implied. Remote peer IDs must currently be exchanged out-of-band; automatic room-member discovery is not implemented. A relay must accept `{type:"join",room,peerId}`, forward `{type:"signal",room,from,to,payload}` to room members (excluding sender), and preserve offer/answer/ICE payloads. Configure relays only when their operators explicitly permit this traffic. WebRTC uses STUN for connectivity discovery; restrictive NATs may require a separately consented TURN or libp2p Circuit Relay fallback.
+No relay URL is bundled or implied. Remote peer IDs must currently be exchanged out-of-band when no peer-operated relay is configured; automatic room-member discovery without a bootstrap peer is not implemented. A peer-operated relay, when used, must accept `{type:"join",room,peerId}`, forward `{type:"signal",room,from,to,payload}` to room members (excluding sender), and preserve offer/answer/ICE payloads. Configure relays only when their operators explicitly permit this traffic. WebRTC uses STUN for connectivity discovery; restrictive NATs may require a separately consented TURN or libp2p Circuit Relay fallback.
 
 ## Security and delivery semantics
 
