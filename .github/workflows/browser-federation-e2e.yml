@@ -16,6 +16,12 @@ on:
       - "tests/browser-nostr-signaling-e2e.mjs"
       - "tests/verify-browser-nostr-artifacts.mjs"
       - "tests/test_browser_libp2p_webtransport_contract.py"
+      - ".github/workflows/browser-model-inference-smoke.yml"
+      - "tests/browser-model-inference-smoke.mjs"
+      - "web/iao-model-integrity.mjs"
+      - "web/iao-transformers-entry.mjs"
+      - "web/iaogpt-model-manifest.json"
+      - "tools/build_browser_runtime.mjs"
       - ".github/workflows/browser-federation-e2e.yml"
   workflow_dispatch:
 
@@ -120,5 +126,32 @@ jobs:
         with:
           name: iaogpt-cross-runner-federation-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/verified/
+          if-no-files-found: warn
+          retention-days: 90
+
+  real-model-inference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+      - name: Install pinned model and browser runtime
+        run: npm install --no-save --no-audit --no-fund playwright@1.66.1 @noble/curves@1.8.1 @noble/hashes@1.8.0 esbuild@0.28.2 @huggingface/transformers@3.8.1
+      - name: Build self-hosted Transformers.js and ONNX WASM runtime
+        run: node tools/build_browser_runtime.mjs
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Load the pinned model, verify streaming SHA-256, and generate a real response
+        run: node tests/browser-model-inference-smoke.mjs
+      - name: Preserve real local model inference evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iaogpt-browser-model-inference-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/iaogpt-browser-model-inference.json
           if-no-files-found: warn
           retention-days: 90
