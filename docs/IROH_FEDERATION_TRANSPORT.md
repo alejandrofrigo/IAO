@@ -39,11 +39,14 @@ relay, and other capabilities remain separate scoped grants.
   ledger aliasing/count unification remains a separate migration.
 - The existing federation registry, with transport id `iroh`.
 
-The official Python binding exposes Iroh 1.0 endpoints and QUIC streams. The
-higher-level `iroh-docs`, `iroh-blobs`, and `iroh-gossip` protocols are not
-part of the FFI binding currently used here. This adapter therefore does not
-claim Iroh CRDT document replication or durable blob replication; IAOGPT's
-existing signed replication ledger remains responsible for those functions.
+The official Python binding exposes Iroh endpoints and QUIC streams. The
+higher-level `iroh-docs`, `iroh-blobs`, and `iroh-gossip` protocols, and a
+configurable Mainline-DHT address-lookup path, are not part of the FFI surface
+used here. Therefore this adapter currently advertises Iroh tickets through
+IAOGPT's existing signed DHT/GossipSub discovery path. A fully libp2p-free
+discovery plane would require a native Rust Iroh integration. The adapter does
+not claim Iroh CRDT document replication or durable blob replication; IAOGPT's
+existing signed replication path remains responsible for those functions.
 
 ## Configuration
 
@@ -126,11 +129,10 @@ BASIC `federation.message` capability.
 
 ## Browser and mobile compatibility
 
-This change does not replace the current browser libp2p/WebRTC path. Iroh's
-browser WebAssembly support is relay-only: browser sandboxes cannot open raw
-UDP sockets and cannot participate in Mainline DHT discovery. Keep browser
-nodes on the existing browser transport until a separate WASM build and
-cross-runtime E2E test proves the Iroh browser path.
+This change does not replace the current browser libp2p/WebRTC path. The Python
+Iroh adapter is for native/server runtimes; browser deployment needs a separate
+JavaScript/WebAssembly adapter and cross-runtime E2E proof. Keep browser nodes
+on the existing browser transport until that adapter is validated.
 
 The official Iroh language matrix includes Python on common desktop/server
 platforms and Kotlin/JavaScript bindings for Android; the Python binding itself
