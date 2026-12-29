@@ -46,6 +46,7 @@
       this.room = roomId || "iaogpt-global-federation-v1";
       this.nostrRelays = Array.isArray(nostrRelays) && nostrRelays.length ? [...new Set(nostrRelays)].slice(0, 8) : null;
       this.libp2pCandidates = Array.isArray(libp2pCandidates) ? libp2pCandidates.slice(0, 8) : [];
+      this.libp2pDhtCandidates = [];
       this.libp2pNode = null;
       this.libp2pRelayAddress = null;
       this.libp2pRelayPeerId = null;
@@ -383,6 +384,79 @@
       this.reconnectTimers.set(peerId, timer);
     }
 
+    async discoverDhtRelayCandidates(node, api) {
+      const routing = node.peerRouting;
+      if (!routing || typeof routing.getClosestPeers !== "function") {
+        this.onStatus({ state: "LIBP2P_DHT_DISCOVERY_UNAVAILABLE", reason: "PEER_ROUTING_API_UNAVAILABLE" });
+        return [];
+      }
+      const discovered = new Map();
+      const key = encoder.encode("iaogpt/federation/relay-discovery/v1");
+      let bootstrapConnected = 0;
+      for (const bootstrap of this.libp2pCandidates.slice(0, 8)) {
+        if (!bootstrap || typeof bootstrap.peerId !== "string" || typeof bootstrap.multiaddr !== "string") continue;
+        try {
+          const connection = await dialWithTimeout(
+            node, api.multiaddr(bootstrap.multiaddr), 8000, "LIBP2P_DHT_BOOTSTRAP_DIAL_TIMEOUT"
+          );
+          if (connection.remotePeer.toString() !== bootstrap.peerId) {
+            throw new Error("LIBP2P_DHT_BOOTSTRAP_PEER_ID_MISMATCH");
+          }
+          bootstrapConnected += 1;
+          this.onStatus({ state: "LIBP2P_DHT_BOOTSTRAP_CONNECTED", peerId: bootstrap.peerId });
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 10000);
+          try {
+            for await (const peer of routing.getClosestPeers(key, { signal: controller.signal })) {
+              const peerId = peer?.id?.toString?.();
+              if (!peerId || peerId === node.peerId.toString()) continue;
+              for (const address of peer.multiaddrs || []) {
+                const base = address.toString();
+                const transport = base.includes("/webtransport/")
+                  ? "webtransport"
+                  : (base.includes("/tls/ws") || base.includes("/wss"))
+                    ? "websockets" : null;
+                if (!transport) continue;
+                const multiaddr = base.endsWith("/p2p/" + peerId) ? base : base.replace(/\/$/, "") + "/p2p/" + peerId;
+                const id = peerId + "|" + multiaddr;
+                if (!discovered.has(id)) {
+                  discovered.set(id, {
+                    peerId, multiaddr, transport,
+                    source: "libp2p-kademlia-dht",
+                    verificationStatus: "UNVERIFIED_DHT_CANDIDATE"
+                  });
+                  this.onStatus({ state: "LIBP2P_DHT_PEER_DISCOVERED", peerId, transport });
+                }
+              }
+              if (discovered.size >= 24) break;
+            }
+          } finally {
+            clearTimeout(timer);
+            controller.abort();
+          }
+          if (discovered.size) break;
+        } catch (error) {
+          this.onStatus({
+            state: "LIBP2P_DHT_BOOTSTRAP_FAILED",
+            peerId: bootstrap.peerId,
+            reason: error?.message || String(error)
+          });
+        }
+      }
+      const candidates = [...discovered.values()].slice(0, 24);
+      this.libp2pDhtCandidates = candidates;
+      this.onStatus({
+        state: "LIBP2P_DHT_DISCOVERY_COMPLETE",
+        bootstrapCandidates: this.libp2pCandidates.length,
+        bootstrapConnected,
+        discoveredRelayCandidates: candidates.length,
+        discoveryOnly: true,
+        enrollmentPerformed: false,
+        applicationMessagesSent: false
+      });
+      return candidates;
+    }
+
     async startLibp2pRelay() {
       if (this.libp2pNode || !this.libp2pCandidates.length) return;
       const api = window.IAOGPT_LIBP2P_BROWSER;
@@ -434,13 +508,18 @@
       });
       await node.start();
       this.libp2pNode = node;
+      const dhtCandidates = await this.discoverDhtRelayCandidates(node, api).catch(error => {
+        this.onStatus({ state: "LIBP2P_DHT_DISCOVERY_FAILED", reason: error?.message || String(error) });
+        return [];
+      });
+      const relayCandidates = [...new Map([...this.libp2pCandidates, ...dhtCandidates].map(candidate => [candidate.peerId + "|" + candidate.multiaddr, candidate])).values()];
       const pendingAddresses = [...this.pendingLibp2pAddresses.entries()];
       this.pendingLibp2pAddresses.clear();
       for (const [peerId, record] of pendingAddresses) {
         this.acceptLibp2pRelayAddress(peerId, record).catch(error => this.onStatus({ state: "LIBP2P_RELAY_DIAL_FAILED", peerId, reason: error?.message || String(error) }));
       }
       let reserved = null;
-      for (const candidate of this.libp2pCandidates) {
+      for (const candidate of relayCandidates) {
         if (!candidate || typeof candidate.peerId !== "string" || typeof candidate.multiaddr !== "string") continue;
         try {
           const connection = await dialWithTimeout(node, api.multiaddr(candidate.multiaddr), 15000, "LIBP2P_RELAY_CANDIDATE_DIAL_TIMEOUT");
