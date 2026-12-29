@@ -377,6 +377,26 @@ def main() -> int:
     for marker in ("start_federation_discovery", "start_federation_autojoin", "start_external_network"):
         if marker in api_runtime:
             errors.append(f"LOCAL_API_MUST_NOT_START_LEGACY_DISCOVERY_WORKERS:{marker}")
+    workflow_dir = ROOT / ".github/workflows"
+    for workflow_path in workflow_dir.glob("*.yml"):
+        for line in workflow_path.read_text(encoding="utf-8").splitlines():
+            if line == "  schedule:":
+                errors.append(f"GITHUB_SCHEDULED_RUNTIME_FORBIDDEN:{workflow_path.name}")
+    pages_workflow = (workflow_dir / "pages.yml").read_text(encoding="utf-8")
+    for marker in ("actions/deploy-pages", "actions/upload-pages-artifact", "pages: write", "id-token: write"):
+        if marker in pages_workflow:
+            errors.append(f"GITHUB_PAGES_DEPLOYMENT_FORBIDDEN:{marker}")
+    for relative in (
+        ".github/workflows/peer-package.yml",
+        ".github/workflows/peer-release-distribution.yml",
+        ".github/workflows/replica-recurring-audit.yml",
+        ".github/workflows/iaogpt-chat-availability.yml",
+        ".github/workflows/iaogpt-independent-ai-review.yml",
+        ".github/workflows/merged-pr-accreditation.yml",
+    ):
+        source = (ROOT / relative).read_text(encoding="utf-8")
+        if "actions/upload-artifact" in source:
+            errors.append(f"CENTRAL_PACKAGE_OR_OPERATIONAL_ARTIFACT_PUBLICATION_FORBIDDEN:{relative}")
     p2p_ci = (ROOT / ".github/workflows/p2p-public-discovery-evidence.yml").read_text(encoding="utf-8")
     for marker in ("schedule:", "actions/upload-artifact", "p2p_public_discovery_smoke.py", "Contact public libp2p DHT"):
         if marker in p2p_ci:
