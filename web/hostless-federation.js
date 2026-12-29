@@ -544,17 +544,18 @@
             typeof msg.body.challenge !== "string" || msg.body.challenge.length < 16 ||
             Math.abs(Date.now() - msg.body.issuedAt) > 120000 ||
             !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) {
-          channel.close(); throw new Error("SIGNED_HANDSHAKE_INVALID");
+          if (channel) channel.close(); throw new Error("SIGNED_HANDSHAKE_INVALID");
         }
         if (!await this.verifyConsentRecord(msg.consent, peerId, msg.publicKey)) {
-          channel.close(); throw new Error("SIGNED_FEDERATION_CONSENT_INVALID");
+          if (channel) channel.close(); throw new Error("SIGNED_FEDERATION_CONSENT_INVALID");
         }
         this.authenticatedPeers.add(peerId);
         this.reconnectAttempts.delete(peerId);
         const reconnectTimer = this.reconnectTimers.get(peerId);
         if (reconnectTimer) clearTimeout(reconnectTimer);
         this.reconnectTimers.delete(peerId);
-        this.onStatus({ state: "PEER_AUTHENTICATED", peerId, consentRecord: msg.consent, handshake: msg.body, signature: msg.signature, publicKey: msg.publicKey, localHandshake: this.localHandshakes.get(peerId) });
+        this.onStatus({ state: "PEER_AUTHENTICATED", peerId, consentRecord: msg.consent, handshake: msg.body, signature: msg.signature, publicKey: msg.publicKey, localHandshake: this.localHandshakes.get(peerId), transport: channel ? "webrtc-datachannel" : "nostr-multi-relay" });
+        if (!channel) await this.retransmitNostr(peerId);
         return;
       }
       if (msg.type === "data") {
@@ -574,11 +575,11 @@
           stored.pinned = await this.putReceived(stored);
           this.seenMemory.add(msg.body.id);
           this.onMessage({ ...msg.body, peerId });
-          if (stored.pinned) await this.forwardSyncRecords([stored], peerId);
+          if (stored.pinned && channel) await this.forwardSyncRecords([stored], peerId);
         }
         const ack = { id: msg.body.id, ackedAt: Date.now(), from: this.peerId };
         const ackPublicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
-        channel.send(JSON.stringify({ type: "ack", body: ack, publicKey: ackPublicKey, signature: await this.sign(ack) }));
+        await this.sendPeerPacket(peerId, channel, { type: "ack", body: ack, publicKey: ackPublicKey, signature: await this.sign(ack) });
       } else if (["sync_request", "sync_batch", "sync_ack"].includes(msg.type)) {
         if (!this.authenticatedPeers.has(peerId)) throw new Error("PEER_HANDSHAKE_REQUIRED");
         if (!await this.verifyControl(peerId, msg)) return;
