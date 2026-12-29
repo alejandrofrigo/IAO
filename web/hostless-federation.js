@@ -280,7 +280,7 @@
 
     scheduleReconnect(peerId) {
       // Only the lexicographically smaller identity dials, avoiding offer glare.
-      if (this.closed || this.peerId.localeCompare(peerId) >= 0 || this.reconnectTimers.has(peerId)) return;
+      if (this.closed || this.peerId >= peerId || this.reconnectTimers.has(peerId)) return;
       const attempt = this.reconnectAttempts.get(peerId) || 0;
       if (attempt >= 8) {
         this.onStatus({ state: "PEER_RECONNECT_EXHAUSTED", peerId, attempts: attempt });
