@@ -150,10 +150,17 @@ def test_browser_e2e_proves_persisted_membership_recovery_after_restart_and_reco
 def test_only_fully_verified_bilateral_membership_records_are_pinned_for_replication():
     source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     assert "async verifyMembershipPayload(payload)" in source
-    assert "this.verifyConsentRecord(body.localConsent, body.signerPeerId, payload.publicKey)" in source
-    assert "this.verifyConsentRecord(body.remoteConsent, body.peerId, body.remoteHandshake?.publicKey)" in source
+    assert "this.verifyHistoricalConsentRecord(body.localConsent, body.signerPeerId, payload.publicKey, body.createdAt)" in source
+    assert "this.verifyHistoricalConsentRecord(body.remoteConsent, body.peerId, body.remoteHandshake?.publicKey, body.createdAt)" in source
     assert "await verifyHandshake(body.localHandshake, body.signerPeerId)" in source
     assert "await verifyHandshake(body.remoteHandshake, body.peerId)" in source
     assert "const pinned = await this.verifyMembershipPayload(payload)" in source
     assert "if (stored.pinned) await this.forwardSyncRecords([stored], peerId)" in source
     assert "if (stored.pinned) newlyStored.push(stored)" in source
+
+def test_membership_ledger_verifies_consent_at_issuance_not_current_wall_clock():
+    source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "async verifyHistoricalConsentRecord(record, peerId, publicKeyB64, atTime)" in source
+    assert "body.expiresAt <= atTime" in source
+    assert "this.verifyHistoricalConsentRecord(body.localConsent" in source
+    assert "this.verifyHistoricalConsentRecord(body.remoteConsent" in source
