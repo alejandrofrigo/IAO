@@ -85,3 +85,15 @@ def test_relay_candidate_refresh_is_limited_to_verified_reservations_on_main():
     assert "python tools/refresh_libp2p_bootstrap.py" in workflow
     assert "github.ref == 'refs/heads/main'" in workflow
     assert 'else {"contents"} if path == ".github/workflows/browser-libp2p-webtransport-probe.yml"' in self_review
+
+
+def test_existing_browser_federation_workflow_runs_two_independent_relay_peers():
+    workflow = (ROOT / ".github" / "workflows" / "browser-federation-e2e.yml").read_text(encoding="utf-8")
+    verifier = (ROOT / "tests" / "verify-browser-nostr-artifacts.mjs").read_text(encoding="utf-8")
+    assert "independent-peer:" in workflow
+    assert "ubuntu-latest" in workflow and "ubuntu-22.04" in workflow
+    assert "node tests/browser-nostr-signaling-e2e.mjs" in workflow
+    assert "verify-independent-peers:" in workflow
+    assert "node tests/verify-browser-nostr-artifacts.mjs" in workflow
+    assert '"libp2p-circuit-relay-v2"' in verifier
+    assert "p2p_artifact_data_plane_not_circuit_relay" in verifier
