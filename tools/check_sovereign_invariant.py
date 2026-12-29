@@ -357,7 +357,7 @@ def main() -> int:
          ("urllib", "urlopen", "https://")),
         ("tools/iao_federation_autonomy.py", "CENTRAL_DISCOVERY_FEEDS_DISABLED_P2P_ONLY",
          ("urllib", "urlopen", "federation_transport")),
-        ("tools/iao_federation_autonomous.py", "LEGACY_HTTP_NOSTR_IPFS_AUTOJOIN_DISABLED_P2P_ONLY",
+        ("tools/iao_federation_autonomous.py", "LEGACY_HTTP_DIRECTORY_AUTOJOIN_DISABLED_P2P_ONLY",
          ("urllib", "urlopen", "fetch_public_json", "nostr", "https://")),
         ("omega/federation_autonomous_hub.py", "CENTRAL_AUTONOMOUS_HUB_FORBIDDEN_P2P_ONLY",
          ("tavily.com", "urllib", "urlopen", "federation_discovery_engine")),
