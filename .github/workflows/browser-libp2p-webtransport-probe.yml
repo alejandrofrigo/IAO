@@ -11,14 +11,6 @@ on:
       - "tests/browser-libp2p-webtransport-e2e.mjs"
       - ".github/workflows/browser-libp2p-webtransport-probe.yml"
       - "tools/refresh_libp2p_bootstrap.py"
-  pull_request:
-    paths:
-      - "web/libp2p-browser-bootstrap.json"
-      - "web/libp2p-browser-entry.mjs"
-      - "web/libp2p-browser-probe.js"
-      - "tests/browser-libp2p-webtransport-e2e.mjs"
-      - "tests/test_browser_libp2p_webtransport_contract.py"
-      - ".github/workflows/browser-libp2p-webtransport-probe.yml"
   workflow_dispatch:
   schedule:
     - cron: "17 */12 * * *"
