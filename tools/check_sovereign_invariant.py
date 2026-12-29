@@ -18,6 +18,8 @@ NETWORK_DISCOVERY_CONFIG = ROOT / "config/network-discovery.json"
 EDGE_CARGO = ROOT / "mobile/rust/edge-core/Cargo.toml"
 EDGE_HOST = ROOT / "mobile/rust/edge-core/src/host.rs"
 P2P_NODE = ROOT / "tools/iao_libp2p_federation_node.py"
+CONSENSUS_GOSSIP = ROOT / "omega/federated_consensus_gossip.py"
+GOSSIP_BUS = ROOT / "omega/federation_gossipsub.py"
 REMOVED_CENTRAL_PATHS = (
     ".github/workflows/github-node-manifest.yml",
     ".github/workflows/github-knowledge-service.yml",
@@ -167,6 +169,25 @@ def main() -> int:
             errors.append("PEER_KEY_MUST_NOT_PROVE_INDEPENDENT_FAILURE_DOMAIN")
         if '"independent_failure_domains_verified": 0' not in node_source:
             errors.append("UNPROVEN_FAILURE_DOMAINS_MUST_NOT_BE_COUNTED")
+    if not CONSENSUS_GOSSIP.is_file() or not GOSSIP_BUS.is_file():
+        errors.append("FEDERATED_CONSENSUS_GOSSIP_TRANSPORT_MISSING")
+    else:
+        consensus_source = CONSENSUS_GOSSIP.read_text(encoding="utf-8")
+        gossip_source = GOSSIP_BUS.read_text(encoding="utf-8")
+        for marker in ("SQLiteConsensusGossipInbox", "Ed25519PublicKey.from_public_bytes", "MAX_TTL_SECONDS", "event_id"):
+            if marker not in consensus_source:
+                errors.append(f"CONSENSUS_GOSSIP_INVARIANT_MISSING:{marker}")
+        for marker in ("CONSENSUS_TOPIC", "validate_consensus_gossip_message", "consume_consensus_forever", "publish_consensus_message"):
+            if marker not in gossip_source:
+                errors.append(f"CONSENSUS_GOSSIP_BUS_FEATURE_MISSING:{marker}")
+        if "CONSENSUS_TOPIC" not in gossip_source.split("allowed_topics=", 1)[-1].split(")", 1)[0]:
+            errors.append("CONSENSUS_TOPIC_NOT_IN_ALLOWED_GOSSIP_TOPICS")
+    if P2P_NODE.is_file():
+        node_source = P2P_NODE.read_text(encoding="utf-8")
+        if "consume_consensus_forever" not in node_source or "SQLiteConsensusGossipInbox" not in node_source:
+            errors.append("CONSENSUS_GOSSIP_NOT_WIRED_IN_PEER_RUNTIME")
+        if '"bft_validator_membership": "NOT_ACTIVATED_NO_INDEPENDENT_FAILURE_DOMAIN_PROOFS"' not in node_source:
+            errors.append("BFT_MUST_NOT_ACTIVATE_WITH_UNVERIFIED_FAILURE_DOMAINS")
     if not NETWORK_DISCOVERY_CONFIG.is_file():
         errors.append("P2P_DISCOVERY_CONFIG_MISSING")
     else:
