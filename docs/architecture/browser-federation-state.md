@@ -38,6 +38,8 @@ This replication boundary is intentional: ordinary `IAOGPT_CHAT_MESSAGE_V1` cont
 
 The browser ledger is replicated between currently connected peers' IndexedDB stores. It is not a server-side durable replica, hardware fsync guarantee, BFT consensus, or quorum receipt. Browser profile deletion, storage eviction, device loss, and peers going offline can still remove all copies. The new browser E2E is designed to test persistence across a page restart and recovery after deliberately deleting one local record; its result remains unproven until the workflow and artifacts pass.
 
+The separate `.github/workflows/browser-global-nostr-discovery.yml` matrix runs one peer on `ubuntu-latest` and another on `ubuntu-22.04`. Each runner discovers the other through public Nostr relays, authenticates over Ed25519, exchanges a signed chat message over direct WebRTC, and now sends a signed BASIC membership event that the other runner must independently verify and persist. The verifier cross-checks both peer IDs, event IDs, hashes, signer IDs, and artifacts. These are independent ephemeral GitHub runners—not independent operators or continuously running production devices.
+
 ## Remote replica adapter contract
 
 `web/hostless-replica-http-adapter.js` adds an opt-in HTTPS client adapter. The FastAPI replica routes are disabled by default; an independently operated node must explicitly set `IAO_REPLICA_NODE_ENABLED=true` and provide a persistent `IAO_REPLICA_STATE_DIR`. It refuses non-HTTPS endpoints, omits browser credentials, rejects redirects, and exposes:
