@@ -15,9 +15,9 @@
     }
   ],
   "distribution": {
-    "strategy": "authenticated-webrtc-p2p-content-addressed-transfer",
+    "strategy": "authenticated-webrtc-or-libp2p-stream-content-addressed-transfer",
     "status": "IMPLEMENTED_REQUIRES_LIVE_PEER_QUALIFICATION",
     "integrity_enforcement": "STREAMING_SHA256_VERIFICATION_BEFORE_CACHE_AND_SERVE",
-    "fallback": "pinned-origin"
+    "fallback": "pinned-origin-when-no-verified-peer-is-available"
   }
 }
