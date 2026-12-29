@@ -349,6 +349,7 @@ def _verify_document(
             binding,
             expected_transport_id=transport_id,
             expected_transport_peer_id=transport_peer_id,
+            now=int(float(timestamp)),
         )
         if (verified_binding["node_id"] != node_id
                 or verified_binding["public_key"] != public_hex):
@@ -417,8 +418,10 @@ def _hello(
     from omega.transport_identity_binding import create_transport_identity_binding
 
     node_id, public_key = _node_identity(key)
+    timestamp = time.time()
     binding = create_transport_identity_binding(
         key, transport_id=transport_id, transport_peer_id=libp2p_peer_id,
+        now=int(timestamp),
     )
     document = {
         "protocol": "iaogpt-federation",
@@ -429,7 +432,7 @@ def _hello(
         "transport_peer_id": libp2p_peer_id,
         "transport_binding": binding,
         "nonce": nonce,
-        "timestamp": time.time(),
+        "timestamp": timestamp,
         "consent": consent is True,
         "capabilities": _validated_capabilities(capabilities),
         "lease_seconds": 3600,
