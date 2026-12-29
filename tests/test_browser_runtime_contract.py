@@ -54,3 +54,12 @@ def test_real_browser_model_smoke_uses_actual_runtime_not_a_model_stub():
     assert "node tools/build_browser_runtime.mjs" in workflow
     assert "node tests/browser-model-inference-smoke.mjs" in workflow
     assert "workflow_dispatch:" in workflow
+
+def test_pages_pipeline_builds_and_publishes_local_model_runtime():
+    workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+    assert "@huggingface/transformers@3.8.1" in workflow
+    assert "@noble/hashes@1.8.0" in workflow
+    assert "node tools/build_browser_runtime.mjs" in workflow
+    assert "cp web/iao-transformers.bundle.js _site/iao-transformers.bundle.js" in workflow
+    assert "cp -a web/onnxruntime _site/onnxruntime" in workflow
+    assert "node tests/browser-runtime-hash-e2e.mjs" in workflow
