@@ -2247,8 +2247,13 @@ async def _run():
                     ),
                     "persisted_peer_records": len(persisted_peers),
                     "persisted_peer_connections": persisted_peer_connected,
+                    "persistent_protocol_verified_peer_records": len(persisted_independent_peers),
+                    "persistent_protocol_verified_peer_connections": persistent_independent_peer_connected,
+                    # Legacy field names remain for consumers; these counts prove
+                    # protocol admission, not independent operators or failure domains.
                     "persistent_independent_peer_records": len(persisted_independent_peers),
                     "persistent_independent_peer_connections": persistent_independent_peer_connected,
+                    "independent_failure_domains_verified": 0,
                     "persistent_independent_peer_registry": {
                         **(
                             persistent_peer_registry.status()
@@ -2256,10 +2261,16 @@ async def _run():
                             else {
                                 "records": len(persisted_independent_peers),
                                 "active_verified": 0,
+                                "protocol_verified_peers": 0,
+                                "independent_operator_verified": 0,
+                                "independent_failure_domains_verified": 0,
+                                "unverified_failure_domains": 0,
                                 "expired_or_invalid": len(persisted_independent_peers),
                             }
                         ),
                         "last_error": persistent_peer_registry_error,
+                        "failure_domain_assessment": "UNVERIFIED",
+                        "independent_operator_claim": False,
                     },
                     "dht_protocol": IAOGPT_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "discovery_dht_protocol": PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
