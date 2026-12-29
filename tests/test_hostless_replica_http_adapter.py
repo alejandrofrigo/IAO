@@ -18,3 +18,15 @@ def test_http_replica_adapter_exposes_store_and_readback_contract():
     assert 'REPLICA_RECEIPT_IDENTITY_MISMATCH' in source
     assert 'REPLICA_BLOCK_CID_MISMATCH' in source
     assert "window.IAOGPTHttpReplicaAdapter" in source
+
+
+def test_http_replica_adapter_verifies_content_hash_and_signed_durable_receipts():
+    source = (ROOT / "web" / "hostless-replica-http-adapter.js").read_text(encoding="utf-8")
+    assert 'const actual = "sha256:" + hex(await digest(blockBytes(block)))' in source
+    assert 'REPLICA_BLOCK_CONTENT_HASH_MISMATCH' in source
+    assert 'IAOGPT_REPLICA_RECEIPT_V1' in source
+    assert 'REPLICA_RECEIPT_SIGNATURE_INVALID' in source
+    assert 'REPLICA_RECEIPT_CLAIM_INVALID' in source
+    assert 'body.durable !== true' in source
+    assert 'REPLICA_RETENTION_LEASE_REQUIRED' in source
+    assert 'REPLICA_RECEIPT_IDENTITY_MISMATCH' in source
