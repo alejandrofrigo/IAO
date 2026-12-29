@@ -16,7 +16,7 @@ The browser bundle pins a compatible js-libp2p stack:
 - `@libp2p/dcutr@3.0.37`
 - Noise, Yamux and Identify
 
-The browser node listens on both `/p2p-circuit` and `/webrtc`: the former obtains a Circuit Relay v2 reservation and the latter exposes a WebRTC listener for compatible native adapters. It enables the WebRTC transport. After a live Circuit Relay v2 reservation, libp2p must expose a full `/p2p-circuit/webrtc/p2p/<peer-id>` address. IAOGPT advertises and dials that actual address; it does not synthesize a WebRTC route from a generic circuit address. DCUtR is enabled so compatible peers can attempt to upgrade a relayed connection to a direct path when their transports and NATs permit it. The relayed path remains available while its reservation is valid.
+The browser node always enables `/p2p-circuit` and conditionally adds `/webrtc` only when `RTCPeerConnection` exists. It registers WebTransport, WebSockets and WebRTC only when each browser API is available, so unsupported transports do not prevent the remaining adapters from starting. After a live Circuit Relay v2 reservation, libp2p must expose a full `/p2p-circuit/webrtc/p2p/<peer-id>` address. IAOGPT advertises and dials that actual address; it does not synthesize a WebRTC route from a generic circuit address. DCUtR is enabled so compatible peers can attempt to upgrade a relayed connection to a direct path when their transports and NATs permit it. The relayed path remains available while its reservation is valid.
 
 ## Relay qualification
 
