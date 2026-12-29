@@ -333,7 +333,12 @@ instance=new Transport({
   libp2pCandidates:bootstrap?.libp2p_relays||[],
   iceServers:bootstrap?.ice_servers?.length?bootstrap.ice_servers:undefined,
   consentRecord,
-  onStatus:event=>queueFederationEvidence(event,instance),
+  onStatus:event=>{
+    queueFederationEvidence(event,instance);
+    if(event.state==="LIBP2P_RELAY_RESERVATION_ESTABLISHED")federationStatus.textContent="Federación: relay Circuit Relay v2 reservado ("+event.relayPeerId+"); esperando peers.";
+    else if(event.state==="LIBP2P_CIRCUIT_RELAY_AUTHENTICATED")federationStatus.textContent="Federación: peer "+event.peerId.slice(0,12)+" autenticado por Circuit Relay v2; transporte P2P cifrado activo.";
+    else if(event.state==="LIBP2P_RELAY_UNAVAILABLE")federationStatus.textContent="Federación: relay Circuit Relay v2 no disponible en este momento; se mantiene descubrimiento y conexión directa.";
+  },
   onMessage:message=>{
     if(artifactTransfer)artifactTransfer.handleMessage(message).catch(error=>queueFederationEvidence({state:"P2P_ARTIFACT_CONTROL_REJECTED",reason:error?.message||String(error)},instance));
     handleFederationMessage(message,instance);
