@@ -43,7 +43,7 @@ jobs:
         with:
           node-version: "22"
       - name: Install pinned browser runtime and test tools
-        run: npm install --no-save --no-audit --no-fund playwright@1.55.0 @noble/curves@1.8.1 @noble/hashes@1.8.0 esbuild@0.28.2 @huggingface/transformers@3.8.1
+        run: npm install --no-save --no-audit --no-fund playwright@1.66.1 @noble/curves@1.8.1 @noble/hashes@1.8.0 esbuild@0.28.2 @huggingface/transformers@3.8.1
       - name: Build self-hosted Transformers.js and ONNX WASM runtime
         run: node tools/build_browser_runtime.mjs
       - name: Install Chromium
