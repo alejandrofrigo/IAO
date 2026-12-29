@@ -59,7 +59,7 @@ const room = "e2e-" + crypto.randomUUID();
 const consentHelper = `window.__makeTestConsent = async () => {
   const identity = await crypto.subtle.generateKey({name:"Ed25519"}, false, ["sign","verify"]);
   const publicBytes = new Uint8Array(await crypto.subtle.exportKey("raw", identity.publicKey));
-  const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
+  const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/g,"");
   const peerId = b64(await crypto.subtle.digest("SHA-256", publicBytes));
   const issuedAt = Date.now();
   const body = {schema:"IAOGPT_FEDERATION_LOCAL_CONSENT_V1",subjectPeerId:peerId,protocol:"iaogpt-federation-v1",membershipScope:"BASIC",capabilities:["federation.message"],deniedCapabilities:["remote.task.execute","storage.contribute","relay.host","federated.memory.sync","device.control","private.data.read"],issuedAt,expiresAt:issuedAt+31536000000,consent:"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN",trigger:"FIRST_CHAT_SEND"};
