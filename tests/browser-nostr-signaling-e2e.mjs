@@ -200,6 +200,41 @@ try {
     throw new Error("REMOTE_MEMBERSHIP_EVENT_NOT_VERIFIED_OR_PERSISTED:" + JSON.stringify(remoteMembershipProof));
   }
 
+  let artifactEvidence;
+  if (slot === "B") {
+    artifactEvidence = await page.evaluate(async ({sha256, size}) => {
+      const response = await window.__artifactTransfer.requestArtifact({
+        sha256, maxBytes:size, offerTimeoutMs:20000
+      });
+      if (!response || !response.ok) throw new Error("P2P_ARTIFACT_PROVIDER_NOT_FOUND");
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+      const actualSha256 = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+      const received = window.__events.filter(event => event.type === "artifact" &&
+        event.status.state === "P2P_ARTIFACT_RECEIVED").at(-1);
+      if (bytes.length !== size || actualSha256 !== sha256 || !received) {
+        throw new Error("P2P_ARTIFACT_CONTENT_VERIFICATION_FAILED");
+      }
+      return {
+        role:"consumer", sha256:actualSha256, bytes:bytes.length,
+        peerId:received.status.providerPeerId, verified:true
+      };
+    }, {sha256:started.artifactSha256,size:started.artifactBytes});
+  } else {
+    const servedEvents = await waitFor(events => events.some(event => event.type === "artifact" &&
+      event.status.state === "P2P_ARTIFACT_SERVED"), "P2P_ARTIFACT_SERVED");
+    const served = servedEvents.filter(event => event.type === "artifact" &&
+      event.status.state === "P2P_ARTIFACT_SERVED").at(-1);
+    artifactEvidence = {
+      role:"provider", sha256:served.status.sha256, bytes:served.status.bytes,
+      peerId:served.status.requesterPeerId, verified:true
+    };
+  }
+  if (!artifactEvidence.verified || artifactEvidence.sha256 !== started.artifactSha256 ||
+      artifactEvidence.bytes !== started.artifactBytes) {
+    throw new Error("CROSS_RUNNER_P2P_ARTIFACT_EVIDENCE_INVALID");
+  }
+
   const summary = {
     result:"PASS",
     slot,
@@ -231,6 +266,11 @@ try {
     remoteMembershipRecordPinned:remoteMembershipProof.pinned,
     remoteMembershipRecordVerified:remoteMembershipProof.verified,
     replicatedSignedMembershipEvent:true,
+    p2pArtifactRole:artifactEvidence.role,
+    p2pArtifactSha256:artifactEvidence.sha256,
+    p2pArtifactBytes:artifactEvidence.bytes,
+    p2pArtifactPeerId:artifactEvidence.peerId,
+    p2pArtifactTransferVerified:artifactEvidence.verified,
     observedAt:new Date().toISOString()
   };
   fs.mkdirSync("artifacts/browser-nostr", {recursive:true});
