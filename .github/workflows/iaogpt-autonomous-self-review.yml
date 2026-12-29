@@ -230,11 +230,3 @@ jobs:
               raise SystemExit(2)
           PY
 
-      - name: Retain review evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: iaogpt-self-review-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
-          path: artifacts/iaogpt-self-review/
-          if-no-files-found: error
-          retention-days: 90
