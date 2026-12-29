@@ -1,7 +1,5 @@
-name: IAOGPT browser peer contract
+name: IAOGPT browser peer contract (CI only)
 on:
-  schedule:
-    - cron: "17 */6 * * *"
   workflow_dispatch:
   pull_request:
     paths:
