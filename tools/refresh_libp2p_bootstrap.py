@@ -50,9 +50,7 @@ def build_manifest(
             "verificationStatus": "VERIFIED",
             "relayServiceSupported": True,
             "relayReservationEstablished": True,
-            "source": "public-dht-discovery-authenticated-peer",
-            "relayServiceSupported": True,
-            "relayReservationEstablished": True,
+            "source": item.get("source") or "public-dht-discovery-authenticated-peer",
         })
     if not candidates:
         raise ValueError("NO_VERIFIED_PUBLIC_RELAY_RESERVATION_CANDIDATES")
@@ -61,7 +59,7 @@ def build_manifest(
     return {
         "schema": "IAOGPT_LIBP2P_BROWSER_BOOTSTRAP_CANDIDATES_V1",
         "source": {
-            "workflow": "IAOGPT browser libp2p WebTransport bootstrap probe",
+            "workflow": "IAOGPT browser libp2p Circuit Relay v2 bootstrap probe",
             "runId": str(run_id),
             "commit": commit_sha,
             "reportSha256": hashlib.sha256(report_bytes).hexdigest(),
