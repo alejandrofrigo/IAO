@@ -5,11 +5,11 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use iroh::{
-    Endpoint, SecretKey,
+    Endpoint, EndpointAddr, EndpointId, SecretKey,
     endpoint::{RelayMode, presets},
     protocol::Router,
 };
@@ -24,7 +24,7 @@ use iroh_mainline_endpoint_discovery::{
     AddrIndex, Hash, Publisher, Resolver, infohash_from_blake3,
 };
 use n0_future::StreamExt;
-use n0_mainline::{Dht, Id};
+use n0_mainline::{Dht, Id, MutableItem, SigningKey};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use zeroize::Zeroize;
@@ -37,6 +37,11 @@ const INDEX_RENDEZVOUS_HASH: [u8; 20] = [
 const MAX_IPC_LINE: usize = 16 * 1024;
 const MAX_CANDIDATES: usize = 128;
 const MAX_REPLICA_VALUE: usize = 8 * 1024;
+const ADDRESS_RECORD_SALT: &[u8] = b"iaogpt/iroh/endpoint-address/v1";
+const ADDRESS_RECORD_SCHEMA: &str = "iaogpt-iroh-endpoint-address-v1";
+const ADDRESS_RECORD_TTL_MS: u64 = 2 * 60 * 60 * 1000;
+const ADDRESS_RECORD_REFRESH_SECS: u64 = 30 * 60;
+const MAX_ADDRESS_RECORD_BYTES: usize = 900;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +53,7 @@ struct Request {
     key: Option<String>,
     value: Option<String>,
     ticket: Option<String>,
+    endpoint_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -68,6 +74,13 @@ struct Response {
     content_hash: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolved_address: Option<EndpointAddr>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    address_record_seq: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    address_record_expires_at_unix_ms: Option<u64>,
+    address_record_verified: bool,
     membership_granted: bool,
     capabilities_granted: Vec<String>,
 }
@@ -148,6 +161,10 @@ fn response(
         ticket,
         content_hash,
         error,
+        resolved_address: None,
+        address_record_seq: None,
+        address_record_expires_at_unix_ms: None,
+        address_record_verified: false,
         membership_granted: false,
         capabilities_granted: Vec::new(),
     }
@@ -165,6 +182,110 @@ fn error_response(endpoint_id: &str, endpoint_addr: &str, code: &str) -> Respons
         None,
         Some(code.to_owned()),
     )
+}
+
+#[derive(Serialize, Deserialize)]
+struct SignedEndpointAddressRecord {
+    schema: String,
+    endpoint_id: String,
+    endpoint_addr: String,
+    issued_at_unix_ms: u64,
+    expires_at_unix_ms: u64,
+}
+
+fn unix_time_ms() -> Result<u64, Box<dyn std::error::Error>> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?)
+}
+
+async fn publish_endpoint_address(
+    dht: &Dht,
+    signer: &SigningKey,
+    endpoint_addr: &EndpointAddr,
+) -> Result<(i64, u64), Box<dyn std::error::Error>> {
+    let public_key = signer.verifying_key().to_bytes();
+    if endpoint_addr.id.as_bytes() != &public_key {
+        return Err("ADDRESS_RECORD_SIGNER_DOES_NOT_MATCH_ENDPOINT_ID".into());
+    }
+
+    let issued_at_unix_ms = unix_time_ms()?;
+    let expires_at_unix_ms = issued_at_unix_ms.saturating_add(ADDRESS_RECORD_TTL_MS);
+    let record = SignedEndpointAddressRecord {
+        schema: ADDRESS_RECORD_SCHEMA.to_owned(),
+        endpoint_id: endpoint_addr.id.to_string(),
+        endpoint_addr: serde_json::to_string(endpoint_addr)?,
+        issued_at_unix_ms,
+        expires_at_unix_ms,
+    };
+    let value = serde_json::to_vec(&record)?;
+    if value.len() > MAX_ADDRESS_RECORD_BYTES {
+        return Err("ADDRESS_RECORD_TOO_LARGE_FOR_MAINLINE".into());
+    }
+
+    let latest = dht
+        .get_mutable_most_recent(&public_key, Some(ADDRESS_RECORD_SALT))
+        .await?;
+    let seq = match latest.as_ref() {
+        Some(item) => item
+            .seq()
+            .checked_add(1)
+            .ok_or("ADDRESS_RECORD_SEQUENCE_EXHAUSTED")?,
+        None => 1,
+    };
+    let cas = latest.as_ref().map(|item| item.seq());
+    let item = MutableItem::new(signer, &value, seq, Some(ADDRESS_RECORD_SALT));
+    dht.put_mutable(item, cas).await?;
+    Ok((seq, expires_at_unix_ms))
+}
+
+fn validate_endpoint_address_record(
+    expected_id: &EndpointId,
+    item: &MutableItem,
+) -> Result<(EndpointAddr, u64), &'static str> {
+    if item.key() != expected_id.as_bytes() {
+        return Err("ADDRESS_RECORD_SIGNER_MISMATCH");
+    }
+    let record: SignedEndpointAddressRecord =
+        serde_json::from_slice(item.value()).map_err(|_| "ADDRESS_RECORD_INVALID")?;
+    if record.schema != ADDRESS_RECORD_SCHEMA {
+        return Err("ADDRESS_RECORD_SCHEMA_INVALID");
+    }
+    if record.endpoint_id != expected_id.to_string() {
+        return Err("ADDRESS_RECORD_ID_MISMATCH");
+    }
+    let endpoint_addr: EndpointAddr =
+        serde_json::from_str(&record.endpoint_addr).map_err(|_| "ADDRESS_RECORD_INVALID")?;
+    if endpoint_addr.id != *expected_id {
+        return Err("ADDRESS_RECORD_ADDRESS_ID_MISMATCH");
+    }
+    if endpoint_addr.addrs.is_empty() {
+        return Err("ADDRESS_RECORD_HAS_NO_ADDRESSES");
+    }
+    let now = unix_time_ms().map_err(|_| "ADDRESS_RECORD_CLOCK_UNAVAILABLE")?;
+    if record.expires_at_unix_ms <= now {
+        return Err("ADDRESS_RECORD_EXPIRED");
+    }
+    if item.seq() < 1 || record.issued_at_unix_ms > now.saturating_add(5 * 60 * 1000) {
+        return Err("ADDRESS_RECORD_TIME_OR_SEQUENCE_INVALID");
+    }
+    Ok((endpoint_addr, record.expires_at_unix_ms))
+}
+
+async fn resolve_endpoint_address(
+    dht: &Dht,
+    endpoint_id: &EndpointId,
+) -> Result<(EndpointAddr, i64, u64), &'static str> {
+    let item = dht
+        .get_mutable_most_recent(endpoint_id.as_bytes(), Some(ADDRESS_RECORD_SALT))
+        .await
+        .map_err(|_| "ADDRESS_DHT_UNAVAILABLE")?
+        .ok_or("ADDRESS_RECORD_NOT_FOUND")?;
+    let seq = item.seq();
+    let (endpoint_addr, expires_at_unix_ms) =
+        validate_endpoint_address_record(endpoint_id, &item)?;
+    Ok((endpoint_addr, seq, expires_at_unix_ms))
 }
 
 async fn handle_request(
