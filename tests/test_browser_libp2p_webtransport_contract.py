@@ -228,7 +228,9 @@ def test_scheduled_global_federation_e2e_can_use_only_verified_bootstrap_manifes
 def test_scheduled_global_and_relay_probe_workflows_do_not_duplicate_pr_validation():
     global = (ROOT / ".github" / "workflows" / "browser-global-nostr-discovery.yml").read_text(encoding="utf-8")
     probe = (ROOT / ".github" / "workflows" / "browser-libp2p-webtransport-probe.yml").read_text(encoding="utf-8")
+    model = (ROOT / ".github" / "workflows" / "browser-model-inference-smoke.yml").read_text(encoding="utf-8")
     federation = (ROOT / ".github" / "workflows" / "browser-federation-e2e.yml").read_text(encoding="utf-8")
     assert "pull_request:" not in global
     assert "pull_request:" not in probe
+    assert "pull_request:" not in model
     assert '"fix/**"' not in federation
