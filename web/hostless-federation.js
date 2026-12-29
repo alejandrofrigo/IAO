@@ -521,10 +521,14 @@
       }
       const body = record.body;
       const suffix = "/p2p-circuit/webrtc/p2p/" + body.libp2pPeerId;
-      const candidate = this.libp2pCandidates.find(item => item.peerId === body.relayPeerId);
+      const relayBase = typeof body.multiaddr === "string" && body.multiaddr.endsWith(suffix)
+        ? body.multiaddr.slice(0, -suffix.length)
+        : "";
+      const candidate = this.libp2pCandidates.find(item =>
+        item.peerId === body.relayPeerId && item.multiaddr === relayBase
+      );
       if (!candidate || body.from !== peerId || body.expiresAt <= Date.now() ||
-          typeof body.libp2pPeerId !== "string" || typeof body.multiaddr !== "string" ||
-          !body.multiaddr.endsWith(suffix) ||
+          typeof body.libp2pPeerId !== "string" || !relayBase ||
           !body.multiaddr.includes("/p2p/" + body.relayPeerId + "/p2p-circuit/webrtc/p2p/")) {
         throw new Error("LIBP2P_RELAY_ADDRESS_INVALID");
       }
@@ -534,7 +538,6 @@
         this.pendingLibp2pAddresses.set(peerId, record);
         return false;
       }
-      const relayBase = body.multiaddr.slice(0, -suffix.length);
       const dialAddresses = [
         body.multiaddr,
         relayBase + "/p2p-circuit/p2p/" + body.libp2pPeerId
