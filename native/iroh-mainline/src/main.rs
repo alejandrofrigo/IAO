@@ -1,16 +1,28 @@
 //! Iroh + Mainline discovery and durable read-only document replication.
 //! Discovery and transport never grant IAOGPT federation membership.
 use std::{
-    env, fs::{self, OpenOptions}, io::Write, path::{Path, PathBuf}, time::Duration,
+    env,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+    time::Duration,
 };
-use iroh::{Endpoint, SecretKey, endpoint::{RelayMode, presets}, protocol::Router};
-use iroh_blobs::{BlobsProtocol, store::fs::FsStore, ALPN as BLOBS_ALPN};
+
+use iroh::{
+    Endpoint, SecretKey,
+    endpoint::{RelayMode, presets},
+    protocol::Router,
+};
+use iroh_blobs::{ALPN as BLOBS_ALPN, BlobsProtocol, store::fs::FsStore};
 use iroh_docs::{
-    Capability, DocTicket, api::protocol::{AddrInfoOptions, ShareMode},
-    protocol::Docs, ALPN as DOCS_ALPN,
+    ALPN as DOCS_ALPN, Capability, DocTicket,
+    api::protocol::{AddrInfoOptions, ShareMode},
+    protocol::Docs,
 };
-use iroh_gossip::{net::Gossip, ALPN as GOSSIP_ALPN};
-use iroh_mainline_endpoint_discovery::{AddrIndex, Hash, Publisher, Resolver, infohash_from_blake3};
+use iroh_gossip::{ALPN as GOSSIP_ALPN, net::Gossip};
+use iroh_mainline_endpoint_discovery::{
+    AddrIndex, Hash, Publisher, Resolver, infohash_from_blake3,
+};
 use n0_future::StreamExt;
 use n0_mainline::{Dht, Id};
 use serde::{Deserialize, Serialize};
@@ -61,18 +73,28 @@ struct Response {
 }
 
 fn load_or_create_secret(path: &Path) -> Result<SecretKey, Box<dyn std::error::Error>> {
-    if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
     let bytes = if path.exists() {
         let metadata = fs::symlink_metadata(path)?;
-        if !metadata.file_type().is_file() { return Err("IROH_KEY_MUST_BE_REGULAR_FILE".into()); }
+        if !metadata.file_type().is_file() {
+            return Err("IROH_KEY_MUST_BE_REGULAR_FILE".into());
+        }
         let bytes = fs::read(path)?;
-        if bytes.len() != 32 { return Err("IROH_KEY_MUST_BE_32_BYTES".into()); }
+        if bytes.len() != 32 {
+            return Err("IROH_KEY_MUST_BE_32_BYTES".into());
+        }
         bytes
     } else {
         let secret = SecretKey::generate();
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
-        #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
         let mut file = options.open(path)?;
         file.write_all(&secret.to_bytes())?;
         file.sync_all()?;
@@ -96,126 +118,251 @@ async fn resolve_candidates(resolver: &Resolver, namespace: &str, limit: usize) 
     let mut candidates = std::collections::BTreeSet::new();
     while let Some(endpoint_id) = stream.next().await {
         candidates.insert(endpoint_id.to_string());
-        if candidates.len() >= limit { break; }
+        if candidates.len() >= limit {
+            break;
+        }
     }
     candidates.into_iter().collect()
 }
 
 fn response(
-    status: &'static str, endpoint_id: &str, endpoint_addr: &str,
-    namespace: Option<String>, candidates: Option<Vec<String>>, replica_id: Option<String>,
-    ticket: Option<String>, content_hash: Option<String>, error: Option<String>,
+    status: &'static str,
+    endpoint_id: &str,
+    endpoint_addr: &str,
+    namespace: Option<String>,
+    candidates: Option<Vec<String>>,
+    replica_id: Option<String>,
+    ticket: Option<String>,
+    content_hash: Option<String>,
+    error: Option<String>,
 ) -> Response {
     Response {
         schema: "iaogpt-iroh-mainline-ipc-v2",
         status,
         endpoint_id: endpoint_id.to_owned(),
         endpoint_addr: endpoint_addr.to_owned(),
-        namespace, candidates, replica_id, ticket, content_hash, error,
+        namespace,
+        candidates,
+        replica_id,
+        ticket,
+        content_hash,
+        error,
         membership_granted: false,
         capabilities_granted: Vec::new(),
     }
 }
 
+fn error_response(endpoint_id: &str, endpoint_addr: &str, code: &str) -> Response {
+    response(
+        "error",
+        endpoint_id,
+        endpoint_addr,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(code.to_owned()),
+    )
+}
+
 async fn handle_request(
-    request: Request, endpoint_id: &str, endpoint_addr: &str,
-    resolver: &Resolver, docs: &Docs,
+    request: Request,
+    endpoint_id: &str,
+    endpoint_addr: &str,
+    resolver: &Resolver,
+    docs: &Docs,
 ) -> Response {
     match request.op.as_str() {
         "resolve" => {
             let topic = request.namespace.unwrap_or_default();
             if topic.is_empty() || topic.len() > 512 {
-                return response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("NAMESPACE_INVALID".into()));
+                return error_response(endpoint_id, endpoint_addr, "NAMESPACE_INVALID");
             }
             let limit = request.limit.unwrap_or(32).clamp(1, MAX_CANDIDATES);
             let candidates = resolve_candidates(resolver, &topic, limit).await;
-            response("candidates_only", endpoint_id, endpoint_addr, Some(topic), Some(candidates), None, None, None, None)
+            response(
+                "candidates_only",
+                endpoint_id,
+                endpoint_addr,
+                Some(topic),
+                Some(candidates),
+                None,
+                None,
+                None,
+                None,
+            )
         }
         "replica_create" => match docs.create().await {
-            Ok(doc) => response("replica_created", endpoint_id, endpoint_addr, None, None, Some(doc.id().to_string()), None, None, None),
-            Err(_) => response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("DOC_CREATE_FAILED".into())),
+            Ok(doc) => response(
+                "replica_created",
+                endpoint_id,
+                endpoint_addr,
+                None,
+                None,
+                Some(doc.id().to_string()),
+                None,
+                None,
+                None,
+            ),
+            Err(_) => error_response(endpoint_id, endpoint_addr, "DOC_CREATE_FAILED"),
         },
         "replica_append" => {
             let replica_id = request.replica_id.unwrap_or_default();
             let key = request.key.unwrap_or_default();
             let value = request.value.unwrap_or_default();
-            if replica_id.is_empty() || key.is_empty() || key.len() > 512 || value.len() > MAX_REPLICA_VALUE {
-                return response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("REPLICA_ENTRY_INVALID".into()));
+            if replica_id.is_empty()
+                || key.is_empty()
+                || key.len() > 512
+                || value.len() > MAX_REPLICA_VALUE
+            {
+                return error_response(endpoint_id, endpoint_addr, "REPLICA_ENTRY_INVALID");
             }
             let namespace = match replica_id.parse::<iroh_docs::NamespaceId>() {
                 Ok(value) => value,
-                Err(_) => return response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("REPLICA_ID_INVALID".into())),
+                Err(_) => {
+                    return error_response(endpoint_id, endpoint_addr, "REPLICA_ID_INVALID");
+                }
             };
             let doc = match docs.open(namespace).await {
                 Ok(Some(doc)) => doc,
-                Ok(None) => return response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("REPLICA_NOT_FOUND".into())),
-                Err(_) => return response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("REPLICA_OPEN_FAILED".into())),
+                Ok(None) => {
+                    return error_response(endpoint_id, endpoint_addr, "REPLICA_NOT_FOUND");
+                }
+                Err(_) => {
+                    return error_response(endpoint_id, endpoint_addr, "REPLICA_OPEN_FAILED");
+                }
             };
             let author = match docs.author_default().await {
                 Ok(value) => value,
-                Err(_) => return response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("REPLICA_AUTHOR_UNAVAILABLE".into())),
+                Err(_) => {
+                    return error_response(
+                        endpoint_id,
+                        endpoint_addr,
+                        "REPLICA_AUTHOR_UNAVAILABLE",
+                    );
+                }
             };
-            match doc.set_bytes(author, key, value.as_bytes()).await {
-                Ok(hash) => response("replica_entry_committed", endpoint_id, endpoint_addr, None, None, Some(replica_id), None, Some(hash.to_string()), None),
-                Err(_) => response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("REPLICA_ENTRY_WRITE_FAILED".into())),
+            match doc.set_bytes(author, key, value.into_bytes()).await {
+                Ok(hash) => response(
+                    "replica_entry_committed",
+                    endpoint_id,
+                    endpoint_addr,
+                    None,
+                    None,
+                    Some(replica_id),
+                    None,
+                    Some(hash.to_string()),
+                    None,
+                ),
+                Err(_) => error_response(endpoint_id, endpoint_addr, "REPLICA_ENTRY_WRITE_FAILED"),
             }
         }
         "replica_share_read" => {
             let replica_id = request.replica_id.unwrap_or_default();
             let namespace = match replica_id.parse::<iroh_docs::NamespaceId>() {
                 Ok(value) => value,
-                Err(_) => return response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("REPLICA_ID_INVALID".into())),
+                Err(_) => {
+                    return error_response(endpoint_id, endpoint_addr, "REPLICA_ID_INVALID");
+                }
             };
             let doc = match docs.open(namespace).await {
                 Ok(Some(doc)) => doc,
-                Ok(None) => return response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("REPLICA_NOT_FOUND".into())),
-                Err(_) => return response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("REPLICA_OPEN_FAILED".into())),
+                Ok(None) => {
+                    return error_response(endpoint_id, endpoint_addr, "REPLICA_NOT_FOUND");
+                }
+                Err(_) => {
+                    return error_response(endpoint_id, endpoint_addr, "REPLICA_OPEN_FAILED");
+                }
             };
-            match doc.share(ShareMode::Read, AddrInfoOptions::Addresses).await {
-                Ok(ticket) => response("replica_read_ticket_created", endpoint_id, endpoint_addr, None, None, Some(replica_id), Some(ticket.to_string()), None, None),
-                Err(_) => response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("REPLICA_SHARE_FAILED".into())),
+            match doc
+                .share(ShareMode::Read, AddrInfoOptions::Addresses)
+                .await
+            {
+                Ok(ticket) => response(
+                    "replica_read_ticket_created",
+                    endpoint_id,
+                    endpoint_addr,
+                    None,
+                    None,
+                    Some(replica_id),
+                    Some(ticket.to_string()),
+                    None,
+                    None,
+                ),
+                Err(_) => error_response(endpoint_id, endpoint_addr, "REPLICA_SHARE_FAILED"),
             }
         }
         "replica_import_read" => {
             let encoded = request.ticket.unwrap_or_default();
             let ticket = match encoded.parse::<DocTicket>() {
                 Ok(ticket) if matches!(&ticket.capability, Capability::Read(_)) => ticket,
-                Ok(_) => return response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("REPLICA_WRITE_TICKET_REJECTED".into())),
-                Err(_) => return response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("REPLICA_TICKET_INVALID".into())),
+                Ok(_) => {
+                    return error_response(
+                        endpoint_id,
+                        endpoint_addr,
+                        "REPLICA_WRITE_TICKET_REJECTED",
+                    );
+                }
+                Err(_) => {
+                    return error_response(endpoint_id, endpoint_addr, "REPLICA_TICKET_INVALID");
+                }
             };
             match docs.import(ticket).await {
-                Ok(doc) => response("replica_read_imported", endpoint_id, endpoint_addr, None, None, Some(doc.id().to_string()), None, None, None),
-                Err(_) => response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("REPLICA_IMPORT_FAILED".into())),
+                Ok(doc) => response(
+                    "replica_read_imported",
+                    endpoint_id,
+                    endpoint_addr,
+                    None,
+                    None,
+                    Some(doc.id().to_string()),
+                    None,
+                    None,
+                    None,
+                ),
+                Err(_) => error_response(endpoint_id, endpoint_addr, "REPLICA_IMPORT_FAILED"),
             }
         }
-        _ => response("error", endpoint_id, endpoint_addr, None, None, None, None, None, Some("IPC_OPERATION_UNSUPPORTED".into())),
+        _ => error_response(endpoint_id, endpoint_addr, "IPC_OPERATION_UNSUPPORTED"),
     }
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let state_root = PathBuf::from(env::var("IAO_IROH_MAINLINE_STATE_DIR").unwrap_or_else(|_| "./iao-iroh-state".into()));
+    let state_root = PathBuf::from(
+        env::var("IAO_IROH_MAINLINE_STATE_DIR").unwrap_or_else(|_| "./iao-iroh-state".into()),
+    );
     fs::create_dir_all(&state_root)?;
     let secret = load_or_create_secret(&state_root.join("endpoint.key"))?;
 
-    // No N0 relay, N0 address lookup, or curated N0 index list is enabled.
     let endpoint = Endpoint::builder(presets::Minimal)
         .secret_key(secret.clone())
         .relay_mode(RelayMode::Disabled)
-        .alpns(vec![ALPN.to_vec(), BLOBS_ALPN.to_vec(), GOSSIP_ALPN.to_vec(), DOCS_ALPN.to_vec()])
-        .bind().await?;
+        .alpns(vec![
+            ALPN.to_vec(),
+            BLOBS_ALPN.to_vec(),
+            GOSSIP_ALPN.to_vec(),
+            DOCS_ALPN.to_vec(),
+        ])
+        .bind()
+        .await?;
 
     let dht = Dht::client()?;
-    let index = AddrIndex::builder(dht.clone()).rendezvous_hash(INDEX_RENDEZVOUS_HASH).build().await?;
+    let index = AddrIndex::builder(dht.clone())
+        .rendezvous_hash(INDEX_RENDEZVOUS_HASH)
+        .build()
+        .await?;
     let publisher = Publisher::new(secret, dht.clone(), index.clone());
-    let namespace = env::var("IAO_IROH_MAINLINE_NAMESPACE").unwrap_or_else(|_| "iaogpt/federation/bootstrap/v1".to_owned());
+    let namespace = env::var("IAO_IROH_MAINLINE_NAMESPACE")
+        .unwrap_or_else(|_| "iaogpt/federation/bootstrap/v1".to_owned());
     publisher.add_infohash(infohash_for_namespace(&namespace));
     tokio::time::timeout(Duration::from_secs(45), publisher.wait_published()).await?;
 
     let blobs = FsStore::load(state_root.join("blobs")).await?;
     let gossip = Gossip::builder().spawn(endpoint.clone());
     let docs = Docs::persistent(state_root.join("docs"))
-        .spawn(endpoint.clone(), (*blobs).clone(), gossip.clone()).await?;
+        .spawn(endpoint.clone(), (*blobs).clone(), gossip.clone())
+        .await?;
     let router = Router::builder(endpoint.clone())
         .accept(BLOBS_ALPN, BlobsProtocol::new(&blobs, None))
         .accept(GOSSIP_ALPN, gossip)
@@ -229,8 +376,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let stdin = tokio::io::stdin();
     let mut input = BufReader::new(stdin);
     let mut line = String::new();
-    let startup = response("ready", &endpoint_id, &endpoint_addr, Some(namespace), None, None, None, None, None);
-    output.write_all(serde_json::to_string(&startup)?.as_bytes()).await?;
+    let startup = response(
+        "ready",
+        &endpoint_id,
+        &endpoint_addr,
+        Some(namespace),
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    output
+        .write_all(serde_json::to_string(&startup)?.as_bytes())
+        .await?;
     output.write_all(b"\n").await?;
     output.flush().await?;
 
@@ -238,16 +397,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     loop {
         line.clear();
         let read = input.read_line(&mut line).await?;
-        if read == 0 { break; }
+        if read == 0 {
+            break;
+        }
         let reply = if line.len() > MAX_IPC_LINE {
-            response("error", &endpoint_id, &endpoint_addr, None, None, None, None, None, Some("IPC_FRAME_TOO_LARGE".into()))
+            error_response(&endpoint_id, &endpoint_addr, "IPC_FRAME_TOO_LARGE")
         } else {
             match serde_json::from_str::<Request>(&line) {
-                Ok(request) => handle_request(request, &endpoint_id, &endpoint_addr, &resolver, &docs).await,
-                Err(_) => response("error", &endpoint_id, &endpoint_addr, None, None, None, None, None, Some("IPC_JSON_INVALID".into())),
+                Ok(request) => {
+                    handle_request(request, &endpoint_id, &endpoint_addr, &resolver, &docs).await
+                }
+                Err(_) => error_response(&endpoint_id, &endpoint_addr, "IPC_JSON_INVALID"),
             }
         };
-        output.write_all(serde_json::to_string(&reply)?.as_bytes()).await?;
+        output
+            .write_all(serde_json::to_string(&reply)?.as_bytes())
+            .await?;
         output.write_all(b"\n").await?;
         output.flush().await?;
     }
@@ -277,7 +442,17 @@ mod tests {
 
     #[test]
     fn ipc_never_grants_membership_or_capabilities() {
-        let reply = response("candidates_only", "endpoint-id", "endpoint-addr", None, None, None, None, None, None);
+        let reply = response(
+            "candidates_only",
+            "endpoint-id",
+            "endpoint-addr",
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
         assert!(!reply.membership_granted);
         assert!(reply.capabilities_granted.is_empty());
     }
