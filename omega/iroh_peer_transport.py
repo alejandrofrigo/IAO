@@ -785,6 +785,10 @@ async def send_iroh_signed_application_message(
         )
         result["local_peer_id"] = channel.local_peer_id
         result["remote_peer_id"] = channel.remote_peer_id
+        result["admission_status"] = "ADMITTED_SCOPED"
+        result["membership_tier"] = (
+            "SCOPED" if set(capabilities or []) - {"federation.message"} else "BASIC"
+        )
         return result
     finally:
         await adapter.close(channel)
