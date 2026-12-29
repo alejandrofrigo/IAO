@@ -59,6 +59,8 @@ try {
       onStatus: status => window.__events.push({type:"status", status})
     });
     const result = await node.start(identity, consentRecord);
+    window.__identity = identity;
+    window.__consentRecord = consentRecord;
     window.__node = node;
     return {peerId,result};
   }, room);
@@ -100,6 +102,76 @@ try {
   const received = receivedEvents.find(event => event.type === "message" && event.message.peerId === remotePeerId);
   if (!received?.message?.id) throw new Error("CROSS_RUNNER_MESSAGE_ID_MISSING");
 
+  const membership = await page.evaluate(async remoteId => {
+    const auth = window.__events.find(event => event.type === "status" &&
+      event.status.state === "PEER_AUTHENTICATED" && event.status.peerId === remoteId);
+    if (!auth?.status?.consentRecord || !auth.status.localHandshake || !auth.status.handshake) {
+      throw new Error("CROSS_RUNNER_BILATERAL_PROOF_UNAVAILABLE");
+    }
+    const publicBytes = new Uint8Array(await crypto.subtle.exportKey("raw", window.__identity.publicKey));
+    const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
+    const canonical = value => Array.isArray(value) ? "["+value.map(canonical).join(",")+"]" :
+      value && typeof value === "object" ? "{"+Object.keys(value).sort().map(key=>JSON.stringify(key)+":"+canonical(value[key])).join(",")+"}" :
+      JSON.stringify(value);
+    const body = {
+      schema:"IAOGPT_FEDERATION_MEMBERSHIP_EVENT_BODY_V1",
+      eventId:crypto.randomUUID(),
+      type:"BASIC_PEER_AUTHENTICATED",
+      signerPeerId:window.__node.peerId,
+      peerId:remoteId,
+      membershipScope:"BASIC",
+      sequence:1,
+      previousHash:null,
+      localConsent:window.__consentRecord,
+      remoteConsent:auth.status.consentRecord,
+      localHandshake:auth.status.localHandshake,
+      remoteHandshake:{body:auth.status.handshake,signature:auth.status.signature,publicKey:auth.status.publicKey},
+      createdAt:Date.now()
+    };
+    const signature = b64(await crypto.subtle.sign("Ed25519",window.__identity.privateKey,
+      new TextEncoder().encode(canonical(body))));
+    const publicKey = b64(publicBytes);
+    const eventHash = b64(await crypto.subtle.digest("SHA-256",
+      new TextEncoder().encode(canonical({body,signature,publicKey}))));
+    const payload = {schema:"IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1",body,signature,publicKey,eventHash};
+    const sent = await window.__node.send(JSON.stringify(payload));
+    const rows = await window.__node.allReceived();
+    const stored = rows.find(row => {
+      try { return JSON.parse(row.body.payload)?.body?.eventId === body.eventId; } catch { return false; }
+    });
+    return {eventId:body.eventId,eventHash,outerMessageId:sent.id,localRecordPinned:stored?.pinned===true};
+  }, remotePeerId);
+  if (!membership.localRecordPinned) throw new Error("LOCAL_MEMBERSHIP_EVENT_NOT_VERIFIED_OR_PERSISTED");
+
+  const membershipEvents = await waitFor(events => events.some(event => {
+    if (event.type !== "message" || event.message.peerId !== remotePeerId) return false;
+    try {
+      const payload = JSON.parse(event.message.payload);
+      return payload?.schema === "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1";
+    } catch { return false; }
+  }), "CROSS_RUNNER_SIGNED_MEMBERSHIP_REPLICATION");
+  const receivedMembershipMessage = membershipEvents.find(event => {
+    if (event.type !== "message" || event.message.peerId !== remotePeerId) return false;
+    try { return JSON.parse(event.message.payload)?.schema === "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1"; } catch { return false; }
+  });
+  const receivedMembershipPayload = JSON.parse(receivedMembershipMessage.message.payload);
+  const remoteMembershipProof = await page.evaluate(async eventId => {
+    const rows = await window.__node.allReceived();
+    const row = rows.find(item => {
+      try { return JSON.parse(item.body.payload)?.body?.eventId === eventId; } catch { return false; }
+    });
+    const payload = row ? JSON.parse(row.body.payload) : null;
+    return {
+      pinned:row?.pinned===true,
+      verified:payload ? await window.__node.verifyMembershipPayload(payload,rows) : false,
+      eventHash:payload?.eventHash || null,
+      signerPeerId:payload?.body?.signerPeerId || null
+    };
+  }, receivedMembershipPayload.body.eventId);
+  if (!remoteMembershipProof.pinned || !remoteMembershipProof.verified) {
+    throw new Error("REMOTE_MEMBERSHIP_EVENT_NOT_VERIFIED_OR_PERSISTED:" + JSON.stringify(remoteMembershipProof));
+  }
+
   const summary = {
     result:"PASS",
     slot,
@@ -119,6 +191,18 @@ try {
     sentMessageId:sent.id,
     receivedMessageId:received.message.id,
     receivedFromPeerId:received.message.peerId,
+    membershipEventSent:true,
+    membershipEventId:membership.eventId,
+    membershipEventHash:membership.eventHash,
+    membershipOuterMessageId:membership.outerMessageId,
+    localMembershipRecordPinned:membership.localRecordPinned,
+    receivedMembershipEventId:receivedMembershipPayload.body.eventId,
+    receivedMembershipEventHash:receivedMembershipPayload.eventHash,
+    receivedMembershipSignerPeerId:remoteMembershipProof.signerPeerId,
+    receivedMembershipFromPeerId:receivedMembershipMessage.message.peerId,
+    remoteMembershipRecordPinned:remoteMembershipProof.pinned,
+    remoteMembershipRecordVerified:remoteMembershipProof.verified,
+    replicatedSignedMembershipEvent:true,
     observedAt:new Date().toISOString()
   };
   fs.mkdirSync("artifacts/browser-nostr", {recursive:true});
