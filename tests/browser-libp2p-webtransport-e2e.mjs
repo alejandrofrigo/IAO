@@ -49,7 +49,12 @@ try {
     if (!runtimeReady || !probeReady || (!webTransportAvailable && !webSocketsAvailable)) {
       return {result:"FAILED",runtimeReady,probeReady,webTransportAvailable,webSocketsAvailable,reason:"BROWSER_LIBP2P_RUNTIME_UNAVAILABLE"};
     }
-    const candidates = [...(bootstrap.candidates || []), ...(seeds.candidates || [])];
+    const now = Date.now();
+    const freshSeeds = (seeds.candidates || []).filter(candidate => {
+      if (!candidate.expiresAt) return true;
+      return Date.parse(candidate.expiresAt) > now && /^[a-f0-9]{64}$/.test(candidate.sourceReportSha256 || "");
+    });
+    const candidates = [...(bootstrap.candidates || []), ...freshSeeds];
     const uniqueCandidates = [...new Map(candidates.map(candidate => [candidate.peerId, candidate])).values()];
     const report = await window.IAOGPTBrowserLibp2pProbe.probe(uniqueCandidates,{timeoutMs:45000});
     return {...report,source:bootstrap.source,expiresAt:bootstrap.expiresAt,seedCandidateCount:(seeds.candidates || []).length};
