@@ -96,7 +96,7 @@ function queueFederationEvidence(event, transport) {
         }]
       });
       federationStatus.textContent = "Federación: identidad y consentimiento BASIC verificados por señalización; esperando canal de datos. Todavía no hay membresía acreditada.";
-    } else if (event.state === "PEER_AUTHENTICATED" && ["webrtc-datachannel","libp2p-webrtc-circuit-relay"].includes(event.transport)) {
+    } else if (event.state === "PEER_AUTHENTICATED" && ["webrtc-datachannel","libp2p-circuit-relay-v2"].includes(event.transport)) {
       const existing = await read("invitation-state") || {};
       const peers = (Array.isArray(existing.authenticatedPeers) ? existing.authenticatedPeers : []).filter(peer => peer.replicated === true && peer.replicationStatus === "ACKNOWLEDGED");
       const proof = {
