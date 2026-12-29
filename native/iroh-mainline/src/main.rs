@@ -424,6 +424,139 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
 
+    use iroh_docs::store::Query;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use tokio::time::{sleep, timeout};
+
+    struct TestNode {
+        endpoint: Endpoint,
+        router: Router,
+        docs: Docs,
+        blobs: FsStore,
+        gossip: Gossip,
+    }
+
+    async fn spawn_test_node(
+        state_root: &Path,
+        secret: SecretKey,
+    ) -> Result<TestNode, Box<dyn std::error::Error>> {
+        fs::create_dir_all(state_root)?;
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .secret_key(secret)
+            .relay_mode(RelayMode::Disabled)
+            .bind_addr("127.0.0.1:0")?
+            .alpns(vec![
+                BLOBS_ALPN.to_vec(),
+                GOSSIP_ALPN.to_vec(),
+                DOCS_ALPN.to_vec(),
+            ])
+            .bind()
+            .await?;
+        let blobs = FsStore::load(state_root.join("blobs")).await?;
+        let gossip = Gossip::builder().spawn(endpoint.clone());
+        let docs = Docs::persistent(state_root.join("docs"))
+            .spawn(endpoint.clone(), (*blobs).clone(), gossip.clone())
+            .await?;
+        let router = Router::builder(endpoint.clone())
+            .accept(BLOBS_ALPN, BlobsProtocol::new(&blobs, None))
+            .accept(GOSSIP_ALPN, gossip.clone())
+            .accept(DOCS_ALPN, docs.clone())
+            .spawn();
+
+        Ok(TestNode {
+            endpoint,
+            router,
+            docs,
+            blobs,
+            gossip,
+        })
+    }
+
+    #[tokio::test]
+    async fn read_only_docs_replica_syncs_and_survives_local_restart(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let state_root = std::env::temp_dir().join(format!(
+            "iaogpt-iroh-docs-loopback-{}-{nonce}",
+            std::process::id()
+        ));
+        let node_a = spawn_test_node(&state_root.join("a"), SecretKey::generate()).await?;
+        let secret_b = SecretKey::generate();
+        let node_b = spawn_test_node(&state_root.join("b"), secret_b.clone()).await?;
+
+        let source_doc = node_a.docs.create().await?;
+        let author = node_a.docs.author_default().await?;
+        let key = "federation/evidence/loopback-test";
+        let payload = b"IAOGPT durable read-only replication test payload";
+        let expected_hash = source_doc
+            .set_bytes(author, key, payload.to_vec())
+            .await?;
+        let ticket = source_doc
+            .share(ShareMode::Read, AddrInfoOptions::Addresses)
+            .await?;
+        let replica = node_b.docs.import(ticket).await?;
+
+        let (replicated_entry, replicated_bytes) = timeout(Duration::from_secs(20), async {
+            loop {
+                if let Some(entry) = replica.get_one(Query::key_exact(key)).await? {
+                    if node_b.blobs.has(entry.content_hash()).await? {
+                        let bytes = node_b.blobs.get_bytes(entry.content_hash()).await?;
+                        return Ok::<_, Box<dyn std::error::Error>>((entry, bytes));
+                    }
+                }
+                sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await??;
+        assert_eq!(replicated_entry.content_hash(), expected_hash);
+        assert_eq!(replicated_bytes.as_ref(), payload);
+
+        let namespace = replica.id();
+        node_b.blobs.wait_idle().await?;
+        let TestNode {
+            endpoint: old_endpoint,
+            router: old_router,
+            docs: old_docs,
+            blobs: old_blobs,
+            gossip: old_gossip,
+        } = node_b;
+        old_router.shutdown().await?;
+        drop(replica);
+        drop(old_docs);
+        drop(old_blobs);
+        drop(old_gossip);
+        drop(old_endpoint);
+
+        let restarted = spawn_test_node(&state_root.join("b"), secret_b).await?;
+        let reopened = restarted
+            .docs
+            .open(namespace)
+            .await?
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "replica missing after restart"))?;
+        let persisted_entry = reopened
+            .get_one(Query::key_exact(key))
+            .await?
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "entry missing after restart"))?;
+        assert_eq!(persisted_entry.content_hash(), expected_hash);
+        let persisted_bytes = restarted.blobs.get_bytes(expected_hash).await?;
+        assert_eq!(persisted_bytes.as_ref(), payload);
+
+        let TestNode {
+            router: restarted_router,
+            ..
+        } = restarted;
+        restarted_router.shutdown().await?;
+
+        drop(source_doc);
+        let TestNode {
+            router: source_router,
+            ..
+        } = node_a;
+        source_router.shutdown().await?;
+        fs::remove_dir_all(&state_root)?;
+        Ok(())
+    }
+
     #[test]
     fn namespace_hash_is_stable_and_scoped() {
         let first = infohash_for_namespace("iaogpt/federation/bootstrap/v1");
