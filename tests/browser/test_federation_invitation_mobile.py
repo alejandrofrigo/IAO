@@ -287,24 +287,9 @@ def test_mobile_new_chat_signs_limited_basic_consent_and_starts_onboarding(web_o
         page.wait_for_load_state("load")
         page.locator("#new-chat").scroll_into_view_if_needed()
         page.locator("#new-chat").click()
-        page.wait_for_function("""async () => {
-          const request = indexedDB.open('iaogpt-federation-invitation-v1', 1);
-          const db = await new Promise((resolve, reject) => {
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-          });
-          const tx = db.transaction('identity', 'readonly');
-          const get = key => new Promise((resolve, reject) => {
-            const item = tx.objectStore('identity').get(key);
-            item.onsuccess = () => resolve(item.result ?? null);
-            item.onerror = () => reject(item.error);
-          });
-          const [identity, consent, state] = await Promise.all([
-            get('ed25519'), get('basic-consent'), get('invitation-state')
-          ]);
-          db.close();
-          return Boolean(identity && consent && state && state.trigger === 'NEW_CHAT_CLICK');
-        }""", timeout=15000)
+        # Wait for the app to finish consent + onboarding before reading IndexedDB
+        # once; repeated polling transactions can contend with the app's write.
+        page.wait_for_function("document.querySelector('#status').textContent.includes('Nuevo chat listo')", timeout=15000)
         stored = _read_identity(page)
         identity, consent, state = stored["identity"], stored["consent"], stored["state"]
         assert identity and identity["privateKeyPresent"] and identity["privateKeyExtractable"] is False, stored
@@ -313,7 +298,7 @@ def test_mobile_new_chat_signs_limited_basic_consent_and_starts_onboarding(web_o
         assert consent["body"]["trigger"] == "NEW_CHAT_CLICK", stored
         assert consent["body"]["capabilities"] == ["federation.message"], stored
         assert "remote.task.execute" in consent["body"]["deniedCapabilities"], stored
-        assert state and state["trigger"] == "NEW_CHAT_CLICK", stored
+        assert state and state["trigger"] == "NEW_CHAT_CLICK", {**stored, "status": page.locator("#status").inner_text(), "federationStatus": page.locator("#federation-status").inner_text()}
         assert state["peerId"] == identity["peerId"], stored
         browser.close()
 
