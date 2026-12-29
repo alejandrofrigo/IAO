@@ -42,6 +42,7 @@ jobs:
           assert 'id="send"' in html and 'id="prompt"' in html
           PY
           node --check web/hostless-federation.js
+          node --check web/p2p-artifact-transfer.js
           node --check web/iaogpt-gpt.js
           node --check web/iao-sw.js
       - name: Run production API and worker identity tests
