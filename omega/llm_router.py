@@ -173,22 +173,17 @@ def _request(provider, messages, timeout):
     raise RuntimeError("CENTRAL_MODEL_PROVIDER_FORBIDDEN")
 
 def chat_with_metadata(messages, timeout=25):
-    """Return generated text and non-secret technical provider metadata."""
+    """Route to admitted federation peers only; never to hosted model vendors."""
     candidates = providers()
     if not candidates:
         raise RuntimeError(
-            "IAO_NO_PROVIDERS: configure HTTPS OpenAI-compatible gateways "
-            "in ~/.config/iao/llm-providers.json"
+            "IAO_NO_FEDERATED_PEERS: no bilaterally admitted GPT peer is available"
         )
 
-    federated = [
-        item for item in candidates
-        if item.get("transport") in {
-            "federation-pinned-https", "federation-libp2p",
-        }
-    ]
-            peer_results = _collaborate_peers(
-            messages, federated, timeout=timeout, max_peers=3,
+    distinct_peers = {item["peer_id"] for item in candidates}
+    if len(distinct_peers) >= 2:
+        peer_results = _collaborate_peers(
+            messages, candidates, timeout=timeout, max_peers=3,
         )
         if len(peer_results) >= 2:
             exchange_ids = _record_federated_successes(peer_results, messages)
@@ -207,74 +202,67 @@ def chat_with_metadata(messages, timeout=25):
                 },
             }
 
-states = health()
+    states = health()
     now = time.time()
-
-    # Do not call providers that are still in cooldown when another is ready.
-    candidates.sort(key=lambda p: (
-        states.get(p.get("id", ""), {}).get("failures", 0),
-        p.get("priority", 100),
+    candidates.sort(key=lambda peer: (
+        states.get(peer.get("id", ""), {}).get("failures", 0),
+        peer.get("priority", 100),
     ))
     ready = [
-        p for p in candidates
-        if float(states.get(p.get("id", ""), {}).get("retry_after", 0) or 0) <= now
+        peer for peer in candidates
+        if float(states.get(peer.get("id", ""), {}).get("retry_after", 0) or 0) <= now
     ]
     if ready:
         candidates = ready
     else:
-        # Probe every cooling provider in recovery order. A failed probe
-        # must not prevent trying the next configured provider.
-        candidates.sort(key=lambda p: (
-            float(states.get(p.get("id", ""), {}).get("retry_after", 0) or 0),
-            states.get(p.get("id", ""), {}).get("failures", 0),
-            p.get("priority", 100),
+        candidates.sort(key=lambda peer: (
+            float(states.get(peer.get("id", ""), {}).get("retry_after", 0) or 0),
+            states.get(peer.get("id", ""), {}).get("failures", 0),
+            peer.get("priority", 100),
         ))
 
     errors = []
-    for p in candidates:
-        ident = p.get("id") or p.get("peer_id", "unknown")
+    for peer in candidates:
+        ident = peer.get("id") or peer.get("peer_id", "unknown")
         try:
-            answer, upstream_model = _request(p, messages, timeout)
+            answer, upstream_model = _request(peer, messages, timeout)
             with LOCK:
-                states = health()
-                states[ident] = {
+                current = health()
+                current[ident] = {
                     "failures": 0,
                     "last_success": int(time.time()),
                     "retry_after": 0,
                 }
-                _write_json(STATE, states)
+                _write_json(STATE, current)
             return {
                 "reply": answer,
                 "model_identity": {
                     "provider_id": str(ident)[:120],
-                    "peer_id": p.get("peer_id"),
-                    "transport": p.get("transport", "federation_peer"),
-                    "configured_model": str(p["model"])[:120],
+                    "peer_id": peer.get("peer_id"),
+                    "transport": peer.get("transport"),
+                    "configured_model": str(peer["model"])[:120],
                     "upstream_model": upstream_model,
                     "identity_status": (
-                        "upstream_model_reported"
-                        if upstream_model else "configured_model_only"
+                        "upstream_model_reported" if upstream_model
+                        else "configured_model_only"
                     ),
                 },
             }
         except Exception as exc:
-            # Record only a generic error class; never save keys or request text.
             errors.append(f"{ident}:{type(exc).__name__}")
             with LOCK:
-                states = health()
-                previous = states.get(ident, {})
+                current = health()
+                previous = current.get(ident, {})
                 failures = min(int(previous.get("failures", 0)) + 1, 12)
                 delay = min(90 * (2 ** min(failures - 1, 5)), 3600)
-                states[ident] = {
+                current[ident] = {
                     "failures": failures,
                     "last_error": type(exc).__name__,
                     "retry_after": int(time.time() + delay + random.randint(0, 15)),
                 }
-                _write_json(STATE, states)
+                _write_json(STATE, current)
 
     raise RuntimeError("IAO_ALL_FEDERATED_PEERS_FAILED: " + ", ".join(errors))
-
-
 
 def synthesize(messages, timeout=25):
     """Synthesize supplied evidence with a local loopback model only."""
