@@ -293,6 +293,7 @@ async fn handle_request(
     endpoint_id: &str,
     endpoint_addr: &str,
     resolver: &Resolver,
+    dht: &Dht,
     docs: &Docs,
 ) -> Response {
     match request.op.as_str() {
@@ -314,6 +315,38 @@ async fn handle_request(
                 None,
                 None,
             )
+        }
+        "resolve_address" => {
+            let encoded_id = request.endpoint_id.unwrap_or_default();
+            let target = match encoded_id.parse::<EndpointId>() {
+                Ok(value) => value,
+                Err(_) => {
+                    return error_response(endpoint_id, endpoint_addr, "ENDPOINT_ID_INVALID");
+                }
+            };
+            match resolve_endpoint_address(dht, &target).await {
+                Ok((resolved, seq, expires_at)) => {
+                    let mut reply = response(
+                        "address_resolved",
+                        endpoint_id,
+                        endpoint_addr,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    );
+                    reply.resolved_address = Some(resolved);
+                    reply.address_record_seq = Some(seq);
+                    reply.address_record_expires_at_unix_ms = Some(expires_at);
+                    // n0-mainline validates the BEP44 Ed25519 signature; the
+                    // resolver also checks that the signer and address ID match.
+                    reply.address_record_verified = true;
+                    reply
+                }
+                Err(code) => error_response(endpoint_id, endpoint_addr, code),
+            }
         }
         "replica_create" => match docs.create().await {
             Ok(doc) => response(
@@ -453,6 +486,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     fs::create_dir_all(&state_root)?;
     let secret = load_or_create_secret(&state_root.join("endpoint.key"))?;
+    let signer = SigningKey::from_bytes(&secret.to_bytes());
 
     let endpoint = Endpoint::builder(presets::Minimal)
         .secret_key(secret.clone())
@@ -471,11 +505,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .rendezvous_hash(INDEX_RENDEZVOUS_HASH)
         .build()
         .await?;
-    let publisher = Publisher::new(secret, dht.clone(), index.clone());
+    let publisher = Publisher::new(secret.clone(), dht.clone(), index.clone());
     let namespace = env::var("IAO_IROH_MAINLINE_NAMESPACE")
         .unwrap_or_else(|_| "iaogpt/federation/bootstrap/v1".to_owned());
     publisher.add_infohash(infohash_for_namespace(&namespace));
     tokio::time::timeout(Duration::from_secs(45), publisher.wait_published()).await?;
+
+    let local_endpoint_addr = endpoint.addr();
+    if local_endpoint_addr.id.as_bytes() != signer.verifying_key().as_bytes() {
+        return Err("IROH_ENDPOINT_ID_KEY_BINDING_FAILED".into());
+    }
+    let (address_record_seq, address_record_expires_at_unix_ms) =
+        publish_endpoint_address(&dht, &signer, &local_endpoint_addr).await?;
+    let refresh_endpoint = endpoint.clone();
+    let refresh_dht = dht.clone();
+    let refresh_signer = signer.clone();
+    let address_refresh = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(ADDRESS_RECORD_REFRESH_SECS)).await;
+            let current_addr = refresh_endpoint.addr();
+            if let Err(error) =
+                publish_endpoint_address(&refresh_dht, &refresh_signer, &current_addr).await
+            {
+                eprintln!("IROH_ADDRESS_RECORD_REFRESH_FAILED: {error}");
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+        }
+    });
 
     let blobs = FsStore::load(state_root.join("blobs")).await?;
     let gossip = Gossip::builder().spawn(endpoint.clone());
@@ -489,13 +545,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .spawn();
 
     let endpoint_id = endpoint.id().to_string();
-    let endpoint_addr = serde_json::to_string(&endpoint.addr())?;
+    let endpoint_addr = serde_json::to_string(&local_endpoint_addr)?;
     let stdout = tokio::io::stdout();
     let mut output = tokio::io::BufWriter::new(stdout);
     let stdin = tokio::io::stdin();
     let mut input = BufReader::new(stdin);
     let mut line = String::new();
-    let startup = response(
+    let mut startup = response(
         "ready",
         &endpoint_id,
         &endpoint_addr,
@@ -506,13 +562,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None,
         None,
     );
+    startup.address_record_seq = Some(address_record_seq);
+    startup.address_record_expires_at_unix_ms = Some(address_record_expires_at_unix_ms);
+    startup.address_record_verified = true;
     output
         .write_all(serde_json::to_string(&startup)?.as_bytes())
         .await?;
     output.write_all(b"\n").await?;
     output.flush().await?;
 
-    let resolver = Resolver::new(dht, index);
+    let resolver = Resolver::new(dht.clone(), index);
     loop {
         line.clear();
         let read = input.read_line(&mut line).await?;
@@ -524,7 +583,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             match serde_json::from_str::<Request>(&line) {
                 Ok(request) => {
-                    handle_request(request, &endpoint_id, &endpoint_addr, &resolver, &docs).await
+                    handle_request(request, &endpoint_id, &endpoint_addr, &resolver, &dht, &docs).await
                 }
                 Err(_) => error_response(&endpoint_id, &endpoint_addr, "IPC_JSON_INVALID"),
             }
@@ -536,6 +595,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         output.flush().await?;
     }
 
+    address_refresh.abort();
     drop(publisher);
     router.shutdown().await?;
     Ok(())
