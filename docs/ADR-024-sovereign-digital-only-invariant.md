@@ -78,3 +78,44 @@ The current repository still contains legacy HTTP-based discovery paths, includi
 ## 9. Current status
 
 This ADR establishes the single governing architectural constraint. It does not claim that the independent mesh is already operational. The next implementation priority is to complete and qualify native libp2p peer-to-peer replica auditing and recovery on independently controlled digital endpoints, then prove the same mesh continues without GitHub.
+
+## 10. Permanent decentralized-only execution policy
+
+This section is normative and applies forever. IAOGPT has exactly one sovereign operating model: decentralized peer-to-peer federation. There is no centralized mode, centralized fallback, hosted control plane, or provider-dependent degraded mode that may acquire federation authority.
+
+The rule applies to every path, including normal startup, degraded startup, offline recovery, onboarding, discovery, identity, trust, capability grants, task assignment, model routing, state synchronization, replication, auditing, software updates, self-evolution, and disaster recovery.
+
+### Mandatory behavior
+
+- Native peer-to-peer protocols are the only authority-bearing federation paths. Use authenticated libp2p transports, distributed discovery, signed gossip, bilateral cryptographic admission, peer-local policy, and peer-to-peer replicated state.
+- Bootstrap hints, relays, gateways, DNS, public indexes, hosted artifact stores, and code forges may be optional transport/distribution conveniences only. They MUST NOT become membership authorities, trust roots, global registries, schedulers, state authorities, or recovery dependencies.
+- A loss of all optional hosted services MUST leave already admitted peers able to authenticate one another, exchange data, coordinate tasks, and recover from independently held replicas.
+- Any compatibility integration that needs a central API, hosted registry, cloud worker, vendor model endpoint, or single service MUST be outside the sovereign federation trust path. It may be disabled without affecting peer-to-peer federation.
+- A peer may expose a model adapter only as a peer-owned optional capability. A hosted model API is never the federation's inference authority or mandatory execution dependency.
+- A central-looking overlay topology is prohibited if it creates a privileged authority or single indispensable failure point. DANTE's locally selected high-degree peers are routing conveniences only; all peers retain equal protocol authority and the topology must self-rebalance after node loss.
+- Local virtual agents may increase autonomous execution capacity but cannot be counted as independent operators or independent failure domains.
+
+### Known legacy paths requiring isolation/removal
+
+The following repository components are identified as legacy or non-sovereign until their callers and runtime paths are proven otherwise:
+
+- `omega/federation_discovery_engine.py`: fetches and writes a node directory through GitHub raw/API endpoints and probes arbitrary public API URLs. It is not valid federation membership discovery.
+- `omega/federation_registry_api.py`: registers HTTP endpoints and persists the registry through the GitHub-backed discovery engine. It is not a sovereign peer registry.
+- `omega/central_coordinator.py`: local process observer/coordinator; it must not become a global federation coordinator or a mandatory runtime authority.
+- `vercel.json`, `render.production.yaml`, and `.github/workflows/deploy-cloud-run.yml`: hosted deployment recipes are not federation runtime and must not be required for peer operation.
+- `omega/federation_candidate_registry.py` and `omega/federation_participant_registry.py`: process-local registries are caches/test helpers only; they are not global membership truth.
+
+These paths MUST NOT be imported by or invoked from the sovereign peer runtime as an authority or fallback. Their existence in the repository is historical compatibility debt, not evidence of central federation operation. Removal or isolation must be incremental, with caller analysis and tests, and must not stop existing unrelated evidence cycles.
+
+### Permanent regression gate
+
+Every future change touching federation or runtime startup MUST verify:
+1. no central API, repository, registry, scheduler, cloud service, model provider, or operator is required;
+2. no central path can silently become a fallback when native P2P is unavailable;
+3. discovery results remain candidates until authenticated bilateral admission and scoped consent;
+4. routing and replicated state survive loss of any one peer and every optional bootstrap/hosted service;
+5. external replicas and recovery are counted only across independent failure domains;
+6. all legacy paths above remain excluded until replaced by peer-to-peer implementations.
+
+A static test or green CI result is only a regression check. It does not prove live decentralized operation. The runtime must separately produce signed peer evidence.
+
