@@ -85,8 +85,10 @@
         }), timeoutMs, code);
       }
     }
-    if (typeof stream.closeWrite !== "function") throw new Error("LIBP2P_STREAM_CLOSE_WRITE_UNAVAILABLE");
-    await withTimeout(stream.closeWrite(), timeoutMs, code);
+    // libp2p v3.6.x MessageStream exposes close() for a graceful write-half close.
+    // It leaves the readable side open so the peer can return its response.
+    if (typeof stream.close !== "function") throw new Error("LIBP2P_STREAM_CLOSE_UNAVAILABLE");
+    await withTimeout(stream.close(), timeoutMs, code);
   };
 
   const joinLibp2pChunks = chunks => {
