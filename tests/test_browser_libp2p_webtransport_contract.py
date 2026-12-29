@@ -215,3 +215,11 @@ def test_cross_runner_peer_manifest_is_rebuilt_from_same_run_relay_probe():
     assert 'workflow: "same-run live Circuit Relay v2 probe"' in e2e
     assert 'reportSha256: relayProbeSha256' in e2e
     assert 'expiresAt: new Date(probeObservedAt + 24 * 60 * 60 * 1000)' in e2e
+
+
+def test_scheduled_global_federation_e2e_can_use_only_verified_bootstrap_manifest():
+    e2e = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
+    assert 'fs.existsSync(relayProbePath)' in e2e
+    assert 'candidate.verificationStatus === "VERIFIED"' in e2e
+    assert 'bootstrapManifest.browserVerification?.relayReservationEstablished === true' in e2e
+    assert "LIBP2P_RELAY_PROBE_EVIDENCE_STALE" in e2e
