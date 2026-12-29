@@ -7,13 +7,15 @@ def test_all_cooling_providers_are_probed_until_one_succeeds(monkeypatch):
     providers = [
         {
             "id": "provider-first",
-            "url": "https://first.example",
+            "peer_id": "peer-shared",
+            "transport": "federation-pinned-https",
             "model": "model-first",
             "priority": 10,
         },
         {
             "id": "provider-second",
-            "url": "https://second.example",
+            "peer_id": "peer-shared",
+            "transport": "federation-libp2p",
             "model": "model-second",
             "priority": 20,
         },

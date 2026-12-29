@@ -46,7 +46,7 @@ def test_transport_classifier_distinguishes_advertised_transport_families():
         "/ip4/1.2.3.4/udp/4001/quic-v1/p2p/peer"
     ) == "quic"
     assert classify_multiaddr_transport(
-        "/dns4/node.example/tcp/4001/ws/p2p/peer"
+        "/ip4/1.1.1.1/tcp/4001/ws/p2p/peer"
     ) == "websocket"
     assert classify_multiaddr_transport(
         "/onion3/" + "a" * 56 + ":443/p2p/peer"
@@ -80,67 +80,39 @@ def test_transport_summary_counts_unique_addresses_without_claiming_reachability
 
 
 
-def test_dnsaddr_bootstrap_routes_expand_to_expected_tcp_peer_ids():
+def test_dnsaddr_bootstrap_is_rejected_without_central_dns():
     from omega.libp2p_discovery import resolve_dnsaddr_bootstrap_addresses
 
-    peer_id = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
-
-    def fake_resolver(host, record_type, lifetime):
-        assert host == "_dnsaddr.sg1.bootstrap.libp2p.io"
-        assert record_type == "TXT"
-        return [
-            f'"dnsaddr=/ip4/104.131.131.82/tcp/4001/p2p/{peer_id}"',
-            '"dnsaddr=/ip4/1.2.3.4/udp/4001/quic-v1/p2p/{peer_id}"',
-        ]
-
-    result = resolve_dnsaddr_bootstrap_addresses(
-        [f"/dnsaddr/sg1.bootstrap.libp2p.io/p2p/{peer_id}"],
-        resolver=fake_resolver,
-    )
-    assert result == [f"/ip4/104.131.131.82/tcp/4001/p2p/{peer_id}"]
-
-
-def test_dnsaddr_bootstrap_rejects_wrong_peer_id_and_unresolved_records():
-    from omega.libp2p_discovery import resolve_dnsaddr_bootstrap_addresses
-
-    expected = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
-
-    def wrong_peer_resolver(host, record_type, lifetime):
-        return ['"dnsaddr=/ip4/1.2.3.4/tcp/4001/p2p/QmWrongPeerId"']
+    def forbidden_resolver(*args, **kwargs):
+        raise AssertionError("DNS must never be queried")
 
     assert resolve_dnsaddr_bootstrap_addresses(
-        [f"/dnsaddr/sg1.bootstrap.libp2p.io/p2p/{expected}"],
-        resolver=wrong_peer_resolver,
-    ) == []
-    assert resolve_dnsaddr_bootstrap_addresses(
-        [f"/dnsaddr/sg1.bootstrap.libp2p.io/p2p/{expected}"],
-        resolver=lambda *args, **kwargs: (_ for _ in ()).throw(OSError("DNS unavailable")),
+        ["/dnsaddr/bootstrap.example/p2p/peer"],
+        resolver=forbidden_resolver,
     ) == []
 
 
-def test_resolve_tcp_dns_multiaddr_converts_dns4_to_ip_literal():
+def test_literal_ip_bootstrap_routes_are_preserved_without_resolution():
+    from omega.libp2p_discovery import resolve_dnsaddr_bootstrap_addresses
+
+    address = "/ip4/1.1.1.1/tcp/4001/p2p/peer"
+    assert resolve_dnsaddr_bootstrap_addresses([address]) == [address]
+
+
+def test_resolve_tcp_dns_multiaddr_rejects_dns_without_resolution():
     from omega.libp2p_discovery import resolve_tcp_dns_multiaddr
 
-    peer = "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
-    address = f"/dns4/bootstrap.example/tcp/4001/p2p/{peer}"
-
-    def fake_getaddrinfo(host, port, family, socktype):
-        assert (host, port, family, socktype) == ("bootstrap.example", 4001, 2, 1)
-        return [(2, 1, 6, "", ("203.0.113.7", 4001))]
-
-    assert resolve_tcp_dns_multiaddr(address, resolver=fake_getaddrinfo) == [
-        f"/ip4/203.0.113.7/tcp/4001/p2p/{peer}"
-    ]
-
-
-def test_resolve_tcp_dns_multiaddr_rejects_wss_without_registered_transport():
-    from omega.libp2p_discovery import resolve_tcp_dns_multiaddr
+    def forbidden_resolver(*args, **kwargs):
+        raise AssertionError("DNS must never be queried")
 
     assert resolve_tcp_dns_multiaddr(
-        "/dns4/bootstrap.example/tcp/443/wss/p2p/peer",
-        resolver=lambda *args: (_ for _ in ()).throw(AssertionError("must not resolve")),
+        "/dns4/bootstrap.example/tcp/4001/p2p/peer",
+        resolver=forbidden_resolver,
     ) == []
-
+    assert resolve_tcp_dns_multiaddr(
+        "/ip4/1.1.1.1/tcp/4001/p2p/peer",
+        resolver=forbidden_resolver,
+    ) == ["/ip4/1.1.1.1/tcp/4001/p2p/peer"]
 
 
 def test_dial_failure_classification_is_stable_and_does_not_expose_error_text():
@@ -239,7 +211,7 @@ def test_multi_transport_candidate_addresses_selects_quic_tcp_and_websocket():
     values = [
         f"/ip4/1.2.3.4/tcp/4001/p2p/{peer}",
         f"/ip4/1.2.3.5/udp/4001/quic-v1/p2p/{peer}",
-        f"/dns4/node.example/tcp/4002/ws/p2p/{peer}",
+        f"/ip4/1.1.1.2/tcp/4002/ws/p2p/{peer}",
         f"/ip4/1.2.3.6/udp/4001/webrtc-direct/p2p/{peer}",
         f"/ip4/1.2.3.7/tcp/4001/p2p/QmWrongPeer",
     ]
@@ -276,7 +248,7 @@ def test_multi_transport_probe_selection_keeps_peer_diversity_and_bounded_fallba
             "/ip4/1.2.3.5/udp/4001/quic-v1",
         ]},
         {"peer_id": peer_b, "multiaddrs": [
-            "/dns4/node.example/tcp/4002/ws",
+            "/ip4/1.1.1.3/tcp/4002/ws",
         ]},
     ]
     assert select_multi_transport_probe_candidates(peers, limit=1) == [

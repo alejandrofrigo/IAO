@@ -1,8 +1,11 @@
 """Strict BFT certificate verification for federated task fencing.
 
-This module verifies certificates; it does not provide peer discovery, message
-delivery, a durable voter, or a replicated state machine. Those components must
-call these verifiers and persist votes before sending them.
+This module verifies BFT certificates. Peer-to-peer delivery and a durable
+replay-safe message inbox are provided by federated_consensus_gossip.py and
+federation_gossipsub.py; durable anti-equivocation is provided by
+federated_consensus_voter.py. This verifier does not itself activate a validator
+set, prove independent failure domains, or provide a complete replicated state
+machine.
 """
 from __future__ import annotations
 

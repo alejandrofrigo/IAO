@@ -1,4 +1,4 @@
-name: IAOGPT native P2P and Tor runtime
+name: Qualify native P2P and Tor runtime (CI only)
 
 on:
   pull_request:
@@ -124,12 +124,3 @@ jobs:
           sha256sum dist/iaogpt-node-linux-x86_64/iaogpt-edge-node > dist/iaogpt-node-linux-x86_64/SHA256SUMS
           tar -C dist -czf dist/iaogpt-node-linux-x86_64.tar.gz iaogpt-node-linux-x86_64
           sha256sum dist/iaogpt-node-linux-x86_64.tar.gz > dist/iaogpt-node-linux-x86_64.tar.gz.sha256
-      - name: Publish Linux server-node build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: iaogpt-node-linux-x86_64
-          path: |
-            dist/iaogpt-node-linux-x86_64.tar.gz
-            dist/iaogpt-node-linux-x86_64.tar.gz.sha256
-          if-no-files-found: error
-          retention-days: 30

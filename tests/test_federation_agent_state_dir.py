@@ -1,32 +1,13 @@
-import json
-
-from tools.iao_federation_agent import load_nodes
+from tools.iao_federation_agent import load_nodes, verify_node
 
 
-def test_federation_agent_reads_authorized_nodes_from_persistent_state_dir(
-    monkeypatch, tmp_path
-):
+def test_legacy_https_agent_never_reads_node_directory(monkeypatch, tmp_path):
     (tmp_path / "iao-external-nodes.json").write_text(
-        json.dumps({
-            "nodes": [{
-                "authorized": True,
-                "url": "https://peer.example",
-                "id": "0123456789abcdef",
-                "auto_accept": True,
-                "auto_grants": ["federation.message"],
-            }]
-        }),
+        '{"nodes":[{"authorized":true,"url":"https://peer.example","id":"0123456789abcdef"}]}',
         encoding="utf-8",
     )
     monkeypatch.setenv("IAO_STATE_DIR", str(tmp_path))
-
     result = load_nodes()
-
-    assert result["status"] == "VALID"
-    assert result["nodes"] == [{
-        "url": "https://peer.example",
-        "id": "0123456789abcdef",
-        "precheck": "URL_ACCEPTED",
-        "auto_accept": True,
-        "auto_grants": ["federation.message"],
-    }]
+    assert result["status"] == "DISABLED_BY_SOVEREIGN_POLICY"
+    assert result["nodes"] == []
+    assert verify_node({"url": "https://peer.example"})["verdict"] == "REJECTED"

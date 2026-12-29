@@ -258,3 +258,9 @@ def test_replica_receipt_rejects_peer_id_substitution():
         Ed25519PrivateKey.generate().public_key().public_bytes_raw()
     )
     assert not verify_replica_receipt(substituted, expected_public_key=public)
+
+
+def test_libp2p_ed25519_peer_id_matches_spec_vector():
+    assert libp2p_peer_id_from_public_key(bytes(range(32))) == (
+        "12D3KooW9pP4Seg3kZYhySpuVjn1RPdQBsUFZKiFxGMGQN5MeL6A"
+    )

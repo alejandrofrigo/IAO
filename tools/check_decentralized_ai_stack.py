@@ -22,6 +22,8 @@ REQUIRED_CORE = {
     "ed25519_bilateral_admission",
     "encrypted_replication_and_signed_receipts",
 }
+REQUIRED_PARTIAL_CORE = {"bft_consensus", "local_peer_model_inference"}
+REQUIRED_NOT_INTEGRATED_CORE = {"independent_failure_domain_attestation"}
 OPTIONAL_INTEROP = {
     "a2a_agent_interoperability",
     "mcp_tool_interoperability",
@@ -77,6 +79,19 @@ def validate_manifest(document: dict[str, Any]) -> list[str]:
         elif item.get("maturity") != "implemented_in_code":
             errors.append(f"REQUIRED_CORE_TECHNOLOGY_NOT_IMPLEMENTED:{tech_id}")
 
+    for tech_id in REQUIRED_PARTIAL_CORE:
+        item = by_id.get(tech_id)
+        if item is None:
+            errors.append(f"REQUIRED_PARTIAL_CORE_TECHNOLOGY_MISSING:{tech_id}")
+        elif item.get("core_required") is not True or item.get("maturity") != "partial_in_code":
+            errors.append(f"REQUIRED_PARTIAL_CORE_MATURITY_MISSTATED:{tech_id}")
+
+    for tech_id in REQUIRED_NOT_INTEGRATED_CORE:
+        item = by_id.get(tech_id)
+        if item is None:
+            errors.append(f"REQUIRED_NOT_INTEGRATED_CORE_TECHNOLOGY_MISSING:{tech_id}")
+        elif item.get("core_required") is not True or item.get("maturity") != "not_integrated":
+            errors.append(f"REQUIRED_NOT_INTEGRATED_CORE_MATURITY_MISSTATED:{tech_id}")
     for tech_id in OPTIONAL_INTEROP:
         item = by_id.get(tech_id)
         if item is None:

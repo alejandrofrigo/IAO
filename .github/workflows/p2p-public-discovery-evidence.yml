@@ -1,121 +1,36 @@
-name: IAOGPT public P2P discovery evidence
+name: IAOGPT decentralized P2P contract tests (CI only)
 
 on:
   push:
-    branches:
-      - main
-      - fix/p2p-nat-traversal-concurrent-probes
     paths:
-      - ".github/workflows/p2p-public-discovery-evidence.yml"
-      - ".github/workflows/iaogpt-discovery-federation-handoff.yml"
-      - "scripts/p2p_public_discovery_smoke.py"
-      - "scripts/p2p_evidence_manifest.py"
-      - "tests/test_p2p_evidence_manifest.py"
-      - "omega/libp2p_discovery.py"
-      - "omega/libp2p_nat_traversal.py"
-      - "tests/test_libp2p_nat_traversal.py"
-      - "omega/edge_replication.py"
-      - "omega/edge_admission.py"
-      - "compose.peer-runtime.yaml"
-      - "compose.production.yaml"
-      - "docs/operations/independent-peer-runtime.md"
-      - "tests/test_edge_admission.py"
-      - "tests/test_peer_runtime_contract.py"
-      - "omega/edge_shards.py"
-      - "omega/libp2p_federation.py"
-      - "omega/sovereign_peer_cycle.py"
-      - "omega/federated_memory_sync.py"
-      - "tests/test_federated_memory_sync.py"
-      - "omega/federation_cycle_evidence.py"
-      - "docs/FEDERATED_MEMORY_AND_MESH_CYCLE.md"
-      - "omega/federation_replication.py"
-      - "omega/federation_replication_transport.py"
-      - "tools/iao_libp2p_federation_node.py"
-      - "tools/install_iaogpt_peer_windows.ps1"
-      - "tests/test_windows_peer_bootstrap_contract.py"
-      - "omega/sovereign_libp2p_transport.py"
-      - "tests/test_sovereign_libp2p_transport.py"
-      - "tests/test_sovereign_shard_ledger_gate.py"
-      - "omega/federation_evidence_inbox.py"
-      - "tests/test_federation_evidence_inbox.py"
-      - "tests/test_federation_discovery_evidence_gossip.py"
-      - "tools/iao_libp2p_federation_node.py"
-      - "tests/test_libp2p_discovery_candidates.py"
-      - "tests/test_edge_replication.py"
-      - "tests/test_persistent_federation_replication_stream.py"
-      - "omega/independent_source_loss_cycle.py"
-      - "omega/independent_recovery_cycle.py"
-      - "omega/independent_source_loss_proof.py"
-      - "tests/test_independent_source_loss_cycle.py"
-      - "tests/test_independent_recovery_cycle.py"
-      - "tools/iao_sovereign_cycle.py"
-      - "omega/sovereign_cycle_network.py"
+      - "omega/**"
+      - "tools/**"
+      - "mobile/rust/edge-core/**"
+      - "tests/**"
       - "docs/CONTINUOUS_SOVEREIGN_P2P_EXECUTION.md"
-      - "docs/INDEPENDENT_SOURCE_LOSS_PROOF.md"
-      - "tests/test_iao_sovereign_cycle.py"
-      - "tests/test_sovereign_cycle_network.py"
-      - "tools/verify_independent_replication_proof.py"
-      - "tests/test_independent_replication_proof.py"
+      - ".github/workflows/p2p-public-discovery-evidence.yml"
   pull_request:
     paths:
-      - ".github/workflows/p2p-public-discovery-evidence.yml"
-      - "scripts/p2p_public_discovery_smoke.py"
-      - "scripts/p2p_evidence_manifest.py"
-      - "tests/test_p2p_evidence_manifest.py"
-      - "omega/libp2p_discovery.py"
-      - "omega/libp2p_nat_traversal.py"
-      - "tests/test_libp2p_nat_traversal.py"
-      - "omega/edge_replication.py"
-      - "omega/edge_shards.py"
-      - "omega/libp2p_federation.py"
-      - "omega/sovereign_peer_cycle.py"
-      - "omega/federated_memory_sync.py"
-      - "tests/test_federated_memory_sync.py"
-      - "omega/federation_cycle_evidence.py"
-      - "docs/FEDERATED_MEMORY_AND_MESH_CYCLE.md"
-      - "omega/federation_replication.py"
-      - "omega/federation_replication_transport.py"
-      - "tools/iao_libp2p_federation_node.py"
-      - "tools/install_iaogpt_peer_windows.ps1"
-      - "tests/test_windows_peer_bootstrap_contract.py"
-      - "omega/sovereign_libp2p_transport.py"
-      - "tests/test_sovereign_libp2p_transport.py"
-      - "tests/test_sovereign_shard_ledger_gate.py"
-      - "omega/federation_evidence_inbox.py"
-      - "tests/test_federation_evidence_inbox.py"
-      - "tests/test_federation_discovery_evidence_gossip.py"
-      - "tools/iao_libp2p_federation_node.py"
-      - "tests/test_libp2p_discovery_candidates.py"
-      - "tests/test_edge_replication.py"
-      - "tests/test_persistent_federation_replication_stream.py"
-      - "tools/iao_sovereign_cycle.py"
-      - "omega/independent_source_loss_cycle.py"
-      - "omega/independent_recovery_cycle.py"
-      - "omega/independent_source_loss_proof.py"
-      - "tests/test_independent_source_loss_cycle.py"
-      - "tests/test_independent_recovery_cycle.py"
-      - "omega/sovereign_cycle_network.py"
+      - "omega/**"
+      - "tools/**"
+      - "mobile/rust/edge-core/**"
+      - "tests/**"
       - "docs/CONTINUOUS_SOVEREIGN_P2P_EXECUTION.md"
-      - "docs/INDEPENDENT_SOURCE_LOSS_PROOF.md"
-      - "tests/test_iao_sovereign_cycle.py"
-      - "tests/test_sovereign_cycle_network.py"
-      - "tools/verify_independent_replication_proof.py"
-      - "tests/test_independent_replication_proof.py"
+      - ".github/workflows/p2p-public-discovery-evidence.yml"
   workflow_dispatch:
-  schedule:
-    - cron: "17 * * * *"
 
 permissions:
   contents: read
 
 concurrency:
-  group: iaogpt-public-p2p-evidence-${{ github.ref }}
+  group: iaogpt-p2p-contract-tests-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  public-dht-discovery:
+  p2p-contract-tests:
+    name: Validate local P2P, consent, replication and recovery contracts
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -125,75 +40,9 @@ jobs:
           python-version: "3.12"
       - name: Install the pinned P2P runtime
         run: python -m pip install -e ".[dev,p2p]"
-      - name: Test bounded authenticated-dial candidate selection and sovereign transport gates
-        run: python -m pytest -q tests/test_libp2p_discovery_candidates.py tests/test_libp2p_nat_traversal.py tests/test_p2p_evidence_manifest.py tests/test_sovereign_peer_cycle.py tests/test_sovereign_libp2p_transport.py tests/test_sovereign_shard_ledger_gate.py
-      - name: Contact public libp2p DHT, authenticate reachable TCP peers, and record evidence
-        run: python scripts/p2p_public_discovery_smoke.py --timeout 90 --output artifacts/p2p-public-discovery.json
-      - name: Validate and fingerprint read-only discovery evidence
-        if: always() && hashFiles('artifacts/p2p-public-discovery.json') != ''
-        env:
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
-          GITHUB_SHA: ${{ github.sha }}
-          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
-        run: python scripts/p2p_evidence_manifest.py --report artifacts/p2p-public-discovery.json --output artifacts/p2p-public-discovery-manifest.json
-      - name: Test P2P discovery evidence manifest
-        run: python -m pytest -q tests/test_p2p_evidence_manifest.py
-      - name: Integrate discovery evidence with sovereign autonomy nuclei
-        if: always()
-        run: >-
-          python tools/iao_sovereign_cycle.py
-          --discovery-report artifacts/p2p-public-discovery.json
-          --output-dir artifacts/sovereign-cycle
-          --run-id "${{ github.run_id }}"
-          --commit-sha "${{ github.sha }}"
-      - name: Test sovereign continuous-cycle evidence gates
-        run: python -m pytest -q tests/test_iao_sovereign_cycle.py tests/test_sovereign_autonomy.py
-      - name: Test opt-in live sovereign P2P cycle execution gates
-        run: python -m pytest -q tests/test_sovereign_cycle_network.py
-      - name: Verify independent two-operator source-loss proof contract
-        run: python -m pytest -q tests/test_independent_replication_proof.py
-      - name: Test source-loss proof ingestion in persistent P2P cycle
-        run: python -m pytest -q tests/test_independent_source_loss_cycle.py
-      - name: Test persistence after independent source-loss recovery
-        run: python -m pytest -q tests/test_independent_recovery_cycle.py
-      - name: Test consent-gated federated memory event exchange, live daemon evidence mapping, explicit opt-in, hex-bound identities, and reciprocal memory sync
-        run: python -m pytest -q tests/test_federated_memory_sync.py
-      - name: Run signed federation replication and origin-loss recovery contract
-        run: |
-          mkdir -p artifacts
-          python -m pytest -q \
-            tests/test_edge_admission.py \
-            tests/test_edge_replication.py \
-            tests/test_libp2p_federation.py \
-            tests/test_peer_runtime_contract.py \
-            tests/test_persistent_federation_replication_stream.py \
-            tests/test_federation_evidence_inbox.py \
-            tests/test_federation_discovery_evidence_gossip.py \
-            --junitxml=artifacts/iaogpt-signed-replication.xml
-      - name: Upload public-network observation and integrity manifest
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: iaogpt-public-p2p-discovery-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            artifacts/p2p-public-discovery.json
-            artifacts/p2p-public-discovery-manifest.json
-          if-no-files-found: warn
-          retention-days: 90
-      - name: Upload sovereign continuous-cycle evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: iaogpt-sovereign-continuous-cycle-${{ github.run_id }}
-          path: artifacts/sovereign-cycle/sovereign-cycle-report.json
-          if-no-files-found: warn
-          retention-days: 90
-      - name: Upload signed replication cycle evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: iaogpt-signed-replication-cycle
-          path: artifacts/iaogpt-signed-replication.xml
-          if-no-files-found: warn
-          retention-days: 30
+      - name: Run P2P discovery and sovereignty boundary tests
+        run: python -m pytest -q tests/test_libp2p_discovery_candidates.py tests/test_libp2p_nat_traversal.py tests/test_p2p_evidence_manifest.py tests/test_sovereign_peer_cycle.py tests/test_sovereign_libp2p_transport.py tests/test_sovereign_shard_ledger_gate.py tests/test_libp2p_bootstrap_config.py tests/test_libp2p_bootstrap_recovery.py tests/test_libp2p_bootstrap_routes.py tests/test_libp2p_mdns_local_discovery.py
+      - name: Run local autonomy and source-loss recovery contracts
+        run: python -m pytest -q tests/test_iao_sovereign_cycle.py tests/test_sovereign_autonomy.py tests/test_sovereign_cycle_network.py tests/test_independent_replication_proof.py tests/test_independent_source_loss_cycle.py tests/test_independent_recovery_cycle.py tests/test_federated_memory_sync.py
+      - name: Run signed P2P admission, replication and message contracts
+        run: python -m pytest -q tests/test_edge_admission.py tests/test_edge_replication.py tests/test_libp2p_federation.py tests/test_peer_runtime_contract.py tests/test_persistent_federation_replication_stream.py tests/test_federation_evidence_inbox.py tests/test_federation_discovery_evidence_gossip.py

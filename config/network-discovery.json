@@ -1,6 +1,6 @@
 {
   "github": {
-    "enabled": true
+    "enabled": false
   },
   "libp2p": {
     "enabled": true
@@ -8,5 +8,10 @@
   "https_feeds": [],
   "signed_directories": [],
   "tor_onion_feeds": [],
-  "tor_https_feeds": []
+  "tor_https_feeds": [],
+  "peer_to_peer": {
+    "dht": true,
+    "gossipsub": true,
+    "signed_peer_records": true
+  }
 }

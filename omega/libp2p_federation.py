@@ -83,15 +83,7 @@ def is_public_dialable_multiaddr(value: Any, *, expected_peer_id: str | None = N
         if not address.is_global:
             return False
     elif host_protocol in {"dns", "dns4", "dns6", "dnsaddr"}:
-        if len(parts) < 4:
-            return False
-        hostname = host.lower().rstrip(".")
-        labels = hostname.split(".")
-        if (len(labels) < 2 or any(not label for label in labels)
-                or hostname in {"localhost", "internal"}
-                or any(label in {"internal", "local", "localhost", "lan", "test"}
-                       for label in labels)):
-            return False
+        return False
     elif host_protocol == "onion3":
         if len(parts) != 2:
             return False

@@ -18,6 +18,10 @@ from typing import Any
 from omega.release_distribution import TOPIC as RELEASE_DISTRIBUTION_TOPIC
 from omega.mirror_receipts import TOPIC as MIRROR_RECEIPT_TOPIC
 from omega.dht_record_store import validate_iao_peer_record
+from omega.federated_consensus_gossip import (
+    TOPIC as CONSENSUS_TOPIC, build_consensus_message,
+    decode_consensus_message, validate_consensus_gossip_message,
+)
 
 TOPIC = "/iaogpt/federation/candidates/1.0.0"
 SCHEMA = "IAOGPT_FEDERATION_GOSSIP_V1"
@@ -517,7 +521,7 @@ class FederationGossipBus:
             host,
             self.router,
             strict_signing=True,
-            allowed_topics={TOPIC, ONION_RECORD_TOPIC, SIGNED_RECORD_TOPIC, RELEASE_DISTRIBUTION_TOPIC, MIRROR_RECEIPT_TOPIC},
+            allowed_topics={TOPIC, ONION_RECORD_TOPIC, SIGNED_RECORD_TOPIC, RELEASE_DISTRIBUTION_TOPIC, MIRROR_RECEIPT_TOPIC, CONSENSUS_TOPIC},
             validation_timeout=3.0,
             max_subscriptions_per_rpc=8,
             max_subscriptions_per_peer=8,
@@ -532,6 +536,10 @@ class FederationGossipBus:
         )
         self.pubsub.set_topic_validator(
             SIGNED_RECORD_TOPIC, validate_signed_peer_record_message,
+            is_async_validator=False,
+        )
+        self.pubsub.set_topic_validator(
+            CONSENSUS_TOPIC, validate_consensus_gossip_message,
             is_async_validator=False,
         )
         self.received_onion_records = 0
@@ -551,6 +559,42 @@ class FederationGossipBus:
         self.replayed_messages = 0
         self.published_batches = 0
         self.published_candidates = 0
+        self.received_consensus_messages = 0
+        self.published_consensus_messages = 0
+        self.rejected_consensus_messages = 0
+        self.replayed_consensus_messages = 0
+
+    async def subscribe_consensus(self) -> Any:
+        await self.pubsub.wait_until_ready()
+        return await self.pubsub.subscribe(CONSENSUS_TOPIC)
+
+    async def publish_consensus_message(self, message_type: str, envelope: dict[str, Any]) -> bool:
+        payload = build_consensus_message(message_type, envelope)
+        if payload is None or decode_consensus_message(payload) is None:
+            return False
+        await self.pubsub.publish(CONSENSUS_TOPIC, payload)
+        self.published_consensus_messages += 1
+        return True
+
+    async def consume_consensus_forever(self, subscription: Any, inbox: Any) -> None:
+        from libp2p.peer.id import ID
+        while True:
+            message = await subscription.get()
+            event = decode_consensus_message(message.data)
+            if event is None:
+                self.rejected_consensus_messages += 1
+                continue
+            try:
+                transport_peer_id = ID(message.from_id).to_base58()
+                accepted = inbox.accept(event, transport_peer_id=transport_peer_id)
+            except Exception:
+                self.rejected_consensus_messages += 1
+                continue
+            if not accepted:
+                self.replayed_consensus_messages += 1
+                continue
+            self.received_consensus_messages += 1
+
 
     async def subscribe(self) -> Any:
         await self.pubsub.wait_until_ready()
@@ -723,6 +767,11 @@ class FederationGossipBus:
             "published_candidates": self.published_candidates,
             "onion_record_topic": ONION_RECORD_TOPIC,
             "signed_peer_record_topic": SIGNED_RECORD_TOPIC,
+            "consensus_topic": CONSENSUS_TOPIC,
+            "received_consensus_messages": self.received_consensus_messages,
+            "published_consensus_messages": self.published_consensus_messages,
+            "rejected_consensus_messages": self.rejected_consensus_messages,
+            "replayed_consensus_messages": self.replayed_consensus_messages,
             "received_signed_peer_records": self.received_signed_peer_records,
             "published_signed_peer_records": self.published_signed_peer_records,
             "rejected_signed_peer_records": self.rejected_signed_peer_records,

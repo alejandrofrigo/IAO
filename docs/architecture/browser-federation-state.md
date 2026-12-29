@@ -2,7 +2,11 @@
 
 ## Current transport module
 
-`web/hostless-federation.js` adds a browser WebRTC DataChannel transport. Two independent browser contexts can use it when the operator supplies **at least two independent WSS signaling relays** implementing the relay envelope documented below. Relays are discovery/signaling only; application payloads are sent over WebRTC and authenticated with Ed25519 signatures.
+`web/hostless-federation.js` adds a browser WebRTC DataChannel transport. Two independent browser contexts can connect directly after exchanging signed peer cards and SDP out-of-band. Optional peer-operated WSS relays provide discovery/signaling convenience; no relay URL, hosted directory, or global registry is bundled or required for manual first contact. Relays are discovery/signaling only; application payloads are sent over WebRTC and authenticated with Ed25519 signatures.
+
+The browser API is opt-in and the `New Chat` action automatically creates or reuses a non-extractable Ed25519 identity, signs BASIC membership consent, and starts the peer transport. BASIC grants only `federation.message`; it explicitly denies remote task execution, storage contribution, relay hosting, federated memory sync, device control, and private-data access. Any additional capability requires its own bilateral authorization.
+
+The public chat has no CDN model runtime or hosted model download. It detects only a local Ollama instance on `127.0.0.1:11434`; if no local model is available, it remains a BASIC peer messenger and does not silently request remote compute.
 
 The browser API is opt-in:
 
@@ -18,7 +22,7 @@ await node.connectPeer(remotePeerId);
 await node.send({ kind: "task", value: "..." });
 ```
 
-No relay URL is bundled or implied. Remote peer IDs must currently be exchanged out-of-band; automatic room-member discovery is not implemented. A relay must accept `{type:"join",room,peerId}`, forward `{type:"signal",room,from,to,payload}` to room members (excluding sender), and preserve offer/answer/ICE payloads. Configure relays only when their operators explicitly permit this traffic. WebRTC uses STUN for connectivity discovery; restrictive NATs may require a separately consented TURN or libp2p Circuit Relay fallback.
+No relay URL is bundled or implied. Remote peer IDs must currently be exchanged out-of-band when no peer-operated relay is configured; automatic room-member discovery without a bootstrap peer is not implemented. A peer-operated relay, when used, must accept `{type:"join",room,peerId}`, forward `{type:"signal",room,from,to,payload}` to room members (excluding sender), and preserve offer/answer/ICE payloads. Configure relays only when their operators explicitly permit this traffic. WebRTC uses STUN for connectivity discovery; restrictive NATs may require a separately consented TURN or libp2p Circuit Relay fallback.
 
 ## Security and delivery semantics
 
@@ -45,7 +49,7 @@ The remote peer must return a receipt signed by the Ed25519 key matching the con
 3. Maintain a per-author append-only log; exchange signed head vectors and request missing ranges. Resolve concurrent updates using explicit CRDT types or deterministic application-specific conflict rules; never use wall-clock time as the sole ordering authority.
 4. Replicate content-addressed blocks to at least two independently operated, consented peers; encrypt sensitive payloads client-side before upload. A replica receipt includes CID, peer identity, durable-storage capability, retention lease and timestamp. Only count durable acknowledgements from peers that actually fsync to persistent storage.
 5. On restart, rehydrate from local IndexedDB first, then fetch verified missing blocks from peers, verify CID and signature, rebuild indexes, and replay the log idempotently. Keep unconfirmed writes in an outbox until quorum receipts arrive.
-6. If there is no authorized persistent peer or durable volume, report `BLOCKED_HOST_REQUIRED`; browser IndexedDB is a local cache/outbox, not a 24/7 replica or guaranteed durable storage.
+6. If there is no authorized persistent peer or durable volume, report `NO_AUTHORIZED_DURABLE_PEER`; browser IndexedDB is a local cache/outbox, not a 24/7 replica or guaranteed durable storage. A durable peer may run on any compatible device and transport; no Linux host, SSH, Docker, or central server is required.
 
 ## Evidence boundary
 
@@ -53,4 +57,4 @@ The Chromium fixture demonstrates two independent live browser peers in isolated
 
 The repository now includes `tests/browser-federation-e2e.mjs` and `.github/workflows/browser-federation-e2e.yml` for two isolated Chromium contexts and two loopback WSS relay fixtures. The test records independent A/B logs and exercises mutual signed hello, duplicate-frame suppression, peer disconnect/reconnect, and one-time delivery. Its result is not accredited until the workflow completes successfully and its artifacts are inspected. Even a passing loopback test does not prove ICE traversal across independent networks or public relay availability.
 
-The production relay service, external peer discovery, real-network ICE traversal, independent durable replica adapters, readback-verifiable quorum receipts, kill/restart recovery, and an authorized persistent host remain acceptance gates. Do not mark the system deployed or sovereign until retained logs and independent-node artifacts prove those gates. Keep `BLOCKED_HOST_REQUIRED` while no authorized persistent node and durable volume exist.
+The production relay service, external peer discovery, real-network ICE traversal, independent durable replica adapters, readback-verifiable quorum receipts, kill/restart recovery, and an authorized persistent host remain acceptance gates. Do not mark the system deployed or sovereign until retained logs and independent-node artifacts prove those gates. Keep `NO_AUTHORIZED_DURABLE_PEER` until an independently controlled, explicitly consented peer demonstrates durable storage and verified readback.

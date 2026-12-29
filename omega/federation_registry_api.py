@@ -1,26 +1,17 @@
-import json
-import urllib.request
+"""Deprecated HTTP registry — blocked by the sovereign P2P-only policy.
+
+An HTTP endpoint response cannot establish a libp2p peer identity, bilateral
+consent, federation membership, or a durable replica. This module remains only
+as a fail-closed compatibility surface while callers are migrated.
+"""
+
+from __future__ import annotations
+
 
 class FederationRegistry:
-    def register_external_node(self, url: str, name: str, capability: str):
-        """Registra un nodo externo de forma automática."""
-        # Verificar si el nodo responde
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "IAO-Registry"})
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                if resp.status == 200:
-                    # Añadir a la memoria (se guardará en GitHub)
-                    from omega.federation_discovery_engine import discovery
-                    discovery.memory[name] = {
-                        "url": url,
-                        "status": "active",
-                        "capability": capability,
-                        "format": "json"
-                    }
-                    discovery._save_memory_remote()
-                    return f"Nodo {name} registrado exitosamente en la federación."
-        except Exception as e:
-            return f"Error: {str(e)}"
-        return "El nodo no respondió."
+    def register_external_node(self, url: str, name: str, capability: str) -> str:
+        """Reject centralized URL registration without making a network request."""
+        return "REJECTED:CENTRALIZED_HTTP_REGISTRY_FORBIDDEN_USE_LIBP2P_BILATERAL_ADMISSION"
+
 
 registry = FederationRegistry()

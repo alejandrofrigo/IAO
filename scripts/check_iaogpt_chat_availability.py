@@ -1,41 +1,24 @@
 #!/usr/bin/env python3
-"""Public synthetic availability check for the IAOGPT web chat.
+"""Local-only integrity check for the peer-hosted IAOGPT browser bundle.
 
-Uses only Python's standard library. It checks the published page, its local
-runtime assets, and the external resources needed to initialize the browser
-model. It does not claim geographic coverage or prove a full inference run.
+This checker never contacts GitHub Pages, a CDN, a model provider, or any
+remote URL. Each peer can run it against its own local copy of the web client.
 """
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
-import datetime as dt
 import json
-import os
-import sys
-import time
 from html.parser import HTMLParser
-from urllib.error import HTTPError, URLError
-from urllib.parse import urljoin, urlparse
-from urllib.request import Request, urlopen
+from pathlib import Path
 
-DEFAULT_URL = "https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html"
-CDN_URLS = (
-    "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1",
-    "https://esm.sh/@huggingface/transformers@3.8.1",
-)
-MODEL_CONFIG_URL = (
-    "https://huggingface.co/onnx-community/Qwen2.5-0.5B-Instruct/resolve/main/config.json"
-)
 REQUIRED_MARKERS = (
-    '<link rel="manifest"',
-    'id="composer"',
-    'id="prompt"',
-    'id="send"',
-    'id="status"',
-    'id="retry-model"',
-    "¿En qué puedo ayudarte?",
-    "iaogpt-gpt.js",
+    'id="composer"', 'id="prompt"', 'id="send"', 'id="status"',
+    'id="retry-model"', "iaogpt-gpt.js",
+)
+FORBIDDEN_MARKERS = (
+    "cdn.jsdelivr.net", "esm.sh", "huggingface.co", "onnx-community",
+    "invitation-feed.json", "api-config.js", "github.io", "vercel.app",
+    "onrender.com", "pages.dev", "workers.dev", "netlify.app",
 )
 
 
@@ -51,150 +34,54 @@ class AssetParser(HTMLParser):
             rel = (values.get("rel") or "").lower().split()
             if "manifest" in rel or "stylesheet" in rel:
                 candidate = values.get("href")
-        if candidate:
-            parsed = urlparse(candidate)
-            if not parsed.scheme and not parsed.netloc and not candidate.startswith("#"):
-                self.assets.append(candidate)
+        if candidate and not candidate.startswith(("https://", "http://", "//", "#", "/")):
+            self.assets.append(candidate)
 
 
-def fetch(url: str, timeout: float = 20.0, attempts: int = 2) -> dict:
-    last_error = None
-    for attempt in range(attempts):
-        started = time.monotonic()
-        try:
-            request = Request(
-                url,
-                headers={
-                    "User-Agent": "IAOGPT-Public-Availability-Probe/1.0",
-                    "Cache-Control": "no-cache",
-                    "Accept": "text/html,application/javascript,application/json,*/*",
-                },
-            )
-            with urlopen(request, timeout=timeout) as response:
-                body = response.read(2_000_000)
-                return {
-                    "url": url,
-                    "ok": 200 <= response.status < 400,
-                    "status": response.status,
-                    "elapsed_ms": round((time.monotonic() - started) * 1000),
-                    "bytes_read": len(body),
-                    "body": body,
-                    "error": None,
-                }
-        except (HTTPError, URLError, TimeoutError, OSError) as exc:
-            last_error = str(exc)
-            if attempt + 1 < attempts:
-                time.sleep(2)
+def check_local_bundle(root: Path) -> dict:
+    web = root / "web"
+    html_path = web / "iaogpt-gpt.html"
+    if not html_path.is_file():
+        return {"status": "INVALID_LOCAL_BUNDLE", "failures": ["chat_html_missing"], "assets": []}
+    html = html_path.read_text(encoding="utf-8")
+    parser = AssetParser()
+    parser.feed(html)
+    assets = list(dict.fromkeys(parser.assets))
+    failures = [f"missing_html_marker:{marker}" for marker in REQUIRED_MARKERS if marker not in html]
+    for asset in assets:
+        if not (web / asset).is_file():
+            failures.append(f"local_asset_missing:{asset}")
+    inspected = [html]
+    for name in ("iaogpt-gpt.js", "hostless-federation.js", "iao-sw.js"):
+        path = web / name
+        if not path.is_file():
+            failures.append(f"required_asset_missing:{name}")
+        else:
+            inspected.append(path.read_text(encoding="utf-8"))
+    combined = "\n".join(inspected)
+    for marker in FORBIDDEN_MARKERS:
+        if marker in combined:
+            failures.append(f"central_or_hosted_dependency:{marker}")
     return {
-        "url": url,
-        "ok": False,
-        "status": None,
-        "elapsed_ms": None,
-        "bytes_read": 0,
-        "body": b"",
-        "error": last_error or "unknown network error",
+        "schema": "IAOGPT_LOCAL_CHAT_BUNDLE_CHECK_V2",
+        "status": "LOCAL_BUNDLE_VALID" if not failures else "INVALID_LOCAL_BUNDLE",
+        "failures": failures,
+        "assets": assets,
+        "network_requests": 0,
+        "remote_dependencies": 0,
     }
-
-
-def public_result(probe: dict) -> dict:
-    return {key: value for key, value in probe.items() if key != "body"}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--url", default=os.environ.get("IAOGPT_CHAT_URL", DEFAULT_URL))
-    parser.add_argument("--json-output", default="iaogpt-availability.json")
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--json-output", type=Path)
     args = parser.parse_args()
-
-    started_at = dt.datetime.now(dt.timezone.utc).isoformat()
-    page = fetch(args.url)
-    results: list[dict] = [public_result(page)]
-    failures: list[str] = []
-
-    if not page["ok"]:
-        failures.append("public_chat_page_unreachable")
-        html = ""
-    else:
-        html = page["body"].decode("utf-8", errors="replace")
-        for marker in REQUIRED_MARKERS:
-            if marker not in html:
-                failures.append("missing_html_marker:" + marker)
-
-    parser_html = AssetParser()
-    parser_html.feed(html)
-    local_urls = list(dict.fromkeys(urljoin(args.url, item) for item in parser_html.assets))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        local_probes = list(pool.map(fetch, local_urls))
-    results.extend(public_result(item) for item in local_probes)
-    for item in local_probes:
-        if not item["ok"]:
-            failures.append("local_asset_unreachable:" + item["url"])
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        cdn_probes = list(pool.map(fetch, CDN_URLS))
-        model_probe = pool.submit(fetch, MODEL_CONFIG_URL).result()
-    results.extend(public_result(item) for item in cdn_probes)
-    results.append(public_result(model_probe))
-
-    if not any(item["ok"] for item in cdn_probes):
-        failures.append("all_transformers_cdns_unreachable")
-    if not model_probe["ok"]:
-        failures.append("huggingface_model_config_unreachable")
-
-    marker_checks_passed = sum(1 for marker in REQUIRED_MARKERS if marker in html)
-    checks_total = len(results) + len(REQUIRED_MARKERS)
-    checks_passed = sum(1 for item in results if item["ok"]) + marker_checks_passed
-
-    report = {
-        "schema": "IAOGPT_PUBLIC_CHAT_AVAILABILITY_V1",
-        "checked_at": started_at,
-        "target": args.url,
-        "runner_os": sys.platform,
-        "commit": os.environ.get("GITHUB_SHA"),
-        "workflow_run": os.environ.get("GITHUB_RUN_ID"),
-        "status": "UP" if not failures else "DEGRADED",
-        "checks_passed": checks_passed,
-        "checks_total": checks_total,
-        "failures": failures,
-        "probes": results,
-        "limitations": [
-            "One GitHub-hosted runner is one observation point, not global multi-region proof.",
-            "The check verifies HTTP delivery and required assets/CDN/model metadata, not a full user-device inference.",
-            "Scheduled GitHub Actions may be delayed or skipped; a missing fresh report is not a healthy result.",
-            "This report is evidence for this timestamp only and cannot guarantee future availability.",
-        ],
-    }
-    with open(args.json_output, "w", encoding="utf-8") as output:
-        json.dump(report, output, ensure_ascii=False, indent=2)
-        output.write("\n")
-
-    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-    summary = [
-        "# IAOGPT public chat availability",
-        "",
-        f"- **Status:** {report['status']}",
-        f"- **Checked:** {started_at}",
-        f"- **Target:** {args.url}",
-        f"- **Checks:** {checks_passed}/{checks_total} passed",
-        f"- **Runner:** {sys.platform}",
-        "",
-        "## Probe results",
-    ]
-    summary.extend(
-        f"- {'PASS' if item['ok'] else 'FAIL'} · {item['url']} · "
-        f"HTTP {item['status'] if item['status'] is not None else 'no response'} · "
-        f"{item['elapsed_ms'] if item['elapsed_ms'] is not None else 'n/a'} ms"
-        for item in results
-    )
-    if failures:
-        summary.extend(["", "## Failures", *[f"- {item}" for item in failures]])
-    summary.extend(["", "## Evidence limits", *[f"- {item}" for item in report["limitations"]]])
-    if summary_path:
-        with open(summary_path, "a", encoding="utf-8") as output:
-            output.write("\n".join(summary) + "\n")
-
-    print(json.dumps({key: value for key, value in report.items() if key != "probes"}, ensure_ascii=False))
-    return 0 if not failures else 1
+    report = check_local_bundle(args.root)
+    if args.json_output:
+        args.json_output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(report, ensure_ascii=False))
+    return 0 if report["status"] == "LOCAL_BUNDLE_VALID" else 1
 
 
 if __name__ == "__main__":

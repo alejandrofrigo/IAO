@@ -17,7 +17,7 @@ A worldwide mesh cannot be guaranteed by software alone: nodes can be offline, f
 | Browser connectivity | libp2p WebRTC Direct / WebRTC, WebTransport | Advertised-address families are recognized; not enabled in the stable Python runtime profile |
 | NAT reachability | AutoNAT, hole punching, Circuit Relay v2 | Design target; must be implemented and tested end-to-end before claimed available |
 | Secure channel | libp2p Noise; QUIC's TLS 1.3 transport security | Noise configured on the application host; QUIC uses its libp2p transport security |
-| Application identity | Ed25519 signed peer identity and bilateral admission | Implemented |
+| Application identity | Ed25519 signed peer identity and bilateral admission; browser/native use the canonical libp2p PeerID encoding | Implemented with shared deterministic test vector |
 | Capability negotiation | Signed protocol manifest, compatibility preflight, least-privilege capability grants | Implemented; arbitrary peer code is never downloaded or executed |
 | Event dissemination | libp2p GossipSub with peer scoring, signed records, bounded topics | Candidate for the next protocol integration; existing application gossip is not evidence that GossipSub is active |
 | Content addressing | CID, multihash, IPLD and CAR | Target for portable content manifests and verifiable shard identifiers; not a claim that Bitswap is currently active |
@@ -40,6 +40,39 @@ The discovery host enables TCP, QUIC and WebSocket dialing. The portable launche
 Operators using a firewall or router must permit the relevant TCP and UDP mappings. A successful local bind is not proof of public reachability. Public reachability must be established through independent dial-back observations (for example AutoNAT), and the report must distinguish direct, relayed and unreachable states.
 
 The Python package version is pinned in `pyproject.toml`. Its transport options are version-specific; the implementation must not silently assume that WebRTC, WebTransport, AutoNAT, hole punching or relay are available merely because their multiaddr strings appear in DHT records.
+
+## Bounded, non-hub overlay policy
+
+The live peer runtime enforces a local degree ceiling of 32, reduced to the peer's local resource capacity where that is lower. Startup reconnection, local-link discovery, explicit invitations and DHT candidate dialing all consult the same connection inventory before opening a new connection. If the runtime cannot inspect that inventory, it opens no additional discovery dials. This prevents one node from accumulating unbounded direct neighbors; it does **not** prove global vertex-disjoint routes. Such route-independence remains a separate evidence gate and must not be reported as verified from local degree alone.
+
+## Peer-verified external reachability
+
+The native peer no longer treats a configured public URL as the only way to announce its browser-facing transport. After an authenticated Identify exchange, it takes the observed public IP and combines it with its actual WebRTC Direct UDP listener port and certificate fingerprint. The candidate is not advertised merely because it was constructed: the peer asks connected federation peers to AutoNAT-dial that exact multiaddress, and only accepts it after two distinct authenticated peers report successful dial-back. The confirmed address is then added to the local swarm's external-address inventory and announced in signed GossipSub, bound to the local PeerID.
+
+This procedure removes dependence on a third-party STUN/TURN/signaling directory for public native peers. It does not promise reachability through every NAT: port-restricted or symmetric NAT mappings may fail the exact dial-back. Such peers must use direct DCUtR hole punching where supported or an explicitly consented, independently operated Circuit Relay v2 peer. Relay operators forward traffic but never grant membership or trust.
+
+The two dial-back identities provide corroborating reachability observations, not proof of two independent human operators. Independent failure-domain accreditation remains separate.
+
+## Native WebRTC Direct transport implementation
+
+The Rust edge core now includes the libp2p WebRTC Direct transport alongside TCP and QUIC. Standalone `server-node` peers bind a UDP WebRTC Direct listener; the DTLS certificate is persisted under the peer's federation state directory with owner-only file permissions on Unix, so its advertised certificate hash remains stable across restarts. The listener's multiaddress is included in the runtime's listen-address inventory. A regression test verifies certificate persistence.
+
+This transport addition is not yet proof of public reachability: wildcard bind addresses must be replaced with externally verified addresses before publication, and AutoNAT/peer reachability evidence must bind the advertised address to the authenticated PeerID. The transport must not be counted as a successful browser connection until cross-runtime browser↔native message, consent, reconnect and source-loss tests pass.
+
+## Browser-to-native P2P transport
+
+The browser's current first-contact path is a self-certifying invitation containing the canonical libp2p Ed25519 PeerID and public key, followed by direct WebRTC offer/answer exchange over a channel chosen by the two operators. It does not publish a hosted URL or contact a central signaling directory.
+
+The next interoperable transport is libp2p WebRTC Direct: a browser dials a publicly reachable peer's UDP multiaddress containing `/webrtc-direct/certhash/<hash>/p2p/<peer-id>`. The peer's signed multiaddress is learned from other admitted peers or an operator-shared invitation, not from a central registry. This path does not require a trusted TLS certificate or a separate signaling service. Browser peers cannot listen on WebRTC Direct; they dial public native peers. For browser-to-browser or NAT-restricted peers, optional Circuit Relay v2 must be provided by multiple independently operated federation peers, with relay service carrying no membership or trust authority.
+
+Implementation acceptance sequence:
+1. Add the native WebRTC Direct transport to the standalone Rust peer as an optional transport, preserving TCP/QUIC and the existing consent gates.
+2. Publish the resulting WebRTC Direct multiaddress as a signed peer record and verify it against the transport-authenticated PeerID.
+3. Bundle a browser WASM libp2p client locally (no CDN) using the official `libp2p-webrtc-websys` transport and the same federation request/response protocol.
+4. Test browser-to-native message exchange, peer identity binding, signed BASIC consent, reconnect, and source-loss behavior across Chromium, Firefox and WebKit where supported.
+5. Add peer-operated Circuit Relay v2 only as a replaceable fallback path; remove the manual SDP exchange only after the native/WASM interoperability tests pass.
+
+This is a target integration plan, not a claim that WebRTC Direct is already active in the IAOGPT runtime.
 
 ## Autonomous cycle, in order
 

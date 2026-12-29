@@ -32,3 +32,46 @@ def test_mesh_contract_rejects_hierarchical_or_central_authority():
     contract = symmetric_mesh_contract()
     contract["bootstrap_authority"] = True
     assert not validate_symmetric_mesh_contract(contract)
+
+
+def test_overlay_dial_budget_caps_new_connections_and_tracks_existing_peers():
+    from omega.federation_mesh_contract import overlay_dial_budget
+
+    budget = overlay_dial_budget(
+        {"peer-a": [object()], "peer-b": [object()]}, peer_capacity=128,
+    )
+    assert budget == {
+        "status": "BOUNDED",
+        "current_degree": 2,
+        "max_degree": 32,
+        "available_dial_slots": 30,
+        "new_dials_allowed": True,
+    }
+    full = overlay_dial_budget({f"peer-{i}": [] for i in range(32)}, peer_capacity=128)
+    assert full["available_dial_slots"] == 0
+    assert full["new_dials_allowed"] is False
+
+
+def test_overlay_dial_budget_fails_closed_when_connection_inventory_is_unknown():
+    from omega.federation_mesh_contract import overlay_dial_budget
+
+    budget = overlay_dial_budget(None, peer_capacity=128)
+    assert budget["status"] == "CONNECTION_INVENTORY_UNAVAILABLE"
+    assert budget["available_dial_slots"] == 0
+    assert budget["new_dials_allowed"] is False
+
+
+def test_overlay_dial_budget_adapts_to_small_device_capacity():
+    from omega.federation_mesh_contract import overlay_dial_budget
+
+    budget = overlay_dial_budget({}, peer_capacity=8)
+    assert budget["max_degree"] == 8
+    assert budget["available_dial_slots"] == 8
+
+
+def test_overlay_dial_budget_never_exceeds_tiny_device_capacity():
+    from omega.federation_mesh_contract import overlay_dial_budget
+
+    budget = overlay_dial_budget({}, peer_capacity=2)
+    assert budget["max_degree"] == 2
+    assert budget["available_dial_slots"] == 2

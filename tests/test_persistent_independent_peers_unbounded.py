@@ -18,3 +18,9 @@ def test_registry_does_not_impose_a_fixed_federation_peer_ceiling(tmp_path):
     active = registry.load_verified(now=1_700_000_001)
     assert len(active) == 140
     assert len({item["peer_id"] for item in active}) == 140
+    assert all(item["independence_status"] == "UNVERIFIED_FAILURE_DOMAIN" for item in active)
+    assert all(item["independent_operator_verified"] is False for item in active)
+    status = registry.status(now=1_700_000_001)
+    assert status["protocol_verified_peers"] == 140
+    assert status["independent_operator_verified"] == 0
+    assert status["independent_failure_domains_verified"] == 0

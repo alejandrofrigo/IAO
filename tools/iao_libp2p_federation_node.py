@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import signal
 import secrets
 import sys
@@ -27,7 +28,7 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
     send_remote_task,
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
-from omega.federation_evidence_feed import import_public_feed  # noqa: E402
+from omega.federated_consensus_gossip import SQLiteConsensusGossipInbox  # noqa: E402
 from omega.federation_gossipsub import (  # noqa: E402
     FederationGossipBus, extract_native_endpoint_candidates,
 )
@@ -37,7 +38,9 @@ from omega.release_distribution import (  # noqa: E402
 )
 from omega.mirror_receipts import MirrorReceiptGossipBus, MirrorReceiptValidator  # noqa: E402
 from omega.federation_autoprogrammer import build_admission_autoprogramming_plan  # noqa: E402
-from omega.federation_mesh_contract import symmetric_mesh_contract  # noqa: E402
+from omega.federation_mesh_contract import (  # noqa: E402
+    symmetric_mesh_contract, overlay_dial_budget,
+)
 from omega.federation_growth_controller import FederationGrowthController  # noqa: E402
 from omega.remote_task_executor import RemoteTaskExecutor  # noqa: E402
 from omega.peer_protocol_bridge_runtime import PeerProtocolBridgeRuntime  # noqa: E402
@@ -69,7 +72,6 @@ from omega.universal_peer_interop import (
 from omega.libp2p_nat_traversal import configure_nat_traversal  # noqa: E402
 from omega.onion_discovery import (  # noqa: E402
     build_onion_peer_multiaddr, build_peer_record_listen_addresses,
-    fetch_onion_peer_feed,
 )
 from omega.onion_peer_tunnel import OnionPeerTunnelManager  # noqa: E402
 
@@ -115,7 +117,6 @@ from omega.edge_replication import EdgeShardReplicationRegistry, run_replication
 from omega.persistent_independent_peers import PersistentIndependentPeerRegistry  # noqa: E402
 from omega.admission_refresh import build_admission_refresh_batch  # noqa: E402
 from omega.libp2p_discovery import (  # noqa: E402
-    DEFAULT_BOOTSTRAP,
     MAX_BOOTSTRAP,
     _validate_bootstrap,
     _load_or_create_identity,
@@ -123,8 +124,8 @@ from omega.libp2p_discovery import (  # noqa: E402
     persist_discovered_peers,
     load_persisted_peers,
     connect_discovered_peers,
-    is_default_bootstrap_peer,
     bootstrap_fallback_addresses,
+    is_local_mdns_multiaddr,
     build_multi_transport_listen_multiaddrs,
 )
 from omega.dht_record_store import (  # noqa: E402
@@ -156,10 +157,9 @@ STOP = False
 INTERVAL = max(60, min(int(os.environ.get("IAO_LIBP2P_INTERVAL_SECONDS", "60")), 3600))
 PORT = max(1024, min(int(os.environ.get("IAO_LIBP2P_PORT", "4001")), 65535))
 WEBSOCKET_PORT = int(os.environ.get("IAO_LIBP2P_WEBSOCKET_PORT", str(PORT + 1)))
-# Rust/mobile and Python nodes share this application DHT namespace. The
-# separate /ipfs DHT is discovery-only and never stores IAOGPT application data.
+# Rust/mobile and Python nodes share one IAOGPT application DHT. No public
+# third-party /ipfs discovery overlay is started or required.
 IAOGPT_DHT_PROTOCOL_PREFIX = "/iaogpt"
-PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX = "/ipfs"
 CONSENT = os.environ.get("IAO_LIBP2P_CONSENT", "").strip().lower() in {"1", "true", "yes", "on"}
 # BASIC admission runs unattended only after explicit local federation consent.
 # Remote peers must still complete a fresh bilateral signed-consent handshake.
@@ -196,11 +196,11 @@ PEER_INSTALL_OPT_IN = os.environ.get("IAO_PEER_INSTALL_ENABLED", "").strip().low
 REMOTE_TASK_EXECUTION_OPT_IN = os.environ.get("IAO_REMOTE_TASK_EXECUTION_OPT_IN", "").strip().lower() in {"1", "true", "yes", "on"}
 
 def _bootstrap_addresses_from_env(raw: str | None = None) -> list[str]:
-    """Merge operator-supplied bootstrap peers with public defaults safely.
+    """Load only explicitly supplied peer addresses; no vendor bootstrap list.
 
-    IAO_LIBP2P_BOOTSTRAP_PEERS is a JSON array of libp2p multiaddrs. Entries
-    are bounded and syntax-screened by the shared discovery validator; invalid
-    JSON or values are ignored, never treated as trusted federation members.
+    IAO_LIBP2P_BOOTSTRAP_PEERS is an optional JSON array of peer multiaddrs.
+    Invalid input yields no bootstrap route. Addresses are transport hints only:
+    they never establish identity, membership, authority, or a trust root.
     """
     if raw is None:
         raw = os.environ.get("IAO_LIBP2P_BOOTSTRAP_PEERS", "")
@@ -217,13 +217,7 @@ def _bootstrap_addresses_from_env(raw: str | None = None) -> list[str]:
                 configured.extend(_validate_bootstrap([candidate]))
                 if len(configured) >= MAX_BOOTSTRAP:
                     break
-    merged: list[str] = []
-    for address in [*configured, *DEFAULT_BOOTSTRAP]:
-        if address not in merged:
-            merged.append(address)
-        if len(merged) >= MAX_BOOTSTRAP:
-            break
-    return merged
+    return list(dict.fromkeys(configured))[:MAX_BOOTSTRAP]
 
 
 def _now() -> str:
@@ -309,16 +303,6 @@ def _build_persistent_dht(
         protocol_prefix=protocol_prefix,
     )
 
-def _build_public_discovery_dht(host, client_mode, dht_factory):
-    """Build the public discovery-only DHT; never use it for IAOGPT records."""
-    return dht_factory(
-        host,
-        client_mode,
-        enable_random_walk=True,
-        protocol_prefix=PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX,
-    )
-
-
 async def _run():
     import trio
     from multiaddr import Multiaddr
@@ -340,6 +324,16 @@ async def _run():
     p2p_state.mkdir(parents=True, exist_ok=True, mode=0o700)
     record_store = DurableDHTRecordStore(p2p_state / "dht-app-records.sqlite3")
     evidence_inbox = FederationEvidenceInbox(state_root / "federation" / "evidence-inbox.sqlite3")
+    consensus_gossip_inbox = None
+    consensus_gossip_inbox_error = None
+    try:
+        consensus_gossip_inbox = SQLiteConsensusGossipInbox(
+            state_root / "federation" / "consensus-gossip.sqlite3",
+        )
+    except Exception as consensus_inbox_error:
+        consensus_gossip_inbox_error = (
+            f"{type(consensus_inbox_error).__name__}:{consensus_inbox_error}"[:160]
+        )
     growth_controller = FederationGrowthController(
         state_root / "federation" / "growth-controller.sqlite3",
     )
@@ -578,10 +572,7 @@ async def _run():
         )
 
     bootstrap_connected = 0
-    persisted_peers = [
-        record for record in load_persisted_peers(state_dir=p2p_state)
-        if not is_default_bootstrap_peer(record["peer_id"])
-    ]
+    persisted_peers = load_persisted_peers(state_dir=p2p_state)
     persistent_peer_registry = PersistentIndependentPeerRegistry(
         p2p_state / "independent-peers.json",
     )
@@ -623,12 +614,110 @@ async def _run():
         # were verified in a prior cycle. This local registry is not a relay,
         # coordinator, or shared authority; each node owns its own copy.
         connected_peer_ids = set()
+
+        def _overlay_dial_slots() -> int:
+            """Fail closed if this peer cannot inspect its current connection degree."""
+            try:
+                budget = overlay_dial_budget(
+                    host.get_network().connections, peer_capacity=peer_capacity(),
+                )
+                return int(budget["available_dial_slots"])
+            except Exception:
+                return 0
+
+        mdns_queue = queue.SimpleQueue()
+        mdns = None
+        mdns_peer_discovery = None
+        mdns_callback = None
+        mdns_error = None
+        mdns_discovered_candidates = 0
+        mdns_connected_candidates = 0
+        mdns_failed_candidates = 0
+        mdns_attempted_peer_ids = set()
+        try:
+            from libp2p.discovery.events.peerDiscovery import peerDiscovery
+            from libp2p.discovery.mdns import create_mdns_discovery
+            from libp2p.peer.peerinfo import PeerInfo
+
+            mdns_peer_discovery = peerDiscovery
+
+            def _on_mdns_peer_discovered(peer_info):
+                mdns_queue.put(peer_info)
+
+            mdns_callback = _on_mdns_peer_discovered
+            mdns_peer_discovery.register_peer_discovered_handler(mdns_callback)
+            # mDNS is link-local only. Do not advertise arbitrary host routes,
+            # public DNS names, relays or browser signaling services.
+            mdns = create_mdns_discovery(
+                host.get_network(),
+                port=PORT,
+                listen_addrs=[],
+                ttl=120,
+                retry_attempts=1,
+                retry_base_delay=0.1,
+                host=None,
+            )
+            mdns.start()
+            await trio.sleep(1.5)
+        except Exception as mdns_start_error:
+            mdns_error = f"{type(mdns_start_error).__name__}:{mdns_start_error}"[:160]
+            if mdns is not None:
+                try:
+                    mdns.stop()
+                except Exception:
+                    pass
+                mdns = None
+            if mdns_peer_discovery is not None and mdns_callback is not None:
+                try:
+                    mdns_peer_discovery.unregister_peer_discovered_handler(mdns_callback)
+                except Exception:
+                    pass
+
+        async def _connect_mdns_candidates():
+            nonlocal mdns_discovered_candidates
+            nonlocal mdns_connected_candidates
+            nonlocal mdns_failed_candidates
+            while True:
+                try:
+                    discovered_info = mdns_queue.get_nowait()
+                except queue.Empty:
+                    break
+                peer_id = str(discovered_info.peer_id)
+                if peer_id == str(host.get_id()) or peer_id in mdns_attempted_peer_ids or peer_id in connected_peer_ids:
+                    continue
+                mdns_discovered_candidates += 1
+                local_addrs = [
+                    address for address in discovered_info.addrs
+                    if is_local_mdns_multiaddr(str(address))
+                ]
+                if not local_addrs:
+                    continue
+                if _overlay_dial_slots() <= 0:
+                    continue
+                mdns_attempted_peer_ids.add(peer_id)
+                try:
+                    peer_info = PeerInfo(
+                        peer_id=discovered_info.peer_id,
+                        addrs=local_addrs,
+                    )
+                    with trio.fail_after(5):
+                        await host.connect(peer_info)
+                    connected_peer_ids.add(peer_id)
+                    mdns_connected_candidates += 1
+                except Exception:
+                    mdns_failed_candidates += 1
+
+        await _connect_mdns_candidates()
         for record in persisted_independent_peers:
+            if _overlay_dial_slots() <= 0:
+                break
             for address in record["multiaddrs"]:
                 if not is_public_dialable_multiaddr(
                     address, expected_peer_id=record["peer_id"],
                 ):
                     continue
+                if _overlay_dial_slots() <= 0:
+                    break
                 try:
                     info = info_from_p2p_addr(Multiaddr(address))
                     host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
@@ -642,6 +731,8 @@ async def _run():
         # Unverified DHT observations remain useful discovery candidates, but
         # they never suppress first-contact discovery or count as independent.
         for record in persisted_peers:
+            if _overlay_dial_slots() <= 0:
+                break
             if record["peer_id"] in connected_peer_ids:
                 continue
             for address in record["multiaddrs"]:
@@ -649,6 +740,8 @@ async def _run():
                     address, expected_peer_id=record["peer_id"],
                 ):
                     continue
+                if _overlay_dial_slots() <= 0:
+                    break
                 try:
                     info = info_from_p2p_addr(Multiaddr(address))
                     host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
@@ -658,15 +751,17 @@ async def _run():
                     break
                 except Exception:
                     continue
-        # Known non-bootstrap peers are the normal restart path. Public
-        # bootstrap nodes are contacted only on first contact or when every
-        # persisted independent peer is unreachable.
+        # Previously authenticated peers are the normal restart path.
+        # Explicit peer-invitation routes are considered only when no admitted
+        # independent peer can be reconnected; no vendor seeds are consulted.
         fallback_addresses = bootstrap_fallback_addresses(
             persistent_independent_peer_connected, _bootstrap_addresses_from_env()
         )
         bootstrap_attempted = bool(fallback_addresses)
         if fallback_addresses:
             for address in fallback_addresses:
+                if _overlay_dial_slots() <= 0:
+                    break
                 try:
                     info = info_from_p2p_addr(Multiaddr(address))
                     host.get_peerstore().add_addrs(info.peer_id, info.addrs, 3600)
@@ -686,12 +781,9 @@ async def _run():
         dht.register_validator("iao", IAORecordValidator())
         dht.register_validator("iaogpt-release", ReleaseRecordValidator())
         dht.register_validator("iaogpt-mirror", MirrorReceiptValidator())
-        # Public libp2p bootstrap nodes speak /ipfs/kad/1.0.0. Keep that
-        # discovery overlay separate from IAOGPT's durable application DHT.
-        # Candidate peers are only dialled for the signed IAOGPT protocol; only
-        # peers that also speak /iaogpt/kad/1.0.0 enter the application routing
-        # table. This avoids mixing arbitrary IPFS values with IAOGPT records.
-        discovery_dht = _build_public_discovery_dht(host, DHTMode.CLIENT, KadDHT)
+        # The same IAOGPT application DHT performs discovery and durable record
+        # routing. There is no public/vendor DHT overlay or external seed network.
+        discovery_dht = dht
         gossip_nursery = None
         async with AsyncExitStack() as service_stack:
             if nat_traversal is not None:
@@ -699,7 +791,6 @@ async def _run():
                     await service_stack.enter_async_context(
                         background_trio_service(nat_service)
                     )
-            await service_stack.enter_async_context(background_trio_service(discovery_dht))
             if gossip_bus is not None:
                 await service_stack.enter_async_context(
                     background_trio_service(gossip_bus.pubsub)
@@ -710,6 +801,10 @@ async def _run():
                 gossip_subscription = await gossip_bus.subscribe()
                 onion_record_subscription = await gossip_bus.subscribe_onion_records()
                 signed_record_subscription = await gossip_bus.subscribe_signed_peer_records()
+                consensus_subscription = (
+                    await gossip_bus.subscribe_consensus()
+                    if consensus_gossip_inbox is not None else None
+                )
                 gossip_nursery = await service_stack.enter_async_context(trio.open_nursery())
                 gossip_nursery.start_soon(
                     gossip_bus.consume_forever, gossip_subscription,
@@ -722,6 +817,11 @@ async def _run():
                     gossip_bus.consume_signed_peer_records_forever,
                     signed_record_subscription, record_store,
                 )
+                if consensus_subscription is not None:
+                    gossip_nursery.start_soon(
+                        gossip_bus.consume_consensus_forever,
+                        consensus_subscription, consensus_gossip_inbox,
+                    )
             if release_bus is not None:
                 release_subscription = await release_bus.subscribe()
                 gossip_nursery.start_soon(
@@ -733,13 +833,12 @@ async def _run():
                     mirror_receipt_bus.consume_forever, mirror_receipt_subscription,
                 )
             await service_stack.enter_async_context(background_trio_service(dht))
-            # Seed each overlay only with peers that actually speak its protocol.
+            # Seed the single application DHT with connected peer identities.
             for peer_id in host.get_peerstore().peer_ids():
-                for network_dht in (discovery_dht, dht):
-                    try:
-                        await network_dht.add_peer(peer_id)
-                    except Exception:
-                        continue
+                try:
+                    await dht.add_peer(peer_id)
+                except Exception:
+                    continue
             startup_republished = 0
             for stored in record_store.pending_republication(force=True, limit=64):
                 try:
@@ -761,6 +860,7 @@ async def _run():
                     type(tunnel_error).__name__ + ":" + str(tunnel_error)
                 )[:160]
             while not STOP:
+                await _connect_mdns_candidates()
                 cycle_id = secrets.token_hex(16)
                 release_distribution = {
                     "enabled": release_bus is not None,
@@ -778,9 +878,7 @@ async def _run():
                             version=release_config["version"],
                             commit=release_config["commit"],
                             sha256=release_config["sha256"],
-                            package_url=release_config["package_url"],
-                            manifest_url=release_config["manifest_url"],
-                            onion_url=release_config.get("onion_url"),
+                            publisher_peer_id=str(host.get_id()),
                         )
                         release_payload = canonical_release_announcement(announcement)
                         await dht.put_value(
@@ -793,7 +891,7 @@ async def _run():
                         release_distribution["status"] = "SIGNED_ANNOUNCEMENT_PUBLISHED"
                         release_distribution["sha256"] = announcement["sha256"]
                         release_distribution["publisher_id"] = announcement["publisher_id"]
-                        release_distribution["onion_url_present"] = bool(announcement.get("onion_url"))
+                        release_distribution["publisher_peer_id"] = announcement["publisher_peer_id"]
                     except Exception as release_publish_error:
                         release_distribution["status"] = "PUBLISH_FAILED"
                         release_distribution["error"] = f"{type(release_publish_error).__name__}:{release_publish_error}"[:160]
@@ -826,15 +924,14 @@ async def _run():
                 handshake_budget = handshake_capacity()
                 growth_discovery_plan = growth_controller.plan(peer_budget)
                 discovery_scan_budget = growth_discovery_plan["candidate_scan_limit"]
-                # Open-world discovery: refresh Kademlia with random lookups
-                # across populated keyspace buckets. This discovers ordinary,
-                # independent libp2p peers; no IAOGPT namespace or provider tag
-                # is required. Bootstrap peers are only replaceable first-contact
-                # routes, not membership authorities.
+                # Peer-network discovery: refresh the IAOGPT application Kademlia
+                # routing table with random lookups across populated buckets.
+                # Only peers participating in this application DHT are candidates.
+                # Peer invitations are replaceable routes, never membership authority.
                 open_dht_discovery_result = {
                     "enabled": True,
-                    "method": "Kademlia refresh_routing_table random-key lookups",
-                    "scope": "OPEN_LIBP2P_NETWORK",
+                    "method": "IAOGPT Kademlia refresh_routing_table random-key lookups",
+                    "scope": "IAOGPT_PEER_NETWORK",
                     "requires_iao_peer_tag": False,
                     "routing_peers_seen": 0,
                     "candidates_added": 0,
@@ -850,9 +947,8 @@ async def _run():
                     open_dht_discovery_result["error"] = (
                         type(dht_refresh_error).__name__ + ":" + str(dht_refresh_error)[:120]
                     )
-                # Every discovered PeerID is treated as an untrusted independent
-                # candidate, regardless of application name or protocol family.
-                # Only a later signed IAOGPT admission handshake can admit it.
+                # Every discovered PeerID remains an untrusted candidate, not a member.
+                # Only a later signed bilateral IAOGPT admission can admit it.
                 discovered = {}
                 routing_peer_map = {}
                 for bucket in discovery_dht.routing_table.buckets:
@@ -878,37 +974,25 @@ async def _run():
                             )
                         ]
                         if record["multiaddrs"]:
-                            record["source"] = "open_libp2p_kademlia_routing"
+                            record["source"] = "iaogpt_application_kademlia_routing"
                             record["status"] = "DISCOVERED_UNVERIFIED"
                             record["granted_capabilities"] = []
                             discovered[record["peer_id"]] = (peer_id, record)
                             open_dht_discovery_result["candidates_added"] += 1
-                # Onion directories are a bounded, Tor-routed discovery channel.
-                # Their self-signed peer records are verified before becoming
-                # candidates; they never grant federation admission.
-                try:
-                    onion_feed_result = await trio.to_thread.run_sync(
-                        lambda: fetch_onion_peer_feed(
-                            Path(os.environ.get(
-                                "IAO_NETWORK_DISCOVERY_CONFIG",
-                                str(ROOT / "config" / "network-discovery.json"),
-                            )),
-                            socks_host=os.environ.get("IAO_TOR_SOCKS_HOST", "peer-tor"),
-                            socks_port=int(os.environ.get("IAO_TOR_SOCKS_PORT", "9050")),
-                        )
-                    )
-                except Exception as onion_error:
-                    onion_feed_result = {
-                        "enabled": True,
-                        "status": "ONION_DISCOVERY_CYCLE_FAILED",
-                        "feeds_configured": 0,
-                        "feeds_fetched": 0,
-                        "records_seen": 0,
-                        "records_verified": 0,
-                        "records_rejected": 0,
-                        "candidates": [],
-                        "errors": [type(onion_error).__name__ + ":" + str(onion_error)[:120]],
-                    }
+                # External onion HTTP directories are not federation
+                # infrastructure. Peer-signed onion records arrive only over
+                # the P2P GossipSub/DHT paths and are verified locally.
+                onion_feed_result = {
+                    "enabled": False,
+                    "status": "P2P_ONLY_NO_HTTP_DIRECTORY",
+                    "feeds_configured": 0,
+                    "feeds_fetched": 0,
+                    "records_seen": 0,
+                    "records_verified": 0,
+                    "records_rejected": 0,
+                    "candidates": [],
+                    "errors": [],
+                }
                 # Peer-signed onion records received through GossipSub are
                 # persisted locally and become dial candidates on the next cycle.
                 try:
@@ -1034,6 +1118,12 @@ async def _run():
                 # bounded slice of public peers on every cycle, even when this
                 # node has not enabled federation admission. A successful dial
                 # is never treated as identity verification or membership.
+                topology_budget = overlay_dial_budget(
+                    host.get_network().connections, peer_capacity=peer_budget,
+                )
+                transport_dial_limit = min(
+                    handshake_budget, int(topology_budget["available_dial_slots"]),
+                )
                 transport_connection_cycle = await connect_discovered_peers(
                     host,
                     dial_records,
@@ -1045,7 +1135,7 @@ async def _run():
                     ) or is_public_dialable_multiaddr(
                         address, expected_peer_id=expected_peer_id,
                     ),
-                    limit=handshake_budget,
+                    limit=transport_dial_limit,
                     cursor=discovery_connect_cursor,
                     timeout=8,
                     local_peer_id=str(host.get_id()),
@@ -1070,33 +1160,12 @@ async def _run():
                     discovery_records, persisted_independent_peers,
                 )
                 evidence_inbox.observe(admission_refresh_records)
-                # The scheduled GitHub discovery feed is a candidate hint only.
-                # It is merged into this peer's durable local inbox; the existing
-                # bilateral Ed25519 handshake below remains the only admission gate.
+                # Repository-hosted and arbitrary HTTP feeds are not
+                # federation discovery sources. Candidate exchange is P2P only.
                 public_candidate_feed_result = {
-                    "status": "DISABLED_NO_FEED_URL", "observed": 0,
+                    "status": "PERMANENTLY_DISABLED_P2P_ONLY",
+                    "observed": 0,
                 }
-                public_candidate_feed_url = os.environ.get(
-                    "IAO_FEDERATION_EVIDENCE_FEED_URL", "",
-                ).strip()
-                if public_candidate_feed_url:
-                    try:
-                        with trio.fail_after(10):
-                            public_candidate_feed_result = await trio.to_thread.run_sync(
-                                lambda: import_public_feed(
-                                    evidence_inbox,
-                                    state_root / "federation" / "evidence-feed-cursor.sha256",
-                                    url=public_candidate_feed_url,
-                                )
-                            )
-                    except Exception as feed_error:
-                        # A missing or stale auxiliary feed must never stop native DHT
-                        # discovery, admission retries, messaging, or replication.
-                        public_candidate_feed_result = {
-                            "status": "IMPORT_FAILED",
-                            "observed": 0,
-                            "reason": f"{type(feed_error).__name__}:{feed_error}"[:160],
-                        }
                 gossip_published_this_cycle = 0
                 gossip_publish_error = None
                 if gossip_bus is not None and (CONSENT or BASIC_AUTO_ADMIT) and discovery_records:
@@ -1108,9 +1177,9 @@ async def _run():
                         gossip_publish_error = (
                             f"{type(gossip_error).__name__}:{gossip_error}"
                         )[:160]
-                # Kept for report compatibility; onion discovery is reported separately.
+                # Compatibility telemetry now reports only peer-signed P2P records.
                 feed_result = {
-                    "status": "ONION_DISCOVERY_RECORDED",
+                    "status": "P2P_SIGNED_RECORDS_ONLY",
                     "observed": onion_feed_result.get("records_verified", 0),
                 }
                 _prune_expired_verifications(verified)
@@ -1347,7 +1416,7 @@ async def _run():
                                 f"Peer {peer_text} completed bilateral signed admission",
                                 {
                                     "source_id": peer_text,
-                                    "independence_group": admission["public_key"],
+                                    "independence_group": "UNVERIFIED_FAILURE_DOMAIN",
                                     "relation": "supports",
                                     "kind": "observation",
                                     "signature_valid": True,
@@ -2282,8 +2351,13 @@ async def _run():
                     ),
                     "persisted_peer_records": len(persisted_peers),
                     "persisted_peer_connections": persisted_peer_connected,
+                    "persistent_protocol_verified_peer_records": len(persisted_independent_peers),
+                    "persistent_protocol_verified_peer_connections": persistent_independent_peer_connected,
+                    # Legacy field names remain for consumers; these counts prove
+                    # protocol admission, not independent operators or failure domains.
                     "persistent_independent_peer_records": len(persisted_independent_peers),
                     "persistent_independent_peer_connections": persistent_independent_peer_connected,
+                    "independent_failure_domains_verified": 0,
                     "persistent_independent_peer_registry": {
                         **(
                             persistent_peer_registry.status()
@@ -2291,14 +2365,34 @@ async def _run():
                             else {
                                 "records": len(persisted_independent_peers),
                                 "active_verified": 0,
+                                "protocol_verified_peers": 0,
+                                "independent_operator_verified": 0,
+                                "independent_failure_domains_verified": 0,
+                                "unverified_failure_domains": 0,
                                 "expired_or_invalid": len(persisted_independent_peers),
                             }
                         ),
                         "last_error": persistent_peer_registry_error,
+                        "failure_domain_assessment": "UNVERIFIED",
+                        "independent_operator_claim": False,
                     },
                     "dht_protocol": IAOGPT_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
-                    "discovery_dht_protocol": PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
+                    "discovery_dht_protocol": IAOGPT_DHT_PROTOCOL_PREFIX + "/kad/1.0.0",
                     "dht_peers_discovered": len(discovered),
+                    "federated_consensus_gossip": {
+                        "enabled": gossip_bus is not None and consensus_gossip_inbox is not None,
+                        "topic": "/iaogpt/federation/consensus/1.0.0",
+                        "transport": "SIGNED_GOSSIPSUB_WITH_DURABLE_LOCAL_INBOX",
+                        "inbox": (
+                            consensus_gossip_inbox.status()
+                            if consensus_gossip_inbox is not None else None
+                        ),
+                        "inbox_error": consensus_gossip_inbox_error,
+                        "bft_validator_membership": "NOT_ACTIVATED_NO_INDEPENDENT_FAILURE_DOMAIN_PROOFS",
+                        "independent_failure_domains_verified": 0,
+                        "quorum_certificates_created": 0,
+                        "remote_code_executed": False,
+                    },
                     "federation_gossipsub": {
                         **(
                             gossip_bus.status()
@@ -2401,6 +2495,12 @@ async def _run():
                         "connected_peer_ids": transport_connection_cycle["peer_ids"],
                         "next_discovery_cursor": discovery_connect_cursor,
                         "transport_connection_is_not_federation_admission": True,
+                        "topology_policy": {
+                            **topology_budget,
+                            "dial_limit_this_cycle": transport_dial_limit,
+                            "global_vertex_disjoint_routes_verified": False,
+                            "independent_operator_proof_required": True,
+                        },
                     },
                     "admission_autoprogramming": admission_autoprogramming_plan,
                     "pre_admission_compatibility": {
@@ -2497,6 +2597,17 @@ async def _run():
                     "reasoning_exchange_verified": False,
                     "remote_code_execution": False,
                 }
+                report["local_link_discovery"] = {
+                    "method": "libp2p-mDNS",
+                    "scope": "LOCAL_LINK_ONLY",
+                    "enabled": mdns is not None,
+                    "discovered_candidates": mdns_discovered_candidates,
+                    "connected_candidates": mdns_connected_candidates,
+                    "failed_candidates": mdns_failed_candidates,
+                    "membership_granted_by_discovery": False,
+                    "central_service_dependency": False,
+                    "runtime_error": mdns_error,
+                }
                 report["federation_mesh_cycle"] = build_federation_mesh_cycle(report)
                 report["cycle_attestation_status"] = "SIGNED_LOCAL_NODE_REPORT"
                 try:
@@ -2513,6 +2624,16 @@ async def _run():
                     if STOP:
                         break
                     await trio.sleep(1)
+            if mdns is not None:
+                try:
+                    mdns.stop()
+                except Exception:
+                    pass
+            if mdns_peer_discovery is not None and mdns_callback is not None:
+                try:
+                    mdns_peer_discovery.unregister_peer_discovered_handler(mdns_callback)
+                except Exception:
+                    pass
             if onion_tunnel_manager is not None:
                 try:
                     onion_tunnel_manager.close()

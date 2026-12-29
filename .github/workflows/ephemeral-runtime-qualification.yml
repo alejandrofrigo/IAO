@@ -1,4 +1,4 @@
-name: IAOGPT GitHub Execution Node
+name: IAOGPT ephemeral runtime qualification (CI only)
 
 on:
   pull_request:
@@ -12,25 +12,21 @@ on:
         type: choice
         options:
           - full
-  repository_dispatch:
-    types: [iaogpt_node_execute]
-  schedule:
-    - cron: "17 */6 * * *"
 
 permissions:
   contents: read
 
 concurrency:
-  group: iaogpt-github-execution-node
+  group: iaogpt-ephemeral-ci-qualification
   cancel-in-progress: false
 
 jobs:
   execute-node:
-    name: Ephemeral IAOGPT execution node
+    name: Ephemeral CI build and runtime qualification
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Checkout coordinator and identity inventory
+      - name: Checkout source revision for CI qualification
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -115,7 +111,7 @@ jobs:
               "worker_image": os.getenv("WORKER_IMAGE_OUTCOME", "skipped"),
           }
           report = {
-              "node": "iaogpt-github-actions-ephemeral",
+              "execution_environment": "github_actions_ephemeral_ci",
               "execution": "completed" if all(v == "success" for v in outcomes.values()) else "degraded",
               "timestamp": datetime.now(timezone.utc).isoformat(),
               "repository": os.getenv("GITHUB_REPOSITORY", ""),
@@ -138,11 +134,3 @@ jobs:
           print(json.dumps(report, indent=2))
           PY
 
-      - name: Upload execution evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: iaogpt-github-node-${{ github.run_id }}
-          path: artifacts/
-          if-no-files-found: warn
-          retention-days: 30

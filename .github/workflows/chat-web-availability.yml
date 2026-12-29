@@ -1,146 +1,61 @@
-name: IAOGPT public chat availability
+name: IAOGPT browser peer contract (CI only)
 on:
-  schedule:
-    - cron: "17 * * * *"
   workflow_dispatch:
   pull_request:
     paths:
       - "web/iaogpt-gpt.html"
       - "web/iaogpt-gpt.js"
+      - "web/hostless-federation.js"
       - "web/iao-sw.js"
       - "web/manifest.webmanifest"
-      - "web/invitation-feed.json"
-      - "web/invitation-feed.xml"
-      - "web/invitation-atom.xml"
+      - "tests/browser/test_federation_invitation_mobile.py"
+      - "tests/browser-federation-e2e.mjs"
+      - "tools/check_sovereign_invariant.py"
       - ".github/workflows/chat-web-availability.yml"
   push:
     branches: [main]
     paths:
       - "web/iaogpt-gpt.html"
       - "web/iaogpt-gpt.js"
+      - "web/hostless-federation.js"
       - "web/iao-sw.js"
       - "web/manifest.webmanifest"
-      - "web/invitation-feed.json"
-      - "web/invitation-feed.xml"
-      - "web/invitation-atom.xml"
+      - "tests/browser/test_federation_invitation_mobile.py"
+      - "tests/browser-federation-e2e.mjs"
+      - "tools/check_sovereign_invariant.py"
       - ".github/workflows/chat-web-availability.yml"
 permissions:
   contents: read
 concurrency:
-  group: iaogpt-public-chat-availability-${{ github.ref }}
+  group: iaogpt-browser-peer-contract-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  public-chat-probe:
-    name: Public chat and model dependency probe
+  peer-chat-contract:
+    name: Verify local model and peer-only chat contract
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
-      - name: Verify live and immutable static delivery paths
-        shell: bash
-        env:
-          CHAT_URL: https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html
-          MIRROR_BASE: https://cdn.jsdelivr.net/gh/alejandrofrigo/IAO@${{ github.sha }}/web/
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify decentralized-only invariants
+        run: python tools/check_sovereign_invariant.py
+      - name: Verify browser runtime has no hosted model or API dependency
         run: |
           python - <<'PY'
-          import json
-          import os
-          import time
-          import urllib.request
-          import xml.etree.ElementTree as ET
-
-          chat_url = os.environ["CHAT_URL"]
-          pages_base = chat_url.rsplit("/", 1)[0] + "/"
-          mirror_base = os.environ["MIRROR_BASE"]
-          assets = {
-              "chat html": ("iaogpt-gpt.html", b"IAOGPT"),
-              "chat runtime": ("iaogpt-gpt.js", b"Qwen2.5-0.5B-Instruct"),
-              "service worker": ("iao-sw.js", b"skipWaiting"),
-              "PWA manifest": ("manifest.webmanifest", b'"start_url"'),
-              "JSON invitation": ("invitation-feed.json", b"IAOGPT_PUBLIC_INVITATION_FEED_V2"),
-              "RSS invitation": ("invitation-feed.xml", b"<rss"),
-              "Atom invitation": ("invitation-atom.xml", b"<feed"),
-          }
-
-          def fetch(url, marker=None, max_bytes=2_000_000):
-              request = urllib.request.Request(
-                  url, headers={"User-Agent": "IAOGPT-public-chat-healthcheck/3.0"}
-              )
-              with urllib.request.urlopen(request, timeout=20) as response:
-                  if response.status != 200:
-                      raise RuntimeError(f"HTTP {response.status}")
-                  body = response.read(max_bytes)
-              if not body:
-                  raise RuntimeError("empty response")
-              if marker is not None and marker not in body:
-                  raise RuntimeError("required content marker missing")
-              return body
-
-          def probe_origin(label, base):
-              errors = []
-              for name, (path, marker) in assets.items():
-                  last_error = None
-                  for attempt in range(3):
-                      try:
-                          body = fetch(base + path, marker)
-                          if path.endswith(".json"):
-                              document = json.loads(body.decode("utf-8"))
-                              if document.get("schema") != "IAOGPT_PUBLIC_INVITATION_FEED_V2":
-                                  raise RuntimeError("unexpected invitation feed schema")
-                          elif path.endswith(".xml"):
-                              ET.fromstring(body)
-                          print(f"PASS {label} / {name}: HTTP 200 ({len(body)} bytes)")
-                          last_error = None
-                          break
-                      except Exception as exc:
-                          last_error = exc
-                          if attempt < 2:
-                              time.sleep(3 * (attempt + 1))
-                  if last_error is not None:
-                      errors.append(f"{name}: {last_error}")
-                      print(f"FAIL {label} / {name}: {last_error}")
-              return not errors, errors
-
-          origins = [
-              ("GitHub Pages", pages_base),
-              ("jsDelivr immutable mirror", mirror_base),
-          ]
-          healthy = []
-          failures = {}
-          for label, base in origins:
-              ok, errors = probe_origin(label, base)
-              if ok:
-                  healthy.append(label)
-              else:
-                  failures[label] = errors
-          if not healthy:
-              details = "; ".join(f"{name}: {', '.join(errors)}" for name, errors in failures.items())
-              raise RuntimeError("No complete public static delivery path is healthy. " + details)
-          print("PASS static delivery: " + ", ".join(healthy))
-
-          runtime_sources = [
-              "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/+esm",
-              "https://esm.sh/@huggingface/transformers@3.8.1",
-          ]
-          runtime_ok = []
-          for url in runtime_sources:
-              try:
-                  body = fetch(url, max_bytes=1_000_000)
-                  runtime_ok.append(url)
-                  print(f"PASS browser inference runtime: {url} ({len(body)} bytes)")
-              except Exception as exc:
-                  print(f"FAIL browser inference runtime: {url}: {exc}")
-          if not runtime_ok:
-              raise RuntimeError("Both browser inference runtime sources are unavailable.")
-
-          model_api = "https://huggingface.co/api/models/onnx-community/Qwen2.5-0.5B-Instruct"
-          metadata = json.loads(fetch(model_api, max_bytes=1_000_000).decode("utf-8"))
-          if not isinstance(metadata, dict) or metadata.get("id") != "onnx-community/Qwen2.5-0.5B-Instruct":
-              raise RuntimeError("Unexpected local model repository metadata.")
-          print("PASS local model catalog metadata")
-
-          print(
-              "Availability probe passed. It verifies HTTP delivery and model metadata only; "
-              "it does not claim model-weight download, browser inference, worldwide uptime, "
-              "or federation admission."
-          )
+          from pathlib import Path
+          chat = Path("web/iaogpt-gpt.js").read_text(encoding="utf-8")
+          html = Path("web/iaogpt-gpt.html").read_text(encoding="utf-8")
+          federation = Path("web/hostless-federation.js").read_text(encoding="utf-8")
+          assert "127.0.0.1:11434" in chat
+          assert "NEW_CHAT_ACTION" in chat
+          assert "EXPLICIT_NEW_CHAT_AND_FEDERATION_OPT_IN" in chat
+          assert "EXPLICIT_NEW_CHAT_AND_FEDERATION_OPT_IN" in federation
+          for forbidden in ("cdn.jsdelivr.net", "esm.sh", "huggingface.co", "onnx-community", "invitation-feed.json"):
+              assert forbidden not in chat, forbidden
+              assert forbidden not in html, forbidden
+          for retired in ("web/api-config.js", "web/invitation-feed.json", "web/invitation-feed.xml"):
+              assert not Path(retired).exists(), retired
+          print("PASS: browser chat uses local inference and peer BASIC only")
           PY

@@ -21,4 +21,4 @@ The audit proves availability and a signed retention declaration at audit time; 
 - A signed record does not prove that its endpoint is reachable; the challenge audit does.
 - Multiple sources must be operationally independent to provide meaningful diversity.
 - CI tests can verify cryptographic logic and local integration, but same-runner peers do not satisfy cross-host evidence.
-- BLOCKED_HOST_REQUIRED remains active until two independently administered, persistent hosts are externally reachable and pass cross-network write, recovery, failover, and elapsed-time retention audits.
+- NO_AUTHORIZED_DURABLE_PEER remains active until two independently administered, persistent peers on compatible devices are externally reachable and pass cross-network write, recovery, failover, and elapsed-time retention audits. No Linux host, SSH, Docker, or centralized deployment controller is required.

@@ -72,9 +72,64 @@ Any code, workflow, dependency, deployment recipe or PR that introduces a prohib
 
 ## 8. Known implementation debt (not sovereignty evidence)
 
-The current repository still contains legacy HTTP-based discovery paths, including omega/federation_discovery.py (GitHub repository search and raw-content manifest fetch) and omega/peer_gossip_supervisor.py (HTTPS announcement/discovery adapters). Their presence means the repository has not yet completed the invariant at runtime. They are not acceptable evidence of sovereign peer discovery, and must be replaced or isolated by independently operating native peer-to-peer discovery and signed peer exchange. This ADR does not claim those paths have already been removed.
+The repository's former GitHub/HTTPS discovery and autojoin workers have now been replaced by fail-closed, no-network compatibility facades: omega/federation_discovery.py, omega/federation_discovery_controller.py, omega/federation_autojoin.py, omega/external_network.py, omega/peer_gossip_supervisor.py, omega/replica_discovery_http.py, tools/iao_federation_agent.py, tools/iao_federation_autojoin.py, tools/iao_federation_autonomy.py, tools/iao_federation_autonomous.py, and omega/federation_autonomous_hub.py. The local FastAPI adapter no longer starts those workers. The separate federation_transport module remains only as an optional direct peer transport adapter; it is not a discovery directory or authority. These source changes are subject to current CI qualification and do not prove a live independent mesh.
 
 
 ## 9. Current status
 
 This ADR establishes the single governing architectural constraint. It does not claim that the independent mesh is already operational. The next implementation priority is to complete and qualify native libp2p peer-to-peer replica auditing and recovery on independently controlled digital endpoints, then prove the same mesh continues without GitHub.
+
+## 10. Permanent decentralized-only execution policy
+
+This section is normative and applies forever. IAOGPT has exactly one sovereign operating model: decentralized peer-to-peer federation. There is no centralized mode, centralized fallback, hosted control plane, or provider-dependent degraded mode that may acquire federation authority.
+
+The rule applies to every path, including normal startup, degraded startup, offline recovery, onboarding, discovery, identity, trust, capability grants, task assignment, model routing, state synchronization, replication, auditing, software updates, self-evolution, and disaster recovery.
+
+### Mandatory behavior
+
+- Native peer-to-peer protocols are the only authority-bearing federation paths. Use authenticated libp2p transports, distributed discovery, signed gossip, bilateral cryptographic admission, peer-local policy, and peer-to-peer replicated state.
+- The runtime MUST ship with no vendor-operated bootstrap host, public DHT overlay, rendezvous, hosted directory, or fixed seed list. First contact uses peer invitations, local-link discovery where supported, or addresses exchanged by existing peers; the single IAOGPT application DHT and signed peer exchange then expand discovery.
+- Peer-operated relays and explicitly supplied peer addresses are optional connectivity paths only. They MUST NOT become membership authorities, trust roots, global registries, schedulers, state authorities, or recovery dependencies.
+- A loss of all optional hosted services MUST leave already admitted peers able to authenticate one another, exchange data, coordinate tasks, and recover from independently held replicas.
+- Any compatibility integration that needs a central API, hosted registry, cloud worker, vendor model endpoint, or single service MUST be outside the sovereign federation trust path. It may be disabled without affecting peer-to-peer federation.
+- A peer may expose a model adapter only as a peer-owned optional capability. A hosted model API is never the federation's inference authority or mandatory execution dependency.
+- A central-looking overlay topology is prohibited if it creates a privileged authority or single indispensable failure point. DANTE's locally selected high-degree peers are routing conveniences only; all peers retain equal protocol authority and the topology must self-rebalance after node loss.
+- Local virtual agents may increase autonomous execution capacity but cannot be counted as independent operators or independent failure domains.
+
+### Known legacy paths requiring isolation/removal
+
+The following repository components are legacy compatibility boundaries and must remain non-networking or outside the sovereign runtime:
+
+- `omega/federation_discovery_engine.py`: fetches and writes a node directory through GitHub raw/API endpoints and probes arbitrary public API URLs. It is not valid federation membership discovery.
+- `omega/federation_registry_api.py`: registers HTTP endpoints and persists the registry through the GitHub-backed discovery engine. It is not a sovereign peer registry.
+- `omega/central_coordinator.py`: forbidden legacy coordinator entrypoint; it is disabled and must remain outside every peer runtime. IAOGPT has no local/global central coordinator or central control plane.
+- `omega/federation_discovery.py`, `omega/federation_discovery_controller.py`, `omega/federation_autojoin.py`, `omega/external_network.py`, `omega/peer_gossip_supervisor.py`, and `omega/replica_discovery_http.py`: legacy GitHub/HTTPS/onion directory workers replaced with no-network P2P-only facades; the native peer runtime owns discovery and admission.
+- `tools/iao_federation_agent.py`, `tools/iao_federation_autojoin.py`, `tools/iao_federation_autonomy.py`, and `tools/iao_federation_autonomous.py`: legacy endpoint-feed and HTTP autojoin CLIs disabled; no URL list can create or enroll a peer.
+- `omega/federation_autonomous_hub.py`: former global search/delegation hub disabled; task execution is peer-local and P2P.
+- `omega/release_distribution.py`: release announcements use schema V2 with a signed publisher PeerID and package digest only; no HTTPS, GitHub or onion package URLs.
+- `tools/iao_peer_package_mirror.py`: legacy HTTP/GitHub package mirror disabled; package bytes move through authenticated libp2p release streams.
+- `.github/workflows/peer-release-distribution.yml` and `.github/workflows/p2p-public-discovery-evidence.yml`: CI qualification only; no GitHub Releases, scheduled public discovery, or hosted artifact publication.
+- `vercel.json`, `render.production.yaml`, `fly.toml`, `compose.production.yaml`, and `.github/workflows/deploy-cloud-run.yml`: removed hosted API/legacy production recipes; they must not be reintroduced into the sovereign runtime.
+- `.github/workflows/github-node-manifest.yml`, `.github/workflows/github-knowledge-service.yml`, `.github/workflows/iaogpt-discovery-federation-handoff.yml`, and `.github/workflows/iaogpt-github-node.yml`: removed hosted directory, issue-comment service, GitHub-backed candidate-feed paths, and the scheduled/dispatchable GitHub execution-node workflow. Its replacement is pull-request/manual CI qualification only.
+- `.github/workflows/iaogpt-persistent-onion-deploy.yml` and `tools/deploy_persistent_onion.py`: removed SSH/hosted persistent-node deployment controller; peer runtime must be deployable by peers without a central CI deployment controller.
+- `omega/adapters/model.py`, `omega/llm_router.py`, and `omega/config.py`: vendor model API adapters and arbitrary hosted gateways are removed from the sovereign router; only local loopback inference or bilaterally admitted federation peers are allowed.
+- `tools/configure_pages_api.py`, `tests/test_pages_api_config.py`, and `web/api-config.js`: removed central Pages API-origin injection. The Pages workflow is now local bundle validation only and does not deploy a hosted client; peers serve their own client assets.
+- `requirements.txt`, `pyproject.toml`, and `requirements-termux.txt`: no hosted model SDK, PostgreSQL driver, or Docker daemon is a mandatory core dependency.
+- `omega/federation_candidate_registry.py` and `omega/federation_participant_registry.py`: process-local registries are caches/test helpers only; they are not global membership truth.
+
+These paths MUST NOT be imported by or invoked from the sovereign peer runtime as an authority or fallback. Any remaining disabled compatibility facade is historical compatibility debt, not an operating federation component. No GitHub, HTTPS or onion HTTP directory may be enabled as a discovery fallback. Removal or isolation must be incremental, with caller analysis and tests, and must not stop existing unrelated evidence cycles.
+
+### Permanent regression gate
+
+Every future change touching federation or runtime startup MUST verify:
+1. no central API, repository, registry, scheduler, cloud service, model provider, or operator is required;
+2. no central path can silently become a fallback when native P2P is unavailable;
+3. discovery results remain candidates until authenticated bilateral admission and scoped consent;
+4. routing and replicated state survive loss of any one peer and every optional bootstrap/hosted service;
+5. external replicas and recovery are counted only across independent failure domains;
+6. all legacy paths above remain excluded until replaced by peer-to-peer implementations;
+7. the Rust edge Swarm retains signed GossipSub peer announcements, origin/PeerID binding, bounded expiry, and public-address validation;
+8. GitHub and HTTP directory adapters remain non-networking and cannot inject candidate records.
+
+A static test or green CI result is only a regression check. It does not prove live decentralized operation. The runtime must separately produce signed peer evidence.
+

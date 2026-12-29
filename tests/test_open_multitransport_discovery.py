@@ -4,9 +4,9 @@ from omega.libp2p_federation import is_public_dialable_multiaddr
 PEER = "12D3KooWTestPeerIdentity"
 
 
-def test_accepts_dns_and_quic_peer_addresses():
+def test_accepts_literal_ip_and_quic_peer_addresses():
     assert is_public_dialable_multiaddr(
-        f"/dns4/bootstrap.example/tcp/4001/p2p/{PEER}",
+        f"/ip4/8.8.8.8/tcp/4001/p2p/{PEER}",
         expected_peer_id=PEER,
     )
     assert is_public_dialable_multiaddr(
@@ -32,4 +32,5 @@ def test_requires_expected_peer_binding_and_rejects_malformed_values():
         expected_peer_id="different-peer",
     )
     assert not is_public_dialable_multiaddr("https://bootstrap.example")
+    assert not is_public_dialable_multiaddr(f"/dns4/bootstrap.example/tcp/4001/p2p/{PEER}")
     assert not is_public_dialable_multiaddr(f"/dns4/internal.example/tcp/4001/p2p/{PEER} ")

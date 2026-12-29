@@ -1,12 +1,13 @@
 [build-system]
-requires = ["setuptools==75.8.0"]
+requires = ["setuptools==75.8.0", "wheel==0.45.1"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "iao"
 version = "0.1.0"
 requires-python = ">=3.12,<3.14"
-dependencies = ["fastapi==0.115.8", "uvicorn[standard]==0.34.0", "pydantic==2.10.6", "pydantic-settings==2.7.1", "psycopg[binary]==3.2.4", "cryptography==48.0.0", "docker==7.1.0"]
+dependencies = ["fastapi==0.115.8", "uvicorn[standard]==0.34.0", "pydantic==2.10.6", "pydantic-settings==2.7.1", "cryptography==48.0.0"]
 [project.optional-dependencies]
+container = ["docker==7.1.0"]
 dev = ["pytest==8.3.4", "httpx==0.28.1", "ruff==0.9.4", "mypy==1.14.1", "trio==0.30.0", "trio-websocket==0.12.2", "aiohttp==3.13.2"]
 browser = ["playwright==1.56.0"]
 p2p = ["libp2p==0.8.3", "trio==0.30.0", "httpx==0.28.1", "trio-websocket==0.12.2", "paho-mqtt==2.1.0", "aioquic==1.9.1", "av==19.1.0", "aiortc==1.18.0"]

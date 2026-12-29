@@ -8,8 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT=8080 \
     IAO_STATE_DIR=/var/lib/iao \
     OMEGA_STATE_DIR=/var/lib/iao \
-    IAO_CORPUS_DIR=/app/knowledge \
-    IAO_NETWORK_DISCOVERY_CONFIG=/app/config/network-discovery.json
+    IAO_CORPUS_DIR=/app/knowledge
 
 WORKDIR /app
 
@@ -18,16 +17,12 @@ COPY apps ./apps
 COPY omega ./omega
 COPY tools ./tools
 COPY docs/corpus ./knowledge
-COPY config/network-discovery.json ./config/network-discovery.json
 COPY web/index.html ./public/index.html
 COPY web/iaogpt-gpt.html ./public/iaogpt-gpt.html
 COPY web/iaogpt-gpt.js ./public/iaogpt-gpt.js
 COPY web/hostless-federation.js ./public/hostless-federation.js
 COPY web/iao-sw.js ./public/iao-sw.js
 COPY web/manifest.webmanifest ./public/manifest.webmanifest
-COPY web/invitation-feed.json ./public/invitation-feed.json
-COPY web/invitation-feed.xml ./public/invitation-feed.xml
-COPY web/invitation-atom.xml ./public/invitation-atom.xml
 COPY web/device-authority.js ./public/device-authority.js
 COPY web/operator-identity.js ./public/operator-identity.js
 COPY web/federation ./public/federation

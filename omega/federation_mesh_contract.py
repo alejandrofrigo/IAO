@@ -46,3 +46,41 @@ def validate_symmetric_mesh_contract(value: object) -> bool:
         and value.get("capability_grants_require_bilateral_consent") is True
         and set(value.get("operational_roles", [])) == set(OPERATIONAL_ROLES)
     )
+
+
+# A bounded peer degree limits routing concentration. This is a local safety
+# policy, not proof of globally vertex-disjoint paths or independent operators.
+MAX_OVERLAY_DEGREE = 32
+MIN_OVERLAY_DEGREE = 4
+
+
+def overlay_dial_budget(
+    connections: object, *, peer_capacity: int,
+    max_degree: int = MAX_OVERLAY_DEGREE,
+) -> dict[str, object]:
+    """Return fail-closed new-dial slots under a per-peer degree ceiling."""
+    if (isinstance(max_degree, bool) or not isinstance(max_degree, int)
+            or max_degree < MIN_OVERLAY_DEGREE):
+        raise ValueError("OVERLAY_MAX_DEGREE_INVALID")
+    if isinstance(peer_capacity, bool) or not isinstance(peer_capacity, int):
+        raise ValueError("OVERLAY_PEER_CAPACITY_INVALID")
+    degree_limit = min(max_degree, max(0, peer_capacity))
+    if isinstance(connections, dict):
+        peer_ids = {str(peer_id) for peer_id in connections}
+    elif isinstance(connections, (list, tuple, set, frozenset)):
+        peer_ids = {str(peer_id) for peer_id in connections}
+    else:
+        return {
+            "status": "CONNECTION_INVENTORY_UNAVAILABLE",
+            "current_degree": None,
+            "max_degree": degree_limit,
+            "available_dial_slots": 0,
+            "new_dials_allowed": False,
+        }
+    return {
+        "status": "BOUNDED",
+        "current_degree": len(peer_ids),
+        "max_degree": degree_limit,
+        "available_dial_slots": max(0, degree_limit - len(peer_ids)),
+        "new_dials_allowed": len(peer_ids) < degree_limit,
+    }

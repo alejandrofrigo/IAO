@@ -12,6 +12,11 @@ class ConfigTests(unittest.TestCase):
         s = load_settings({"MODEL_ADAPTER": "ollama"})
         self.assertEqual(s.model_adapter, "ollama")
 
+    def test_rejects_hosted_vendor_model_providers(self) -> None:
+        for provider in ("openai", "anthropic", "gemini", "groq", "deepseek"):
+            with self.subTest(provider=provider):
+                with self.assertRaisesRegex(ValueError, "CENTRAL_MODEL_PROVIDER_FORBIDDEN"):
+                    load_settings({"MODEL_PROVIDER": provider})
     def test_rejects_bad_env(self) -> None:
         with self.assertRaises(ValueError):
             load_settings({"APP_ENV": "prod-ish"})

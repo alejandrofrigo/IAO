@@ -1,8 +1,6 @@
-name: IAOGPT GitHub-stage scheduled maintenance review
+name: IAOGPT manual source qualification review (CI only)
 
 on:
-  schedule:
-    - cron: "43 */6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -14,7 +12,7 @@ concurrency:
 
 jobs:
   technical-review:
-    name: IAOGPT scheduled automated technical gates
+    name: IAOGPT manual source qualification gates
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -65,11 +63,3 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           IAOGPT_TECHNICAL_CHECKS_PASSED: ${{ steps.install.outcome == 'success' && steps.dependencies.outcome == 'success' && steps.workflow_yaml.outcome == 'success' && steps.lint.outcome == 'success' && steps.compile.outcome == 'success' && steps.tests.outcome == 'success' }}
         run: python scripts/iaogpt_review_authorization.py --output artifacts/iaogpt-technical-review/review.json
-      - name: Retain technical review evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: iaogpt-technical-review-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/iaogpt-technical-review/
-          if-no-files-found: ignore
-          retention-days: 90
