@@ -276,8 +276,37 @@
       const pc = new RTCPeerConnection({ iceServers: this.iceServers });
       this.peers.set(peerId, pc);
       pc.onicecandidate = event => {
-        if (event.candidate && (this.sockets.some(socket => socket.readyState === WebSocket.OPEN) || this.nostrSignaling?.hasPeer(peerId))) this.broadcastSignal(peerId, { kind: "ice", candidate: event.candidate }).catch(error => this.onStatus({ state: "SIGNAL_SEND_FAILED", peerId, reason: error?.message || String(error) }));
+        if (event.candidate) {
+          this.onStatus({
+            state: "ICE_CANDIDATE_GATHERED",
+            peerId,
+            candidateType: event.candidate.type || "unknown",
+            protocol: event.candidate.protocol || "unknown"
+          });
+          if (this.sockets.some(socket => socket.readyState === WebSocket.OPEN) || this.nostrSignaling?.hasPeer(peerId)) {
+            this.broadcastSignal(peerId, { kind: "ice", candidate: event.candidate }).catch(error => this.onStatus({ state: "SIGNAL_SEND_FAILED", peerId, reason: error?.message || String(error) }));
+          }
+        }
       };
+      pc.onicecandidateerror = event => this.onStatus({
+        state: "ICE_CANDIDATE_ERROR",
+        peerId,
+        url: event.url || "",
+        errorCode: event.errorCode || 0,
+        errorText: event.errorText || ""
+      });
+      pc.oniceconnectionstatechange = () => this.onStatus({
+        state: "ICE_CONNECTION_STATE",
+        peerId,
+        iceConnectionState: pc.iceConnectionState,
+        connectionState: pc.connectionState,
+        gatheringState: pc.iceGatheringState
+      });
+      pc.onicegatheringstatechange = () => this.onStatus({
+        state: "ICE_GATHERING_STATE",
+        peerId,
+        iceGatheringState: pc.iceGatheringState
+      });
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === "closed" || pc.connectionState === "failed") {
           this.authenticatedPeers.delete(peerId);
