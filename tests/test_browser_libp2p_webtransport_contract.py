@@ -283,3 +283,52 @@ def test_browser_uses_unverified_relay_seeds_only_as_live_dial_candidates():
     assert 'verificationStatus:"UNVERIFIED_SEED"' in chat
     assert 'connection.remotePeer.toString() !== candidate.peerId' in transport
     assert 'LIBP2P_CIRCUIT_RELAY_RESERVATION_UNAVAILABLE' in transport
+
+def test_browser_uses_kademlia_dht_client_for_permissionless_relay_discovery():
+    entry = (ROOT / "web" / "libp2p-browser-entry.mjs").read_text(encoding="utf-8")
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    browser_e2e = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
+    assert "relaySeedManifest.candidates" in browser_e2e
+    assert "dhtBootstrapCandidates" in browser_e2e
+    for workflow_path in [
+        ".github/workflows/pages.yml",
+        ".github/workflows/browser-federation-e2e.yml",
+        ".github/workflows/browser-global-nostr-discovery.yml",
+        ".github/workflows/browser-libp2p-webtransport-probe.yml",
+    ]:
+        workflow = (ROOT / workflow_path).read_text(encoding="utf-8")
+        assert "@libp2p/kad-dht@16.4.16" in workflow
+        assert "@libp2p/ping@3.1.21" in workflow
+    assert 'from "@libp2p/kad-dht"' in entry
+    assert 'from "@libp2p/ping"' in entry
+    assert "ping: ping()" in entry
+    assert "connectionEncrypters: [noise()]" in entry
+    assert "connectionEncryption:" not in entry
+
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "readLibp2pStream" in hostless
+    assert "writeLibp2pStream" in hostless
+    assert "stream.addEventListener(\"message\"" in hostless
+    assert "stream.send(chunk)" in hostless
+    assert "stream.sink(" not in hostless
+    assert "stream.source" not in hostless
+    assert 'protocol: "/ipfs/kad/1.0.0"' in entry
+    assert "clientMode: true" in entry
+    assert "removePrivateAddressesMapper" in entry
+    assert "discoverDhtRelayCandidates" in hostless
+    assert "routing.getClosestPeers(key" in hostless
+    assert 'source: "libp2p-kademlia-dht"' in hostless
+    assert "LIBP2P_DHT_DISCOVERY_COMPLETE" in hostless
+    assert "enrollmentPerformed: false" in hostless
+    assert "applicationMessagesSent: false" in hostless
+
+
+
+def test_libp2p_v3_streams_use_half_close_to_avoid_request_response_deadlock():
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert 'stream.addEventListener("end", onEnd' in hostless
+    assert 'stream.addEventListener("remoteCloseWrite", onEnd' in hostless
+    assert 'stream.close(), timeoutMs, code' in hostless
+    assert 'stream.closeWrite()' not in hostless
+    assert 'LIBP2P_STREAM_CLOSE_UNAVAILABLE' in hostless
+    assert "waiting for full close deadlocks request/response" in hostless

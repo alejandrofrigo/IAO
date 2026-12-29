@@ -10,6 +10,7 @@ const nostr = fs.readFileSync("web/nostr-signaling.js");
 const nostrBundle = fs.readFileSync("web/nostr-tools.bundle.js");
 const libp2pBundle = fs.readFileSync("web/libp2p-browser.bundle.js");
 const bootstrapManifest = JSON.parse(fs.readFileSync("web/libp2p-browser-bootstrap.json", "utf8"));
+const relaySeedManifest = JSON.parse(fs.readFileSync("web/libp2p-relay-seeds.json", "utf8"));
 const relayProbePath = "artifacts/browser-libp2p/summary.json";
 const relayProbeBytes = fs.existsSync(relayProbePath) ? fs.readFileSync(relayProbePath) : null;
 const relayProbe = relayProbeBytes
@@ -53,6 +54,18 @@ const probeExpiresAt = relayProbeBytes
   : bootstrapManifest.expiresAt;
 if (!Number.isFinite(probeObservedAt) || Date.now() - probeObservedAt > 24 * 60 * 60 * 1000 ||
     Date.now() >= Date.parse(probeExpiresAt)) throw new Error("LIBP2P_RELAY_PROBE_EVIDENCE_STALE");
+const dhtBootstrapCandidates = (relaySeedManifest.candidates || []).filter(candidate =>
+  typeof candidate?.peerId === "string" &&
+  typeof candidate?.multiaddr === "string" &&
+  candidate.multiaddr.endsWith("/p2p/" + candidate.peerId) &&
+  (!candidate.expiresAt || (Number.isFinite(Date.parse(candidate.expiresAt)) && Date.now() < Date.parse(candidate.expiresAt)))
+).map(candidate => ({
+  peerId: candidate.peerId,
+  multiaddr: candidate.multiaddr,
+  transport: candidate.transport,
+  source: candidate.source || "public-dht-seed-catalogue",
+  verificationStatus: "UNVERIFIED_SEED"
+}));
 const libp2pBootstrap = {
   ...bootstrapManifest,
   source: {
@@ -74,7 +87,9 @@ const libp2pBootstrap = {
     relayFallbackAvailable: true,
     discoveryOnly: true
   },
-  candidates: verifiedRelayCandidates
+  candidates: [...verifiedRelayCandidates, ...dhtBootstrapCandidates]
+    .filter((candidate, index, all) => all.findIndex(item => item.peerId === candidate.peerId && item.multiaddr === candidate.multiaddr) === index)
+    .slice(0, 8)
 };
 const artifactTransferSource = fs.readFileSync("web/p2p-artifact-transfer.js");
 const html = "<!doctype html><html><head><meta charset='utf-8'></head><body><script src='/nostr-tools.bundle.js'></script><script src='/nostr-signaling.js'></script><script src='/hostless-federation.js'></script><script src='/libp2p-browser.bundle.js'></script><script src='/p2p-artifact-transfer.js'></script></body></html>";

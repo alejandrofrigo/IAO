@@ -8,6 +8,8 @@ import { dcutr } from "@libp2p/dcutr";
 import { noise } from "@libp2p/noise";
 import { yamux } from "@libp2p/yamux";
 import { identify } from "@libp2p/identify";
+import { kadDHT, removePrivateAddressesMapper } from "@libp2p/kad-dht";
+import { ping } from "@libp2p/ping";
 
 const api = {
   multiaddr,
@@ -25,11 +27,17 @@ const api = {
     const node = await createLibp2p({
       addresses: { listen },
       transports,
-      connectionEncryption: [noise()],
+      connectionEncrypters: [noise()],
       streamMuxers: [yamux()],
       services: {
         identify: identify(),
-        dcutr: dcutr()
+        ping: ping(),
+        dcutr: dcutr(),
+        dht: kadDHT({
+          protocol: "/ipfs/kad/1.0.0",
+          clientMode: true,
+          peerInfoMapper: removePrivateAddressesMapper
+        })
       }
     });
     return node;
