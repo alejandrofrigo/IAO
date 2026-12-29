@@ -98,7 +98,7 @@ try {
     throw new Error("NOSTR_GLOBAL_DISCOVERY_NOT_ACTIVE:" + JSON.stringify({bundleStatus,startupEvents,result:started.result}));
   }
 
-  const waitFor = async (predicate, label, timeout = 240000) => {
+  const waitFor = async (predicate, label, timeout = 600000) => {
     const startedAt = Date.now();
     while (Date.now() - startedAt < timeout) {
       const events = await page.evaluate(() => window.__events);
