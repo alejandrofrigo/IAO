@@ -5,7 +5,7 @@ WORKDIR /build
 COPY web ./web
 COPY tools/build_browser_runtime.mjs ./tools/build_browser_runtime.mjs
 RUN npx jsr add @nostr/tools@2.27.0 \
-    && npm install --no-save --no-audit --no-fund esbuild@0.28.2 @noble/hashes@1.8.0 @huggingface/transformers@3.8.1 libp2p@3.6.2 @libp2p/websockets@10.1.31 @libp2p/webtransport@6.0.53 @libp2p/circuit-relay-v2@4.2.22 @libp2p/webrtc@8.0.5 @libp2p/identify@4.1.22 @libp2p/noise@17.0.16 @libp2p/yamux@8.0.16 @multiformats/multiaddr@13.0.3 \
+    && npm install --no-save --no-audit --no-fund esbuild@0.28.2 @noble/hashes@1.8.0 @huggingface/transformers@3.8.1 libp2p@3.6.2 @libp2p/websockets@10.1.31 @libp2p/webtransport@6.0.53 @libp2p/circuit-relay-v2@4.2.22 @libp2p/webrtc@8.0.5 @libp2p/dcutr@3.0.37 @libp2p/identify@4.1.22 @libp2p/noise@17.0.16 @libp2p/yamux@8.0.16 @multiformats/multiaddr@13.0.3 \
     && npx esbuild web/nostr-tools-entry.mjs --bundle --format=iife --target=es2022 --outfile=web/nostr-tools.bundle.js \
     && npx esbuild web/libp2p-browser-entry.mjs --bundle --format=iife --platform=browser --target=es2022 --outfile=web/libp2p-browser.bundle.js \
     && node tools/build_browser_runtime.mjs
