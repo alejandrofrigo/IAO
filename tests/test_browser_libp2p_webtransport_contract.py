@@ -180,3 +180,14 @@ def test_existing_pr_workflow_runs_live_public_relay_candidate_probe():
     assert "web/libp2p-relay-seeds.json" in workflow
     assert "uniqueCandidates" in probe
     assert '"verificationStatus": "VERIFIED"' in refresh
+
+
+def test_cross_runner_e2e_uses_freshly_probed_verified_relay_candidates():
+    e2e = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "browser-federation-e2e.yml").read_text(encoding="utf-8")
+    app = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    assert 'artifacts/browser-libp2p/summary.json' in e2e
+    assert "NO_FRESH_VERIFIED_LIBP2P_RELAY_CANDIDATES" in e2e
+    assert "needs: relay-candidate-probe" in workflow
+    assert "actions/download-artifact@" in workflow
+    assert 'candidate.verificationStatus==="VERIFIED"' in app
