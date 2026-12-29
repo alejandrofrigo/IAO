@@ -81,6 +81,7 @@ def test_public_chat_uses_verified_libp2p_relay_candidates_for_fallback_transpor
     assert '"./libp2p-browser.bundle.js"' in worker
     assert 'CACHE_PREFIX + "v14"' in worker
     assert 'web/libp2p-browser-entry.mjs --bundle' in pages
+    assert "@libp2p/dcutr@3.0.37" in pages
 
 
 def test_relay_candidate_refresh_is_limited_to_verified_reservations_on_main():
