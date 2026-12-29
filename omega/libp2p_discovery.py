@@ -923,14 +923,14 @@ def persist_discovered_peers(peers: Any, *, state_dir: str | Path | None = None)
     payload = {"schema": 1, "peers": {x["peer_id"]: x for x in ordered}}
     fd, temporary = tempfile.mkstemp(prefix=".peers-", dir=str(state))
     try:
-        os.fchmod(fd, 0o600)
+        secure_private_file(Path(temporary), fd)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(payload, stream, sort_keys=True, separators=(",", ":"))
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
-        os.chmod(path, 0o600)
+        secure_private_file(path)
     except Exception:
         try:
             os.unlink(temporary)
