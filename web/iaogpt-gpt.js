@@ -223,7 +223,8 @@ async function cacheVerifiedArtifact(response,sha256,library){
         const cache=await caches.open(P2P_ARTIFACT_CACHE);
         await cache.put(artifactCacheKey(sha256),cached);
         const stored=await cache.match(artifactCacheKey(sha256));
-        if(!stored||stored.headers.get("x-iao-verified-sha256")!==sha256)throw new Error("P2P_ARTIFACT_CACHE_READBACK_VERIFICATION_FAILED");
+        const storedBlob=stored?await stored.blob():null;
+        if(!stored||stored.headers.get("x-iao-verified-sha256")!==sha256||!storedBlob||await verifiedArtifactDigest(storedBlob)!==sha256)throw new Error("P2P_ARTIFACT_CACHE_READBACK_VERIFICATION_FAILED");
         storage="cache-storage";
       }catch(error){cacheError=error?.name+":"+(error?.message||String(error))}
     }
