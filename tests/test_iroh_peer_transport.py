@@ -191,6 +191,8 @@ def test_iroh_two_peers_complete_signed_basic_admission_and_application_message(
                 capabilities=[],
             )
             assert result["status"] == "SIGNED_RECEIPT_VERIFIED", result
+            assert result["admission_status"] == "ADMITTED_SCOPED"
+            assert result["membership_tier"] == "BASIC"
             assert result["remote_peer_id"] == listener.endpoint_id
             assert client_ledger.admitted_peer_ids() == {listener.endpoint_id}
             assert server_ledger.admitted_peer_ids() == {result["local_peer_id"]}
