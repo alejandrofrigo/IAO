@@ -1,9 +1,12 @@
 "use strict";
 const CACHE_PREFIX = "iaogpt-chat-shell-";
-const CACHE = CACHE_PREFIX + "v11";
+const CACHE = CACHE_PREFIX + "v12";
 const SHELL = [
   "./iaogpt-gpt.html",
   "./iaogpt-gpt.js",
+  "./iaogpt-model-manifest.json",
+  "./iao-transformers.bundle.js",
+  "./onnxruntime/manifest.json",
   "./hostless-federation.js",
   "./nostr-signaling.js",
   "./nostr-tools.bundle.js",
@@ -14,7 +17,16 @@ const SHELL = [
 self.addEventListener("install", event => {
   event.waitUntil(
     caches.open(CACHE)
-      .then(cache => cache.addAll(SHELL))
+      .then(async cache => {
+        await cache.addAll(SHELL);
+        const response = await cache.match("./onnxruntime/manifest.json");
+        if (!response) throw new Error("IAOGPT_ONNX_RUNTIME_MANIFEST_MISSING");
+        const manifest = await response.json();
+        if (manifest?.schema !== "IAOGPT_ONNX_RUNTIME_ASSETS_V1" || !Array.isArray(manifest.files) || !manifest.files.length) {
+          throw new Error("IAOGPT_ONNX_RUNTIME_MANIFEST_INVALID");
+        }
+        await cache.addAll(manifest.files);
+      })
       .then(() => self.skipWaiting())
   );
 });
