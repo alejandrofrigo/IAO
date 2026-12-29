@@ -53,11 +53,15 @@ def test_browser_libp2p_bootstrap_includes_circuit_relay_fallback():
     workflow = (ROOT / ".github/workflows/browser-libp2p-webtransport-probe.yml").read_text(encoding="utf-8")
     assert "circuitRelayTransport" in entry
     assert "webRTC" in entry
+    assert 'typeof WebTransport === "function"' in entry
+    assert 'typeof WebSocket === "function"' in entry
+    assert 'typeof RTCPeerConnection === "function"' in entry
+    assert "LIBP2P_BROWSER_NO_SUPPORTED_BASE_TRANSPORT" in entry
     assert 'from "@libp2p/dcutr"' in entry
     assert "dcutr: dcutr()" in entry
     assert "webSockets" in entry
     assert "libp2p-3.6.2" in entry
-    assert 'listen: ["/p2p-circuit", "/webrtc"]' in entry
+    assert 'listen.push("/webrtc")' in entry
     assert "relayReservationEstablished" in probe
     assert "webrtcRelayAddressAvailable" in probe
     assert "webrtcRelayMultiaddrs" in probe
@@ -258,7 +262,7 @@ def test_browser_libp2p_runtime_listens_for_webrtc_over_circuit_relay_and_enable
     entry = (ROOT / "web" / "libp2p-browser-entry.mjs").read_text(encoding="utf-8")
     hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     probe = (ROOT / "web" / "libp2p-browser-probe.js").read_text(encoding="utf-8")
-    assert 'listen: ["/p2p-circuit", "/webrtc"]' in entry
+    assert 'listen.push("/webrtc")' in entry
     assert 'dcutr: dcutr()' in entry
     assert "/p2p-circuit/webrtc/p2p/" in probe
     assert 'const suffix = "/p2p-circuit/webrtc/p2p/" + body.libp2pPeerId' in hostless
