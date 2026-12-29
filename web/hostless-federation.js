@@ -615,6 +615,8 @@
         if (await digest(b64ToBytes(msg.publicKey)) !== peerId ||
             !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
         const claimed = await this.claimSeen(msg.body.id, peerId);
+        let membershipEventHash = null;
+        let membershipVerified = null;
         if (claimed) {
           const stored = {
             id: msg.body.id, body: msg.body, signature: msg.signature,
@@ -622,11 +624,28 @@
             receivedAt: Date.now(), direction: "INCOMING"
           };
           stored.pinned = await this.putReceived(stored);
+          let membershipPayload = null;
+          try { membershipPayload = JSON.parse(msg.body.payload); } catch {}
+          if (membershipPayload?.schema === "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1") {
+            membershipEventHash = membershipPayload.eventHash || null;
+            membershipVerified = stored.pinned === true;
+          }
           this.seenMemory.add(msg.body.id);
           this.onMessage({ ...msg.body, peerId });
           if (stored.pinned && channel) await this.forwardSyncRecords([stored], peerId);
+        } else {
+          const existingRow = (await this.allReceived()).find(row => row.id === msg.body.id && row.pinned);
+          if (existingRow) {
+            try {
+              const membershipPayload = JSON.parse(existingRow.body.payload);
+              if (membershipPayload?.schema === "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1") {
+                membershipEventHash = membershipPayload.eventHash || null;
+                membershipVerified = true;
+              }
+            } catch {}
+          }
         }
-        const ack = { id: msg.body.id, ackedAt: Date.now(), from: this.peerId };
+        const ack = { id: msg.body.id, ackedAt: Date.now(), from: this.peerId, membershipEventHash, membershipVerified };
         const ackPublicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
         await this.sendPeerPacket(peerId, channel, { type: "ack", body: ack, publicKey: ackPublicKey, signature: await this.sign(ack) });
       } else if (["sync_request", "sync_batch", "sync_ack"].includes(msg.type)) {
@@ -644,6 +663,15 @@
         if (await digest(b64ToBytes(msg.publicKey)) !== peerId ||
             !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
         await this.deleteOutbox(msg.body.id);
+        const receipt = { body: msg.body, signature: msg.signature, publicKey: msg.publicKey };
+        this.onStatus({
+          state: "P2P_MESSAGE_ACKNOWLEDGED",
+          id: msg.body.id,
+          peerId,
+          membershipEventHash: msg.body.membershipEventHash || null,
+          membershipVerified: msg.body.membershipVerified === true,
+          receipt
+        });
       }
     }
 
