@@ -399,6 +399,7 @@ async function loadFederationBootstrap(){
         const seeds=await response.json();
         if(seeds?.schema==="IAOGPT_LIBP2P_RELAY_SEEDS_V1"&&Array.isArray(seeds.candidates)){
           for(const candidate of seeds.candidates.filter(validCandidate)){
+            if(candidate.expiresAt&&(!Number.isFinite(Date.parse(candidate.expiresAt))||Date.now()>=Date.parse(candidate.expiresAt)||! /^[a-f0-9]{64}$/.test(candidate.sourceReportSha256||"")))continue;
             unverifiedCandidates.push({...candidate,verificationStatus:"UNVERIFIED_SEED",source:candidate.source||"public-relay-seed"});
           }
         }
