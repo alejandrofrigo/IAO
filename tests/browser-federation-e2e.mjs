@@ -87,12 +87,18 @@ try {
     await page.goto("https://127.0.0.1:" + servers[0].address().port);
     await page.evaluate(() => { window.__events = []; });
     await page.addScriptTag({ path: "web/hostless-federation.js" });
+    await page.addScriptTag({ path: "web/p2p-artifact-transfer.js" });
     await page.addScriptTag({ content: consentHelper });
     const peer = await page.evaluate(async ({ urls, room, index }) => {
+      let artifactTransfer = null;
       const node = new window.IAOGPTHostlessFederation({
         signalingUrls: urls,
         roomId: room,
-        onMessage: message => { window.__events.push({ type: "message", message }); },
+        onMessage: message => {
+          artifactTransfer?.handleMessage(message).catch(error => window.__events.push({ type: "artifact-error", error: error.message }));
+          window.__events.push({ type: "message", message });
+        },
+        onBinaryMessage: frame => artifactTransfer?.handleBinary(frame),
         onStatus: status => { window.__events.push({ type: "status", status }); }
       });
       const { identity, consentRecord } = await window.__makeTestConsent();
@@ -100,6 +106,19 @@ try {
       window.__identity = identity;
       window.__consentRecord = consentRecord;
       const started = await node.start(identity, consentRecord);
+      const artifactBytes = new Uint8Array(180000);
+      for (let i = 0; i < artifactBytes.length; i++) artifactBytes[i] = i % 251;
+      const artifactDigest = new Uint8Array(await crypto.subtle.digest("SHA-256", artifactBytes));
+      const artifactSha = Array.from(artifactDigest, byte => byte.toString(16).padStart(2, "0")).join("");
+      window.__artifactBytes = artifactBytes;
+      window.__artifactSha = artifactSha;
+      artifactTransfer = new window.IAOGPTP2PArtifactTransfer({
+        transport: node,
+        canServe: async (sha256, _peerId, maxBytes) => index === 0 && sha256 === artifactSha && artifactBytes.length <= maxBytes,
+        openArtifact: async () => new Response(artifactBytes, { status: 200, headers: { "content-type": "application/octet-stream" } }),
+        onStatus: status => window.__events.push({ type: "artifact-status", status })
+      });
+      window.__artifactTransfer = artifactTransfer;
       window.__node = node;
       return started;
     }, { urls, room, index: i });
@@ -135,6 +154,20 @@ try {
     return consentValid && handshakeValid && localHandshakeValid;
   }, peers[1 - index].peerId)));
   if (!consentEvidence.every(Boolean)) throw new Error("MUTUAL_SIGNED_CONSENT_EVIDENCE_INVALID");
+  const artifactTransferEvidence = await peers[1].page.evaluate(async () => {
+    const response = await window.__artifactTransfer.requestArtifact({
+      sha256: window.__artifactSha, maxBytes: 256000, offerTimeoutMs: 10000
+    });
+    if (!response?.ok) throw new Error("P2P_ARTIFACT_RESPONSE_MISSING");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const sha256 = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+    return { bytes: bytes.length, sha256, expectedSha256: window.__artifactSha };
+  });
+  if (artifactTransferEvidence.bytes !== 180000 ||
+      artifactTransferEvidence.sha256 !== artifactTransferEvidence.expectedSha256) {
+    throw new Error("P2P_ARTIFACT_TRANSFER_INTEGRITY_FAILED:" + JSON.stringify(artifactTransferEvidence));
+  }
   await peers[0].page.evaluate(id => {
     const channel = window.__node.peers.get(id)._iaoChannel;
     const originalSend = channel.send.bind(channel);
@@ -280,7 +313,7 @@ try {
   for (let i = 0; i < 2; i++) logs[i].push({ kind: "events", events: await peers[i].page.evaluate(() => window.__events) });
   fs.mkdirSync(evidenceDir, { recursive: true });
   for (let i = 0; i < 2; i++) fs.writeFileSync(`${evidenceDir}/peer-${i === 0 ? "A" : "B"}.json`, JSON.stringify(logs[i], null, 2));
-  fs.writeFileSync(`${evidenceDir}/summary.json`, JSON.stringify({ result: "PASS", consentRequired: true, mutualSignedConsent: true, peerA: peers[0].peerId, peerB: peers[1].peerId, handshake: "mutual", reconnect: true, duplicateReplayCount: 2, duplicateCallbackCount: duplicateCount, membershipLedger: true, membershipEventId: membership.eventId, durablePersistenceAfterRestart: persistedAfterRestart, recoveryAfterLocalRecordLoss: recovered, deliveries: { firstBeforeRestart: duplicateCount, secondAfterRecovery: countSecond } }, null, 2));
+  fs.writeFileSync(`${evidenceDir}/summary.json`, JSON.stringify({ result: "PASS", consentRequired: true, mutualSignedConsent: true, peerA: peers[0].peerId, peerB: peers[1].peerId, handshake: "mutual", reconnect: true, duplicateReplayCount: 2, duplicateCallbackCount: duplicateCount, membershipLedger: true, membershipEventId: membership.eventId, durablePersistenceAfterRestart: persistedAfterRestart, recoveryAfterLocalRecordLoss: recovered, deliveries: { firstBeforeRestart: duplicateCount, secondAfterRecovery: countSecond }, p2pArtifactTransfer: artifactTransferEvidence }, null, 2));
   // Relay-free first contact: peers exchange public cards and SDP out of band.
   const offlinePeers = [];
   for (let i = 0; i < 2; i++) {
