@@ -45,6 +45,21 @@ The Python package version is pinned in `pyproject.toml`. Its transport options 
 
 The live peer runtime enforces a local degree ceiling of 32, reduced to the peer's local resource capacity where that is lower. Startup reconnection, local-link discovery, explicit invitations and DHT candidate dialing all consult the same connection inventory before opening a new connection. If the runtime cannot inspect that inventory, it opens no additional discovery dials. This prevents one node from accumulating unbounded direct neighbors; it does **not** prove global vertex-disjoint routes. Such route-independence remains a separate evidence gate and must not be reported as verified from local degree alone.
 
+## Browser-to-native P2P transport
+
+The browser's current first-contact path is a self-certifying invitation containing the canonical libp2p Ed25519 PeerID and public key, followed by direct WebRTC offer/answer exchange over a channel chosen by the two operators. It does not publish a hosted URL or contact a central signaling directory.
+
+The next interoperable transport is libp2p WebRTC Direct: a browser dials a publicly reachable peer's UDP multiaddress containing `/webrtc-direct/certhash/<hash>/p2p/<peer-id>`. The peer's signed multiaddress is learned from other admitted peers or an operator-shared invitation, not from a central registry. This path does not require a trusted TLS certificate or a separate signaling service. Browser peers cannot listen on WebRTC Direct; they dial public native peers. For browser-to-browser or NAT-restricted peers, optional Circuit Relay v2 must be provided by multiple independently operated federation peers, with relay service carrying no membership or trust authority.
+
+Implementation acceptance sequence:
+1. Add the native WebRTC Direct transport to the standalone Rust peer as an optional transport, preserving TCP/QUIC and the existing consent gates.
+2. Publish the resulting WebRTC Direct multiaddress as a signed peer record and verify it against the transport-authenticated PeerID.
+3. Bundle a browser WASM libp2p client locally (no CDN) using the official `libp2p-webrtc-websys` transport and the same federation request/response protocol.
+4. Test browser-to-native message exchange, peer identity binding, signed BASIC consent, reconnect, and source-loss behavior across Chromium, Firefox and WebKit where supported.
+5. Add peer-operated Circuit Relay v2 only as a replaceable fallback path; remove the manual SDP exchange only after the native/WASM interoperability tests pass.
+
+This is a target integration plan, not a claim that WebRTC Direct is already active in the IAOGPT runtime.
+
 ## Autonomous cycle, in order
 
 1. Discover candidates from multiple replaceable DHT/bootstrap routes and persist observations locally.
