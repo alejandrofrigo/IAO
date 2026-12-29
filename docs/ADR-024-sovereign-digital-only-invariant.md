@@ -102,7 +102,8 @@ The following repository components are identified as legacy or non-sovereign un
 - `omega/federation_discovery_engine.py`: fetches and writes a node directory through GitHub raw/API endpoints and probes arbitrary public API URLs. It is not valid federation membership discovery.
 - `omega/federation_registry_api.py`: registers HTTP endpoints and persists the registry through the GitHub-backed discovery engine. It is not a sovereign peer registry.
 - `omega/central_coordinator.py`: forbidden legacy coordinator entrypoint; it is disabled and must remain outside every peer runtime. IAOGPT has no local/global central coordinator or central control plane.
-- `vercel.json`, `render.production.yaml`, and `.github/workflows/deploy-cloud-run.yml`: hosted deployment recipes are not federation runtime and must not be required for peer operation.
+- `vercel.json`, `render.production.yaml`, `fly.toml`, and `.github/workflows/deploy-cloud-run.yml`: removed hosted API/deployment recipes; they must not be reintroduced into the sovereign runtime.
+- `.github/workflows/github-node-manifest.yml`, `.github/workflows/github-knowledge-service.yml`, and `.github/workflows/iaogpt-discovery-federation-handoff.yml`: removed hosted directory, issue-comment service, and GitHub-backed candidate-feed paths.
 - `omega/federation_candidate_registry.py` and `omega/federation_participant_registry.py`: process-local registries are caches/test helpers only; they are not global membership truth.
 
 These paths MUST NOT be imported by or invoked from the sovereign peer runtime as an authority or fallback. Any remaining disabled compatibility facade is historical compatibility debt, not an operating federation component. No GitHub, HTTPS or onion HTTP directory may be enabled as a discovery fallback. Removal or isolation must be incremental, with caller analysis and tests, and must not stop existing unrelated evidence cycles.
