@@ -36,6 +36,54 @@
     } finally { clearTimeout(timer); }
   };
 
+  // js-libp2p v3 streams are EventTargets: read "message" events and write with send().
+  const readLibp2pStream = (stream, timeoutMs, code) => withTimeout(new Promise((resolve, reject) => {
+    const chunks = [];
+    const cleanup = () => {
+      stream.removeEventListener("message", onMessage);
+      stream.removeEventListener("close", onClose);
+      stream.removeEventListener("abort", onAbort);
+    };
+    const onMessage = event => {
+      const data = event.data;
+      chunks.push(typeof data?.subarray === "function" ? data.subarray() : new Uint8Array(data));
+    };
+    const onClose = () => { cleanup(); resolve(chunks); };
+    const onAbort = event => { cleanup(); reject(event.error || new Error("LIBP2P_STREAM_ABORTED")); };
+    stream.addEventListener("message", onMessage);
+    stream.addEventListener("close", onClose, { once: true });
+    stream.addEventListener("abort", onAbort, { once: true });
+  }), timeoutMs, code);
+
+  const writeLibp2pStream = async (stream, chunks, timeoutMs, code) => {
+    for (const chunk of chunks) {
+      if (!stream.send(chunk)) {
+        await withTimeout(new Promise((resolve, reject) => {
+          const cleanup = () => {
+            stream.removeEventListener("drain", onDrain);
+            stream.removeEventListener("close", onClose);
+            stream.removeEventListener("abort", onAbort);
+          };
+          const onDrain = () => { cleanup(); resolve(); };
+          const onClose = () => { cleanup(); reject(new Error("LIBP2P_STREAM_CLOSED_DURING_WRITE")); };
+          const onAbort = event => { cleanup(); reject(event.error || new Error("LIBP2P_STREAM_ABORTED")); };
+          stream.addEventListener("drain", onDrain, { once: true });
+          stream.addEventListener("close", onClose, { once: true });
+          stream.addEventListener("abort", onAbort, { once: true });
+        }), timeoutMs, code);
+      }
+    }
+    await withTimeout(stream.close(), timeoutMs, code);
+  };
+
+  const joinLibp2pChunks = chunks => {
+    const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+    return bytes;
+  };
+
   class HostlessFederation {
     constructor({ signalingUrls = [], roomId, nostrRelays, libp2pCandidates = [], iceServers = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.sipgate.net:3478"] }], onMessage = () => {}, onBinaryMessage = () => {}, onStatus = () => {}, consentRecord = null, enableNostrDiscovery = true }) {
       if (!Array.isArray(signalingUrls) || signalingUrls.some(url => !/^wss:\/\//.test(url))) throw new Error("INVALID_SIGNALING_URLS");
@@ -475,19 +523,9 @@
       if (!api?.createNode || typeof api.multiaddr !== "function") throw new Error("LIBP2P_BROWSER_RUNTIME_UNAVAILABLE");
       const node = await api.createNode();
       await node.handle("/iaogpt/federation/1.0.0", async ({ stream, connection }) => {
-        const bytes = await withTimeout((async () => {
-          const chunks = [];
-          let total = 0;
-          for await (const chunk of stream.source) {
-            total += chunk.length;
-            if (total > MAX_MESSAGE_BYTES) throw new Error("LIBP2P_FEDERATION_FRAME_TOO_LARGE");
-            chunks.push(chunk);
-          }
-          const result = new Uint8Array(total);
-          let offset = 0;
-          for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.length; }
-          return result;
-        })(), 15000, "LIBP2P_INBOUND_CONTROL_STREAM_TIMEOUT");
+        const chunks = await readLibp2pStream(stream, 15000, "LIBP2P_INBOUND_CONTROL_STREAM_TIMEOUT");
+        const bytes = joinLibp2pChunks(chunks);
+        if (bytes.length > MAX_MESSAGE_BYTES) throw new Error("LIBP2P_FEDERATION_FRAME_TOO_LARGE");
         const remoteLibp2pPeerId = connection.remotePeer.toString();
         const peerId = this.libp2pPeerBindings.get(remoteLibp2pPeerId);
         if (!peerId || !this.nostrDiscoveredPeers.has(peerId)) throw new Error("LIBP2P_PEER_BINDING_NOT_VERIFIED");
@@ -496,27 +534,17 @@
         for (const raw of decoder.decode(bytes).split("\n").filter(Boolean)) {
           await this.receive(peerId, channel, raw, "libp2p-circuit-relay-v2");
         }
-        await withTimeout(stream.sink(responses.map(value => encoder.encode(value + "\n"))), 15000, "LIBP2P_CONTROL_RESPONSE_TIMEOUT");
+        await writeLibp2pStream(stream, responses.map(value => encoder.encode(value + "\n")), 15000, "LIBP2P_CONTROL_RESPONSE_TIMEOUT");
       });
       await node.handle("/iaogpt/federation-binary/1.0.0", async ({ stream, connection }) => {
         const remoteLibp2pPeerId = connection.remotePeer.toString();
         const peerId = this.libp2pPeerBindings.get(remoteLibp2pPeerId);
         if (!peerId || !this.libp2pAuthenticatedPeers.has(peerId)) throw new Error("LIBP2P_BINARY_PEER_NOT_AUTHENTICATED");
-        const bytes = await withTimeout((async () => {
-          const chunks = [];
-          let total = 0;
-          for await (const chunk of stream.source) {
-            total += chunk.length;
-            if (total > BINARY_HEADER_BYTES + MAX_BINARY_CHUNK_BYTES) throw new Error("LIBP2P_BINARY_FRAME_TOO_LARGE");
-            chunks.push(chunk);
-          }
-          const result = new Uint8Array(total);
-          let offset = 0;
-          for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.length; }
-          return result;
-        })(), 15000, "LIBP2P_INBOUND_BINARY_STREAM_TIMEOUT");
+        const chunks = await readLibp2pStream(stream, 15000, "LIBP2P_INBOUND_BINARY_STREAM_TIMEOUT");
+        const bytes = joinLibp2pChunks(chunks);
+        if (bytes.length > BINARY_HEADER_BYTES + MAX_BINARY_CHUNK_BYTES) throw new Error("LIBP2P_BINARY_FRAME_TOO_LARGE");
         await this.receiveBinary(peerId, null, bytes.buffer, "libp2p-circuit-relay-v2");
-        await withTimeout(stream.sink([]), 10000, "LIBP2P_BINARY_RESPONSE_TIMEOUT");
+        await writeLibp2pStream(stream, [], 10000, "LIBP2P_BINARY_RESPONSE_TIMEOUT");
       });
       await node.start();
       this.libp2pNode = node;
@@ -649,8 +677,8 @@
       this.libp2pPeerIds.set(peerId, connection.remotePeer);
       const signedHello = await this.createSignedHello(peerId);
       const stream = await withTimeout(this.libp2pNode.dialProtocol(connection.remotePeer, "/iaogpt/federation/1.0.0"), 15000, "LIBP2P_HELLO_STREAM_TIMEOUT");
-      await withTimeout(stream.sink([encoder.encode(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }))]), 10000, "LIBP2P_HELLO_SEND_TIMEOUT");
-      await withTimeout((async () => { for await (const _ of stream.source) {} })(), 10000, "LIBP2P_HELLO_RESPONSE_TIMEOUT");
+      await writeLibp2pStream(stream, [encoder.encode(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }))], 10000, "LIBP2P_HELLO_SEND_TIMEOUT");
+      await readLibp2pStream(stream, 10000, "LIBP2P_HELLO_RESPONSE_TIMEOUT");
       const authDeadline = Date.now() + 20000;
       while (!this.libp2pAuthenticatedPeers.has(peerId) && Date.now() < authDeadline) {
         await new Promise(resolve => setTimeout(resolve, 100));
@@ -676,14 +704,13 @@
       const chunks = [];
       let total = 0;
       try {
-        await withTimeout(stream.sink([encoder.encode(JSON.stringify(packet) + "\n")]), 15000, "LIBP2P_STREAM_SEND_TIMEOUT");
-        await withTimeout((async () => {
-          for await (const chunk of stream.source) {
-            total += chunk.length;
-            if (total > MAX_MESSAGE_BYTES * 2) throw new Error("LIBP2P_FEDERATION_RESPONSE_TOO_LARGE");
-            chunks.push(chunk);
-          }
-        })(), 15000, "LIBP2P_STREAM_RESPONSE_TIMEOUT");
+        await writeLibp2pStream(stream, [encoder.encode(JSON.stringify(packet) + "\n")], 15000, "LIBP2P_STREAM_SEND_TIMEOUT");
+        const responseChunks = await readLibp2pStream(stream, 15000, "LIBP2P_STREAM_RESPONSE_TIMEOUT");
+        for (const chunk of responseChunks) {
+          total += chunk.length;
+          if (total > MAX_MESSAGE_BYTES * 2) throw new Error("LIBP2P_FEDERATION_RESPONSE_TOO_LARGE");
+          chunks.push(chunk);
+        }
       } catch (error) {
         try { stream.abort?.(error); } catch {}
         throw error;
@@ -937,7 +964,8 @@
       const remoteLibp2pPeerId = this.libp2pPeerIds.get(peerId);
       if (!remoteLibp2pPeerId) throw new Error("LIBP2P_BINARY_PEER_BINDING_MISSING");
       const stream = await withTimeout(this.libp2pNode.dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation-binary/1.0.0"), 15000, "LIBP2P_BINARY_PROTOCOL_DIAL_TIMEOUT");
-      await withTimeout(stream.sink([frame]), 15000, "LIBP2P_BINARY_SEND_TIMEOUT");
+      await writeLibp2pStream(stream, [frame], 15000, "LIBP2P_BINARY_SEND_TIMEOUT");
+      await readLibp2pStream(stream, 10000, "LIBP2P_BINARY_RESPONSE_TIMEOUT");
       this.onStatus({ state: "P2P_BINARY_SENT", peerId, requestId, index, bytes: chunk.length, transport: "libp2p-circuit-relay-v2" });
       return true;
     }
