@@ -35,6 +35,7 @@ REMOVED_CENTRAL_PATHS = (
     "vercel.json",
     "render.production.yaml",
     "fly.toml",
+    "compose.production.yaml",
 )
 
 FIVE_CRITERIA = (
