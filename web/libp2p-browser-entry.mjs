@@ -3,13 +3,14 @@ import { webTransport } from "@libp2p/webtransport";
 import { circuitRelayTransport } from "@libp2p/circuit-relay-v2";
 import { webRTC } from "@libp2p/webrtc";
 import { identify } from "@libp2p/identify";
-import { noise } from "@chainsafe/libp2p-noise";
-import { yamux } from "@chainsafe/libp2p-yamux";
+import { noise } from "@libp2p/noise";
+import { yamux } from "@libp2p/yamux";
 import { multiaddr } from "@multiformats/multiaddr";
+import { webSockets } from "@libp2p/websockets";
 
 const createNode = async () => createLibp2p({
   addresses: { listen: ["/p2p-circuit"] },
-  transports: [webTransport(), webRTC(), circuitRelayTransport()],
+  transports: [circuitRelayTransport(), webSockets(), ...(typeof RTCPeerConnection === "function" ? [webRTC()] : []), ...(typeof WebTransport === "function" ? [webTransport()] : [])],
   connectionEncrypters: [noise()],
   streamMuxers: [yamux()],
   services: {
@@ -20,6 +21,6 @@ const createNode = async () => createLibp2p({
 window.IAOGPT_LIBP2P_BROWSER = Object.freeze({
   createNode,
   multiaddr,
-  transports: ["webtransport", "webrtc", "circuit-relay-v2"],
-  version: "libp2p-2.7.4"
+  transports: ["websockets", "webtransport", "webrtc", "circuit-relay-v2"],
+  version: "libp2p-3.6.2"
 });
