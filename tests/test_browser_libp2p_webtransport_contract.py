@@ -47,6 +47,8 @@ def test_browser_libp2p_runtime_uses_native_webtransport_without_granting_member
     assert "async (stream, connection) =>" in hostless
     assert "sendLibp2pStreamChunks" in hostless
     assert "stream.send(" in hostless
+    assert "stream.close()" in hostless
+    assert "stream.closeWrite()" not in hostless
     assert "stream.sink(" not in hostless
     assert "stream.source" not in hostless
     assert "window.IAOGPTBrowserLibp2pProbe" in probe
