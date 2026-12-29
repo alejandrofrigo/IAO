@@ -13,6 +13,15 @@ def test_federation_transport_allows_relay_free_first_contact():
     assert "msg.body.origin !== peerId" in source
 
 
+def test_federation_requests_browser_persistent_storage_without_overclaiming_durability():
+    source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "async requestPersistentStorage()" in source
+    assert "await storage.persisted()" in source
+    assert "await storage.persist()" in source
+    assert 'state: "LOCAL_STORAGE_PERSISTENCE"' in source
+    assert "storagePersistence: this.storagePersistence" in source
+
+
 def test_federation_transport_authenticates_and_queues_messages():
     source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     assert 'generateKey({ name: "Ed25519" }' in source
