@@ -2,10 +2,17 @@ name: IAOGPT real browser model inference smoke
 
 on:
   push:
-    branches: [feat/browser-global-nostr-signaling-rebased]
+    branches: [main, feat/browser-global-nostr-signaling-rebased]
     paths:
       - ".github/workflows/browser-model-inference-smoke.yml"
       - "tests/browser-model-inference-smoke.mjs"
+      - "web/iaogpt-gpt.js"
+      - "web/iao-model-integrity.mjs"
+      - "web/iao-transformers-entry.mjs"
+      - "web/iaogpt-model-manifest.json"
+      - "tools/build_browser_runtime.mjs"
+  schedule:
+    - cron: "41 5 * * 0"
   workflow_dispatch:
 
 permissions:
