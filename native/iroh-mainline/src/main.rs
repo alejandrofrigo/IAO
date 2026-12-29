@@ -195,7 +195,7 @@ struct SignedEndpointAddressRecord {
     expires_at_unix_ms: u64,
 }
 
-fn unix_time_ms() -> Result<u64, Box<dyn std::error::Error>> {
+fn unix_time_ms() -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)?
         .as_millis()
@@ -206,7 +206,7 @@ async fn publish_endpoint_address(
     dht: &Dht,
     signer: &SigningKey,
     endpoint_addr: &EndpointAddr,
-) -> Result<(i64, u64), Box<dyn std::error::Error>> {
+) -> Result<(i64, u64), Box<dyn std::error::Error + Send + Sync>> {
     let public_key = signer.verifying_key().to_bytes();
     if endpoint_addr.id.as_bytes() != &public_key {
         return Err("ADDRESS_RECORD_SIGNER_DOES_NOT_MATCH_ENDPOINT_ID".into());
