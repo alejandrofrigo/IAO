@@ -23,6 +23,8 @@ from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from omega.secure_file_permissions import open_private_file, secure_private_file
+
 PROTOCOL = "iao-federation-e2e"
 VERSION = 1
 MAX_PLAINTEXT_BYTES = 32 * 1024
@@ -65,8 +67,9 @@ def load_or_create_encryption_key(path: str | Path) -> X25519PrivateKey:
     if target.exists():
         if not target.is_file():
             raise RuntimeError("ENCRYPTION_KEY_PATH_NOT_REGULAR_FILE")
-        os.chmod(target, 0o600)
-        raw = target.read_bytes()
+        fd = open_private_file(target, os.O_RDONLY)
+        with os.fdopen(fd, "rb") as stream:
+            raw = stream.read(33)
         if len(raw) != 32:
             raise RuntimeError("ENCRYPTION_KEY_INVALID_LENGTH")
         return X25519PrivateKey.from_private_bytes(raw)
@@ -78,7 +81,8 @@ def load_or_create_encryption_key(path: str | Path) -> X25519PrivateKey:
     )
     fd, temporary = tempfile.mkstemp(prefix=".x25519-", dir=str(target.parent))
     try:
-        os.fchmod(fd, 0o600)
+        temporary_path = Path(temporary)
+        secure_private_file(temporary_path, fd)
         with os.fdopen(fd, "wb") as stream:
             stream.write(raw)
             stream.flush()
@@ -89,15 +93,18 @@ def load_or_create_encryption_key(path: str | Path) -> X25519PrivateKey:
         except FileExistsError:
             if target.is_symlink() or not target.is_file():
                 raise RuntimeError("ENCRYPTION_KEY_PATH_REFUSED")
-            selected = target.read_bytes()
+            fd = open_private_file(target, os.O_RDONLY)
+            with os.fdopen(fd, "rb") as stream:
+                selected = stream.read(33)
             if len(selected) != 32:
                 raise RuntimeError("ENCRYPTION_KEY_INVALID_LENGTH")
-        os.chmod(target, 0o600)
-        directory_fd = os.open(target.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        secure_private_file(target)
+        if os.name != "nt":
+            directory_fd = os.open(target.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
     finally:
         try:
             os.unlink(temporary)
