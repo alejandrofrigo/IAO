@@ -232,9 +232,9 @@ class IrohPeerTransportAdapter(_SignedAdapter):
         from omega.libp2p_federation import _hello, _verify_document
 
         if not isinstance(expected_peer_id, str) or not expected_peer_id:
-            raise ValueError("IROH_EXPECTED_ENDPOINT_ID_REQUIRED")
-        if str(channel.connection.remote_id()) != expected_peer_id:
-            raise ValueError("IROH_EXPECTED_ENDPOINT_ID_MISMATCH")
+            raise ValueError("IROH_EXPECTED_IAOGPT_NODE_ID_REQUIRED")
+        if str(channel.connection.remote_id()) != channel.remote_peer_id:
+            raise ValueError("IROH_REMOTE_ENDPOINT_ID_MISMATCH")
         nonce = secrets.token_hex(32)
         await self._send(channel, _hello(
             self.signing_key, channel.local_peer_id, ["interop.negotiate"],
