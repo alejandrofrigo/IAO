@@ -97,3 +97,10 @@ def test_existing_browser_federation_workflow_runs_two_independent_relay_peers()
     assert "node tests/verify-browser-nostr-artifacts.mjs" in workflow
     assert '"libp2p-circuit-relay-v2"' in verifier
     assert "p2p_artifact_data_plane_not_circuit_relay" in verifier
+
+
+def test_probe_can_revalidate_expired_relay_candidates_before_refreshing_manifest():
+    probe_e2e = (ROOT / "tests" / "browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
+    app = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    assert "Date.now() >= Date.parse(bootstrap.expiresAt)" not in probe_e2e
+    assert "Date.now()<Date.parse(manifest.expiresAt)" in app
