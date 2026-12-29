@@ -42,7 +42,7 @@ def test_federation_rejects_data_and_ack_before_signed_peer_handshake():
     source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     assert source.count("bindChannel(peerId, channel) {") == 1
     assert "this.authenticatedPeers = new Set()" in source
-    assert source.count('throw new Error("PEER_HANDSHAKE_REQUIRED")') == 3
+    assert source.count('throw new Error("PEER_HANDSHAKE_REQUIRED")') == 4
     assert 'msg.body.protocol !== "iaogpt-federation-v1"' in source
     assert 'typeof msg.body.challenge !== "string"' in source
     assert "this.authenticatedPeers.add(peerId)" in source
@@ -148,7 +148,7 @@ def test_private_chat_messages_are_not_gossiped_to_third_party_peers():
     assert "priorBody.sequence === body.sequence && priorPayload.eventHash !== payload.eventHash" in source
     assert "lastSyncRequests = new Map()" in source
     assert "now - (this.lastSyncRequests.get(peerId) || 0) < 1000" in source
-    assert 'payloadSchema !== "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1"' in source
+    assert "if (!await this.verifyMembershipPayload(payload, snapshot)) continue" in source
     assert "const rows = (await this.allReceived()).filter(row => row.pinned)" in source
 
 def test_browser_e2e_proves_persisted_membership_recovery_after_restart_and_record_loss():
@@ -166,7 +166,7 @@ def test_only_fully_verified_bilateral_membership_records_are_pinned_for_replica
     assert "async verifyMembershipPayload(payload, priorRows = null)" in source
     assert "this.verifyHistoricalConsentRecord(body.localConsent, body.signerPeerId, payload.publicKey, body.createdAt)" in source
     assert "this.verifyHistoricalConsentRecord(body.remoteConsent, body.peerId, body.remoteHandshake?.publicKey, body.createdAt)" in source
-    assert "await verifyHandshake(body.localHandshake, body.signerPeerId)" in source
+    assert "await verifyHandshake(body.localHandshake, body.signerPeerId, body.createdAt)" in source
     assert "await verifyHandshake(body.remoteHandshake, body.peerId, body.createdAt)" in source
     assert "Math.abs(atTime - record.body.issuedAt) > 120000" in source
     assert "const pinned = await this.verifyMembershipPayload(payload)" in source
