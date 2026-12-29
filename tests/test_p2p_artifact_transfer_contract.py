@@ -42,3 +42,7 @@ def test_verified_model_cache_materializes_stream_and_reads_back_sha256_marker()
     assert "await cache.match(artifactCacheKey(sha256))" in chat
     assert "P2P_ARTIFACT_CACHE_READBACK_VERIFICATION_FAILED" in chat
     assert 'status:"READY",sha256,bytes:cacheBlob.size' in chat
+    assert "async function openVerifiedArtifact(sha256)" in chat
+    assert 'write("p2p-artifact:"+sha256,record)' in chat
+    assert 'read("p2p-artifact:"+sha256)' in chat
+    assert "P2P_ARTIFACT_INDEXEDDB_READBACK_VERIFICATION_FAILED" in chat
