@@ -69,7 +69,7 @@ def _read_identity(page):
 def _read_outbox(page):
     return page.evaluate("""async () => {
       const db = await new Promise((resolve, reject) => {
-        const request = indexedDB.open('iaogpt-federation-v1', 1);
+        const request = indexedDB.open('iaogpt-federation-v1', 2);
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
