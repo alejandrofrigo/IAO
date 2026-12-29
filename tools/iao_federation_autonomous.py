@@ -1,8 +1,8 @@
 """Disabled legacy HTTP/Nostr/IPFS federation autojoin pipeline.
 
 The sovereign federation runtime is the native libp2p peer process. This
-compatibility entrypoint does not query hosted directories, Nostr relays,
-local HTTP IPFS APIs, or HTTPS peer endpoints and cannot enroll participants.
+compatibility entrypoint does not query hosted directories or local HTTP APIs
+and cannot enroll participants.
 """
 from __future__ import annotations
 
