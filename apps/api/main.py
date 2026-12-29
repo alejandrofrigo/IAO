@@ -33,16 +33,17 @@ async def _runtime_lifespan(_app):
     global _internet_pulse
     from omega.internet_pulse import InternetPulse
 
-    try:
-        interval = float(os.environ.get("IAO_INTERNET_PULSE_INTERVAL_SECONDS", "20"))
-        timeout = float(os.environ.get("IAO_INTERNET_PULSE_TIMEOUT_SECONDS", "2"))
-        _internet_pulse = InternetPulse(
-            interval_seconds=interval,
-            timeout_seconds=timeout,
-        )
-        _internet_pulse.start()
-    except Exception:
-        _internet_pulse = None
+    if os.environ.get("IAO_ENABLE_INTERNET_PULSE", "false").lower() == "true":
+        try:
+            interval = float(os.environ.get("IAO_INTERNET_PULSE_INTERVAL_SECONDS", "20"))
+            timeout = float(os.environ.get("IAO_INTERNET_PULSE_TIMEOUT_SECONDS", "2"))
+            _internet_pulse = InternetPulse(
+                interval_seconds=interval,
+                timeout_seconds=timeout,
+            )
+            _internet_pulse.start()
+        except Exception:
+            _internet_pulse = None
 
     # First production boot provisions stable local keys in persistent state.
     # Operator identity and external model credentials remain separate gates.
@@ -110,7 +111,7 @@ _allowed_origins = [
     item.strip().rstrip("/")
     for item in os.environ.get(
         "IAO_CORS_ORIGINS",
-        "https://alejandrofrigo.github.io",
+        "*",
     ).split(",")
     if item.strip()
 ]
@@ -131,7 +132,7 @@ def _get_device_authority():
         if _device_authority is None:
             from omega.device_authority import DeviceAuthority
 
-            state_dir = Path(os.environ.get("IAO_STATE_DIR", "/var/lib/iao"))
+            state_dir = Path(os.environ.get("IAO_STATE_DIR", str(Path.home() / ".iao" / "state"))).expanduser()
             _device_authority = DeviceAuthority(
                 state_dir / "device-authority.sqlite3",
                 os.environ.get("IAO_DEVICE_ENROLLMENT_CODE", ""),
