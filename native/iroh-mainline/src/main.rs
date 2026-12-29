@@ -424,7 +424,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
 
-    use iroh_docs::store::Query;
     use std::time::{SystemTime, UNIX_EPOCH};
     use tokio::time::{sleep, timeout};
 
@@ -496,7 +495,7 @@ mod tests {
 
         let (replicated_entry, replicated_bytes) = timeout(Duration::from_secs(20), async {
             loop {
-                if let Some(entry) = replica.get_one(Query::key_exact(key)).await? {
+                if let Some(entry) = replica.get_exact(author, key, false).await? {
                     if node_b.blobs.has(entry.content_hash()).await? {
                         let bytes = node_b.blobs.get_bytes(entry.content_hash()).await?;
                         return Ok::<_, Box<dyn std::error::Error>>((entry, bytes));
@@ -532,7 +531,7 @@ mod tests {
             )
         })?;
         let persisted_entry = reopened
-            .get_one(Query::key_exact(key))
+            .get_exact(author, key, false)
             .await?
             .ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "entry missing after restart")
