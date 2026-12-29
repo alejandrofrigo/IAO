@@ -47,6 +47,8 @@ jobs:
           node --check web/operator-identity.js
           node --check web/hostless-node.js
           node --check web/hostless-federation.js
+          node --check tests/browser-federation-e2e.mjs
+          node --check tests/browser-nostr-signaling-e2e.mjs
           node --check web/hostless-replicated-store.js
           node --check web/hostless-replica-http-adapter.js
           node --check web/iao-sw.js
