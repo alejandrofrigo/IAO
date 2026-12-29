@@ -17,7 +17,8 @@ REQUIRED_MARKERS = (
 )
 FORBIDDEN_MARKERS = (
     "cdn.jsdelivr.net", "esm.sh", "huggingface.co", "onnx-community",
-    "invitation-feed.json", "api-config.js",
+    "invitation-feed.json", "api-config.js", "github.io", "vercel.app",
+    "onrender.com", "pages.dev", "workers.dev", "netlify.app",
 )
 
 
