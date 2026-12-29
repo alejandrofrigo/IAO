@@ -28,7 +28,7 @@ const browser = await chromium.launch({ headless: true, args: ["--disable-featur
 const context = await browser.newContext();
 const page = await context.newPage();
 const logs = [];
-page.on("console", message => logs.push({type:"console", text:message.text()}));
+page.on("console", message => { const value = message.text(); logs.push({type:"console", text:value}); if (value.startsWith("IAOGPT_STATUS ")) console.log(value); });
 page.on("pageerror", error => logs.push({type:"pageerror", text:error.message}));
 const room = process.env.IAO_NOSTR_E2E_ROOM;
 const slot = process.env.IAO_NOSTR_E2E_SLOT;
@@ -81,7 +81,7 @@ try {
       onBinaryMessage: frame => {
         if (artifactTransfer) artifactTransfer.handleBinary(frame);
       },
-      onStatus: status => window.__events.push({type:"status", status})
+      onStatus: status => { window.__events.push({type:"status", status}); console.log("IAOGPT_STATUS " + JSON.stringify(status)); }
     });
     const result = await node.start(identity, consentRecord);
     window.__identity = identity;
