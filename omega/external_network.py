@@ -1,6 +1,6 @@
 """Disabled legacy multi-source network inventory worker.
 
-GitHub, HTTPS, and onion HTTP directories are not federation discovery
+Hosted HTTP and onion directories are not federation discovery
 infrastructure. The canonical peer runtime owns discovery through the IAOGPT
 application DHT and signed GossipSub peer exchange. This module is retained
 only as a fail-closed compatibility boundary.
