@@ -36,23 +36,35 @@
     } finally { clearTimeout(timer); }
   };
 
-  // js-libp2p v3 streams are EventTargets: read "message" events and write with send().
+  // js-libp2p v3 streams are half-closable EventTargets. Read until the
+  // remote closes its write side ("end"/"remoteCloseWrite"), not full "close":
+  // waiting for full close deadlocks request/response because both peers must
+  // close their writable side before the stream is fully closed.
   const readLibp2pStream = (stream, timeoutMs, code) => withTimeout(new Promise((resolve, reject) => {
     const chunks = [];
     const cleanup = () => {
       stream.removeEventListener("message", onMessage);
+      stream.removeEventListener("end", onEnd);
+      stream.removeEventListener("remoteCloseWrite", onEnd);
       stream.removeEventListener("close", onClose);
+      stream.removeEventListener("error", onError);
       stream.removeEventListener("abort", onAbort);
     };
     const onMessage = event => {
       const data = event.data;
       chunks.push(typeof data?.subarray === "function" ? data.subarray() : new Uint8Array(data));
     };
+    const onEnd = () => { cleanup(); resolve(chunks); };
     const onClose = () => { cleanup(); resolve(chunks); };
+    const onError = event => { cleanup(); reject(event.reason || event.error || new Error("LIBP2P_STREAM_ERROR")); };
     const onAbort = event => { cleanup(); reject(event.error || new Error("LIBP2P_STREAM_ABORTED")); };
     stream.addEventListener("message", onMessage);
+    stream.addEventListener("end", onEnd, { once: true });
+    stream.addEventListener("remoteCloseWrite", onEnd, { once: true });
     stream.addEventListener("close", onClose, { once: true });
+    stream.addEventListener("error", onError, { once: true });
     stream.addEventListener("abort", onAbort, { once: true });
+    if (stream.readableEnded === true) onEnd();
   }), timeoutMs, code);
 
   const writeLibp2pStream = async (stream, chunks, timeoutMs, code) => {
@@ -73,7 +85,8 @@
         }), timeoutMs, code);
       }
     }
-    await withTimeout(stream.close(), timeoutMs, code);
+    if (typeof stream.closeWrite !== "function") throw new Error("LIBP2P_STREAM_CLOSE_WRITE_UNAVAILABLE");
+    await withTimeout(stream.closeWrite(), timeoutMs, code);
   };
 
   const joinLibp2pChunks = chunks => {
