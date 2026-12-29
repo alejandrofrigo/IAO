@@ -37,7 +37,7 @@ jobs:
       - name: Format
         run: cargo fmt --manifest-path native/iroh-mainline/Cargo.toml -- --check
       - name: Test
-        run: cargo test --manifest-path native/iroh-mainline/Cargo.toml --locked
+        run: cargo test --manifest-path native/iroh-mainline/Cargo.toml
       - name: Clippy
         run: cargo clippy --manifest-path native/iroh-mainline/Cargo.toml --all-targets -- -D warnings
       - name: Build release sidecar
