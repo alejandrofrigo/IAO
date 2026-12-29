@@ -133,6 +133,7 @@ class _IrohChannel:
     endpoint: Any
     connection: Any
     local_peer_id: str
+    remote_peer_id: str
     pending_stream: Any = None
 
 
@@ -181,15 +182,16 @@ class IrohPeerTransportAdapter(_SignedAdapter):
                 ticket = iroh.EndpointTicket.from_string(ticket_text)
                 address = ticket.endpoint_addr()
                 connection = await local.connect(address, IROH_ALPN)
-                if connection.remote_id() != address.id():
+                remote_endpoint_id = str(address.id())
+                if str(connection.remote_id()) != remote_endpoint_id:
                     raise ValueError("IROH_REMOTE_ENDPOINT_ID_MISMATCH")
-                return local, connection
+                return local, connection, remote_endpoint_id
             except Exception:
                 await local.close()
                 raise
 
         try:
-            local, connection = await runner.call(dial(), timeout=30)
+            local, connection, remote_endpoint_id = await runner.call(dial(), timeout=30)
         except Exception:
             runner.close()
             raise
@@ -198,6 +200,7 @@ class IrohPeerTransportAdapter(_SignedAdapter):
             endpoint=local,
             connection=connection,
             local_peer_id=str(local.id()),
+            remote_peer_id=remote_endpoint_id,
         )
 
     async def _send(self, channel: _IrohChannel, value: dict[str, Any]) -> None:
@@ -239,9 +242,12 @@ class IrohPeerTransportAdapter(_SignedAdapter):
         ))
         remote = await self._receive(channel)
         identity = _verify_document(
-            remote, expected_peer_id=expected_peer_id,
-            expected_challenge=nonce, require_consent=False,
+            remote, expected_challenge=nonce, require_consent=False,
         )
+        if identity.get("node_id") != expected_peer_id:
+            raise ValueError("IROH_IAOGPT_IDENTITY_MISMATCH")
+        if identity.get("libp2p_peer_id") != channel.remote_peer_id:
+            raise ValueError("IROH_ENDPOINT_IDENTITY_BINDING_MISMATCH")
         return {
             "authenticated": True,
             "key_binding_verified": True,
@@ -261,7 +267,9 @@ class IrohPeerTransportAdapter(_SignedAdapter):
         identity = message.get("_authenticated_identity")
         if not isinstance(identity, dict):
             raise ValueError("PEER_AUTHENTICATED_IDENTITY_MISSING")
-        remote_peer_id = identity["peer_id"]
+        remote_peer_id = channel.remote_peer_id
+        if identity.get("peer_id") != identity.get("identity", {}).get("node_id"):
+            raise ValueError("IROH_IAOGPT_IDENTITY_BINDING_MISSING")
         local_manifest = build_capability_manifest(self.format_registry)
         await self._send(channel, _signed_manifest(
             self.signing_key,
@@ -316,6 +324,7 @@ class IrohPeerListener:
         self.runner: _IrohAsyncioRunner | None = None
         self.endpoint: Any = None
         self.peer_id: str | None = None
+        self.endpoint_id: str | None = None
         self.ticket: str | None = None
         self._closed = False
 
@@ -330,7 +339,10 @@ class IrohPeerListener:
             self.endpoint = await iroh.Endpoint.bind(_iroh_options(
                 iroh, _load_or_create_secret(self.identity_path), self.relay_urls,
             ))
-            self.peer_id = str(self.endpoint.id())
+            from omega.libp2p_federation import _node_identity
+
+            self.endpoint_id = str(self.endpoint.id())
+            self.peer_id = _node_identity(self.signing_key)[0]
             self.ticket = str(iroh.EndpointTicket.from_addr(self.endpoint.addr()))
             asyncio.create_task(self._accept_loop())
             return self.ticket
