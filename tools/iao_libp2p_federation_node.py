@@ -580,6 +580,10 @@ async def _run():
                 format_registry=INTEROP_REGISTRY,
                 identity_path=state_root / "federation" / "iroh" / "endpoint.key",
                 local_handshake_consent=False,
+                ledger=sovereign_ledger,
+                capabilities=[],
+                consent=CONSENT,
+                basic_auto_admit=BASIC_AUTO_ADMIT,
             )
             iroh_ticket = await iroh_listener.start()
             for iroh_registration in peer_transport_registry.adapters_for({
