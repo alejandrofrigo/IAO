@@ -332,7 +332,89 @@ function handleFederationMessage(message, transport) {
     federationStatus.textContent = "Federación: mensaje firmado recibido de " + message.peerId.slice(0, 12);
   }
 }
-async function loadFederationBootstrap(){if(federationBootstrapPromise)return federationBootstrapPromise;federationBootstrapPromise=(async()=>{try{const response=await fetch("./federation-bootstrap.json",{cache:"no-store"});if(!response.ok)throw Error("FEDERATION_BOOTSTRAP_HTTP_"+response.status);const config=await response.json();if(config.schema!=="IAOGPT_BROWSER_FEDERATION_BOOTSTRAP_V1")throw Error("FEDERATION_BOOTSTRAP_SCHEMA_INVALID");const relays=Array.isArray(config.nostr_relays)?[...new Set(config.nostr_relays.filter(url=>typeof url==="string"&&/^wss:\/\//.test(url)))].slice(0,12):[];if(relays.length)window.IAOGPT_NOSTR_RELAYS=relays;const iceServers=Array.isArray(config.ice_servers)?config.ice_servers.filter(server=>server&&((typeof server.urls==="string")||(Array.isArray(server.urls)&&server.urls.every(url=>typeof url==="string")))):[];let libp2p_relays=[];try{const relayResponse=await fetch("./libp2p-browser-bootstrap.json",{cache:"no-store"});if(relayResponse.ok){const manifest=await relayResponse.json();const observedAt=Date.parse(manifest.source?.observedAt);if(manifest.schema==="IAOGPT_LIBP2P_BROWSER_BOOTSTRAP_CANDIDATES_V1"&&manifest.discoveryOnly===true&&manifest.candidateOnly===true&&manifest.browserVerified===true&&manifest.browserVerification?.result==="PASS"&&manifest.browserVerification?.webrtcListenerAvailable===true&&manifest.browserVerification?.relayFallbackAvailable===true&&/^[a-f0-9]{64}$/.test(manifest.source?.reportSha256||"")&&Number.isFinite(observedAt)&&Date.now()-observedAt<24*60*60*1000&&Date.now()<Date.parse(manifest.expiresAt)){libp2p_relays=(Array.isArray(manifest.candidates)?manifest.candidates:[]).filter(candidate=>candidate&&candidate.verificationStatus==="VERIFIED"&&candidate.relayServiceSupported===true&&candidate.relayReservationEstablished===true&&typeof candidate.peerId==="string"&&typeof candidate.multiaddr==="string"&&(candidate.transport==="websockets"?(candidate.multiaddr.includes("/tls/ws")&&candidate.multiaddr.startsWith("/dns")):(candidate.multiaddr.includes("/quic-v1/webtransport/")&&(candidate.multiaddr.includes("/certhash/")||candidate.multiaddr.startsWith("/dns/"))))&&candidate.multiaddr.endsWith("/p2p/"+candidate.peerId)).slice(0,8)}}}catch{}return {...config,nostr_relays:relays,ice_servers:iceServers,libp2p_relays}}catch(error){federationStatus.textContent="Federación: configuración distribuida no disponible; se usarán relays y STUN de reserva ("+(error?.message||String(error))+").";return null}})();return federationBootstrapPromise}
+async function loadFederationBootstrap(){
+  if(federationBootstrapPromise)return federationBootstrapPromise;
+  federationBootstrapPromise=(async()=>{
+    const defaults={
+      schema:"IAOGPT_BROWSER_FEDERATION_BOOTSTRAP_V1",
+      signaling_urls:[],
+      room_id:"iaogpt-global-federation-v1",
+      nostr_relays:[],
+      ice_servers:[]
+    };
+    let config=defaults;
+    try{
+      const response=await fetch("./federation-bootstrap.json",{cache:"no-store"});
+      if(response.ok){
+        const candidate=await response.json();
+        if(candidate?.schema==="IAOGPT_BROWSER_FEDERATION_BOOTSTRAP_V1")config={...defaults,...candidate};
+        else federationStatus.textContent="Federación: configuración publicada no válida; se usarán rutas de descubrimiento alternativas.";
+      }else{
+        federationStatus.textContent="Federación: bootstrap público no disponible; se intentará descubrimiento mediante seeds y relays alternativos.";
+      }
+    }catch(error){
+      federationStatus.textContent="Federación: bootstrap público no disponible ("+(error?.message||String(error))+"); se intentará descubrimiento alternativo.";
+    }
+    const relays=Array.isArray(config.nostr_relays)
+      ?[...new Set(config.nostr_relays.filter(url=>typeof url==="string"&&/^wss:\/\//.test(url)))].slice(0,12)
+      :[];
+    if(relays.length)window.IAOGPT_NOSTR_RELAYS=relays;
+    const iceServers=Array.isArray(config.ice_servers)
+      ?config.ice_servers.filter(server=>server&&((typeof server.urls==="string")||(Array.isArray(server.urls)&&server.urls.every(url=>typeof url==="string"))))
+      :[];
+    const validCandidate=candidate=>{
+      if(!candidate||typeof candidate.peerId!=="string"||!candidate.peerId||
+          typeof candidate.multiaddr!=="string"||!candidate.multiaddr.endsWith("/p2p/"+candidate.peerId))return false;
+      return (candidate.transport==="webtransport"&&candidate.multiaddr.includes("/quic-v1/webtransport/"))||
+        (candidate.transport==="websockets"&&candidate.multiaddr.includes("/tls/ws"));
+    };
+    const verifiedCandidates=[];
+    const unverifiedCandidates=[];
+    try{
+      const response=await fetch("./libp2p-browser-bootstrap.json",{cache:"no-store"});
+      if(response.ok){
+        const manifest=await response.json();
+        if(manifest?.schema==="IAOGPT_LIBP2P_BROWSER_BOOTSTRAP_CANDIDATES_V1"&&Array.isArray(manifest.candidates)){
+          const observedAt=Date.parse(manifest.source?.observedAt);
+          const fresh=Number.isFinite(observedAt)&&Date.now()-observedAt<24*60*60*1000&&Date.now()<Date.parse(manifest.expiresAt);
+          const browserProof=fresh&&manifest.discoveryOnly===true&&manifest.candidateOnly===true&&
+            manifest.browserVerified===true&&manifest.browserVerification?.result==="PASS"&&
+            manifest.browserVerification?.webrtcListenerAvailable===true&&
+            manifest.browserVerification?.relayFallbackAvailable===true&&
+            /^[a-f0-9]{64}$/.test(manifest.source?.reportSha256||"");
+          for(const candidate of manifest.candidates.filter(validCandidate)){
+            if(browserProof&&candidate.verificationStatus==="VERIFIED"&&
+                candidate.relayServiceSupported===true&&candidate.relayReservationEstablished===true){
+              verifiedCandidates.push({...candidate,verificationStatus:"VERIFIED"});
+            }else{
+              unverifiedCandidates.push({...candidate,verificationStatus:"UNVERIFIED_SEED",source:candidate.source||"stale-or-unverified-bootstrap"});
+            }
+          }
+        }
+      }
+    }catch{}
+    try{
+      const response=await fetch("./libp2p-relay-seeds.json",{cache:"no-store"});
+      if(response.ok){
+        const seeds=await response.json();
+        if(seeds?.schema==="IAOGPT_LIBP2P_RELAY_SEEDS_V1"&&Array.isArray(seeds.candidates)){
+          for(const candidate of seeds.candidates.filter(validCandidate)){
+            unverifiedCandidates.push({...candidate,verificationStatus:"UNVERIFIED_SEED",source:candidate.source||"public-relay-seed"});
+          }
+        }
+      }
+    }catch{}
+    const seen=new Set();
+    const libp2p_relays=[...verifiedCandidates,...unverifiedCandidates].filter(candidate=>{
+      const key=candidate.peerId+"|"+candidate.multiaddr;
+      if(seen.has(key))return false;
+      seen.add(key);
+      return true;
+    }).slice(0,8);
+    return {...config,nostr_relays:relays,ice_servers:iceServers,libp2p_relays};
+  })();
+  return federationBootstrapPromise;
+}
 async function startFederation(identity,consentRecord){if(federation)return federation;if(federationStartPromise)return federationStartPromise;federationStartPromise=(async()=>{const bootstrap=await loadFederationBootstrap();const Transport=window.IAOGPTHostlessFederation;if(typeof Transport!=="function")throw Error("FEDERATION_TRANSPORT_UNAVAILABLE");let instance;
 instance=new Transport({
   signalingUrls:bootstrap?.signaling_urls||[],
