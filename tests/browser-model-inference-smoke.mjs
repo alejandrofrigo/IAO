@@ -76,7 +76,7 @@ try {
   }, undefined, { timeout: 900000 });
 
   const readyStatus = await page.locator("#status").innerText();
-  assert.match(readyStatus, /Modelo Qwen 2.5 ejecutándose en este dispositivo\\./, readyStatus);
+  assert.match(readyStatus, /Modelo Qwen 2.5 ejecutándose en este dispositivo\./, readyStatus);
   assert.equal(await page.locator("#send").isDisabled(), false);
   assert.ok(modelResponses.some(item => item.status === 200), "El artefacto ONNX debe descargarse desde su origen fijado.");
 
