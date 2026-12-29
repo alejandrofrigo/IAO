@@ -113,3 +113,10 @@ def test_cross_runner_evidence_binds_distinct_libp2p_peer_ids_to_app_peers():
     assert "remoteLibp2pPeerId:remoteRelayDial.status.libp2pPeerId" in e2e
     assert "libp2p_peer_ids_not_distinct" in verifier
     assert "libp2p_peer_id_binding_mismatch" in verifier
+
+
+def test_cross_runner_relay_probe_emits_live_diagnostics_and_fails_fast_on_no_reservation():
+    e2e = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
+    assert "IAOGPT_STATUS " in e2e
+    assert '"LOCAL_LIBP2P_CIRCUIT_RELAY_RESERVATION"' in e2e
+    assert '"CROSS_RUNNER_LIBP2P_CIRCUIT_RELAY_AUTHENTICATION"' in e2e
