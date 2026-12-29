@@ -49,7 +49,13 @@ try {
     libp2pRuntimeLoaded: typeof window.IAOGPT_LIBP2P_BROWSER?.createNode === "function"
   }));
   logs.push({type:"bundle-status", bundleStatus});
-  const started = await page.evaluate(async ({roomId, slot}) => {
+  const bootstrapExpiry = Date.parse(libp2pBootstrap.expiresAt);
+  if (!Number.isFinite(bootstrapExpiry) || Date.now() >= bootstrapExpiry ||
+      libp2pBootstrap.browserVerification?.result !== "PASS" ||
+      libp2pBootstrap.discoveryOnly !== true || libp2pBootstrap.enrollmentPerformed !== false) {
+    throw new Error("LIBP2P_RELAY_BOOTSTRAP_EXPIRED_OR_UNVERIFIED");
+  }
+  const started = await page.evaluate(async ({roomId, slot, libp2pCandidates}) => {
     const identity = await crypto.subtle.generateKey({name:"Ed25519"}, false, ["sign","verify"]);
     const publicBytes = new Uint8Array(await crypto.subtle.exportKey("raw", identity.publicKey));
     const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/g,"");
@@ -67,7 +73,7 @@ try {
     let artifactTransfer = null;
     const node = new window.IAOGPTHostlessFederation({
       roomId,
-      libp2pCandidates: libp2pBootstrap.candidates || [],
+      libp2pCandidates,
       onMessage: message => {
         window.__events.push({type:"message", message});
         if (artifactTransfer) artifactTransfer.handleMessage(message).catch(() => {});
@@ -97,7 +103,7 @@ try {
     });
     window.__artifactTransfer = artifactTransfer;
     return {peerId,result,artifactSha256,artifactBytes:artifactBytes.length};
-  }, {roomId:room, slot});
+  }, {roomId:room, slot, libp2pCandidates:libp2pBootstrap.candidates || []});
   const startupEvents = await page.evaluate(() => window.__events);
   logs.push({type:"started",peerId:started.peerId,result:started.result,startupEvents});
   if (started.result.globalDiscoveryActive !== true) {
@@ -257,8 +263,8 @@ try {
   const binaryTransportEvidence = await page.evaluate(() => {
     const statuses = window.__events.filter(event => event.type === "status").map(event => event.status);
     return {
-      directChunks: statuses.filter(status => status.state === "P2P_BINARY_SENT" && status.transport === "webrtc-datachannel").length,
-      relayChunks: statuses.filter(status => status.state === "P2P_BINARY_SENT" && status.transport === "libp2p-webrtc-circuit-relay").length
+      directChunks: statuses.filter(status => ["P2P_BINARY_SENT","P2P_BINARY_RECEIVED"].includes(status.state) && status.transport === "webrtc-datachannel").length,
+      relayChunks: statuses.filter(status => ["P2P_BINARY_SENT","P2P_BINARY_RECEIVED"].includes(status.state) && status.transport === "libp2p-webrtc-circuit-relay").length
     };
   });
   const p2pArtifactTransport = binaryTransportEvidence.directChunks && binaryTransportEvidence.relayChunks
