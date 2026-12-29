@@ -154,6 +154,7 @@ def test_persistent_federation_runtime_has_explicit_iroh_listener_opt_in():
     assert 'await iroh_listener.close()' in runtime
     assert 'native_endpoints + [{' in runtime
     assert 'SIGNED_DHT_RECORD_AND_GOSSIPSUB' in runtime
+    assert 'record_key = "/iao/peer/" + _node_identity(app_key)[0]' in runtime
     assert '"membership_granted": False' in runtime
     assert '"discovery_published": False' in runtime
 
