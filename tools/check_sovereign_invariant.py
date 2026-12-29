@@ -33,6 +33,9 @@ PYPROJECT = ROOT / "pyproject.toml"
 BASE_REQUIREMENTS = ROOT / "requirements.txt"
 TERMUX_REQUIREMENTS = ROOT / "requirements-termux.txt"
 CONSENSUS_GOSSIP = ROOT / "omega/federated_consensus_gossip.py"
+RELEASE_DISTRIBUTION = ROOT / "omega/release_distribution.py"
+PACKAGE_MIRROR = ROOT / "tools/iao_peer_package_mirror.py"
+RELEASE_WORKFLOW = ROOT / ".github/workflows/peer-release-distribution.yml"
 GOSSIP_BUS = ROOT / "omega/federation_gossipsub.py"
 REMOVED_CENTRAL_PATHS = (
     ".github/workflows/github-node-manifest.yml",
@@ -335,6 +338,33 @@ def main() -> int:
         for marker in ("invitation-feed.json", "invitation-feed.xml", "invitation-atom.xml"):
             if marker in html_source:
                 errors.append(f"CENTRAL_INVITATION_FEED_LINK_REINTRODUCED:{marker}")
+    if not RELEASE_DISTRIBUTION.is_file():
+        errors.append("P2P_RELEASE_DISTRIBUTION_MISSING")
+    else:
+        release_source = RELEASE_DISTRIBUTION.read_text(encoding="utf-8")
+        for marker in ("package_url", "manifest_url", "onion_url", "github.com", "https://"):
+            if marker in release_source:
+                errors.append(f"CENTRAL_RELEASE_URL_DEPENDENCY_REINTRODUCED:{marker}")
+        for marker in ("IAOGPT_PEER_PACKAGE_DISTRIBUTION_V2", "publisher_peer_id", "ReleaseGossipBus"):
+            if marker not in release_source:
+                errors.append(f"P2P_RELEASE_DISTRIBUTION_INVARIANT_MISSING:{marker}")
+    if not PACKAGE_MIRROR.is_file():
+        errors.append("LEGACY_PACKAGE_MIRROR_COMPATIBILITY_BOUNDARY_MISSING")
+    else:
+        mirror_source = PACKAGE_MIRROR.read_text(encoding="utf-8")
+        for marker in ("requests", "github.com", "release-assets.githubusercontent.com", "urlopen"):
+            if marker in mirror_source:
+                errors.append(f"CENTRAL_HTTP_PACKAGE_MIRROR_REINTRODUCED:{marker}")
+        if "CENTRAL_HTTP_PACKAGE_MIRROR_DISABLED_USE_LIBP2P_RELEASE_STREAM" not in mirror_source:
+            errors.append("CENTRAL_HTTP_PACKAGE_MIRROR_NOT_DISABLED")
+    if not RELEASE_WORKFLOW.is_file():
+        errors.append("P2P_RELEASE_CI_WORKFLOW_MISSING")
+    else:
+        workflow_source = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+        for marker in ("gh release create", "gh release upload", "actions/upload-artifact@v4", "contents: write"):
+            if marker in workflow_source:
+                errors.append(f"CENTRAL_RELEASE_PUBLISHING_REINTRODUCED:{marker}")
+
     if not CONSENSUS_GOSSIP.is_file() or not GOSSIP_BUS.is_file():
         errors.append("FEDERATED_CONSENSUS_GOSSIP_TRANSPORT_MISSING")
     else:
