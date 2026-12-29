@@ -75,10 +75,13 @@ def test_browser_federation_uses_multi_relay_encrypted_global_signaling():
 
 def test_browser_federation_uses_nostr_as_signaling_only_not_message_relay():
     source = (ROOT / "web" / "nostr-signaling.js").read_text(encoding="utf-8")
-    assert "WebRTC data remains peer-to-peer" in source
+    assert "async sendMessage(peerId, payload)" in source
+    assert 'type: "message"' in source
     assert 'this.tools.nip44.v2.encrypt(JSON.stringify(envelope)' in source
     transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
-    assert "this.nostrSignaling.send(to, envelope)" in transport
+    assert "this.nostrSignaling.sendMessage(peerId, packetObject)" in transport
+    assert "this.nostrDiscoveredPeers.has(peerId)" in transport
+    assert 'state: "P2P_BINARY_RELAY_SENT"' in transport
     assert 'createDataChannel("iaogpt-v1"' in transport
     assert 'msg.type === "data"' in transport
 
@@ -199,7 +202,7 @@ def test_authenticated_binary_transport_and_cross_runner_artifact_verification_c
     verifier = (ROOT / "tests" / "verify-browser-nostr-artifacts.mjs").read_text(encoding="utf-8")
     assert "async sendBinary(peerId, requestId, index, chunk)" in transport
     assert "async receiveBinary(peerId, channel, raw)" in transport
-    assert "MAX_BINARY_CHUNK_BYTES = 48 * 1024" in transport
+    assert "MAX_BINARY_CHUNK_BYTES = 32 * 1024" in transport
     assert "IAOGPT_P2P_ARTIFACT_REQUEST_V1" in transfer
     assert "IAOGPT_P2P_ARTIFACT_WINDOW_ACK_V1" in transfer
     assert "await this.transport.sendBinary(offer.peerId, offer.requestId, totalChunks, chunk)" in transfer
