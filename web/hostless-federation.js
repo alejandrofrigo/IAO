@@ -430,9 +430,10 @@
             publicKey: msg.publicKey, receivedFrom: peerId,
             receivedAt: Date.now(), direction: "INCOMING"
           };
-          await this.putReceived(stored);
+          stored.pinned = await this.putReceived(stored);
           this.seenMemory.add(msg.body.id);
           this.onMessage({ ...msg.body, peerId });
+          if (stored.pinned) await this.forwardSyncRecords([stored], peerId);
         }
         const ack = { id: msg.body.id, ackedAt: Date.now(), from: this.peerId };
         const ackPublicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
@@ -561,6 +562,7 @@
       const pinned = await this.verifyMembershipPayload(payload);
       await this.storeRequest(RECEIVED, "put", { ...row, pinned });
       await this.pruneReceived();
+      return pinned;
     }
 
     async deleteReceived(id) { return this.storeRequest(RECEIVED, "delete", id); }
@@ -680,9 +682,9 @@
             publicKey: record.publicKey, receivedFrom: peerId,
             receivedAt: Date.now(), direction: "REPLICATED"
           };
-          await this.putReceived(stored);
+          stored.pinned = await this.putReceived(stored);
           this.seenMemory.add(original.id);
-          newlyStored.push(stored);
+          if (stored.pinned) newlyStored.push(stored);
           this.onMessage({ ...original, peerId: original.origin, relayedBy: peerId, replicated: true });
         } catch {}
       }
