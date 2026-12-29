@@ -114,7 +114,6 @@ from omega.edge_replication import EdgeShardReplicationRegistry, run_replication
 from omega.persistent_independent_peers import PersistentIndependentPeerRegistry  # noqa: E402
 from omega.admission_refresh import build_admission_refresh_batch  # noqa: E402
 from omega.libp2p_discovery import (  # noqa: E402
-    DEFAULT_BOOTSTRAP,
     MAX_BOOTSTRAP,
     _validate_bootstrap,
     _load_or_create_identity,
@@ -122,7 +121,6 @@ from omega.libp2p_discovery import (  # noqa: E402
     persist_discovered_peers,
     load_persisted_peers,
     connect_discovered_peers,
-    is_default_bootstrap_peer,
     bootstrap_fallback_addresses,
     build_multi_transport_listen_multiaddrs,
 )
@@ -570,10 +568,7 @@ async def _run():
         )
 
     bootstrap_connected = 0
-    persisted_peers = [
-        record for record in load_persisted_peers(state_dir=p2p_state)
-        if not is_default_bootstrap_peer(record["peer_id"])
-    ]
+    persisted_peers = load_persisted_peers(state_dir=p2p_state)
     persistent_peer_registry = PersistentIndependentPeerRegistry(
         p2p_state / "independent-peers.json",
     )
@@ -650,9 +645,9 @@ async def _run():
                     break
                 except Exception:
                     continue
-        # Known non-bootstrap peers are the normal restart path. Public
-        # bootstrap nodes are contacted only on first contact or when every
-        # persisted independent peer is unreachable.
+        # Previously authenticated peers are the normal restart path.
+        # Explicit peer-invitation routes are considered only when no admitted
+        # independent peer can be reconnected; no vendor seeds are consulted.
         fallback_addresses = bootstrap_fallback_addresses(
             persistent_independent_peer_connected, _bootstrap_addresses_from_env()
         )
