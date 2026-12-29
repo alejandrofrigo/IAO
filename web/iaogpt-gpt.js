@@ -174,12 +174,33 @@ function queueFederationEvidence(event, transport) {
 const P2P_ARTIFACT_CACHE="iaogpt-p2p-artifacts-v1";
 function artifactCacheKey(sha256){return new Request(new URL("./__iao_p2p_artifacts__/"+sha256,location.href).href)}
 function instanceHasAuthenticatedPeers(){return Boolean(federation&&federation.authenticatedPeers?.size)}
+async function verifiedArtifactDigest(blob){
+  const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer()));
+  return Array.from(digest,byte=>byte.toString(16).padStart(2,"0")).join("");
+}
+async function openVerifiedArtifact(sha256){
+  if(globalThis.caches?.open){
+    try{
+      const cache=await caches.open(P2P_ARTIFACT_CACHE);
+      const response=await cache.match(artifactCacheKey(sha256));
+      if(response&&response.headers.get("x-iao-verified-sha256")===sha256)return response;
+    }catch{}
+  }
+  const record=await read("p2p-artifact:"+sha256);
+  if(!record||record.schema!=="IAOGPT_P2P_VERIFIED_ARTIFACT_V1"||record.sha256!==sha256||!(record.blob instanceof Blob))return null;
+  if(await verifiedArtifactDigest(record.blob)!==sha256)return null;
+  return new Response(record.blob,{status:200,headers:{
+    "content-type":record.contentType||"application/octet-stream",
+    "content-length":String(record.blob.size),
+    "x-iao-verified-sha256":sha256
+  }});
+}
 async function cacheVerifiedArtifact(response,sha256,library){
   window.__IAOGPT_MODEL_ARTIFACT_VERIFICATION__={status:"VERIFYING",sha256};
   const verified=library.verifyModelResponse(response,sha256,actual=>{
     window.__IAOGPT_MODEL_ARTIFACT_VERIFICATION__={status:"VERIFIED",sha256:actual};
   });
-  if(!globalThis.caches?.open||!verified.body?.tee){
+  if(!verified.body?.tee){
     window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"UNAVAILABLE",sha256,reason:"CACHE_STORAGE_OR_STREAM_TEE_UNAVAILABLE"};
     return verified;
   }
@@ -190,15 +211,29 @@ async function cacheVerifiedArtifact(response,sha256,library){
   cacheHeaders.set("x-iao-verified-sha256",sha256);
   window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"PENDING",sha256};
   (async()=>{
-    // Materialize the verified tee branch before Cache.put. Chromium's Cache
-    // implementation can leave a streaming tee body pending indefinitely.
+    // Consume the verified branch once, then persist locally. CacheStorage is
+    // attempted first; IndexedDB is the browser-native fallback for engines
+    // that reject Cache.put with an internal storage error.
     const cacheBlob=await new Response(cacheBody).blob();
-    const cached=new Response(cacheBlob,{status:verified.status,statusText:verified.statusText,headers:cacheHeaders});
-    const cache=await caches.open(P2P_ARTIFACT_CACHE);
-    await cache.put(artifactCacheKey(sha256),cached);
-    const stored=await cache.match(artifactCacheKey(sha256));
-    if(!stored||stored.headers.get("x-iao-verified-sha256")!==sha256)throw new Error("P2P_ARTIFACT_CACHE_READBACK_VERIFICATION_FAILED");
-    window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"READY",sha256,bytes:cacheBlob.size};
+    if(await verifiedArtifactDigest(cacheBlob)!==sha256)throw new Error("P2P_ARTIFACT_CACHE_BLOB_SHA256_MISMATCH");
+    let storage="indexeddb",cacheError=null;
+    if(globalThis.caches?.open){
+      try{
+        const cached=new Response(cacheBlob,{status:verified.status,statusText:verified.statusText,headers:cacheHeaders});
+        const cache=await caches.open(P2P_ARTIFACT_CACHE);
+        await cache.put(artifactCacheKey(sha256),cached);
+        const stored=await cache.match(artifactCacheKey(sha256));
+        if(!stored||stored.headers.get("x-iao-verified-sha256")!==sha256)throw new Error("P2P_ARTIFACT_CACHE_READBACK_VERIFICATION_FAILED");
+        storage="cache-storage";
+      }catch(error){cacheError=error?.name+":"+(error?.message||String(error))}
+    }
+    if(storage==="indexeddb"){
+      const record={schema:"IAOGPT_P2P_VERIFIED_ARTIFACT_V1",sha256,blob:cacheBlob,contentType:cacheHeaders.get("content-type")||"application/octet-stream",storedAt:Date.now()};
+      await write("p2p-artifact:"+sha256,record);
+      const stored=await read("p2p-artifact:"+sha256);
+      if(!stored||stored.sha256!==sha256||await verifiedArtifactDigest(stored.blob)!==sha256)throw new Error("P2P_ARTIFACT_INDEXEDDB_READBACK_VERIFICATION_FAILED");
+    }
+    window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"READY",sha256,bytes:cacheBlob.size,storage,cacheError};
     if(federationStatus)federationStatus.textContent="Federación: artefacto local verificado y disponible para distribución P2P.";
   })().catch(error=>{
     window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"FAILED",sha256,reason:error?.name+":"+(error?.message||String(error))};
@@ -245,14 +280,11 @@ if(typeof window.IAOGPTP2PArtifactTransfer==="function"&&globalThis.caches?.open
     transport:instance,
     canServe:async(sha256,_peerId,maxBytes)=>{
       if(!modelManifest?.artifacts?.some(item=>item.sha256===sha256))return false;
-      const cache=await caches.open(P2P_ARTIFACT_CACHE),response=await cache.match(artifactCacheKey(sha256));
+      const response=await openVerifiedArtifact(sha256);
       return Boolean(response&&response.headers.get("x-iao-verified-sha256")===sha256&&
         (!Number(response.headers.get("content-length"))||Number(response.headers.get("content-length"))<=maxBytes));
     },
-    openArtifact:async sha256=>{
-      const cache=await caches.open(P2P_ARTIFACT_CACHE);
-      return await cache.match(artifactCacheKey(sha256))||null;
-    },
+    openArtifact:async sha256=>await openVerifiedArtifact(sha256),
     onStatus:event=>queueFederationEvidence(event,instance)
   });
 }
