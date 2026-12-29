@@ -17,7 +17,7 @@ A worldwide mesh cannot be guaranteed by software alone: nodes can be offline, f
 | Browser connectivity | libp2p WebRTC Direct / WebRTC, WebTransport | Advertised-address families are recognized; not enabled in the stable Python runtime profile |
 | NAT reachability | AutoNAT, hole punching, Circuit Relay v2 | Design target; must be implemented and tested end-to-end before claimed available |
 | Secure channel | libp2p Noise; QUIC's TLS 1.3 transport security | Noise configured on the application host; QUIC uses its libp2p transport security |
-| Application identity | Ed25519 signed peer identity and bilateral admission | Implemented |
+| Application identity | Ed25519 signed peer identity and bilateral admission; browser/native use the canonical libp2p PeerID encoding | Implemented with shared deterministic test vector |
 | Capability negotiation | Signed protocol manifest, compatibility preflight, least-privilege capability grants | Implemented; arbitrary peer code is never downloaded or executed |
 | Event dissemination | libp2p GossipSub with peer scoring, signed records, bounded topics | Candidate for the next protocol integration; existing application gossip is not evidence that GossipSub is active |
 | Content addressing | CID, multihash, IPLD and CAR | Target for portable content manifests and verifiable shard identifiers; not a claim that Bitswap is currently active |
