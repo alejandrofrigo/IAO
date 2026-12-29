@@ -169,3 +169,14 @@ def test_public_minip2p_relay_seed_is_probed_before_promotion():
     probe = (ROOT / "tests" / "browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
     assert '"/libp2p-relay-seeds.json"' in probe
     assert "uniqueCandidates" in probe
+
+
+def test_existing_pr_workflow_runs_live_public_relay_candidate_probe():
+    workflow = (ROOT / ".github" / "workflows" / "browser-federation-e2e.yml").read_text(encoding="utf-8")
+    probe = (ROOT / "tests" / "browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
+    refresh = (ROOT / "tools" / "refresh_libp2p_bootstrap.py").read_text(encoding="utf-8")
+    assert "relay-candidate-probe:" in workflow
+    assert "node tests/browser-libp2p-webtransport-e2e.mjs" in workflow
+    assert "web/libp2p-relay-seeds.json" in workflow
+    assert "uniqueCandidates" in probe
+    assert '"verificationStatus": "VERIFIED"' in refresh
