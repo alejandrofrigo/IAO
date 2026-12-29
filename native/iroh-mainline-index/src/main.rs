@@ -1,7 +1,7 @@
 //! Self-operated Mainline UDP address-index service for IAOGPT.
- //!
- //! This service is a replaceable rendezvous component, not an identity or
- //! membership authority. Endpoint records are signed by their publishers.
+//!
+//! This service is a replaceable rendezvous component, not an identity or
+//! membership authority. Endpoint records are signed by their publishers.
 use std::{env, error::Error};
 
 use n0_mainline::Dht;
