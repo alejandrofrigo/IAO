@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - feat/browser-federation-e2e-recovery
+      - feat/browser-dht-bootstrap-discovery-20261229
   pull_request:
     paths:
       - "web/hostless-federation.js"
