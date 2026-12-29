@@ -7,6 +7,7 @@ on:
       - "web/nostr-tools-entry.mjs"
       - "web/iao-sw.js"
       - "web/hostless-federation.js"
+      - "web/p2p-artifact-transfer.js"
       - "omega/federation_protocols/nostr_bridge.py"
       - "tests/browser-nostr-signaling-e2e.mjs"
       - "tests/verify-browser-nostr-artifacts.mjs"
@@ -52,7 +53,7 @@ jobs:
       - name: Install Chromium on Windows
         if: runner.os == 'Windows'
         run: npx playwright install chromium
-      - name: Discover, authenticate and exchange signed messages with the other runner
+      - name: Discover, authenticate, replicate membership and transfer a P2P artifact
         run: node tests/browser-nostr-signaling-e2e.mjs
       - name: Preserve independent peer evidence
         if: always()
