@@ -219,7 +219,7 @@ jobs:
                   "circuitRelayTransport",
                   "webRTC",
                   "dcutr",
-                  'listen: ["/p2p-circuit"]',
+                  'listen: ["/p2p-circuit", "/webrtc"]',
               ),
               "web/libp2p-browser-probe.js": (
                   "relayFallbackAvailable",
