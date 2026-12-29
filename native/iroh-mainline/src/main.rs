@@ -11,7 +11,10 @@ use std::{
     time::Duration,
 };
 
-use iroh::{Endpoint, SecretKey, endpoint::{RelayMode, presets}};
+use iroh::{
+    Endpoint, SecretKey,
+    endpoint::{RelayMode, presets},
+};
 use iroh_mainline_endpoint_discovery::{
     AddrIndex, Hash, Publisher, Resolver, infohash_from_blake3,
 };
