@@ -213,9 +213,9 @@ def test_mobile_new_chat_signs_limited_basic_consent_and_later_sends_do_not_resi
           });
           db.close();
           const publicBytes = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
-          const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', publicBytes));
+          const peerId = window.IAOGPTHostlessFederation.peerIdFromPublicKey(publicBytes);
           const b64 = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-          return { peerId: b64(digest), publicKeyB64: b64(publicBytes) };
+          return { peerId, publicKeyB64: b64(publicBytes) };
         }""")
         assert transport_identity["peerId"] == identity["peerId"], transport_identity
         assert transport_identity["publicKeyB64"] == identity["publicKeyB64"], transport_identity
