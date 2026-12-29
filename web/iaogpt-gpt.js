@@ -313,29 +313,27 @@ async function loadModel(){
   if(typeof library.verifyModelResponse!=="function")throw new Error("MODEL_ARTIFACT_STREAMING_VERIFIER_UNAVAILABLE");
   const nativeFetch=env.fetch||window.fetch.bind(window);
   env.fetch=async(input,init)=>{
-    const response=await nativeFetch(input,init);
     let requestedPath="";
     try{
       const requestedUrl=typeof input==="string"||input instanceof URL?input:input.url;
       requestedPath=new URL(requestedUrl,location.href).pathname;
     }catch{}
-    if(requestedPath.endsWith("/onnx/model_quantized.onnx")){
-      if(artifactTransfer&&instanceHasAuthenticatedPeers()){
-        try{
-          status.textContent="Buscando el modelo verificado entre peers federados…";
-          const peerResponse=await artifactTransfer.requestArtifact({sha256:artifact.sha256,maxBytes:512*1024*1024,offerTimeoutMs:3500});
-          if(peerResponse){
-            status.textContent="Modelo recibido por P2P; verificando SHA-256…";
-            return await cacheVerifiedArtifact(peerResponse,artifact.sha256,library);
-          }
-        }catch(error){
-          federationStatus.textContent="Federación: descarga P2P no disponible ("+(error?.message||String(error))+"); se usará el origen fijado.";
+    if(requestedPath.endsWith("/onnx/model_quantized.onnx")&&artifactTransfer&&instanceHasAuthenticatedPeers()){
+      try{
+        status.textContent="Buscando el modelo verificado entre peers federados…";
+        const peerResponse=await artifactTransfer.requestArtifact({sha256:artifact.sha256,maxBytes:512*1024*1024,offerTimeoutMs:3500});
+        if(peerResponse){
+          status.textContent="Modelo recibido por P2P; verificando SHA-256…";
+          return await cacheVerifiedArtifact(peerResponse,artifact.sha256,library);
         }
+      }catch(error){
+        federationStatus.textContent="Federación: descarga P2P no disponible ("+(error?.message||String(error))+"); se usará el origen fijado.";
       }
-      if(response.ok){
-        status.textContent="Verificando SHA-256 del modelo mientras se descarga…";
-        return await cacheVerifiedArtifact(response,artifact.sha256,library);
-      }
+    }
+    const response=await nativeFetch(input,init);
+    if(response.ok&&requestedPath.endsWith("/onnx/model_quantized.onnx")){
+      status.textContent="Verificando SHA-256 del modelo mientras se descarga…";
+      return await cacheVerifiedArtifact(response,artifact.sha256,library);
     }
     return response;
   };
