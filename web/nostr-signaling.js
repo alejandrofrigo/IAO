@@ -1,6 +1,7 @@
-/* Multi-relay, ephemeral Nostr signaling for browser WebRTC.
- * Relays carry encrypted SDP/ICE only; they never authenticate IAOGPT peers,
- * grant membership, or carry application chat messages.
+/* Multi-relay, ephemeral Nostr discovery and signaling for browser WebRTC.
+ * Relays carry signed presence, encrypted signaling, and a limited encrypted
+ * hello control message only. Application data and binary artifacts use direct
+ * authenticated WebRTC DataChannels; relays never grant membership.
  */
 (() => {
   "use strict";
@@ -282,7 +283,7 @@
       }
       if (envelope?.type !== "message" || envelope.room !== this.room ||
           envelope.from !== remote.peerId || envelope.to !== this.peerId ||
-          !Object.prototype.hasOwnProperty.call(envelope, "payload")) {
+          envelope.payload?.type !== "hello") {
         this.onStatus({ state: "NOSTR_MESSAGE_DROPPED", reason: "decrypted_envelope_invalid", eventId: event.id });
         return;
       }
@@ -347,6 +348,7 @@
     }
 
     async sendMessage(peerId, payload) {
+      if (payload?.type !== "hello") throw new Error("NOSTR_APPLICATION_PAYLOAD_FORBIDDEN");
       const peer = this.peersById.get(peerId);
       if (this.closed || !peer || peer.expiresAt <= Date.now()) return { acceptedRelays: 0, relayCount: this.relays.length };
       const conversationKey = this.tools.nip44.v2.utils.getConversationKey(this.secretKey, peer.nostrPubkey);
