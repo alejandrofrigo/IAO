@@ -32,6 +32,8 @@
       this.nostrRelays = Array.isArray(nostrRelays) && nostrRelays.length ? [...new Set(nostrRelays)].slice(0, 8) : null;
       this.enableNostrDiscovery = enableNostrDiscovery === true;
       this.nostrSignaling = null;
+      this.nostrDiscoveredPeers = new Set();
+      this.nostrHelloSent = new Set();
       this.onMessage = onMessage;
       this.onBinaryMessage = onBinaryMessage;
       this.onStatus = onStatus;
@@ -69,8 +71,15 @@
           const nostrOptions = {
             room: this.room,
             onPeer: peer => {
+              this.nostrDiscoveredPeers.add(peer.peerId);
               const shouldDial = this.autoDiscover && this.peerId < peer.peerId && !this.peers.has(peer.peerId);
               this.onStatus({ state: "PEER_DISCOVERED", peerId: peer.peerId, source: "nostr-multi-relay", shouldDial });
+              if (!this.nostrHelloSent.has(peer.peerId)) {
+                this.nostrHelloSent.add(peer.peerId);
+                this.sendNostrHello(peer.peerId).catch(error =>
+                  this.onStatus({ state: "NOSTR_HANDSHAKE_SEND_FAILED", peerId: peer.peerId, reason: error?.message || String(error) })
+                );
+              }
               if (shouldDial) {
                 this.onStatus({ state: "PEER_DIALING", peerId: peer.peerId, strategy: "binary-peer-id-order" });
                 this.connectPeer(peer.peerId).catch(error =>
@@ -80,6 +89,9 @@
             },
             onSignal: envelope => this.onSignal(JSON.stringify(envelope)).catch(error =>
               this.onStatus({ state: "NOSTR_SIGNAL_REJECTED", reason: error?.message || String(error) })
+            ),
+            onMessage: message => this.receiveNostrMessage(message.peerId, message.payload).catch(error =>
+              this.onStatus({ state: "NOSTR_MESSAGE_REJECTED", peerId: message.peerId, reason: error?.message || String(error) })
             ),
             onStatus: event => this.onStatus(event)
           };
@@ -388,6 +400,63 @@
       if (!pc || pc.signalingState !== "have-local-offer") throw new Error("OFFLINE_OFFER_NOT_PENDING");
       await pc.setRemoteDescription(answer.description);
       return { peerId, state: "OFFLINE_ANSWER_APPLIED" };
+    }
+
+    async createSignedHello(peerId) {
+      const existing = this.localHandshakes.get(peerId);
+      if (existing && Date.now() - existing.body.issuedAt < 60000) return existing;
+      const challenge = crypto.randomUUID();
+      const body = { protocol: "iaogpt-federation-v1", peerId: this.peerId, challenge, issuedAt: Date.now() };
+      const signature = await crypto.subtle.sign("Ed25519", this.identity.privateKey, encoder.encode(canonical(body)));
+      const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
+      const signedHello = { body, publicKey, signature: bytesToB64(signature) };
+      this.localHandshakes.set(peerId, signedHello);
+      return signedHello;
+    }
+
+    async sendNostrHello(peerId) {
+      if (!this.nostrSignaling?.hasPeer(peerId)) return false;
+      const signedHello = await this.createSignedHello(peerId);
+      const result = await this.nostrSignaling.sendMessage(peerId, { type: "hello", ...signedHello, consent: this.consentRecord });
+      if (!result?.acceptedRelays) throw new Error("NOSTR_HANDSHAKE_NOT_ACCEPTED");
+      this.onStatus({ state: "NOSTR_HANDSHAKE_PUBLISHED", peerId, acceptedRelays: result.acceptedRelays });
+      return true;
+    }
+
+    async receiveNostrMessage(peerId, payload) {
+      if (!this.nostrDiscoveredPeers.has(peerId) || !payload || typeof payload !== "object") return;
+      if (payload.type === "binary_chunk") {
+        if (!this.authenticatedPeers.has(peerId) ||
+            !/^[0-9a-f]{32}$/.test(payload.requestId || "") ||
+            !Number.isSafeInteger(payload.index) || payload.index < 0 || payload.index > 0xffffffff ||
+            typeof payload.chunk !== "string" || payload.chunk.length > 64 * 1024) return;
+        const chunk = b64ToBytes(payload.chunk);
+        if (!chunk.length || chunk.length > MAX_BINARY_CHUNK_BYTES) return;
+        this.onBinaryMessage({ peerId, requestId: payload.requestId, index: payload.index, chunk });
+        return;
+      }
+      if (payload.type !== "hello" && !this.authenticatedPeers.has(peerId)) return;
+      await this.receive(peerId, null, JSON.stringify(payload));
+    }
+
+    async sendPeerPacket(peerId, channel, packet) {
+      if (channel && channel.readyState === "open") {
+        channel.send(JSON.stringify(packet));
+        return true;
+      }
+      if (this.authenticatedPeers.has(peerId) && this.nostrDiscoveredPeers.has(peerId) && this.nostrSignaling?.hasPeer(peerId)) {
+        const result = await this.nostrSignaling.sendMessage(peerId, packet);
+        if (result?.acceptedRelays > 0) return true;
+      }
+      throw new Error("PEER_TRANSPORT_UNAVAILABLE");
+    }
+
+    async retransmitNostr(peerId) {
+      if (!this.nostrDiscoveredPeers.has(peerId) || !this.authenticatedPeers.has(peerId)) return;
+      const rows = await this.allOutbox();
+      for (const row of rows) {
+        await this.sendPeerPacket(peerId, null, { type: "data", body: row.body, signature: row.signature, publicKey: row.publicKey });
+      }
     }
 
     bindChannel(peerId, channel) {
