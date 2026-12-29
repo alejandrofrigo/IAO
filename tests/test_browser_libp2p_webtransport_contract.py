@@ -179,6 +179,9 @@ def test_public_minip2p_relay_seed_is_probed_before_promotion():
     seeds = json.loads((ROOT / "web" / "libp2p-relay-seeds.json").read_text(encoding="utf-8"))
     assert seeds["schema"] == "IAOGPT_LIBP2P_RELAY_SEEDS_V1"
     assert any(candidate["peerId"] == "12D3KooWNAHhp6rp11SvCDA84zua3hhEYTLNjgKmEDmt1BddtLdf" for candidate in seeds["candidates"])
+    app = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    assert "candidate.expiresAt" in app
+    assert "candidate.sourceReportSha256" in app
     probe = (ROOT / "tests" / "browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
     assert '"/libp2p-relay-seeds.json"' in probe
     assert "uniqueCandidates" in probe
