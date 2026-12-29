@@ -4,7 +4,7 @@
 //! membership authority. Endpoint records are signed by their publishers.
 use std::{env, error::Error};
 
-use n0_mainline::Dht;
+use n0_mainline::{Dht, Mode};
 use serde::Serialize;
 use udp_addr_index::Server;
 
@@ -45,7 +45,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     // Server mode is intentional: this process must be independently
     // reachable on its advertised public UDP port and run persistently.
-    let dht = Dht::builder().server_mode().port(port).build()?;
+    let dht = Dht::builder().mode(Mode::Server).port(port).build()?;
     let index = Server::default();
     let _service = index
         .attach_with_rendezvous(dht, Some(RENDEZVOUS_HASH))
