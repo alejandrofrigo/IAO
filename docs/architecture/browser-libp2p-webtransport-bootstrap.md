@@ -16,7 +16,7 @@ The browser bundle pins a compatible js-libp2p stack:
 - `@libp2p/dcutr@3.0.37`
 - Noise, Yamux and Identify
 
-The node listens on both `/p2p-circuit` and `/webrtc`. The latter is required for browser-to-browser WebRTC over a Circuit Relay v2 path. The node enables DCUtR so compatible peers can attempt to upgrade a relayed connection to a direct path when their transports and NATs permit it. A successful upgrade is optional; the relayed path remains available while its reservation is valid.
+The browser node listens on `/p2p-circuit` and enables the WebRTC transport. After a live Circuit Relay v2 reservation, libp2p must expose a full `/p2p-circuit/webrtc/p2p/<peer-id>` address. IAOGPT advertises and dials that actual address; it does not synthesize a WebRTC route from a generic circuit address. DCUtR is enabled so compatible peers can attempt to upgrade a relayed connection to a direct path when their transports and NATs permit it. The relayed path remains available while its reservation is valid.
 
 ## Relay qualification
 
@@ -25,7 +25,7 @@ A relay candidate is promoted only after a live Chromium probe verifies:
 1. the remote PeerID equals the PeerID in its multiaddr;
 2. the remote supports Circuit Relay v2;
 3. the browser obtains its own relay reservation;
-4. the local browser WebRTC listener is actually available;
+4. libp2p exposes the actual browser WebRTC circuit multiaddr;
 5. the resulting summary is fresh, timestamped and SHA-256 bound.
 
 A relay reservation alone is not proof of two-peer connectivity. The cross-runner test separately dials the second browser through `/p2p-circuit/webrtc/p2p/<peer-id>`, authenticates both application identities and transfers a signed artifact through the libp2p stream.
@@ -36,7 +36,7 @@ Discovery, relay reachability and transport authentication do not grant federati
 
 ## Relay candidates
 
-The public minip2p Circuit Relay v2 endpoint is used as a best-effort probe seed, not as a sole dependency or guaranteed production service. Additional candidates are discovered from public libp2p routing. The browser may attempt static or stale seed addresses only as untrusted dial candidates; it verifies the remote PeerID and obtains a fresh Circuit Relay v2 reservation before announcing or using a relay. The manifest expires after 24 hours and is refreshed from fresh evidence; no third-party device is enrolled or used as a relay without explicit consent.
+The public minip2p Circuit Relay v2 endpoint is used as a best-effort probe seed, not as a sole dependency or guaranteed production service. Additional candidates are discovered from public libp2p routing. The browser may attempt static or stale seed addresses only as untrusted dial candidates; it verifies the remote PeerID and obtains a fresh Circuit Relay v2 reservation with an actual WebRTC circuit address before announcing or using a relay. The manifest expires after 24 hours and is refreshed from fresh evidence; no third-party device is enrolled or used as a relay without explicit consent.
 
 ## References
 
