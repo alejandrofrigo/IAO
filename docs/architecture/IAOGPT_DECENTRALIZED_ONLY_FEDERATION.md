@@ -9,7 +9,7 @@ Only cryptographically authenticated peers participating through open P2P protoc
 ## Required decentralized mechanisms
 
 - **Identity and consent:** persistent self-certifying Ed25519 identities, authenticated transport binding, challenge freshness, bilateral signed admission, scoped capability leases, local revocation.
-- **Discovery:** Kademlia DHT, peer exchange and signed GossipSub announcements. Discovery is candidate information only; no listing creates membership.
+- **Discovery:** Kademlia DHT, peer exchange and signed GossipSub announcements in the native Rust edge Swarm and Python federation runtime. Discovery is candidate information only; no listing creates membership. GitHub, HTTPS and onion HTTP directory feeds are disabled and are not federation paths.
 - **Adaptive topology:** DANTE-inspired local reconnection and load-aware overlay adaptation, constrained for strict decentralization. The original DANTE research permits star-like topologies under low load; IAOGPT MUST NOT adopt a star/single-hub configuration. Enforce bounded peer degree, multiple disjoint routes, no indispensable articulation peer, and local rebalancing after churn. Degree or routing prominence never grants authority.
 - **Transport:** libp2p TCP/QUIC/WebSocket/WebRTC where supported, direct NAT traversal and optional peer-operated Circuit Relay v2. A relay forwards traffic but has no membership or content authority.
 - **Storage:** content-addressed manifests, encrypted shards, peer-to-peer block exchange, erasure coding and signed durable receipts. Vault-style gossip and publicly verifiable selection may guide repair.
@@ -21,20 +21,23 @@ Only cryptographically authenticated peers participating through open P2P protoc
 ## Permanent fail-closed rules
 
 1. If native P2P is unavailable, the federation reports degraded/offline and preserves local state; it MUST NOT switch to a central registry, hosted API, cloud worker, or vendor endpoint.
-2. A bootstrap peer or relay is replaceable connectivity infrastructure, never a root of trust.
+2. Bootstrap peers and relays are replaceable connectivity participants, never roots of trust or membership authorities.
 3. No peer may become a single indispensable hub, articulation point, scheduler, or supernode; enforce bounded degree and redundant independent routes.
-4. A bootstrap peer or relay is replaceable connectivity infrastructure, never a root of trust.
-3. An HTTP endpoint responding successfully is not a peer identity, federation membership, bilateral consent, or a replica receipt.
-4. A distinct key, process, container, browser tab, or virtual machine does not by itself establish an independent operator or failure domain.
-5. CI, GitHub Actions, Pages, artifacts and source repositories are development/distribution/evidence conveniences only; they are not runtime peers.
-6. Any new central dependency in the sovereign path is a release-blocking regression and must be rejected or isolated.
+4. GitHub, arbitrary HTTPS and onion HTTP directories are not discovery sources. Peer candidates arrive through DHT, signed GossipSub and direct peer exchange only.
+5. An HTTP endpoint responding successfully is not a peer identity, federation membership, bilateral consent, or a replica receipt.
+6. A distinct key, process, container, browser tab, or virtual machine does not by itself establish an independent operator or failure domain.
+7. CI, GitHub Actions, Pages, artifacts and source repositories are development/distribution/evidence conveniences only; they are not runtime peers.
+8. Any new central dependency in the sovereign path is a release-blocking regression and must be rejected or isolated.
 
 ## Legacy isolation register
 
 | Component | Existing behavior / risk | Required treatment |
 |---|---|---|
 | `omega/federation_discovery_engine.py` | GitHub raw/API-backed node directory; probes arbitrary public API URLs | Exclude from membership discovery; replace with DHT and signed peer exchange |
-| `omega/federation_registry_api.py` | HTTP endpoint registration persisted via GitHub-backed engine | Exclude from sovereign runtime; retire after caller analysis |
+| `omega/federation_registry_api.py` | HTTP endpoint registration persisted via GitHub-backed engine | Excluded from sovereign runtime; retain only a fail-closed compatibility facade |
+| `omega/federation_evidence_feed.py` | GitHub raw-content candidate feed | Permanently disabled; P2P-only compatibility facade |
+| `omega/onion_discovery.py` | Legacy HTTP(S) onion directory fetcher | HTTP fetching removed; local onion addresses and signed GossipSub records only |
+| `web/federation/tor-directory.json` | Static hosted peer-directory endpoint | Removed; no hosted directory endpoint in federation |
 | `omega/central_coordinator.py` (disabled legacy entrypoint; no coordinator or control plane) | Local process observer/coordinator | Never grant global federation authority or mandatory runtime role |
 | `omega/federation_candidate_registry.py` | In-memory candidate registry | Cache/test utility only; not membership truth |
 | `omega/federation_participant_registry.py` | In-memory participant registry | Cache/test utility only; not membership truth |
@@ -55,5 +58,7 @@ Full decentralized operation is accredited only when independently controlled pe
 - libp2p Circuit Relay v2: https://libp2p.io/docs/circuit-relay
 
 ## Status
+
+The native Rust edge Swarm now includes signed GossipSub peer announcements with origin binding, TTL and address validation. The Python federation runtime uses its peer-signed GossipSub and DHT exchange. GitHub candidate feeds and external onion HTTP directory fetches have been disabled in the runtime and compatibility modules. These are implementation changes, not proof of a live independent global mesh.
 
 This contract sets the permanent architecture and isolation rules. It does not claim that every legacy module has already been removed or that the live public mesh has already passed independent accreditation.
