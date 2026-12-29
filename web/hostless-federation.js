@@ -14,7 +14,28 @@
   const bytesToB64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
   const b64ToBytes = value => { const normalized = value.replace(/-/g,"+").replace(/_/g,"/"); return Uint8Array.from(atob(normalized + "=".repeat((4-normalized.length%4)%4)), c => c.charCodeAt(0)); };
   const canonical = value => JSON.stringify(value);
-  const digest = async bytes => bytesToB64(await crypto.subtle.digest("SHA-256", bytes));
+
+  const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  function libp2pPeerIdFromPublicKey(value) {
+    const publicKey = new Uint8Array(value);
+    if (publicKey.length !== 32) throw new Error("ED25519_PUBLIC_KEY_LENGTH_INVALID");
+    // libp2p Ed25519 public-key protobuf: 08 01 12 20 || raw public key.
+    // Its 38-byte identity multihash is 00 24 || protobuf, encoded base58btc.
+    const bytes = new Uint8Array(38);
+    bytes.set([0x00, 0x24, 0x08, 0x01, 0x12, 0x20]);
+    bytes.set(publicKey, 6);
+    let number = 0n;
+    for (const byte of bytes) number = (number << 8n) | BigInt(byte);
+    let encoded = "";
+    while (number > 0n) {
+      const remainder = Number(number % 58n);
+      encoded = BASE58[remainder] + encoded;
+      number /= 58n;
+    }
+    let leadingZeroes = 0;
+    while (leadingZeroes < bytes.length && bytes[leadingZeroes] === 0) leadingZeroes++;
+    return "1".repeat(leadingZeroes) + encoded;
+  }
 
   class HostlessFederation {
     constructor({ signalingUrls = [], roomId, iceServers = [], onMessage = () => {}, onStatus = () => {}, consentRecord = null }) {
@@ -47,7 +68,7 @@
       this.db = await this.openDb();
       this.identity = await this.loadIdentity(providedIdentity);
       const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
-      this.peerId = await digest(b64ToBytes(publicKey));
+      this.peerId = libp2pPeerIdFromPublicKey(b64ToBytes(publicKey));
       this.consentRecord = providedConsentRecord || this.consentRecord;
       if (!await this.verifyConsentRecord(this.consentRecord, this.peerId, publicKey)) throw new Error("LOCAL_FEDERATION_CONSENT_INVALID");
       const relayResults = await Promise.allSettled(this.urls.map(url => this.connectRelay(url)));
@@ -267,7 +288,7 @@
 
     async validatePeerCard(card) {
       if (!card || card.protocol !== "iaogpt-federation-v1" || typeof card.peerId !== "string" || typeof card.publicKey !== "string") throw new Error("INVALID_PEER_CARD");
-      if (await digest(b64ToBytes(card.publicKey)) !== card.peerId || card.peerId === this.peerId) throw new Error("PEER_CARD_IDENTITY_MISMATCH");
+      if (libp2pPeerIdFromPublicKey(b64ToBytes(card.publicKey)) !== card.peerId || card.peerId === this.peerId) throw new Error("PEER_CARD_IDENTITY_MISMATCH");
       return card.peerId;
     }
 
@@ -332,7 +353,7 @@
       const msg = JSON.parse(raw);
       if (msg.type === "hello") {
         const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
-        const derivedId = await digest(b64ToBytes(msg.publicKey));
+        const derivedId = libp2pPeerIdFromPublicKey(b64ToBytes(msg.publicKey));
         if (derivedId !== peerId || msg.body.peerId !== peerId ||
             msg.body.protocol !== "iaogpt-federation-v1" ||
             typeof msg.body.challenge !== "string" || msg.body.challenge.length < 16 ||
@@ -356,7 +377,7 @@
         if (!msg.body || typeof msg.body.id !== "string" || typeof msg.body.payload !== "string" ||
             msg.body.origin !== peerId || !msg.signature || !msg.publicKey) return;
         const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
-        if (await digest(b64ToBytes(msg.publicKey)) !== peerId ||
+        if (libp2pPeerIdFromPublicKey(b64ToBytes(msg.publicKey)) !== peerId ||
             !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
         const claimed = await this.claimSeen(msg.body.id, peerId);
         if (claimed) {
@@ -370,7 +391,7 @@
                  msg.body.from === peerId && msg.publicKey && msg.signature) {
         if (!this.authenticatedPeers.has(peerId)) throw new Error("PEER_HANDSHAKE_REQUIRED");
         const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
-        if (await digest(b64ToBytes(msg.publicKey)) !== peerId ||
+        if (libp2pPeerIdFromPublicKey(b64ToBytes(msg.publicKey)) !== peerId ||
             !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
         await this.deleteOutbox(msg.body.id);
       }
@@ -445,5 +466,6 @@
     }
   }
 
+  HostlessFederation.peerIdFromPublicKey = libp2pPeerIdFromPublicKey;
   window.IAOGPTHostlessFederation = HostlessFederation;
 })();
