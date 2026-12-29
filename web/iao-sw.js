@@ -1,6 +1,6 @@
 "use strict";
 const CACHE_PREFIX = "iaogpt-chat-shell-";
-const CACHE = CACHE_PREFIX + "v13";
+const CACHE = CACHE_PREFIX + "v14";
 const SHELL = [
   "./iaogpt-gpt.html",
   "./iaogpt-gpt.js",
@@ -8,10 +8,12 @@ const SHELL = [
   "./iao-transformers.bundle.js",
   "./onnxruntime/manifest.json",
   "./hostless-federation.js",
+  "./libp2p-browser.bundle.js",
   "./nostr-signaling.js",
   "./p2p-artifact-transfer.js",
   "./nostr-tools.bundle.js",
   "./federation-bootstrap.json",
+  "./libp2p-browser-bootstrap.json",
   "./manifest.webmanifest"
 ];
 
