@@ -92,6 +92,8 @@ def test_iroh_two_endpoints_exchange_signed_identity_without_auto_membership(tmp
         ticket = await listener.start()
         try:
             assert listener.peer_id
+            assert listener.endpoint_id
+            assert listener.peer_id != listener.endpoint_id
             assert ticket.startswith("endpoint")
             adapter = IrohPeerTransportAdapter(
                 local_peer_id="client-placeholder",
@@ -137,5 +139,7 @@ def test_persistent_federation_runtime_has_explicit_iroh_listener_opt_in():
     assert 'iroh_ticket = await iroh_listener.start()' in runtime
     assert '"iroh_listener": iroh_listener_status' in runtime
     assert 'await iroh_listener.close()' in runtime
+    assert 'native_endpoints + [{' in runtime
+    assert 'SIGNED_DHT_RECORD_AND_GOSSIPSUB' in runtime
     assert '"membership_granted": False' in runtime
     assert '"discovery_published": False' in runtime
