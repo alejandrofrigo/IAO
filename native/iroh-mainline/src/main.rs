@@ -507,6 +507,7 @@ mod tests {
         .await??;
         assert_eq!(replicated_entry.content_hash(), expected_hash);
         assert_eq!(replicated_bytes.as_ref(), payload);
+        replica.leave().await?;
 
         let namespace = replica.id();
         let TestNode {
@@ -539,6 +540,7 @@ mod tests {
         assert_eq!(persisted_entry.content_hash(), expected_hash);
         let persisted_bytes = restarted.blobs.get_bytes(expected_hash).await?;
         assert_eq!(persisted_bytes.as_ref(), payload);
+        reopened.leave().await?;
 
         let TestNode {
             endpoint: restarted_endpoint,
