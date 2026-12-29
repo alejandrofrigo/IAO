@@ -169,3 +169,13 @@ def test_membership_ledger_verifies_consent_at_issuance_not_current_wall_clock()
     assert "body.expiresAt <= atTime" in source
     assert "this.verifyHistoricalConsentRecord(body.localConsent" in source
     assert "this.verifyHistoricalConsentRecord(body.remoteConsent" in source
+
+def test_public_cross_runner_nostr_e2e_verifies_membership_replication():
+    peer = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
+    verifier = (ROOT / "tests" / "verify-browser-nostr-artifacts.mjs").read_text(encoding="utf-8")
+    assert "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1" in peer
+    assert "window.__node.verifyMembershipPayload(payload,rows)" in peer
+    assert "replicatedSignedMembershipEvent:true" in peer
+    assert "membership_event_hash_mismatch" in verifier
+    assert "membership_record_not_verified_and_persisted" in verifier
+    assert "replicatedSignedMembershipLedger:true" in verifier
