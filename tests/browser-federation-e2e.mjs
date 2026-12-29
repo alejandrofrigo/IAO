@@ -243,7 +243,7 @@ try {
   for (let i = 0; i < 2; i++) logs[i].push({ kind: "events", events: await peers[i].page.evaluate(() => window.__events) });
   fs.mkdirSync(evidenceDir, { recursive: true });
   for (let i = 0; i < 2; i++) fs.writeFileSync(`${evidenceDir}/peer-${i === 0 ? "A" : "B"}.json`, JSON.stringify(logs[i], null, 2));
-  fs.writeFileSync(`${evidenceDir}/summary.json`, JSON.stringify({ result: "PASS", consentRequired: true, mutualSignedConsent: true, peerA: peers[0].peerId, peerB: peers[1].peerId, handshake: "mutual", reconnect: true, duplicateReplayCount: 2, duplicateCallbackCount: duplicateCount, deliveries: { firstBeforeRestart: duplicateCount, secondAfterRecovery: countSecond } }, null, 2));
+  fs.writeFileSync(`${evidenceDir}/summary.json`, JSON.stringify({ result: "PASS", consentRequired: true, mutualSignedConsent: true, peerA: peers[0].peerId, peerB: peers[1].peerId, handshake: "mutual", reconnect: true, duplicateReplayCount: 2, duplicateCallbackCount: duplicateCount, membershipLedger: true, membershipEventId: membership.eventId, durablePersistenceAfterRestart: persistedAfterRestart, recoveryAfterLocalRecordLoss: recovered, deliveries: { firstBeforeRestart: duplicateCount, secondAfterRecovery: countSecond } }, null, 2));
   // Relay-free first contact: peers exchange public cards and SDP out of band.
   const offlinePeers = [];
   for (let i = 0; i < 2; i++) {
