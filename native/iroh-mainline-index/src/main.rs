@@ -45,7 +45,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     // Server mode is intentional: this process must be independently
     // reachable on its advertised public UDP port and run persistently.
-    let mut builder = Dht::builder().mode(Mode::Server).port(port);
+    let mut builder = Dht::builder();
+    builder.mode(Mode::Server).port(port);
     let bootstrap_mode = match env::var("IAO_IROH_INDEX_BOOTSTRAP") {
         Ok(value) if value.trim().eq_ignore_ascii_case("none") => {
             builder.no_bootstrap();
