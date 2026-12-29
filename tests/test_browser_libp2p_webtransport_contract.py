@@ -75,6 +75,7 @@ def test_public_chat_uses_verified_libp2p_relay_candidates_for_fallback_transpor
     assert 'libp2pCandidates:bootstrap?.libp2p_relays||[]' in chat
     assert 'manifest.browserVerification?.result==="PASS"' in chat
     assert 'state: "LIBP2P_RELAY_RESERVATION_ESTABLISHED"' in hostless
+    assert 'state: "LIBP2P_WEBRTC_LISTENER_READY"' in hostless
     assert 'state: "LIBP2P_CIRCUIT_RELAY_AUTHENTICATED"' in hostless
     assert 'this.sendLibp2pPacket(peerId, JSON.parse(packet))' in hostless
     assert '"./libp2p-browser.bundle.js"' in worker
