@@ -1,19 +1,6 @@
 name: IAOGPT browser global Nostr federation E2E
 
 on:
-  pull_request:
-    paths:
-      - "web/nostr-signaling.js"
-      - "web/nostr-tools-entry.mjs"
-      - "web/iao-sw.js"
-      - "web/hostless-federation.js"
-      - "web/libp2p-browser-entry.mjs"
-      - "web/libp2p-browser-bootstrap.json"
-      - "web/p2p-artifact-transfer.js"
-      - "omega/federation_protocols/nostr_bridge.py"
-      - "tests/browser-nostr-signaling-e2e.mjs"
-      - "tests/verify-browser-nostr-artifacts.mjs"
-      - ".github/workflows/browser-global-nostr-discovery.yml"
   workflow_dispatch:
   schedule:
     - cron: "41 */6 * * *"
