@@ -106,6 +106,7 @@ The following repository components are identified as legacy or non-sovereign un
 - `.github/workflows/github-node-manifest.yml`, `.github/workflows/github-knowledge-service.yml`, and `.github/workflows/iaogpt-discovery-federation-handoff.yml`: removed hosted directory, issue-comment service, and GitHub-backed candidate-feed paths.
 - `.github/workflows/iaogpt-persistent-onion-deploy.yml` and `tools/deploy_persistent_onion.py`: removed SSH/hosted persistent-node deployment controller; peer runtime must be deployable by peers without a central CI deployment controller.
 - `omega/adapters/model.py`, `omega/llm_router.py`, and `omega/config.py`: vendor model API adapters and arbitrary hosted gateways are removed from the sovereign router; only local loopback inference or bilaterally admitted federation peers are allowed.
+- `tools/configure_pages_api.py`, `tests/test_pages_api_config.py`, and `web/api-config.js`: removed central Pages API-origin injection. Pages is a static client mirror only; the chat does not require a hosted API.
 - `requirements.txt`, `pyproject.toml`, and `requirements-termux.txt`: no hosted model SDK, PostgreSQL driver, or Docker daemon is a mandatory core dependency.
 - `omega/federation_candidate_registry.py` and `omega/federation_participant_registry.py`: process-local registries are caches/test helpers only; they are not global membership truth.
 
