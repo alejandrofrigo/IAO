@@ -52,6 +52,20 @@
       ]
     },
     {
+      "id": "local_peer_model_inference",
+      "layer": "distributed_ai_execution",
+      "maturity": "partial_in_code",
+      "core_required": true,
+      "centralized_dependency_required": false,
+      "live_external_verified": false,
+      "evidence": [
+        "omega/adapters/model.py",
+        "omega/llm_router.py",
+        "omega/federation_llm.py",
+        "omega/federation_libp2p_llm.py"
+      ]
+    },
+    {
       "id": "bft_consensus",
       "layer": "distributed_task_authority_and_fencing",
       "maturity": "partial_in_code",
