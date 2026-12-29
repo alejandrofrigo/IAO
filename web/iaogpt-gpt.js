@@ -194,8 +194,9 @@ function queueFederationEvidence(event, transport) {
           event.peerId === item.body?.peerId;
         return {
           ...item,
-          replicationStatus: accepted ? "ACKNOWLEDGED" : "REJECTED",
-          replicated: accepted,
+          replicationStatus: accepted ? "PEER_STORE_ACKNOWLEDGED" : "REJECTED",
+          peerStoreAcknowledged: accepted,
+          replicated: false,
           replicationReceipt: event.receipt,
           replicatedAt: accepted ? Date.now() : null
         };
@@ -204,17 +205,17 @@ function queueFederationEvidence(event, transport) {
       if (matched) {
         const authenticatedPeers = (existing.authenticatedPeers || []).map(peer =>
           peer.peerId === event.peerId
-            ? { ...peer, replicated: matched.replicated, replicationStatus: matched.replicationStatus }
+            ? { ...peer, replicated: false, peerStoreAcknowledged: matched.peerStoreAcknowledged, replicationStatus: matched.replicationStatus }
             : peer
         );
         await write("invitation-state", {
           ...existing,
-          status: matched.replicated ? "BASIC_PEER_AUTHENTICATED_AND_REPLICATED" : "BASIC_PEER_AUTHENTICATED_REPLICATION_REJECTED",
+          status: matched.peerStoreAcknowledged ? "BASIC_PEER_AUTHENTICATED_PEER_STORE_ACKNOWLEDGED" : "BASIC_PEER_AUTHENTICATED_REPLICATION_REJECTED",
           authenticatedPeers,
           membershipEvents
         });
         federationStatus.textContent = matched.replicated
-          ? "Federación: el peer confirmó con acuse firmado que verificó y persistió el evento BASIC."
+          ? "Federación: el peer confirmó con acuse firmado que verificó y guardó el evento en IndexedDB; no se acredita réplica durable externa."
           : "Federación: el acuse no confirmó la verificación del evento; réplica no acreditada.";
       }
     } else if (event.state === "PEER_DISCONNECTED") {
