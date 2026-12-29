@@ -69,7 +69,7 @@ jobs:
 
       - name: Lint native transport implementation
         run: |
-          python -m ruff check omega/native_peer_transports.py omega/advanced_peer_transports.py omega/iroh_peer_transport.py omega/dht_record_store.py omega/federation_gossipsub.py tests/test_native_peer_transports.py tests/test_advanced_peer_transports.py tests/test_iroh_peer_transport.py tests/test_dht_record_store.py tests/test_dht_record_store.py
+          python -m ruff check omega/native_peer_transports.py omega/advanced_peer_transports.py omega/iroh_peer_transport.py omega/dht_record_store.py omega/federation_gossipsub.py tests/test_native_peer_transports.py tests/test_advanced_peer_transports.py tests/test_iroh_peer_transport.py tests/test_dht_record_store.py
 
       - name: Compile native transport implementation
         run: python -m compileall -q omega/native_peer_transports.py omega/advanced_peer_transports.py omega/iroh_peer_transport.py omega/dht_record_store.py omega/federation_gossipsub.py tests/test_native_peer_transports.py tests/test_advanced_peer_transports.py tests/test_iroh_peer_transport.py tests/test_dht_record_store.py
