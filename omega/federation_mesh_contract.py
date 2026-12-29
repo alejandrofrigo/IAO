@@ -64,7 +64,7 @@ def overlay_dial_budget(
         raise ValueError("OVERLAY_MAX_DEGREE_INVALID")
     if isinstance(peer_capacity, bool) or not isinstance(peer_capacity, int):
         raise ValueError("OVERLAY_PEER_CAPACITY_INVALID")
-    degree_limit = min(max_degree, max(MIN_OVERLAY_DEGREE, peer_capacity))
+    degree_limit = min(max_degree, max(0, peer_capacity))
     if isinstance(connections, dict):
         peer_ids = {str(peer_id) for peer_id in connections}
     elif isinstance(connections, (list, tuple, set, frozenset)):
