@@ -207,3 +207,11 @@ def test_live_relay_probe_emits_timestamp_for_same_run_peer_evidence():
     peer = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
     assert "observedAt:new Date().toISOString()" in probe
     assert "Date.parse(relayProbe.observedAt)" in peer
+
+
+def test_cross_runner_peer_manifest_is_rebuilt_from_same_run_relay_probe():
+    e2e = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
+    assert 'createHash("sha256")' in e2e
+    assert 'workflow: "same-run live Circuit Relay v2 probe"' in e2e
+    assert 'reportSha256: relayProbeSha256' in e2e
+    assert 'expiresAt: new Date(probeObservedAt + 24 * 60 * 60 * 1000)' in e2e
