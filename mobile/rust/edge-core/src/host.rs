@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     str::FromStr,
     sync::{
@@ -1110,6 +1110,45 @@ fn persist_bootstrap_address(path: &PathBuf, address: &str) -> bool {
     fs::rename(&temp_path, path).is_ok()
 }
 
+fn webrtc_direct_candidate_for_observed_ip(
+    listen_address: &Multiaddr,
+    observed_address: &Multiaddr,
+    local_peer_id: &PeerId,
+) -> Option<Multiaddr> {
+    if !listen_address
+        .iter()
+        .any(|protocol| matches!(protocol, libp2p::multiaddr::Protocol::WebRTCDirect))
+    {
+        return None;
+    }
+    let observed_ip = observed_address.iter().find_map(|protocol| match protocol {
+        libp2p::multiaddr::Protocol::Ip4(ip) => Some(std::net::IpAddr::V4(ip)),
+        libp2p::multiaddr::Protocol::Ip6(ip) => Some(std::net::IpAddr::V6(ip)),
+        _ => None,
+    })?;
+    let mut components = listen_address.iter();
+    let _bound_ip = components.next()?;
+    let udp_port = match components.next()? {
+        libp2p::multiaddr::Protocol::Udp(port) => port,
+        _ => return None,
+    };
+    let mut candidate = Multiaddr::empty();
+    match observed_ip {
+        std::net::IpAddr::V4(ip) => candidate.push(libp2p::multiaddr::Protocol::Ip4(ip)),
+        std::net::IpAddr::V6(ip) => candidate.push(libp2p::multiaddr::Protocol::Ip6(ip)),
+    }
+    candidate.push(libp2p::multiaddr::Protocol::Udp(udp_port));
+    for component in components {
+        if matches!(component, libp2p::multiaddr::Protocol::P2p(_)) {
+            return None;
+        }
+        candidate.push(component);
+    }
+    candidate.push(libp2p::multiaddr::Protocol::P2p(local_peer_id.clone()));
+    let canonical = canonical_bootstrap_address(&candidate.to_string())?;
+    is_persistable_bootstrap_address(&canonical).then_some(candidate)
+}
+
 fn encode_peer_announcement(peer_id: &PeerId, addresses: &[String], now: i64) -> Option<Vec<u8>> {
     if now <= 0 || addresses.is_empty() || addresses.len() > 8 { return None; }
     let mut canonical = Vec::new();
@@ -1153,9 +1192,18 @@ fn decode_peer_announcement(payload: &[u8], source: &PeerId, now: i64) -> Vec<St
     result
 }
 
-fn publish_local_peer_announcement(swarm: &mut Swarm<EdgeBehaviour>, local_peer_id: &PeerId) {
-    let Ok(raw) = std::env::var("IAO_P2P_PUBLIC_MULTIADDR") else { return; };
-    let Some(payload) = encode_peer_announcement(local_peer_id, &[raw], unix_time_seconds()) else { return; };
+fn publish_local_peer_announcement(
+    swarm: &mut Swarm<EdgeBehaviour>,
+    local_peer_id: &PeerId,
+    confirmed_addresses: &[String],
+) {
+    let Some(payload) = encode_peer_announcement(
+        local_peer_id,
+        confirmed_addresses,
+        unix_time_seconds(),
+    ) else {
+        return;
+    };
     let topic = gossipsub::IdentTopic::new(PEER_ANNOUNCEMENT_TOPIC);
     let _ = swarm.behaviour_mut().gossipsub.publish(topic, payload);
 }
@@ -1505,6 +1553,14 @@ async fn run_swarm(
     };
 
     let local_peer_id = PeerId::from_str(&peer_id).expect("local swarm peer id must be valid");
+    let webrtc_direct_listen_addresses: Vec<Multiaddr> = addresses
+        .iter()
+        .filter(|address| address.contains("/webrtc-direct/"))
+        .filter_map(|address| Multiaddr::from_str(address).ok())
+        .collect();
+    let mut pending_webrtc_candidates: HashSet<Multiaddr> = HashSet::new();
+    let mut webrtc_probe_confirmations: HashMap<Multiaddr, HashSet<PeerId>> = HashMap::new();
+    let mut confirmed_webrtc_addresses: Vec<String> = Vec::new();
     // An operator may pin the externally reachable TCP or QUIC address after
     // the first start reveals this peer ID. Add it as an advertised candidate;
     // reachability is still established by real inbound probes, never assumed.
@@ -1737,6 +1793,7 @@ async fn run_swarm(
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. })) => {
                         // Only addresses advertised on an authenticated Identify
                         // stream are eligible for durable discovery persistence.
+                        let observed_address = info.observed_addr.clone();
                         for advertised in info.listen_addrs {
                             let Some(authenticated) =
                                 authenticated_peer_address(&advertised, &peer_id)
@@ -1764,12 +1821,64 @@ async fn run_swarm(
                                 }
                             }
                         }
+                        // Ask already authenticated peers to probe the exact
+                        // WebRTC Direct candidate. A candidate is advertised only
+                        // after two distinct peers successfully dial that address.
+                        for listen_address in &webrtc_direct_listen_addresses {
+                            if let Some(candidate) = webrtc_direct_candidate_for_observed_ip(
+                                listen_address,
+                                &observed_address,
+                                &local_peer_id,
+                            ) {
+                                if pending_webrtc_candidates.insert(candidate.clone()) {
+                                    swarm.behaviour_mut().autonat.probe_address(candidate);
+                                }
+                            }
+                        }
                         // Identify supplies the authenticated peer's reachable
                         // addresses; bootstrap now that Kademlia can route to it.
                         let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Autonat(
+                        autonat::Event::OutboundProbe(autonat::OutboundProbeEvent::Response {
+                            peer,
+                            address,
+                            ..
+                        }),
+                    )) => {
+                        if pending_webrtc_candidates.contains(&address) {
+                            let confirmations = webrtc_probe_confirmations
+                                .entry(address.clone())
+                                .or_default();
+                            confirmations.insert(peer);
+                            if confirmations.len() >= 2 {
+                                pending_webrtc_candidates.remove(&address);
+                                webrtc_probe_confirmations.remove(&address);
+                                if let Some(canonical) = authenticated_peer_address(
+                                    &address,
+                                    &local_peer_id,
+                                ) {
+                                    if is_persistable_bootstrap_address(&canonical) {
+                                        swarm.add_external_address(address);
+                                        if !confirmed_webrtc_addresses.contains(&canonical) {
+                                            confirmed_webrtc_addresses.push(canonical);
+                                            if confirmed_webrtc_addresses.len() > 8 {
+                                                confirmed_webrtc_addresses.remove(0);
+                                            }
+                                        }
+                                        publish_local_peer_announcement(
+                                            &mut swarm,
+                                            &local_peer_id,
+                                            &confirmed_webrtc_addresses,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
                     SwarmEvent::ConnectionEstablished { peer_id, .. } => {
-                        publish_local_peer_announcement(&mut swarm, &local_peer_id);
+                        swarm.behaviour_mut().autonat.add_server(peer_id, None);
+                        publish_local_peer_announcement(&mut swarm, &local_peer_id, &confirmed_webrtc_addresses);
                         if let Ok(mut peers) = connected_peer_ids.lock() {
                             let peer = peer_id.to_string();
                             if !peers.contains(&peer) { peers.push(peer); }
