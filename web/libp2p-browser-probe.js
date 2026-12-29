@@ -19,7 +19,7 @@
           let relayMultiaddrs = [];
           while (Date.now() < relayDeadline) {
             relayMultiaddrs = node.getMultiaddrs().map(address => address.toString())
-              .filter(address => address.includes("/p2p-circuit/p2p/"));
+              .filter(address => address.includes("/p2p-circuit/webrtc/p2p/"));
             if (relayMultiaddrs.length) break;
             await new Promise(resolve => setTimeout(resolve, 250));
           }
@@ -38,7 +38,8 @@
             transport: "webtransport",
             relayServiceSupported,
             relayMultiaddrs,
-            relayFallbackAvailable: relayMultiaddrs.length > 0
+            relayFallbackAvailable: relayMultiaddrs.length > 0,
+            webrtcRelayMultiaddrs: relayMultiaddrs
           };
           await node.hangUp(connection.remotePeer).catch(() => {});
           return result;
