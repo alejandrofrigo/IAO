@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   accredit:
-    name: merged-pr-accreditation-report
+    name: source-change-audit-report
     if: github.event_name != 'pull_request' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     timeout-minutes: 35
