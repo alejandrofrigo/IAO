@@ -475,7 +475,20 @@
       const signedHello = await this.createSignedHello(peerId);
       const stream = await this.libp2pNode.dialProtocol(connection.remotePeer, "/iaogpt/federation/1.0.0");
       await stream.sink([encoder.encode(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }))]);
-      this.onStatus({ state: "LIBP2P_WEBRTC_RELAY_DIALED", peerId, libp2pPeerId: body.libp2pPeerId, relayPeerId: body.relayPeerId });
+      const authDeadline = Date.now() + 20000;
+      while (!this.libp2pAuthenticatedPeers.has(peerId) && Date.now() < authDeadline) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      if (!this.libp2pAuthenticatedPeers.has(peerId)) throw new Error("LIBP2P_BILATERAL_AUTHENTICATION_TIMEOUT");
+      const outbox = await this.allOutbox();
+      for (const row of outbox) {
+        await this.sendLibp2pPacket(peerId, { type: "data", body: row.body, signature: row.signature, publicKey: row.publicKey });
+      }
+      const receivedRows = (await this.allReceived()).filter(row => row.pinned);
+      const syncBody = { id: crypto.randomUUID(), from: this.peerId, createdAt: Date.now(), knownIds: receivedRows.map(row => row.id).slice(-MAX_SYNC_MESSAGES) };
+      const syncPublicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
+      await this.sendLibp2pPacket(peerId, { type: "sync_request", body: syncBody, publicKey: syncPublicKey, signature: await this.sign(syncBody) });
+      this.onStatus({ state: "LIBP2P_WEBRTC_RELAY_AUTHENTICATED", peerId, libp2pPeerId: body.libp2pPeerId, relayPeerId: body.relayPeerId });
       return true;
     }
 
