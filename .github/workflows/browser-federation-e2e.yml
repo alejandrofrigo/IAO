@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - feat/browser-federation-e2e-recovery
-      - "fix/**"
   pull_request:
     paths:
       - "web/hostless-federation.js"
