@@ -167,7 +167,7 @@ try {
     const stored = rows.find(row => {
       try { return JSON.parse(row.body.payload)?.body?.eventId === body.eventId; } catch { return false; }
     });
-    return {eventId:body.eventId,eventHash,outerMessageId:sent.id,localRecordPinned:stored?.pinned===true};
+    return {eventId:body.eventId,eventHash,outerMessageId:sent.id,localRecordPinned:stored?.pinned===true,transport:sent.transport};
   }, remotePeerId);
   if (!membership.localRecordPinned) throw new Error("LOCAL_MEMBERSHIP_EVENT_NOT_VERIFIED_OR_PERSISTED");
 
@@ -235,6 +235,17 @@ try {
     throw new Error("CROSS_RUNNER_P2P_ARTIFACT_EVIDENCE_INVALID");
   }
 
+  const binaryTransportEvidence = await page.evaluate(() => {
+    const statuses = window.__events.filter(event => event.type === "status").map(event => event.status);
+    return {
+      directChunks: statuses.filter(status => status.state === "P2P_BINARY_DIRECT_SENT").length,
+      relayChunks: statuses.filter(status => status.state === "P2P_BINARY_RELAY_SENT").length
+    };
+  });
+  const p2pArtifactTransport = binaryTransportEvidence.directChunks && binaryTransportEvidence.relayChunks
+    ? "mixed-webrtc-and-nostr-relay"
+    : binaryTransportEvidence.relayChunks ? "nostr-multi-relay" : "webrtc-datachannel";
+
   const summary = {
     result:"PASS",
     slot,
@@ -249,7 +260,10 @@ try {
     globalDiscoveryActive:started.result.globalDiscoveryActive,
     mutualEd25519Authentication:true,
     bilateralBasicConsent:true,
-    applicationTransport:"direct WebRTC DataChannel",
+    applicationTransport:sent.transport || authEvent.status.transport || "unknown",
+    membershipEventTransport:membership.transport || "unknown",
+    directWebRTCDataChannel:sent.transport === "webrtc-datachannel",
+    nostrRelayFallback:sent.transport === "nostr-multi-relay",
     signaling:"NIP-01 ephemeral events; NIP-44 encrypted SDP/ICE",
     sentMessageId:sent.id,
     receivedMessageId:received.message.id,
@@ -271,6 +285,9 @@ try {
     p2pArtifactBytes:artifactEvidence.bytes,
     p2pArtifactPeerId:artifactEvidence.peerId,
     p2pArtifactTransferVerified:artifactEvidence.verified,
+    p2pArtifactTransport,
+    p2pArtifactDirectChunks:binaryTransportEvidence.directChunks,
+    p2pArtifactRelayChunks:binaryTransportEvidence.relayChunks,
     observedAt:new Date().toISOString()
   };
   fs.mkdirSync("artifacts/browser-nostr", {recursive:true});
