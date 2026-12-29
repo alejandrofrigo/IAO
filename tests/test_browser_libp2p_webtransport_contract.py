@@ -60,7 +60,7 @@ def test_browser_libp2p_bootstrap_includes_circuit_relay_fallback():
     assert 'from "@libp2p/dcutr"' in entry
     assert "dcutr: dcutr()" in entry
     assert "webSockets" in entry
-    assert "libp2p-3.6.2" in entry
+    assert "libp2p@3.6.2" in workflow
     assert 'listen.push("/webrtc")' in entry
     assert "relayReservationEstablished" in probe
     assert "webrtcRelayAddressAvailable" in probe
@@ -231,7 +231,7 @@ def test_live_relay_probe_emits_timestamp_for_same_run_peer_evidence():
 def test_cross_runner_peer_manifest_is_rebuilt_from_same_run_relay_probe():
     e2e = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
     assert 'createHash("sha256")' in e2e
-    assert 'workflow: "same-run live Circuit Relay v2 probe"' in e2e
+    assert 'workflow: relayProbeBytes ? "same-run live Circuit Relay v2 probe"' in e2e
     assert 'reportSha256: relayProbeSha256' in e2e
     assert 'expiresAt: new Date(probeObservedAt + 24 * 60 * 60 * 1000)' in e2e
 
@@ -239,7 +239,9 @@ def test_cross_runner_peer_manifest_is_rebuilt_from_same_run_relay_probe():
 def test_scheduled_global_federation_e2e_can_use_only_verified_bootstrap_manifest():
     e2e = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
     assert 'fs.existsSync(relayProbePath)' in e2e
-    assert 'candidate.verificationStatus === "VERIFIED"' in e2e
+    assert 'candidate.status === "PASS" && candidate.actualPeerId === candidate.peerId' in e2e
+    assert "candidate.relayReservationEstablished === true" in e2e
+    assert "candidate.webrtcRelayAddressAvailable === true" in e2e
     assert 'bootstrapManifest.browserVerification?.relayReservationEstablished === true' in e2e
     assert "LIBP2P_RELAY_PROBE_EVIDENCE_STALE" in e2e
 
