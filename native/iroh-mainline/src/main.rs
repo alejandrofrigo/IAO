@@ -4,6 +4,7 @@ use std::{
     env,
     fs::{self, OpenOptions},
     io::Write,
+    net::SocketAddr,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -193,6 +194,20 @@ struct SignedEndpointAddressRecord {
     endpoint_addr: String,
     issued_at_unix_ms: u64,
     expires_at_unix_ms: u64,
+}
+
+fn parse_external_addresses(value: &str) -> Result<Vec<SocketAddr>, Box<dyn std::error::Error>> {
+    Ok(value
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::parse)
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+fn configured_external_addresses() -> Result<Vec<SocketAddr>, Box<dyn std::error::Error>> {
+    let value = env::var("IAO_IROH_EXTERNAL_ADDRS").unwrap_or_default();
+    parse_external_addresses(&value)
 }
 
 fn unix_time_ms() -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
@@ -500,6 +515,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ])
         .bind()
         .await?;
+    for external_addr in configured_external_addresses()? {
+        endpoint.add_external_addr(external_addr).await;
+    }
 
     let dht = Dht::client()?;
     let index = AddrIndex::builder(dht.clone())
@@ -839,6 +857,17 @@ mod tests {
             Err("ADDRESS_RECORD_SIGNER_MISMATCH")
         ));
 
+        Ok(())
+    }
+
+    #[test]
+    fn external_address_config_parses_ipv4_and_ipv6() -> Result<(), Box<dyn std::error::Error>> {
+        let addresses =
+            parse_external_addresses("203.0.113.10:9000, [2001:db8::1]:9001")?;
+        assert_eq!(addresses.len(), 2);
+        assert!(addresses[0].is_ipv4());
+        assert!(addresses[1].is_ipv6());
+        assert!(parse_external_addresses("")?.is_empty());
         Ok(())
     }
 
