@@ -15,10 +15,12 @@ The adapter separates two identities:
 - IAOGPT Ed25519 identity: the signed application identity carried in the
   federation hello and manifest.
 
-A successful exchange proves transport authentication and protocol
-negotiation only. It does not grant BASIC membership, compute/storage/relay
-permissions, or any other capability. Those remain separate signed,
-bilateral admission and capability-policy steps.
+A successful transport hello and capability negotiation do not grant
+membership. The Iroh data path also implements the existing signed bilateral
+BASIC admission and signed application-message receipt flow. It runs only when
+local consent or the existing explicit BASIC auto-admission policy is enabled.
+The default Iroh offer grants only `federation.message`; compute, storage,
+relay, and other capabilities remain separate scoped grants.
 
 ## Supported path
 
@@ -28,6 +30,9 @@ bilateral admission and capability-policy steps.
 - Optional explicitly configured multi-relay fallback.
 - Persistent Iroh endpoint identity stored outside the repository.
 - Existing IAOGPT signed hello, challenge, and capability-manifest format.
+- Bilateral BASIC consent offers/acceptances and signed application messages.
+- Existing local sovereign admission ledger, with Iroh EndpointIds as transport
+  peer IDs and IAOGPT Ed25519 node identities bound inside signed envelopes.
 - The existing federation registry, with transport id `iroh`.
 
 The official Python binding exposes Iroh 1.0 endpoints and QUIC streams. The
@@ -81,7 +86,10 @@ or federation membership.
 The persistent runtime adds the Iroh ticket to its existing Ed25519-signed
 peer record and publishes that record through the existing DHT/GossipSub
 discovery path. The record's `peer_id` remains the IAOGPT Ed25519-derived
-node_id; the ticket separately binds the Iroh EndpointId. A peer descriptor
+node_id; the ticket separately binds the Iroh EndpointId. When local consent
+or BASIC auto-admission is enabled, the runtime can perform signed bilateral
+BASIC admission and send a signed `federation.message` heartbeat over Iroh.
+The transport adapter does not infer consent from discovery. A peer descriptor
 is:
 
 ```json
@@ -106,9 +114,11 @@ from omega.iroh_peer_transport import (
 )
 ```
 
-The inbound listener must be started by a consenting IAOGPT runtime. A
-transport handshake does not set the BASIC membership flag and does not grant
-application permissions.
+The inbound listener must be explicitly enabled by the operator. It uses the
+runtime's sovereign admission ledger and local consent policy. Transport
+handshake alone does not set the BASIC membership flag; only bilateral signed
+offers and acceptances do. The default Iroh data-plane path grants only the
+BASIC `federation.message` capability.
 
 ## Browser and mobile compatibility
 
@@ -129,6 +139,8 @@ Before counting an Iroh endpoint as an IAOGPT member, require all existing
 federation gates: distinct independent EndpointIds and IAOGPT Ed25519
 identities, mutual authenticated connections, signed bilateral BASIC consent,
 signed application messages, durable membership replication, durable data
-replication, and recovery after a peer disconnect. A local loopback test is
+replication, and recovery after a peer disconnect. The current Iroh adapter
+does not yet implement Iroh Docs/Blobs CRDT replication; durable replica state
+continues to use the existing replication path. A local loopback test is
 transport qualification only and does not establish global deployment or
 permanent availability.
