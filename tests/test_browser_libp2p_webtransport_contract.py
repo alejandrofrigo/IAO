@@ -60,6 +60,7 @@ def test_browser_libp2p_bootstrap_includes_circuit_relay_fallback():
     assert 'listen: ["/p2p-circuit"]' in entry
     assert "relayReservationEstablished" in probe
     assert "webrtcRelayAddressAvailable" in probe
+    assert "webrtcRelayMultiaddrs" in probe
     assert "relayFallbackAvailable" in probe
     assert "NO_PUBLIC_CIRCUIT_RELAY_RESERVATION" in (ROOT / "tests/browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
     assert "@libp2p/circuit-relay-v2@4.2.22" in workflow
@@ -197,6 +198,7 @@ def test_cross_runner_e2e_uses_freshly_probed_verified_relay_candidates():
     assert 'artifacts/browser-libp2p/summary.json' in e2e
     assert "NO_FRESH_VERIFIED_LIBP2P_RELAY_CANDIDATES" in e2e
     assert "relayProbe.webrtcRelayAddressAvailable !== true" in e2e
+    assert "candidate.webrtcRelayAddressAvailable === true" in e2e
     assert "relayProbe.relayFallbackAvailable !== true" in e2e
     assert "needs: relay-candidate-probe" in workflow
     assert "actions/download-artifact@" in workflow
