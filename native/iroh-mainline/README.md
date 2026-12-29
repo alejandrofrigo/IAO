@@ -11,24 +11,38 @@ This crate is an isolated Rust 1.91 process. It must not be added to
   disabled.
 - Uses Mainline DHT plus `iroh-mainline-endpoint-discovery` 0.2.0 to publish
   and resolve endpoint candidates through a rendezvous-hash address index.
+- Publishes a BEP 44 mutable Mainline record containing the endpoint's
+  `EndpointAddr`. The record is signed by the same Ed25519 secret key that
+  determines the Iroh EndpointId, uses sequence/CAS updates, expires after two
+  hours, and is refreshed every 30 minutes.
+- Resolves address records by EndpointId and validates the DHT-verified
+  signature key, record schema, endpoint-ID binding, address-ID binding, and
+  expiry before returning an `EndpointAddr`.
 - Runs Iroh Gossip, Blobs and Docs protocols on the same endpoint.
 - Persists blob data and document metadata beneath the state directory.
 - Exposes newline-delimited JSON IPC over stdin/stdout.
 
 ## IPC operations
 
-The first output line is a startup record with `endpoint_id` and
-`endpoint_addr`. The runtime accepts these requests:
+The first output line is a startup record with `endpoint_id`, `endpoint_addr`,
+and `address_record_published`. The runtime accepts these requests:
 
 ```json
 {"op":"resolve","namespace":"iaogpt/federation/bootstrap/v1","limit":32}
+{"op":"resolve_address","endpoint_id":"<iroh-endpoint-id>"}
 {"op":"replica_create"}
-{"op":"replica_append","replica_id":"<namespace-id>","key":"membership/snapshot/1","value":"<signed snapshot bytes as UTF-8>"}
+{"op":"replica_append","replica_id":"<namespace-id>","key":"membership/snapshot/1","value":"<application payload as UTF-8>"}
 {"op":"replica_share_read","replica_id":"<namespace-id>"}
 {"op":"replica_import_read","ticket":"<read-only DocTicket>"}
 ```
 
 - `resolve` returns EndpointIds as `candidates_only`.
+- `resolve_address` looks up the signed BEP 44 record and returns
+  `resolved_address`, `address_record_seq`,
+  `address_record_expires_at_unix_ms`, and
+  `address_record_verified:true` only after signature and identity-binding
+  checks succeed. The returned address is an input for the caller to dial; it
+  is not an automatic Iroh address-lookup plugin.
 - `replica_create` creates a persistent Iroh Docs namespace.
 - `replica_append` writes an entry using the node's persistent default Docs
   author. The returned BLAKE3 content hash identifies the committed value.
@@ -49,16 +63,21 @@ Every IPC response explicitly carries `membership_granted:false` and an empty
 ## Security and acceptance limits
 
 - Mainline discovery results are untrusted candidates, not members.
-- Iroh EndpointId is not yet cryptographically bound to the IAOGPT Ed25519
-  identity in this sidecar. Signed IAOGPT hello and bilateral BASIC admission
+- Mainline BEP 44 verifies that the address record was signed by the Iroh
+  EndpointId key. This binds the published address to that Iroh identity, but
+  it does not yet bind that key to the separate IAOGPT Ed25519 application
+  identity. Signed IAOGPT hello and bilateral BASIC admission remain
+  outstanding.
+- Address records contain the endpoint's currently advertised direct
+  addresses. A valid signed record is not proof that an address is publicly
+  reachable; private addresses, NATs, firewalls, and changing network paths can
+  still prevent a connection. There is no managed relay or automatic fallback.
+- Read-only Docs synchronization is implemented, but independent-machine
+  replication receipts, replica-loss recovery, and multi-writer authorization
   remain outstanding.
-- Read-only Docs synchronization is implemented, but cross-machine replication
-  receipts, durable replica verification, restart/recovery tests between
-  independent machines, and multi-writer authorization remain outstanding.
-- Direct address tickets may fail behind restrictive NATs. No managed relay,
-  N0 relay, or hosted address lookup is silently enabled.
-- CI build/test evidence is not evidence of public reachability, two
-  independent peers, global deployment, or 24/7 availability.
+- No N0 relay, N0 curated index list, or hosted address lookup is enabled.
+- CI build/test evidence is not evidence of public reachability, independent
+  machines, global deployment, or 24/7 availability.
 
 These remaining acceptance requirements are tracked in issue #452. Do not
 count this sidecar as an admitted federation peer until independent-machine
