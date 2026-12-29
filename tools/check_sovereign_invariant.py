@@ -163,6 +163,18 @@ def main() -> int:
             if phrase not in decentralized_contract:
                 errors.append(f"DECENTRALIZED_ONLY_CONTRACT_RULE_MISSING:{phrase}")
 
+    bootstrap_source = (ROOT / "omega/libp2p_discovery.py").read_text(encoding="utf-8")
+    bootstrap_runtime = (ROOT / "tools/iao_libp2p_federation_node.py").read_text(encoding="utf-8")
+    if "DEFAULT_BOOTSTRAP: tuple[str, ...] = ()" not in bootstrap_source:
+        errors.append("VENDOR_BOOTSTRAP_PEERS_MUST_NOT_BE_BUILT_IN")
+    if "return []" not in bootstrap_source.split("def _validate_bootstrap", 1)[-1].split("def _dial_failure_counts", 1)[0]:
+        errors.append("EMPTY_BOOTSTRAP_CONFIGURATION_MUST_REMAIN_EMPTY")
+    if "for address in [*configured, *DEFAULT_BOOTSTRAP]" in bootstrap_runtime:
+        errors.append("VENDOR_BOOTSTRAP_FALLBACK_REINTRODUCED")
+    for forbidden in ("bootstrap.libp2p.io", "sg1.bootstrap.libp2p.io", "sv15.bootstrap.libp2p.io"):
+        if forbidden in bootstrap_source or forbidden in bootstrap_runtime:
+            errors.append(f"VENDOR_BOOTSTRAP_HOST_REINTRODUCED:{forbidden}")
+
     for path, forbidden in (
         (LEGACY_DISCOVERY, ("urllib.request", "raw.githubusercontent.com", "api.github.com", "connector.fetch")),
         (LEGACY_REGISTRY, ("urllib.request", "urlopen", "federation_discovery_engine")),
