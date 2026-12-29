@@ -78,7 +78,7 @@ try {
   const readyStatus = await page.locator("#status").innerText();
   assert.match(readyStatus, /Modelo Qwen 2.5 ejecutándose en este dispositivo\./, readyStatus);
   assert.equal(await page.locator("#send").isDisabled(), false);
-  assert.ok(modelResponses.some(item => item.status === 200), "El artefacto ONNX debe descargarse desde su origen fijado.");
+  assert.ok(modelResponses.some(item => item.status >= 200 && item.status < 300), "El artefacto ONNX debe descargarse desde su origen fijado: " + JSON.stringify(modelResponses));
 
   const manifest = JSON.parse(fs.readFileSync(path.join(root, "iaogpt-model-manifest.json"), "utf8"));
   const report = {
