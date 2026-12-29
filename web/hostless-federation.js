@@ -391,6 +391,23 @@
         await this.receive(peerId, channel, decoder.decode(bytes), "libp2p-webrtc-circuit-relay");
         await stream.sink(responses.map(value => encoder.encode(value)));
       });
+      await node.handle("/iaogpt/federation-binary/1.0.0", async ({ stream, connection }) => {
+        const remoteLibp2pPeerId = connection.remotePeer.toString();
+        const peerId = this.libp2pPeerBindings.get(remoteLibp2pPeerId);
+        if (!peerId || !this.libp2pAuthenticatedPeers.has(peerId)) throw new Error("LIBP2P_BINARY_PEER_NOT_AUTHENTICATED");
+        const chunks = [];
+        let total = 0;
+        for await (const chunk of stream.source) {
+          total += chunk.length;
+          if (total > BINARY_HEADER_BYTES + MAX_BINARY_CHUNK_BYTES) throw new Error("LIBP2P_BINARY_FRAME_TOO_LARGE");
+          chunks.push(chunk);
+        }
+        const bytes = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+        await this.receiveBinary(peerId, null, bytes.buffer);
+        await stream.sink([]);
+      });
       await node.start();
       this.libp2pNode = node;
       let reserved = null;
@@ -718,30 +735,38 @@
         throw new Error("P2P_BINARY_FRAME_INVALID");
       }
       const channel = this.peers.get(peerId)?._iaoChannel;
-      if (!channel || channel.readyState !== "open") throw new Error("P2P_BINARY_CHANNEL_UNAVAILABLE");
       const frame = new Uint8Array(BINARY_HEADER_BYTES + chunk.length);
       for (let offset = 0; offset < 16; offset++) frame[offset] = parseInt(requestId.slice(offset * 2, offset * 2 + 2), 16);
       new DataView(frame.buffer).setUint32(16, index, false);
       frame.set(chunk, BINARY_HEADER_BYTES);
-      while (channel.bufferedAmount > 1024 * 1024) {
-        await new Promise(resolve => {
-          let settled = false;
-          const done = () => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            channel.removeEventListener("bufferedamountlow", done);
-            resolve();
-          };
-          channel.bufferedAmountLowThreshold = 256 * 1024;
-          channel.addEventListener("bufferedamountlow", done, { once: true });
-          const timer = setTimeout(done, 5000);
-          if (channel.bufferedAmount <= 256 * 1024) done();
-        });
-        if (channel.readyState !== "open") throw new Error("P2P_BINARY_CHANNEL_CLOSED");
+      if (channel && channel.readyState === "open") {
+        while (channel.bufferedAmount > 1024 * 1024) {
+          await new Promise(resolve => {
+            let settled = false;
+            const done = () => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              channel.removeEventListener("bufferedamountlow", done);
+              resolve();
+            };
+            channel.bufferedAmountLowThreshold = 256 * 1024;
+            channel.addEventListener("bufferedamountlow", done, { once: true });
+            const timer = setTimeout(done, 5000);
+            if (channel.bufferedAmount <= 256 * 1024) done();
+          });
+          if (channel.readyState !== "open") throw new Error("P2P_BINARY_CHANNEL_CLOSED");
+        }
+        channel.send(frame.buffer);
+        this.onStatus({ state: "P2P_BINARY_SENT", peerId, requestId, index, bytes: chunk.length, transport: "webrtc-datachannel" });
+        return true;
       }
-      channel.send(frame.buffer);
-      this.onStatus({ state: "P2P_BINARY_SENT", peerId, requestId, index, bytes: chunk.length, transport: "webrtc-datachannel" });
+      if (!this.libp2pAuthenticatedPeers.has(peerId) || !this.libp2pNode) throw new Error("P2P_BINARY_CHANNEL_UNAVAILABLE");
+      const remoteLibp2pPeerId = [...this.libp2pPeerBindings.entries()].find(([, value]) => value === peerId)?.[0];
+      if (!remoteLibp2pPeerId) throw new Error("LIBP2P_BINARY_PEER_BINDING_MISSING");
+      const stream = await this.libp2pNode.dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation-binary/1.0.0");
+      await stream.sink([frame]);
+      this.onStatus({ state: "P2P_BINARY_SENT", peerId, requestId, index, bytes: chunk.length, transport: "libp2p-webrtc-circuit-relay" });
       return true;
     }
 
