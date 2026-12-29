@@ -94,30 +94,36 @@ def _read_outbox(page):
 
 def _open_chat_with_stub_model(page, web_origin):
     module = """
-      export const env = {};
-      export async function pipeline() {
-        const generator = async messages => [{
-          generated_text: [...messages, {role: "assistant", content: "Respuesta simulada de prueba"}]
-        }];
-        generator.tokenizer = {
-          get_chat_template: () => "qwen-chatml",
-          apply_chat_template: messages => {
-            const nl = String.fromCharCode(92) + "n";
-            return "<|im_start|>system" + nl + messages[0].content +
-              "<|im_end|>" + nl + "<|im_start|>user" + nl + messages[messages.length - 1].content +
-              "<|im_end|>" + nl + "<|im_start|>assistant" + nl;
-          }
-        };
-        return generator;
-      }
+      window.IAOGPTTransformers = {
+        env: {
+          allowRemoteModels: true,
+          allowLocalModels: true,
+          useBrowserCache: true,
+          backends: { onnx: { wasm: { wasmPaths: "./onnxruntime/" } } },
+          fetch: window.fetch.bind(window)
+        },
+        verifyModelResponse: response => response,
+        async pipeline() {
+          const generator = async messages => [{
+            generated_text: [...messages, {role: "assistant", content: "Respuesta simulada de prueba"}]
+          }];
+          generator.tokenizer = {
+            get_chat_template: () => "qwen-chatml",
+            apply_chat_template: messages => {
+              const nl = String.fromCharCode(92) + "n";
+              return "<|im_start|>system" + nl + messages[0].content +
+                "<|im_end|>" + nl + "<|im_start|>user" + nl + messages[messages.length - 1].content +
+                "<|im_end|>" + nl + "<|im_start|>assistant" + nl;
+            }
+          };
+          return generator;
+        }
+      };
     """
-    def route_external(route):
-        if "cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1" in route.request.url:
-            route.fulfill(status=200, content_type="application/javascript",
-                          headers={"Access-Control-Allow-Origin": "*"}, body=module)
-        else:
-            route.abort()
-    page.route("https://**/*", route_external)
+    page.route("**/iao-transformers.bundle.js", lambda route: route.fulfill(
+        status=200, content_type="application/javascript", body=module
+    ))
+    page.route("https://**/*", lambda route: route.abort())
     page.goto(web_origin + "/iaogpt-gpt.html", wait_until="domcontentloaded")
     page.locator("#new-chat").wait_for(state="visible")
     page.locator("#send").wait_for(state="visible")
