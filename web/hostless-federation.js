@@ -22,7 +22,7 @@
   const digest = async bytes => bytesToB64(await crypto.subtle.digest("SHA-256", bytes));
 
   class HostlessFederation {
-    constructor({ signalingUrls = [], roomId, nostrRelays, iceServers = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.sipgate.net:3478"] }], onMessage = () => {}, onBinaryMessage = () => {}, onStatus = () => {}, consentRecord = null, enableNostrDiscovery = true }) {
+    constructor({ signalingUrls = [], roomId, nostrRelays, libp2pCandidates = [], iceServers = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.sipgate.net:3478"] }], onMessage = () => {}, onBinaryMessage = () => {}, onStatus = () => {}, consentRecord = null, enableNostrDiscovery = true }) {
       if (!Array.isArray(signalingUrls) || signalingUrls.some(url => !/^wss:\/\//.test(url))) throw new Error("INVALID_SIGNALING_URLS");
       if (signalingUrls.length && (!roomId || typeof roomId !== "string")) throw new Error("ROOM_ID_REQUIRED");
       if (!Array.isArray(iceServers)) throw new Error("INVALID_ICE_SERVERS");
@@ -30,6 +30,13 @@
       this.iceServers = iceServers;
       this.room = roomId || "iaogpt-global-federation-v1";
       this.nostrRelays = Array.isArray(nostrRelays) && nostrRelays.length ? [...new Set(nostrRelays)].slice(0, 8) : null;
+      this.libp2pCandidates = Array.isArray(libp2pCandidates) ? libp2pCandidates.slice(0, 8) : [];
+      this.libp2pNode = null;
+      this.libp2pRelayAddress = null;
+      this.libp2pRelayPeerId = null;
+      this.libp2pPeerBindings = new Map();
+      this.libp2pPeerAddresses = new Map();
+      this.libp2pAuthenticatedPeers = new Set();
       this.enableNostrDiscovery = enableNostrDiscovery === true;
       this.nostrSignaling = null;
       this.nostrDiscoveredPeers = new Set();
@@ -81,6 +88,7 @@
                   this.onStatus({ state: "NOSTR_HANDSHAKE_SEND_FAILED", peerId: peer.peerId, reason: error?.message || String(error) })
                 );
               }
+              if (this.libp2pRelayAddress) this.announceLibp2pAddress(peer.peerId).catch(error => this.onStatus({ state: "LIBP2P_RELAY_ANNOUNCEMENT_FAILED", peerId: peer.peerId, reason: error?.message || String(error) }));
               if (shouldDial) {
                 this.onStatus({ state: "PEER_DIALING", peerId: peer.peerId, strategy: "binary-peer-id-order" });
                 this.connectPeer(peer.peerId).catch(error =>
@@ -104,6 +112,9 @@
           this.nostrSignaling = null;
           this.onStatus({ state: "NOSTR_DISCOVERY_UNAVAILABLE", reason: error?.message || String(error), manualFirstContactAvailable: true });
         }
+      }
+      if (this.libp2pCandidates.length && window.IAOGPT_LIBP2P_BROWSER?.createNode) {
+        this.startLibp2pRelay().catch(error => this.onStatus({ state: "LIBP2P_RELAY_UNAVAILABLE", reason: error?.message || String(error) }));
       }
       this.onStatus({
         state: relayCount || nostrResult.acceptedRelays ? "SIGNALING_CONNECTED" : "AWAITING_PEER_INVITATION",
@@ -244,6 +255,10 @@
       this.seenSignals.add(msg.signalId);
       const { from, payload } = msg;
       if (!payload || typeof payload.kind !== "string") return;
+      if (payload.kind === "libp2p-relay-address") {
+        await this.acceptLibp2pRelayAddress(from, payload.record);
+        return;
+      }
       let pc = this.peers.get(from);
       if (pc && (pc.connectionState === "closed" || pc.connectionState === "failed" || pc.signalingState === "closed")) {
         this.peers.delete(from);
@@ -349,6 +364,134 @@
         });
       }, delay);
       this.reconnectTimers.set(peerId, timer);
+    }
+
+    async startLibp2pRelay() {
+      if (this.libp2pNode || !this.libp2pCandidates.length) return;
+      const api = window.IAOGPT_LIBP2P_BROWSER;
+      if (!api?.createNode || typeof api.multiaddr !== "function") throw new Error("LIBP2P_BROWSER_RUNTIME_UNAVAILABLE");
+      const node = await api.createNode();
+      this.libp2pNode = node;
+      await node.handle("/iaogpt/federation/1.0.0", async ({ stream, connection }) => {
+        const chunks = [];
+        let total = 0;
+        for await (const chunk of stream.source) {
+          total += chunk.length;
+          if (total > MAX_MESSAGE_BYTES) throw new Error("LIBP2P_FEDERATION_FRAME_TOO_LARGE");
+          chunks.push(chunk);
+        }
+        const bytes = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+        const remoteLibp2pPeerId = connection.remotePeer.toString();
+        const peerId = this.libp2pPeerBindings.get(remoteLibp2pPeerId);
+        if (!peerId || !this.nostrDiscoveredPeers.has(peerId)) throw new Error("LIBP2P_PEER_BINDING_NOT_VERIFIED");
+        const responses = [];
+        const channel = { readyState: "open", bufferedAmount: 0, send: value => responses.push(value) };
+        await this.receive(peerId, channel, decoder.decode(bytes), "libp2p-webrtc-circuit-relay");
+        await stream.sink(responses.map(value => encoder.encode(value)));
+      });
+      await node.start();
+      let reserved = null;
+      for (const candidate of this.libp2pCandidates) {
+        if (!candidate || typeof candidate.peerId !== "string" || typeof candidate.multiaddr !== "string") continue;
+        try {
+          const connection = await node.dial(api.multiaddr(candidate.multiaddr));
+          if (connection.remotePeer.toString() !== candidate.peerId) throw new Error("LIBP2P_RELAY_PEER_ID_MISMATCH");
+          const suffix = "/p2p-circuit/p2p/" + node.peerId.toString();
+          const deadline = Date.now() + 12000;
+          while (Date.now() < deadline) {
+            const address = node.getMultiaddrs().map(item => item.toString())
+              .find(item => item.endsWith(suffix) && item.includes("/p2p/" + candidate.peerId + suffix));
+            if (address) { reserved = { address, relayPeerId: candidate.peerId }; break; }
+            await new Promise(resolve => setTimeout(resolve, 250));
+          }
+          if (reserved) break;
+        } catch (error) {
+          this.onStatus({ state: "LIBP2P_RELAY_CANDIDATE_FAILED", peerId: candidate.peerId, reason: error?.message || String(error) });
+        }
+      }
+      if (!reserved) throw new Error("LIBP2P_CIRCUIT_RELAY_RESERVATION_UNAVAILABLE");
+      this.libp2pRelayAddress = reserved.address;
+      this.libp2pRelayPeerId = reserved.relayPeerId;
+      this.onStatus({
+        state: "LIBP2P_RELAY_RESERVATION_ESTABLISHED",
+        peerId: this.peerId,
+        libp2pPeerId: node.peerId.toString(),
+        relayPeerId: reserved.relayPeerId,
+        multiaddr: reserved.address
+      });
+      for (const peerId of this.nostrDiscoveredPeers) {
+        this.announceLibp2pAddress(peerId).catch(error => this.onStatus({ state: "LIBP2P_RELAY_ANNOUNCEMENT_FAILED", peerId, reason: error?.message || String(error) }));
+      }
+    }
+
+    async announceLibp2pAddress(peerId) {
+      if (!this.libp2pNode || !this.libp2pRelayAddress || !this.nostrDiscoveredPeers.has(peerId)) return false;
+      const body = {
+        id: crypto.randomUUID(),
+        from: this.peerId,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 120000,
+        libp2pPeerId: this.libp2pNode.peerId.toString(),
+        relayPeerId: this.libp2pRelayPeerId,
+        multiaddr: this.libp2pRelayAddress
+      };
+      const publicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
+      const record = { body, publicKey, signature: await this.sign(body) };
+      await this.broadcastSignal(peerId, { kind: "libp2p-relay-address", record });
+      this.onStatus({ state: "LIBP2P_RELAY_ADDRESS_SHARED", peerId, relayPeerId: this.libp2pRelayPeerId });
+      return true;
+    }
+
+    async acceptLibp2pRelayAddress(peerId, record) {
+      if (!this.libp2pNode || !this.nostrDiscoveredPeers.has(peerId) || !await this.verifyControl(peerId, record)) {
+        throw new Error("LIBP2P_RELAY_ADDRESS_SIGNATURE_INVALID");
+      }
+      const body = record.body;
+      const suffix = "/p2p-circuit/p2p/" + body.libp2pPeerId;
+      const candidate = this.libp2pCandidates.find(item => item.peerId === body.relayPeerId);
+      if (!candidate || body.from !== peerId || body.expiresAt <= Date.now() ||
+          typeof body.libp2pPeerId !== "string" || typeof body.multiaddr !== "string" ||
+          !body.multiaddr.endsWith(suffix) ||
+          !body.multiaddr.includes("/p2p/" + body.relayPeerId + "/p2p-circuit/p2p/")) {
+        throw new Error("LIBP2P_RELAY_ADDRESS_INVALID");
+      }
+      this.libp2pPeerBindings.set(body.libp2pPeerId, peerId);
+      this.libp2pPeerAddresses.set(peerId, body);
+      const dialAddress = body.multiaddr.slice(0, -suffix.length) +
+        "/p2p-circuit/webrtc/p2p/" + body.libp2pPeerId;
+      const connection = await this.libp2pNode.dial(window.IAOGPT_LIBP2P_BROWSER.multiaddr(dialAddress));
+      if (connection.remotePeer.toString() !== body.libp2pPeerId) throw new Error("LIBP2P_REMOTE_PEER_ID_MISMATCH");
+      const signedHello = await this.createSignedHello(peerId);
+      const stream = await this.libp2pNode.dialProtocol(connection.remotePeer, "/iaogpt/federation/1.0.0");
+      await stream.sink([encoder.encode(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }))]);
+      this.onStatus({ state: "LIBP2P_WEBRTC_RELAY_DIALED", peerId, libp2pPeerId: body.libp2pPeerId, relayPeerId: body.relayPeerId });
+      return true;
+    }
+
+    async sendLibp2pPacket(peerId, packet) {
+      if (!this.libp2pNode || !this.libp2pAuthenticatedPeers.has(peerId)) throw new Error("LIBP2P_PEER_NOT_AUTHENTICATED");
+      const remoteLibp2pPeerId = [...this.libp2pPeerBindings.entries()].find(([, value]) => value === peerId)?.[0];
+      if (!remoteLibp2pPeerId) throw new Error("LIBP2P_PEER_BINDING_MISSING");
+      const stream = await this.libp2pNode.dialProtocol(remoteLibp2pPeerId, "/iaogpt/federation/1.0.0");
+      await stream.sink([encoder.encode(JSON.stringify(packet))]);
+      const chunks = [];
+      let total = 0;
+      for await (const chunk of stream.source) {
+        total += chunk.length;
+        if (total > MAX_MESSAGE_BYTES * 2) throw new Error("LIBP2P_FEDERATION_RESPONSE_TOO_LARGE");
+        chunks.push(chunk);
+      }
+      if (total) {
+        const bytes = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+        const responses = [];
+        const channel = { readyState: "open", bufferedAmount: 0, send: value => responses.push(value) };
+        await this.receive(peerId, channel, decoder.decode(bytes), "libp2p-webrtc-circuit-relay");
+      }
+      return true;
     }
 
     async connectPeer(peerId) {
@@ -580,10 +723,10 @@
       return true;
     }
 
-    async receive(peerId, channel, raw) {
+    async receive(peerId, channel, raw, transport = channel ? "webrtc-datachannel" : "nostr-multi-relay") {
       if (typeof raw !== "string" || encoder.encode(raw).length > MAX_MESSAGE_BYTES) return;
       const msg = JSON.parse(raw);
-      if (!channel && msg.type !== "hello") return;
+      if (!channel && msg.type !== "hello" && transport !== "libp2p-webrtc-circuit-relay") return;
       if (msg.type === "hello") {
         const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
         const derivedId = await digest(b64ToBytes(msg.publicKey));
@@ -598,11 +741,12 @@
           if (channel) channel.close(); throw new Error("SIGNED_FEDERATION_CONSENT_INVALID");
         }
         this.authenticatedPeers.add(peerId);
+        if (transport === "libp2p-webrtc-circuit-relay") this.libp2pAuthenticatedPeers.add(peerId);
         this.reconnectAttempts.delete(peerId);
         const reconnectTimer = this.reconnectTimers.get(peerId);
         if (reconnectTimer) clearTimeout(reconnectTimer);
         this.reconnectTimers.delete(peerId);
-        this.onStatus({ state: channel ? "PEER_AUTHENTICATED" : "PEER_IDENTITY_AUTHENTICATED", peerId, consentRecord: msg.consent, handshake: msg.body, signature: msg.signature, publicKey: msg.publicKey, localHandshake: this.localHandshakes.get(peerId), transport: channel ? "webrtc-datachannel" : "nostr-multi-relay" });
+        this.onStatus({ state: channel ? "PEER_AUTHENTICATED" : "PEER_IDENTITY_AUTHENTICATED", peerId, consentRecord: msg.consent, handshake: msg.body, signature: msg.signature, publicKey: msg.publicKey, localHandshake: this.localHandshakes.get(peerId), transport });
         // Nostr may carry only this signed hello control message. Application
         // packets and replication frames are accepted only on WebRTC channels.
         return;
@@ -692,6 +836,9 @@
         if (channel && channel.readyState === "open") {
           channel.send(packet);
           delivered++;
+        } else if (this.libp2pAuthenticatedPeers.has(peerId)) {
+          try { await this.sendLibp2pPacket(peerId, JSON.parse(packet)); delivered++; }
+          catch (error) { this.onStatus({ state: "LIBP2P_MESSAGE_SEND_FAILED", peerId, reason: error?.message || String(error) }); }
         }
       }
       const transport = delivered ? "webrtc-datachannel" : "offline";
@@ -969,6 +1116,11 @@
           sends.push(this.sendSyncRecords(channel, rows));
         }
       }
+      for (const peerId of this.libp2pAuthenticatedPeers) {
+        if (peerId === exceptPeerId) continue;
+        const records = rows.filter(row => row?.pinned && row.body && row.signature && row.publicKey);
+        sends.push(this.sendLibp2pPacket(peerId, { type: "sync_batch", body: { records, recordCount: records.length }, publicKey: bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey)), signature: await this.sign({ id: crypto.randomUUID(), from: this.peerId, createdAt: Date.now(), records, recordCount: records.length }) }).catch(() => {}));
+      }
       await Promise.allSettled(sends);
     }
     close() {
@@ -978,6 +1130,11 @@
       for (const socket of this.sockets) socket.close();
       this.nostrSignaling?.close();
       this.nostrSignaling = null;
+      this.libp2pNode?.stop().catch(() => {});
+      this.libp2pNode = null;
+      this.libp2pAuthenticatedPeers.clear();
+      this.libp2pPeerBindings.clear();
+      this.libp2pPeerAddresses.clear();
       this.nostrDiscoveredPeers.clear();
       this.nostrHelloSent.clear();
       this.pendingNostrMessages.clear();
