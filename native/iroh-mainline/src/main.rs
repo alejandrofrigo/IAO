@@ -323,10 +323,7 @@ mod tests {
         let network = n0_mainline::Testnet::new(3).await.unwrap();
         let index_server = udp_addr_index::Server::default();
         let _service = index_server
-            .attach_with_rendezvous(
-                network.nodes[0].clone(),
-                Some(INDEX_RENDEZVOUS_HASH),
-            )
+            .attach_with_rendezvous(network.nodes[0].clone(), Some(INDEX_RENDEZVOUS_HASH))
             .await
             .unwrap();
 
