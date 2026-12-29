@@ -205,12 +205,14 @@ def test_iroh_two_peers_complete_signed_basic_admission_and_application_message(
             assert result["status"] == "SIGNED_RECEIPT_VERIFIED", result
             assert result["admission_status"] == "ADMITTED_SCOPED"
             assert result["membership_tier"] == "BASIC"
-            assert result["remote_peer_id"] == listener.endpoint_id
-            assert client_ledger.admitted_peer_ids() == {listener.endpoint_id}
+            assert result["remote_peer_id"] == listener.peer_id
+            assert result["remote_endpoint_id"] == listener.endpoint_id
+            assert client_ledger.admitted_peer_ids() == {listener.peer_id}
             assert server_ledger.admitted_peer_ids() == {result["local_peer_id"]}
 
             stable_endpoint_id = listener.endpoint_id
-            client_endpoint_id = result["local_peer_id"]
+            stable_node_id = listener.peer_id
+            client_node_id = result["local_peer_id"]
             await listener.close()
             listener = IrohPeerListener(
                 signing_key=server_key,
@@ -224,7 +226,7 @@ def test_iroh_two_peers_complete_signed_basic_admission_and_application_message(
             )
             restarted_ticket = await listener.start()
             assert listener.endpoint_id == stable_endpoint_id
-            assert client_endpoint_id in server_ledger.admitted_peer_ids()
+            assert client_node_id in server_ledger.admitted_peer_ids()
             recovered = await send_iroh_signed_application_message(
                 adapter,
                 {
@@ -243,8 +245,9 @@ def test_iroh_two_peers_complete_signed_basic_admission_and_application_message(
                 capabilities=[],
             )
             assert recovered["status"] == "SIGNED_RECEIPT_VERIFIED", recovered
-            assert recovered["local_peer_id"] == client_endpoint_id
-            assert recovered["remote_peer_id"] == stable_endpoint_id
+            assert recovered["local_peer_id"] == client_node_id
+            assert recovered["remote_peer_id"] == stable_node_id
+            assert recovered["remote_endpoint_id"] == stable_endpoint_id
         finally:
             await listener.close()
 
