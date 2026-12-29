@@ -124,7 +124,7 @@ def test_signed_membership_records_are_durably_replicated_and_recovered():
     assert "async deleteReceived(id)" in source
     assert "async deleteSeen(id)" in source
     assert '["sync_request", "sync_batch", "sync_ack"].includes(msg.type)' in source
-    assert 'payloadSchema !== "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1"' in source
+    assert "await this.verifyMembershipPayload(membershipPayload)" in source
     assert "await this.syncReceived(channel)" in source
     assert "await this.putReceived(stored)" in source
     assert "await this.forwardSyncRecords(newlyStored, peerId)" in source
@@ -146,3 +146,13 @@ def test_browser_e2e_proves_persisted_membership_recovery_after_restart_and_reco
     assert "MEMBERSHIP_EVENT_RECOVERY_FAILED_AFTER_RECONNECT" in e2e
     assert "RECOVERED_MEMBERSHIP_SIGNATURE_OR_HASH_INVALID" in e2e
     assert "recoveryAfterLocalRecordLoss" in e2e
+
+def test_only_fully_verified_bilateral_membership_records_are_pinned_for_replication():
+    source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "async verifyMembershipPayload(payload)" in source
+    assert "MEMBERSHIP_EVENT_SIGNATURE_INVALID" not in source
+    assert "this.verifyConsentRecord(body.localConsent, body.signerPeerId, payload.publicKey)" in source
+    assert "this.verifyConsentRecord(body.remoteConsent, body.peerId, body.remoteHandshake?.publicKey)" in source
+    assert "await verifyHandshake(body.localHandshake, body.signerPeerId)" in source
+    assert "await verifyHandshake(body.remoteHandshake, body.peerId)" in source
+    assert "const pinned = await this.verifyMembershipPayload(payload)" in source
