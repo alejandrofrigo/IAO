@@ -49,6 +49,9 @@ try {
     libp2pRuntimeLoaded: typeof window.IAOGPT_LIBP2P_BROWSER?.createNode === "function"
   }));
   logs.push({type:"bundle-status", bundleStatus});
+  console.log("BUNDLE_STATUS " + JSON.stringify(bundleStatus));
+  if (!bundleStatus.libp2pRuntimeLoaded) throw new Error("LIBP2P_BROWSER_RUNTIME_BUNDLE_NOT_LOADED");
+  if (!Array.isArray(libp2pBootstrap.candidates) || !libp2pBootstrap.candidates.length) throw new Error("LIBP2P_RELAY_CANDIDATES_MISSING");
   const bootstrapExpiry = Date.parse(libp2pBootstrap.expiresAt);
   if (!Number.isFinite(bootstrapExpiry) || Date.now() >= bootstrapExpiry ||
       libp2pBootstrap.browserVerification?.result !== "PASS" ||
