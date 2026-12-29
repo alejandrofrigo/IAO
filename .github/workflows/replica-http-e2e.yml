@@ -1,4 +1,4 @@
-name: IAOGPT independent replica HTTP recovery E2E
+name: Qualify independent replica recovery (CI only)
 
 on:
   push:
@@ -37,10 +37,3 @@ jobs:
           npm install --no-save fake-indexeddb
       - name: Run two-process replica and browser-store recovery test
         run: node tests/replica-http-recovery-e2e.mjs
-      - name: Upload recovery evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: iaogpt-independent-replica-recovery
-          path: artifacts/replica-recovery/
-          if-no-files-found: ignore
