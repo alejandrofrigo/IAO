@@ -215,6 +215,10 @@ def main() -> int:
         errors.append("P2P_NODE_RUNTIME_MISSING")
     else:
         node_source = P2P_NODE.read_text(encoding="utf-8")
+        if "PUBLIC_DISCOVERY_DHT_PROTOCOL_PREFIX" in node_source or "_build_public_discovery_dht" in node_source or "/ipfs/kad/1.0.0" in node_source:
+            errors.append("THIRD_PARTY_PUBLIC_DHT_OVERLAY_MUST_NOT_BE_REQUIRED")
+        if "discovery_dht = dht" not in node_source:
+            errors.append("DISCOVERY_MUST_USE_IAOGPT_APPLICATION_DHT")
         if '"independence_group": admission["public_key"]' in node_source:
             errors.append("PEER_KEY_MUST_NOT_PROVE_INDEPENDENT_FAILURE_DOMAIN")
         if '"independent_failure_domains_verified": 0' not in node_source:
