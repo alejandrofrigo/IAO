@@ -79,6 +79,7 @@ const report = {
       "restart and peer-loss recovery verified from the surviving replica"
     ]
   }
+};
 fs.mkdirSync("artifacts/verified", {recursive:true});
 fs.writeFileSync("artifacts/verified/cross-runner-federation.json", JSON.stringify(report,null,2));
 console.log("IAOGPT_CROSS_RUNNER_FEDERATION_VERIFIED " + JSON.stringify(report));
