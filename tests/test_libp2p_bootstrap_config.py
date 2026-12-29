@@ -25,6 +25,14 @@ def test_invalid_json_and_invalid_entries_never_inject_vendor_bootstrap_peers():
     assert result == []
 
 
+def test_dns_bootstrap_addresses_are_rejected_without_external_resolution():
+    result = _bootstrap_addresses_from_env(json.dumps([
+        "/dns4/peer.example/tcp/4001/p2p/12D3KooWPeer",
+        "/dnsaddr/bootstrap.example/p2p/12D3KooWPeer",
+    ]))
+    assert result == []
+
+
 def test_configured_peer_invitation_list_is_bounded_and_deduplicated():
     peers = [_address(f"QmYwAPJzv5CZsnAzt8auVTLpQ6t7gZ2xM7s3p8v4n6k{i:04d}", 10 + i) for i in range(20)]
     result = _bootstrap_addresses_from_env(json.dumps(peers))
