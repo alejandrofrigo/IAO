@@ -45,7 +45,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     // Server mode is intentional: this process must be independently
     // reachable on its advertised public UDP port and run persistently.
-    let dht = Dht::builder().mode(Mode::Server).port(port).build()?;
+    let async_dht = Dht::builder()
+        .mode(Mode::Server)
+        .port(port)
+        .build_async()
+        .await?;
+    let dht = async_dht.as_sync().clone();
     let index = Server::default();
     let _service = index
         .attach_with_rendezvous(dht, Some(RENDEZVOUS_HASH))
