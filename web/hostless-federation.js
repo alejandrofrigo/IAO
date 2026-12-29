@@ -448,6 +448,19 @@
             await new Promise(resolve => setTimeout(resolve, 250));
           }
           if (reserved) break;
+          let remoteProtocols = [];
+          try {
+            const remoteInfo = await node.peerStore.get(connection.remotePeer);
+            remoteProtocols = Array.from(remoteInfo.protocols || []);
+          } catch {}
+          this.onStatus({
+            state: "LIBP2P_RELAY_CANDIDATE_NO_RESERVATION",
+            relayPeerId: candidate.peerId,
+            transport: candidate.transport || "unknown",
+            remoteProtocols,
+            connected: connection.status === "open"
+          });
+          await node.hangUp(connection.remotePeer);
         } catch (error) {
           this.onStatus({ state: "LIBP2P_RELAY_CANDIDATE_FAILED", peerId: candidate.peerId, reason: error?.message || String(error) });
         }
