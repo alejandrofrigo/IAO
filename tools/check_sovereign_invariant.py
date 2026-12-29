@@ -426,6 +426,13 @@ def main() -> int:
         source = (ROOT / relative).read_text(encoding="utf-8")
         if "actions/upload-artifact" in source:
             errors.append(f"CENTRAL_PACKAGE_OR_OPERATIONAL_ARTIFACT_PUBLICATION_FORBIDDEN:{relative}")
+    p2p_discovery_source = (ROOT / "omega/libp2p_discovery.py").read_text(encoding="utf-8")
+    for marker in ("dns.resolver", "socket.getaddrinfo"):
+        if marker in p2p_discovery_source:
+            errors.append(f"CENTRAL_DNS_BOOTSTRAP_DEPENDENCY_FORBIDDEN:{marker}")
+    p2p_transport_source = (ROOT / "omega/libp2p_federation.py").read_text(encoding="utf-8")
+    if 'elif host_protocol in {"dns", "dns4", "dns6", "dnsaddr"}:\\n        return False' not in p2p_transport_source:
+        errors.append("DNS_MULTIADDRS_MUST_BE_REJECTED")
     p2p_ci = (ROOT / ".github/workflows/p2p-public-discovery-evidence.yml").read_text(encoding="utf-8")
     for marker in ("schedule:", "actions/upload-artifact", "p2p_public_discovery_smoke.py", "Contact public libp2p DHT"):
         if marker in p2p_ci:
