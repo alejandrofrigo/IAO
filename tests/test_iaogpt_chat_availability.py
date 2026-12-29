@@ -34,3 +34,10 @@ class AvailabilityProbeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_local_bundle_check_never_uses_network_and_finds_peer_assets(self):
+        report = MODULE.check_local_bundle(Path(__file__).resolve().parents[1])
+        self.assertEqual(report["status"], "LOCAL_BUNDLE_VALID")
+        self.assertEqual(report["network_requests"], 0)
+        self.assertEqual(report["remote_dependencies"], 0)
