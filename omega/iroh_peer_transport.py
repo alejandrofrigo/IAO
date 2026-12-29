@@ -387,6 +387,10 @@ class IrohPeerTransportAdapter(_SignedAdapter):
             offer, remote_acceptance,
             initiator_peer_id=local_peer, responder_peer_id=remote_peer,
         )
+        transport_binding = remote_auth["identity"].get("transport_binding")
+        if not isinstance(transport_binding, dict):
+            raise ValueError("IROH_SIGNED_TRANSPORT_BINDING_REQUIRED")
+        ledger.bind_transport_identity(transport_binding)
         ledger.admit(
             offer, remote_acceptance,
             local_peer_id=local_peer, remote_peer_id=remote_peer,
@@ -673,6 +677,10 @@ class IrohPeerListener:
                         own_offer, remote_acceptance,
                         initiator_peer_id=local_peer, responder_peer_id=remote_peer,
                     )
+                    transport_binding = remote_identity.get("transport_binding")
+                    if not isinstance(transport_binding, dict):
+                        raise ValueError("IROH_SIGNED_TRANSPORT_BINDING_REQUIRED")
+                    self.ledger.bind_transport_identity(transport_binding)
                     acceptance = create_consent_acceptance(
                         self.signing_key,
                         remote_offer,
