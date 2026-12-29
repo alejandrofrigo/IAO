@@ -433,7 +433,6 @@
           await this.putReceived(stored);
           this.seenMemory.add(msg.body.id);
           this.onMessage({ ...msg.body, peerId });
-          await this.forwardSyncRecords([stored], peerId);
         }
         const ack = { id: msg.body.id, ackedAt: Date.now(), from: this.peerId };
         const ackPublicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
@@ -577,7 +576,7 @@
     }
 
     async syncReceived(channel) {
-      const rows = await this.allReceived();
+      const rows = (await this.allReceived()).filter(row => row.pinned);
       const knownIds = rows.map(row => row.id).slice(-MAX_SYNC_MESSAGES);
       return this.sendControl(channel, "sync_request", { knownIds });
     }
@@ -595,7 +594,7 @@
         bytes = 0;
       };
       for (const row of rows) {
-        if (!row?.body || !row.signature || !row.publicKey) continue;
+        if (!row?.pinned || !row.body || !row.signature || !row.publicKey) continue;
         const record = { body: row.body, signature: row.signature, publicKey: row.publicKey };
         const size = encoder.encode(JSON.stringify(record)).length;
         if (size > MAX_SYNC_BATCH_BYTES - 1024) {
@@ -613,7 +612,7 @@
       if (!Array.isArray(body.knownIds) || body.knownIds.length > MAX_SYNC_MESSAGES * 2 ||
           body.knownIds.some(id => typeof id !== "string")) return;
       const known = new Set(body.knownIds);
-      const rows = (await this.allReceived()).filter(row => !known.has(row.id));
+      const rows = (await this.allReceived()).filter(row => row.pinned && !known.has(row.id));
       await this.sendSyncRecords(channel, rows);
     }
 
@@ -626,6 +625,9 @@
         if (!original || typeof original.id !== "string" ||
             typeof original.origin !== "string" || typeof original.payload !== "string" ||
             !record.signature || !record.publicKey) continue;
+        let payloadSchema = null;
+        try { payloadSchema = JSON.parse(original.payload)?.schema; } catch {}
+        if (payloadSchema !== "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1") continue;
         try {
           const publicBytes = b64ToBytes(record.publicKey);
           if (await digest(publicBytes) !== original.origin) continue;
