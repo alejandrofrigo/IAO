@@ -45,6 +45,14 @@ The Python package version is pinned in `pyproject.toml`. Its transport options 
 
 The live peer runtime enforces a local degree ceiling of 32, reduced to the peer's local resource capacity where that is lower. Startup reconnection, local-link discovery, explicit invitations and DHT candidate dialing all consult the same connection inventory before opening a new connection. If the runtime cannot inspect that inventory, it opens no additional discovery dials. This prevents one node from accumulating unbounded direct neighbors; it does **not** prove global vertex-disjoint routes. Such route-independence remains a separate evidence gate and must not be reported as verified from local degree alone.
 
+## Peer-verified external reachability
+
+The native peer no longer treats a configured public URL as the only way to announce its browser-facing transport. After an authenticated Identify exchange, it takes the observed public IP and combines it with its actual WebRTC Direct UDP listener port and certificate fingerprint. The candidate is not advertised merely because it was constructed: the peer asks connected federation peers to AutoNAT-dial that exact multiaddress, and only accepts it after two distinct authenticated peers report successful dial-back. The confirmed address is then added to the local swarm's external-address inventory and announced in signed GossipSub, bound to the local PeerID.
+
+This procedure removes dependence on a third-party STUN/TURN/signaling directory for public native peers. It does not promise reachability through every NAT: port-restricted or symmetric NAT mappings may fail the exact dial-back. Such peers must use direct DCUtR hole punching where supported or an explicitly consented, independently operated Circuit Relay v2 peer. Relay operators forward traffic but never grant membership or trust.
+
+The two dial-back identities provide corroborating reachability observations, not proof of two independent human operators. Independent failure-domain accreditation remains separate.
+
 ## Native WebRTC Direct transport implementation
 
 The Rust edge core now includes the libp2p WebRTC Direct transport alongside TCP and QUIC. Standalone `server-node` peers bind a UDP WebRTC Direct listener; the DTLS certificate is persisted under the peer's federation state directory with owner-only file permissions on Unix, so its advertised certificate hash remains stable across restarts. The listener's multiaddress is included in the runtime's listen-address inventory. A regression test verifies certificate persistence.
