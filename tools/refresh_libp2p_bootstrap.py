@@ -39,7 +39,7 @@ def build_manifest(
             or item.get("actualPeerId") != peer_id
             or not isinstance(peer_id, str)
             or not isinstance(multiaddr, str)
-            or "/quic-v1/webtransport/certhash/" not in multiaddr
+            or not any(marker in multiaddr for marker in ("/quic-v1/webtransport/certhash/", "/tls/ws"))
             or not multiaddr.endswith("/p2p/" + peer_id)
         ):
             continue
