@@ -19,6 +19,9 @@ EDGE_CARGO = ROOT / "mobile/rust/edge-core/Cargo.toml"
 EDGE_HOST = ROOT / "mobile/rust/edge-core/src/host.rs"
 P2P_NODE = ROOT / "tools/iao_libp2p_federation_node.py"
 DECOOP = ROOT / "omega/decentralized_cooperation.py"
+MODEL_ADAPTER = ROOT / "omega/adapters/model.py"
+LLM_ROUTER = ROOT / "omega/llm_router.py"
+MODEL_CONFIG = ROOT / "omega/config.py"
 CONSENSUS_GOSSIP = ROOT / "omega/federated_consensus_gossip.py"
 GOSSIP_BUS = ROOT / "omega/federation_gossipsub.py"
 REMOVED_CENTRAL_PATHS = (
@@ -42,6 +45,9 @@ REMOVED_CENTRAL_PATHS = (
     "render.production.yaml",
     "fly.toml",
     "compose.production.yaml",
+    "tests/test_openai_model_adapter.py",
+    "tests/test_openai_responses_adapter.py",
+    "docs/OPENAI_TOOL_INTEGRATION.md",
 )
 
 FIVE_CRITERIA = (
@@ -177,6 +183,24 @@ def main() -> int:
             errors.append("PEER_KEY_MUST_NOT_PROVE_INDEPENDENT_FAILURE_DOMAIN")
         if '"independent_failure_domains_verified": 0' not in node_source:
             errors.append("UNPROVEN_FAILURE_DOMAINS_MUST_NOT_BE_COUNTED")
+    for path, forbidden in (
+        (MODEL_ADAPTER, ("OpenAIResponsesAdapter", "HttpsModelAdapter", "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com", "api.groq.com", "api.deepseek.com")),
+        (LLM_ROUTER, ("llm-providers.json", "urllib.request", "urlopen", "openai-compatible-https")),
+    ):
+        if not path.is_file():
+            errors.append(f"LOCAL_PEER_MODEL_ROUTER_MISSING:{path.relative_to(ROOT)}")
+            continue
+        source = path.read_text(encoding="utf-8")
+        for marker in forbidden:
+            if marker in source:
+                errors.append(f"HOSTED_MODEL_PROVIDER_PATH_REINTRODUCED:{path.relative_to(ROOT)}:{marker}")
+    if not MODEL_CONFIG.is_file() or 'allowed_adapters = {"disabled", "ollama"}' not in MODEL_CONFIG.read_text(encoding="utf-8"):
+        errors.append("MODEL_CONFIG_MUST_ALLOW_ONLY_LOCAL_OLLAMA")
+    if LLM_ROUTER.is_file():
+        router_source = LLM_ROUTER.read_text(encoding="utf-8")
+        for marker in ('"federation-pinned-https"', '"federation-libp2p"', "CENTRAL_MODEL_PROVIDER_FORBIDDEN"):
+            if marker not in router_source:
+                errors.append(f"PEER_ONLY_MODEL_ROUTING_INVARIANT_MISSING:{marker}")
     if not CONSENSUS_GOSSIP.is_file() or not GOSSIP_BUS.is_file():
         errors.append("FEDERATED_CONSENSUS_GOSSIP_TRANSPORT_MISSING")
     else:
