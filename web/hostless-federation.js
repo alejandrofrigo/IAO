@@ -34,6 +34,7 @@
       this.nostrSignaling = null;
       this.nostrDiscoveredPeers = new Set();
       this.nostrHelloSent = new Set();
+      this.pendingNostrMessages = new Map();
       this.onMessage = onMessage;
       this.onBinaryMessage = onBinaryMessage;
       this.onStatus = onStatus;
@@ -423,19 +424,59 @@
       return true;
     }
 
+    prunePendingNostrMessages() {
+      const now = Date.now();
+      for (const [peerId, entries] of this.pendingNostrMessages) {
+        const fresh = entries.filter(entry => entry.expiresAt > now);
+        if (fresh.length) this.pendingNostrMessages.set(peerId, fresh);
+        else this.pendingNostrMessages.delete(peerId);
+      }
+    }
+
+    bufferPendingNostrMessage(peerId, payload) {
+      this.prunePendingNostrMessages();
+      const entries = this.pendingNostrMessages.get(peerId) || [];
+      if (entries.length >= 16) entries.shift();
+      let total = [...this.pendingNostrMessages.values()].reduce((count, list) => count + list.length, 0);
+      while (total >= 64 && this.pendingNostrMessages.size) {
+        const oldestPeerId = this.pendingNostrMessages.keys().next().value;
+        const oldest = this.pendingNostrMessages.get(oldestPeerId) || [];
+        oldest.shift();
+        total -= 1;
+        if (oldest.length) this.pendingNostrMessages.set(oldestPeerId, oldest);
+        else this.pendingNostrMessages.delete(oldestPeerId);
+      }
+      entries.push({ payload, expiresAt: Date.now() + 120000 });
+      this.pendingNostrMessages.set(peerId, entries);
+      this.onStatus({ state: "NOSTR_APP_MESSAGE_BUFFERED", peerId, messageType: payload.type });
+    }
+
+    async flushPendingNostrMessages(peerId) {
+      this.prunePendingNostrMessages();
+      const entries = this.pendingNostrMessages.get(peerId) || [];
+      this.pendingNostrMessages.delete(peerId);
+      for (const entry of entries) {
+        if (entry.expiresAt <= Date.now()) continue;
+        await this.receiveNostrMessage(peerId, entry.payload);
+      }
+    }
+
     async receiveNostrMessage(peerId, payload) {
       if (!this.nostrDiscoveredPeers.has(peerId) || !payload || typeof payload !== "object") return;
+      if (payload.type !== "hello" && !this.authenticatedPeers.has(peerId)) {
+        this.bufferPendingNostrMessage(peerId, payload);
+        return;
+      }
       if (payload.type === "binary_chunk") {
-        if (!this.authenticatedPeers.has(peerId) ||
-            !/^[0-9a-f]{32}$/.test(payload.requestId || "") ||
+        if (!/^[0-9a-f]{32}$/.test(payload.requestId || "") ||
             !Number.isSafeInteger(payload.index) || payload.index < 0 || payload.index > 0xffffffff ||
             typeof payload.chunk !== "string" || payload.chunk.length > 64 * 1024) return;
         const chunk = b64ToBytes(payload.chunk);
         if (!chunk.length || chunk.length > MAX_BINARY_CHUNK_BYTES) return;
         this.onBinaryMessage({ peerId, requestId: payload.requestId, index: payload.index, chunk });
+        this.onStatus({ state: "P2P_BINARY_RELAY_RECEIVED", peerId, requestId: payload.requestId, index, bytes: chunk.length });
         return;
       }
-      if (payload.type !== "hello" && !this.authenticatedPeers.has(peerId)) return;
       await this.receive(peerId, null, JSON.stringify(payload));
     }
 
@@ -512,7 +553,10 @@
           const result = await this.nostrSignaling.sendMessage(peerId, {
             type: "binary_chunk", requestId, index, chunk: bytesToB64(chunk)
           });
-          if (result?.acceptedRelays > 0) return true;
+          if (result?.acceptedRelays > 0) {
+            this.onStatus({ state: "P2P_BINARY_RELAY_SENT", peerId, requestId, index, bytes: chunk.length, acceptedRelays: result.acceptedRelays });
+            return true;
+          }
         }
         throw new Error("P2P_BINARY_CHANNEL_UNAVAILABLE");
       }
@@ -538,6 +582,7 @@
         if (channel.readyState !== "open") throw new Error("P2P_BINARY_CHANNEL_CLOSED");
       }
       channel.send(frame.buffer);
+      this.onStatus({ state: "P2P_BINARY_DIRECT_SENT", peerId, requestId, index, bytes: chunk.length });
       return true;
     }
 
@@ -563,7 +608,10 @@
         if (reconnectTimer) clearTimeout(reconnectTimer);
         this.reconnectTimers.delete(peerId);
         this.onStatus({ state: "PEER_AUTHENTICATED", peerId, consentRecord: msg.consent, handshake: msg.body, signature: msg.signature, publicKey: msg.publicKey, localHandshake: this.localHandshakes.get(peerId), transport: channel ? "webrtc-datachannel" : "nostr-multi-relay" });
-        if (!channel) await this.retransmitNostr(peerId);
+        if (!channel) {
+          await this.flushPendingNostrMessages(peerId);
+          await this.retransmitNostr(peerId);
+        }
         return;
       }
       if (msg.type === "data") {
@@ -636,6 +684,7 @@
         }
       }
       const transport = directDelivered ? "webrtc-datachannel" : delivered ? "nostr-multi-relay" : "offline";
+      this.onStatus({ state: "P2P_MESSAGE_SENT", id: body.id, delivered, transport });
       return { id: body.id, state: delivered ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE", delivered, transport };
     }
 
