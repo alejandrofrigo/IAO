@@ -47,6 +47,7 @@
       this.autoDiscover = true;
       this.reconnectAttempts = new Map();
       this.reconnectTimers = new Map();
+      this.lastSyncRequests = new Map();
     }
 
     async start(providedIdentity, providedConsentRecord) {
@@ -567,6 +568,16 @@
           body, signature: payload.signature, publicKey: payload.publicKey
         })));
         if (expectedHash !== payload.eventHash) return false;
+        const priorRows = await this.allReceived();
+        for (const row of priorRows) {
+          if (!row.pinned) continue;
+          let priorPayload;
+          try { priorPayload = JSON.parse(row.body.payload); } catch { continue; }
+          const priorBody = priorPayload?.body;
+          if (priorBody?.signerPeerId !== body.signerPeerId) continue;
+          if (priorBody.sequence === body.sequence && priorPayload.eventHash !== payload.eventHash) return false;
+          if (priorBody.sequence === body.sequence - 1 && priorPayload.eventHash !== body.previousHash) return false;
+        }
         if (!await this.verifyHistoricalConsentRecord(body.localConsent, body.signerPeerId, payload.publicKey, body.createdAt) ||
             !await this.verifyHistoricalConsentRecord(body.remoteConsent, body.peerId, body.remoteHandshake?.publicKey, body.createdAt)) return false;
         const verifyHandshake = async (record, peerId) => {
@@ -679,6 +690,9 @@
     async handleSyncRequest(peerId, channel, body) {
       if (!Array.isArray(body.knownIds) || body.knownIds.length > MAX_SYNC_MESSAGES * 2 ||
           body.knownIds.some(id => typeof id !== "string")) return;
+      const now = Date.now();
+      if (now - (this.lastSyncRequests.get(peerId) || 0) < 1000) return;
+      this.lastSyncRequests.set(peerId, now);
       const known = new Set(body.knownIds);
       const rows = (await this.allReceived()).filter(row => row.pinned && !known.has(row.id));
       await this.sendSyncRecords(channel, rows);
