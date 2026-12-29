@@ -581,15 +581,16 @@
         }
         if (!await this.verifyHistoricalConsentRecord(body.localConsent, body.signerPeerId, payload.publicKey, body.createdAt) ||
             !await this.verifyHistoricalConsentRecord(body.remoteConsent, body.peerId, body.remoteHandshake?.publicKey, body.createdAt)) return false;
-        const verifyHandshake = async (record, peerId) => {
-          if (!record?.body || record.body.peerId !== peerId || !record.signature || !record.publicKey) return false;
+        const verifyHandshake = async (record, peerId, atTime) => {
+          if (!record?.body || record.body.peerId !== peerId || !record.signature || !record.publicKey ||
+              !Number.isSafeInteger(record.body.issuedAt) || Math.abs(atTime - record.body.issuedAt) > 120000) return false;
           const handshakeBytes = b64ToBytes(record.publicKey);
           if (await digest(handshakeBytes) !== peerId) return false;
           const handshakeKey = await crypto.subtle.importKey("raw", handshakeBytes, { name: "Ed25519" }, false, ["verify"]);
           return crypto.subtle.verify("Ed25519", handshakeKey, b64ToBytes(record.signature), encoder.encode(JSON.stringify(record.body)));
         };
-        return await verifyHandshake(body.localHandshake, body.signerPeerId) &&
-          await verifyHandshake(body.remoteHandshake, body.peerId);
+        return await verifyHandshake(body.localHandshake, body.signerPeerId, body.createdAt) &&
+          await verifyHandshake(body.remoteHandshake, body.peerId, body.createdAt);
       } catch {
         return false;
       }
