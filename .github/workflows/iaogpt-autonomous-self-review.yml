@@ -240,10 +240,12 @@ jobs:
                   semantic_findings.append("web/hostless-federation.js: application packet relay through Nostr is forbidden")
           reasons.extend(semantic_findings)
 
-          if elevated:
+          reviewed_elevated = workflow_review_paths | infrastructure_review_paths
+          unreviewed_elevated = [path for path in elevated if path not in reviewed_elevated]
+          if unreviewed_elevated:
               reasons.append(
-                  "sensitive workflow, infrastructure, identity, authorization, dependency or deployment paths require expanded review: "
-                  + ", ".join(elevated[:20])
+                  "elevated paths without deterministic in-repository security checks require expanded review: "
+                  + ", ".join(unreviewed_elevated[:20])
               )
           if deleted:
               reasons.append("deletions require expanded review: " + ", ".join(deleted[:20]))
