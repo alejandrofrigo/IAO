@@ -78,7 +78,23 @@ async function acceptMembershipEvent(payload, transport) {
 }
 function queueFederationEvidence(event, transport) {
   federationEvidenceQueue = federationEvidenceQueue.then(async () => {
-    if (event.state === "PEER_AUTHENTICATED") {
+    if (event.state === "PEER_IDENTITY_AUTHENTICATED") {
+      const existing = await read("invitation-state") || {};
+      const pendingPeers = Array.isArray(existing.pendingPeers) ? existing.pendingPeers : [];
+      await write("invitation-state", {
+        ...existing,
+        status: "IDENTITY_VERIFIED_WAITING_FOR_DATA_CHANNEL",
+        pendingPeers: [...pendingPeers.filter(peer => peer.peerId !== event.peerId), {
+          peerId: event.peerId,
+          identityVerifiedAt: Date.now(),
+          consentRecord: event.consentRecord,
+          handshake: event.handshake,
+          transport: "nostr-multi-relay",
+          membershipAccredited: false
+        }]
+      });
+      federationStatus.textContent = "Federación: identidad y consentimiento BASIC verificados por señalización; esperando canal de datos. Todavía no hay membresía acreditada.";
+    } else if (event.state === "PEER_AUTHENTICATED" && event.transport === "webrtc-datachannel") {
       const existing = await read("invitation-state") || {};
       const peers = Array.isArray(existing.authenticatedPeers) ? existing.authenticatedPeers : [];
       const proof = {
@@ -145,16 +161,28 @@ function queueFederationEvidence(event, transport) {
       membershipEvent.eventHash = b64(await crypto.subtle.digest("SHA-256", enc.encode(canon({
         body, signature, publicKey: membershipEvent.publicKey
       }))));
+      const sendResult = await transport?.send?.(JSON.stringify(membershipEvent));
+      const replicationStatus = sendResult?.delivered > 0 ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE";
+      const storedMembershipEvent = {
+        ...membershipEvent,
+        chainVerified: true,
+        messageId: sendResult?.id || null,
+        replicationStatus,
+        replicated: false
+      };
       await write("invitation-state", {
         ...existing,
-        status: "BASIC_PEER_AUTHENTICATED",
-        authenticatedPeers: [...peers.filter(peer => peer.peerId !== event.peerId), proof],
-        membershipEvents: [...priorEvents, { ...membershipEvent, chainVerified: true }].slice(-500),
+        status: "BASIC_PEER_AUTHENTICATED_PENDING_REPLICATION",
+        authenticatedPeers: [...peers.filter(peer => peer.peerId !== event.peerId), {
+          ...proof, replicated: false, replicationStatus
+        }],
+        membershipEvents: [...priorEvents, storedMembershipEvent].slice(-500),
         lastAuthenticatedAt: proof.authenticatedAt,
         lastMembershipEventAt: Date.now()
       });
-      await transport?.send?.(JSON.stringify(membershipEvent));
-      federationStatus.textContent = "Federación: peer autenticado; evento BASIC firmado y enviado para réplica.";
+      federationStatus.textContent = sendResult?.delivered > 0
+        ? "Federación: handshake BASIC verificado; evento firmado enviado por canal directo, pendiente de acuse de réplica. No se declara persistencia remota."
+        : "Federación: handshake BASIC verificado; evento firmado en cola local. No se declara réplica ni membresía acreditada.";
     } else if (event.state === "PEER_DISCONNECTED") {
       const existing = await read("invitation-state") || {};
       const peers = (existing.authenticatedPeers || []).map(peer =>
