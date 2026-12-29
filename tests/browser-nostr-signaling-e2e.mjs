@@ -7,13 +7,15 @@ import { chromium } from "playwright";
 const hostless = fs.readFileSync("web/hostless-federation.js");
 const nostr = fs.readFileSync("web/nostr-signaling.js");
 const nostrBundle = fs.readFileSync("web/nostr-tools.bundle.js");
-const html = "<!doctype html><html><head><meta charset='utf-8'></head><body><script src='/nostr-tools.bundle.js'></script><script src='/nostr-signaling.js'></script><script src='/hostless-federation.js'></script></body></html>";
+const artifactTransferSource = fs.readFileSync("web/p2p-artifact-transfer.js");
+const html = "<!doctype html><html><head><meta charset='utf-8'></head><body><script src='/nostr-tools.bundle.js'></script><script src='/nostr-signaling.js'></script><script src='/hostless-federation.js'></script><script src='/p2p-artifact-transfer.js'></script></body></html>";
 const server = http.createServer((request, response) => {
   const path = new URL(request.url, "http://127.0.0.1").pathname;
   response.writeHead(200, { "content-type": path.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8", "cache-control": "no-store" });
   if (path === "/nostr-tools.bundle.js") response.end(nostrBundle);
   else if (path === "/nostr-signaling.js") response.end(nostr);
   else if (path === "/hostless-federation.js") response.end(hostless);
+  else if (path === "/p2p-artifact-transfer.js") response.end(artifactTransferSource);
   else response.end(html);
 });
 server.listen(0, "127.0.0.1");
@@ -42,10 +44,10 @@ try {
     signalingClassLoaded: typeof window.IAOGPTNostrSignaling === "function"
   }));
   logs.push({type:"bundle-status", bundleStatus});
-  const started = await page.evaluate(async roomId => {
+  const started = await page.evaluate(async ({roomId, slot}) => {
     const identity = await crypto.subtle.generateKey({name:"Ed25519"}, false, ["sign","verify"]);
     const publicBytes = new Uint8Array(await crypto.subtle.exportKey("raw", identity.publicKey));
-    const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
+    const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
     const peerId = b64(await crypto.subtle.digest("SHA-256", publicBytes));
     const canonical = value => Array.isArray(value) ? "["+value.map(canonical).join(",")+"]" :
       value && typeof value === "object" ? "{"+Object.keys(value).sort().map(k=>JSON.stringify(k)+":"+canonical(value[k])).join(",")+"}" : JSON.stringify(value);
@@ -53,17 +55,43 @@ try {
     const body = {schema:"IAOGPT_FEDERATION_LOCAL_CONSENT_V1",subjectPeerId:peerId,protocol:"iaogpt-federation-v1",membershipScope:"BASIC",capabilities:["federation.message"],deniedCapabilities:["remote.task.execute","storage.contribute","relay.host","federated.memory.sync","device.control","private.data.read"],issuedAt,expiresAt:issuedAt+31536000000,consent:"EXPLICIT_NEW_CHAT_ACTION",trigger:"NEW_CHAT_CLICK"};
     const signature = b64(await crypto.subtle.sign("Ed25519", identity.privateKey, new TextEncoder().encode(canonical(body))));
     const consentRecord = {body,signature,publicKey:b64(publicBytes),storedAt:issuedAt};
+    const artifactBytes = new Uint8Array(1024 * 1024 + 123);
+    for (let i = 0; i < artifactBytes.length; i++) artifactBytes[i] = (i * 31 + 7) & 255;
+    const artifactDigest = new Uint8Array(await crypto.subtle.digest("SHA-256", artifactBytes));
+    const artifactSha256 = Array.from(artifactDigest, byte => byte.toString(16).padStart(2, "0")).join("");
+    let artifactTransfer = null;
     const node = new window.IAOGPTHostlessFederation({
       roomId,
-      onMessage: message => window.__events.push({type:"message", message}),
+      onMessage: message => {
+        window.__events.push({type:"message", message});
+        if (artifactTransfer) artifactTransfer.handleMessage(message).catch(() => {});
+      },
+      onBinaryMessage: frame => {
+        if (artifactTransfer) artifactTransfer.handleBinary(frame);
+      },
       onStatus: status => window.__events.push({type:"status", status})
     });
     const result = await node.start(identity, consentRecord);
     window.__identity = identity;
     window.__consentRecord = consentRecord;
     window.__node = node;
-    return {peerId,result};
-  }, room);
+    window.__artifactBytes = artifactBytes;
+    window.__artifactSha256 = artifactSha256;
+    window.__slot = slot;
+    artifactTransfer = new window.IAOGPTP2PArtifactTransfer({
+      transport:node,
+      canServe:async sha256 => slot === "A" && sha256 === artifactSha256,
+      openArtifact:async sha256 => {
+        if (slot !== "A" || sha256 !== artifactSha256) return null;
+        return new Response(artifactBytes.slice().buffer, {
+          status:200, headers:{"content-type":"application/octet-stream","content-length":String(artifactBytes.length)}
+        });
+      },
+      onStatus:status => window.__events.push({type:"artifact", status})
+    });
+    window.__artifactTransfer = artifactTransfer;
+    return {peerId,result,artifactSha256,artifactBytes:artifactBytes.length};
+  }, {roomId:room, slot});
   const startupEvents = await page.evaluate(() => window.__events);
   logs.push({type:"started",peerId:started.peerId,result:started.result,startupEvents});
   if (started.result.globalDiscoveryActive !== true) {
