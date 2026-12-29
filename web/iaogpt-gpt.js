@@ -54,6 +54,17 @@ async function acceptMembershipEvent(payload, transport) {
   if (previous && previous.eventHash !== body.previousHash) throw Error("MEMBERSHIP_EVENT_CHAIN_HASH_MISMATCH");
   const stored = { ...payload, receivedAt: Date.now(), chainVerified: body.sequence === 1 || Boolean(previous) };
   const merged = [...events, stored].slice(-500);
+  const signerEvents = merged.filter(item => item.body?.signerPeerId === body.signerPeerId)
+    .sort((a, b) => a.body.sequence - b.body.sequence);
+  const verifiedBySequence = new Map();
+  for (const item of signerEvents) {
+    const sequence = item.body.sequence;
+    const previousItem = verifiedBySequence.get(sequence - 1);
+    item.chainVerified = sequence === 1
+      ? item.body.previousHash === null
+      : Boolean(previousItem && previousItem.eventHash === item.body.previousHash && previousItem.chainVerified);
+    verifiedBySequence.set(sequence, item);
+  }
   await write("invitation-state", {
     ...existing,
     membershipEvents: merged,
@@ -81,18 +92,7 @@ function queueFederationEvidence(event, transport) {
         throw Error("MEMBERSHIP_EVENT_SIGNING_MATERIAL_UNAVAILABLE");
       }
       const priorEvents = Array.isArray(existing.membershipEvents) ? [...existing.membershipEvents] : [];
-      if (transport?.allReceived) {
-        for (const row of await transport.allReceived()) {
-          try {
-            const payload = JSON.parse(row.body.payload);
-            if (payload?.schema === "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1" &&
-                !priorEvents.some(item => (item.eventId || item.body?.eventId) === payload.body?.eventId)) {
-              priorEvents.push(payload);
-            }
-          } catch {}
-        }
-      }
-      const previous = priorEvents
+    const previous = priorEvents
         .filter(item => item.body?.signerPeerId === identity.peerId)
         .sort((a, b) => a.body.sequence - b.body.sequence)
         .at(-1);
