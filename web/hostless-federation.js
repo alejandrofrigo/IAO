@@ -518,6 +518,33 @@
       });
     }
 
+    async verifyHistoricalConsentRecord(record, peerId, publicKeyB64, atTime) {
+      const body = record?.body;
+      const denied = [
+        "remote.task.execute", "storage.contribute", "relay.host",
+        "federated.memory.sync", "device.control", "private.data.read"
+      ];
+      if (!body || !record.signature || record.publicKey !== publicKeyB64 ||
+          body.schema !== "IAOGPT_FEDERATION_LOCAL_CONSENT_V1" ||
+          body.subjectPeerId !== peerId || body.protocol !== "iaogpt-federation-v1" ||
+          body.membershipScope !== "BASIC" ||
+          !((body.consent === "EXPLICIT_NEW_CHAT_ACTION" && body.trigger === "NEW_CHAT_CLICK") ||
+            (body.consent === "EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN" && body.trigger === "FIRST_CHAT_SEND")) ||
+          !Array.isArray(body.capabilities) || body.capabilities.length !== 1 ||
+          body.capabilities[0] !== "federation.message" ||
+          !Array.isArray(body.deniedCapabilities) ||
+          denied.some(capability => !body.deniedCapabilities.includes(capability))) return false;
+      if (!Number.isSafeInteger(atTime) || !Number.isSafeInteger(body.issuedAt) ||
+          !Number.isSafeInteger(body.expiresAt) || body.issuedAt > atTime + 60000 ||
+          body.expiresAt <= atTime || body.expiresAt <= body.issuedAt ||
+          body.expiresAt - body.issuedAt > 366 * 24 * 60 * 60 * 1000) return false;
+      const stableCanonical = value => Array.isArray(value) ? "[" + value.map(stableCanonical).join(",") + "]" :
+        value && typeof value === "object" ? "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + stableCanonical(value[key])).join(",") + "}" :
+        JSON.stringify(value);
+      const key = await crypto.subtle.importKey("raw", b64ToBytes(publicKeyB64), { name: "Ed25519" }, false, ["verify"]);
+      return crypto.subtle.verify("Ed25519", key, b64ToBytes(record.signature), encoder.encode(stableCanonical(body)));
+    }
+
     async verifyMembershipPayload(payload) {
       try {
         const body = payload?.body;
@@ -540,8 +567,8 @@
           body, signature: payload.signature, publicKey: payload.publicKey
         })));
         if (expectedHash !== payload.eventHash) return false;
-        if (!await this.verifyConsentRecord(body.localConsent, body.signerPeerId, payload.publicKey) ||
-            !await this.verifyConsentRecord(body.remoteConsent, body.peerId, body.remoteHandshake?.publicKey)) return false;
+        if (!await this.verifyHistoricalConsentRecord(body.localConsent, body.signerPeerId, payload.publicKey, body.createdAt) ||
+            !await this.verifyHistoricalConsentRecord(body.remoteConsent, body.peerId, body.remoteHandshake?.publicKey, body.createdAt)) return false;
         const verifyHandshake = async (record, peerId) => {
           if (!record?.body || record.body.peerId !== peerId || !record.signature || !record.publicKey) return false;
           const handshakeBytes = b64ToBytes(record.publicKey);
