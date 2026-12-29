@@ -93,11 +93,12 @@ function queueFederationEvidence(event, transport) {
       }
       const priorEvents = Array.isArray(existing.membershipEvents) ? [...existing.membershipEvents] : [];
       if (transport?.allReceived && transport?.verifyMembershipPayload) {
-        for (const row of await transport.allReceived()) {
+        const receivedRows = await transport.allReceived();
+        for (const row of receivedRows) {
           try {
             const payload = JSON.parse(row.body.payload);
             if (payload?.schema === "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1" &&
-                await transport.verifyMembershipPayload(payload) &&
+                await transport.verifyMembershipPayload(payload, receivedRows) &&
                 !priorEvents.some(item => (item.eventId || item.body?.eventId) === payload.body?.eventId)) {
               priorEvents.push(payload);
             }
