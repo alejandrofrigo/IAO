@@ -14,6 +14,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from omega.secure_file_permissions import open_private_file, secure_private_file
+
 from omega.elastic_capacity import peer_capacity
 from typing import Any
 
@@ -104,26 +106,17 @@ def is_local_mdns_multiaddr(address: Any) -> bool:
 
 
 def _secure_identity_file(path: str | Path) -> None:
-    """Enforce private permissions without following a symlink."""
-    target = Path(path)
-    if not hasattr(os, "O_NOFOLLOW"):
-        raise RuntimeError("P2P_NOFOLLOW_UNSUPPORTED")
-    flags = os.O_RDONLY | os.O_NOFOLLOW
+    """Enforce private permissions and reject symlinks on every supported OS."""
+    fd = None
     try:
-        fd = os.open(target, flags)
+        fd = open_private_file(path, os.O_RDONLY)
     except OSError as exc:
         raise RuntimeError("P2P_IDENTITY_PATH_REFUSED") from exc
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
-            raise RuntimeError("P2P_IDENTITY_PATH_REFUSED")
-        os.fchmod(fd, 0o600)
-        if stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
-            raise RuntimeError("P2P_IDENTITY_PERMISSION_HARDENING_FAILED")
-    except OSError as exc:
+    except RuntimeError as exc:
         raise RuntimeError("P2P_IDENTITY_PERMISSION_HARDENING_FAILED") from exc
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
 
 
 def _load_or_create_identity(path, create_identity_from_seed, load_identity, save_identity):
@@ -142,10 +135,10 @@ def _load_or_create_identity(path, create_identity_from_seed, load_identity, sav
         prefix=".peer-identity-", suffix=".tmp", dir=str(target.parent)
     )
     try:
-        os.fchmod(fd, 0o600)
+        temp_path = Path(temp_name)
+        secure_private_file(temp_path, fd)
         os.close(fd)
         fd = -1
-        temp_path = Path(temp_name)
         save_identity(key_pair, temp_path)
         _secure_identity_file(temp_path)
         try:
