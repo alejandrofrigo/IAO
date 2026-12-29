@@ -302,6 +302,8 @@ def test_browser_uses_kademlia_dht_client_for_permissionless_relay_discovery():
     assert 'from "@libp2p/kad-dht"' in entry
     assert 'from "@libp2p/ping"' in entry
     assert "ping: ping()" in entry
+    assert "connectionEncrypters: [noise()]" in entry
+    assert "connectionEncryption:" not in entry
     assert 'protocol: "/ipfs/kad/1.0.0"' in entry
     assert "clientMode: true" in entry
     assert "removePrivateAddressesMapper" in entry
