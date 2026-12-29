@@ -433,6 +433,17 @@
         await withTimeout(stream.sink([]), 10000, "LIBP2P_BINARY_RESPONSE_TIMEOUT");
       });
       await node.start();
+      const localWebRtcAddress = node.getMultiaddrs().map(address => address.toString())
+        .find(address => address.includes("/webrtc/p2p/" + node.peerId.toString()));
+      if (typeof RTCPeerConnection === "function" && !localWebRtcAddress) {
+        await node.stop().catch(() => {});
+        throw new Error("LIBP2P_WEBRTC_LISTENER_UNAVAILABLE");
+      }
+      if (localWebRtcAddress) this.onStatus({
+        state: "LIBP2P_WEBRTC_LISTENER_READY",
+        libp2pPeerId: node.peerId.toString(),
+        multiaddr: localWebRtcAddress
+      });
       this.libp2pNode = node;
       const pendingAddresses = [...this.pendingLibp2pAddresses.entries()];
       this.pendingLibp2pAddresses.clear();
@@ -529,8 +540,8 @@
       }
       const relayBase = body.multiaddr.slice(0, -suffix.length);
       const dialAddresses = [
-        relayBase + "/p2p-circuit/p2p/" + body.libp2pPeerId,
-        relayBase + "/p2p-circuit/webrtc/p2p/" + body.libp2pPeerId
+        relayBase + "/p2p-circuit/webrtc/p2p/" + body.libp2pPeerId,
+        relayBase + "/p2p-circuit/p2p/" + body.libp2pPeerId
       ];
       let connection = null;
       let selectedAddress = null;
