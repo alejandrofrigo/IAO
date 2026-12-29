@@ -136,6 +136,7 @@ from omega.dht_record_store import (  # noqa: E402
 )
 from omega.libp2p_federation import (  # noqa: E402
     PROTOCOL_ID,
+    _node_identity,
     is_public_dialable_multiaddr,
     open_verified_stream,
     register_protocol,
@@ -1585,7 +1586,7 @@ async def _run():
                             (candidate["peer_id"], candidate)
                             for candidate in native_endpoint_candidates
                             if (
-                                candidate.get("node_id") != sovereign_identity(app_key)[0]
+                                candidate.get("node_id") != _node_identity(app_key)[0]
                                 and candidate.get("libp2p_peer_id") != str(host.get_id())
                             )
                         ],
@@ -2132,7 +2133,7 @@ async def _run():
                         iroh_listener_status["record_error"] = (
                             f"{type(iroh_record_error).__name__}:{iroh_record_error}"
                         )[:160]
-                record_key = "/iao/peer/" + sovereign_identity(app_key)[0]
+                record_key = "/iao/peer/" + _node_identity(app_key)[0]
                 existing_record = record_store.get(record_key)
                 refresh_record = True
                 if existing_record is not None:
