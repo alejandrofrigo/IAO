@@ -69,3 +69,12 @@ def test_public_chat_uses_verified_libp2p_relay_candidates_for_fallback_transpor
     assert '"./libp2p-browser.bundle.js"' in worker
     assert 'CACHE_PREFIX + "v14"' in worker
     assert 'web/libp2p-browser-entry.mjs --bundle' in pages
+
+
+def test_relay_candidate_refresh_is_limited_to_verified_reservations_on_main():
+    workflow = (ROOT / ".github" / "workflows" / "browser-libp2p-webtransport-probe.yml").read_text(encoding="utf-8")
+    self_review = (ROOT / ".github" / "workflows" / "iaogpt-autonomous-self-review.yml").read_text(encoding="utf-8")
+    assert "contents: write" in workflow
+    assert "python tools/refresh_libp2p_bootstrap.py" in workflow
+    assert "github.ref == 'refs/heads/main'" in workflow
+    assert 'else {"contents"} if path == ".github/workflows/browser-libp2p-webtransport-probe.yml"' in self_review
