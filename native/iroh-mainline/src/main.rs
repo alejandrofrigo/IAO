@@ -862,8 +862,7 @@ mod tests {
 
     #[test]
     fn external_address_config_parses_ipv4_and_ipv6() -> Result<(), Box<dyn std::error::Error>> {
-        let addresses =
-            parse_external_addresses("203.0.113.10:9000, [2001:db8::1]:9001")?;
+        let addresses = parse_external_addresses("203.0.113.10:9000, [2001:db8::1]:9001")?;
         assert_eq!(addresses.len(), 2);
         assert!(addresses[0].is_ipv4());
         assert!(addresses[1].is_ipv6());
