@@ -17,7 +17,7 @@ use crate::{
 };
 use futures::StreamExt;
 use libp2p::{
-    autonat, dcutr, identify, identity, kad, mdns, noise, ping, relay, request_response,
+    autonat, dcutr, gossipsub, identify, identity, kad, mdns, noise, ping, relay, request_response,
     swarm::{behaviour::toggle::Toggle, NetworkBehaviour, SwarmEvent},
     tcp, yamux, Multiaddr, PeerId, StreamProtocol, Swarm,
 };
@@ -28,6 +28,7 @@ use zeroize::{Zeroize, Zeroizing};
 #[derive(NetworkBehaviour)]
 struct EdgeBehaviour {
     identify: identify::Behaviour,
+    gossipsub: gossipsub::Behaviour,
     mdns: mdns::tokio::Behaviour,
     ping: ping::Behaviour,
     edge: request_response::Behaviour<EdgeCodec>,
@@ -951,6 +952,10 @@ fn canonical_bootstrap_address(raw: &str) -> Option<String> {
 }
 
 const MAX_CACHED_BOOTSTRAP_PEERS: usize = 32;
+const PEER_ANNOUNCEMENT_TOPIC: &str = "/iaogpt/federation/peer-announcements/1.0.0";
+const PEER_ANNOUNCEMENT_SCHEMA: &str = "IAOGPT_P2P_PEER_ANNOUNCEMENT_V1";
+const PEER_ANNOUNCEMENT_TTL_SECONDS: i64 = 600;
+const MAX_PEER_ANNOUNCEMENT_BYTES: usize = 16 * 1024;
 
 // Loopback addresses are valid for one-shot transports (including the local
 // Tor SOCKS bridge) but are never useful after process restart.
@@ -1102,6 +1107,60 @@ fn persist_bootstrap_address(path: &PathBuf, address: &str) -> bool {
     fs::rename(&temp_path, path).is_ok()
 }
 
+fn encode_peer_announcement(peer_id: &PeerId, addresses: &[String], now: i64) -> Option<Vec<u8>> {
+    if now <= 0 || addresses.is_empty() || addresses.len() > 8 { return None; }
+    let mut canonical = Vec::new();
+    for raw in addresses {
+        let address = canonical_bootstrap_address(raw)?;
+        let parsed = Multiaddr::from_str(&address).ok()?;
+        if parsed.iter().last() != Some(libp2p::multiaddr::Protocol::P2p(peer_id.clone()))
+            || !is_persistable_bootstrap_address(&address) || canonical.contains(&address) { return None; }
+        canonical.push(address);
+    }
+    let event = serde_json::json!({
+        "schema": PEER_ANNOUNCEMENT_SCHEMA, "version": 1, "peer_id": peer_id.to_string(),
+        "issued_at": now, "expires_at": now + PEER_ANNOUNCEMENT_TTL_SECONDS, "multiaddrs": canonical,
+    });
+    let payload = serde_json::to_vec(&event).ok()?;
+    (payload.len() <= MAX_PEER_ANNOUNCEMENT_BYTES).then_some(payload)
+}
+
+fn decode_peer_announcement(payload: &[u8], source: &PeerId, now: i64) -> Vec<String> {
+    if payload.is_empty() || payload.len() > MAX_PEER_ANNOUNCEMENT_BYTES || now <= 0 { return Vec::new(); }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(payload) else { return Vec::new(); };
+    let Some(object) = value.as_object() else { return Vec::new(); };
+    if object.len() != 6 || value.get("schema").and_then(|v| v.as_str()) != Some(PEER_ANNOUNCEMENT_SCHEMA)
+        || value.get("version").and_then(|v| v.as_u64()) != Some(1)
+        || value.get("peer_id").and_then(|v| v.as_str()) != Some(source.to_string().as_str()) { return Vec::new(); }
+    let (Some(issued), Some(expires), Some(entries)) = (
+        value.get("issued_at").and_then(|v| v.as_i64()), value.get("expires_at").and_then(|v| v.as_i64()),
+        value.get("multiaddrs").and_then(|v| v.as_array()),
+    ) else { return Vec::new(); };
+    if issued <= 0 || issued > now.saturating_add(60) || expires < now || expires <= issued
+        || expires - issued > PEER_ANNOUNCEMENT_TTL_SECONDS || entries.is_empty() || entries.len() > 8 { return Vec::new(); }
+    let mut result = Vec::new();
+    for entry in entries {
+        let Some(raw) = entry.as_str() else { return Vec::new(); };
+        let Some(address) = canonical_bootstrap_address(raw) else { return Vec::new(); };
+        let Ok(parsed) = Multiaddr::from_str(&address) else { return Vec::new(); };
+        if parsed.iter().last() != Some(libp2p::multiaddr::Protocol::P2p(source.clone()))
+            || !is_persistable_bootstrap_address(&address) || result.contains(&address) { return Vec::new(); }
+        result.push(address);
+    }
+    result
+}
+
+fn publish_local_peer_announcement(swarm: &mut Swarm<EdgeBehaviour>, local_peer_id: &PeerId) {
+    let Ok(raw) = std::env::var("IAO_P2P_PUBLIC_MULTIADDR") else { return; };
+    let Some(payload) = encode_peer_announcement(local_peer_id, &[raw], unix_time_seconds()) else { return; };
+    let topic = gossipsub::IdentTopic::new(PEER_ANNOUNCEMENT_TOPIC);
+    let _ = swarm.behaviour_mut().gossipsub.publish(topic, payload);
+}
+
+fn unix_time_seconds() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64
+}
+
 fn shard_provider_key(manifest_id: &str, shard_index: u32) -> String {
     format!("/iao/shard/{manifest_id}/{shard_index}")
 }
@@ -1186,11 +1245,24 @@ fn build_swarm(
             #[cfg(feature = "server-node")]
             dht.set_mode(Some(kad::Mode::Server));
 
+            let gossip_config = gossipsub::ConfigBuilder::default()
+                .validation_mode(gossipsub::ValidationMode::Strict)
+                .build()
+                .map_err(|_| ())?;
+            let mut gossip = gossipsub::Behaviour::new(
+                gossipsub::MessageAuthenticity::Signed(key.clone()),
+                gossip_config,
+            )
+            .map_err(|_| ())?;
+            let peer_announcement_topic = gossipsub::IdentTopic::new(PEER_ANNOUNCEMENT_TOPIC);
+            gossip.subscribe(&peer_announcement_topic).map_err(|_| ())?;
+
             EdgeBehaviour {
                 identify: identify::Behaviour::new(identify::Config::new(
                     "/iao/federation/1.0.0".into(),
                     key.public(),
                 )),
+                gossipsub: gossip,
                 mdns,
                 ping: ping::Behaviour::default(),
                 dht,
@@ -1503,6 +1575,33 @@ async fn run_swarm(
             }
             event = swarm.select_next_some() => {
                 match event {
+                    SwarmEvent::Behaviour(EdgeBehaviourEvent::Gossipsub(gossipsub::Event::Message {
+                        message, ..
+                    })) => {
+                        // Signed announcements are discovery hints only. They never
+                        // grant membership, capabilities, storage or compute rights.
+                        if let Some(source) = message.source {
+                            let now = unix_time_seconds();
+                            for candidate in decode_peer_announcement(&message.data, &source, now) {
+                                if let Some((transport, _)) = candidate.rsplit_once("/p2p/") {
+                                    if let Ok(address) = Multiaddr::from_str(transport) {
+                                        swarm.behaviour_mut().dht.add_address(&source, address);
+                                    }
+                                }
+                                if !bootstrap_addresses.contains(&candidate)
+                                    && bootstrap_addresses.len() < MAX_CACHED_BOOTSTRAP_PEERS
+                                {
+                                    bootstrap_addresses.push(candidate.clone());
+                                    if let Some(path) = peer_cache_path.as_ref() {
+                                        let _ = persist_bootstrap_address(path, &candidate);
+                                    }
+                                }
+                                if let Ok(address) = Multiaddr::from_str(&candidate) {
+                                    let _ = swarm.dial(address);
+                                }
+                            }
+                        }
+                    }
                     SwarmEvent::Behaviour(EdgeBehaviourEvent::Mdns(mdns::Event::Discovered(peers))) => {
                         // LAN discovery is active only while the owner has explicitly started
                         // the network-only node. mDNS hints are never persisted or trusted:
@@ -1603,6 +1702,7 @@ async fn run_swarm(
                         let _ = swarm.behaviour_mut().dht.bootstrap();
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+                        publish_local_peer_announcement(&mut swarm, &local_peer_id);
                         if let Ok(mut peers) = connected_peer_ids.lock() {
                             let peer = peer_id.to_string();
                             if !peers.contains(&peer) { peers.push(peer); }
