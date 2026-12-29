@@ -134,6 +134,8 @@ class _IrohChannel:
     connection: Any
     local_peer_id: str
     remote_peer_id: str
+    owns_endpoint: bool = True
+    owns_runner: bool = True
     pending_stream: Any = None
 
 
@@ -154,6 +156,7 @@ class IrohPeerTransportAdapter(_SignedAdapter):
         )
         self.identity_path = _identity_path(identity_path)
         self.relay_urls = _relay_urls(relay_urls)
+        self.endpoint_provider: Any = None
 
     def supports(self, endpoint: dict[str, Any]) -> bool:
         address = endpoint.get("address")
@@ -172,6 +175,30 @@ class IrohPeerTransportAdapter(_SignedAdapter):
         ticket_text = endpoint.get("address")
         if not self.supports(endpoint):
             raise ValueError("IROH_ENDPOINT_TICKET_INVALID")
+        provider = self.endpoint_provider
+        if provider is not None and provider.endpoint is not None and provider.runner is not None:
+            runner = provider.runner
+
+            async def dial_shared():
+                ticket = iroh.EndpointTicket.from_string(ticket_text)
+                address = ticket.endpoint_addr()
+                connection = await provider.endpoint.connect(address, IROH_ALPN)
+                remote_endpoint_id = str(address.id())
+                if str(connection.remote_id()) != remote_endpoint_id:
+                    raise ValueError("IROH_REMOTE_ENDPOINT_ID_MISMATCH")
+                return connection, remote_endpoint_id
+
+            connection, remote_endpoint_id = await runner.call(dial_shared(), timeout=30)
+            return _IrohChannel(
+                runner=runner,
+                endpoint=provider.endpoint,
+                connection=connection,
+                local_peer_id=str(provider.endpoint.id()),
+                remote_peer_id=remote_endpoint_id,
+                owns_endpoint=False,
+                owns_runner=False,
+            )
+
         runner = _IrohAsyncioRunner()
 
         async def dial():
@@ -296,11 +323,13 @@ class IrohPeerTransportAdapter(_SignedAdapter):
     async def close(self, channel: _IrohChannel) -> None:
         async def close():
             channel.connection.close(0, b"iaogpt transport complete")
-            await channel.endpoint.close()
+            if channel.owns_endpoint:
+                await channel.endpoint.close()
         try:
             await channel.runner.call(close(), timeout=5)
         finally:
-            channel.runner.close()
+            if channel.owns_runner:
+                channel.runner.close()
 
 
 class IrohPeerListener:
