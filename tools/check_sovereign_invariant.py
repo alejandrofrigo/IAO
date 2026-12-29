@@ -11,6 +11,7 @@ AUDIT = ROOT / "scripts/replica_recurring_audit.py"
 DECENTRALIZED_ONLY = ROOT / "docs/architecture/IAOGPT_DECENTRALIZED_ONLY_FEDERATION.md"
 LEGACY_DISCOVERY = ROOT / "omega/federation_discovery_engine.py"
 LEGACY_REGISTRY = ROOT / "omega/federation_registry_api.py"
+LEGACY_COORDINATOR = ROOT / "omega/central_coordinator.py"
 
 FIVE_CRITERIA = (
     "IAOGPT_CRITERION_DECENTRALIZED",
@@ -112,6 +113,16 @@ def main() -> int:
         for marker in forbidden:
             if marker in source:
                 errors.append(f"CENTRAL_REGISTRY_PATH_REINTRODUCED:{path.relative_to(ROOT)}:{marker}")
+
+    if not LEGACY_COORDINATOR.is_file():
+        errors.append("LEGACY_CENTRAL_COORDINATOR_FILE_MISSING")
+    else:
+        coordinator = LEGACY_COORDINATOR.read_text(encoding="utf-8")
+        if "CENTRAL_COORDINATOR_FORBIDDEN_DECENTRALIZED_ONLY" not in coordinator:
+            errors.append("LEGACY_CENTRAL_COORDINATOR_NOT_DISABLED")
+        for marker in ("while True", "/proc", "subprocess", "control_plane", "importlib"):
+            if marker in coordinator:
+                errors.append(f"CENTRAL_COORDINATOR_RUNTIME_REINTRODUCED:{marker}")
 
     if "supported mobile participation path remains Android" in policy:
         errors.append("ANDROID_MUST_NOT_BE_A_MANDATORY_ENDPOINT_CLASS")
