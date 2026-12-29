@@ -746,6 +746,50 @@ class IrohPeerListener:
             self.endpoint = None
 
 
+
+async def send_iroh_signed_application_message(
+    adapter: IrohPeerTransportAdapter, peer: dict[str, Any], *,
+    ledger: Any, sequence: int, capability: str, payload: dict[str, Any],
+    consent: bool = False, basic_auto_admit: bool = False,
+    capabilities: list[str] | None = None,
+) -> dict[str, Any]:
+    """Discover, mutually admit BASIC, and exchange one signed Iroh message."""
+    endpoints = peer.get("endpoints", [])
+    endpoint = next(
+        (item for item in endpoints if isinstance(item, dict)
+         and item.get("transport") == "iroh"),
+        None,
+    )
+    if endpoint is None:
+        raise ValueError("IROH_PEER_ENDPOINT_NOT_ADVERTISED")
+    expected_node_id = peer.get("peer_id")
+    if not isinstance(expected_node_id, str) or not expected_node_id:
+        raise ValueError("IROH_EXPECTED_IAOGPT_NODE_ID_REQUIRED")
+    channel = await adapter.connect(endpoint)
+    try:
+        remote_identity = await adapter.establish_bilateral_admission(
+            channel,
+            expected_node_id=expected_node_id,
+            ledger=ledger,
+            capabilities=capabilities or [],
+            consent=consent,
+            basic_auto_admit=basic_auto_admit,
+        )
+        result = await adapter.send_signed_application_message(
+            channel,
+            remote_identity=remote_identity,
+            ledger=ledger,
+            sequence=sequence,
+            capability=capability,
+            payload=payload,
+        )
+        result["local_peer_id"] = channel.local_peer_id
+        result["remote_peer_id"] = channel.remote_peer_id
+        return result
+    finally:
+        await adapter.close(channel)
+
+
 def register_iroh_peer_transport(
     registry: PeerTransportRegistry, *, local_peer_id: str,
     signing_key: Any, format_registry: Any,
