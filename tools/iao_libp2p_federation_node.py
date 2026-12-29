@@ -1576,6 +1576,8 @@ async def _run():
                 native_endpoint_exchange_attempted = 0
                 native_endpoint_exchange_verified = 0
                 native_endpoint_exchange_failed = 0
+                iroh_application_messages_sent = 0
+                iroh_application_message_failures = 0
                 if CONSENT or BASIC_AUTO_ADMIT:
                     native_batch, native_endpoint_cursor = _rotating_handshake_batch(
                         [
@@ -1622,6 +1624,52 @@ async def _run():
                                 "transport_results": transport_results,
                                 "member": False,
                             })
+                            iroh_endpoint = next(
+                                (item for item in candidate.get("endpoints", [])
+                                 if isinstance(item, dict) and item.get("transport") == "iroh"),
+                                None,
+                            )
+                            if iroh_endpoint is not None and (CONSENT or BASIC_AUTO_ADMIT):
+                                try:
+                                    from omega.iroh_peer_transport import send_iroh_signed_application_message
+
+                                    iroh_registrations = peer_transport_registry.adapters_for(iroh_endpoint)
+                                    iroh_adapter = next(
+                                        (item.adapter for item in iroh_registrations
+                                         if item.transport_id == "iroh"),
+                                        None,
+                                    )
+                                    if iroh_adapter is None:
+                                        raise ValueError("IROH_TRANSPORT_ADAPTER_NOT_REGISTERED")
+                                    iroh_message = await send_iroh_signed_application_message(
+                                        iroh_adapter,
+                                        {"peer_id": peer_text, "endpoints": [iroh_endpoint]},
+                                        ledger=sovereign_ledger,
+                                        sequence=int(time.time() * 1000),
+                                        capability="federation.message",
+                                        payload={
+                                            "kind": "federation.cycle.heartbeat",
+                                            "protocol": "IAOGPT_SOVEREIGN_PEER_CYCLE_V1",
+                                            "issued_at": int(time.time()),
+                                        },
+                                        consent=CONSENT,
+                                        basic_auto_admit=BASIC_AUTO_ADMIT,
+                                        capabilities=[],
+                                    )
+                                    native_endpoint_exchange_results[-1]["application_message"] = iroh_message
+                                    if iroh_message.get("status") == "SIGNED_RECEIPT_VERIFIED":
+                                        iroh_application_messages_sent += 1
+                                        sovereign_messages_sent += 1
+                                    else:
+                                        iroh_application_message_failures += 1
+                                except Exception as iroh_message_error:
+                                    iroh_application_message_failures += 1
+                                    native_endpoint_exchange_results[-1]["application_message"] = {
+                                        "status": "FAILED",
+                                        "reason": (
+                                            f"{type(iroh_message_error).__name__}:{iroh_message_error}"
+                                        )[:160],
+                                    }
                             # Keep the best accreditation and successful
                             # transport receipts across cycles; a transient
                             # failure on another adapter cannot downgrade it.
@@ -1667,6 +1715,8 @@ async def _run():
                     "attempted": native_endpoint_exchange_attempted,
                     "verified": native_endpoint_exchange_verified,
                     "failed": native_endpoint_exchange_failed,
+                    "iroh_signed_application_messages_sent": iroh_application_messages_sent,
+                    "iroh_signed_application_message_failures": iroh_application_message_failures,
                     "candidates_available": len(native_endpoint_candidates),
                     "results": native_endpoint_exchange_results,
                     "membership_granted_by_exchange": False,
