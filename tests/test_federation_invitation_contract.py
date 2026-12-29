@@ -174,3 +174,10 @@ def test_membership_peer_store_ack_requires_matching_event_hash_and_signer():
     assert 'receipt.body.membershipEventHash === membershipEvent.eventHash' in source
     assert 'receipt.body.from === event.peerId' in source
     assert 'peerStoreAcknowledged, replicated: false, replicationStatus' in source
+
+
+def test_first_send_reuses_valid_new_chat_consent_after_transport_retry():
+    script = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    assert 'const storedIdentity=await read("ed25519"),storedConsent=await read("basic-consent")' in script
+    assert 'verifyConsentRecord(storedConsent,storedIdentity)' in script
+    assert 'if(!authorization)authorization=await consent("FIRST_CHAT_SEND")' in script
