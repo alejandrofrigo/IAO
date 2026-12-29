@@ -71,7 +71,7 @@ const federationStub = `
     close() {}
   };
 `;
-for (const asset of ["hostless-federation.js", "nostr-signaling.js", "nostr-tools.bundle.js"]) {
+for (const asset of ["hostless-federation.js", "nostr-signaling.js", "nostr-tools.bundle.js", "libp2p-browser.bundle.js"]) {
   page.route(`**/${asset}`, route => route.fulfill({
     status: 200,
     contentType: "application/javascript",
