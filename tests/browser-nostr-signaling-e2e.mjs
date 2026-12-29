@@ -140,6 +140,13 @@ try {
     const direct = window.__node.peers.get(remoteId)?._iaoChannel;
     if (direct && direct.readyState === "open") direct.close();
   }, remotePeerId);
+  const localRelayReservation = relayAuthenticated.find(event => event.type === "status" &&
+    event.status.state === "LIBP2P_RELAY_RESERVATION_ESTABLISHED");
+  const remoteRelayDial = relayAuthenticated.find(event => event.type === "status" &&
+    event.status.state === "LIBP2P_CIRCUIT_RELAY_DIALED" && event.status.peerId === remotePeerId);
+  if (!localRelayReservation?.status?.libp2pPeerId || !remoteRelayDial?.status?.libp2pPeerId) {
+    throw new Error("LIBP2P_PEER_ID_BINDING_EVIDENCE_MISSING");
+  }
   const sent = await page.evaluate(() => window.__node.send({
     schema:"IAOGPT_CHAT_MESSAGE_V1",
     content:"iaogpt-cross-runner-" + crypto.randomUUID(),
@@ -280,6 +287,8 @@ try {
     room,
     peerId:started.peerId,
     remotePeerId,
+    libp2pPeerId:localRelayReservation.status.libp2pPeerId,
+    remoteLibp2pPeerId:remoteRelayDial.status.libp2pPeerId,
     nostrRelayCount:started.result.nostrRelayCount,
     acceptedRelays:started.result.nostrAcceptedRelays,
     globalDiscoveryActive:started.result.globalDiscoveryActive,
