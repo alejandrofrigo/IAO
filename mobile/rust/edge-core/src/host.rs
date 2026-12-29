@@ -2096,6 +2096,34 @@ mod tests {
     }
 
     #[test]
+    fn gossip_peer_announcement_requires_origin_binding_and_public_addresses() {
+        let mut seed = [71u8; 32];
+        let key = identity::Keypair::ed25519_from_bytes(&mut seed).unwrap();
+        let peer = key.public().to_peer_id();
+        let address = format!("/ip4/8.8.8.8/tcp/4001/p2p/{peer}");
+        let payload = encode_peer_announcement(&peer, &[address.clone()], 1_800_000_000)
+            .expect("valid public peer announcement");
+        assert_eq!(
+            decode_peer_announcement(&payload, &peer, 1_800_000_001),
+            vec![address]
+        );
+        assert!(decode_peer_announcement(&payload, &PeerId::random(), 1_800_000_001).is_empty());
+        assert!(decode_peer_announcement(&payload, &peer, 1_800_000_700).is_empty());
+    }
+
+    #[test]
+    fn gossip_peer_announcement_rejects_private_and_mismatched_addresses() {
+        let mut seed = [72u8; 32];
+        let key = identity::Keypair::ed25519_from_bytes(&mut seed).unwrap();
+        let peer = key.public().to_peer_id();
+        let private = format!("/ip4/192.168.1.10/tcp/4001/p2p/{peer}");
+        assert!(encode_peer_announcement(&peer, &[private], 1_800_000_000).is_none());
+        let other = PeerId::random();
+        let mismatched = format!("/ip4/8.8.8.8/tcp/4001/p2p/{other}");
+        assert!(encode_peer_announcement(&peer, &[mismatched], 1_800_000_000).is_none());
+    }
+
+    #[test]
     fn dht_provider_keys_are_stable_and_shard_scoped() {
         let manifest = "ab".repeat(32);
         assert_eq!(
