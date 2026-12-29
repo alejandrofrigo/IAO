@@ -354,7 +354,7 @@ instance=new Transport({
   },
   onBinaryMessage:frame=>artifactTransfer?.handleBinary(frame)
 });try{const result=await instance.start(identity,consentRecord);
-if(typeof window.IAOGPTP2PArtifactTransfer==="function"&&globalThis.caches?.open){
+if(typeof window.IAOGPTP2PArtifactTransfer==="function"){
   artifactTransfer=new window.IAOGPTP2PArtifactTransfer({
     transport:instance,
     canServe:async(sha256,_peerId,maxBytes)=>{
