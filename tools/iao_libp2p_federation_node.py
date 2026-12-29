@@ -27,7 +27,6 @@ from omega.sovereign_libp2p_transport import (  # noqa: E402
     send_remote_task,
 )
 from omega.federation_evidence_inbox import FederationEvidenceInbox  # noqa: E402
-from omega.federation_evidence_feed import import_public_feed  # noqa: E402
 from omega.federation_gossipsub import (  # noqa: E402
     FederationGossipBus, extract_native_endpoint_candidates,
 )
@@ -69,7 +68,6 @@ from omega.universal_peer_interop import (
 from omega.libp2p_nat_traversal import configure_nat_traversal  # noqa: E402
 from omega.onion_discovery import (  # noqa: E402
     build_onion_peer_multiaddr, build_peer_record_listen_addresses,
-    fetch_onion_peer_feed,
 )
 from omega.onion_peer_tunnel import OnionPeerTunnelManager  # noqa: E402
 
@@ -883,32 +881,20 @@ async def _run():
                             record["granted_capabilities"] = []
                             discovered[record["peer_id"]] = (peer_id, record)
                             open_dht_discovery_result["candidates_added"] += 1
-                # Onion directories are a bounded, Tor-routed discovery channel.
-                # Their self-signed peer records are verified before becoming
-                # candidates; they never grant federation admission.
-                try:
-                    onion_feed_result = await trio.to_thread.run_sync(
-                        lambda: fetch_onion_peer_feed(
-                            Path(os.environ.get(
-                                "IAO_NETWORK_DISCOVERY_CONFIG",
-                                str(ROOT / "config" / "network-discovery.json"),
-                            )),
-                            socks_host=os.environ.get("IAO_TOR_SOCKS_HOST", "peer-tor"),
-                            socks_port=int(os.environ.get("IAO_TOR_SOCKS_PORT", "9050")),
-                        )
-                    )
-                except Exception as onion_error:
-                    onion_feed_result = {
-                        "enabled": True,
-                        "status": "ONION_DISCOVERY_CYCLE_FAILED",
-                        "feeds_configured": 0,
-                        "feeds_fetched": 0,
-                        "records_seen": 0,
-                        "records_verified": 0,
-                        "records_rejected": 0,
-                        "candidates": [],
-                        "errors": [type(onion_error).__name__ + ":" + str(onion_error)[:120]],
-                    }
+                # External onion HTTP directories are not federation
+                # infrastructure. Peer-signed onion records arrive only over
+                # the P2P GossipSub/DHT paths and are verified locally.
+                onion_feed_result = {
+                    "enabled": False,
+                    "status": "P2P_ONLY_NO_HTTP_DIRECTORY",
+                    "feeds_configured": 0,
+                    "feeds_fetched": 0,
+                    "records_seen": 0,
+                    "records_verified": 0,
+                    "records_rejected": 0,
+                    "candidates": [],
+                    "errors": [],
+                }
                 # Peer-signed onion records received through GossipSub are
                 # persisted locally and become dial candidates on the next cycle.
                 try:
@@ -1070,33 +1056,12 @@ async def _run():
                     discovery_records, persisted_independent_peers,
                 )
                 evidence_inbox.observe(admission_refresh_records)
-                # The scheduled GitHub discovery feed is a candidate hint only.
-                # It is merged into this peer's durable local inbox; the existing
-                # bilateral Ed25519 handshake below remains the only admission gate.
+                # Repository-hosted and arbitrary HTTP feeds are not
+                # federation discovery sources. Candidate exchange is P2P only.
                 public_candidate_feed_result = {
-                    "status": "DISABLED_NO_FEED_URL", "observed": 0,
+                    "status": "PERMANENTLY_DISABLED_P2P_ONLY",
+                    "observed": 0,
                 }
-                public_candidate_feed_url = os.environ.get(
-                    "IAO_FEDERATION_EVIDENCE_FEED_URL", "",
-                ).strip()
-                if public_candidate_feed_url:
-                    try:
-                        with trio.fail_after(10):
-                            public_candidate_feed_result = await trio.to_thread.run_sync(
-                                lambda: import_public_feed(
-                                    evidence_inbox,
-                                    state_root / "federation" / "evidence-feed-cursor.sha256",
-                                    url=public_candidate_feed_url,
-                                )
-                            )
-                    except Exception as feed_error:
-                        # A missing or stale auxiliary feed must never stop native DHT
-                        # discovery, admission retries, messaging, or replication.
-                        public_candidate_feed_result = {
-                            "status": "IMPORT_FAILED",
-                            "observed": 0,
-                            "reason": f"{type(feed_error).__name__}:{feed_error}"[:160],
-                        }
                 gossip_published_this_cycle = 0
                 gossip_publish_error = None
                 if gossip_bus is not None and (CONSENT or BASIC_AUTO_ADMIT) and discovery_records:
@@ -1108,9 +1073,9 @@ async def _run():
                         gossip_publish_error = (
                             f"{type(gossip_error).__name__}:{gossip_error}"
                         )[:160]
-                # Kept for report compatibility; onion discovery is reported separately.
+                # Compatibility telemetry now reports only peer-signed P2P records.
                 feed_result = {
-                    "status": "ONION_DISCOVERY_RECORDED",
+                    "status": "P2P_SIGNED_RECORDS_ONLY",
                     "observed": onion_feed_result.get("records_verified", 0),
                 }
                 _prune_expired_verifications(verified)
