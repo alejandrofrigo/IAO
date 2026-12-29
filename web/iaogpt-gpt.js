@@ -41,8 +41,22 @@ async function newChat(){
 $("#new-chat").addEventListener("click",newChat);
 $("#menu").addEventListener("click",()=>{sidebar.classList.add("open");backdrop.classList.add("visible");$("#menu").setAttribute("aria-expanded","true")});backdrop.addEventListener("click",()=>closeMenu());document.addEventListener("keydown",e=>{if(e.key==="Escape"&&sidebar.classList.contains("open"))closeMenu({restoreFocus:true})});
 document.querySelectorAll("[data-prompt]").forEach(b=>b.addEventListener("click",()=>{prompt.value=b.dataset.prompt;prompt.focus()}));
-function peerHostedShareUrl(){const url=new URL(window.location.href),host=url.hostname.toLowerCase(),centralSuffixes=[["github","io"],["vercel","app"],["onrender","com"],["pages","dev"],["workers","dev"],["netlify","app"],["herokuapp","com"],["fly","dev"]].map(parts=>parts.join("."));if(!["http:","https:"].includes(url.protocol)||centralSuffixes.some(suffix=>host===suffix||host.endsWith("."+suffix)))return "";return url.href}
-$("#share").addEventListener("click",async()=>{const url=peerHostedShareUrl(),message="Invitación IAOGPT: abre una copia servida por un peer y pulsa «Nuevo chat» para iniciar voluntariamente la incorporación BASIC de este equipo. Solo se concede federation.message; cualquier otra capacidad requiere autorización independiente.";const share={title:"IAOGPT · Invitación P2P",text:message,...(url?{url}:{})};try{if(navigator.share){await navigator.share(share);status.textContent=url?"Invitación del peer compartida.":"Invitación compartida sin enlace centralizado; intercambia la tarjeta P2P para el primer contacto."}else if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(message+(url?"\n"+url:""));status.textContent=url?"Invitación y dirección del peer copiadas.":"Invitación copiada sin dirección centralizada; usa una tarjeta P2P para el primer contacto."}else status.textContent=message}catch(e){if(e.name!=="AbortError")status.textContent="No se pudo compartir la invitación: "+(e?.message||String(e))}});
+$("#share").addEventListener("click",async()=>{
+  if(!basicConsentReady){status.textContent="Pulsa «Nuevo chat» antes de compartir la invitación BASIC.";return}
+  try{
+    const node=await requirePeerPairing();
+    const peerCard=await node.createPeerCard();
+    const message="Invitación IAOGPT P2P: esta tarjeta identifica criptográficamente un peer. Para el primer contacto, el otro operador debe iniciar «Nuevo chat», pegar la tarjeta en «Conectar otro equipo» y crear una oferta WebRTC. Intercambiad oferta y respuesta por un canal que ambos controléis. No hay URL, directorio ni servidor central en esta invitación.";
+    const payload=JSON.stringify({schema:"IAOGPT_PEER_INVITATION_V1",peerCard});
+    const text=message+"\n\n"+payload;
+    if(navigator.share){
+      try{await navigator.share({title:"IAOGPT · Invitación P2P",text});status.textContent="Tarjeta de identidad P2P compartida sin enlace ni directorio central." ;return}
+      catch(error){if(error?.name==="AbortError")return}
+    }
+    if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);status.textContent="Tarjeta de identidad P2P copiada. Compártela por un canal que ambos controléis."}
+    else{peerOutput.value=payload;peerPairingStatus.textContent="Tarjeta de identidad generada; copia el JSON de salida y compártelo por un canal que ambos controléis."}
+  }catch(error){status.textContent="No se pudo crear la invitación P2P: "+(error?.message||String(error))}
+});
 async function prepareOfflineSupport(){
   if("serviceWorker" in navigator && isSecureContext){
     const refreshKey="iaogpt-sw-refresh-v5";
