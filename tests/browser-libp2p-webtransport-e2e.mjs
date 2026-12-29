@@ -34,6 +34,7 @@ try {
     const runtimeReady = Boolean(window.IAOGPT_LIBP2P_BROWSER?.createNode);
     const probeReady = Boolean(window.IAOGPTBrowserLibp2pProbe?.probe);
     const webTransportAvailable = typeof window.WebTransport === "function";
+    const webSocketsAvailable = typeof window.WebSocket === "function";
     const response = await fetch("/libp2p-browser-bootstrap.json", {cache:"no-store"});
     const bootstrap = await response.json();
     if (!bootstrap.source?.reportSha256 || !Array.isArray(bootstrap.candidates) ||
@@ -41,8 +42,8 @@ try {
         Date.now() - Date.parse(bootstrap.source.observedAt) > 24 * 60 * 60 * 1000) {
       throw new Error("BROWSER_LIBP2P_BOOTSTRAP_EXPIRED_OR_UNVERIFIED");
     }
-    if (!runtimeReady || !probeReady || !webTransportAvailable) {
-      return {result:"FAILED",runtimeReady,probeReady,webTransportAvailable,reason:"BROWSER_LIBP2P_RUNTIME_UNAVAILABLE"};
+    if (!runtimeReady || !probeReady || (!webTransportAvailable && !webSocketsAvailable)) {
+      return {result:"FAILED",runtimeReady,probeReady,webTransportAvailable,webSocketsAvailable,reason:"BROWSER_LIBP2P_RUNTIME_UNAVAILABLE"};
     }
     const report = await window.IAOGPTBrowserLibp2pProbe.probe(bootstrap.candidates,{timeoutMs:45000});
     return {...report,source:bootstrap.source,expiresAt:bootstrap.expiresAt};
