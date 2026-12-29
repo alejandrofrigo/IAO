@@ -266,15 +266,17 @@ class IrohPeerTransportAdapter(_SignedAdapter):
         nonce = secrets.token_hex(32)
         await self._send(channel, _hello(
             self.signing_key, channel.local_peer_id, ["interop.negotiate"],
-            nonce, consent=local_membership_consent,
+            nonce, consent=local_membership_consent, transport_id="iroh",
         ))
         remote = await self._receive(channel)
         identity = _verify_document(
-            remote, expected_challenge=nonce, require_consent=False,
+            remote, expected_peer_id=channel.remote_peer_id,
+            expected_transport_id="iroh", expected_challenge=nonce,
+            require_consent=False,
         )
         if identity.get("node_id") != expected_peer_id:
             raise ValueError("IROH_IAOGPT_IDENTITY_MISMATCH")
-        if identity.get("libp2p_peer_id") != channel.remote_peer_id:
+        if identity.get("transport_peer_id") != channel.remote_peer_id:
             raise ValueError("IROH_ENDPOINT_IDENTITY_BINDING_MISMATCH")
         return {
             "authenticated": True,
@@ -581,7 +583,8 @@ class IrohPeerListener:
                 request = _json_value(raw)
                 if request.get("protocol") == "iaogpt-federation":
                     remote_identity = _verify_document(
-                        request, expected_peer_id=remote_endpoint_id, require_consent=False,
+                        request, expected_peer_id=remote_endpoint_id,
+                        expected_transport_id="iroh", require_consent=False,
                     )
                     response = _hello(
                         self.signing_key, local_endpoint_id,
@@ -592,6 +595,7 @@ class IrohPeerListener:
                             self.local_handshake_consent
                             or self.consent or self.basic_auto_admit
                         ),
+                        transport_id="iroh",
                     )
                 elif request.get("type") == "iaogpt.interop.manifest":
                     if remote_identity is None:
