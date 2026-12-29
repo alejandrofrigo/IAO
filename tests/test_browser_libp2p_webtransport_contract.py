@@ -234,3 +234,9 @@ def test_scheduled_global_and_relay_probe_workflows_do_not_duplicate_pr_validati
     assert "pull_request:" not in probe
     assert "pull_request:" not in model
     assert '"fix/**"' not in federation
+
+
+def test_cross_runner_e2e_promotes_candidates_only_from_live_reservation_proof():
+    e2e = (ROOT / "tests" / "browser-nostr-signaling-e2e.mjs").read_text(encoding="utf-8")
+    assert 'candidate.relayServiceSupported === true && candidate.relayReservationEstablished === true' in e2e
+    assert 'verificationStatus: "VERIFIED"' in e2e
