@@ -20,7 +20,8 @@ def test_single_chat_uses_local_qwen_model_with_explicit_cpu_wasm_backend():
     assert './iao-transformers.bundle.js' in page
     assert "https://cdn.jsdelivr.net/npm/@huggingface/transformers" not in script
     assert "https://esm.sh/@huggingface/transformers" not in script
-    assert "env.fetch=async(input,init)" in script
+    assert "env.fetch=wrapModelFetch(nativeEnvFetch)" in script
+    assert "window.fetch=wrapModelFetch(nativeWindowFetch)" in script
     assert "cacheVerifiedArtifact(response,artifact.sha256,library)" in script
     assert "library.verifyModelResponse(response,sha256,actual=>{" in script
     assert "artifactTransfer.requestArtifact" in script
