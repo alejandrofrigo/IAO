@@ -48,7 +48,8 @@
             relayServiceSupported,
             relayMultiaddrs,
             relayReservationEstablished: relayMultiaddrs.length > 0,
-            webrtcRelayMultiaddrs: relayMultiaddrs
+            webrtcListenerAvailable,
+            webrtcRelayMultiaddrs: relayMultiaddrs.map(address => address.replace("/p2p-circuit/p2p/" + node.peerId.toString(), "/p2p-circuit/webrtc/p2p/" + node.peerId.toString()))
           };
           await node.hangUp(connection.remotePeer).catch(() => {});
           return result;
@@ -66,15 +67,15 @@
       results.push(...await Promise.all(attempts));
       return {
         schema: "IAOGPT_BROWSER_LIBP2P_RELAY_PROBE_V1",
-        result: results.some(item => item.status === "PASS") ? "PASS" : "FAILED",
+        result: webrtcListenerAvailable && results.some(item => item.status === "PASS" && item.relayServiceSupported === true && item.relayReservationEstablished === true) ? "PASS" : "FAILED",
         webTransportAvailable: typeof window.WebTransport === "function",
         webSocketsAvailable: typeof window.WebSocket === "function",
         webrtcListenerAvailable,
         localPeerId: node.peerId.toString(),
         localMultiaddrs,
-        webrtcListenerAvailable,
         results,
-        relayReservationEstablished: results.some(item => item.relayReservationEstablished),
+        relayReservationEstablished: results.some(item => item.relayReservationEstablished === true),
+        relayFallbackAvailable: webrtcListenerAvailable && results.some(item => item.status === "PASS" && item.relayServiceSupported === true && item.relayReservationEstablished === true),
         relayCandidatesSupportingService: results.filter(item => item.relayServiceSupported).map(item => item.peerId),
         observedAt: new Date().toISOString()
       };
