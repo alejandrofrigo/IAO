@@ -379,7 +379,7 @@ async function loadFederationBootstrap(){
           const fresh=Number.isFinite(observedAt)&&Date.now()-observedAt<24*60*60*1000&&Date.now()<Date.parse(manifest.expiresAt);
           const browserProof=fresh&&manifest.discoveryOnly===true&&manifest.candidateOnly===true&&
             manifest.browserVerified===true&&manifest.browserVerification?.result==="PASS"&&
-            manifest.browserVerification?.webrtcListenerAvailable===true&&
+            manifest.browserVerification?.webrtcRelayAddressAvailable===true&&
             manifest.browserVerification?.relayFallbackAvailable===true&&
             /^[a-f0-9]{64}$/.test(manifest.source?.reportSha256||"");
           for(const candidate of manifest.candidates.filter(validCandidate)){
