@@ -210,18 +210,18 @@ try {
   await waitFor(events => events[0].some(e => e.type === "status" && e.status.state === "PEER_DISCONNECTED"), "DISCONNECT_BEFORE_RESTART");
   await peers[1].page.reload();
   await peers[1].page.addScriptTag({ path: "web/hostless-federation.js" });
-  const restarted = await peers[1].page.evaluate(async ({ urls, room }) => {
+  const restarted = await peers[1].page.evaluate(async ({ room }) => {
     window.__events = [];
     const consentRecord = JSON.parse(localStorage.getItem("iaogpt-e2e-consent"));
     const node = new window.IAOGPTHostlessFederation({
-      signalingUrls: urls, roomId: room,
+      signalingUrls: [], roomId: room,
       onMessage: message => window.__events.push({ type: "message", message }),
       onStatus: status => window.__events.push({ type: "status", status })
     });
     const started = await node.start(null, consentRecord);
     window.__node = node;
     return started;
-  }, { urls, room });
+  }, { room });
   if (restarted.peerId !== peers[1].peerId) throw new Error("PERSISTED_PEER_ID_CHANGED_AFTER_RESTART");
   const persistedAfterRestart = await peers[1].page.evaluate(eventId => window.__node.allReceived().then(rows =>
     rows.some(row => {
@@ -234,6 +234,9 @@ try {
     await window.__node.deleteReceived(outerId);
     await window.__node.deleteSeen(outerId);
   }, membership.outerMessageId);
+  await peers[1].page.evaluate(async urls => {
+    await Promise.all(urls.map(url => window.__node.connectRelay(url)));
+  }, urls);
   await waitFor(events => events[0].filter(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED").length >= 2 &&
     events[1].some(e => e.type === "status" && e.status.state === "PEER_AUTHENTICATED"), "RECONNECT_AFTER_RESTART");
   const recovered = await peers[1].page.waitForFunction(async eventId => {
