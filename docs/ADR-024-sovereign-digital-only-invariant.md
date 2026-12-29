@@ -72,7 +72,7 @@ Any code, workflow, dependency, deployment recipe or PR that introduces a prohib
 
 ## 8. Known implementation debt (not sovereignty evidence)
 
-The current repository still contains legacy HTTP-based discovery paths, including omega/federation_discovery.py (GitHub repository search and raw-content manifest fetch) and omega/peer_gossip_supervisor.py (HTTPS announcement/discovery adapters). Their presence means the repository has not yet completed the invariant at runtime. They are not acceptable evidence of sovereign peer discovery, and must be replaced or isolated by independently operating native peer-to-peer discovery and signed peer exchange. This ADR does not claim those paths have already been removed.
+The repository's former GitHub/HTTPS discovery and autojoin workers have now been replaced by fail-closed, no-network compatibility facades: omega/federation_discovery.py, omega/federation_discovery_controller.py, omega/federation_autojoin.py, omega/external_network.py, omega/peer_gossip_supervisor.py, omega/replica_discovery_http.py, tools/iao_federation_agent.py, tools/iao_federation_autojoin.py, tools/iao_federation_autonomy.py, tools/iao_federation_autonomous.py, and omega/federation_autonomous_hub.py. The local FastAPI adapter no longer starts those workers. The separate federation_transport module remains only as an optional direct peer transport adapter; it is not a discovery directory or authority. These source changes are subject to current CI qualification and do not prove a live independent mesh.
 
 
 ## 9. Current status
@@ -98,11 +98,17 @@ The rule applies to every path, including normal startup, degraded startup, offl
 
 ### Known legacy paths requiring isolation/removal
 
-The following repository components are identified as legacy or non-sovereign until their callers and runtime paths are proven otherwise:
+The following repository components are legacy compatibility boundaries and must remain non-networking or outside the sovereign runtime:
 
 - `omega/federation_discovery_engine.py`: fetches and writes a node directory through GitHub raw/API endpoints and probes arbitrary public API URLs. It is not valid federation membership discovery.
 - `omega/federation_registry_api.py`: registers HTTP endpoints and persists the registry through the GitHub-backed discovery engine. It is not a sovereign peer registry.
 - `omega/central_coordinator.py`: forbidden legacy coordinator entrypoint; it is disabled and must remain outside every peer runtime. IAOGPT has no local/global central coordinator or central control plane.
+- `omega/federation_discovery.py`, `omega/federation_discovery_controller.py`, `omega/federation_autojoin.py`, `omega/external_network.py`, `omega/peer_gossip_supervisor.py`, and `omega/replica_discovery_http.py`: legacy GitHub/HTTPS/onion directory workers replaced with no-network P2P-only facades; the native peer runtime owns discovery and admission.
+- `tools/iao_federation_agent.py`, `tools/iao_federation_autojoin.py`, `tools/iao_federation_autonomy.py`, and `tools/iao_federation_autonomous.py`: legacy endpoint-feed and HTTP autojoin CLIs disabled; no URL list can create or enroll a peer.
+- `omega/federation_autonomous_hub.py`: former global search/delegation hub disabled; task execution is peer-local and P2P.
+- `omega/release_distribution.py`: release announcements use schema V2 with a signed publisher PeerID and package digest only; no HTTPS, GitHub or onion package URLs.
+- `tools/iao_peer_package_mirror.py`: legacy HTTP/GitHub package mirror disabled; package bytes move through authenticated libp2p release streams.
+- `.github/workflows/peer-release-distribution.yml` and `.github/workflows/p2p-public-discovery-evidence.yml`: CI qualification only; no GitHub Releases, scheduled public discovery, or hosted artifact publication.
 - `vercel.json`, `render.production.yaml`, `fly.toml`, `compose.production.yaml`, and `.github/workflows/deploy-cloud-run.yml`: removed hosted API/legacy production recipes; they must not be reintroduced into the sovereign runtime.
 - `.github/workflows/github-node-manifest.yml`, `.github/workflows/github-knowledge-service.yml`, `.github/workflows/iaogpt-discovery-federation-handoff.yml`, and `.github/workflows/iaogpt-github-node.yml`: removed hosted directory, issue-comment service, GitHub-backed candidate-feed paths, and the scheduled/dispatchable GitHub execution-node workflow. Its replacement is pull-request/manual CI qualification only.
 - `.github/workflows/iaogpt-persistent-onion-deploy.yml` and `tools/deploy_persistent_onion.py`: removed SSH/hosted persistent-node deployment controller; peer runtime must be deployable by peers without a central CI deployment controller.
