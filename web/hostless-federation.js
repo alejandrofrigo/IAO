@@ -662,6 +662,7 @@
     }
 
     async sendSyncRecords(channel, rows) {
+      const snapshot = await this.allReceived();
       let batch = [];
       let bytes = 0;
       const flush = async () => {
@@ -675,6 +676,9 @@
       };
       for (const row of rows) {
         if (!row?.pinned || !row.body || !row.signature || !row.publicKey) continue;
+        let payload = null;
+        try { payload = JSON.parse(row.body.payload); } catch {}
+        if (!await this.verifyMembershipPayload(payload, snapshot)) continue;
         const record = { body: row.body, signature: row.signature, publicKey: row.publicKey };
         const size = encoder.encode(JSON.stringify(record)).length;
         if (size > MAX_SYNC_BATCH_BYTES - 1024) {
