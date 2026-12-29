@@ -7,7 +7,10 @@
   const DB = "iaogpt-federation-v1";
   const STORE = "outbox";
   const SEEN = "seen";
+  const RECEIVED = "received";
   const MAX_MESSAGE_BYTES = 64 * 1024;
+  const MAX_SYNC_MESSAGES = 200;
+  const MAX_SYNC_BATCH_BYTES = 48 * 1024;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
 
@@ -104,11 +107,12 @@
 
     openDb() {
       return new Promise((resolve, reject) => {
-        const request = indexedDB.open(DB, 1);
+        const request = indexedDB.open(DB, 2);
         request.onupgradeneeded = () => {
           const db = request.result;
           if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: "id" });
           if (!db.objectStoreNames.contains(SEEN)) db.createObjectStore(SEEN, { keyPath: "id" });
+          if (!db.objectStoreNames.contains(RECEIVED)) db.createObjectStore(RECEIVED, { keyPath: "id" });
           if (!db.objectStoreNames.contains("identity")) db.createObjectStore("identity");
         };
         request.onsuccess = () => resolve(request.result);
