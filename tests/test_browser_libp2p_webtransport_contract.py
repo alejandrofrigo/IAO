@@ -60,6 +60,7 @@ def test_browser_libp2p_bootstrap_includes_circuit_relay_fallback():
     assert 'listen: ["/p2p-circuit", "/webrtc"]' in entry
     assert "relayReservationEstablished" in probe
     assert "webrtcListenerAvailable" in probe
+    assert "relayFallbackAvailable" in probe
     assert "NO_PUBLIC_CIRCUIT_RELAY_RESERVATION" in (ROOT / "tests/browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
     assert "@libp2p/circuit-relay-v2@4.2.22" in workflow
     assert "@libp2p/webrtc@8.0.5" in workflow
@@ -74,6 +75,8 @@ def test_public_chat_uses_verified_libp2p_relay_candidates_for_fallback_transpor
     assert '"./libp2p-browser.bundle.js"' in html
     assert 'libp2pCandidates:bootstrap?.libp2p_relays||[]' in chat
     assert 'manifest.browserVerification?.result==="PASS"' in chat
+    assert 'manifest.browserVerification?.webrtcListenerAvailable===true' in chat
+    assert 'manifest.browserVerification?.relayFallbackAvailable===true' in chat
     assert 'state: "LIBP2P_RELAY_RESERVATION_ESTABLISHED"' in hostless
     assert 'state: "LIBP2P_WEBRTC_LISTENER_READY"' in hostless
     assert 'state: "LIBP2P_CIRCUIT_RELAY_AUTHENTICATED"' in hostless
