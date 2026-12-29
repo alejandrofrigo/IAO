@@ -462,42 +462,19 @@
     }
 
     async receiveNostrMessage(peerId, payload) {
-      if (!this.nostrDiscoveredPeers.has(peerId) || !payload || typeof payload !== "object") return;
-      if (payload.type !== "hello" && !this.authenticatedPeers.has(peerId)) {
-        this.bufferPendingNostrMessage(peerId, payload);
-        return;
-      }
-      if (payload.type === "binary_chunk") {
-        if (!/^[0-9a-f]{32}$/.test(payload.requestId || "") ||
-            !Number.isSafeInteger(payload.index) || payload.index < 0 || payload.index > 0xffffffff ||
-            typeof payload.chunk !== "string" || payload.chunk.length > 64 * 1024) return;
-        const chunk = b64ToBytes(payload.chunk);
-        if (!chunk.length || chunk.length > MAX_BINARY_CHUNK_BYTES) return;
-        this.onBinaryMessage({ peerId, requestId: payload.requestId, index: payload.index, chunk });
-        this.onStatus({ state: "P2P_BINARY_RELAY_RECEIVED", peerId, requestId: payload.requestId, index, bytes: chunk.length });
-        return;
-      }
+      // Nostr is discovery/signaling only. The encrypted hello is control-plane
+      // material; application data and binary chunks are accepted only on WebRTC.
+      if (!this.nostrDiscoveredPeers.has(peerId) || !payload || typeof payload !== "object" ||
+          payload.type !== "hello") return;
       await this.receive(peerId, null, JSON.stringify(payload));
     }
 
     async sendPeerPacket(peerId, channel, packet) {
-      if (channel && channel.readyState === "open") {
-        channel.send(JSON.stringify(packet));
-        return true;
+      if (!this.authenticatedPeers.has(peerId) || !channel || channel.readyState !== "open") {
+        throw new Error("PEER_TRANSPORT_UNAVAILABLE");
       }
-      if (this.authenticatedPeers.has(peerId) && this.nostrDiscoveredPeers.has(peerId) && this.nostrSignaling?.hasPeer(peerId)) {
-        const result = await this.nostrSignaling.sendMessage(peerId, packet);
-        if (result?.acceptedRelays > 0) return true;
-      }
-      throw new Error("PEER_TRANSPORT_UNAVAILABLE");
-    }
-
-    async retransmitNostr(peerId) {
-      if (!this.nostrDiscoveredPeers.has(peerId) || !this.authenticatedPeers.has(peerId)) return;
-      const rows = await this.allOutbox();
-      for (const row of rows) {
-        await this.sendPeerPacket(peerId, null, { type: "data", body: row.body, signature: row.signature, publicKey: row.publicKey });
-      }
+      channel.send(JSON.stringify(packet));
+      return true;
     }
 
     bindChannel(peerId, channel) {
@@ -546,20 +523,8 @@
           !(chunk instanceof Uint8Array) || chunk.length < 1 || chunk.length > MAX_BINARY_CHUNK_BYTES) {
         throw new Error("P2P_BINARY_FRAME_INVALID");
       }
-      const pc = this.peers.get(peerId);
-      const channel = pc?._iaoChannel;
-      if (!channel || channel.readyState !== "open") {
-        if (this.nostrDiscoveredPeers.has(peerId) && this.nostrSignaling?.hasPeer(peerId)) {
-          const result = await this.nostrSignaling.sendMessage(peerId, {
-            type: "binary_chunk", requestId, index, chunk: bytesToB64(chunk)
-          });
-          if (result?.acceptedRelays > 0) {
-            this.onStatus({ state: "P2P_BINARY_RELAY_SENT", peerId, requestId, index, bytes: chunk.length, acceptedRelays: result.acceptedRelays });
-            return true;
-          }
-        }
-        throw new Error("P2P_BINARY_CHANNEL_UNAVAILABLE");
-      }
+      const channel = this.peers.get(peerId)?._iaoChannel;
+      if (!channel || channel.readyState !== "open") throw new Error("P2P_BINARY_CHANNEL_UNAVAILABLE");
       const frame = new Uint8Array(BINARY_HEADER_BYTES + chunk.length);
       for (let offset = 0; offset < 16; offset++) frame[offset] = parseInt(requestId.slice(offset * 2, offset * 2 + 2), 16);
       new DataView(frame.buffer).setUint32(16, index, false);
@@ -582,76 +547,8 @@
         if (channel.readyState !== "open") throw new Error("P2P_BINARY_CHANNEL_CLOSED");
       }
       channel.send(frame.buffer);
-      this.onStatus({ state: "P2P_BINARY_DIRECT_SENT", peerId, requestId, index, bytes: chunk.length });
+      this.onStatus({ state: "P2P_BINARY_SENT", peerId, requestId, index, bytes: chunk.length, transport: "webrtc-datachannel" });
       return true;
-    }
-
-    async receive(peerId, channel, raw) {
-      if (typeof raw !== "string" || encoder.encode(raw).length > MAX_MESSAGE_BYTES) return;
-      const msg = JSON.parse(raw);
-      if (msg.type === "hello") {
-        const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
-        const derivedId = await digest(b64ToBytes(msg.publicKey));
-        if (derivedId !== peerId || msg.body.peerId !== peerId ||
-            msg.body.protocol !== "iaogpt-federation-v1" ||
-            typeof msg.body.challenge !== "string" || msg.body.challenge.length < 16 ||
-            Math.abs(Date.now() - msg.body.issuedAt) > 120000 ||
-            !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) {
-          if (channel) channel.close(); throw new Error("SIGNED_HANDSHAKE_INVALID");
-        }
-        if (!await this.verifyConsentRecord(msg.consent, peerId, msg.publicKey)) {
-          if (channel) channel.close(); throw new Error("SIGNED_FEDERATION_CONSENT_INVALID");
-        }
-        this.authenticatedPeers.add(peerId);
-        this.reconnectAttempts.delete(peerId);
-        const reconnectTimer = this.reconnectTimers.get(peerId);
-        if (reconnectTimer) clearTimeout(reconnectTimer);
-        this.reconnectTimers.delete(peerId);
-        this.onStatus({ state: "PEER_AUTHENTICATED", peerId, consentRecord: msg.consent, handshake: msg.body, signature: msg.signature, publicKey: msg.publicKey, localHandshake: this.localHandshakes.get(peerId), transport: channel ? "webrtc-datachannel" : "nostr-multi-relay" });
-        if (!channel) {
-          await this.flushPendingNostrMessages(peerId);
-          await this.retransmitNostr(peerId);
-        }
-        return;
-      }
-      if (msg.type === "data") {
-        if (!this.authenticatedPeers.has(peerId)) throw new Error("PEER_HANDSHAKE_REQUIRED");
-        if (!msg.body || typeof msg.body.id !== "string" || typeof msg.body.payload !== "string" ||
-            msg.body.origin !== peerId || !msg.signature || !msg.publicKey) return;
-        const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
-        if (await digest(b64ToBytes(msg.publicKey)) !== peerId ||
-            !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
-        const claimed = await this.claimSeen(msg.body.id, peerId);
-        if (claimed) {
-          const stored = {
-            id: msg.body.id, body: msg.body, signature: msg.signature,
-            publicKey: msg.publicKey, receivedFrom: peerId,
-            receivedAt: Date.now(), direction: "INCOMING"
-          };
-          stored.pinned = await this.putReceived(stored);
-          this.seenMemory.add(msg.body.id);
-          this.onMessage({ ...msg.body, peerId });
-          if (stored.pinned && channel) await this.forwardSyncRecords([stored], peerId);
-        }
-        const ack = { id: msg.body.id, ackedAt: Date.now(), from: this.peerId };
-        const ackPublicKey = bytesToB64(await crypto.subtle.exportKey("raw", this.identity.publicKey));
-        await this.sendPeerPacket(peerId, channel, { type: "ack", body: ack, publicKey: ackPublicKey, signature: await this.sign(ack) });
-      } else if (["sync_request", "sync_batch", "sync_ack"].includes(msg.type)) {
-        if (!this.authenticatedPeers.has(peerId)) throw new Error("PEER_HANDSHAKE_REQUIRED");
-        if (!await this.verifyControl(peerId, msg)) return;
-        if (msg.type === "sync_request") await this.handleSyncRequest(peerId, channel, msg.body);
-        else if (msg.type === "sync_batch") await this.handleSyncBatch(peerId, channel, msg.body);
-        else if (Array.isArray(msg.body.ids) && msg.body.ids.length <= MAX_SYNC_MESSAGES * 2) {
-          for (const id of msg.body.ids) if (typeof id === "string") await this.deleteOutbox(id);
-        }
-      } else if (msg.type === "ack" && msg.body && typeof msg.body.id === "string" &&
-                 msg.body.from === peerId && msg.publicKey && msg.signature) {
-        if (!this.authenticatedPeers.has(peerId)) throw new Error("PEER_HANDSHAKE_REQUIRED");
-        const key = await crypto.subtle.importKey("raw", b64ToBytes(msg.publicKey), { name: "Ed25519" }, false, ["verify"]);
-        if (await digest(b64ToBytes(msg.publicKey)) !== peerId ||
-            !await crypto.subtle.verify("Ed25519", key, b64ToBytes(msg.signature), encoder.encode(canonical(msg.body)))) return;
-        await this.deleteOutbox(msg.body.id);
-      }
     }
 
     async send(payload) {
@@ -664,26 +561,16 @@
       await this.putOutbox(row);
       await this.claimSeen(body.id, this.peerId);
       await this.putReceived({ ...row, receivedFrom: this.peerId, receivedAt: Date.now(), direction: "OUTGOING" });
-      const packetObject = { type: "data", body, signature, publicKey };
-      const packet = JSON.stringify(packetObject);
+      const packet = JSON.stringify({ type: "data", body, signature, publicKey });
       let delivered = 0;
-      let directDelivered = 0;
       for (const peerId of this.authenticatedPeers) {
         const channel = this.peers.get(peerId)?._iaoChannel;
         if (channel && channel.readyState === "open") {
           channel.send(packet);
           delivered++;
-          directDelivered++;
-        } else if (this.nostrDiscoveredPeers.has(peerId) && this.nostrSignaling?.hasPeer(peerId)) {
-          try {
-            const result = await this.nostrSignaling.sendMessage(peerId, packetObject);
-            if (result?.acceptedRelays > 0) delivered++;
-          } catch (error) {
-            this.onStatus({ state: "NOSTR_MESSAGE_SEND_FAILED", peerId, reason: error?.message || String(error) });
-          }
         }
       }
-      const transport = directDelivered ? "webrtc-datachannel" : delivered ? "nostr-multi-relay" : "offline";
+      const transport = delivered ? "webrtc-datachannel" : "offline";
       this.onStatus({ state: "P2P_MESSAGE_SENT", id: body.id, delivered, transport });
       return { id: body.id, state: delivered ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE", delivered, transport };
     }
