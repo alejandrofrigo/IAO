@@ -287,7 +287,8 @@ def test_signed_transport_aliases_resolve_to_one_canonical_identity_without_admi
         key, transport_id="libp2p", transport_peer_id="12D3KooWCanonicalPeerAlias",
         now=10_000,
     )
-    ledger = SovereignPeerLedger(tmp_path / "transport-aliases.sqlite3")
+    ledger_path = tmp_path / "transport-aliases.sqlite3"
+    ledger = SovereignPeerLedger(ledger_path)
     ledger.bind_transport_identity(iroh_binding, now=10_000)
     ledger.bind_transport_identity(libp2p_binding, now=10_000)
 
@@ -303,6 +304,17 @@ def test_signed_transport_aliases_resolve_to_one_canonical_identity_without_admi
         node_id, now=10_001,
     )} == {"iroh", "libp2p"}
     assert ledger.admitted_peer_ids(now=10_001) == set()
+
+    reopened = SovereignPeerLedger(ledger_path)
+    assert reopened.resolve_transport_identity(
+        "iroh", "endpoint1independentendpoint", now=10_001,
+    )["node_id"] == node_id
+    assert reopened.resolve_transport_identity(
+        "libp2p", "12D3KooWCanonicalPeerAlias", now=10_001,
+    )["node_id"] == node_id
+    assert reopened.resolve_transport_identity(
+        "iroh", "endpoint1independentendpoint", now=96_400,
+    ) is None
 
     with pytest.raises(ValueError, match="TRANSPORT_IDENTITY_BINDING_TRANSPORT_MISMATCH"):
         verify_transport_identity_binding(
