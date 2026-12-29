@@ -5,8 +5,9 @@ const id=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7),b64=b
 function db(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE)};r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
 async function read(k){const d=await db();return new Promise((ok,no)=>{const t=d.transaction(STORE,"readonly"),r=t.objectStore(STORE).get(k);r.onsuccess=()=>ok(r.result||null);r.onerror=()=>no(r.error);t.oncomplete=()=>d.close()})}
 async function write(k,v){const d=await db();return new Promise((ok,no)=>{const t=d.transaction(STORE,"readwrite");t.objectStore(STORE).put(v,k);t.oncomplete=()=>{d.close();ok()};t.onerror=()=>{d.close();no(t.error)};t.onabort=()=>{d.close();no(t.error)}})}
+async function writeInvitationState(patch){const d=await db();return new Promise((ok,no)=>{const t=d.transaction(STORE,"readwrite"),s=t.objectStore(STORE),r=s.get("invitation-state");r.onsuccess=()=>{const current=r.result||{};const next={...current,...patch};if(!next.status)next.status="CONSENT_SIGNED_CANDIDATE";s.put(next,"invitation-state")};t.oncomplete=()=>{d.close();ok()};t.onerror=()=>{d.close();no(t.error)};t.onabort=()=>{d.close();no(t.error)}})}
 async function verifyConsentRecord(record,k){const body=record?.body,now=Date.now(),denied=["remote.task.execute","storage.contribute","relay.host","federated.memory.sync","device.control","private.data.read"],validTrigger=(body?.consent==="EXPLICIT_NEW_CHAT_ACTION"&&body?.trigger==="NEW_CHAT_CLICK")||(body?.consent==="EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN"&&body?.trigger==="FIRST_CHAT_SEND");if(!body||!record.signature||!record.publicKey||record.publicKey!==k.publicKeyB64||body.schema!=="IAOGPT_FEDERATION_LOCAL_CONSENT_V1"||body.protocol!=="iaogpt-federation-v1"||body.membershipScope!=="BASIC"||!validTrigger||body.subjectPeerId!==k.peerId||!Array.isArray(body.capabilities)||body.capabilities.length!==1||body.capabilities[0]!=="federation.message"||!Array.isArray(body.deniedCapabilities)||denied.some(capability=>!body.deniedCapabilities.includes(capability))||!Number.isSafeInteger(body.issuedAt)||!Number.isSafeInteger(body.expiresAt)||body.issuedAt>now+60000||body.expiresAt<=now||body.expiresAt<=body.issuedAt||body.expiresAt-body.issuedAt>366*24*60*60*1000)return false;const publicBytes=unb64(record.publicKey);if(b64(await crypto.subtle.digest("SHA-256",publicBytes))!==k.peerId)return false;const publicKey=await crypto.subtle.importKey("raw",publicBytes,{name:"Ed25519"},false,["verify"]);return crypto.subtle.verify("Ed25519",publicKey,unb64(record.signature),enc.encode(canon(body)))}
-async function consent(trigger="NEW_CHAT_CLICK"){if(trigger!=="NEW_CHAT_CLICK"&&trigger!=="FIRST_CHAT_SEND")throw Error("FEDERATION_CONSENT_TRIGGER_INVALID");if(!isSecureContext||!crypto?.subtle||!indexedDB)throw Error("Se requiere HTTPS, WebCrypto e IndexedDB.");let k=await read("ed25519");const existing=await read("basic-consent");if(k&&await verifyConsentRecord(existing,k))return {peerId:k.peerId,identity:k,consentRecord:existing};if(!k){const pair=await crypto.subtle.generateKey({name:"Ed25519"},false,["sign","verify"]),pub=new Uint8Array(await crypto.subtle.exportKey("raw",pair.publicKey));k={privateKey:pair.privateKey,publicKey:pair.publicKey,publicKeyB64:b64(pub),peerId:b64(await crypto.subtle.digest("SHA-256",pub))};await write("ed25519",k)}const now=Date.now(),isNewChat=trigger==="NEW_CHAT_CLICK",body={schema:"IAOGPT_FEDERATION_LOCAL_CONSENT_V1",subjectPeerId:k.peerId,protocol:"iaogpt-federation-v1",membershipScope:"BASIC",capabilities:["federation.message"],deniedCapabilities:["remote.task.execute","storage.contribute","relay.host","federated.memory.sync","device.control","private.data.read"],issuedAt:now,expiresAt:now+31536000000,consent:isNewChat?"EXPLICIT_NEW_CHAT_ACTION":"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN",trigger},signature=b64(await crypto.subtle.sign("Ed25519",k.privateKey,enc.encode(canon(body))));const consentRecord={body,signature,publicKey:k.publicKeyB64,storedAt:now};await write("basic-consent",consentRecord);await write("invitation-state",{status:"CONSENT_SIGNED_CANDIDATE",peerId:k.peerId,trigger,acceptedAt:now});return {peerId:k.peerId,identity:k,consentRecord}}
+async function consent(trigger="NEW_CHAT_CLICK"){if(trigger!=="NEW_CHAT_CLICK"&&trigger!=="FIRST_CHAT_SEND")throw Error("FEDERATION_CONSENT_TRIGGER_INVALID");if(!isSecureContext||!crypto?.subtle||!indexedDB)throw Error("Se requiere HTTPS, WebCrypto e IndexedDB.");let k=await read("ed25519");const existing=await read("basic-consent");if(k&&await verifyConsentRecord(existing,k)){await writeInvitationState({peerId:k.peerId,trigger:existing.body.trigger,acceptedAt:existing.body.issuedAt});return {peerId:k.peerId,identity:k,consentRecord:existing}};if(!k){const pair=await crypto.subtle.generateKey({name:"Ed25519"},false,["sign","verify"]),pub=new Uint8Array(await crypto.subtle.exportKey("raw",pair.publicKey));k={privateKey:pair.privateKey,publicKey:pair.publicKey,publicKeyB64:b64(pub),peerId:b64(await crypto.subtle.digest("SHA-256",pub))};await write("ed25519",k)}const now=Date.now(),isNewChat=trigger==="NEW_CHAT_CLICK",body={schema:"IAOGPT_FEDERATION_LOCAL_CONSENT_V1",subjectPeerId:k.peerId,protocol:"iaogpt-federation-v1",membershipScope:"BASIC",capabilities:["federation.message"],deniedCapabilities:["remote.task.execute","storage.contribute","relay.host","federated.memory.sync","device.control","private.data.read"],issuedAt:now,expiresAt:now+31536000000,consent:isNewChat?"EXPLICIT_NEW_CHAT_ACTION":"EXPLICIT_FIRST_SEND_AND_FEDERATION_OPT_IN",trigger},signature=b64(await crypto.subtle.sign("Ed25519",k.privateKey,enc.encode(canon(body))));const consentRecord={body,signature,publicKey:k.publicKeyB64,storedAt:now};await write("basic-consent",consentRecord);await writeInvitationState({status:"CONSENT_SIGNED_CANDIDATE",peerId:k.peerId,trigger,acceptedAt:now});return {peerId:k.peerId,identity:k,consentRecord}}
 async function verifyMembershipHandshake(record, expectedPeerId, atTime) {
   if (!record?.body || record.body.peerId !== expectedPeerId || !record.signature || !record.publicKey ||
       !Number.isSafeInteger(record.body.issuedAt) || Math.abs(atTime - record.body.issuedAt) > 120000) return false;
@@ -66,11 +67,7 @@ async function acceptMembershipEvent(payload, transport) {
       : Boolean(previousItem && previousItem.eventHash === item.body.previousHash && previousItem.chainVerified);
     verifiedBySequence.set(sequence, item);
   }
-  await write("invitation-state", {
-    ...existing,
-    membershipEvents: merged,
-    lastMembershipEventAt: stored.receivedAt
-  });
+  await writeInvitationState({membershipEvents: merged,lastMembershipEventAt: stored.receivedAt});
   federationStatus.textContent = stored.chainVerified
     ? "Federación: evento de membresía BASIC firmado, bilateralmente verificado y persistido."
     : "Federación: evento de membresía firmado; esperando el evento anterior para completar la cadena.";
@@ -82,8 +79,7 @@ function queueFederationEvidence(event, transport) {
       const existing = await read("invitation-state") || {};
       const pendingPeers = Array.isArray(existing.pendingPeers) ? existing.pendingPeers : [];
       const verifiedPeers = (existing.authenticatedPeers || []).filter(peer => peer.replicated === true && peer.replicationStatus === "ACKNOWLEDGED");
-      await write("invitation-state", {
-        ...existing,
+      await writeInvitationState({
         status: "IDENTITY_VERIFIED_WAITING_FOR_DATA_CHANNEL",
         authenticatedPeers: verifiedPeers,
         pendingPeers: [...pendingPeers.filter(peer => peer.peerId !== event.peerId), {
@@ -178,8 +174,7 @@ function queueFederationEvidence(event, transport) {
         replicationStatus,
         replicated: false
       };
-      await write("invitation-state", {
-        ...existing,
+      await writeInvitationState({
         status: peerStoreAcknowledged ? "BASIC_PEER_AUTHENTICATED_PEER_STORE_ACKNOWLEDGED" : "BASIC_PEER_AUTHENTICATED_PENDING_REPLICATION",
         authenticatedPeers: [...peers.filter(peer => peer.peerId !== event.peerId), {
           ...proof, peerStoreAcknowledged, replicated: false, replicationStatus
@@ -216,8 +211,7 @@ function queueFederationEvidence(event, transport) {
             ? { ...peer, replicated: false, peerStoreAcknowledged: matched.peerStoreAcknowledged, replicationStatus: matched.replicationStatus }
             : peer
         );
-        await write("invitation-state", {
-          ...existing,
+        await writeInvitationState({
           status: matched.peerStoreAcknowledged ? "BASIC_PEER_AUTHENTICATED_PEER_STORE_ACKNOWLEDGED" : "BASIC_PEER_AUTHENTICATED_REPLICATION_REJECTED",
           authenticatedPeers,
           membershipEvents
@@ -231,8 +225,7 @@ function queueFederationEvidence(event, transport) {
       const peers = (existing.authenticatedPeers || []).map(peer =>
         peer.peerId === event.peerId ? { ...peer, connected: false, disconnectedAt: Date.now() } : peer
       );
-      await write("invitation-state", {
-        ...existing,
+      await writeInvitationState({
         status: peers.some(peer => peer.connected) ? "BASIC_PEER_AUTHENTICATED" : "BASIC_PEER_DISCONNECTED",
         authenticatedPeers: peers
       });
@@ -466,7 +459,7 @@ $("#peer-card").addEventListener("click",()=>runPeerPairing("card"));
 $("#peer-offer").addEventListener("click",()=>runPeerPairing("offer"));
 $("#peer-accept-offer").addEventListener("click",()=>runPeerPairing("accept"));
 $("#peer-apply-answer").addEventListener("click",()=>runPeerPairing("answer"));
-async function newChat(){if(busy)return;turns=[];active=null;messagesEl.replaceChildren();welcome.hidden=false;renderHistory();const button=$("#new-chat");button.disabled=true;status.textContent="Iniciando incorporación federativa y firmando consentimiento BASIC…";try{const authorization=await consent("NEW_CHAT_CLICK");await startFederation(authorization.identity,authorization.consentRecord);firstSendConsentReady=true;updatePeerPairingControls();status.textContent="Nuevo chat listo. Descubrimiento federativo iniciado; la admisión requiere handshake bilateral verificado."}catch(error){federationStatus.textContent="Federación: inicio pendiente ("+(error?.message||String(error))+"). Se reintentará al enviar.";status.textContent="Chat local listo; el inicio federativo se reintentará automáticamente."}finally{button.disabled=false;closeMenu();prompt.focus()}}
+async function newChat(){if(busy)return;turns=[];active=null;messagesEl.replaceChildren();welcome.hidden=false;renderHistory();const button=$("#new-chat");button.disabled=true;status.textContent="Iniciando incorporación federativa y firmando consentimiento BASIC…";try{const authorization=await consent("NEW_CHAT_CLICK");await writeInvitationState({peerId:authorization.peerId,trigger:authorization.consentRecord.body.trigger,acceptedAt:authorization.consentRecord.body.issuedAt});await startFederation(authorization.identity,authorization.consentRecord);await federationEvidenceQueue;await writeInvitationState({peerId:authorization.peerId,trigger:authorization.consentRecord.body.trigger,acceptedAt:authorization.consentRecord.body.issuedAt});firstSendConsentReady=true;updatePeerPairingControls();status.textContent="Nuevo chat listo. Descubrimiento federativo iniciado; la admisión requiere handshake bilateral verificado."}catch(error){federationStatus.textContent="Federación: inicio pendiente ("+(error?.message||String(error))+"). Se reintentará al enviar.";status.textContent="Chat local listo; el inicio federativo se reintentará automáticamente."}finally{button.disabled=false;closeMenu();prompt.focus()}}
 $("#new-chat").addEventListener("click",newChat);
 $("#menu").addEventListener("click",()=>{sidebar.classList.add("open");backdrop.classList.add("visible");$("#menu").setAttribute("aria-expanded","true")});backdrop.addEventListener("click",()=>closeMenu());document.addEventListener("keydown",e=>{if(e.key==="Escape"&&sidebar.classList.contains("open"))closeMenu({restoreFocus:true})});
 document.querySelectorAll("[data-prompt]").forEach(b=>b.addEventListener("click",()=>{prompt.value=b.dataset.prompt;prompt.focus()}));
