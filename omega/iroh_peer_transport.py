@@ -320,6 +320,156 @@ class IrohPeerTransportAdapter(_SignedAdapter):
             "remote_manifest": remote_manifest.get("local", {}),
         }
 
+    async def establish_bilateral_admission(
+        self, channel: _IrohChannel, *, expected_node_id: str,
+        ledger: Any, capabilities: list[str] | None = None,
+        consent: bool = False, basic_auto_admit: bool = False,
+    ) -> dict[str, Any]:
+        """Persist bilateral BASIC consent over this Iroh connection."""
+        from omega.libp2p_federation import _canonical
+        from omega.sovereign_libp2p_transport import (
+            MESSAGE_CAPABILITY, _assert_identity, _public_hex,
+            authorize_consent_offer,
+        )
+        from omega.sovereign_peer_cycle import (
+            create_consent_acceptance, create_consent_offer,
+            verify_bilateral_consent,
+        )
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+        if consent is not True and basic_auto_admit is not True:
+            raise ValueError("SOVEREIGN_LOCAL_CONSENT_REQUIRED")
+        admission_capabilities = list(capabilities or []) if consent is True else []
+        remote_auth = await self.authenticate(
+            channel,
+            expected_peer_id=expected_node_id,
+            local_membership_consent=True,
+        )
+        remote = remote_auth["identity"]
+        if remote.get("consent") is not True:
+            raise ValueError("SOVEREIGN_REMOTE_CONSENT_REQUIRED")
+        local_peer = channel.local_peer_id
+        remote_peer = channel.remote_peer_id
+        offer = create_consent_offer(
+            self.signing_key,
+            sender_peer_id=local_peer,
+            recipient_peer_id=remote_peer,
+            capabilities=sorted(set([MESSAGE_CAPABILITY, *admission_capabilities])),
+        )
+        await self._send(channel, {"type": "sovereign.admission.offer", "offer": offer})
+        response = await self._receive(channel)
+        if response.get("type") != "sovereign.admission.response":
+            raise ValueError(str(response.get("code", "SOVEREIGN_ADMISSION_REJECTED")))
+        remote_offer = response.get("offer")
+        remote_acceptance = response.get("acceptance")
+        _assert_identity(offer, local_peer, _public_hex(self.signing_key))
+        negotiated_remote = authorize_consent_offer(
+            remote_offer,
+            expected_recipient_peer_id=local_peer,
+            local_capabilities=admission_capabilities,
+        )
+        _assert_identity(remote_offer, remote_peer, remote["public_key"])
+        if remote_offer.get("recipient_peer_id") != local_peer:
+            raise ValueError("SOVEREIGN_REMOTE_OFFER_RECIPIENT_INVALID")
+        if (not isinstance(remote_acceptance, dict)
+                or remote_acceptance.get("responder_public_key") != remote["public_key"]):
+            raise ValueError("SOVEREIGN_ACCEPTANCE_TRANSPORT_KEY_MISMATCH")
+        acceptance = create_consent_acceptance(
+            self.signing_key,
+            remote_offer,
+            responder_peer_id=local_peer,
+            accepted_capabilities=negotiated_remote["accepted_capabilities"],
+        )
+        verified = verify_bilateral_consent(
+            offer, remote_acceptance,
+            initiator_peer_id=local_peer, responder_peer_id=remote_peer,
+        )
+        ledger.admit(
+            offer, remote_acceptance,
+            local_peer_id=local_peer, remote_peer_id=remote_peer,
+        )
+        ledger.admit_remote_offer(
+            remote_offer, acceptance,
+            local_peer_id=local_peer, remote_peer_id=remote_peer,
+        )
+        await self._send(channel, {
+            "type": "sovereign.admission.acceptance",
+            "acceptance": acceptance,
+        })
+        receipt = await self._receive(channel)
+        body = {key: value for key, value in receipt.items() if key != "signature"}
+        if (
+            receipt.get("type") != "sovereign.admission.receipt"
+            or body.get("local_peer_id") != remote_peer
+            or body.get("remote_peer_id") != local_peer
+            or body.get("status") != "ADMITTED_SCOPED"
+            or not isinstance(body.get("timestamp"), int)
+            or abs(time.time() - body["timestamp"]) > 180
+            or not isinstance(body.get("nonce"), str)
+            or len(body["nonce"]) != 64
+        ):
+            raise ValueError("SOVEREIGN_ADMISSION_RECEIPT_INVALID")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(remote["public_key"])).verify(
+            bytes.fromhex(receipt["signature"]),
+            b"IAOGPT_SOVEREIGN_ADMISSION_RECEIPT_V1\\x00" + _canonical(body),
+        )
+        ledger.record_verified_receipt(
+            receipt, peer_id=remote_peer, local_peer_id=local_peer,
+        )
+        remote["remote_capabilities_accepted"] = negotiated_remote["accepted_capabilities"]
+        remote["local_capabilities_accepted_by_remote"] = verified["acceptance"]["accepted_capabilities"]
+        return remote
+
+    async def send_signed_application_message(
+        self, channel: _IrohChannel, *, remote_identity: dict[str, Any],
+        ledger: Any, sequence: int, capability: str, payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Send one capability-gated Ed25519 message and verify its signed receipt."""
+        from omega.libp2p_federation import _canonical
+        from omega.sovereign_peer_cycle import sign_application_message
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+        remote_peer = channel.remote_peer_id
+        local_peer = channel.local_peer_id
+        ledger.require_peer_granted(
+            remote_peer, capability,
+            expected_public_key=remote_identity["public_key"],
+        )
+        message = sign_application_message(
+            self.signing_key,
+            sender_peer_id=local_peer,
+            recipient_peer_id=remote_peer,
+            sequence=sequence,
+            capability=capability,
+            payload=payload,
+        )
+        await self._send(channel, {
+            "type": "sovereign.application.message",
+            "message": message,
+        })
+        receipt = await self._receive(channel)
+        body = {key: value for key, value in receipt.items() if key != "signature"}
+        if (
+            receipt.get("type") != "sovereign.application.receipt"
+            or body.get("message_id") != message["message_id"]
+            or body.get("sender_peer_id") != local_peer
+            or body.get("recipient_peer_id") != remote_peer
+            or body.get("payload_sha256") != message["payload_sha256"]
+            or not isinstance(body.get("received_at"), int)
+            or abs(time.time() - body["received_at"]) > 180
+        ):
+            raise ValueError("SOVEREIGN_MESSAGE_RECEIPT_INVALID")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(remote_identity["public_key"])).verify(
+            bytes.fromhex(receipt["signature"]),
+            b"IAOGPT_SOVEREIGN_MESSAGE_RECEIPT_V1\\x00" + _canonical(body),
+        )
+        return {
+            "peer_id": remote_peer,
+            "message_id": message["message_id"],
+            "status": "SIGNED_RECEIPT_VERIFIED",
+            "receipt": body,
+        }
+
     async def close(self, channel: _IrohChannel) -> None:
         async def close():
             channel.connection.close(0, b"iaogpt transport complete")
