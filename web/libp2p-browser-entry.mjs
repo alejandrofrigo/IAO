@@ -10,7 +10,7 @@ import { multiaddr } from "@multiformats/multiaddr";
 import { webSockets } from "@libp2p/websockets";
 
 const createNode = async () => createLibp2p({
-  addresses: { listen: ["/p2p-circuit", "/webrtc"] },
+  addresses: { listen: ["/p2p-circuit"] },
   transports: [circuitRelayTransport(), webSockets(), ...(typeof RTCPeerConnection === "function" ? [webRTC()] : []), ...(typeof WebTransport === "function" ? [webTransport()] : [])],
   connectionEncrypters: [noise()],
   streamMuxers: [yamux()],
