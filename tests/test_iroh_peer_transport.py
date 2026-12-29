@@ -214,6 +214,18 @@ def test_iroh_two_peers_complete_signed_basic_admission_and_application_message(
             assert result["remote_endpoint_id"] == listener.endpoint_id
             assert client_ledger.admitted_peer_ids() == {listener.peer_id}
             assert server_ledger.admitted_peer_ids() == {result["local_peer_id"]}
+            assert client_ledger.resolve_transport_identity(
+                "iroh", result["remote_endpoint_id"],
+            )["node_id"] == listener.peer_id
+            assert client_ledger.resolve_transport_identity(
+                "iroh", result["local_endpoint_id"],
+            )["node_id"] == result["local_peer_id"]
+            assert server_ledger.resolve_transport_identity(
+                "iroh", result["remote_endpoint_id"],
+            )["node_id"] == listener.peer_id
+            assert server_ledger.resolve_transport_identity(
+                "iroh", result["local_endpoint_id"],
+            )["node_id"] == result["local_peer_id"]
 
             stable_endpoint_id = listener.endpoint_id
             stable_node_id = listener.peer_id
