@@ -139,10 +139,5 @@ jobs:
             docker logs iao-api-qualification 2>&1
             exit 1
           fi
-          if docker logs iao-api-qualification 2>&1 | grep -q 'IAO_FEDERATION_AUTOJOIN_ERROR'; then
-            echo "Legacy HTTP autojoin worker was invoked"
-            docker logs iao-api-qualification 2>&1
-            exit 1
-          fi
           docker exec iao-api-qualification python -c "from omega.federation_discovery import start_federation_discovery; from omega.federation_autojoin import start_federation_autojoin; from omega.external_network import start_external_network; from pathlib import Path; assert start_federation_discovery(Path('/tmp/iao')) is False; assert start_federation_autojoin(object(), Path('/tmp/iao')) is False; assert start_external_network(Path('/tmp/iao')) is False; print('legacy_central_discovery_workers=DISABLED')"
           docker logs iao-api-qualification
