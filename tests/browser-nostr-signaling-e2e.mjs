@@ -47,7 +47,7 @@ try {
   const started = await page.evaluate(async ({roomId, slot}) => {
     const identity = await crypto.subtle.generateKey({name:"Ed25519"}, false, ["sign","verify"]);
     const publicBytes = new Uint8Array(await crypto.subtle.exportKey("raw", identity.publicKey));
-    const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
+    const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/g,"");
     const peerId = b64(await crypto.subtle.digest("SHA-256", publicBytes));
     const canonical = value => Array.isArray(value) ? "["+value.map(canonical).join(",")+"]" :
       value && typeof value === "object" ? "{"+Object.keys(value).sort().map(k=>JSON.stringify(k)+":"+canonical(value[k])).join(",")+"}" : JSON.stringify(value);
@@ -137,7 +137,7 @@ try {
       throw new Error("CROSS_RUNNER_BILATERAL_PROOF_UNAVAILABLE");
     }
     const publicBytes = new Uint8Array(await crypto.subtle.exportKey("raw", window.__identity.publicKey));
-    const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
+    const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/g,"");
     const canonical = value => Array.isArray(value) ? "["+value.map(canonical).join(",")+"]" :
       value && typeof value === "object" ? "{"+Object.keys(value).sort().map(key=>JSON.stringify(key)+":"+canonical(value[key])).join(",")+"}" :
       JSON.stringify(value);
