@@ -1,9 +1,10 @@
-"""Locally owned registry of previously consented, independently verified peers.
+"""Locally owned cache of protocol-verified, bilaterally consented peers.
 
-Relay and DHT observations never enter this registry. A record is written only
-after the live libp2p identity handshake and bilateral Ed25519 consent exchange
-succeed. Every reconnect is authenticated again by libp2p and the application
-protocol before the peer is used.
+A successful handshake proves the peer identity and protocol consent. It does
+NOT prove an independent human operator, physical device, administrative
+domain, or failure domain. Records from this cache must never be counted as
+independent BFT validators or durable independent operators without a separate
+failure-domain attestation.
 """
 from __future__ import annotations
 
@@ -124,6 +125,9 @@ class PersistentIndependentPeerRegistry:
             "capabilities": sorted(set(capabilities)),
             "consent": True,
             "status": "PROTOCOL_VERIFIED",
+            "independence_status": "UNVERIFIED_FAILURE_DOMAIN",
+            "independent_operator_verified": False,
+            "failure_domain_id": None,
             "last_verified_at": current,
             "lease_expires_at": float(lease_expires_at),
         }
@@ -171,6 +175,9 @@ class PersistentIndependentPeerRegistry:
                 "application_public_key": public_key.lower(),
                 "capabilities": sorted(set(capabilities)),
                 "lease_expires_at": float(expiry),
+                "independence_status": "UNVERIFIED_FAILURE_DOMAIN",
+                "independent_operator_verified": False,
+                "failure_domain_id": None,
             })
         return sorted(result, key=lambda item: item["peer_id"])
 
@@ -195,5 +202,9 @@ class PersistentIndependentPeerRegistry:
         return {
             "records": len(document["peers"]),
             "active_verified": active,
+            "protocol_verified_peers": active,
+            "independent_operator_verified": 0,
+            "independent_failure_domains_verified": 0,
+            "unverified_failure_domains": active,
             "expired_or_invalid": len(document["peers"]) - active,
         }
