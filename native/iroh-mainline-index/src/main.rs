@@ -45,19 +45,43 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     // Server mode is intentional: this process must be independently
     // reachable on its advertised public UDP port and run persistently.
+    let mut builder = Dht::builder().mode(Mode::Server).port(port);
+    let bootstrap_mode = match env::var("IAO_IROH_INDEX_BOOTSTRAP") {
+        Ok(value) if value.trim().eq_ignore_ascii_case("none") => {
+            builder.no_bootstrap();
+            "disabled"
+        }
+        Ok(value) => {
+            let nodes = value
+                .split(',')
+                .map(str::trim)
+                .filter(|node| !node.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            if nodes.is_empty() {
+                return Err("IAO_IROH_INDEX_BOOTSTRAP_EMPTY".into());
+            }
+            builder.no_bootstrap().bootstrap(&nodes);
+            "custom"
+        }
+        Err(env::VarError::NotPresent) => "default-mainline",
+        Err(error) => return Err(error.into()),
+    };
     let starting = serde_json::json!({
         "schema": "iaogpt-mainline-index-v1",
         "status": "starting",
         "bind": format!("0.0.0.0:{port}/udp"),
-        "bootstrap": "Mainline DHT default bootstrap peers; no N0 curated index list or relay",
+        "bootstrap_mode": bootstrap_mode,
         "membership_granted": false,
+        "discovery": "pending until Mainline bootstrap completes",
+        "trust_authority": "none; endpoint records are publisher-signed",
     });
     println!("{}", serde_json::to_string(&starting)?);
     std::io::Write::flush(&mut std::io::stdout())?;
 
-    // n0-mainline 0.8.x exposes the synchronous builder; bootstrap DNS can
-    // block in restricted networks, so the starting record is emitted first.
-    let dht = Dht::builder().mode(Mode::Server).port(port).build()?;
+    // The bootstrap list is replaceable. Operators can supply independent
+    // Mainline nodes or disable outbound bootstrap for isolated diagnostics.
+    let dht = builder.build()?;
     let index = Server::default();
     let _service = index
         .attach_with_rendezvous(dht, Some(RENDEZVOUS_HASH))
