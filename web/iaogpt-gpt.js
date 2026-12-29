@@ -188,21 +188,22 @@ async function cacheVerifiedArtifact(response,sha256,library){
   const cacheHeaders=new Headers(verified.headers);
   for(const header of ["content-length","content-encoding","content-range","vary","set-cookie"])cacheHeaders.delete(header);
   cacheHeaders.set("x-iao-verified-sha256",sha256);
-  const cached=new Response(cacheBody,{status:verified.status,statusText:verified.statusText,headers:cacheHeaders});
-  window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"OPENING",sha256};
-  caches.open(P2P_ARTIFACT_CACHE)
-    .then(cache=>{
-      window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"WRITING",sha256};
-      return cache.put(artifactCacheKey(sha256),cached);
-    })
-    .then(()=>{
-      window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"READY",sha256};
-      if(federationStatus)federationStatus.textContent="Federación: artefacto local verificado y disponible para distribución P2P.";
-    })
-    .catch(error=>{
-      window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"FAILED",sha256,reason:error?.name+":"+(error?.message||String(error))};
-      if(federationStatus)federationStatus.textContent="Federación: almacenamiento P2P del modelo no disponible ("+(error?.message||String(error))+").";
-    });
+  window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"PENDING",sha256};
+  (async()=>{
+    // Materialize the verified tee branch before Cache.put. Chromium's Cache
+    // implementation can leave a streaming tee body pending indefinitely.
+    const cacheBlob=await new Response(cacheBody).blob();
+    const cached=new Response(cacheBlob,{status:verified.status,statusText:verified.statusText,headers:cacheHeaders});
+    const cache=await caches.open(P2P_ARTIFACT_CACHE);
+    await cache.put(artifactCacheKey(sha256),cached);
+    const stored=await cache.match(artifactCacheKey(sha256));
+    if(!stored||stored.headers.get("x-iao-verified-sha256")!==sha256)throw new Error("P2P_ARTIFACT_CACHE_READBACK_VERIFICATION_FAILED");
+    window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"READY",sha256,bytes:cacheBlob.size};
+    if(federationStatus)federationStatus.textContent="Federación: artefacto local verificado y disponible para distribución P2P.";
+  })().catch(error=>{
+    window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"FAILED",sha256,reason:error?.name+":"+(error?.message||String(error))};
+    if(federationStatus)federationStatus.textContent="Federación: almacenamiento P2P del modelo no disponible ("+(error?.message||String(error))+").";
+  });
   return new Response(modelBody,{status:verified.status,statusText:verified.statusText,headers:modelHeaders});
 }
 function handleFederationMessage(message, transport) {
