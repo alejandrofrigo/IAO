@@ -546,7 +546,7 @@
         if (total > MAX_MESSAGE_BYTES * 2) throw new Error("LIBP2P_FEDERATION_RESPONSE_TOO_LARGE");
         chunks.push(chunk);
       }
-      let acknowledged = false;
+      let acknowledgement = null;
       if (total) {
         const bytes = new Uint8Array(total);
         let offset = 0;
@@ -554,12 +554,12 @@
         const channel = { readyState: "open", bufferedAmount: 0, send: () => {}, close: () => {} };
         for (const raw of decoder.decode(bytes).split("\n").filter(Boolean)) {
           const response = JSON.parse(raw);
-          if (response.type === "ack" && response.body?.id === packet.body?.id) acknowledged = true;
+          if (response.type === "ack" && response.body?.id === packet.body?.id) acknowledgement = { body: response.body, signature: response.signature, publicKey: response.publicKey };
           await this.receive(peerId, channel, raw, "libp2p-circuit-relay-v2");
         }
       }
-      if (packet.type === "data" && !acknowledged) throw new Error("LIBP2P_MESSAGE_ACK_NOT_RECEIVED");
-      return packet.type === "data" ? acknowledged : true;
+      if (packet.type === "data" && !acknowledgement) throw new Error("LIBP2P_MESSAGE_ACK_NOT_RECEIVED");
+      return packet.type === "data" ? { acknowledged: true, receipt: acknowledgement } : true;
     }
 
     async connectPeer(peerId) {
@@ -908,6 +908,8 @@
       await this.putReceived({ ...row, receivedFrom: this.peerId, receivedAt: Date.now(), direction: "OUTGOING" });
       const packet = JSON.stringify({ type: "data", body, signature, publicKey });
       let delivered = 0;
+      let acknowledged = 0;
+      const receipts = [];
       const deliveredTransports = new Set();
       for (const peerId of this.authenticatedPeers) {
         const channel = this.peers.get(peerId)?._iaoChannel;
@@ -916,13 +918,19 @@
           delivered++;
           deliveredTransports.add("webrtc-datachannel");
         } else if (this.libp2pAuthenticatedPeers.has(peerId)) {
-          try { await this.sendLibp2pPacket(peerId, JSON.parse(packet)); delivered++; deliveredTransports.add("libp2p-circuit-relay-v2"); }
+          try {
+            const result = await this.sendLibp2pPacket(peerId, JSON.parse(packet));
+            delivered++;
+            if (result?.acknowledged) { acknowledged++; receipts.push({ peerId, ...result.receipt }); }
+            deliveredTransports.add("libp2p-circuit-relay-v2");
+          }
           catch (error) { this.onStatus({ state: "LIBP2P_MESSAGE_SEND_FAILED", peerId, reason: error?.message || String(error) }); }
         }
       }
       const transport = deliveredTransports.size > 1 ? "mixed-p2p-transports" : deliveredTransports.size === 1 ? [...deliveredTransports][0] : "offline";
       this.onStatus({ state: "P2P_MESSAGE_SENT", id: body.id, delivered, transport });
-      return { id: body.id, state: delivered ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE", delivered, transport };
+      const state = delivered > 0 && acknowledged === delivered ? "SENT_ACKNOWLEDGED" : delivered ? "SENT_UNACKNOWLEDGED" : "QUEUED_OFFLINE";
+      return { id: body.id, state, delivered, acknowledged, receipts, transport };
     }
 
     async retransmit(channel) {
