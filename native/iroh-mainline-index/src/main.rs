@@ -145,6 +145,21 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn no_bootstrap_mode_starts_without_external_dns() {
+        let dht = Dht::builder()
+            .mode(Mode::Server)
+            .no_bootstrap()
+            .port(0)
+            .build()
+            .unwrap();
+        let index = Server::default();
+        let _service = index
+            .attach_with_rendezvous(dht, Some(RENDEZVOUS_HASH))
+            .await
+            .unwrap();
+    }
+
     #[test]
     fn rendezvous_hash_is_the_public_addr_index_namespace() {
         assert_eq!(
