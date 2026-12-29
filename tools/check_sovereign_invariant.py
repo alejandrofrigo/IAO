@@ -338,6 +338,54 @@ def main() -> int:
         for marker in ("invitation-feed.json", "invitation-feed.xml", "invitation-atom.xml"):
             if marker in html_source:
                 errors.append(f"CENTRAL_INVITATION_FEED_LINK_REINTRODUCED:{marker}")
+    legacy_no_network = (
+        ("omega/federation_discovery.py", "LEGACY_GITHUB_DISCOVERY_DISABLED_P2P_ONLY",
+         ("urllib", "raw.githubusercontent.com", "api.github.com")),
+        ("omega/federation_discovery_controller.py", "CENTRAL_HTTPS_DISCOVERY_DISABLED_P2P_ONLY",
+         ("urllib", "urlopen", "https://")),
+        ("omega/federation_autojoin.py", "LEGACY_HTTP_AUTOJOIN_DISABLED_USE_LIBP2P_ADMISSION",
+         ("urlopen", "https://", "fetch_onion_json")),
+        ("omega/external_network.py", "LEGACY_EXTERNAL_NETWORK_WORKER_DISABLED_P2P_RUNTIME_OWNS_DISCOVERY",
+         ("requests", "github", "https://", "urlopen")),
+        ("omega/peer_gossip_supervisor.py", "LEGACY_HTTPS_GOSSIP_DISABLED_USE_LIBP2P_GOSSIP",
+         ("replica_discovery_http", "fetch_json_https", "https://")),
+        ("omega/replica_discovery_http.py", "CENTRAL_HTTPS_REPLICA_DISCOVERY_DISABLED_P2P_ONLY",
+         ("urllib", "urlopen", "requests")),
+        ("tools/iao_federation_agent.py", "LEGACY_HTTPS_FEDERATION_AGENT_DISABLED_P2P_ONLY",
+         ("urllib", "urlopen", "https://")),
+        ("tools/iao_federation_autojoin.py", "LEGACY_HTTP_AUTOJOIN_DISABLED_USE_LIBP2P_ADMISSION",
+         ("urllib", "urlopen", "https://")),
+        ("tools/iao_federation_autonomy.py", "CENTRAL_DISCOVERY_FEEDS_DISABLED_P2P_ONLY",
+         ("urllib", "urlopen", "federation_transport")),
+        ("tools/iao_federation_autonomous.py", "LEGACY_HTTP_NOSTR_IPFS_AUTOJOIN_DISABLED_P2P_ONLY",
+         ("urllib", "urlopen", "fetch_public_json", "nostr", "https://")),
+        ("omega/federation_autonomous_hub.py", "CENTRAL_AUTONOMOUS_HUB_FORBIDDEN_P2P_ONLY",
+         ("tavily.com", "urllib", "urlopen", "federation_discovery_engine")),
+    )
+    for relative, required_marker, forbidden_markers in legacy_no_network:
+        path = ROOT / relative
+        if not path.is_file():
+            errors.append(f"LEGACY_CENTRAL_COMPATIBILITY_BOUNDARY_MISSING:{relative}")
+            continue
+        source = path.read_text(encoding="utf-8").lower()
+        if required_marker.lower() not in source:
+            errors.append(f"LEGACY_CENTRAL_COMPATIBILITY_NOT_DISABLED:{relative}")
+        for marker in forbidden_markers:
+            if marker.lower() in source:
+                errors.append(f"LEGACY_CENTRAL_NETWORK_PATH_REINTRODUCED:{relative}:{marker}")
+    api_runtime = (ROOT / "apps/api/main.py").read_text(encoding="utf-8")
+    for marker in ("start_federation_discovery", "start_federation_autojoin", "start_external_network"):
+        if marker in api_runtime:
+            errors.append(f"LOCAL_API_MUST_NOT_START_LEGACY_DISCOVERY_WORKERS:{marker}")
+    p2p_ci = (ROOT / ".github/workflows/p2p-public-discovery-evidence.yml").read_text(encoding="utf-8")
+    for marker in ("schedule:", "actions/upload-artifact", "p2p_public_discovery_smoke.py", "Contact public libp2p DHT"):
+        if marker in p2p_ci:
+            errors.append(f"GITHUB_CI_MUST_NOT_BE_A_PUBLIC_DISCOVERY_RUNTIME:{marker}")
+    docker_source = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    for marker in ("IAO_NETWORK_DISCOVERY_CONFIG", "web/invitation-feed", "config/network-discovery.json"):
+        if marker in docker_source:
+            errors.append(f"LEGACY_HOSTED_DISCOVERY_ASSET_IN_IMAGE:{marker}")
+
     if not RELEASE_DISTRIBUTION.is_file():
         errors.append("P2P_RELEASE_DISTRIBUTION_MISSING")
     else:
