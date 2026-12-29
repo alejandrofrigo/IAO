@@ -304,6 +304,14 @@ def test_browser_uses_kademlia_dht_client_for_permissionless_relay_discovery():
     assert "ping: ping()" in entry
     assert "connectionEncrypters: [noise()]" in entry
     assert "connectionEncryption:" not in entry
+
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "readLibp2pStream" in hostless
+    assert "writeLibp2pStream" in hostless
+    assert "stream.addEventListener(\"message\"" in hostless
+    assert "stream.send(chunk)" in hostless
+    assert "stream.sink(" not in hostless
+    assert "stream.source" not in hostless
     assert 'protocol: "/ipfs/kad/1.0.0"' in entry
     assert "clientMode: true" in entry
     assert "removePrivateAddressesMapper" in entry
