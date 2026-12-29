@@ -47,28 +47,38 @@ def validate_native_endpoints(value: Any) -> list[dict[str, str]]:
     clean: list[dict[str, str]] = []
     seen: set[tuple[str, str, str]] = set()
     for item in value:
-        if not isinstance(item, dict) or item.get("transport") not in allowed:
+        if not isinstance(item, dict):
             raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_INVALID")
-        transport = item["transport"]
-        scheme, field = allowed[transport]
-        address = item.get(field)
-        if not isinstance(address, str) or not 1 <= len(address) <= 2048:
-            raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_ADDRESS_INVALID")
-        try:
-            parsed = urlsplit(address)
-        except ValueError as exc:
-            raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_URL_INVALID") from exc
-        try:
-            port = parsed.port
-        except ValueError as exc:
-            raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_PORT_INVALID") from exc
-        if (parsed.scheme != scheme or not parsed.hostname or parsed.username
-                or parsed.password or parsed.fragment or parsed.query or parsed.hostname in
-                {"localhost", "127.0.0.1", "::1"}):
-            raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_NOT_PUBLIC_TLS")
-        if port is not None and not 1 <= port <= 65535:
-            raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_PORT_INVALID")
-        endpoint = {"transport": transport, field: address}
+        transport = item.get("transport")
+        if transport == "iroh":
+            address = item.get("address")
+            if (not isinstance(address, str) or not address.startswith("endpoint")
+                    or len(address) > 4096):
+                raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_IROH_TICKET_INVALID")
+            endpoint = {"transport": "iroh", "address": address}
+            field = "address"
+        else:
+            if transport not in allowed:
+                raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_INVALID")
+            scheme, field = allowed[transport]
+            address = item.get(field)
+            if not isinstance(address, str) or not 1 <= len(address) <= 2048:
+                raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_ADDRESS_INVALID")
+            try:
+                parsed = urlsplit(address)
+            except ValueError as exc:
+                raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_URL_INVALID") from exc
+            try:
+                port = parsed.port
+            except ValueError as exc:
+                raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_PORT_INVALID") from exc
+            if (parsed.scheme != scheme or not parsed.hostname or parsed.username
+                    or parsed.password or parsed.fragment or parsed.query or parsed.hostname in
+                    {"localhost", "127.0.0.1", "::1"}):
+                raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_NOT_PUBLIC_TLS")
+            if port is not None and not 1 <= port <= 65535:
+                raise DHTRecordRejected("DHT_NATIVE_ENDPOINT_PORT_INVALID")
+            endpoint = {"transport": transport, field: address}
         if transport == "mqtt":
             topic = item.get("topic")
             if (not isinstance(topic, str) or not topic or len(topic) > 256
