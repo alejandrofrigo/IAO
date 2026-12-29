@@ -517,7 +517,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("IROH_ENDPOINT_ID_KEY_BINDING_FAILED".into());
     }
     let (address_record_seq, address_record_expires_at_unix_ms) =
-        publish_endpoint_address(&dht, &signer, &local_endpoint_addr).await?;
+        publish_endpoint_address(&dht, &signer, &local_endpoint_addr)
+            .await
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
     let refresh_endpoint = endpoint.clone();
     let refresh_dht = dht.clone();
     let refresh_signer = signer.clone();
