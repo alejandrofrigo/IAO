@@ -126,3 +126,16 @@ def test_iroh_two_endpoints_exchange_signed_identity_without_auto_membership(tmp
             await listener.close()
 
     trio.run(scenario)
+
+def test_persistent_federation_runtime_has_explicit_iroh_listener_opt_in():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    runtime = (root / "tools" / "iao_libp2p_federation_node.py").read_text(encoding="utf-8")
+    assert 'IAO_IROH_LISTENER_ENABLED' in runtime
+    assert 'iroh_listener = IrohPeerListener(' in runtime
+    assert 'iroh_ticket = await iroh_listener.start()' in runtime
+    assert '"iroh_listener": iroh_listener_status' in runtime
+    assert 'await iroh_listener.close()' in runtime
+    assert '"membership_granted": False' in runtime
+    assert '"discovery_published": False' in runtime
