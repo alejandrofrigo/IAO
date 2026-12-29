@@ -315,4 +315,62 @@ mod tests {
         assert!(!reply.membership_granted);
         assert!(reply.capabilities_granted.is_empty());
     }
+
+    #[tokio::test]
+    async fn publishes_and_resolves_endpoint_through_self_operated_index() {
+        // A local three-node Mainline testnet exercises the exact rendezvous
+        // protocol used by the separately built address-index service.
+        let network = n0_mainline::Testnet::new(3).await.unwrap();
+        let index_server = udp_addr_index::Server::default();
+        let _service = index_server
+            .attach_with_rendezvous(
+                network.nodes[0].clone(),
+                Some(INDEX_RENDEZVOUS_HASH),
+            )
+            .await
+            .unwrap();
+
+        let dht = Dht::builder()
+            .bootstrap(&network.bootstrap)
+            .port(0)
+            .build()
+            .unwrap();
+        let index = AddrIndex::builder(dht.clone())
+            .rendezvous_hash(INDEX_RENDEZVOUS_HASH)
+            .build()
+            .await
+            .unwrap();
+
+        let secret = SecretKey::generate();
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .secret_key(secret.clone())
+            .relay_mode(RelayMode::Disabled)
+            .alpns(vec![ALPN.to_vec()])
+            .bind()
+            .await
+            .unwrap();
+        let expected_endpoint_id = endpoint.id().to_string();
+
+        let publisher = Publisher::new(secret, dht.clone(), index.clone());
+        let namespace = "iaogpt/federation/local-index-integration-test/v1";
+        publisher.add_infohash(infohash_for_namespace(namespace));
+        tokio::time::timeout(Duration::from_secs(15), publisher.wait_published())
+            .await
+            .expect("endpoint record publication timed out");
+
+        let resolver = Resolver::new(dht, index);
+        let mut candidates = resolver.resolve_stream(infohash_for_namespace(namespace));
+        let found = tokio::time::timeout(Duration::from_secs(15), async {
+            while let Some(candidate) = candidates.next().await {
+                if candidate.to_string() == expected_endpoint_id {
+                    return true;
+                }
+            }
+            false
+        })
+        .await
+        .expect("endpoint resolution timed out");
+        assert!(found, "published endpoint was not returned by the index");
+        endpoint.close().await;
+    }
 }
