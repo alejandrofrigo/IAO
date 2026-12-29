@@ -562,6 +562,46 @@ async def _run():
         PeerTransportRegistry(), host=host, local_peer_id=str(host.get_id()),
         signing_key=app_key, format_registry=INTEROP_REGISTRY,
     )
+    # Iroh is an optional, direct-first native endpoint. Do not bind a new
+    # network listener unless the operator explicitly enables it.
+    iroh_listener = None
+    iroh_listener_status = {
+        "enabled": False,
+        "state": "DISABLED_BY_DEFAULT",
+        "membership_granted": False,
+        "discovery_published": False,
+    }
+    if os.environ.get("IAO_IROH_LISTENER_ENABLED", "").strip().lower() == "true":
+        try:
+            from omega.iroh_peer_transport import IrohPeerListener
+
+            iroh_listener = IrohPeerListener(
+                signing_key=app_key,
+                format_registry=INTEROP_REGISTRY,
+                identity_path=state_root / "federation" / "iroh" / "endpoint.key",
+                local_handshake_consent=False,
+            )
+            iroh_ticket = await iroh_listener.start()
+            iroh_listener_status = {
+                "enabled": True,
+                "state": "LISTENING",
+                "endpoint_id": iroh_listener.peer_id,
+                "endpoint_ticket": iroh_ticket,
+                "relay_mode": "EXPLICIT_MULTI_RELAY" if iroh_listener.relay_urls else "DIRECT_ONLY",
+                "relay_count": len(iroh_listener.relay_urls),
+                "membership_granted": False,
+                "discovery_published": False,
+                "note": "Ticket must be distributed through authenticated discovery; transport hello is not BASIC admission.",
+            }
+        except Exception as iroh_error:
+            iroh_listener = None
+            iroh_listener_status = {
+                "enabled": True,
+                "state": "START_FAILED",
+                "reason": f"{type(iroh_error).__name__}:{iroh_error}"[:160],
+                "membership_granted": False,
+                "discovery_published": False,
+            }
     register_replication_protocol(
         host, app_key, encryption_key, replication_journal, sovereign_ledger,
         consent=CONSENT,
@@ -2213,6 +2253,7 @@ async def _run():
                     "interoperability": {
                         "capability_manifest": build_capability_manifest(INTEROP_REGISTRY),
                         "transport_adapters_registered": list(peer_transport_registry.transport_ids),
+                        "iroh_listener": iroh_listener_status,
                         "native_transport_drivers_registered": [
                             transport for transport in peer_transport_registry.transport_ids
                             if transport != "libp2p"
@@ -2516,6 +2557,11 @@ async def _run():
             if onion_tunnel_manager is not None:
                 try:
                     onion_tunnel_manager.close()
+                except Exception:
+                    pass
+            if iroh_listener is not None:
+                try:
+                    await iroh_listener.close()
                 except Exception:
                     pass
             if gossip_nursery is not None:
