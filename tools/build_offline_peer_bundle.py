@@ -63,8 +63,10 @@ def build_bundle(root: Path, wheelhouse: Path, output: Path) -> dict:
     wheels = sorted(wheelhouse.glob("*.whl"))
     if not wheels:
         raise ValueError("OFFLINE_WHEELHOUSE_HAS_NO_WHEELS")
-    if not any(path.name.lower().startswith("setuptools-") for path in wheels):
-        raise ValueError("OFFLINE_WHEELHOUSE_MISSING_PINNED_BUILD_BACKEND_SETuptools")
+    if not any(path.name.lower().startswith("setuptools-75.8.0") for path in wheels):
+        raise ValueError("OFFLINE_WHEELHOUSE_MISSING_PINNED_SETUPTOOLS_75_8_0")
+    if not any(path.name.lower().startswith("wheel-0.45.1") for path in wheels):
+        raise ValueError("OFFLINE_WHEELHOUSE_MISSING_PINNED_WHEEL_0_45_1")
     source_files = collect_source_files(root)
     if not source_files:
         raise ValueError("PEER_SOURCE_TREE_EMPTY")
