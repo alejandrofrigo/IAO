@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use iroh::{Endpoint, SecretKey, endpoint::RelayMode};
+use iroh::{Endpoint, SecretKey, endpoint::{RelayMode, presets}};
 use iroh_mainline_endpoint_discovery::{
     AddrIndex, Hash, Publisher, Resolver, infohash_from_blake3,
 };
@@ -140,7 +140,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // No N0 relay, N0 address lookup, or curated N0 index list is enabled here.
     // The endpoint advertises direct addresses; operators may add independent
     // relay configuration in a later, separately validated stage.
-    let endpoint = Endpoint::empty_builder()
+    let endpoint = Endpoint::builder(presets::Minimal)
         .secret_key(secret.clone())
         .relay_mode(RelayMode::Disabled)
         .alpns(vec![ALPN.to_vec()])
