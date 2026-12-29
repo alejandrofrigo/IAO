@@ -298,7 +298,10 @@ def test_browser_uses_kademlia_dht_client_for_permissionless_relay_discovery():
     ]:
         workflow = (ROOT / workflow_path).read_text(encoding="utf-8")
         assert "@libp2p/kad-dht@16.4.16" in workflow
+        assert "@libp2p/ping@3.1.21" in workflow
     assert 'from "@libp2p/kad-dht"' in entry
+    assert 'from "@libp2p/ping"' in entry
+    assert "ping: ping()" in entry
     assert 'protocol: "/ipfs/kad/1.0.0"' in entry
     assert "clientMode: true" in entry
     assert "removePrivateAddressesMapper" in entry
