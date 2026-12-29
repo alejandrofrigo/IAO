@@ -24,7 +24,7 @@ def test_federation_transport_authenticates_and_queues_messages():
 
 def test_federation_state_contract_keeps_host_requirement_explicit():
     doc = (ROOT / "docs" / "architecture" / "browser-federation-state.md").read_text(encoding="utf-8")
-    assert 'BLOCKED_HOST_REQUIRED' in doc
+    assert 'NO_AUTHORIZED_DURABLE_PEER' in doc
     assert 'two independent live browser peers' in doc
     assert 'at-least-once' in doc
 
