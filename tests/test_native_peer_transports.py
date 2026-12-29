@@ -201,7 +201,7 @@ def test_native_mqtt_refuses_remote_cleartext_broker():
 
 
 
-def test_federation_registers_all_five_native_transport_drivers():
+def test_federation_registers_all_native_transport_drivers_including_iroh():
     registry = PeerTransportRegistry()
     common = {
         "local_peer_id": CLIENT_PEER,
@@ -211,7 +211,7 @@ def test_federation_registers_all_five_native_transport_drivers():
     register_native_peer_transports(registry, **common)
     register_advanced_peer_transports(registry, **common)
     assert set(registry.transport_ids) == {
-        "http", "websocket", "mqtt", "quic", "webrtc",
+        "http", "websocket", "mqtt", "quic", "webrtc", "iroh",
     }
 
 

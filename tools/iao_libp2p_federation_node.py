@@ -136,6 +136,7 @@ from omega.dht_record_store import (  # noqa: E402
 )
 from omega.libp2p_federation import (  # noqa: E402
     PROTOCOL_ID,
+    _node_identity,
     is_public_dialable_multiaddr,
     open_verified_stream,
     register_protocol,
@@ -562,6 +563,56 @@ async def _run():
         PeerTransportRegistry(), host=host, local_peer_id=str(host.get_id()),
         signing_key=app_key, format_registry=INTEROP_REGISTRY,
     )
+    iroh_adapter = peer_transport_registry.adapter_for("iroh")
+    if iroh_adapter is not None:
+        iroh_adapter.identity_path = state_root / "federation" / "iroh" / "endpoint.key"
+    # Iroh is an optional, direct-first native endpoint. Do not bind a new
+    # network listener unless the operator explicitly enables it.
+    iroh_listener = None
+    iroh_listener_status = {
+        "enabled": False,
+        "state": "DISABLED_BY_DEFAULT",
+        "membership_granted": False,
+        "discovery_published": False,
+    }
+    if os.environ.get("IAO_IROH_LISTENER_ENABLED", "").strip().lower() == "true":
+        try:
+            from omega.iroh_peer_transport import IrohPeerListener
+
+            iroh_listener = IrohPeerListener(
+                signing_key=app_key,
+                format_registry=INTEROP_REGISTRY,
+                identity_path=state_root / "federation" / "iroh" / "endpoint.key",
+                local_handshake_consent=False,
+                ledger=sovereign_ledger,
+                capabilities=[],
+                consent=CONSENT,
+                basic_auto_admit=BASIC_AUTO_ADMIT,
+            )
+            iroh_ticket = await iroh_listener.start()
+            if iroh_adapter is not None:
+                iroh_adapter.endpoint_provider = iroh_listener
+            iroh_listener_status = {
+                "enabled": True,
+                "state": "LISTENING",
+                "node_id": iroh_listener.peer_id,
+                "endpoint_id": iroh_listener.endpoint_id,
+                "endpoint_ticket": iroh_ticket,
+                "relay_mode": "EXPLICIT_MULTI_RELAY" if iroh_listener.relay_urls else "DIRECT_ONLY",
+                "relay_count": len(iroh_listener.relay_urls),
+                "membership_granted": False,
+                "discovery_published": False,
+                "note": "Ticket is included in signed DHT/GossipSub discovery; transport hello is not BASIC admission.",
+            }
+        except Exception as iroh_error:
+            iroh_listener = None
+            iroh_listener_status = {
+                "enabled": True,
+                "state": "START_FAILED",
+                "reason": f"{type(iroh_error).__name__}:{iroh_error}"[:160],
+                "membership_granted": False,
+                "discovery_published": False,
+            }
     register_replication_protocol(
         host, app_key, encryption_key, replication_journal, sovereign_ledger,
         consent=CONSENT,
@@ -1526,13 +1577,16 @@ async def _run():
                 native_endpoint_exchange_attempted = 0
                 native_endpoint_exchange_verified = 0
                 native_endpoint_exchange_failed = 0
+                iroh_basic_admission_exchanges = 0
+                iroh_application_messages_sent = 0
+                iroh_application_message_failures = 0
                 if CONSENT or BASIC_AUTO_ADMIT:
                     native_batch, native_endpoint_cursor = _rotating_handshake_batch(
                         [
                             (candidate["peer_id"], candidate)
                             for candidate in native_endpoint_candidates
                             if (
-                                candidate.get("node_id") != sovereign_identity(app_key)[0]
+                                candidate.get("node_id") != _node_identity(app_key)[0]
                                 and candidate.get("libp2p_peer_id") != str(host.get_id())
                             )
                         ],
@@ -1572,6 +1626,56 @@ async def _run():
                                 "transport_results": transport_results,
                                 "member": False,
                             })
+                            iroh_endpoint = next(
+                                (item for item in candidate.get("endpoints", [])
+                                 if isinstance(item, dict) and item.get("transport") == "iroh"),
+                                None,
+                            )
+                            if iroh_endpoint is not None and (CONSENT or BASIC_AUTO_ADMIT):
+                                try:
+                                    from omega.iroh_peer_transport import send_iroh_signed_application_message
+
+                                    iroh_registrations = peer_transport_registry.adapters_for(iroh_endpoint)
+                                    iroh_adapter = next(
+                                        (item.adapter for item in iroh_registrations
+                                         if item.transport_id == "iroh"),
+                                        None,
+                                    )
+                                    if iroh_adapter is None:
+                                        raise ValueError("IROH_TRANSPORT_ADAPTER_NOT_REGISTERED")
+                                    iroh_message = await send_iroh_signed_application_message(
+                                        iroh_adapter,
+                                        {"peer_id": peer_text, "endpoints": [iroh_endpoint]},
+                                        ledger=sovereign_ledger,
+                                        sequence=int(time.time() * 1000),
+                                        capability="federation.message",
+                                        payload={
+                                            "kind": "federation.cycle.heartbeat",
+                                            "protocol": "IAOGPT_SOVEREIGN_PEER_CYCLE_V1",
+                                            "issued_at": int(time.time()),
+                                        },
+                                        consent=CONSENT,
+                                        basic_auto_admit=BASIC_AUTO_ADMIT,
+                                        capabilities=[],
+                                    )
+                                    native_endpoint_exchange_results[-1]["application_message"] = iroh_message
+                                    if iroh_message.get("status") == "SIGNED_RECEIPT_VERIFIED":
+                                        native_endpoint_exchange_results[-1]["member"] = True
+                                        native_endpoint_exchange_results[-1]["membership_tier"] = iroh_message.get("membership_tier")
+                                        native_endpoint_exchange_results[-1]["admission_status"] = iroh_message.get("admission_status")
+                                        iroh_basic_admission_exchanges += 1
+                                        iroh_application_messages_sent += 1
+                                        sovereign_messages_sent += 1
+                                    else:
+                                        iroh_application_message_failures += 1
+                                except Exception as iroh_message_error:
+                                    iroh_application_message_failures += 1
+                                    native_endpoint_exchange_results[-1]["application_message"] = {
+                                        "status": "FAILED",
+                                        "reason": (
+                                            f"{type(iroh_message_error).__name__}:{iroh_message_error}"
+                                        )[:160],
+                                    }
                             # Keep the best accreditation and successful
                             # transport receipts across cycles; a transient
                             # failure on another adapter cannot downgrade it.
@@ -1617,6 +1721,9 @@ async def _run():
                     "attempted": native_endpoint_exchange_attempted,
                     "verified": native_endpoint_exchange_verified,
                     "failed": native_endpoint_exchange_failed,
+                    "iroh_bilateral_basic_admission_exchanges": iroh_basic_admission_exchanges,
+                    "iroh_signed_application_messages_sent": iroh_application_messages_sent,
+                    "iroh_signed_application_message_failures": iroh_application_message_failures,
                     "candidates_available": len(native_endpoint_candidates),
                     "results": native_endpoint_exchange_results,
                     "membership_granted_by_exchange": False,
@@ -2014,7 +2121,22 @@ async def _run():
                     native_endpoint_config_error = (
                         f"{type(endpoint_error).__name__}:{endpoint_error}"
                     )[:160]
-                record_key = "/iao/peer/" + sovereign_identity(app_key)[0]
+                if iroh_listener is not None and iroh_listener.ticket:
+                    try:
+                        native_endpoints = validate_native_endpoints(
+                            native_endpoints + [{
+                                "transport": "iroh",
+                                "address": iroh_listener.ticket,
+                            }]
+                        )
+                        iroh_listener_status["signed_record_created"] = True
+                        iroh_listener_status["discovery_method"] = "SIGNED_DHT_RECORD_AND_GOSSIPSUB"
+                    except (ValueError, TypeError) as iroh_record_error:
+                        iroh_listener_status["signed_record_created"] = False
+                        iroh_listener_status["record_error"] = (
+                            f"{type(iroh_record_error).__name__}:{iroh_record_error}"
+                        )[:160]
+                record_key = "/iao/peer/" + _node_identity(app_key)[0]
                 existing_record = record_store.get(record_key)
                 refresh_record = True
                 if existing_record is not None:
@@ -2055,12 +2177,21 @@ async def _run():
                     "advertisement_error": onion_address_error,
                 }
                 republished_this_cycle = 0
+                iroh_record_key = (
+                    record_key if iroh_listener is not None
+                    and any(item.get("transport") == "iroh" for item in native_endpoints)
+                    else None
+                )
+                if refresh_record and iroh_record_key is not None:
+                    iroh_listener_status["discovery_published"] = False
                 for stored in record_store.pending_republication(limit=32):
                     try:
                         validate_iao_peer_record(stored["key"], stored["value"])
                         await dht.put_value(stored["key"], stored["value"])
                         record_store.mark_published(stored["key"])
                         republished_this_cycle += 1
+                        if iroh_record_key is not None and stored["key"] == iroh_record_key:
+                            iroh_listener_status["discovery_published"] = True
                     except Exception:
                         continue
                 signed_onion_records_gossiped = 0
@@ -2092,6 +2223,12 @@ async def _run():
                             signed_peer_records_gossiped = (
                                 await gossip_bus.publish_signed_peer_records(signed_record_batch)
                             )
+                            if (
+                                iroh_record_key is not None
+                                and signed_peer_records_gossiped > 0
+                                and any(item.get("key") == iroh_record_key for item in signed_record_batch)
+                            ):
+                                iroh_listener_status["discovery_published"] = True
                             signed_record_gossip_cursor = (
                                 start + max(1, signed_peer_records_gossiped)
                             ) % len(signed_records)
@@ -2213,6 +2350,7 @@ async def _run():
                     "interoperability": {
                         "capability_manifest": build_capability_manifest(INTEROP_REGISTRY),
                         "transport_adapters_registered": list(peer_transport_registry.transport_ids),
+                        "iroh_listener": iroh_listener_status,
                         "native_transport_drivers_registered": [
                             transport for transport in peer_transport_registry.transport_ids
                             if transport != "libp2p"
@@ -2516,6 +2654,11 @@ async def _run():
             if onion_tunnel_manager is not None:
                 try:
                     onion_tunnel_manager.close()
+                except Exception:
+                    pass
+            if iroh_listener is not None:
+                try:
+                    await iroh_listener.close()
                 except Exception:
                     pass
             if gossip_nursery is not None:

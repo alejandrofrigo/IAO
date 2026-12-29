@@ -99,6 +99,7 @@ def test_native_transport_endpoints_are_bound_to_peer_signature():
     {"transport": "http", "address": "https://peer.example.org/interop?token=secret"},
     {"transport": "http", "address": "https://[malformed/interop"},
     {"transport": "unknown", "address": "https://peer.example.org"},
+    {"transport": "iroh", "address": "https://peer.example.org"},
 ])
 def test_native_endpoint_advertisements_reject_insecure_or_unknown_endpoints(endpoint):
     with pytest.raises(DHTRecordRejected):
@@ -204,3 +205,29 @@ def test_federation_rotation_cursors_survive_store_restart(tmp_path):
         restarted.get_cursor("../unsafe")
     with pytest.raises(DHTRecordRejected, match="CURSOR_VALUE_INVALID"):
         restarted.set_cursor("native_endpoint_exchange", -1)
+
+def test_iroh_ticket_is_preserved_in_signed_peer_record_and_discovery_candidate():
+    from omega.federation_gossipsub import extract_native_endpoint_candidates
+
+    identity = Ed25519PrivateKey.generate()
+    endpoint = {
+        "transport": "iroh",
+        "address": "endpoint1exampleticket",
+    }
+    record_key, value = create_signed_peer_record(
+        identity,
+        libp2p_peer_id=None,
+        listen_addresses=[],
+        onion_hostname=None,
+        capabilities=["federation.identity"],
+        native_endpoints=[endpoint],
+    )
+    record = validate_iao_peer_record(record_key, value)
+    candidates = extract_native_endpoint_candidates([{
+        "key": record_key,
+        "value": value,
+        "record": record,
+    }])
+    assert len(candidates) == 1
+    assert candidates[0]["peer_id"] == record["node_id"]
+    assert candidates[0]["endpoints"] == [endpoint]
