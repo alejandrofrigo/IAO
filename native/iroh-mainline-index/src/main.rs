@@ -78,10 +78,7 @@ mod tests {
 
     #[tokio::test]
     async fn address_index_announces_on_mainline_rendezvous() {
-        let network = tokio::task::spawn_blocking(|| n0_mainline::Testnet::new(3))
-            .await
-            .unwrap()
-            .unwrap();
+        let network = n0_mainline::Testnet::new(3).await.unwrap();
         let server_dht = network.nodes[0].clone();
         let index = Server::default();
         let _service = index
