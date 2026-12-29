@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from omega.libp2p_discovery import is_default_bootstrap_peer
+from omega.secure_file_permissions import secure_private_file
 
 SCHEMA = 1
 MAX_ADDRESSES = 16
@@ -70,14 +71,14 @@ class PersistentIndependentPeerRegistry:
             prefix=".independent-peers-", suffix=".tmp", dir=str(self.path.parent)
         )
         try:
-            os.fchmod(fd, 0o600)
+            secure_private_file(Path(temporary), fd)
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 json.dump(document, stream, sort_keys=True, separators=(",", ":"))
                 stream.write("\n")
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, self.path)
-            os.chmod(self.path, 0o600)
+            secure_private_file(self.path)
         except Exception:
             try:
                 os.unlink(temporary)
