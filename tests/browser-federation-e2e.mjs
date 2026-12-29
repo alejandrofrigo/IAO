@@ -242,6 +242,33 @@ try {
     });
   }, membership.eventId, { timeout: 25000 }).then(() => true).catch(() => false);
   if (!recovered) throw new Error("MEMBERSHIP_EVENT_RECOVERY_FAILED_AFTER_RECONNECT");
+  const recoveredProofValid = await peers[1].page.evaluate(async ({ outerId, eventId }) => {
+    const rows = await window.__node.allReceived();
+    const row = rows.find(item => item.id === outerId);
+    if (!row?.pinned) return false;
+    const payload = JSON.parse(row.body.payload);
+    const body = payload.body;
+    const canonical = value => Array.isArray(value) ? "["+value.map(canonical).join(",")+"]" :
+      value && typeof value === "object" ? "{"+Object.keys(value).sort().map(key=>JSON.stringify(key)+":"+canonical(value[key])).join(",")+"}" :
+      JSON.stringify(value);
+    const decode = value => {
+      const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+      return Uint8Array.from(atob(normalized + "=".repeat((4-normalized.length%4)%4)), char => char.charCodeAt(0));
+    };
+    const publicBytes = decode(payload.publicKey);
+    const signerPeerId = btoa(String.fromCharCode(...publicBytes)).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
+    const derivedPeerId = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", publicBytes))))
+      .replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
+    const key = await crypto.subtle.importKey("raw", publicBytes, {name:"Ed25519"}, false, ["verify"]);
+    const signatureValid = await crypto.subtle.verify("Ed25519", key, decode(payload.signature),
+      new TextEncoder().encode(canonical(body)));
+    const eventHash = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256",
+      new TextEncoder().encode(canonical({ body, signature: payload.signature, publicKey: payload.publicKey })))))
+      .replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
+    return body.eventId === eventId && body.sequence === 1 && body.previousHash === null &&
+      body.signerPeerId === derivedPeerId && signatureValid && eventHash === payload.eventHash;
+  }, { outerId: membership.outerMessageId, eventId: membership.eventId });
+  if (!recoveredProofValid) throw new Error("RECOVERED_MEMBERSHIP_SIGNATURE_OR_HASH_INVALID");
 
   const second = await peers[0].page.evaluate(() => window.__node.send({ test: "second", nonce: "after-reconnect" }));
   const finalEvents = await waitFor(events => events[1].some(e => e.type === "message" && e.message.id === second.id), "SECOND_DELIVERY");
