@@ -136,3 +136,13 @@ def test_private_chat_messages_are_not_gossiped_to_third_party_peers():
     assert "await this.forwardSyncRecords([stored], peerId)" not in source
     assert 'payloadSchema !== "IAOGPT_FEDERATION_MEMBERSHIP_EVENT_V1"' in source
     assert "const rows = (await this.allReceived()).filter(row => row.pinned)" in source
+
+def test_browser_e2e_proves_persisted_membership_recovery_after_restart_and_record_loss():
+    e2e = (ROOT / "tests" / "browser-federation-e2e.mjs").read_text(encoding="utf-8")
+    assert "iaogpt-e2e-consent" in e2e
+    assert "node.start(null, consentRecord)" in e2e
+    assert "PERSISTED_PEER_ID_CHANGED_AFTER_RESTART" in e2e
+    assert "MEMBERSHIP_LEDGER_NOT_PERSISTENT_AFTER_RESTART" in e2e
+    assert "MEMBERSHIP_EVENT_RECOVERY_FAILED_AFTER_RECONNECT" in e2e
+    assert "RECOVERED_MEMBERSHIP_SIGNATURE_OR_HASH_INVALID" in e2e
+    assert "recoveryAfterLocalRecordLoss" in e2e
