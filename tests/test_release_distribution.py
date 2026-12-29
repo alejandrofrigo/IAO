@@ -17,12 +17,7 @@ def sample():
         version="peer-1",
         commit="a" * 40,
         sha256="b" * 64,
-        package_url=(
-            "https://github.com/alejandrofrigo/IAO/releases/download/x/package.zip"
-        ),
-        manifest_url=(
-            "https://github.com/alejandrofrigo/IAO/releases/download/x/manifest.json"
-        ),
+        publisher_peer_id="12D3KooWPeerIdentityForIAOGPTRelease01",
         now=1000,
         ttl_seconds=3600,
     )
@@ -32,6 +27,7 @@ def sample():
 def test_signed_announcement_round_trip():
     _, document = sample()
     assert verify_announcement(document, now=1001)["sha256"] == "b" * 64
+    assert verify_announcement(document, now=1001)["publisher_peer_id"] == "12D3KooWPeerIdentityForIAOGPTRelease01"
 
 
 def test_rejects_tampered_digest():
