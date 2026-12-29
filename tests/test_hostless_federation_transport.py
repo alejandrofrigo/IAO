@@ -280,3 +280,11 @@ def test_libp2p_data_delivery_requires_a_verified_signed_peer_ack():
 def test_binary_stream_waits_for_artifact_chunk_handler():
     source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     assert "await this.onBinaryMessage({ peerId, requestId, index, chunk:" in source
+
+
+def test_libp2p_dial_attempts_have_explicit_timeouts():
+    source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "const dialWithTimeout = async" in source
+    assert "LIBP2P_RELAY_CANDIDATE_DIAL_TIMEOUT" in source
+    assert "LIBP2P_REMOTE_RELAY_DIAL_TIMEOUT" in source
+    assert "LIBP2P_PROTOCOL_DIAL_TIMEOUT" in source
