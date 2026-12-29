@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ADR = ROOT / "docs/ADR-024-sovereign-digital-only-invariant.md"
 FIVE = ROOT / "docs/IAOGPT_FIVE_PERMANENT_CRITERIA.md"
 AUDIT = ROOT / "scripts/replica_recurring_audit.py"
+DECENTRALIZED_ONLY = ROOT / "docs/architecture/IAOGPT_DECENTRALIZED_ONLY_FEDERATION.md"
 
 FIVE_CRITERIA = (
     "IAOGPT_CRITERION_DECENTRALIZED",
@@ -76,6 +77,28 @@ def main() -> int:
         if '"host_required": False' not in audit:
             errors.append("LINUX_HOST_MUST_NOT_BE_REQUIRED")
 
+    if not DECENTRALIZED_ONLY.is_file():
+        errors.append("DECENTRALIZED_ONLY_FEDERATION_CONTRACT_MISSING")
+        decentralized_contract = ""
+    else:
+        decentralized_contract = DECENTRALIZED_ONLY.read_text(encoding="utf-8")
+        for phrase in (
+            "one operating model: decentralized peer-to-peer",
+            "A centralized mode or centralized fallback is forbidden.",
+            "Kademlia DHT",
+            "DANTE-inspired local reconnection",
+            "Vault-style gossip",
+            "MUST NOT switch to a central registry",
+            "omega/federation_discovery_engine.py",
+            "omega/federation_registry_api.py",
+            "vercel.json",
+            "render.production.yaml",
+            "deploy-cloud-run.yml",
+            "Full decentralized operation is accredited only when",
+        ):
+            if phrase not in decentralized_contract:
+                errors.append(f"DECENTRALIZED_ONLY_CONTRACT_RULE_MISSING:{phrase}")
+
     if "supported mobile participation path remains Android" in policy:
         errors.append("ANDROID_MUST_NOT_BE_A_MANDATORY_ENDPOINT_CLASS")
     if "Linux servers, Linux hosts or Linux nodes" not in policy:
@@ -88,7 +111,7 @@ def main() -> int:
         return 1
 
     print("SOVEREIGN_INVARIANT_GUARD=PASS")
-    print("Scope: five permanent criteria, ADR-024, and libp2p-only recurring replica audit baseline.")
+    print("Scope: five permanent criteria, ADR-024, decentralized-only federation contract, and libp2p-only recurring replica audit baseline.")
     print("Boundary: this static guard does not prove live peers, replication, or mesh autonomy.")
     return 0
 
