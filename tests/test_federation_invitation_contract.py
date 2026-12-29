@@ -87,7 +87,10 @@ def test_new_chat_starts_federation_and_first_send_remains_a_fallback():
     transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     worker = (ROOT / "web" / "iao-sw.js").read_text(encoding="utf-8")
     assert '<script src="./hostless-federation.js"></script>' in CHAT_HTML
-    assert 'firstSendOptIn=consent("FIRST_CHAT_SEND").then(async authorization=>{await startFederation(authorization.identity,authorization.consentRecord);firstSendConsentReady=true;updatePeerPairingControls();await sendFederatedMessage(text);return true})' in CHAT_JS
+    assert 'firstSendOptIn=(async()=>{let authorization=null;' in CHAT_JS
+    assert 'if(!authorization)authorization=await consent("FIRST_CHAT_SEND")' in CHAT_JS
+    assert 'await startFederation(authorization.identity,authorization.consentRecord)' in CHAT_JS
+    assert 'await sendFederatedMessage(text)' in CHAT_JS
     assert 'async function startFederation(identity,consentRecord)' in CHAT_JS
     assert 'await instance.start(identity,consentRecord)' in CHAT_JS
     assert "instance=new Transport({" in CHAT_JS
