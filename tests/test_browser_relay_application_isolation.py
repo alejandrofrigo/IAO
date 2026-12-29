@@ -28,7 +28,12 @@ def test_application_and_binary_payloads_never_fall_back_to_nostr_relays():
     assert "nostrSignaling.sendMessage" not in send_packet
     assert "nostrSignaling.sendMessage" not in send_binary
     assert "nostrSignaling.sendMessage" not in send
-    assert 'transport = delivered ? "webrtc-datachannel" : "offline"' in send
+    assert "sendLibp2pPacket(peerId, JSON.parse(packet))" in send
+    assert "deliveredTransports.add(\"webrtc-datachannel\")" in send
+    assert "deliveredTransports.add(\"libp2p-circuit-relay-v2\")" in send
+    assert '"offline"' in send
+    assert "libp2p-circuit-relay-v2" in send_binary
+    assert "dialProtocol(remoteLibp2pPeerId, \"/iaogpt/federation-binary/1.0.0\")" in send_binary
 
 
 def test_nostr_publish_waits_are_bounded_per_relay():
