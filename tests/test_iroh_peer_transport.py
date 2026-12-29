@@ -4,6 +4,7 @@ import os
 
 import pytest
 import trio
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omega.interoperability import DEFAULT_REGISTRY
@@ -260,7 +261,9 @@ def test_iroh_two_peers_complete_signed_basic_admission_and_application_message(
 
 def test_signed_transport_aliases_resolve_to_one_canonical_identity_without_admission(tmp_path):
     key = Ed25519PrivateKey.generate()
-    public_raw = key.public_key().public_bytes_raw()
+    public_raw = key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
     import hashlib
 
     node_id = hashlib.sha256(public_raw).hexdigest()[:16]
