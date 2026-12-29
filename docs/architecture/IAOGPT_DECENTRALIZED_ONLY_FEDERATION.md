@@ -41,7 +41,7 @@ Only cryptographically authenticated peers participating through open P2P protoc
 | `omega/central_coordinator.py` (disabled legacy entrypoint; no coordinator or control plane) | Local process observer/coordinator | Never grant global federation authority or mandatory runtime role |
 | `omega/federation_candidate_registry.py` | In-memory candidate registry | Cache/test utility only; not membership truth |
 | `omega/federation_participant_registry.py` | In-memory participant registry | Cache/test utility only; not membership truth |
-| `vercel.json`, `render.production.yaml`, `fly.toml`, `compose.production.yaml`, `.github/workflows/deploy-cloud-run.yml` | Hosted API/legacy production recipes | Removed from the repository; must not be reintroduced into the sovereign path |
+| `vercel.json`, `render.production.yaml`, `fly.toml`, `compose.production.yaml`, `.github/workflows/deploy-cloud-run.yml`, `.github/workflows/iaogpt-persistent-onion-deploy.yml` | Hosted API/SSH deployment recipes | Removed from the repository; must not be reintroduced into the sovereign path |
 
 ## Evidence gates
 
@@ -59,6 +59,6 @@ Full decentralized operation is accredited only when independently controlled pe
 
 ## Status
 
-The native Rust edge Swarm now includes signed GossipSub peer announcements with origin binding, TTL and address validation. The Python peer runtime also transports Ed25519-signed BFT proposals, votes and view-change messages over a dedicated GossipSub topic into a crash-durable, replay-safe inbox. Protocol-verified peers are no longer labeled as independent operators: their failure domains remain `UNVERIFIED` until separately attested. BFT membership and quorum certification remain inactive until a valid independent failure-domain set exists. The Python federation runtime uses its peer-signed GossipSub and DHT exchange. GitHub candidate feeds, external onion HTTP directory fetches, the hosted node manifest, the GitHub knowledge service, the GitHub candidate-feed handoff, Cloud Run deployment, and the legacy production stack have been removed or disabled. These are implementation changes, not proof of a live independent global mesh.
+The native Rust edge Swarm now includes signed GossipSub peer announcements with origin binding, TTL and address validation. The Python peer runtime also transports Ed25519-signed BFT proposals, votes and view-change messages over a dedicated GossipSub topic into a crash-durable, replay-safe inbox. Protocol-verified peers are no longer labeled as independent operators: their failure domains remain `UNVERIFIED` until separately attested. BFT membership and quorum certification remain inactive until a valid independent failure-domain set exists. The Python federation runtime uses its peer-signed GossipSub and DHT exchange. GitHub candidate feeds, external onion HTTP directory fetches, the hosted node manifest, the GitHub knowledge service, the GitHub candidate-feed handoff, Cloud Run deployment, SSH persistent-host deployment controller, and legacy production stack have been removed or disabled. These are implementation changes, not proof of a live independent global mesh.
 
 This contract sets the permanent architecture and isolation rules. It does not claim that every legacy module has already been removed or that the live public mesh has already passed independent accreditation.
