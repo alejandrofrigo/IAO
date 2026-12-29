@@ -88,7 +88,8 @@ The rule applies to every path, including normal startup, degraded startup, offl
 ### Mandatory behavior
 
 - Native peer-to-peer protocols are the only authority-bearing federation paths. Use authenticated libp2p transports, distributed discovery, signed gossip, bilateral cryptographic admission, peer-local policy, and peer-to-peer replicated state.
-- Bootstrap hints, relays, gateways, DNS, public indexes, hosted artifact stores, and code forges may be optional transport/distribution conveniences only. They MUST NOT become membership authorities, trust roots, global registries, schedulers, state authorities, or recovery dependencies.
+- The runtime MUST ship with no vendor-operated bootstrap host, public DHT overlay, rendezvous, hosted directory, or fixed seed list. First contact uses peer invitations, local-link discovery where supported, or addresses exchanged by existing peers; the single IAOGPT application DHT and signed peer exchange then expand discovery.
+- Peer-operated relays and explicitly supplied peer addresses are optional connectivity paths only. They MUST NOT become membership authorities, trust roots, global registries, schedulers, state authorities, or recovery dependencies.
 - A loss of all optional hosted services MUST leave already admitted peers able to authenticate one another, exchange data, coordinate tasks, and recover from independently held replicas.
 - Any compatibility integration that needs a central API, hosted registry, cloud worker, vendor model endpoint, or single service MUST be outside the sovereign federation trust path. It may be disabled without affecting peer-to-peer federation.
 - A peer may expose a model adapter only as a peer-owned optional capability. A hosted model API is never the federation's inference authority or mandatory execution dependency.
