@@ -1,4 +1,4 @@
-name: IAOGPT independent peer binaries
+name: Qualify independent peer binaries (CI only)
 
 on:
   pull_request:
@@ -45,9 +45,3 @@ jobs:
         run: |
           mkdir -p dist
           cp "mobile/rust/edge-core/target/${{ matrix.target }}/release/${{ matrix.binary }}" "dist/${{ matrix.binary }}"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: iaogpt-edge-node-${{ matrix.platform }}
-          path: dist/${{ matrix.binary }}
-          if-no-files-found: error
-          retention-days: 30
