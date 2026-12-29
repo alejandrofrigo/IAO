@@ -107,7 +107,7 @@ def test_new_chat_starts_federation_and_first_send_remains_a_fallback():
     assert 'this.peerId = await digest(b64ToBytes(publicKey))' in transport
     assert 'await digest(b64ToBytes(card.publicKey))' in transport
     assert '"./hostless-federation.js"' in worker
-    assert 'const CACHE = CACHE_PREFIX + "v11"' in worker
+    assert 'const CACHE = CACHE_PREFIX + "v12"' in worker
 
 
 def test_chat_messages_are_signed_and_queued_for_federation_after_first_send():
