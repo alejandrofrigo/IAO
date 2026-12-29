@@ -542,17 +542,32 @@ mod tests {
         assert_eq!(persisted_bytes.as_ref(), payload);
 
         let TestNode {
+            endpoint: restarted_endpoint,
             router: restarted_router,
-            ..
+            docs: restarted_docs,
+            blobs: restarted_blobs,
+            gossip: restarted_gossip,
         } = restarted;
         restarted_router.shutdown().await?;
+        drop(reopened);
+        drop(restarted_docs);
+        drop(restarted_blobs);
+        drop(restarted_gossip);
+        drop(restarted_endpoint);
 
         drop(source_doc);
         let TestNode {
+            endpoint: source_endpoint,
             router: source_router,
-            ..
+            docs: source_docs,
+            blobs: source_blobs,
+            gossip: source_gossip,
         } = node_a;
         source_router.shutdown().await?;
+        drop(source_docs);
+        drop(source_blobs);
+        drop(source_gossip);
+        drop(source_endpoint);
         fs::remove_dir_all(&state_root)?;
         Ok(())
     }
