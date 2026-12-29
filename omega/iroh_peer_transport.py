@@ -583,7 +583,7 @@ class IrohPeerListener:
                         request, expected_peer_id=remote_endpoint_id, require_consent=False,
                     )
                     response = _hello(
-                        self.signing_key, local_peer,
+                        self.signing_key, local_endpoint_id,
                         ["interop.negotiate", MESSAGE_CAPABILITY],
                         secrets.token_hex(32),
                         challenge=request["nonce"],
