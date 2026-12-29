@@ -148,7 +148,7 @@ def test_signed_membership_records_are_durably_replicated_and_recovered():
 
 def test_private_chat_messages_are_not_gossiped_to_third_party_peers():
     source = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
-    assert "if (stored.pinned) await this.forwardSyncRecords([stored], peerId)" in source
+    assert "if (stored.pinned && channel) await this.forwardSyncRecords([stored], peerId)" in source
     assert "const pinned = await this.verifyMembershipPayload(payload)" in source
     assert "priorBody.sequence === body.sequence && priorPayload.eventHash !== payload.eventHash" in source
     assert "lastSyncRequests = new Map()" in source
@@ -175,7 +175,7 @@ def test_only_fully_verified_bilateral_membership_records_are_pinned_for_replica
     assert "await verifyHandshake(body.remoteHandshake, body.peerId, body.createdAt)" in source
     assert "Math.abs(atTime - record.body.issuedAt) > 120000" in source
     assert "const pinned = await this.verifyMembershipPayload(payload)" in source
-    assert "if (stored.pinned) await this.forwardSyncRecords([stored], peerId)" in source
+    assert "if (stored.pinned && channel) await this.forwardSyncRecords([stored], peerId)" in source
     assert "if (stored.pinned) newlyStored.push(stored)" in source
 
 def test_membership_ledger_verifies_consent_at_issuance_not_current_wall_clock():
