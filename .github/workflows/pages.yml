@@ -31,9 +31,17 @@ jobs:
       - name: Build self-hosted Nostr cryptography bundle
         run: |
           npx jsr add @nostr/tools@2.27.0
-          npm install --no-save --no-audit --no-fund esbuild@0.28.2
+          npm install --no-save --no-audit --no-fund esbuild@0.28.2 @noble/hashes@1.8.0 @huggingface/transformers@3.8.1
           npx esbuild web/nostr-tools-entry.mjs --bundle --format=iife --target=es2022 --outfile=_site/nostr-tools.bundle.js
           test -s _site/nostr-tools.bundle.js
+      - name: Build and verify self-hosted local inference runtime
+        run: |
+          node tools/build_browser_runtime.mjs
+          node tests/browser-runtime-hash-e2e.mjs
+          cp web/iao-transformers.bundle.js _site/iao-transformers.bundle.js
+          cp web/iaogpt-model-manifest.json _site/iaogpt-model-manifest.json
+          rm -rf _site/onnxruntime
+          cp -a web/onnxruntime _site/onnxruntime
       - name: Probe public Internet services and write timestamped evidence
         run: python tools/network_pulse.py
       - name: Configure validated API origin
