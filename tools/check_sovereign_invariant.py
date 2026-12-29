@@ -431,7 +431,8 @@ def main() -> int:
         if marker in p2p_discovery_source:
             errors.append(f"CENTRAL_DNS_BOOTSTRAP_DEPENDENCY_FORBIDDEN:{marker}")
     p2p_transport_source = (ROOT / "omega/libp2p_federation.py").read_text(encoding="utf-8")
-    if 'elif host_protocol in {"dns", "dns4", "dns6", "dnsaddr"}:\\n        return False' not in p2p_transport_source:
+    dns_rejection = 'elif host_protocol in {"dns", "dns4", "dns6", "dnsaddr"}:' + "\n        return False"
+    if dns_rejection not in p2p_transport_source:
         errors.append("DNS_MULTIADDRS_MUST_BE_REJECTED")
     p2p_ci = (ROOT / ".github/workflows/p2p-public-discovery-evidence.yml").read_text(encoding="utf-8")
     for marker in ("schedule:", "actions/upload-artifact", "p2p_public_discovery_smoke.py", "Contact public libp2p DHT"):
