@@ -175,7 +175,10 @@ const P2P_ARTIFACT_CACHE="iaogpt-p2p-artifacts-v1";
 function artifactCacheKey(sha256){return new Request(new URL("./__iao_p2p_artifacts__/"+sha256,location.href).href)}
 function instanceHasAuthenticatedPeers(){return Boolean(federation&&federation.authenticatedPeers?.size)}
 async function cacheVerifiedArtifact(response,sha256,library){
-  const verified=library.verifyModelResponse(response,sha256);
+  window.__IAOGPT_MODEL_ARTIFACT_VERIFICATION__={status:"VERIFYING",sha256};
+  const verified=library.verifyModelResponse(response,sha256,actual=>{
+    window.__IAOGPT_MODEL_ARTIFACT_VERIFICATION__={status:"VERIFIED",sha256:actual};
+  });
   if(!globalThis.caches?.open||!verified.body?.tee){
     window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"UNAVAILABLE",sha256,reason:"CACHE_STORAGE_OR_STREAM_TEE_UNAVAILABLE"};
     return verified;
@@ -186,9 +189,12 @@ async function cacheVerifiedArtifact(response,sha256,library){
   for(const header of ["content-length","content-encoding","content-range","vary","set-cookie"])cacheHeaders.delete(header);
   cacheHeaders.set("x-iao-verified-sha256",sha256);
   const cached=new Response(cacheBody,{status:verified.status,statusText:verified.statusText,headers:cacheHeaders});
-  window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"PENDING",sha256};
+  window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"OPENING",sha256};
   caches.open(P2P_ARTIFACT_CACHE)
-    .then(cache=>cache.put(artifactCacheKey(sha256),cached))
+    .then(cache=>{
+      window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"WRITING",sha256};
+      return cache.put(artifactCacheKey(sha256),cached);
+    })
     .then(()=>{
       window.__IAOGPT_P2P_ARTIFACT_CACHE__={status:"READY",sha256};
       if(federationStatus)federationStatus.textContent="Federación: artefacto local verificado y disponible para distribución P2P.";
@@ -326,6 +332,7 @@ async function loadModel(){
       const requestedUrl=typeof input==="string"||input instanceof URL?input:input.url;
       requestedPath=new URL(requestedUrl,location.href).pathname;
     }catch{}
+    if(requestedPath.endsWith("/onnx/model_quantized.onnx"))window.__IAOGPT_MODEL_FETCH_PATH__=requestedPath;
     if(requestedPath.endsWith("/onnx/model_quantized.onnx")&&artifactTransfer&&instanceHasAuthenticatedPeers()){
       try{
         status.textContent="Buscando el modelo verificado entre peers federados…";
