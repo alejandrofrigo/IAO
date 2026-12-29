@@ -34,3 +34,11 @@ def test_model_manifest_declares_peer_distribution_with_pinned_origin_fallback()
     assert distribution["status"] == "IMPLEMENTED_REQUIRES_LIVE_PEER_QUALIFICATION"
     assert distribution["integrity_enforcement"] == "STREAMING_SHA256_VERIFICATION_BEFORE_CACHE_AND_SERVE"
     assert distribution["fallback"] == "pinned-origin"
+
+def test_verified_model_cache_materializes_stream_and_reads_back_sha256_marker():
+    chat = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    assert "new Response(cacheBody).blob()" in chat
+    assert "await cache.put(artifactCacheKey(sha256),cached)" in chat
+    assert "await cache.match(artifactCacheKey(sha256))" in chat
+    assert "P2P_ARTIFACT_CACHE_READBACK_VERIFICATION_FAILED" in chat
+    assert 'status:"READY",sha256,bytes:cacheBlob.size' in chat
