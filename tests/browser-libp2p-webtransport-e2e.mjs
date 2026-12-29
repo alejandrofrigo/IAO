@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { chromium } from "playwright";
 
 const manifest = JSON.parse(fs.readFileSync("web/libp2p-browser-bootstrap.json", "utf8"));
+const relaySeeds = JSON.parse(fs.readFileSync("web/libp2p-relay-seeds.json", "utf8"));
 const bundle = fs.readFileSync("web/libp2p-browser.bundle.js");
 const probe = fs.readFileSync("web/libp2p-browser-probe.js");
 const html = "<!doctype html><html><head><meta charset='utf-8'></head><body><script src='/libp2p-browser.bundle.js'></script><script src='/libp2p-browser-probe.js'></script></body></html>";
@@ -17,6 +18,7 @@ const server = http.createServer((request, response) => {
   if (path === "/libp2p-browser.bundle.js") response.end(bundle);
   else if (path === "/libp2p-browser-probe.js") response.end(probe);
   else if (path === "/libp2p-browser-bootstrap.json") response.end(JSON.stringify(manifest));
+  else if (path === "/libp2p-relay-seeds.json") response.end(JSON.stringify(relaySeeds));
   else response.end(html);
 });
 server.listen(0, "127.0.0.1");
@@ -37,6 +39,8 @@ try {
     const webSocketsAvailable = typeof window.WebSocket === "function";
     const response = await fetch("/libp2p-browser-bootstrap.json", {cache:"no-store"});
     const bootstrap = await response.json();
+    const seedResponse = await fetch("/libp2p-relay-seeds.json", {cache:"no-store"});
+    const seeds = await seedResponse.json();
     if (!bootstrap.source?.reportSha256 || !Array.isArray(bootstrap.candidates) ||
         !Number.isFinite(Date.parse(bootstrap.expiresAt)) ||
         !Number.isFinite(Date.parse(bootstrap.source.observedAt))) {
@@ -45,8 +49,10 @@ try {
     if (!runtimeReady || !probeReady || (!webTransportAvailable && !webSocketsAvailable)) {
       return {result:"FAILED",runtimeReady,probeReady,webTransportAvailable,webSocketsAvailable,reason:"BROWSER_LIBP2P_RUNTIME_UNAVAILABLE"};
     }
-    const report = await window.IAOGPTBrowserLibp2pProbe.probe(bootstrap.candidates,{timeoutMs:45000});
-    return {...report,source:bootstrap.source,expiresAt:bootstrap.expiresAt};
+    const candidates = [...(bootstrap.candidates || []), ...(seeds.candidates || [])];
+    const uniqueCandidates = [...new Map(candidates.map(candidate => [candidate.peerId, candidate])).values()];
+    const report = await window.IAOGPTBrowserLibp2pProbe.probe(uniqueCandidates,{timeoutMs:45000});
+    return {...report,source:bootstrap.source,expiresAt:bootstrap.expiresAt,seedCandidateCount:(seeds.candidates || []).length};
   });
   const summary = {
     ...result,
