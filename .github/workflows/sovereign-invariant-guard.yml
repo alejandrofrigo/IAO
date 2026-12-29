@@ -21,6 +21,7 @@ on:
       - "tests/test_sovereign_legacy_registry_isolation.py"
       - "omega/federation_registry_api.py"
       - "omega/federation_discovery_engine.py"
+      - "omega/central_coordinator.py"
       - "docs/architecture/IAOGPT_DECENTRALIZED_ONLY_FEDERATION.md"
       - "scripts/replica_recurring_audit.py"
       - "tools/check_sovereign_invariant.py"
