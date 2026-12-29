@@ -70,3 +70,10 @@ def test_pages_pipeline_builds_and_publishes_local_model_runtime():
     assert "cp web/iao-transformers.bundle.js _site/iao-transformers.bundle.js" in workflow
     assert "cp -a web/onnxruntime _site/onnxruntime" in workflow
     assert "node tests/browser-runtime-hash-e2e.mjs" in workflow
+
+
+def test_p2p_model_artifact_serving_supports_indexeddb_without_cache_storage():
+    script = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    assert 'if(typeof window.IAOGPTP2PArtifactTransfer==="function"){' in script
+    assert 'if(typeof window.IAOGPTP2PArtifactTransfer==="function"&&globalThis.caches?.open)' not in script
+    assert 'const record=await read("p2p-artifact:"+sha256)' in script
