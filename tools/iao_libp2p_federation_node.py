@@ -602,7 +602,7 @@ async def _run():
                 "relay_count": len(iroh_listener.relay_urls),
                 "membership_granted": False,
                 "discovery_published": False,
-                "note": "Ticket must be distributed through authenticated discovery; transport hello is not BASIC admission.",
+                "note": "Ticket is included in signed DHT/GossipSub discovery; transport hello is not BASIC admission.",
             }
         except Exception as iroh_error:
             iroh_listener = None
