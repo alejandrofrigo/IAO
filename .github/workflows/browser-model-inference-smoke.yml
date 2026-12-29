@@ -23,6 +23,9 @@ on:
   schedule:
     - cron: "41 5 * * 0"
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Publish IAO Pages"]
+    types: [completed]
 
 permissions:
   contents: read
@@ -33,6 +36,7 @@ concurrency:
 
 jobs:
   real-model-inference:
+    if: github.event_name != 'workflow_run'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -55,6 +59,35 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: iaogpt-browser-model-inference-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/iaogpt-browser-model-inference.json
+          if-no-files-found: warn
+          retention-days: 90
+
+  live-pages-model-inference:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      IAOGPT_CHAT_URL: https://alejandrofrigo.github.io/IAO/iaogpt-gpt.html
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+      - name: Install pinned live browser test tools
+        run: npm install --no-save --no-audit --no-fund playwright@1.66.1
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Open deployed Pages chat, load the model, verify SHA-256, and generate a real answer
+        run: node tests/browser-model-inference-smoke.mjs
+      - name: Preserve deployed chat inference evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iaogpt-live-pages-model-inference-${{ github.event.workflow_run.id }}
           path: artifacts/iaogpt-browser-model-inference.json
           if-no-files-found: warn
           retention-days: 90
