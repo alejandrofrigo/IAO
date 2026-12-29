@@ -69,6 +69,7 @@
         result: results.some(item => item.status === "PASS") ? "PASS" : "FAILED",
         webTransportAvailable: typeof window.WebTransport === "function",
         webSocketsAvailable: typeof window.WebSocket === "function",
+        webrtcListenerAvailable,
         localPeerId: node.peerId.toString(),
         localMultiaddrs,
         webrtcListenerAvailable,
