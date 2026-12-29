@@ -22,30 +22,51 @@ concurrency:
 
 jobs:
   native-index:
-    name: Rust 1.91 self-operated Mainline index
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    name: Rust 1.91 ${{ matrix.platform }} service
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x86_64
+            binary_path: native/iroh-mainline-index/target/x86_64-unknown-linux-gnu/release/iaogpt-iroh-mainline-index
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            platform: linux-aarch64
+            binary_path: native/iroh-mainline-index/target/aarch64-unknown-linux-gnu/release/iaogpt-iroh-mainline-index
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+            binary_path: native/iroh-mainline-index/target/aarch64-apple-darwin/release/iaogpt-iroh-mainline-index
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x86_64
+            binary_path: native/iroh-mainline-index/target/x86_64-pc-windows-msvc/release/iaogpt-iroh-mainline-index.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.91.0"
+          targets: ${{ matrix.target }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/iroh-mainline-index
       - name: Format
         run: cargo fmt --manifest-path native/iroh-mainline-index/Cargo.toml -- --check
-      - name: Test
-        run: cargo test --manifest-path native/iroh-mainline-index/Cargo.toml
+      - name: Test on native runner
+        run: cargo test --manifest-path native/iroh-mainline-index/Cargo.toml --target ${{ matrix.target }}
       - name: Clippy
-        run: cargo clippy --manifest-path native/iroh-mainline-index/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --manifest-path native/iroh-mainline-index/Cargo.toml --target ${{ matrix.target }} --all-targets -- -D warnings
       - name: Build release service
-        run: cargo build --manifest-path native/iroh-mainline-index/Cargo.toml --release
+        run: cargo build --manifest-path native/iroh-mainline-index/Cargo.toml --target ${{ matrix.target }} --release
       - name: Publish service binary
         uses: actions/upload-artifact@v4
         with:
-          name: iaogpt-iroh-mainline-index-linux-x86_64
-          path: native/iroh-mainline-index/target/release/iaogpt-iroh-mainline-index
+          name: iaogpt-iroh-mainline-index-${{ matrix.platform }}
+          path: ${{ matrix.binary_path }}
           if-no-files-found: error
           retention-days: 14
