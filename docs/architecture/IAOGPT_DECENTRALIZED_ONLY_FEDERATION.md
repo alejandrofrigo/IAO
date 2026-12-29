@@ -18,6 +18,10 @@ Only cryptographically authenticated peers participating through open P2P protoc
 - **AI execution:** each peer runs local models or requests inference from bilaterally admitted IAOGPT peers. The sovereign model adapter factory exposes only local loopback Ollama; hosted vendor model APIs and arbitrary HTTPS model gateways are removed from the router and cannot be used as fallback.
 - **Autonomy:** supervisors may create/restart bounded local agent processes under prior resource authorization. These are local virtual peers until independent control and failure domains are proven.
 
+## First contact without vendor infrastructure
+
+The sovereign runtime ships with **no built-in public bootstrap host, vendor rendezvous, hosted directory, or fixed seed list**. A new peer obtains first contact from an explicit peer invitation (signed multiaddress/QR or equivalent), local-link discovery where supported, or a peer address exchanged by an already admitted participant. Once a peer connection exists, Kademlia DHT and signed peer exchange expand discovery. Operator-supplied peer addresses are connectivity hints only; they confer no trust, membership, or authority. If no peer address is available, the node remains locally operational and does not silently contact a vendor bootstrap service.
+
 ## Permanent fail-closed rules
 
 1. If native P2P is unavailable, the federation reports degraded/offline and preserves local state; it MUST NOT switch to a central registry, hosted API, cloud worker, or vendor endpoint.
