@@ -15,25 +15,36 @@ const mime = {
   ".webmanifest": "application/manifest+json"
 };
 
-const server = http.createServer((request, response) => {
-  try {
-    const url = new URL(request.url || "/", "http://127.0.0.1");
-    const pathname = url.pathname === "/" ? "/iaogpt-gpt.html" : decodeURIComponent(url.pathname);
-    const target = path.resolve(root, "." + pathname);
-    if (!target.startsWith(root + path.sep) || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
-      response.writeHead(404).end("not found");
-      return;
+let server = null;
+let chatUrl = process.env.IAOGPT_CHAT_URL || null;
+let origin;
+if (!chatUrl) {
+  server = http.createServer((request, response) => {
+    try {
+      const url = new URL(request.url || "/", "http://127.0.0.1");
+      const pathname = url.pathname === "/" ? "/iaogpt-gpt.html" : decodeURIComponent(url.pathname);
+      const target = path.resolve(root, "." + pathname);
+      if (!target.startsWith(root + path.sep) || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
+        response.writeHead(404).end("not found");
+        return;
+      }
+      response.writeHead(200, { "content-type": mime[path.extname(target)] || "application/octet-stream" });
+      fs.createReadStream(target).pipe(response);
+    } catch {
+      response.writeHead(400).end("bad request");
     }
-    response.writeHead(200, { "content-type": mime[path.extname(target)] || "application/octet-stream" });
-    fs.createReadStream(target).pipe(response);
-  } catch {
-    response.writeHead(400).end("bad request");
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  origin = `http://127.0.0.1:${address.port}`;
+  chatUrl = origin + "/iaogpt-gpt.html";
+} else {
+  const parsed = new URL(chatUrl);
+  if (parsed.protocol !== "https:" || !parsed.pathname.endsWith("/iaogpt-gpt.html")) {
+    throw new Error("IAOGPT_CHAT_URL_MUST_BE_HTTPS_PUBLIC_CHAT");
   }
-});
-
-await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-const address = server.address();
-const origin = `http://127.0.0.1:${address.port}`;
+  origin = parsed.origin;
+}
 const browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 const context = await browser.newContext({ serviceWorkers: "block" });
 const page = await context.newPage();
@@ -80,7 +91,7 @@ for (const asset of ["hostless-federation.js", "nostr-signaling.js", "nostr-tool
 }
 
 try {
-  await page.goto(origin + "/iaogpt-gpt.html", { waitUntil: "domcontentloaded", timeout: 30000 });
+  await page.goto(chatUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
   await page.waitForFunction(() => {
     const status = document.querySelector("#status")?.textContent || "";
     return status.includes("Modelo Qwen 2.5 ejecutándose en este dispositivo.") ||
@@ -92,7 +103,11 @@ try {
   assert.equal(await page.locator("#send").isDisabled(), false);
   assert.ok(modelResponses.some(item => item.status >= 200 && item.status < 300), "El artefacto ONNX debe descargarse desde su origen fijado: " + JSON.stringify(modelResponses));
 
-  const manifest = JSON.parse(fs.readFileSync(path.join(root, "iaogpt-model-manifest.json"), "utf8"));
+  const manifest = await page.evaluate(async () => {
+    const response = await fetch(new URL("./iaogpt-model-manifest.json", location.href), { cache: "no-store" });
+    if (!response.ok) throw new Error("MODEL_MANIFEST_HTTP_" + response.status);
+    return response.json();
+  });
   const report = {
     schema: "IAOGPT_BROWSER_MODEL_INFERENCE_EVIDENCE_V1",
     result: "IAOGPT_MODEL_LOADED_SHA256_VERIFIED",
@@ -197,5 +212,5 @@ try {
 } finally {
   await context.close();
   await browser.close();
-  await new Promise(resolve => server.close(resolve));
+  if (server?.listening) await new Promise(resolve => server.close(resolve));
 }
