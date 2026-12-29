@@ -73,6 +73,37 @@ async fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use n0_future::StreamExt;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn address_index_announces_on_mainline_rendezvous() {
+        let network = n0_mainline::Testnet::new_async(3).await.unwrap();
+        let server_dht = network.nodes[0].clone();
+        let index = Server::default();
+        let _service = index
+            .attach_with_rendezvous(server_dht, Some(RENDEZVOUS_HASH))
+            .await
+            .unwrap();
+
+        let client = Dht::builder()
+            .bootstrap(&network.bootstrap)
+            .port(0)
+            .build()
+            .unwrap();
+        let mut peers = client.get_peers(RENDEZVOUS_HASH.into()).await.unwrap();
+        let found = tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some(batch) = peers.next().await {
+                if !batch.is_empty() {
+                    return true;
+                }
+            }
+            false
+        })
+        .await
+        .expect("Mainline address-index announcement lookup timed out");
+        assert!(found, "local Mainline testnet did not return the address-index service");
+    }
 
     #[test]
     fn rendezvous_hash_is_the_public_addr_index_namespace() {
