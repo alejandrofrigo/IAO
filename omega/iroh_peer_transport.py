@@ -277,7 +277,7 @@ class IrohPeerTransportAdapter(_SignedAdapter):
             expected_recipient=channel.local_peer_id,
             expected_manifest_schema="IAOGPT_INTEROP_NEGOTIATION_V1",
         )
-        agreed = negotiate_capabilities(local_manifest, remote_manifest.get("remote", {}))
+        agreed = negotiate_capabilities(local_manifest, remote_manifest.get("local", {}))
         if agreed != remote_manifest.get("agreed"):
             raise ValueError("INTEROP_NEGOTIATION_RESULT_MISMATCH")
         return {
