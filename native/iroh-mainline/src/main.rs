@@ -202,7 +202,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     loop {
         line.clear();
-        let read = input.read_line(&mut line).await?;
+        // Bound allocation before reading untrusted IPC input. If a frame
+        // exceeds the limit, emit one error and terminate rather than trying
+        // to resynchronize on attacker-controlled, potentially unbounded data.
+        let read = {
+            let mut bounded = (&mut input).take((MAX_IPC_LINE + 1) as u64);
+            bounded.read_line(&mut line).await?
+        };
         if read == 0 {
             break;
         }
@@ -220,7 +226,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .await?;
             output.write_all(b"\n").await?;
             output.flush().await?;
-            continue;
+            break;
         }
         let parsed = serde_json::from_str::<Request>(&line);
         let reply = match parsed {
