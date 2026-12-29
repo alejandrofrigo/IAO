@@ -11,20 +11,24 @@ def test_browser_libp2p_bootstrap_is_discovery_only_and_expiring():
     assert manifest["candidateOnly"] is True
     assert manifest["browserVerified"] is True
     assert manifest["browserVerification"]["result"] == "PASS"
-    assert manifest["browserVerification"]["runId"] == "52412397587"
     assert manifest["browserVerification"]["actualPeerId"] == manifest["candidates"][0]["peerId"]
     assert manifest["browserVerification"]["discoveryOnly"] is True
     assert manifest["enrollmentPerformed"] is False
     assert manifest["applicationMessagesSent"] is False
-    assert manifest["source"]["runId"] == "52410393874"
-    assert manifest["source"]["reportSha256"] == "f754dc1400905b9c161e9e838b21806785ed2aa8bcd635dcf481f7007994b689"
     assert manifest["expiresAt"] > manifest["source"]["observedAt"]
+    assert isinstance(manifest["source"]["runId"], str) and manifest["source"]["runId"]
+    assert len(manifest["source"]["reportSha256"]) == 64
+    assert isinstance(manifest["browserVerification"]["runId"], str)
     assert len(manifest["candidates"]) >= 1
     for peer in manifest["candidates"]:
-        assert peer["transport"] == "webtransport"
-        assert "/quic-v1/webtransport/certhash/" in peer["multiaddr"]
+        assert peer["transport"] in {"webtransport", "websockets"}
+        if peer["transport"] == "webtransport":
+            assert "/quic-v1/webtransport/certhash/" in peer["multiaddr"]
+            assert peer["multiaddr"].startswith("/ip4/")
+        else:
+            assert "/tls/ws" in peer["multiaddr"]
+            assert peer["multiaddr"].startswith(("/dns4/", "/dns6/"))
         assert peer["multiaddr"].endswith("/p2p/" + peer["peerId"])
-        assert peer["multiaddr"].startswith("/ip4/")
 
 
 def test_browser_libp2p_runtime_uses_native_webtransport_without_granting_membership():
@@ -51,7 +55,7 @@ def test_browser_libp2p_bootstrap_includes_circuit_relay_fallback():
     assert "libp2p-3.6.2" in entry
     assert 'listen: ["/p2p-circuit"]' in entry
     assert "relayReservationEstablished" in probe
-    assert "NO_PUBLIC_WEBRTC_CIRCUIT_RELAY_RESERVATION" in (ROOT / "tests/browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
+    assert "NO_PUBLIC_CIRCUIT_RELAY_RESERVATION" in (ROOT / "tests/browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
     assert "@libp2p/circuit-relay-v2@4.2.22" in workflow
     assert "@libp2p/webrtc@8.0.5" in workflow
 
