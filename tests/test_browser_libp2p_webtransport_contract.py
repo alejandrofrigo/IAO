@@ -82,7 +82,7 @@ def test_public_chat_uses_verified_libp2p_relay_candidates_for_fallback_transpor
     assert 'state: "LIBP2P_CIRCUIT_RELAY_AUTHENTICATED"' in hostless
     assert 'this.sendLibp2pPacket(peerId, JSON.parse(packet))' in hostless
     assert '"./libp2p-browser.bundle.js"' in worker
-    assert 'CACHE_PREFIX + "v15"' in worker
+    assert 'CACHE_PREFIX + "v16"' in worker
     assert 'web/libp2p-browser-entry.mjs --bundle' in pages
     assert "@libp2p/dcutr@3.0.37" in pages
 
@@ -260,3 +260,12 @@ def test_browser_libp2p_runtime_listens_for_webrtc_over_circuit_relay_and_enable
     assert 'dcutr: dcutr()' in entry
     assert "LIBP2P_WEBRTC_LISTENER_UNAVAILABLE" in probe
     assert 'relayBase + "/p2p-circuit/webrtc/p2p/"' in hostless
+
+
+def test_browser_uses_unverified_relay_seeds_only_as_live_dial_candidates():
+    chat = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    transport = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert 'fetch("./libp2p-relay-seeds.json",{cache:"no-store"})' in chat
+    assert 'verificationStatus:"UNVERIFIED_SEED"' in chat
+    assert 'connection.remotePeer.toString() !== candidate.peerId' in transport
+    assert 'LIBP2P_CIRCUIT_RELAY_RESERVATION_UNAVAILABLE' in transport
