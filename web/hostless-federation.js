@@ -545,16 +545,20 @@
         if (total > MAX_MESSAGE_BYTES * 2) throw new Error("LIBP2P_FEDERATION_RESPONSE_TOO_LARGE");
         chunks.push(chunk);
       }
+      let acknowledged = false;
       if (total) {
         const bytes = new Uint8Array(total);
         let offset = 0;
         for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
         const channel = { readyState: "open", bufferedAmount: 0, send: () => {}, close: () => {} };
         for (const raw of decoder.decode(bytes).split("\n").filter(Boolean)) {
+          const response = JSON.parse(raw);
+          if (response.type === "ack" && response.body?.id === packet.body?.id) acknowledged = true;
           await this.receive(peerId, channel, raw, "libp2p-circuit-relay-v2");
         }
       }
-      return true;
+      if (packet.type === "data" && !acknowledged) throw new Error("LIBP2P_MESSAGE_ACK_NOT_RECEIVED");
+      return packet.type === "data" ? acknowledged : true;
     }
 
     async connectPeer(peerId) {
