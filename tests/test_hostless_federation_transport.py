@@ -155,3 +155,5 @@ def test_only_fully_verified_bilateral_membership_records_are_pinned_for_replica
     assert "await verifyHandshake(body.localHandshake, body.signerPeerId)" in source
     assert "await verifyHandshake(body.remoteHandshake, body.peerId)" in source
     assert "const pinned = await this.verifyMembershipPayload(payload)" in source
+    assert "if (stored.pinned) await this.forwardSyncRecords([stored], peerId)" in source
+    assert "if (stored.pinned) newlyStored.push(stored)" in source
