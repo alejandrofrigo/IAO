@@ -165,9 +165,13 @@
     }
 
     async receiveEvent(event) {
-      if (this.closed || !event || event.kind !== EVENT_KIND ||
-          typeof event.id !== "string" || typeof event.content !== "string" ||
-          event.content.length > 512 * 1024 ||
+      if (this.closed || !event) return;
+      if (event.kind === EVENT_KIND && Array.isArray(event.tags) &&
+          event.tags.some(tag => Array.isArray(tag) && tag[0] === "t" && tag[1] === this.room)) {
+        this.onStatus({ state: "NOSTR_EVENT_RECEIVED", eventId: event.id || null, author: event.pubkey || null });
+      }
+      if (event.kind !== EVENT_KIND || typeof event.id !== "string" ||
+          typeof event.content !== "string" || event.content.length > 512 * 1024 ||
           !Number.isSafeInteger(event.created_at) ||
           Math.abs(Date.now() / 1000 - event.created_at) > 120 ||
           this.seenEvents.has(event.id) || !this.tools.verifyEvent(event)) return;
@@ -338,6 +342,7 @@
         expiresAt: body.expiresAt
       };
       this.peersById.set(peer.peerId, peer);
+      this.onStatus({ state: "NOSTR_ANNOUNCEMENT_ACCEPTED", peerId: peer.peerId, relayCount: this.relays.length });
       this.onPeer(peer);
       await this.flushPendingSignals(peer.nostrPubkey);
     }
