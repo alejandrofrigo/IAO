@@ -9,6 +9,8 @@ ADR = ROOT / "docs/ADR-024-sovereign-digital-only-invariant.md"
 FIVE = ROOT / "docs/IAOGPT_FIVE_PERMANENT_CRITERIA.md"
 AUDIT = ROOT / "scripts/replica_recurring_audit.py"
 DECENTRALIZED_ONLY = ROOT / "docs/architecture/IAOGPT_DECENTRALIZED_ONLY_FEDERATION.md"
+LEGACY_DISCOVERY = ROOT / "omega/federation_discovery_engine.py"
+LEGACY_REGISTRY = ROOT / "omega/federation_registry_api.py"
 
 FIVE_CRITERIA = (
     "IAOGPT_CRITERION_DECENTRALIZED",
@@ -98,6 +100,18 @@ def main() -> int:
         ):
             if phrase not in decentralized_contract:
                 errors.append(f"DECENTRALIZED_ONLY_CONTRACT_RULE_MISSING:{phrase}")
+
+    for path, forbidden in (
+        (LEGACY_DISCOVERY, ("urllib.request", "raw.githubusercontent.com", "api.github.com", "connector.fetch")),
+        (LEGACY_REGISTRY, ("urllib.request", "urlopen", "federation_discovery_engine")),
+    ):
+        if not path.is_file():
+            errors.append(f"LEGACY_CENTRAL_PATH_FILE_MISSING:{path.relative_to(ROOT)}")
+            continue
+        source = path.read_text(encoding="utf-8")
+        for marker in forbidden:
+            if marker in source:
+                errors.append(f"CENTRAL_REGISTRY_PATH_REINTRODUCED:{path.relative_to(ROOT)}:{marker}")
 
     if "supported mobile participation path remains Android" in policy:
         errors.append("ANDROID_MUST_NOT_BE_A_MANDATORY_ENDPOINT_CLASS")
