@@ -1,7 +1,7 @@
 (function (global) {
   "use strict";
 
-  const CHUNK_BYTES = 48 * 1024;
+  const CHUNK_BYTES = 32 * 1024;
   const WINDOW_CHUNKS = 16;
   const DEFAULT_MAX_BYTES = 512 * 1024 * 1024;
   const REQUEST = "IAOGPT_P2P_ARTIFACT_REQUEST_V1";
