@@ -2,7 +2,7 @@
 
 Replica membership, audit challenges, receipts and source-loss recovery use
 native libp2p streams and the IAOGPT application DHT. This module performs no
-HTTP requests and cannot provide federation evidence.
+outbound HTTP calls and cannot provide federation evidence.
 """
 from __future__ import annotations
 
