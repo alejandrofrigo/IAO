@@ -215,7 +215,7 @@ def test_mobile_first_send_signs_limited_basic_consent_and_later_sends_do_not_re
 
         transport_identity = page.evaluate("""async () => {
           const db = await new Promise((resolve, reject) => {
-            const request = indexedDB.open('iaogpt-federation-v1', 1);
+            const request = indexedDB.open('iaogpt-federation-v1', 2);
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
           });
