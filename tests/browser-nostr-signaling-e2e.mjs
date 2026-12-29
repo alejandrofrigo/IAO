@@ -7,12 +7,16 @@ import { chromium } from "playwright";
 const hostless = fs.readFileSync("web/hostless-federation.js");
 const nostr = fs.readFileSync("web/nostr-signaling.js");
 const nostrBundle = fs.readFileSync("web/nostr-tools.bundle.js");
+const libp2pBundle = fs.readFileSync("web/libp2p-browser.bundle.js");
+const libp2pBootstrap = JSON.parse(fs.readFileSync("web/libp2p-browser-bootstrap.json", "utf8"));
 const artifactTransferSource = fs.readFileSync("web/p2p-artifact-transfer.js");
-const html = "<!doctype html><html><head><meta charset='utf-8'></head><body><script src='/nostr-tools.bundle.js'></script><script src='/nostr-signaling.js'></script><script src='/hostless-federation.js'></script><script src='/p2p-artifact-transfer.js'></script></body></html>";
+const html = "<!doctype html><html><head><meta charset='utf-8'></head><body><script src='/nostr-tools.bundle.js'></script><script src='/nostr-signaling.js'></script><script src='/hostless-federation.js'></script><script src='/libp2p-browser.bundle.js'></script><script src='/p2p-artifact-transfer.js'></script></body></html>";
 const server = http.createServer((request, response) => {
   const path = new URL(request.url, "http://127.0.0.1").pathname;
   response.writeHead(200, { "content-type": path.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8", "cache-control": "no-store" });
   if (path === "/nostr-tools.bundle.js") response.end(nostrBundle);
+  else if (path === "/libp2p-browser.bundle.js") response.end(libp2pBundle);
+  else if (path === "/libp2p-browser-bootstrap.json") response.end(JSON.stringify(libp2pBootstrap));
   else if (path === "/nostr-signaling.js") response.end(nostr);
   else if (path === "/hostless-federation.js") response.end(hostless);
   else if (path === "/p2p-artifact-transfer.js") response.end(artifactTransferSource);
@@ -41,7 +45,8 @@ try {
     toolNames: Object.keys(window.IAOGPT_NOSTR_TOOLS || {}),
     hasNip44V2: typeof window.IAOGPT_NOSTR_TOOLS?.nip44?.v2?.encrypt === "function",
     hasSimplePool: typeof window.IAOGPT_NOSTR_TOOLS?.SimplePool === "function",
-    signalingClassLoaded: typeof window.IAOGPTNostrSignaling === "function"
+    signalingClassLoaded: typeof window.IAOGPTNostrSignaling === "function",
+    libp2pRuntimeLoaded: typeof window.IAOGPT_LIBP2P_BROWSER?.createNode === "function"
   }));
   logs.push({type:"bundle-status", bundleStatus});
   const started = await page.evaluate(async ({roomId, slot}) => {
@@ -62,6 +67,7 @@ try {
     let artifactTransfer = null;
     const node = new window.IAOGPTHostlessFederation({
       roomId,
+      libp2pCandidates: libp2pBootstrap.candidates || [],
       onMessage: message => {
         window.__events.push({type:"message", message});
         if (artifactTransfer) artifactTransfer.handleMessage(message).catch(() => {});
@@ -118,6 +124,16 @@ try {
     event.status.peerId !== started.peerId
   );
   const remotePeerId = authEvent.status.peerId;
+  const relayAuthenticated = await waitFor(events =>
+    events.some(event => event.type === "status" &&
+      event.status.state === "LIBP2P_WEBRTC_RELAY_AUTHENTICATED" &&
+      event.status.peerId === remotePeerId),
+    "CROSS_RUNNER_LIBP2P_CIRCUIT_RELAY_AUTHENTICATION"
+  );
+  await page.evaluate(remoteId => {
+    const direct = window.__node.peers.get(remoteId)?._iaoChannel;
+    if (direct && direct.readyState === "open") direct.close();
+  }, remotePeerId);
   const sent = await page.evaluate(() => window.__node.send({
     schema:"IAOGPT_CHAT_MESSAGE_V1",
     content:"iaogpt-cross-runner-" + crypto.randomUUID(),
@@ -129,6 +145,9 @@ try {
   );
   const received = receivedEvents.find(event => event.type === "message" && event.message.peerId === remotePeerId);
   if (!received?.message?.id) throw new Error("CROSS_RUNNER_MESSAGE_ID_MISSING");
+  if (sent.transport !== "libp2p-webrtc-circuit-relay") {
+    throw new Error("APPLICATION_MESSAGE_DID_NOT_USE_LIBP2P_RELAY:" + sent.transport);
+  }
 
   const membership = await page.evaluate(async remoteId => {
     const auth = window.__events.find(event => event.type === "status" &&
@@ -238,13 +257,13 @@ try {
   const binaryTransportEvidence = await page.evaluate(() => {
     const statuses = window.__events.filter(event => event.type === "status").map(event => event.status);
     return {
-      directChunks: statuses.filter(status => status.state === "P2P_BINARY_DIRECT_SENT").length,
-      relayChunks: statuses.filter(status => status.state === "P2P_BINARY_RELAY_SENT").length
+      directChunks: statuses.filter(status => status.state === "P2P_BINARY_SENT" && status.transport === "webrtc-datachannel").length,
+      relayChunks: statuses.filter(status => status.state === "P2P_BINARY_SENT" && status.transport === "libp2p-webrtc-circuit-relay").length
     };
   });
   const p2pArtifactTransport = binaryTransportEvidence.directChunks && binaryTransportEvidence.relayChunks
-    ? "mixed-webrtc-and-nostr-relay"
-    : binaryTransportEvidence.relayChunks ? "nostr-multi-relay" : "webrtc-datachannel";
+    ? "mixed-webrtc-and-libp2p-circuit-relay"
+    : binaryTransportEvidence.relayChunks ? "libp2p-webrtc-circuit-relay" : "webrtc-datachannel";
 
   const summary = {
     result:"PASS",
@@ -263,7 +282,9 @@ try {
     applicationTransport:sent.transport || authEvent.status.transport || "unknown",
     membershipEventTransport:membership.transport || "unknown",
     directWebRTCDataChannel:sent.transport === "webrtc-datachannel",
-    nostrRelayFallback:sent.transport === "nostr-multi-relay",
+    libp2pCircuitRelayFallback:sent.transport === "libp2p-webrtc-circuit-relay",
+    relayPeerId:relayAuthenticated.find(event => event.type === "status" && event.status.state === "LIBP2P_WEBRTC_RELAY_AUTHENTICATED")?.status.relayPeerId || null,
+    nostrRelayFallback:false,
     signaling:"NIP-01 ephemeral events; NIP-44 encrypted SDP/ICE",
     sentMessageId:sent.id,
     receivedMessageId:received.message.id,
