@@ -102,6 +102,13 @@ async def _handshake_initiator(host: Any, peer_id: Any, key: Ed25519PrivateKey,
             offer, remote_acceptance, initiator_peer_id=local_peer,
             responder_peer_id=remote_peer,
         )
+        from omega.transport_identity_binding import create_transport_identity_binding
+
+        if isinstance(remote.get("transport_binding"), dict):
+            ledger.bind_transport_identity(remote["transport_binding"])
+        ledger.bind_transport_identity(create_transport_identity_binding(
+            key, transport_id="libp2p", transport_peer_id=local_peer,
+        ))
         # Persist both directions: the remote capabilities we accept, and
         # our local capabilities the remote peer explicitly accepted.
         ledger.admit(
@@ -222,6 +229,13 @@ def make_sovereign_stream_handler(host: Any, key: Ed25519PrivateKey,
                 own_offer, remote_acceptance, initiator_peer_id=local_peer,
                 responder_peer_id=remote_peer,
             )
+            from omega.transport_identity_binding import create_transport_identity_binding
+
+            if isinstance(remote.get("transport_binding"), dict):
+                ledger.bind_transport_identity(remote["transport_binding"])
+            ledger.bind_transport_identity(create_transport_identity_binding(
+                key, transport_id="libp2p", transport_peer_id=local_peer,
+            ))
             # Store the peer's accepted grant separately from the capabilities
             # we accepted from its offer; neither direction overwrites the other.
             ledger.admit(
