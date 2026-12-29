@@ -1,0 +1,57 @@
+# IAOGPT decentralized-only federation contract
+
+**Normative, permanent, and non-configurable.** IAOGPT's sovereign federation has one operating model: decentralized peer-to-peer. A centralized mode or centralized fallback is forbidden.
+
+## Authority boundary
+
+Only cryptographically authenticated peers participating through open P2P protocols may hold federation authority. No repository, hosted API, DNS provider, cloud account, CI runner, model API, bootstrap peer, relay, gateway, local registry, or operator-controlled service is a trust root, membership authority, global scheduler, source of truth, or required recovery service.
+
+## Required decentralized mechanisms
+
+- **Identity and consent:** persistent self-certifying Ed25519 identities, authenticated transport binding, challenge freshness, bilateral signed admission, scoped capability leases, local revocation.
+- **Discovery:** Kademlia DHT, peer exchange and signed GossipSub announcements. Discovery is candidate information only; no listing creates membership.
+- **Adaptive topology:** DANTE-inspired local reconnection and load-aware overlay adaptation. Degree or routing prominence never grants authority; peers locally rebalance after churn.
+- **Transport:** libp2p TCP/QUIC/WebSocket/WebRTC where supported, direct NAT traversal and optional peer-operated Circuit Relay v2. A relay forwards traffic but has no membership or content authority.
+- **Storage:** content-addressed manifests, encrypted shards, peer-to-peer block exchange, erasure coding and signed durable receipts. Vault-style gossip and publicly verifiable selection may guide repair.
+- **Coordination:** peer-to-peer signed task leases, fencing tokens, deduplication, deterministic conflict resolution and replicated event logs; no singleton scheduler.
+- **Recovery:** anti-entropy, peer-local journals, multiple independent replicas and source-loss retrieval. Bootstrap or hosted-service loss must not invalidate existing peer trust or data.
+- **AI execution:** each peer may run local models or explicitly opt into optional external model adapters. No vendor model API may be required for federation identity, consensus, routing, storage, or recovery.
+- **Autonomy:** supervisors may create/restart bounded local agent processes under prior resource authorization. These are local virtual peers until independent control and failure domains are proven.
+
+## Permanent fail-closed rules
+
+1. If native P2P is unavailable, the federation reports degraded/offline and preserves local state; it MUST NOT switch to a central registry, hosted API, cloud worker, or vendor endpoint.
+2. A bootstrap peer or relay is replaceable connectivity infrastructure, never a root of trust.
+3. An HTTP endpoint responding successfully is not a peer identity, federation membership, bilateral consent, or a replica receipt.
+4. A distinct key, process, container, browser tab, or virtual machine does not by itself establish an independent operator or failure domain.
+5. CI, GitHub Actions, Pages, artifacts and source repositories are development/distribution/evidence conveniences only; they are not runtime peers.
+6. Any new central dependency in the sovereign path is a release-blocking regression and must be rejected or isolated.
+
+## Legacy isolation register
+
+| Component | Existing behavior / risk | Required treatment |
+|---|---|---|
+| `omega/federation_discovery_engine.py` | GitHub raw/API-backed node directory; probes arbitrary public API URLs | Exclude from membership discovery; replace with DHT and signed peer exchange |
+| `omega/federation_registry_api.py` | HTTP endpoint registration persisted via GitHub-backed engine | Exclude from sovereign runtime; retire after caller analysis |
+| `omega/central_coordinator.py` | Local process observer/coordinator | Never grant global federation authority or mandatory runtime role |
+| `omega/federation_candidate_registry.py` | In-memory candidate registry | Cache/test utility only; not membership truth |
+| `omega/federation_participant_registry.py` | In-memory participant registry | Cache/test utility only; not membership truth |
+| `vercel.json`, `render.production.yaml`, `.github/workflows/deploy-cloud-run.yml` | Hosted deployment recipes | Optional legacy distribution only; never sovereign runtime |
+
+## Evidence gates
+
+Report separate values for discovered candidates, transport-connected peers, authenticated identities, bilateral consent, admitted members, independent operators, independent failure domains, signed messages, durable remote receipts, and verified source-loss recoveries.
+
+Full decentralized operation is accredited only when independently controlled peers demonstrate mutual authentication, explicit consent, signed exchange, durable replication, source-loss recovery, and continued operation after removal of every optional bootstrap and hosted dependency. A code policy, simulation, or CI pass cannot substitute for that runtime evidence.
+
+## Research basis
+
+- libp2p Kademlia DHT: https://libp2p.io/docs/dht
+- IPFS DHT and Bitswap: https://docs.ipfs.tech/concepts/dht/ and https://docs.ipfs.tech/concepts/bitswap/
+- DANTE self-managed topologies: https://www.sciencedirect.com/science/article/abs/pii/S1389128608002946
+- Vault decentralized durable storage: https://arxiv.org/abs/2310.08403
+- libp2p Circuit Relay v2: https://libp2p.io/docs/circuit-relay
+
+## Status
+
+This contract sets the permanent architecture and isolation rules. It does not claim that every legacy module has already been removed or that the live public mesh has already passed independent accreditation.
