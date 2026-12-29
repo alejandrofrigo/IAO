@@ -1,4 +1,5 @@
 import { createLibp2p } from "libp2p";
+import { multiaddr } from "@multiformats/multiaddr";
 import { webTransport } from "@libp2p/webtransport";
 import { webSockets } from "@libp2p/websockets";
 import { webRTC } from "@libp2p/webrtc";
@@ -9,6 +10,7 @@ import { yamux } from "@libp2p/yamux";
 import { identify } from "@libp2p/identify";
 
 const api = {
+  multiaddr,
   createNode: async options => {
     const transports = [];
     const listen = ["/p2p-circuit"];
