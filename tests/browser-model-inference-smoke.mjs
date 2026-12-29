@@ -141,7 +141,16 @@ try {
   assert.equal(pageErrors.length, 0, pageErrors.join("\n"));
   const artifactSha256 = manifest.artifacts.find(item => item.path === "onnx/model_quantized.onnx")?.sha256;
   await page.waitForFunction(() => window.__IAOGPT_MODEL_ARTIFACT_VERIFICATION__?.status === "VERIFIED",
-    undefined, { timeout: 180000 });
+    undefined, { timeout: 30000 }).catch(async () => {
+      const diagnostic = await page.evaluate(() => ({
+        fetchPath: window.__IAOGPT_MODEL_FETCH_PATH__ || null,
+        verification: window.__IAOGPT_MODEL_ARTIFACT_VERIFICATION__ || null,
+        cache: window.__IAOGPT_P2P_ARTIFACT_CACHE__ || null,
+        cacheStorageAvailable: Boolean(globalThis.caches?.open),
+        status: document.querySelector("#status")?.textContent || ""
+      }));
+      throw new Error("MODEL_ARTIFACT_STREAMING_VERIFICATION_NOT_COMPLETED:" + JSON.stringify(diagnostic));
+    });
   await page.waitForFunction(() => ["READY", "FAILED", "UNAVAILABLE"].includes(
     window.__IAOGPT_P2P_ARTIFACT_CACHE__?.status
   ), undefined, { timeout: 180000 }).catch(() => {});
