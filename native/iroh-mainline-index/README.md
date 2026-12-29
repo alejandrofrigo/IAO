@@ -12,6 +12,14 @@ nonzero UDP port. The host must have a publicly reachable UDP mapping on that
 port and must remain online. The service announces itself under the shared
 `iroh-addr-index servers v1` Mainline rendezvous infohash.
 
+Bootstrap peers are replaceable through `IAO_IROH_INDEX_BOOTSTRAP`, a
+comma-separated list of independent `host:port` DHT nodes. Supplying this
+setting replaces the library defaults. Set it to `none` only for isolated
+diagnostics: the UDP service can bind, but it cannot announce or be discovered
+through Mainline until it learns DHT peers. If unset, the library's ordinary
+Mainline bootstrap peers are used; they are connectivity seeds, not identity
+or membership authorities.
+
 The service uses the `udp-addr-index` protocol and shares the socket with its
 Mainline DHT node. It is not a web server and does not require an HTTP endpoint.
 
