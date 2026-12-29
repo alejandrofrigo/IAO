@@ -93,7 +93,7 @@ function queueFederationEvidence(event, transport) {
       }
       const priorEvents = Array.isArray(existing.membershipEvents) ? [...existing.membershipEvents] : [];
     const previous = priorEvents
-        .filter(item => item.body?.signerPeerId === identity.peerId)
+        .filter(item => item.body?.signerPeerId === identity.peerId && item.chainVerified !== false)
         .sort((a, b) => a.body.sequence - b.body.sequence)
         .at(-1);
       const body = {
@@ -125,7 +125,7 @@ function queueFederationEvidence(event, transport) {
         ...existing,
         status: "BASIC_PEER_AUTHENTICATED",
         authenticatedPeers: [...peers.filter(peer => peer.peerId !== event.peerId), proof],
-        membershipEvents: [...priorEvents, membershipEvent].slice(-500),
+        membershipEvents: [...priorEvents, { ...membershipEvent, chainVerified: true }].slice(-500),
         lastAuthenticatedAt: proof.authenticatedAt,
         lastMembershipEventAt: Date.now()
       });
