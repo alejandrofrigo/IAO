@@ -161,10 +161,27 @@ try {
     const cache = await caches.open("iaogpt-p2p-artifacts-v1");
     const key = new Request(new URL("./__iao_p2p_artifacts__/" + sha256, location.href).href);
     const response = await cache.match(key);
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("iaogpt-federation-invitation-v1", 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const record = await new Promise((resolve, reject) => {
+      const transaction = db.transaction("identity", "readonly");
+      const request = transaction.objectStore("identity").get("p2p-artifact:" + sha256);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error);
+      transaction.oncomplete = () => db.close();
+    });
+    const cachedSha256 = response?.headers.get("x-iao-verified-sha256") || null;
+    const indexedDbSha256 = record?.blob instanceof Blob && record.sha256 === sha256
+      ? Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await record.blob.arrayBuffer())), byte => byte.toString(16).padStart(2, "0")).join("")
+      : null;
     return {
       state, verification, fetchPath,
-      available: Boolean(response),
-      verifiedSha256: response?.headers.get("x-iao-verified-sha256") || null
+      available: Boolean(response || indexedDbSha256 === sha256),
+      verifiedSha256: cachedSha256 || indexedDbSha256,
+      storage: state?.storage || (response ? "cache-storage" : record ? "indexeddb" : null)
     };
   }, artifactSha256);
   assert.equal(p2pArtifactCache.verification?.status, "VERIFIED", "El hash del artefacto ONNX debe verificarse antes de inferir: " + JSON.stringify(p2pArtifactCache));
