@@ -33,7 +33,7 @@ def test_model_manifest_declares_peer_distribution_with_pinned_origin_fallback()
     assert distribution["strategy"] == "authenticated-webrtc-or-libp2p-stream-content-addressed-transfer"
     assert distribution["status"] == "IMPLEMENTED_REQUIRES_LIVE_PEER_QUALIFICATION"
     assert distribution["integrity_enforcement"] == "STREAMING_SHA256_VERIFICATION_BEFORE_CACHE_AND_SERVE"
-    assert distribution["fallback"] == "pinned-origin"
+    assert distribution["fallback"] == "pinned-origin-when-no-verified-peer-is-available"
 
 def test_verified_model_cache_materializes_stream_and_reads_back_sha256_marker():
     chat = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
