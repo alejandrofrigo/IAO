@@ -9,6 +9,7 @@ on:
       - "web/libp2p-browser-probe.js"
       - "tests/browser-libp2p-webtransport-e2e.mjs"
       - ".github/workflows/browser-libp2p-webtransport-probe.yml"
+      - "tools/refresh_libp2p_bootstrap.py"
   pull_request:
     paths:
       - "web/libp2p-browser-bootstrap.json"
@@ -22,7 +23,7 @@ on:
     - cron: "17 */12 * * *"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   probe:
@@ -43,6 +44,11 @@ jobs:
         run: npx esbuild web/libp2p-browser-entry.mjs --bundle --format=iife --platform=browser --target=es2022 --outfile=web/libp2p-browser.bundle.js
       - name: Probe independent public libp2p WebTransport peers
         run: node tests/browser-libp2p-webtransport-e2e.mjs
+      - name: Refresh public relay candidates from verified reservation evidence
+        if: github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/refresh_libp2p_bootstrap.py
       - name: Preserve WebTransport discovery evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
