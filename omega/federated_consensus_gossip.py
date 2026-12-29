@@ -197,7 +197,7 @@ class SQLiteConsensusGossipInbox:
             return False
         body = event["envelope"]["body"]
         with closing(self._connect()) as db:
-            db.execute(
+            result = db.execute(
                 """INSERT OR IGNORE INTO consensus_gossip_inbox
                    (event_id,message_type,origin_peer_id,transport_peer_id,event_json,
                     expires_at,received_at,processed_at)
@@ -208,11 +208,7 @@ class SQLiteConsensusGossipInbox:
                     event["expires_at"], current,
                 ),
             )
-            row = db.execute(
-                "SELECT event_json FROM consensus_gossip_inbox WHERE event_id=?",
-                (event["event_id"],),
-            ).fetchone()
-        return row is not None
+        return result.rowcount == 1
 
     def pending(self, *, limit: int = 128, now: int | None = None) -> list[dict[str, Any]]:
         current = int(time.time()) if now is None else int(now)
