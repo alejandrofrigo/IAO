@@ -9,7 +9,11 @@ def test_browser_libp2p_bootstrap_is_discovery_only_and_expiring():
     assert manifest["schema"] == "IAOGPT_LIBP2P_BROWSER_BOOTSTRAP_CANDIDATES_V1"
     assert manifest["discoveryOnly"] is True
     assert manifest["candidateOnly"] is True
-    assert manifest["browserVerified"] is False
+    assert manifest["browserVerified"] is True
+    assert manifest["browserVerification"]["result"] == "PASS"
+    assert manifest["browserVerification"]["runId"] == "52412397587"
+    assert manifest["browserVerification"]["actualPeerId"] == manifest["candidates"][0]["peerId"]
+    assert manifest["browserVerification"]["discoveryOnly"] is True
     assert manifest["enrollmentPerformed"] is False
     assert manifest["applicationMessagesSent"] is False
     assert manifest["source"]["runId"] == "52410393874"
