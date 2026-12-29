@@ -87,3 +87,11 @@ def test_public_relay_seeds_are_revalidated_live_when_the_verified_manifest_is_m
     assert 'candidate.relayReservationEstablished===true' in chat
     assert 'state: "LIBP2P_RELAY_RESERVATION_ESTABLISHED"' in (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
     assert '"./libp2p-relay-seeds.json"' in worker
+
+
+def test_model_manifest_documents_peer_distribution_and_bootstrap_fallback():
+    manifest = json.loads((ROOT / "web" / "iaogpt-model-manifest.json").read_text(encoding="utf-8"))
+    distribution = manifest["distribution"]
+    assert distribution["strategy"] == "authenticated-webrtc-or-libp2p-stream-content-addressed-transfer"
+    assert distribution["fallback"] == "pinned-origin-when-no-verified-peer-is-available"
+    assert distribution["integrity_enforcement"] == "STREAMING_SHA256_VERIFICATION_BEFORE_CACHE_AND_SERVE"
