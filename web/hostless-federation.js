@@ -515,6 +515,7 @@
       const signedHello = await this.createSignedHello(peerId);
       const stream = await this.libp2pNode.dialProtocol(connection.remotePeer, "/iaogpt/federation/1.0.0");
       await stream.sink([encoder.encode(JSON.stringify({ type: "hello", ...signedHello, consent: this.consentRecord }))]);
+      for await (const _ of stream.source) {}
       const authDeadline = Date.now() + 20000;
       while (!this.libp2pAuthenticatedPeers.has(peerId) && Date.now() < authDeadline) {
         await new Promise(resolve => setTimeout(resolve, 100));
