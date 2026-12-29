@@ -426,7 +426,8 @@ instance=new Transport({
   consentRecord,
   onStatus:event=>{
     queueFederationEvidence(event,instance);
-    if(event.state==="LIBP2P_RELAY_RESERVATION_ESTABLISHED")federationStatus.textContent="Federación: relay Circuit Relay v2 reservado ("+event.relayPeerId+"); esperando peers.";
+    if(event.state==="LIBP2P_DHT_DISCOVERY_COMPLETE"&&event.discoveredRelayCandidates>0)federationStatus.textContent="Federación: Kademlia DHT descubrió "+event.discoveredRelayCandidates+" candidatos de transporte; ninguno se acredita por descubrimiento. Se verificará reserva y consentimiento bilateral.";
+    else if(event.state==="LIBP2P_RELAY_RESERVATION_ESTABLISHED")federationStatus.textContent="Federación: relay Circuit Relay v2 reservado ("+event.relayPeerId+"); esperando peers.";
     else if(event.state==="LIBP2P_CIRCUIT_RELAY_AUTHENTICATED")federationStatus.textContent="Federación: peer "+event.peerId.slice(0,12)+" autenticado por Circuit Relay v2; transporte P2P cifrado activo.";
     else if(event.state==="LIBP2P_RELAY_UNAVAILABLE")federationStatus.textContent="Federación: relay Circuit Relay v2 no disponible en este momento; se mantiene descubrimiento y conexión directa.";
     else if(event.state==="P2P_MESSAGE_ACKNOWLEDGED")federationStatus.textContent=event.membershipVerified?"Federación: el peer confirmó con firma la verificación y almacenamiento local del evento BASIC; réplica durable externa aún no acreditada.":"Federación: el peer confirmó con firma la recepción y almacenamiento local del mensaje.";
