@@ -54,12 +54,19 @@ page.on("response", response => {
 
 const federationStub = `
   window.IAOGPTHostlessFederation = class {
-    constructor() {}
+    constructor() {
+      this.authenticatedPeers = new Set();
+      this.peerId = null;
+    }
     async start(identity) {
+      this.peerId = identity.peerId;
       return { peerId: identity.peerId, automaticDiscovery: false };
     }
     async send() {
-      return { state: "QUEUED_OFFLINE" };
+      return { state: "QUEUED_OFFLINE", delivered: 0 };
+    }
+    async sendBinary() {
+      return true;
     }
     close() {}
   };
@@ -132,6 +139,25 @@ try {
   assert.ok(answer.length > 0, "El modelo local debe producir una respuesta real.");
   assert.match(answer, /hola/i, "El modelo debe responder al prompt de prueba.");
   assert.equal(pageErrors.length, 0, pageErrors.join("\n"));
+  const artifactSha256 = manifest.artifacts.find(item => item.path === "onnx/model_quantized.onnx")?.sha256;
+  await page.waitForFunction(async sha256 => {
+    const cache = await caches.open("iaogpt-p2p-artifacts-v1");
+    const key = new Request(new URL("./__iao_p2p_artifacts__/" + sha256, location.href).href);
+    const response = await cache.match(key);
+    return response?.headers.get("x-iao-verified-sha256") === sha256;
+  }, artifactSha256, { timeout: 30000 });
+  const p2pArtifactCache = await page.evaluate(async sha256 => {
+    const cache = await caches.open("iaogpt-p2p-artifacts-v1");
+    const key = new Request(new URL("./__iao_p2p_artifacts__/" + sha256, location.href).href);
+    const response = await cache.match(key);
+    return {
+      available: Boolean(response),
+      verifiedSha256: response?.headers.get("x-iao-verified-sha256") || null
+    };
+  }, artifactSha256);
+  assert.equal(p2pArtifactCache.available, true, "El modelo verificado debe quedar disponible para servir a peers P2P.");
+  assert.equal(p2pArtifactCache.verifiedSha256, artifactSha256);
+  report.p2pArtifactCache = { status: "VERIFIED_READY_FOR_P2P_SERVING", sha256: artifactSha256 };
   report.result = "IAOGPT_REAL_LOCAL_MODEL_INFERENCE_PASS";
   report.inference = "PASS";
   report.observedAt = new Date().toISOString();
