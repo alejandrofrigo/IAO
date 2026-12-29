@@ -321,17 +321,35 @@ try {
     await page.goto("https://127.0.0.1:" + servers[0].address().port);
     await page.evaluate(() => { window.__offlineEvents = []; });
     await page.addScriptTag({ path: "web/hostless-federation.js" });
+    await page.addScriptTag({ path: "web/p2p-artifact-transfer.js" });
     await page.addScriptTag({ content: consentHelper });
-    const started = await page.evaluate(async () => {
+    const started = await page.evaluate(async index => {
+      let artifactTransfer = null;
       const node = new window.IAOGPTHostlessFederation({
-        onMessage: message => window.__offlineEvents.push({ type: "message", message }),
+        onMessage: message => {
+          artifactTransfer?.handleMessage(message).catch(error => window.__offlineEvents.push({ type: "artifact-error", error: error.message }));
+          window.__offlineEvents.push({ type: "message", message });
+        },
+        onBinaryMessage: frame => artifactTransfer?.handleBinary(frame),
         onStatus: status => window.__offlineEvents.push({ type: "status", status })
       });
       const { identity, consentRecord } = await window.__makeTestConsent();
       const result = await node.start(identity, consentRecord);
+      const artifactBytes = new Uint8Array(90000);
+      for (let i = 0; i < artifactBytes.length; i++) artifactBytes[i] = (i * 7) % 253;
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", artifactBytes));
+      const artifactSha = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+      artifactTransfer = new window.IAOGPTP2PArtifactTransfer({
+        transport: node,
+        canServe: async (sha256, _peerId, maxBytes) => index === 0 && sha256 === artifactSha && artifactBytes.length <= maxBytes,
+        openArtifact: async () => new Response(artifactBytes, { status: 200, headers: { "content-type": "application/octet-stream" } }),
+        onStatus: status => window.__offlineEvents.push({ type: "artifact-status", status })
+      });
       window.__offlineNode = node;
+      window.__offlineArtifactTransfer = artifactTransfer;
+      window.__offlineArtifactSha = artifactSha;
       return result;
-    });
+    }, i);
     if (started.relayCount !== 0 || started.manualFirstContactAvailable !== true) {
       throw new Error("RELAY_FREE_START_FAILED");
     }
@@ -353,10 +371,25 @@ try {
   await waitOffline(events => events.every(list => list.some(event => event.type === "status" && event.status.state === "PEER_AUTHENTICATED")), "SIGNED_HANDSHAKE");
   const offlineMessage = await offlinePeers[0].page.evaluate(() => window.__offlineNode.send({ test: "relay-free-first-contact" }));
   await waitOffline(events => events[1].some(event => event.type === "message" && event.message.id === offlineMessage.id), "SIGNED_MESSAGE");
+  const offlineArtifactEvidence = await offlinePeers[1].page.evaluate(async () => {
+    const response = await window.__offlineArtifactTransfer.requestArtifact({
+      sha256: window.__offlineArtifactSha, maxBytes: 128000, offerTimeoutMs: 10000
+    });
+    if (!response?.ok) throw new Error("RELAY_FREE_P2P_ARTIFACT_RESPONSE_MISSING");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const sha256 = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+    return { bytes: bytes.length, sha256, expectedSha256: window.__offlineArtifactSha };
+  });
+  if (offlineArtifactEvidence.bytes !== 90000 ||
+      offlineArtifactEvidence.sha256 !== offlineArtifactEvidence.expectedSha256) {
+    throw new Error("RELAY_FREE_P2P_ARTIFACT_INTEGRITY_FAILED:" + JSON.stringify(offlineArtifactEvidence));
+  }
   fs.writeFileSync(`${evidenceDir}/relay-free-summary.json`, JSON.stringify({
     result: "PASS", relayCount: 0, peerA: offlinePeers[0].peerId, peerB: offlinePeers[1].peerId,
     outOfBandPeerCardExchange: true, outOfBandOfferAnswerExchange: true,
-    mutualSignedHandshake: true, mutualSignedConsent: true, signedMessageDelivered: true
+    mutualSignedHandshake: true, mutualSignedConsent: true, signedMessageDelivered: true,
+    p2pArtifactTransfer: offlineArtifactEvidence
   }, null, 2));
   await Promise.all(offlinePeers.map(peer => peer.page.close()));
   console.log("IAOGPT_BROWSER_AB_E2E_PASS");
