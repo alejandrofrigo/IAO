@@ -68,7 +68,7 @@ async function prepareOfflineSupport(){
   window.addEventListener("offline",()=>{
     status.textContent=model
       ?"Sin conexión. El modelo ya cargado puede seguir respondiendo localmente."
-      :"Sin conexión. El chat se abrirá desde caché; la IA estará disponible si el modelo ya se descargó en este dispositivo.";
+      :"Sin conexión. El chat se abre desde caché; la IA requiere un modelo local disponible." ;
   });
 }
 async function localRequest(url,options={},timeoutMs=5000){
