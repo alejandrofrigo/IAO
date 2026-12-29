@@ -32,7 +32,8 @@ def test_model_integrity_is_streaming_and_fails_closed_on_hash_mismatch():
     assert "sha256.create()" in integrity
     assert "TransformStream" in integrity
     assert "MODEL_ARTIFACT_SHA256_MISMATCH" in integrity
-    assert "env.fetch=async(input,init)" in script
+    assert "env.fetch=wrapModelFetch(nativeEnvFetch)" in script
+    assert "window.fetch=wrapModelFetch(nativeWindowFetch)" in script
     assert "cacheVerifiedArtifact(response,artifact.sha256,library)" in script
     assert "library.verifyModelResponse(response,sha256,actual=>{" in script
     assert "artifactTransfer.requestArtifact" in script
