@@ -43,6 +43,12 @@ def test_browser_libp2p_runtime_uses_native_webtransport_without_granting_member
     assert "window.IAOGPT_LIBP2P_BROWSER" in entry
     assert "connectionEncrypters: [noise()]" in entry
     assert "connectionEncryption:" not in entry
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert "async (stream, connection) =>" in hostless
+    assert "sendLibp2pStreamChunks" in hostless
+    assert "stream.send(" in hostless
+    assert "stream.sink(" not in hostless
+    assert "stream.source" not in hostless
     assert "window.IAOGPTBrowserLibp2pProbe" in probe
     test = (ROOT / "tests" / "browser-libp2p-webtransport-e2e.mjs").read_text(encoding="utf-8")
     assert "applicationMessagesSent:false" in test
