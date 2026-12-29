@@ -75,6 +75,7 @@ def test_register_iroh_transport_uses_the_universal_registry():
         relay_urls=[],
     )
     assert adapter.transport_id == "iroh"
+    assert registry.adapter_for("iroh") is adapter
     assert "iroh" in registry.transport_ids
 
 
