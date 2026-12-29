@@ -46,3 +46,4 @@ def test_verified_model_cache_materializes_stream_and_reads_back_sha256_marker()
     assert 'write("p2p-artifact:"+sha256,record)' in chat
     assert 'read("p2p-artifact:"+sha256)' in chat
     assert "P2P_ARTIFACT_INDEXEDDB_READBACK_VERIFICATION_FAILED" in chat
+    assert "verifiedArtifactDigest(storedBlob)!==sha256" in chat
