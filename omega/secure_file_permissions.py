@@ -24,6 +24,10 @@ def secure_private_file(path: str | Path, fd: int | None = None) -> None:
     if target.is_symlink():
         raise RuntimeError("PRIVATE_FILE_SYMLINK_FORBIDDEN")
     if os.name == "nt":
+        reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+        metadata = os.lstat(target)
+        if getattr(metadata, "st_file_attributes", 0) & reparse_flag:
+            raise RuntimeError("PRIVATE_FILE_REPARSE_POINT_FORBIDDEN")
         result = subprocess.run(
             ["icacls", str(target), "/inheritance:r", "/grant:r", f"{_windows_principal()}:(F)"],
             capture_output=True,
