@@ -322,3 +322,12 @@ def test_browser_uses_kademlia_dht_client_for_permissionless_relay_discovery():
     assert "enrollmentPerformed: false" in hostless
     assert "applicationMessagesSent: false" in hostless
 
+
+
+def test_libp2p_v3_streams_use_half_close_to_avoid_request_response_deadlock():
+    hostless = (ROOT / "web" / "hostless-federation.js").read_text(encoding="utf-8")
+    assert 'stream.addEventListener("end", onEnd' in hostless
+    assert 'stream.addEventListener("remoteCloseWrite", onEnd' in hostless
+    assert 'stream.closeWrite()' in hostless
+    assert 'stream.close(), timeoutMs, code' not in hostless
+    assert "waiting for full close deadlocks request/response" in hostless
