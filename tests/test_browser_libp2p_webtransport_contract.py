@@ -191,3 +191,12 @@ def test_cross_runner_e2e_uses_freshly_probed_verified_relay_candidates():
     assert "needs: relay-candidate-probe" in workflow
     assert "actions/download-artifact@" in workflow
     assert 'candidate.verificationStatus==="VERIFIED"' in app
+
+
+def test_public_chat_uses_only_live_verified_circuit_relay_candidates():
+    app = (ROOT / "web" / "iaogpt-gpt.js").read_text(encoding="utf-8")
+    refresh = (ROOT / "tools" / "refresh_libp2p_bootstrap.py").read_text(encoding="utf-8")
+    assert 'candidate.verificationStatus==="VERIFIED"' in app
+    assert 'candidate.relayServiceSupported===true' in app
+    assert 'candidate.relayReservationEstablished===true' in app
+    assert '"verificationStatus": "VERIFIED"' in refresh
