@@ -588,7 +588,8 @@ class FederationGossipBus:
                 transport_peer_id = ID(message.from_id).to_base58()
                 accepted = inbox.accept(event, transport_peer_id=transport_peer_id)
             except Exception:
-                accepted = False
+                self.rejected_consensus_messages += 1
+                continue
             if not accepted:
                 self.replayed_consensus_messages += 1
                 continue
