@@ -266,6 +266,26 @@ def main() -> int:
         for marker in ('"federation-pinned-https"', '"federation-libp2p"', "CENTRAL_MODEL_PROVIDER_FORBIDDEN"):
             if marker not in router_source:
                 errors.append(f"PEER_ONLY_MODEL_ROUTING_INVARIANT_MISSING:{marker}")
+    forbidden_runtime_markers = (
+        "api.github.com", "raw.githubusercontent.com",
+        "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com",
+        "api.groq.com", "api.deepseek.com", "cloudflare", "vercel.app", "render.com",
+        "ssh://", "paramiko", "psycopg", "sqlalchemy", "postgresql://", "database_url",
+        "/etc/iao", "/var/lib/iao", "openai_api_key", "anthropic_api_key",
+    )
+    runtime_roots = (ROOT / "omega", ROOT / "apps/api", ROOT / "web")
+    for runtime_root in runtime_roots:
+        if not runtime_root.exists():
+            errors.append(f"RUNTIME_SOURCE_ROOT_MISSING:{runtime_root.relative_to(ROOT)}")
+            continue
+        suffixes = {".py", ".js"}
+        for path in runtime_root.rglob("*"):
+            if not path.is_file() or path.suffix.lower() not in suffixes:
+                continue
+            source = path.read_text(encoding="utf-8", errors="replace").lower()
+            for marker in forbidden_runtime_markers:
+                if marker in source:
+                    errors.append(f"CENTRAL_RUNTIME_DEPENDENCY_FOUND:{path.relative_to(ROOT)}:{marker}")
     if not EPHEMERAL_CI_WORKFLOW.is_file():
         errors.append("EPHEMERAL_RUNTIME_CI_WORKFLOW_MISSING")
     else:
