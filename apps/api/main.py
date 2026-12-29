@@ -197,67 +197,27 @@ def _ensure_federation(service):
         )
         _federation_node = node
 
-        starters = (
-            ("autojoin", "omega.federation_autojoin", "start_federation_autojoin"),
-            ("discovery", "omega.federation_discovery", "start_federation_discovery"),
-            ("external_network", "omega.external_network", "start_external_network"),
-        )
-        tor_only = os.environ.get("IAO_FEDERATION_TOR_ONLY", "").strip().lower() in {
-            "1", "true", "yes", "on",
-        }
-        external_network_enabled = os.environ.get(
-            "IAO_EXTERNAL_NETWORK_ENABLED", "true"
-        ).strip().lower() in {"1", "true", "yes", "on"}
-        for status_key, module_name, function_name in starters:
-            if status_key == "external_network" and not external_network_enabled:
-                _federation_worker_status[status_key] = False
-                try:
-                    service.store.audit(
-                        "system", "EXTERNAL_NETWORK_DISCOVERY_DISABLED_BY_OPERATOR",
-                        "tor-only-bootstrap-not-configured",
-                    )
-                except Exception:
-                    pass
-                continue
-            if tor_only and status_key in {"autojoin", "discovery"}:
-                # These legacy workers use direct HTTPS discovery. Tor-only mode
-                # delegates discovery/admission to the onion-aware external network.
-                _federation_worker_status[status_key] = False
-                try:
-                    service.store.audit(
-                        "system", "FEDERATION_WORKER_DISABLED_BY_TOR_ONLY_POLICY",
-                        status_key,
-                    )
-                except Exception:
-                    pass
-                continue
-            try:
-                module = __import__(module_name, fromlist=[function_name])
-                starter = getattr(module, function_name)
-                if status_key == "external_network":
-                    started = starter(state_dir / "external-network", fed_node=node)
-                elif status_key == "autojoin":
-                    started = starter(node, state_dir)
-                else:
-                    started = starter(state_dir)
-                _federation_worker_status[status_key] = started is not False
-            except Exception as exc:
-                _federation_worker_status[status_key] = False
-                try:
-                    service.store.audit(
-                        "system", "FEDERATION_WORKER_START_FAILED",
-                        status_key, error_type=type(exc).__name__,
-                    )
-                except Exception:
-                    pass
+        # This local HTTP adapter is not a federation control plane. It never
+        # starts GitHub, HTTPS, onion-directory, or legacy autojoin workers.
+        # The independent libp2p peer runtime owns discovery and admission.
+        _federation_worker_status.update({
+            "autojoin": False, "discovery": False, "external_network": False,
+        })
+        try:
+            service.store.audit(
+                "system", "LEGACY_DISCOVERY_WORKERS_DISABLED",
+                "NATIVE_LIBP2P_PEER_RUNTIME_OWNS_FEDERATION",
+            )
+        except Exception:
+            pass
         return node
 
 
 def _federation_discovery_workers_ready() -> bool:
-    """Evaluate the discovery workers required by the active transport policy.
+    """This local API does not own federation discovery or membership.
 
-    Tor-only mode intentionally disables legacy direct-HTTPS workers; the
-    onion-aware external-network worker is then the required discovery path.
+    It reports false until it can verify the independent native peer runtime;
+    starting legacy HTTP workers is never a readiness workaround.
     """
     tor_only = os.environ.get("IAO_FEDERATION_TOR_ONLY", "").strip().lower() in {
         "1", "true", "yes", "on",
