@@ -29,3 +29,11 @@ def test_application_and_binary_payloads_never_fall_back_to_nostr_relays():
     assert "nostrSignaling.sendMessage" not in send_binary
     assert "nostrSignaling.sendMessage" not in send
     assert 'transport = delivered ? "webrtc-datachannel" : "offline"' in send
+
+
+def test_nostr_publish_waits_are_bounded_per_relay():
+    source = (ROOT / "web" / "nostr-signaling.js").read_text(encoding="utf-8")
+    assert "async publishEvent(event)" in source
+    assert "setTimeout(() => resolve(null), 5000)" in source
+    assert "Promise.allSettled(this.pool.publish" not in source
+    assert "timedOutRelays" in source
