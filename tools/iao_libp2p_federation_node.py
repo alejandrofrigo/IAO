@@ -1576,6 +1576,7 @@ async def _run():
                 native_endpoint_exchange_attempted = 0
                 native_endpoint_exchange_verified = 0
                 native_endpoint_exchange_failed = 0
+                iroh_basic_admissions_completed = 0
                 iroh_application_messages_sent = 0
                 iroh_application_message_failures = 0
                 if CONSENT or BASIC_AUTO_ADMIT:
@@ -1658,6 +1659,7 @@ async def _run():
                                     )
                                     native_endpoint_exchange_results[-1]["application_message"] = iroh_message
                                     if iroh_message.get("status") == "SIGNED_RECEIPT_VERIFIED":
+                                        iroh_basic_admissions_completed += 1
                                         iroh_application_messages_sent += 1
                                         sovereign_messages_sent += 1
                                     else:
@@ -1715,6 +1717,7 @@ async def _run():
                     "attempted": native_endpoint_exchange_attempted,
                     "verified": native_endpoint_exchange_verified,
                     "failed": native_endpoint_exchange_failed,
+                    "iroh_bilateral_basic_admissions_completed": iroh_basic_admissions_completed,
                     "iroh_signed_application_messages_sent": iroh_application_messages_sent,
                     "iroh_signed_application_message_failures": iroh_application_message_failures,
                     "candidates_available": len(native_endpoint_candidates),
